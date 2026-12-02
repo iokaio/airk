@@ -1151,8 +1151,8 @@ mod ownership_tests {
             "fixture".into(),
         )?;
         registry.register(&project)?;
-        let pinned =
-            status_scope(temporary.path(), project.binding, None, None)?.context("pinned scope missing")?;
+        let pinned = status_scope(temporary.path(), project.binding, None, None)?
+            .context("pinned scope missing")?;
         let fence = match pinned {
             CacheScope::Registered(fence) => fence,
             _ => anyhow::bail!("registered pinned scope required"),

@@ -453,10 +453,8 @@ impl ServiceRegistry {
                 && !context.manual,
             "invalid automatic lexical repair successor"
         );
-        let tx = rusqlite::Transaction::new_unchecked(
-            &self.connection,
-            TransactionBehavior::Immediate,
-        )?;
+        let tx =
+            rusqlite::Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)?;
         let epoch = jobs::worker_epoch(&tx, &self.root, lease)?;
         let job = jobs::record(&tx, context.job)?;
         ensure!(
@@ -483,7 +481,10 @@ impl ServiceRegistry {
         if let Some(saved) = saved {
             ensure!(saved.len() <= MAX_STATE, "audit intent exceeds bound");
             let mut intent: Intent = serde_json::from_slice(&saved)?;
-            ensure!(intent.version == 1, "unknown automatic audit intent version");
+            ensure!(
+                intent.version == 1,
+                "unknown automatic audit intent version"
+            );
             if intent.head == previous {
                 intent.head = current;
                 tx.execute(

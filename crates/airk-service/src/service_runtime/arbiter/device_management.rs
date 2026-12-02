@@ -2806,9 +2806,9 @@ fn settled_phase(phase: Availability) -> Availability {
     }
 }
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod retained_tests;
+#[cfg(test)]
+mod tests;
 
 #[cfg(feature = "local-inference")]
 impl StageOwner {

@@ -40,13 +40,18 @@ fn parse_one(block: &'static str) -> Result<Doc, String> {
     let id = id.trim();
     if id.is_empty()
         || id.len() > 40
-        || !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     {
         return Err(format!("bad id {id:?}"));
     }
     let rest = rest.trim_start_matches('\n');
     let (title_line, rest) = rest.split_once('\n').ok_or(format!("{id}: no title"))?;
-    let title = title_line.strip_prefix("title:").ok_or(format!("{id}: no title line"))?.trim();
+    let title = title_line
+        .strip_prefix("title:")
+        .ok_or(format!("{id}: no title line"))?
+        .trim();
     let (words_line, body) = rest.split_once('\n').ok_or(format!("{id}: no words"))?;
     let words: Vec<&'static str> = words_line
         .strip_prefix("words:")
@@ -64,7 +69,11 @@ fn parse_one(block: &'static str) -> Result<Doc, String> {
         *body_terms.entry(term).or_insert(0) += 1;
     }
     Ok(Doc {
-        topic: Topic { id, title, text: body },
+        topic: Topic {
+            id,
+            title,
+            text: body,
+        },
         title_terms: terms(title).collect(),
         word_terms: words.iter().flat_map(|w| terms(w)).collect(),
         words,
@@ -73,10 +82,11 @@ fn parse_one(block: &'static str) -> Result<Doc, String> {
 }
 
 const STOP: &[&str] = &[
-    "a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "is", "it", "be", "do", "does", "how",
-    "what", "why", "when", "where", "which", "who", "can", "i", "my", "me", "we", "you", "your", "with",
-    "this", "that", "are", "was", "not", "no", "from", "at", "by", "as", "if", "so", "there", "about",
-    "airk", "get", "use", "using", "should", "would", "will", "into", "out", "up", "any",
+    "a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "is", "it", "be", "do", "does",
+    "how", "what", "why", "when", "where", "which", "who", "can", "i", "my", "me", "we", "you",
+    "your", "with", "this", "that", "are", "was", "not", "no", "from", "at", "by", "as", "if",
+    "so", "there", "about", "airk", "get", "use", "using", "should", "would", "will", "into",
+    "out", "up", "any",
 ];
 
 /// Lower-case word stems, without the commonest words.
@@ -112,7 +122,11 @@ pub(super) fn search(question: &str) -> Vec<(&'static Doc, f64)> {
             for term in &asked {
                 let df = docs
                     .iter()
-                    .filter(|d| d.title_terms.contains(term) || d.word_terms.contains(term) || d.body_terms.contains_key(term))
+                    .filter(|d| {
+                        d.title_terms.contains(term)
+                            || d.word_terms.contains(term)
+                            || d.body_terms.contains_key(term)
+                    })
                     .count()
                     .max(1) as f64;
                 let idf = (1.0 + n / df).ln();
@@ -156,7 +170,10 @@ mod tests {
             let end = starts.peek().copied().unwrap_or(SOURCE.len());
             let bytes = end - start;
             let heading = SOURCE[start..end].lines().next().unwrap();
-            assert!(bytes <= 2_000, "{heading} is {bytes} bytes, above the 2,000-byte limit");
+            assert!(
+                bytes <= 2_000,
+                "{heading} is {bytes} bytes, above the 2,000-byte limit"
+            );
         }
     }
 
@@ -167,16 +184,32 @@ mod tests {
         assert!(bad.is_empty(), "malformed help documents: {bad:?}");
         let mut ids = BTreeSet::new();
         for doc in docs() {
-            assert!(ids.insert(doc.topic.id), "duplicate help document id {}", doc.topic.id);
-            assert!(doc.topic.text.len() <= 2_000, "{} is {} bytes; split it", doc.topic.id, doc.topic.text.len());
-            assert!(doc.topic.title.ends_with('?'), "{} title should be a question", doc.topic.id);
+            assert!(
+                ids.insert(doc.topic.id),
+                "duplicate help document id {}",
+                doc.topic.id
+            );
+            assert!(
+                doc.topic.text.len() <= 2_000,
+                "{} is {} bytes; split it",
+                doc.topic.id,
+                doc.topic.text.len()
+            );
+            assert!(
+                doc.topic.title.ends_with('?'),
+                "{} title should be a question",
+                doc.topic.id
+            );
         }
         assert!(docs().len() >= 20, "only {} help documents", docs().len());
     }
 
     #[test]
     fn stems_and_stop_words() {
-        assert_eq!(terms("How do I install the hooks?").collect::<Vec<_>>(), ["install", "hook"]);
+        assert_eq!(
+            terms("How do I install the hooks?").collect::<Vec<_>>(),
+            ["install", "hook"]
+        );
         assert_eq!(stem("indexing"), "index");
         assert_eq!(stem("runs"), "runs", "short words keep their ending");
     }

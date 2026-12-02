@@ -293,7 +293,8 @@ pub struct RelatedReply {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_reached: Option<LimitReached>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,    /// The settings that produced the reply (decision A14).
+    pub note: Option<String>,
+    /// The settings that produced the reply (decision A14).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<super::hook::SettingsStamp>,
 }

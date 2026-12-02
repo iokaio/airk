@@ -130,7 +130,10 @@ fn separator(line: &str, width: usize) -> bool {
 
 fn dimension(header: &str) -> Option<&'static str> {
     let lower = header.to_ascii_lowercase();
-    DIMENSIONS.iter().find(|(key, _)| *key == lower).map(|(_, shown)| *shown)
+    DIMENSIONS
+        .iter()
+        .find(|(key, _)| *key == lower)
+        .map(|(_, shown)| *shown)
 }
 
 /// The single dimension table of the returned lines; `None` when there is none, more than one,
@@ -307,9 +310,7 @@ fn rust_tests(path: &str, text: &str, budget: &ScanBudget<'_>) -> Option<Vec<Tes
                 let parent = tokens[parent];
                 parent.text == "{" && !parent.opaque
             });
-        if !matches!(token.kind, Kind::Word | Kind::Punct)
-            || (token.opaque && !inner_attribute)
-        {
+        if !matches!(token.kind, Kind::Word | Kind::Punct) || (token.opaque && !inner_attribute) {
             continue;
         }
         match token.text {
@@ -319,9 +320,7 @@ fn rust_tests(path: &str, text: &str, budget: &ScanBudget<'_>) -> Option<Vec<Tes
                 budget.charge_matches(attr.len()).ok()?;
                 let head = attr.split(|t| t.text == "(").next()?;
                 let name = head.last().filter(|t| t.kind == Kind::Word)?.text;
-                if !inner_attribute
-                    && attr.iter().map(|t| t.text).eq(["cfg", "(", "test", ")"])
-                {
+                if !inner_attribute && attr.iter().map(|t| t.text).eq(["cfg", "(", "test", ")"]) {
                     let mut module = token.close + 1;
                     if tokens.get(module).is_some_and(|next| next.text == "pub") {
                         module += 1;

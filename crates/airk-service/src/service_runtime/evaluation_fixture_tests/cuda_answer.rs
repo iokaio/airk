@@ -57,7 +57,10 @@ impl Input {
         adapter: [u8; 16],
         expires: Instant,
     ) -> Result<Self> {
-        ensure!(adapter != [0; 16], "private CUDA Answer adapter identity missing");
+        ensure!(
+            adapter != [0; 16],
+            "private CUDA Answer adapter identity missing"
+        );
         let (_directory, file) = source_file(receipt, artifacts)?;
         let mut raw = Vec::new();
         file.take(MAX_GRAPH_BYTES + 1).read_to_end(&mut raw)?;
@@ -66,7 +69,11 @@ impl Input {
             "private CUDA review receipt size or SHA differs"
         );
         let review: serde_json::Value = serde_json::from_slice(&raw)?;
-        let pin = review_pin(&review, &serde_json::to_value(profile)?, pass1_profile_sha256)?;
+        let pin = review_pin(
+            &review,
+            &serde_json::to_value(profile)?,
+            pass1_profile_sha256,
+        )?;
         ensure!(
             matches!(
                 profile.device_execution.as_ref().map(|device| &device.placement),

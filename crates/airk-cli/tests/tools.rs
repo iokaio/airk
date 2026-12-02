@@ -120,7 +120,12 @@ fn tools_help_works_without_a_workspace_and_exposes_live_schemas() {
         .iter()
         .map(|topic| topic["id"].as_str().unwrap())
         .collect();
-    assert_eq!(topics, ["overview", "topics", "cli", "commands", "mcp", "tools", "glossary"]);
+    assert_eq!(
+        topics,
+        [
+            "overview", "topics", "cli", "commands", "mcp", "tools", "glossary"
+        ]
+    );
     let documents = help["documents"].as_array().unwrap();
     assert!(documents.len() >= 25);
     for id in ["workbench-what", "hooks-install", "scope-which-index"] {
@@ -166,9 +171,17 @@ fn tools_help_works_without_a_workspace_and_exposes_live_schemas() {
         .unwrap();
     let limit = &search["inputSchema"]["properties"]["limit"];
     assert_eq!(limit["type"], "integer");
-    assert_eq!((limit["minimum"].as_u64(), limit["maximum"].as_u64()), (Some(1), Some(100)));
+    assert_eq!(
+        (limit["minimum"].as_u64(), limit["maximum"].as_u64()),
+        (Some(1), Some(100))
+    );
     assert!(limit.get("default").is_none());
-    assert!(limit["description"].as_str().unwrap().contains("Omission lets Search choose"));
+    assert!(
+        limit["description"]
+            .as_str()
+            .unwrap()
+            .contains("Omission lets Search choose")
+    );
     let output = command(&root, &state)
         .args(["tools", "help", "airk_search"])
         .output()
@@ -3537,21 +3550,39 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
         let profile = tempfile::tempdir()?;
         let private = profile.path().canonicalize()?;
         let mut child = std::process::Command::new(std::env::current_exe()?);
-        child.args(["--exact", "airkctl_agents_connect_list_repair_remove_on_a_live_service", "--nocapture"])
+        child
+            .args([
+                "--exact",
+                "airkctl_agents_connect_list_repair_remove_on_a_live_service",
+                "--nocapture",
+            ])
             .env(CHILD, &private)
             .current_dir(&private);
-        for key in ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"] {
+        for key in [
+            "HOME",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "XDG_CONFIG_HOME",
+        ] {
             child.env(key, &private);
         }
         for key in hook_homes {
             child.env(key, HOOK_HOME);
         }
         let result = child.output()?;
-        anyhow::ensure!(result.status.success(), "{}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+        anyhow::ensure!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
         anyhow::ensure!(String::from_utf8_lossy(&result.stdout).contains("1 passed; 0 failed"));
         return Ok(());
     };
-    anyhow::ensure!(std::env::current_dir()?.canonicalize()? == Path::new(&private).canonicalize()?);
+    anyhow::ensure!(
+        std::env::current_dir()?.canonicalize()? == Path::new(&private).canonicalize()?
+    );
     for key in hook_homes {
         anyhow::ensure!(std::env::var(key).as_deref() == Ok(HOOK_HOME));
     }

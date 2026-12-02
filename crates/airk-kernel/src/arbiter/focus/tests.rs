@@ -430,10 +430,10 @@ fn fixture_with(
         native.with_optional_read_attempt(attempt, deadline)?
     };
     let native = native.with_focus_reply_budget(Arc::new(|response| {
-            Ok(airk_core::MAX_RESPONSE_BYTES
-                .saturating_sub(serde_json::to_vec(response)?.len().saturating_add(4096))
-                / 2)
-        }))?;
+        Ok(airk_core::MAX_RESPONSE_BYTES
+            .saturating_sub(serde_json::to_vec(response)?.len().saturating_add(4096))
+            / 2)
+    }))?;
     let publication = native.arbiter_publication()?;
     let response = SearchResponse {
         focus: None,

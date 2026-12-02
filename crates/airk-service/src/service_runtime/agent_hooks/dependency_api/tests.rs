@@ -365,7 +365,8 @@ fn c4_liveness_cfg_dead_use_is_silent() {
 
 #[test]
 fn c4_liveness_cfg_macro_use_is_silent() {
-    let source = "fn receive() {\n    if cfg!(any()) {\n        wire::Response::bounded();\n    }\n}\n";
+    let source =
+        "fn receive() {\n    if cfg!(any()) {\n        wire::Response::bounded();\n    }\n}\n";
     assert!(c4_liveness_fact(source, 3, "wire").is_none());
 }
 
@@ -423,8 +424,13 @@ fn c4_liveness_self_rooted_import_can_rebind_the_dependency() {
 #[test]
 fn c4_liveness_reassigned_receiver_refuses_dependency_binding() {
     for assignment in ["response = LocalShim;", "(response,) = (LocalShim,);"] {
-        let source = format!("fn receive(mut response: wire::Response) {{\n    {assignment}\n    response.chunk();\n}}\n");
-        assert!(c4_liveness_fact(&source, 3, "chunk").is_none(), "{assignment}");
+        let source = format!(
+            "fn receive(mut response: wire::Response) {{\n    {assignment}\n    response.chunk();\n}}\n"
+        );
+        assert!(
+            c4_liveness_fact(&source, 3, "chunk").is_none(),
+            "{assignment}"
+        );
     }
 }
 
@@ -445,7 +451,11 @@ fn c4_liveness_fact(source: &str, at: u32, selector: &str) -> Option<String> {
     let dir = tempfile::tempdir().unwrap();
     tree(dir.path());
     put(dir.path(), TARGET, source);
-    let request = Request { selector, package: Some("reader"), file: Some("handler.rs") };
+    let request = Request {
+        selector,
+        package: Some("reader"),
+        file: Some("handler.rs"),
+    };
     prepare(
         dir.path(),
         &[observed(TARGET, source, at)],
@@ -464,10 +474,15 @@ fn a_hidden_gap_never_joins_one_use_site() {
     let sites = |source: &str| {
         let scan = scan(&cancel);
         let tokens = syntax::lex_live(source, &scan).unwrap();
-        rust_uses::uses(source, &tokens, "wire", &scan).unwrap().len()
+        rust_uses::uses(source, &tokens, "wire", &scan)
+            .unwrap()
+            .len()
     };
     assert_eq!(sites("fn f() {\n    wire::Response::bounded(1);\n}\n"), 1);
-    assert_eq!(sites("fn f() {\n    wire::Response\n        ::bounded(1);\n}\n"), 1);
+    assert_eq!(
+        sites("fn f() {\n    wire::Response\n        ::bounded(1);\n}\n"),
+        1
+    );
     for split in [
         "fn f() {\n    wire::/* gap */Response::bounded(1);\n}\n",
         "fn f() {\n    wire::Response::bounded/* gap */(1);\n}\n",

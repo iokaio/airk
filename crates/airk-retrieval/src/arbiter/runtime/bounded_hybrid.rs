@@ -679,7 +679,12 @@ impl Scorer {
         self.score_layer0_cut(input, deadline, cut)
     }
 
-    fn score_layer0_cut(&self, input: &CompiledInput, deadline: Instant, cut: Layer0Cut) -> Result<(Vec<f32>, Vec<Vec<u16>>)> {
+    fn score_layer0_cut(
+        &self,
+        input: &CompiledInput,
+        deadline: Instant,
+        cut: Layer0Cut,
+    ) -> Result<(Vec<f32>, Vec<Vec<u16>>)> {
         crate::native_inference::require_service_compute()?;
         self.profile.validate_native_source()?;
         let binding = self
@@ -897,8 +902,12 @@ impl Scorer {
         Self::open_reviewed_gate(profile, source, profiling_prefix, gate)
     }
 
-    fn open_reviewed_gate(profile: ExecutionProfile, source: &dyn AssetSource,
-        profiling_prefix: Option<&Path>, gate: GraphGate) -> Result<(Self, GraphEvidence)> {
+    fn open_reviewed_gate(
+        profile: ExecutionProfile,
+        source: &dyn AssetSource,
+        profiling_prefix: Option<&Path>,
+        gate: GraphGate,
+    ) -> Result<(Self, GraphEvidence)> {
         let mut scorer = Self::open_gated_graph(profile, source, profiling_prefix, gate)?;
         let evidence = scorer
             .bounded_hybrid
@@ -924,11 +933,9 @@ impl Scorer {
         Self::open_internal(
             profile,
             source,
-            |builder| {
-                match profiling_prefix {
-                    Some(prefix) => Ok(builder.with_profiling(prefix)?),
-                    None => Ok(builder),
-                }
+            |builder| match profiling_prefix {
+                Some(prefix) => Ok(builder.with_profiling(prefix)?),
+                None => Ok(builder),
             },
             OpenMode::BoundedHybrid(Box::new(gate)),
         )?

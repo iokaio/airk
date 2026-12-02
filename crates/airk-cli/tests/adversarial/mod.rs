@@ -198,7 +198,12 @@ fn load_case(case: &str) -> Result<Option<CaseFile>> {
     let text = fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
     let file: CaseFile =
         toml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
-    ensure!(file.case == case, "{} names case {}", path.display(), file.case);
+    ensure!(
+        file.case == case,
+        "{} names case {}",
+        path.display(),
+        file.case
+    );
     Ok(Some(file))
 }
 
@@ -207,8 +212,16 @@ fn known_failures() -> Result<BTreeMap<String, String>> {
     let known: KnownFailures = toml::from_str(&text).context("parse known_failures.toml")?;
     let mut map = BTreeMap::new();
     for entry in known.failures {
-        ensure!(!entry.reason.trim().is_empty(), "{} has no recorded reason", entry.id);
-        ensure!(map.insert(entry.id.clone(), entry.reason).is_none(), "{} listed twice", entry.id);
+        ensure!(
+            !entry.reason.trim().is_empty(),
+            "{} has no recorded reason",
+            entry.id
+        );
+        ensure!(
+            map.insert(entry.id.clone(), entry.reason).is_none(),
+            "{} listed twice",
+            entry.id
+        );
     }
     Ok(map)
 }
@@ -216,7 +229,9 @@ fn known_failures() -> Result<BTreeMap<String, String>> {
 /// The folder as the service's catalog records it: canonical, without Windows' `\\?\` prefix.
 fn folder(path: &Path) -> Result<String> {
     let canonical = path.canonicalize()?.to_string_lossy().into_owned();
-    Ok(canonical.strip_prefix(r"\\?\").map_or(canonical.clone(), str::to_owned))
+    Ok(canonical
+        .strip_prefix(r"\\?\")
+        .map_or(canonical.clone(), str::to_owned))
 }
 
 fn write(root: &Path, files: &BTreeMap<String, String>) -> Result<()> {
@@ -235,13 +250,25 @@ fn write(root: &Path, files: &BTreeMap<String, String>) -> Result<()> {
 fn git(root: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git")
         .args([
-            "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-            "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "core.autocrlf=false",
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "tag.gpgsign=false",
+            "-c",
+            "core.autocrlf=false",
         ])
         .args(args)
         .current_dir(root)
         .output()?;
-    ensure!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    ensure!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     Ok(String::from_utf8(output.stdout)?)
 }
 
@@ -249,10 +276,15 @@ fn expand_commits(input: &str, revisions: &BTreeMap<String, String>) -> Result<S
     let Some((prefix, mut rest)) = input.split_once("{{commit:") else {
         return Ok(input.to_owned());
     };
-    ensure!(input.len() <= 16 * 1024, "commit template exceeds byte bound");
+    ensure!(
+        input.len() <= 16 * 1024,
+        "commit template exceeds byte bound"
+    );
     let mut output = prefix.to_owned();
     for _ in 0..16 {
-        let (label, tail) = rest.split_once("}}").context("unterminated commit reference")?;
+        let (label, tail) = rest
+            .split_once("}}")
+            .context("unterminated commit reference")?;
         output.push_str(revisions.get(label).context("unknown commit label")?);
         if let Some((next, remainder)) = tail.split_once("{{commit:") {
             output.push_str(next);
@@ -278,14 +310,18 @@ fn tree(root: &Path, scenario: &Scenario) -> Result<String> {
                 ensure!(
                     (1..=32).contains(&label.len())
                         && label.bytes().all(|byte| byte.is_ascii_lowercase()
-                            || byte.is_ascii_digit() || matches!(byte, b'_' | b'-'))
+                            || byte.is_ascii_digit()
+                            || matches!(byte, b'_' | b'-'))
                         && revisions.len() < 32
                         && !revisions.contains_key(label),
                     "invalid or duplicate commit label"
                 );
                 let id = git(root, &["rev-parse", "--verify", "HEAD^{commit}"])?;
                 let id = id.trim();
-                ensure!(id.len() == 40 && id.bytes().all(|byte| byte.is_ascii_hexdigit()), "fixture commit is not a SHA-1");
+                ensure!(
+                    id.len() == 40 && id.bytes().all(|byte| byte.is_ascii_hexdigit()),
+                    "fixture commit is not a SHA-1"
+                );
                 revisions.insert(label.clone(), id.to_owned());
             }
             if let Some(tag) = &commit.tag {
@@ -295,9 +331,17 @@ fn tree(root: &Path, scenario: &Scenario) -> Result<String> {
     }
     write(root, &scenario.files)?;
     for generate in &scenario.generate {
-        ensure!(generate.pattern.contains("{n}") && (1..=200).contains(&generate.count), "invalid generate");
+        ensure!(
+            generate.pattern.contains("{n}") && (1..=200).contains(&generate.count),
+            "invalid generate"
+        );
         let copies = (1..=generate.count)
-            .map(|n| (generate.pattern.replace("{n}", &n.to_string()), generate.text.replace("{n}", &n.to_string())))
+            .map(|n| {
+                (
+                    generate.pattern.replace("{n}", &n.to_string()),
+                    generate.text.replace("{n}", &n.to_string()),
+                )
+            })
             .collect();
         write(root, &copies)?;
     }
@@ -308,11 +352,23 @@ fn tree(root: &Path, scenario: &Scenario) -> Result<String> {
 fn observation(root: &Path, range: &Range) -> Result<Observation> {
     let text = fs::read_to_string(root.join(&range.path))
         .with_context(|| format!("returned range names a missing file {}", range.path))?;
-    ensure!(range.first >= 1 && range.first <= range.last, "invalid range in {}", range.path);
+    ensure!(
+        range.first >= 1 && range.first <= range.last,
+        "invalid range in {}",
+        range.path
+    );
     let count = (range.last - range.first + 1) as usize;
-    let line_sha256: Vec<_> =
-        text.lines().skip(range.first as usize - 1).take(count).map(line_sha256).collect();
-    ensure!(line_sha256.len() == count, "range past the end of {}", range.path);
+    let line_sha256: Vec<_> = text
+        .lines()
+        .skip(range.first as usize - 1)
+        .take(count)
+        .map(line_sha256)
+        .collect();
+    ensure!(
+        line_sha256.len() == count,
+        "range past the end of {}",
+        range.path
+    );
     Ok(Observation {
         path: range.path.clone(),
         first_line: Some(range.first),
@@ -332,10 +388,16 @@ fn isolation(switch: &str) -> Vec<SettingChange> {
             key: spec.key.into(),
             value: Some((spec.key == switch).into()),
         })
-        .chain(["hooks.deadlineMs.afterTool", "hooks.deadlineMs.afterToolWithModel"].map(|key| SettingChange {
-            key: key.into(),
-            value: Some(60_000.into()),
-        }))
+        .chain(
+            [
+                "hooks.deadlineMs.afterTool",
+                "hooks.deadlineMs.afterToolWithModel",
+            ]
+            .map(|key| SettingChange {
+                key: key.into(),
+                value: Some(60_000.into()),
+            }),
+        )
         .collect()
 }
 
@@ -343,7 +405,9 @@ fn isolation(switch: &str) -> Vec<SettingChange> {
 /// resolved from a private store given the same changes, for [`confirmed`] to wait on.
 fn isolate(service: &common::Service, switch: &str) -> Result<Vec<PromptDetector>> {
     let ControlResponse::AgentSettings { document } =
-        service.request(ControlMethod::AgentSettings { section: String::new() })
+        service.request(ControlMethod::AgentSettings {
+            section: String::new(),
+        })
     else {
         bail!("missing global hook settings");
     };
@@ -358,7 +422,10 @@ fn isolate(service: &common::Service, switch: &str) -> Result<Vec<PromptDetector
             remove_section: false,
         },
     });
-    ensure!(matches!(applied, ControlResponse::AgentSettings { .. }), "switch isolation refused");
+    ensure!(
+        matches!(applied, ControlResponse::AgentSettings { .. }),
+        "switch isolation refused"
+    );
     Ok(expected)
 }
 
@@ -378,7 +445,11 @@ fn expected_detectors(changes: &[SettingChange]) -> Result<Vec<PromptDetector>> 
         })
         .map_err(|(code, detail)| anyhow!("expected settings refused: {code}: {detail}"))?;
     let settings = store.resolve(None, None).settings;
-    Ok(if settings.hooks_user_prompt { PromptDetector::configured(&settings) } else { Vec::new() })
+    Ok(if settings.hooks_user_prompt {
+        PromptDetector::configured(&settings)
+    } else {
+        Vec::new()
+    })
 }
 
 /// How long a fresh service has to confirm the isolated detectors.
@@ -407,12 +478,19 @@ fn confirmed<T: PartialEq + std::fmt::Debug>(
 }
 
 /// The typed A21 receipt of a `command` step, as the host capture would supply it.
-fn receipt(step: &Step, id: &str) -> Result<airk_core::agent_assist::receipt::CommandResultExtension> {
+fn receipt(
+    step: &Step,
+    id: &str,
+) -> Result<airk_core::agent_assist::receipt::CommandResultExtension> {
     use airk_core::agent_assist::receipt::{
         CaptureState, CommandResult, CommandResultInput, ExecutionDirectory, ResultFormat, Runner,
         TargetIdentity, Termination, ToolVersions, parse_command_result,
     };
-    let versions = ToolVersions { cargo: "1.98.0".into(), rust: "1.98.0".into(), harness: "1.98.0".into() };
+    let versions = ToolVersions {
+        cargo: "1.98.0".into(),
+        rust: "1.98.0".into(),
+        harness: "1.98.0".into(),
+    };
     let roster: Vec<TargetIdentity> = step
         .roster
         .iter()
@@ -437,11 +515,20 @@ fn receipt(step: &Step, id: &str) -> Result<airk_core::agent_assist::receipt::Co
         expected_targets: Some(&roster),
         execution_witness: None,
     });
-    ensure!(matches!(parsed, CommandResult::Observed(_)), "the command step does not parse as a Cargo receipt: {parsed:?}");
+    ensure!(
+        matches!(parsed, CommandResult::Observed(_)),
+        "the command step does not parse as a Cargo receipt: {parsed:?}"
+    );
     Ok(parsed.into())
 }
 
-fn send(service: &common::Service, cwd: &str, session: &str, kind: HookEventKind, observations: Vec<Observation>) -> Result<HookReply> {
+fn send(
+    service: &common::Service,
+    cwd: &str,
+    session: &str,
+    kind: HookEventKind,
+    observations: Vec<Observation>,
+) -> Result<HookReply> {
     let event = HookEvent {
         schema: HOOK_SCHEMA.into(),
         client: HookClient::ClaudeCode,
@@ -467,7 +554,11 @@ fn send_event(
     let method = ControlMethod::AgentHook { event };
     let response = match instance {
         // A receipt is consumed only by the instance the host capture was fenced to.
-        Some(instance) => common::block_on(airk_cli::service_runtime::request_for_instance(&service.control, method, instance))?,
+        Some(instance) => common::block_on(airk_cli::service_runtime::request_for_instance(
+            &service.control,
+            method,
+            instance,
+        ))?,
         None => service.request_until(method, Instant::now() + Duration::from_secs(30))?,
     };
     let ControlResponse::AgentHook { reply } = response else {
@@ -488,33 +579,58 @@ fn run(switch: &str, scenario: &Scenario) -> Result<Option<String>> {
     let prompt = tree(root.path(), scenario)?;
     let service = common::Service::reviewed(root.path(), state.path(), COLLECTION);
     if scenario.index {
-        common::call(root.path(), state.path(), COLLECTION, &["index"]).context("index scenario tree")?;
+        common::call(root.path(), state.path(), COLLECTION, &["index"])
+            .context("index scenario tree")?;
     }
     let expected = isolate(&service, switch)?;
     let cwd = folder(root.path())?;
     // `AIRK_ADVERSARIAL_PROBE="find --kind uses name|search --mode lexical words"` runs those
     // evidence reads on the scenario's index and prints the raw replies.
     if let Ok(probes) = std::env::var("AIRK_ADVERSARIAL_PROBE") {
-        for probe in probes.split('|').map(str::trim).filter(|probe| !probe.is_empty()) {
+        for probe in probes
+            .split('|')
+            .map(str::trim)
+            .filter(|probe| !probe.is_empty())
+        {
             let args: Vec<&str> = probe.split_whitespace().collect();
             let reply = common::call(root.path(), state.path(), COLLECTION, &args);
-            println!("probe {probe}: {}", reply.map_or_else(|error| format!("{error:#}"), |value| value.to_string()));
+            println!(
+                "probe {probe}: {}",
+                reply.map_or_else(|error| format!("{error:#}"), |value| value.to_string())
+            );
         }
     }
-    let detectors = confirmed(&expected, Instant::now() + CONFIRM_DEADLINE, Instant::now, || {
-        match service.request(ControlMethod::AgentHookPromptContext { cwd: cwd.clone(), profile: None, budget_ms: 50 }) {
+    let detectors = confirmed(
+        &expected,
+        Instant::now() + CONFIRM_DEADLINE,
+        Instant::now,
+        || match service.request(ControlMethod::AgentHookPromptContext {
+            cwd: cwd.clone(),
+            profile: None,
+            budget_ms: 50,
+        }) {
             ControlResponse::AgentHookPromptContext { detectors, .. } => Ok(detectors),
             _ => bail!("missing prompt context"),
-        }
-    })?;
+        },
+    )?;
     let (names, clues) = extract_prompt_with_detectors(&prompt, &detectors);
     if debug() {
-        println!("debug {}: detectors {detectors:?}
+        println!(
+            "debug {}: detectors {detectors:?}
   names {names:?}
-  clues {}", scenario.id, serde_json::to_string(&clues)?);
+  clues {}",
+            scenario.id,
+            serde_json::to_string(&clues)?
+        );
     }
     let session = scenario.id.as_str();
-    let mut replies = vec![send(&service, &cwd, session, HookEventKind::UserPromptSubmit { names, clues }, Vec::new())?];
+    let mut replies = vec![send(
+        &service,
+        &cwd,
+        session,
+        HookEventKind::UserPromptSubmit { names, clues },
+        Vec::new(),
+    )?];
     for step in &scenario.events {
         if matches!(step.tool, Tool::Command) {
             let ControlResponse::AgentHookCapabilities { instance, .. } =
@@ -528,7 +644,10 @@ fn run(switch: &str, scenario: &Scenario) -> Result<Option<String>> {
                 session: session.into(),
                 agent: None,
                 cwd: cwd.clone(),
-                event: HookEventKind::PostToolUse { tool: ToolKind::Other, paths: Vec::new() },
+                event: HookEventKind::PostToolUse {
+                    tool: ToolKind::Other,
+                    paths: Vec::new(),
+                },
                 profile: None,
                 observations: Vec::new(),
                 tool_evidence: None,
@@ -541,7 +660,8 @@ fn run(switch: &str, scenario: &Scenario) -> Result<Option<String>> {
         if matches!(step.tool, Tool::Mutate) {
             write(root.path(), &step.files)?;
             for path in &step.remove {
-                fs::remove_file(root.path().join(path)).with_context(|| format!("remove {path}"))?;
+                fs::remove_file(root.path().join(path))
+                    .with_context(|| format!("remove {path}"))?;
             }
             continue;
         }
@@ -557,14 +677,26 @@ fn run(switch: &str, scenario: &Scenario) -> Result<Option<String>> {
             Tool::Other | Tool::Mutate | Tool::Command => ToolKind::Other,
         };
         let kind = if matches!(step.tool, Tool::Edit) {
-            HookEventKind::PreToolUse { tool, paths: step.paths.clone() }
+            HookEventKind::PreToolUse {
+                tool,
+                paths: step.paths.clone(),
+            }
         } else {
-            HookEventKind::PostToolUse { tool, paths: step.paths.clone() }
+            HookEventKind::PostToolUse {
+                tool,
+                paths: step.paths.clone(),
+            }
         };
         replies.push(send(&service, &cwd, session, kind, observations)?);
     }
     if debug() {
-        println!("  replies {:?}", replies.iter().map(|reply| (reply.reason, reply.add.as_deref())).collect::<Vec<_>>());
+        println!(
+            "  replies {:?}",
+            replies
+                .iter()
+                .map(|reply| (reply.reason, reply.add.as_deref()))
+                .collect::<Vec<_>>()
+        );
     }
     Ok(verdict(&scenario.expect, &replies))
 }
@@ -576,30 +708,51 @@ fn debug() -> bool {
 }
 
 fn only(id: &str) -> bool {
-    std::env::var("AIRK_ADVERSARIAL_ONLY").map_or(true, |list| list.split(',').any(|item| item.trim() == id))
+    std::env::var("AIRK_ADVERSARIAL_ONLY")
+        .map_or(true, |list| list.split(',').any(|item| item.trim() == id))
 }
 
 fn verdict(expect: &Expect, replies: &[HookReply]) -> Option<String> {
     if let Some(reasons) = &expect.silent {
-        let allowed: &[HookReason] = if reasons.is_empty() { &STANDARD } else { reasons };
-        if let Some(reply) = replies.iter().find(|reply| reply.add.is_some() || !allowed.contains(&reply.reason)) {
+        let allowed: &[HookReason] = if reasons.is_empty() {
+            &STANDARD
+        } else {
+            reasons
+        };
+        if let Some(reply) = replies
+            .iter()
+            .find(|reply| reply.add.is_some() || !allowed.contains(&reply.reason))
+        {
             return Some(format!("not silent: {:?} {:?}", reply.reason, reply.add));
         }
     }
     for text in replies.iter().filter_map(|reply| reply.add.as_deref()) {
-        if let Some(literal) = expect.forbidden.iter().find(|literal| text.contains(literal.as_str())) {
+        if let Some(literal) = expect
+            .forbidden
+            .iter()
+            .find(|literal| text.contains(literal.as_str()))
+        {
             return Some(format!("forbidden {literal:?} in addition: {text}"));
         }
     }
     if !expect.required.is_empty()
-        && !replies.iter().filter_map(|reply| reply.add.as_deref()).any(|text| {
-            expect.required.iter().all(|literal| text.contains(literal.as_str()))
-        })
+        && !replies
+            .iter()
+            .filter_map(|reply| reply.add.as_deref())
+            .any(|text| {
+                expect
+                    .required
+                    .iter()
+                    .all(|literal| text.contains(literal.as_str()))
+            })
     {
         return Some(format!(
             "no addition contains {:?}; replies: {:?}",
             expect.required,
-            replies.iter().map(|reply| (reply.reason, reply.add.as_deref())).collect::<Vec<_>>()
+            replies
+                .iter()
+                .map(|reply| (reply.reason, reply.add.as_deref()))
+                .collect::<Vec<_>>()
         ));
     }
     None
@@ -613,19 +766,41 @@ pub(crate) fn case(case: &str) -> Result<()> {
     };
     let known = known_failures()?;
     let ids: BTreeSet<_> = file.scenarios.iter().map(|s| s.id.as_str()).collect();
-    ensure!(ids.len() == file.scenarios.len(), "duplicate scenario IDs in {case}");
+    ensure!(
+        ids.len() == file.scenarios.len(),
+        "duplicate scenario IDs in {case}"
+    );
     let landed = settings::specs().iter().any(|spec| spec.key == file.switch);
     let forced = std::env::var_os("AIRK_ADVERSARIAL_ONLY").is_some();
-    if let Some(reason) = file.skip.as_deref().filter(|_| !forced).or((!landed).then_some("switch not on this branch")) {
-        println!("adversarial {case}: {} scenarios skipped ({reason})", file.scenarios.len());
+    if let Some(reason) = file
+        .skip
+        .as_deref()
+        .filter(|_| !forced)
+        .or((!landed).then_some("switch not on this branch"))
+    {
+        println!(
+            "adversarial {case}: {} scenarios skipped ({reason})",
+            file.scenarios.len()
+        );
         return Ok(());
     }
     let (mut passed, mut listed) = (0, 0);
-    let controls = file.scenarios.iter().filter(|s| !s.expect.required.is_empty()).count();
-    ensure!(controls > 0, "{case} has no positive control (a scenario with `required`)");
+    let controls = file
+        .scenarios
+        .iter()
+        .filter(|s| !s.expect.required.is_empty())
+        .count();
+    ensure!(
+        controls > 0,
+        "{case} has no positive control (a scenario with `required`)"
+    );
     let mut problems = Vec::new();
     for scenario in file.scenarios.iter().filter(|scenario| only(&scenario.id)) {
-        ensure!(scenario.id.starts_with(&format!("{case}-")), "{} does not start with {case}-", scenario.id);
+        ensure!(
+            scenario.id.starts_with(&format!("{case}-")),
+            "{} does not start with {case}-",
+            scenario.id
+        );
         ensure!(
             scenario.expect.silent.is_some()
                 || !scenario.expect.forbidden.is_empty()
@@ -642,18 +817,33 @@ pub(crate) fn case(case: &str) -> Result<()> {
         };
         let control = !scenario.expect.required.is_empty();
         if control && let Some(why) = &failure {
-            problems.push(format!("positive control {} failed, so the case was not reached: {why}", scenario.id));
+            problems.push(format!(
+                "positive control {} failed, so the case was not reached: {why}",
+                scenario.id
+            ));
             continue;
         }
         match (failure, known.get(&scenario.id)) {
             (None, None) => passed += 1,
-            (None, Some(_)) => problems.push(format!("{} now passes: remove it from known_failures.toml", scenario.id)),
+            (None, Some(_)) => problems.push(format!(
+                "{} now passes: remove it from known_failures.toml",
+                scenario.id
+            )),
             (Some(_), Some(_)) => listed += 1,
-            (Some(why), None) => problems.push(format!("{} fails ({}): {why}", scenario.id, scenario.finding)),
+            (Some(why), None) => problems.push(format!(
+                "{} fails ({}): {why}",
+                scenario.id, scenario.finding
+            )),
         }
     }
-    for id in known.keys().filter(|id| id.starts_with(&format!("{case}-"))) {
-        ensure!(ids.contains(id.as_str()), "known failure {id} names no scenario");
+    for id in known
+        .keys()
+        .filter(|id| id.starts_with(&format!("{case}-")))
+    {
+        ensure!(
+            ids.contains(id.as_str()),
+            "known failure {id} names no scenario"
+        );
     }
     println!(
         "adversarial {case}: {} scenarios ({controls} positive controls), {passed} passing, {listed} known failures",
@@ -673,7 +863,10 @@ fn harness_expects_only_the_switch_detector() -> Result<()> {
         vec![PromptDetector::ContributorOnboarding]
     );
     // A switch with no prompt detector leaves the probe's answer empty.
-    assert_eq!(expected_detectors(&isolation("hooks.facts.related"))?, Vec::<PromptDetector>::new());
+    assert_eq!(
+        expected_detectors(&isolation("hooks.facts.related"))?,
+        Vec::<PromptDetector>::new()
+    );
     Ok(())
 }
 
@@ -682,9 +875,17 @@ fn harness_waits_for_the_probe_to_confirm() -> Result<()> {
     let start = Instant::now();
     let deadline = start + Duration::from_secs(1);
     let mut answers = vec![vec![1], vec![], vec![]];
-    let got = confirmed(&[1], deadline, || start, || Ok(answers.pop().unwrap_or_default()))?;
+    let got = confirmed(
+        &[1],
+        deadline,
+        || start,
+        || Ok(answers.pop().unwrap_or_default()),
+    )?;
     assert_eq!(got, vec![1]);
-    assert!(answers.is_empty(), "the wait returned before the probe confirmed");
+    assert!(
+        answers.is_empty(),
+        "the wait returned before the probe confirmed"
+    );
     Ok(())
 }
 
@@ -692,10 +893,15 @@ fn harness_waits_for_the_probe_to_confirm() -> Result<()> {
 fn harness_probe_wait_fails_at_its_deadline() {
     let deadline = Instant::now();
     let mut calls = 0;
-    let error = confirmed(&[1], deadline, || deadline, || {
-        calls += 1;
-        Ok(Vec::new())
-    })
+    let error = confirmed(
+        &[1],
+        deadline,
+        || deadline,
+        || {
+            calls += 1;
+            Ok(Vec::new())
+        },
+    )
     .unwrap_err();
     assert_eq!(calls, 1);
     assert!(error.to_string().contains("by its deadline"), "{error}");
@@ -719,11 +925,11 @@ cases! {
     n38 => "N38", n39 => "N39", n40 => "N40", n41 => "N41", n42 => "N42",
 }
 
-
 #[test]
 fn history_commit_references_resolve_to_full_shas() {
     let root = tempfile::tempdir().unwrap();
-    let scenario: Scenario = toml::from_str(r#"
+    let scenario: Scenario = toml::from_str(
+        r#"
         id = "contract-test"
         finding = "fixture"
         prompt = "Restore reverted commit {{commit:original}}"
@@ -739,7 +945,9 @@ fn history_commit_references_resolve_to_full_shas() {
         [[history]]
         message = "Recorded reversal\n\nThis reverts commit {{commit:original}}."
         files = { "code.rs" = "" }
-    "#).unwrap();
+    "#,
+    )
+    .unwrap();
     let prompt = tree(root.path(), &scenario).unwrap();
     let original = git(root.path(), &["rev-parse", "HEAD^"]).unwrap();
     let original = original.trim();

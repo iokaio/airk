@@ -10,70 +10,77 @@
 //! and an `airk_covering_tests` reply are the same facts. Nothing here runs a
 //! test, writes into a repository or denies a tool. Every failure answers
 //! "nothing", which the adapter turns into an empty hook output.
+mod acceptance;
+mod accessibility;
+mod admission;
 #[cfg(test)]
 mod adversarial;
-mod attribution;
-mod admission;
-mod budget;
-mod demo;
-mod evidence;
-mod session_evidence;
-mod frontmatter;
-mod render;
-#[cfg_attr(not(test), allow(dead_code, reason = "Phase 6C installs the consumers"))]
-mod search;
-#[cfg_attr(not(test), allow(dead_code, reason = "Phase 6C installs the consumers"))]
-mod text;
 mod api_docs;
-mod dependency_api;
+mod attribution;
 mod behavior;
-mod covering;
-mod configuration;
+mod budget;
 mod claims;
+mod configuration;
+mod contention;
+mod covering;
+mod data_sinks;
 mod definitions;
+mod demo;
+mod dependency_api;
+mod diagnostic;
 mod doc_links;
+mod evidence;
+mod expectations;
+mod failure_link;
+mod frontmatter;
+mod generated;
+mod layout;
+mod measure_caption;
+mod measures;
+mod obligations;
+mod onboarding;
+mod options;
+mod persisted;
+mod plan_deps;
 mod projection;
 mod proposals;
-mod layout;
-mod obligations;
-mod options;
-mod acceptance;
-mod onboarding;
-mod plan_deps;
-mod contention;
-mod expectations;
 mod prose;
-mod diagnostic;
-mod persisted;
-mod generated;
-mod failure_link;
 mod receipts;
-mod repro;
 mod reconcile;
 mod regression;
+mod render;
+mod repro;
+mod research;
 mod revision_history;
+mod rollout;
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Phase 6C installs the consumers")
+)]
+mod search;
+mod session_evidence;
 mod support;
 mod test_matrix;
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Phase 6C installs the consumers")
+)]
+mod text;
 mod timeline;
-mod research;
-mod accessibility;
-mod measure_caption;
-mod rollout;
 mod units;
-mod measures;
-mod data_sinks;
 use super::{State, open_reads, unix_ms};
+use admission::{admit_after_read, admit_legacy_after_read};
 use airk_core::agent_assist::{
     hook::{HookEvent, HookEventKind, HookReason, HookReply, Observation, SettingsStamp, ToolKind},
     locate::{self, IndexRoot},
     map::{MAP_SCHEMA, MapFocus},
     session::{
         Decision, PersistedSessions, Policy, PromptFinish, PromptUpdate, SessionKey,
-        SessionSummary, Sessions, TaskBoundary, TaskInstall, TaskKind, TaskPayload, TutorialRequest,
+        SessionSummary, Sessions, TaskBoundary, TaskInstall, TaskKind, TaskPayload,
+        TutorialRequest,
     },
     settings::{self, AssistSettings},
 };
-use admission::{admit_after_read, admit_legacy_after_read};
 use covering::covering_after_tool;
 use serde_json::{Map, Value, json};
 use std::{path::Path, sync::Arc};
@@ -94,7 +101,10 @@ pub(super) struct Hooks {
     state_bytes: usize,
     loaded: bool,
     /// `hooks.prefetch`: reads started at a before-tool event, by session, tool and arguments.
-    prefetched: std::collections::BTreeMap<String, tokio::task::JoinHandle<airk_core::service::ControlResponse>>,
+    prefetched: std::collections::BTreeMap<
+        String,
+        tokio::task::JoinHandle<airk_core::service::ControlResponse>,
+    >,
     /// After-read resolution gate (decisions A16 and A17), shared by C2 and C3.
     generated: Arc<generated::Gate>,
     receipts: receipts::Cache,
@@ -116,7 +126,8 @@ impl Hooks {
             return;
         }
         self.loaded = true;
-        if let Ok(Some(bytes)) = airk_ipc::private_record::read_private(control, STATE_FILE, self.state_limit())
+        if let Ok(Some(bytes)) =
+            airk_ipc::private_record::read_private(control, STATE_FILE, self.state_limit())
             && let Ok(state) = serde_json::from_slice::<PersistedSessions>(&bytes)
             && let Ok(sessions) = Sessions::restore(&self.policy, state, seconds())
         {
@@ -125,15 +136,29 @@ impl Hooks {
     }
 
     fn state_limit(&self) -> usize {
-        if self.state_bytes == 0 { MAX_STATE_BYTES } else { self.state_bytes.max(MAX_STATE_BYTES) }
+        if self.state_bytes == 0 {
+            MAX_STATE_BYTES
+        } else {
+            self.state_bytes.max(MAX_STATE_BYTES)
+        }
     }
 
     fn save(&self, control: &Path) {
-        let limit = if self.state_bytes == 0 { MAX_STATE_BYTES } else { self.state_bytes };
+        let limit = if self.state_bytes == 0 {
+            MAX_STATE_BYTES
+        } else {
+            self.state_bytes
+        };
         if let Ok(bytes) = serde_json::to_vec(&self.sessions.persisted())
             && bytes.len() <= limit
         {
-            let _ = airk_ipc::private_record::write_private(control, STATE_FILE, &bytes, self.state_limit(), true);
+            let _ = airk_ipc::private_record::write_private(
+                control,
+                STATE_FILE,
+                &bytes,
+                self.state_limit(),
+                true,
+            );
         }
     }
 }
@@ -156,8 +181,14 @@ impl airk_core::agent_assist::settings::SettingsIo for PrivateSettingsIo {
     }
     fn write(&self, _: &Path, bytes: &[u8]) -> std::io::Result<()> {
         use airk_core::agent_assist::settings::{MAX_FILE_BYTES, SETTINGS_FILE};
-        airk_ipc::private_record::write_private(&self.root, SETTINGS_FILE, bytes, MAX_FILE_BYTES, true)
-            .map_err(|error| std::io::Error::other(format!("{error:#}")))
+        airk_ipc::private_record::write_private(
+            &self.root,
+            SETTINGS_FILE,
+            bytes,
+            MAX_FILE_BYTES,
+            true,
+        )
+        .map_err(|error| std::io::Error::other(format!("{error:#}")))
     }
 }
 
@@ -166,7 +197,9 @@ pub(super) fn install_settings(control: &Path) {
     use airk_core::agent_assist::settings::{SETTINGS_FILE, Store, install};
     install(std::sync::Arc::new(Store::with_io(
         control.join(SETTINGS_FILE),
-        Box::new(PrivateSettingsIo { root: control.to_path_buf() }),
+        Box::new(PrivateSettingsIo {
+            root: control.to_path_buf(),
+        }),
     )));
 }
 
@@ -174,8 +207,12 @@ pub(super) fn install_settings(control: &Path) {
 pub(super) fn settings_read(section: &str) -> airk_core::service::ControlResponse {
     use airk_core::service::ControlResponse;
     match airk_core::agent_assist::settings::store() {
-        Some(store) => ControlResponse::AgentSettings { document: store.document(section) },
-        None => ControlResponse::Failure { code: "agent_settings_unavailable".into() },
+        Some(store) => ControlResponse::AgentSettings {
+            document: store.document(section),
+        },
+        None => ControlResponse::Failure {
+            code: "agent_settings_unavailable".into(),
+        },
     }
 }
 
@@ -184,7 +221,9 @@ pub(super) fn settings_apply(
 ) -> airk_core::service::ControlResponse {
     use airk_core::service::ControlResponse;
     let Some(store) = airk_core::agent_assist::settings::store() else {
-        return ControlResponse::Failure { code: "agent_settings_unavailable".into() };
+        return ControlResponse::Failure {
+            code: "agent_settings_unavailable".into(),
+        };
     };
     match store.apply(request) {
         Ok(document) => ControlResponse::AgentSettings { document },
@@ -194,7 +233,9 @@ pub(super) fn settings_apply(
 
 /// The user's silent folders; none when the file is absent or unreadable.
 pub(super) fn silent_folders(control: &Path) -> Vec<String> {
-    let Ok(Some(bytes)) = airk_ipc::private_record::read_private(control, SILENT_FILE, MAX_SILENT_BYTES) else {
+    let Ok(Some(bytes)) =
+        airk_ipc::private_record::read_private(control, SILENT_FILE, MAX_SILENT_BYTES)
+    else {
         return Vec::new();
     };
     serde_json::from_slice::<Value>(&bytes)
@@ -244,8 +285,19 @@ pub(super) async fn event(state: &Arc<State>, event: HookEvent) -> HookReply {
         .take()
         .unwrap_or_else(|| settings::resolve(profile.as_deref(), None));
     outcome.reply.settings = Some(SettingsStamp::of(&resolved));
-    failure.trace(&state.control_root, &traced, &resolved.settings.failure_link, resolved.settings.shadow);
-    trace(&state.control_root, &resolved, &traced, &outcome, started.elapsed());
+    failure.trace(
+        &state.control_root,
+        &traced,
+        &resolved.settings.failure_link,
+        resolved.settings.shadow,
+    );
+    trace(
+        &state.control_root,
+        &resolved,
+        &traced,
+        &outcome,
+        started.elapsed(),
+    );
     outcome.reply
 }
 
@@ -260,7 +312,12 @@ struct Outcome {
 
 impl Outcome {
     fn plain(reply: HookReply) -> Self {
-        Self { reply, resolved: None, shadowed: None, ranking: Vec::new() }
+        Self {
+            reply,
+            resolved: None,
+            shadowed: None,
+            ranking: Vec::new(),
+        }
     }
 }
 
@@ -296,9 +353,13 @@ fn trace(
         "label": resolved.settings.trace_label,
     });
     if !outcome.ranking.is_empty() {
-        let mut ranking=outcome.ranking.clone();
-        if added.is_none(){for item in &mut ranking {item["selected"]=Value::Null;}}
-        record["ranking"]=Value::Array(ranking);
+        let mut ranking = outcome.ranking.clone();
+        if added.is_none() {
+            for item in &mut ranking {
+                item["selected"] = Value::Null;
+            }
+        }
+        record["ranking"] = Value::Array(ranking);
     }
     if level == "full"
         && let Some(text) = added
@@ -319,16 +380,25 @@ fn append_trace(control: &Path, line: &str) {
 fn append_private_trace(control: &Path, name: &str, older: &str, line: &str) {
     use std::io::Write;
     static TRACE_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let Ok(_write) = TRACE_WRITE.lock() else { return };
+    let Ok(_write) = TRACE_WRITE.lock() else {
+        return;
+    };
     let path = control.join(name);
     match std::fs::symlink_metadata(&path) {
         Ok(meta) => {
-            if !meta.file_type().is_file() || airk_ipc::private_record::private_file(&path).is_err() {
+            if !meta.file_type().is_file() || airk_ipc::private_record::private_file(&path).is_err()
+            {
                 return;
             }
             if meta.len() > MAX_TRACE_BYTES {
                 let _ = std::fs::rename(&path, control.join(older));
-                let _ = airk_ipc::private_record::write_private(control, name, line.as_bytes(), line.len(), false);
+                let _ = airk_ipc::private_record::write_private(
+                    control,
+                    name,
+                    line.as_bytes(),
+                    line.len(),
+                    false,
+                );
                 return;
             }
             if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(&path) {
@@ -336,7 +406,13 @@ fn append_private_trace(control: &Path, name: &str, older: &str, line: &str) {
             }
         }
         Err(_) => {
-            let _ = airk_ipc::private_record::write_private(control, name, line.as_bytes(), line.len(), false);
+            let _ = airk_ipc::private_record::write_private(
+                control,
+                name,
+                line.as_bytes(),
+                line.len(),
+                false,
+            );
         }
     }
 }
@@ -407,13 +483,28 @@ fn prefetch_key(key: &SessionKey, tool: &str, arguments: &Map<String, Value>) ->
 const MAX_PREFETCH: usize = 64;
 
 /// Resolve the index and working root identically for prompt settings and generated hints.
-async fn hook_folder(state: &State, cwd: &str) -> anyhow::Result<Option<(locate::Located, String, Option<session_evidence::IndexSource>)>> {
+async fn hook_folder(
+    state: &State,
+    cwd: &str,
+) -> anyhow::Result<
+    Option<(
+        locate::Located,
+        String,
+        Option<session_evidence::IndexSource>,
+    )>,
+> {
     let sources = open_reads::catalog_sources(state).await?;
-    let roots: Vec<IndexRoot> = sources.iter().flat_map(|source| {
-        let index = source.index_id.to_string();
-        std::iter::once(&source.canonical_path).chain(&source.aliases)
-            .map(move |root| IndexRoot { index: index.clone(), root: root.clone() })
-    })
+    let roots: Vec<IndexRoot> = sources
+        .iter()
+        .flat_map(|source| {
+            let index = source.index_id.to_string();
+            std::iter::once(&source.canonical_path)
+                .chain(&source.aliases)
+                .map(move |root| IndexRoot {
+                    index: index.clone(),
+                    root: root.clone(),
+                })
+        })
         .collect();
     let located = |folder: locate::Located, root| {
         let source = session_evidence::index_source(&sources, &folder);
@@ -430,17 +521,28 @@ async fn hook_folder(state: &State, cwd: &str) -> anyhow::Result<Option<(locate:
 
 /// A64-W read-only probe for the adapter. The event subsequently rechecks settings and root.
 pub(super) async fn prompt_context(
-    state: &State, cwd: &str, profile: Option<&str>, budget_ms: u8,
+    state: &State,
+    cwd: &str,
+    profile: Option<&str>,
+    budget_ms: u8,
 ) -> Vec<airk_core::agent_assist::hook::PromptDetector> {
     use airk_core::agent_assist::hook::{MAX_FIELD_BYTES, PromptDetector};
     if !(1..=50).contains(&budget_ms)
-        || cwd.is_empty() || cwd.len() > MAX_FIELD_BYTES || cwd.chars().any(char::is_control)
-        || profile.is_some_and(|name| name.is_empty() || name.len() > 64
-            || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte)))
+        || cwd.is_empty()
+        || cwd.len() > MAX_FIELD_BYTES
+        || cwd.chars().any(char::is_control)
+        || profile.is_some_and(|name| {
+            name.is_empty()
+                || name.len() > 64
+                || !name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+        })
     {
         return Vec::new();
     }
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(u64::from(budget_ms));
+    let deadline =
+        tokio::time::Instant::now() + std::time::Duration::from_millis(u64::from(budget_ms));
     generated::within(deadline, async {
         if in_silenced_folder(&state.control_root, cwd) {
             return Vec::new();
@@ -453,7 +555,9 @@ pub(super) async fn prompt_context(
             return Vec::new();
         }
         PromptDetector::configured(&resolved.settings)
-    }).await.unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 pub(super) fn command_receipts_enabled() -> bool {
@@ -465,11 +569,19 @@ pub(super) fn failure_link_enabled() -> bool {
     settings::resolve(None, None).settings.failure_link != "off"
 }
 
-async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link::Note) -> anyhow::Result<Outcome> {
+async fn answer(
+    state: &Arc<State>,
+    event: HookEvent,
+    failure: &mut failure_link::Note,
+) -> anyhow::Result<Outcome> {
     let started = tokio::time::Instant::now();
     event.validate()?;
     let control = state.control_root.clone();
-    let key = SessionKey { client: event.client, session: event.session.clone(), agent: event.agent.clone() };
+    let key = SessionKey {
+        client: event.client,
+        session: event.session.clone(),
+        agent: event.agent.clone(),
+    };
     let now = seconds();
     let profile = event.profile.as_deref();
     let is_prompt = matches!(&event.event, HookEventKind::UserPromptSubmit { .. });
@@ -480,16 +592,25 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
     // Observe edit and lifetime boundaries even when their ordinary reply is disabled.
     if matches!(
         event.event,
-        HookEventKind::PreToolUse { tool: ToolKind::Edit, .. }
-            | HookEventKind::PostToolUse { tool: ToolKind::Edit, .. }
-            | HookEventKind::SessionEnd
-            | HookEventKind::SessionStart { source: airk_core::agent_assist::hook::StartSource::Clear }
-    ) && let Ok(mut hooks) = state.agent_hooks.lock() {
+        HookEventKind::PreToolUse {
+            tool: ToolKind::Edit,
+            ..
+        } | HookEventKind::PostToolUse {
+            tool: ToolKind::Edit,
+            ..
+        } | HookEventKind::SessionEnd
+            | HookEventKind::SessionStart {
+                source: airk_core::agent_assist::hook::StartSource::Clear
+            }
+    ) && let Ok(mut hooks) = state.agent_hooks.lock()
+    {
         hooks.receipts.note_event(&key, &event.event, &event.cwd);
         if matches!(
             event.event,
             HookEventKind::SessionEnd
-                | HookEventKind::SessionStart { source: airk_core::agent_assist::hook::StartSource::Clear }
+                | HookEventKind::SessionStart {
+                    source: airk_core::agent_assist::hook::StartSource::Clear
+                }
         ) {
             let boundary = if matches!(event.event, HookEventKind::SessionEnd) {
                 TaskBoundary::End
@@ -505,20 +626,27 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
         // A lazy state load must not replace the generation captured during intake.
         hooks.load(&control);
         let policy = hooks.policy.clone();
-        hooks.sessions.begin_hook_prompt(&key, &event.cwd, &policy, now)
+        hooks
+            .sessions
+            .begin_hook_prompt(&key, &event.cwd, &policy, now)
     } else {
         None
     };
     if matches!(
         event.event,
-        HookEventKind::PreToolUse { tool: ToolKind::Edit, .. }
-            | HookEventKind::PostToolUse { tool: ToolKind::Edit, .. }
-            | HookEventKind::PreCompact
+        HookEventKind::PreToolUse {
+            tool: ToolKind::Edit,
+            ..
+        } | HookEventKind::PostToolUse {
+            tool: ToolKind::Edit,
+            ..
+        } | HookEventKind::PreCompact
             | HookEventKind::SessionStart {
                 source: airk_core::agent_assist::hook::StartSource::Compact
                     | airk_core::agent_assist::hook::StartSource::Clear,
             }
-    ) && let Ok(mut hooks) = state.agent_hooks.lock() {
+    ) && let Ok(mut hooks) = state.agent_hooks.lock()
+    {
         if matches!(
             event.event,
             HookEventKind::PreCompact
@@ -548,13 +676,28 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
         None
     };
     let prompt_silenced = is_prompt && in_silenced_folder(&control, &event.cwd);
-    let first = settings::resolve(profile, prompt_folder.as_ref().map(|(folder, _, _)| folder.root.as_str()));
+    let first = settings::resolve(
+        profile,
+        prompt_folder
+            .as_ref()
+            .map(|(folder, _, _)| folder.root.as_str()),
+    );
     let s = first.settings.clone();
     let policy = hook_policy(&s);
-    let plain = |reply: HookReply| Ok(Outcome { reply, resolved: Some(first.clone()), shadowed: None, ranking: Vec::new() });
+    let plain = |reply: HookReply| {
+        Ok(Outcome {
+            reply,
+            resolved: Some(first.clone()),
+            shadowed: None,
+            ranking: Vec::new(),
+        })
+    };
     if !event_enabled(&s, &event.event) {
         if let Some(permit) = prompt_permit {
-            let mut hooks = state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
+            let mut hooks = state
+                .agent_hooks
+                .lock()
+                .map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
             if hooks.sessions.finish_hook_prompt(
                 &key,
                 permit,
@@ -575,7 +718,10 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
     let ticket;
     // Session bookkeeping that needs no index: prompts, compaction and the end of a session.
     {
-        let mut hooks = state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
+        let mut hooks = state
+            .agent_hooks
+            .lock()
+            .map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
         hooks.policy = policy.clone();
         hooks.state_bytes = settings::usize_of(s.session_state_bytes);
         hooks.load(&control);
@@ -585,7 +731,9 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
         match &event.event {
             HookEventKind::SessionEnd => {
                 hooks.sessions.end(&key);
-                hooks.prefetched.retain(|k, _| !k.starts_with(&format!("{key:?}|")));
+                hooks
+                    .prefetched
+                    .retain(|k, _| !k.starts_with(&format!("{key:?}|")));
                 hooks.save(&control);
                 return plain(HookReply::nothing(HookReason::Ended));
             }
@@ -604,7 +752,9 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
                 };
                 let mut install = Vec::new();
                 if let Some((_, root, _)) = &prompt_folder {
-                    if s.fact_command_receipts && let Some(name) = clues.receipt_test() {
+                    if s.fact_command_receipts
+                        && let Some(name) = clues.receipt_test()
+                    {
                         install.push(TaskInstall {
                             root,
                             payload: TaskPayload::TestReceipt(name.to_owned()),
@@ -651,13 +801,17 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
                             payload: TaskPayload::ConfigurationLaunch(launch.to_owned()),
                         });
                     }
-                    if s.fact_reverted_change && let Some(revision) = clues.restore_reverted() {
+                    if s.fact_reverted_change
+                        && let Some(revision) = clues.restore_reverted()
+                    {
                         install.push(TaskInstall {
                             root,
                             payload: TaskPayload::RestoreReverted(revision.to_owned()),
                         });
                     }
-                    if s.fact_finding_review && let Some(payload) = TaskPayload::finding_review(clues) {
+                    if s.fact_finding_review
+                        && let Some(payload) = TaskPayload::finding_review(clues)
+                    {
                         install.push(TaskInstall { root, payload });
                     }
                     if s.fact_upgrade_path
@@ -676,7 +830,9 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
                     {
                         install.push(TaskInstall { root, payload });
                     }
-                    if s.fact_release_parameters && let Some(tag) = clues.tutorial_release() {
+                    if s.fact_release_parameters
+                        && let Some(tag) = clues.tutorial_release()
+                    {
                         install.push(TaskInstall {
                             root,
                             payload: TaskPayload::Tutorial(TutorialRequest {
@@ -686,7 +842,9 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
                             }),
                         });
                     }
-                    if s.fact_repro_steps && let Some(selector) = clues.repro_selector() {
+                    if s.fact_repro_steps
+                        && let Some(selector) = clues.repro_selector()
+                    {
                         install.push(TaskInstall {
                             root,
                             payload: TaskPayload::Reproduction(selector.to_owned()),
@@ -798,7 +956,9 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
                         });
                     }
                     // N5 (decision A37): one named field for an explicit data-handling review.
-                    if s.fact_data_sinks && let Some(field) = clues.data_handling_field() {
+                    if s.fact_data_sinks
+                        && let Some(field) = clues.data_handling_field()
+                    {
                         install.push(TaskInstall {
                             root,
                             payload: TaskPayload::DataHandling(field.to_owned()),
@@ -815,7 +975,10 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
                     {
                         install.push(TaskInstall {
                             root,
-                            payload: TaskPayload::RolloutReview([first.to_owned(), second.to_owned()]),
+                            payload: TaskPayload::RolloutReview([
+                                first.to_owned(),
+                                second.to_owned(),
+                            ]),
                         });
                     }
                     if s.fact_persisted_formats && clues.changes_encoding() {
@@ -835,10 +998,14 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
                             },
                         });
                     }
-                    if s.fact_contributor_pins && let Some(component) = clues.contributor_scope() {
+                    if s.fact_contributor_pins
+                        && let Some(component) = clues.contributor_scope()
+                    {
                         install.push(TaskInstall {
                             root,
-                            payload: TaskPayload::ContributorOnboarding(component.map(str::to_owned)),
+                            payload: TaskPayload::ContributorOnboarding(
+                                component.map(str::to_owned),
+                            ),
                         });
                     }
                     // N37 (decision A53): an explicit decision-summary request for this root.
@@ -913,7 +1080,15 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
                 let current_prompt = finish == PromptFinish::Tasks;
                 if current_prompt && let Some((folder, root, _)) = &prompt_folder {
                     if !prompt_silenced {
-                        session_evidence::note_prompt(&mut hooks.sessions, &policy, &key, root, folder, &event.cwd, clues);
+                        session_evidence::note_prompt(
+                            &mut hooks.sessions,
+                            &policy,
+                            &key,
+                            root,
+                            folder,
+                            &event.cwd,
+                            clues,
+                        );
                     }
                     if s.fact_diagnostic_branches {
                         hooks.sessions.set_diagnose_root(&key, root, clues);
@@ -998,7 +1173,10 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
     let receipt_deadline = started + std::time::Duration::from_millis(s.deadline_after_tool_ms);
     let reply = match &event.event {
         HookEventKind::UserPromptSubmit { .. } => {
-            let working = locate::Located { root: working_root, ..folder };
+            let working = locate::Located {
+                root: working_root,
+                ..folder
+            };
             Box::pin(receipts::after_event(&cx, &working, None, receipt_deadline))
                 .await
                 .unwrap_or_else(|| HookReply::nothing(HookReason::Observed))
@@ -1018,7 +1196,8 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
             if !s.fact_subagent_map {
                 HookReply::nothing(HookReason::Disabled)
             } else {
-                let focus = MapFocus::for_agent_type_with(agent_type.as_deref(), &s.map_explore_words);
+                let focus =
+                    MapFocus::for_agent_type_with(agent_type.as_deref(), &s.map_explore_words);
                 map_at_start(&cx, &folder, focus, false).await?
             }
         }
@@ -1026,17 +1205,31 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
             let inside = inside_paths(paths, &event.cwd, &folder.index, &working_root);
             if s.prefetch {
                 prefetch(&cx, *tool, &folder.index, &inside);
-                if (*tool == ToolKind::Edit || (*tool == ToolKind::Read && s.covering_on_read)) && s.fact_covering
-                    && let Some(target) = inside.first() {
+                if (*tool == ToolKind::Edit || (*tool == ToolKind::Read && s.covering_on_read))
+                    && s.fact_covering
+                    && let Some(target) = inside.first()
+                {
                     covering::prefetch_ranking(&cx, &folder.index, &working_root, target);
                 }
             }
-            if link_enabled && s.failure_link != "off"
+            if link_enabled
+                && s.failure_link != "off"
                 && let Some(id) = failure_link::start_id(&event)
             {
-                let working = locate::Located { root: working_root, ..folder };
-                failure.reason = Box::pin(failure_link::record_start(&cx, &working, id, failure, receipt_deadline))
-                    .await.err().unwrap_or(failure_link::Reason::NoCandidate);
+                let working = locate::Located {
+                    root: working_root,
+                    ..folder
+                };
+                failure.reason = Box::pin(failure_link::record_start(
+                    &cx,
+                    &working,
+                    id,
+                    failure,
+                    receipt_deadline,
+                ))
+                .await
+                .err()
+                .unwrap_or(failure_link::Reason::NoCandidate);
             }
             HookReply::nothing(HookReason::Observed)
         }
@@ -1044,7 +1237,10 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
             let inside = inside_paths(paths, &event.cwd, &folder.index, &working_root);
             let mut returned = Vec::new();
             let mut diagnostic = Vec::new();
-            if !event.observations.is_empty() || event.tool_evidence.is_some() || *tool == ToolKind::Edit {
+            if !event.observations.is_empty()
+                || event.tool_evidence.is_some()
+                || *tool == ToolKind::Edit
+            {
                 let mut hooks = state
                     .agent_hooks
                     .lock()
@@ -1056,8 +1252,19 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
                 if let Some(evidence) = &event.tool_evidence
                     && hooks.sessions.ticket(&key).as_ref() == cx.ticket.as_ref()
                 {
-                    for candidate in session_evidence::tool_candidates(&event, evidence, &folder, &working_root, source) {
-                        hooks.sessions.note_session_evidence(&policy, &key, &working_root, candidate);
+                    for candidate in session_evidence::tool_candidates(
+                        &event,
+                        evidence,
+                        &folder,
+                        &working_root,
+                        source,
+                    ) {
+                        hooks.sessions.note_session_evidence(
+                            &policy,
+                            &key,
+                            &working_root,
+                            candidate,
+                        );
                     }
                 }
                 for item in &event.observations {
@@ -1075,9 +1282,17 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
                             returned.push(item.clone());
                             if s.fact_research_sources
                                 && hooks.sessions.ticket(&key).as_ref() == cx.ticket.as_ref()
-                                && hooks.sessions.task_slot(&key, TaskKind::Research, &working_root).is_some()
+                                && hooks
+                                    .sessions
+                                    .task_slot(&key, TaskKind::Research, &working_root)
+                                    .is_some()
                             {
-                                hooks.sessions.note_research_read(&policy, &key, &working_root, &item);
+                                hooks.sessions.note_research_read(
+                                    &policy,
+                                    &key,
+                                    &working_root,
+                                    &item,
+                                );
                             }
                         }
                         hooks
@@ -1086,14 +1301,38 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
                     }
                 }
             }
-            let folder = locate::Located { root: working_root, ..folder };
+            let folder = locate::Located {
+                root: working_root,
+                ..folder
+            };
             let mut link_reply = None;
             if link_enabled && s.failure_link != "off" {
-                if let Some(airk_core::agent_assist::hook::failure_link::FailureLinkEvidence::Edit { ranges }) = &event.failure_link {
-                    failure.reason = Box::pin(failure_link::record_edit(&cx, &folder, ranges, failure, receipt_deadline))
-                        .await.err().unwrap_or(failure_link::Reason::NoCandidate);
+                if let Some(
+                    airk_core::agent_assist::hook::failure_link::FailureLinkEvidence::Edit {
+                        ranges,
+                    },
+                ) = &event.failure_link
+                {
+                    failure.reason = Box::pin(failure_link::record_edit(
+                        &cx,
+                        &folder,
+                        ranges,
+                        failure,
+                        receipt_deadline,
+                    ))
+                    .await
+                    .err()
+                    .unwrap_or(failure_link::Reason::NoCandidate);
                 } else if *tool == ToolKind::Other {
-                    match Box::pin(failure_link::finish(&cx, &folder, &event, failure, receipt_deadline)).await {
+                    match Box::pin(failure_link::finish(
+                        &cx,
+                        &folder,
+                        &event,
+                        failure,
+                        receipt_deadline,
+                    ))
+                    .await
+                    {
                         Ok(reply) => link_reply = reply,
                         Err(reason) => failure.reason = reason,
                     }
@@ -1102,7 +1341,13 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
             if let Some(reply) = link_reply {
                 reply
             } else if let Some(result) = &event.command_result
-                && let Some(reply) = Box::pin(receipts::after_event(&cx, &folder, Some(result), receipt_deadline)).await
+                && let Some(reply) = Box::pin(receipts::after_event(
+                    &cx,
+                    &folder,
+                    Some(result),
+                    receipt_deadline,
+                ))
+                .await
             {
                 reply
             } else {
@@ -1115,9 +1360,19 @@ async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link
     let ranking = cx.ranking.into_inner().unwrap_or_default();
     // Shadow mode: everything was decided and recorded, but nothing reaches the session.
     if s.shadow && reply.reason == HookReason::Added {
-        return Ok(Outcome { shadowed: reply.add, reply: HookReply::nothing(HookReason::Shadow), resolved: Some(resolved), ranking });
+        return Ok(Outcome {
+            shadowed: reply.add,
+            reply: HookReply::nothing(HookReason::Shadow),
+            resolved: Some(resolved),
+            ranking,
+        });
     }
-    Ok(Outcome { reply, resolved: Some(resolved), shadowed: None, ranking })
+    Ok(Outcome {
+        reply,
+        resolved: Some(resolved),
+        shadowed: None,
+        ranking,
+    })
 }
 
 fn clear_receipts_at_ticket(
@@ -1161,11 +1416,18 @@ fn model_allowed(state: &Arc<State>, s: &AssistSettings) -> bool {
 
 /// Paths inside the working tree, relative to its top, which is also their indexed path.
 fn inside_paths(paths: &[String], cwd: &str, index: &str, working_root: &str) -> Vec<String> {
-    let tree = IndexRoot { index: index.to_owned(), root: working_root.to_owned() };
+    let tree = IndexRoot {
+        index: index.to_owned(),
+        root: working_root.to_owned(),
+    };
     paths
         .iter()
         .filter_map(|path| {
-            let absolute = if Path::new(path).is_absolute() { path.clone() } else { format!("{cwd}/{path}") };
+            let absolute = if Path::new(path).is_absolute() {
+                path.clone()
+            } else {
+                format!("{cwd}/{path}")
+            };
             locate::locate(std::slice::from_ref(&tree), &absolute, case_insensitive())
                 .map(|found| found.relative)
                 .filter(|relative| !relative.is_empty())
@@ -1195,7 +1457,11 @@ fn observed_relative(path: &str, cwd: &str, index: &str, working_root: &str) -> 
 }
 
 /// The arguments of the read an after-tool event makes for `tool` on `relative`.
-fn after_tool_read(cx: &Context<'_>, tool: ToolKind, relative: &str) -> Option<(&'static str, Map<String, Value>)> {
+fn after_tool_read(
+    cx: &Context<'_>,
+    tool: ToolKind,
+    relative: &str,
+) -> Option<(&'static str, Map<String, Value>)> {
     let mut arguments = Map::new();
     let name = match tool {
         ToolKind::Edit => {
@@ -1217,25 +1483,47 @@ fn after_tool_read(cx: &Context<'_>, tool: ToolKind, relative: &str) -> Option<(
 
 /// `hooks.prefetch`: start the after-tool read now, so the after-tool event collects it.
 fn prefetch(cx: &Context<'_>, tool: ToolKind, index: &str, inside: &[String]) {
-    let Some(relative) = inside.first() else { return };
-    let Some((name, arguments)) = after_tool_read(cx, tool, relative) else { return };
+    let Some(relative) = inside.first() else {
+        return;
+    };
+    let Some((name, arguments)) = after_tool_read(cx, tool, relative) else {
+        return;
+    };
     let id = prefetch_key(cx.key, name, &arguments);
-    start_prefetch(cx,index,name,arguments,id);
+    start_prefetch(cx, index, name, arguments, id);
 }
 
-fn start_prefetch(cx: &Context<'_>, index: &str, name: &str, arguments: Map<String,Value>, id:String) {
+fn start_prefetch(
+    cx: &Context<'_>,
+    index: &str,
+    name: &str,
+    arguments: Map<String, Value>,
+    id: String,
+) {
     let state = cx.state.clone();
     let call = open_call(index, name, arguments);
-    spawn_prefetch(cx,id,async move { open_reads::response(&state,call).await });
+    spawn_prefetch(
+        cx,
+        id,
+        async move { open_reads::response(&state, call).await },
+    );
 }
 
-fn spawn_prefetch(cx: &Context<'_>, id:String, job: impl std::future::Future<Output=airk_core::service::ControlResponse> + Send + 'static) {
-    let Ok(mut hooks) = cx.state.agent_hooks.lock() else { return };
+fn spawn_prefetch(
+    cx: &Context<'_>,
+    id: String,
+    job: impl std::future::Future<Output = airk_core::service::ControlResponse> + Send + 'static,
+) {
+    let Ok(mut hooks) = cx.state.agent_hooks.lock() else {
+        return;
+    };
     if hooks.prefetched.contains_key(&id) {
         return;
     }
     while hooks.prefetched.len() >= MAX_PREFETCH {
-        let Some(oldest) = hooks.prefetched.keys().next().cloned() else { break };
+        let Some(oldest) = hooks.prefetched.keys().next().cloned() else {
+            break;
+        };
         if let Some(handle) = hooks.prefetched.remove(&oldest) {
             handle.abort();
         }
@@ -1266,12 +1554,23 @@ async fn read_within(
     deadline: std::time::Duration,
 ) -> Option<airk_core::service::ControlResponse> {
     let id = prefetch_key(cx.key, tool, &arguments);
-    let ready = cx.state.agent_hooks.lock().ok().and_then(|mut hooks| hooks.prefetched.remove(&id));
+    let ready = cx
+        .state
+        .agent_hooks
+        .lock()
+        .ok()
+        .and_then(|mut hooks| hooks.prefetched.remove(&id));
     match ready {
-        Some(handle) => tokio::time::timeout(deadline, handle).await.ok().and_then(Result::ok),
-        None => tokio::time::timeout(deadline, open_reads::response(cx.state, open_call(index, tool, arguments)))
+        Some(handle) => tokio::time::timeout(deadline, handle)
             .await
-            .ok(),
+            .ok()
+            .and_then(Result::ok),
+        None => tokio::time::timeout(
+            deadline,
+            open_reads::response(cx.state, open_call(index, tool, arguments)),
+        )
+        .await
+        .ok(),
     }
 }
 
@@ -1332,19 +1631,31 @@ async fn after_tool(
                 .collect();
             if tool == ToolKind::Read && s.fact_generated_owner && !read_inside.is_empty() {
                 window_shared = true;
-                let outcome =
-                    Box::pin(generated::after_read(cx, &folder.index, &folder.root, &read_inside, deadline))
-                        .await;
+                let outcome = Box::pin(generated::after_read(
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await;
                 // Any C2 failure falls through to the ordinary path.
                 if generated::ends_event(&outcome) {
                     return outcome;
                 }
             }
             // C3 claims the shared window only if this turn and read are candidates.
-            if tool == ToolKind::Read && s.fact_configuration_overrides && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_configuration_overrides
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(configuration::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1352,10 +1663,17 @@ async fn after_tool(
                 }
             }
             // N8 (decision A20) claims the shared window only for an explicit fact-check turn.
-            if tool == ToolKind::Read && s.fact_claim_sources && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_claim_sources
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(claims::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1381,10 +1699,17 @@ async fn after_tool(
                 }
             }
             // N20 (decision A18) claims the shared window only for an explicit behavior question.
-            if tool == ToolKind::Read && s.fact_profile_conditionals && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_profile_conditionals
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(behavior::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1392,10 +1717,17 @@ async fn after_tool(
                 }
             }
             // N19 (decision A27) claims the shared window only for an explicit definition request.
-            if tool == ToolKind::Read && s.fact_term_definitions && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_term_definitions
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(definitions::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1403,10 +1735,17 @@ async fn after_tool(
                 }
             }
             // N6 (decision A28) claims the shared window only for an explicit proposal review.
-            if tool == ToolKind::Read && s.fact_proposal_decisions && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_proposal_decisions
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(proposals::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1414,10 +1753,17 @@ async fn after_tool(
                 }
             }
             // N17 (decision A31) claims the shared window only for an explicit prose-edit request.
-            if tool == ToolKind::Read && s.fact_prose_invariants && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_prose_invariants
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(prose::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1425,10 +1771,17 @@ async fn after_tool(
                 }
             }
             // C6 (decision A25) claims the shared window only for an explicit unit-fix turn.
-            if tool == ToolKind::Read && s.fact_unit_boundaries && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_unit_boundaries
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(units::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1436,10 +1789,17 @@ async fn after_tool(
                 }
             }
             // N26 (decision A39) claims the shared window only for an explicit support-answer turn.
-            if tool == ToolKind::Read && s.fact_support_sources && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_support_sources
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(support::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1447,10 +1807,17 @@ async fn after_tool(
                 }
             }
             // N38 (decision A48) claims the shared window only for an explicit audience brief.
-            if tool == ToolKind::Read && s.fact_caption_measures && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_caption_measures
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(measure_caption::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1458,10 +1825,17 @@ async fn after_tool(
                 }
             }
             // N39 (decision A54) claims the shared window only for an explicit accessibility review.
-            if tool == ToolKind::Read && s.fact_rendered_accessibility && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_rendered_accessibility
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(accessibility::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1469,10 +1843,17 @@ async fn after_tool(
                 }
             }
             // N31 (decision A55) claims the shared window only for an explicit comparison.
-            if tool == ToolKind::Read && s.fact_option_evidence && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_option_evidence
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(options::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1480,10 +1861,17 @@ async fn after_tool(
                 }
             }
             // N4 (decision A67) claims the shared window only for an explicit rollout review.
-            if tool == ToolKind::Read && s.fact_rollout_compatibility && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_rollout_compatibility
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(rollout::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1491,10 +1879,17 @@ async fn after_tool(
                 }
             }
             // N34 (decision A33) claims the shared window only for an explicit requirement audit.
-            if tool == ToolKind::Read && s.fact_requirement_obligations && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_requirement_obligations
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(obligations::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1502,10 +1897,17 @@ async fn after_tool(
                 }
             }
             // N3 (decision A40) claims the shared window only for an explicit acceptance review.
-            if tool == ToolKind::Read && s.fact_acceptance_criteria && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_acceptance_criteria
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(acceptance::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1513,10 +1915,17 @@ async fn after_tool(
                 }
             }
             // N29 (decision A49) claims the shared window only for an explicit plan request.
-            if tool == ToolKind::Read && s.fact_plan_prerequisites && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_plan_prerequisites
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(plan_deps::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1524,120 +1933,204 @@ async fn after_tool(
                 }
             }
             // C8 (decision A35) claims the shared window only for an explicit expectation-update request.
-            if tool == ToolKind::Read && s.fact_expectation_sources && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_expectation_sources
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(expectations::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
                     return outcome;
                 }
             }
-            if tool == ToolKind::Read && s.fact_change_handoff && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_change_handoff
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(revision_history::handoff_after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
                     return outcome;
                 }
             }
-            if tool == ToolKind::Read && s.fact_release_notes && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_release_notes
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(revision_history::release_notes_after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
                     return outcome;
                 }
             }
-            if tool == ToolKind::Read && s.fact_release_parameters && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_release_parameters
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(revision_history::tutorial_after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
                     return outcome;
                 }
             }
-            if tool == ToolKind::Read && s.fact_repro_steps && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_repro_steps
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(repro::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
                     return outcome;
                 }
             }
-            if tool == ToolKind::Read && s.fact_contention_siblings && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_contention_siblings
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(contention::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
                     return outcome;
                 }
             }
-            if tool == ToolKind::Read && s.fact_caller_regressions && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_caller_regressions
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(regression::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
                     return outcome;
                 }
             }
-            if tool == ToolKind::Read && s.fact_dependency_targets && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_dependency_targets
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(dependency_api::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
                     return outcome;
                 }
             }
-            if tool == ToolKind::Read && s.fact_api_declarations && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_api_declarations
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(api_docs::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
                     return outcome;
                 }
             }
-            if tool == ToolKind::Read && s.fact_reverted_change && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_reverted_change
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(revision_history::revert_after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
                     return outcome;
                 }
             }
-            if tool == ToolKind::Read && s.fact_finding_review && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_finding_review
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(revision_history::finding_after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
                     return outcome;
                 }
             }
-            if tool == ToolKind::Read && s.fact_release_readiness && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_release_readiness
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(revision_history::readiness_after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1648,8 +2141,13 @@ async fn after_tool(
                 && s.fact_upgrade_path
                 && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(revision_history::upgrade_after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1659,9 +2157,14 @@ async fn after_tool(
             if tool == ToolKind::Read
                 && s.fact_persisted_formats
                 && !read_inside.is_empty()
-                && let Some(outcome) =
-                    Box::pin(persisted::after_read(cx, &folder.index, &folder.root, &read_inside, deadline))
-                        .await
+                && let Some(outcome) = Box::pin(persisted::after_read(
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1669,10 +2172,17 @@ async fn after_tool(
                 }
             }
             // N40 (decision A38) claims the shared window only for an explicit reconciliation request.
-            if tool == ToolKind::Read && s.fact_report_reconciliation && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_report_reconciliation
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(reconcile::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1683,9 +2193,14 @@ async fn after_tool(
             if tool == ToolKind::Read
                 && s.fact_data_sinks
                 && !read_inside.is_empty()
-                && let Some(outcome) =
-                    Box::pin(data_sinks::after_read(cx, &folder.index, &folder.root, &read_inside, deadline))
-                        .await
+                && let Some(outcome) = Box::pin(data_sinks::after_read(
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1696,8 +2211,13 @@ async fn after_tool(
                 && s.fact_contributor_pins
                 && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(onboarding::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1705,10 +2225,17 @@ async fn after_tool(
                 }
             }
             // N37 (decision A53) claims the shared window only for an explicit decision summary.
-            if tool == ToolKind::Read && s.fact_speaker_attribution && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_speaker_attribution
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(attribution::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1716,10 +2243,17 @@ async fn after_tool(
                 }
             }
             // N42 (decision A61) claims the shared window only for an explicit demo request.
-            if tool == ToolKind::Read && s.fact_demo_checkpoints && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_demo_checkpoints
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(demo::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1730,8 +2264,13 @@ async fn after_tool(
                 && s.fact_doc_links
                 && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(doc_links::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1742,8 +2281,13 @@ async fn after_tool(
             if tool == ToolKind::Read
                 && s.fact_measure_denominators
                 && !read_inside.is_empty()
-                && let Some(outcome) =
-                    Box::pin(measures::after_read(cx, &folder.root, &read_inside, deadline)).await
+                && let Some(outcome) = Box::pin(measures::after_read(
+                    cx,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1751,10 +2295,17 @@ async fn after_tool(
                 }
             }
             // N30 (decision A44) claims the shared window only for an explicit QA matrix request.
-            if tool == ToolKind::Read && s.fact_test_matrix && !read_inside.is_empty()
+            if tool == ToolKind::Read
+                && s.fact_test_matrix
+                && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(test_matrix::after_read(
-                    cx, &folder.index, &folder.root, &read_inside, deadline,
-                )).await
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1765,8 +2316,13 @@ async fn after_tool(
             if tool == ToolKind::Read
                 && s.fact_incident_timeline
                 && !read_inside.is_empty()
-                && let Some(outcome) =
-                    Box::pin(timeline::after_read(cx, &folder.root, &read_inside, deadline)).await
+                && let Some(outcome) = Box::pin(timeline::after_read(
+                    cx,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1777,8 +2333,13 @@ async fn after_tool(
             if tool == ToolKind::Read
                 && s.fact_research_sources
                 && !read_inside.is_empty()
-                && let Some(outcome) =
-                    Box::pin(research::after_read(cx, &folder.root, &read_inside, deadline)).await
+                && let Some(outcome) = Box::pin(research::after_read(
+                    cx,
+                    &folder.root,
+                    &read_inside,
+                    deadline,
+                ))
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1842,17 +2403,27 @@ async fn after_tool(
 fn fits_prompt_bytes(cx: &Context<'_>, text: &str) -> bool {
     cx.state.agent_hooks.lock().ok().is_some_and(|hooks| {
         hooks.sessions.get(cx.key).is_none_or(|record| {
-            record.request_bytes + text.len() <= settings::usize_of(cx.s.addition_max_bytes_per_prompt)
+            record.request_bytes + text.len()
+                <= settings::usize_of(cx.s.addition_max_bytes_per_prompt)
         })
     })
 }
 
 /// The session map for a new session or sub-agent, through the canonical read of the located index.
 /// Given once a record; again when `again` (a compaction or resume the settings repeat it for).
-async fn map_at_start(cx: &Context<'_>, folder: &locate::Located, focus: MapFocus, again: bool) -> anyhow::Result<HookReply> {
+async fn map_at_start(
+    cx: &Context<'_>,
+    folder: &locate::Located,
+    focus: MapFocus,
+    again: bool,
+) -> anyhow::Result<HookReply> {
     let fact = "map";
     let supplied = {
-        let hooks = cx.state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
+        let hooks = cx
+            .state
+            .agent_hooks
+            .lock()
+            .map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
         hooks.sessions.was_supplied(cx.key, fact)
     };
     if supplied && !again {
@@ -1871,16 +2442,26 @@ async fn map_at_start(cx: &Context<'_>, folder: &locate::Located, focus: MapFocu
         arguments.insert("folder".into(), json!(folder.relative));
     }
     let deadline = std::time::Duration::from_millis(cx.s.deadline_start_ms);
-    let Some(response) = read_within(cx, &folder.index, "airk_session_map", arguments, deadline).await else {
+    let Some(response) =
+        read_within(cx, &folder.index, "airk_session_map", arguments, deadline).await
+    else {
         return Ok(HookReply::nothing(HookReason::Late));
     };
     let Some(map) = tool_reply(&response, MAP_SCHEMA) else {
         return Ok(HookReply::nothing(HookReason::NothingToAdd));
     };
-    let Some(text) = map.get("text").and_then(Value::as_str).filter(|text| !text.is_empty()) else {
+    let Some(text) = map
+        .get("text")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+    else {
         return Ok(HookReply::nothing(HookReason::NothingToAdd));
     };
-    let mut hooks = cx.state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
+    let mut hooks = cx
+        .state
+        .agent_hooks
+        .lock()
+        .map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
     let policy = hooks.policy.clone();
     hooks.sessions.supplied(&policy, cx.key, fact, cx.now);
     // The map is a session's own starting context, not a per-request addition.
@@ -1896,7 +2477,11 @@ fn client_family(key: &SessionKey) -> &'static str {
 
 /// Related locations for a file just read or searched: facts only, confirmed in the working folder,
 /// never a file the session has already read (`hooks.related.skipRead`), never one already supplied.
-async fn related_after_read(cx: &Context<'_>, folder: &locate::Located, paths: &[String]) -> anyhow::Result<HookReply> {
+async fn related_after_read(
+    cx: &Context<'_>,
+    folder: &locate::Located,
+    paths: &[String],
+) -> anyhow::Result<HookReply> {
     let mut last_reason = HookReason::NothingToAdd;
     let deadline = std::time::Duration::from_millis(if cx.model {
         cx.s.deadline_after_tool_model_ms
@@ -1906,7 +2491,11 @@ async fn related_after_read(cx: &Context<'_>, folder: &locate::Located, paths: &
     for relative in paths.iter().take(2) {
         let fact = format!("related:{relative}");
         let decision = {
-            let hooks = cx.state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
+            let hooks = cx
+                .state
+                .agent_hooks
+                .lock()
+                .map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
             hooks.sessions.decide(&hooks.policy, cx.key, &fact)
         };
         match decision {
@@ -1917,13 +2506,22 @@ async fn related_after_read(cx: &Context<'_>, folder: &locate::Located, paths: &
             Decision::BudgetSpent => return Ok(HookReply::nothing(HookReason::BudgetSpent)),
             Decision::Supply => {}
         }
-        let Some((tool, arguments)) = after_tool_read(cx, ToolKind::Read, relative) else { continue };
+        let Some((tool, arguments)) = after_tool_read(cx, ToolKind::Read, relative) else {
+            continue;
+        };
         let Some(response) = read_within(cx, &folder.index, tool, arguments, deadline).await else {
             last_reason = HookReason::Late;
             continue;
         };
-        let Some(reply) = tool_reply(&response, airk_core::agent_assist::tools::RELATED_SCHEMA) else { continue };
-        let hooks = cx.state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
+        let Some(reply) = tool_reply(&response, airk_core::agent_assist::tools::RELATED_SCHEMA)
+        else {
+            continue;
+        };
+        let hooks = cx
+            .state
+            .agent_hooks
+            .lock()
+            .map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
         let policy = hooks.policy.clone();
         let names: Vec<String> = if cx.s.prompt_use_names {
             hooks
@@ -1955,7 +2553,11 @@ async fn related_after_read(cx: &Context<'_>, folder: &locate::Located, paths: &
             if !fits_prompt_bytes(cx, &text) {
                 return Ok(HookReply::nothing(HookReason::BudgetSpent));
             }
-            let mut hooks = cx.state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
+            let mut hooks = cx
+                .state
+                .agent_hooks
+                .lock()
+                .map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
             ids.insert(0, fact);
             hooks.sessions.supplied_batch(&policy, cx.key, &ids, cx.now);
             hooks.sessions.add_bytes(cx.key, text.len());
@@ -2011,7 +2613,10 @@ pub(super) fn render_related_with(
             let path = location.get("path").and_then(Value::as_str).unwrap_or("");
             let why = location.get("why").and_then(Value::as_str).unwrap_or("");
             let name = location.get("name").and_then(Value::as_str).unwrap_or("");
-            options.names.iter().any(|n| path.contains(n.as_str()) || why.contains(n.as_str()) || name == n)
+            options
+                .names
+                .iter()
+                .any(|n| path.contains(n.as_str()) || why.contains(n.as_str()) || name == n)
         };
         locations.sort_by_key(|location| !mentions(location));
     }
@@ -2039,13 +2644,21 @@ pub(super) fn render_related_with(
             continue;
         }
         let why = location.get("why").and_then(Value::as_str).unwrap_or(role);
-        lines.push(format!("- {}:{start}-{end} ({role}): {why}", wording.path(path)));
+        lines.push(format!(
+            "- {}:{start}-{end} ({role}): {why}",
+            wording.path(path)
+        ));
         ids.push(id);
     }
     if lines.len() < options.min {
         return None;
     }
-    let mut text = format!("Related to {}{}:\n{}", wording.path(relative), wording.source(), lines.join("\n"));
+    let mut text = format!(
+        "Related to {}{}:\n{}",
+        wording.path(relative),
+        wording.source(),
+        lines.join("\n")
+    );
     if wording.full {
         text.push_str("\nThese places are linked to the file just read by the index's facts (calls, uses, configuration), not by guesswork.");
     }
@@ -2073,17 +2686,25 @@ fn cut_to(text: &mut String, max: usize, note: bool) {
 
 /// The reply object of `schema` inside a tool envelope, wherever the scoped reply put it.
 fn tool_reply(response: &airk_core::service::ControlResponse, schema: &str) -> Option<Value> {
-    let airk_core::service::ControlResponse::ToolResult { result } = response else { return None };
+    let airk_core::service::ControlResponse::ToolResult { result } = response else {
+        return None;
+    };
     if result.get("isError").and_then(Value::as_bool) == Some(true) {
         return None;
     }
-    let text = result.get("content")?.as_array()?.iter().find_map(|part| part.get("text")?.as_str())?;
+    let text = result
+        .get("content")?
+        .as_array()?
+        .iter()
+        .find_map(|part| part.get("text")?.as_str())?;
     find_schema(&serde_json::from_str::<Value>(text).ok()?, schema).cloned()
 }
 
 fn find_schema<'a>(value: &'a Value, schema: &str) -> Option<&'a Value> {
     match value {
-        Value::Object(map) if map.get("schema").and_then(Value::as_str) == Some(schema) => Some(value),
+        Value::Object(map) if map.get("schema").and_then(Value::as_str) == Some(schema) => {
+            Some(value)
+        }
         Value::Object(map) => map.values().find_map(|v| find_schema(v, schema)),
         Value::Array(items) => items.iter().find_map(|v| find_schema(v, schema)),
         _ => None,
@@ -2091,8 +2712,14 @@ fn find_schema<'a>(value: &'a Value, schema: &str) -> Option<&'a Value> {
 }
 
 /// `airkctl agents sessions`: list, or clear one session or all.
-pub(super) fn sessions(state: &Arc<State>, clear: Option<Option<(String, String)>>) -> anyhow::Result<(Vec<SessionSummary>, usize)> {
-    let mut hooks = state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
+pub(super) fn sessions(
+    state: &Arc<State>,
+    clear: Option<Option<(String, String)>>,
+) -> anyhow::Result<(Vec<SessionSummary>, usize)> {
+    let mut hooks = state
+        .agent_hooks
+        .lock()
+        .map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
     hooks.load(&state.control_root);
     let policy = hooks.policy.clone();
     hooks.sessions.prune(&policy, seconds());
@@ -2102,9 +2729,10 @@ pub(super) fn sessions(state: &Arc<State>, clear: Option<Option<(String, String)
             hooks.receipts.clear(None);
             hooks.failure_link.clear(None);
             hooks.sessions.clear(None)
-        },
+        }
         Some(Some((client, session))) => {
-            let client = airk_core::agent_assist::hook::HookClient::parse(&client).ok_or_else(|| anyhow::anyhow!("unknown hook client"))?;
+            let client = airk_core::agent_assist::hook::HookClient::parse(&client)
+                .ok_or_else(|| anyhow::anyhow!("unknown hook client"))?;
             hooks.receipts.clear(Some((client, &session)));
             hooks.failure_link.clear(Some((client, &session)));
             hooks.sessions.clear(Some((&client, &session)))
@@ -2226,13 +2854,16 @@ mod tests {
     #[test]
     fn related_locations_are_facts_present_in_the_working_folder_and_not_yet_read() {
         let root = tempfile::tempdir().unwrap();
-        for path in ["src/lib.rs", "src/price.rs", "src/read.rs", "config/app.toml"] {
+        for path in [
+            "src/lib.rs",
+            "src/price.rs",
+            "src/read.rs",
+            "config/app.toml",
+        ] {
             std::fs::create_dir_all(root.path().join(path).parent().unwrap()).unwrap();
             std::fs::write(root.path().join(path), "x").unwrap();
         }
-        let location = |path: &str, start: u64, role: &str, basis: &str, why: &str| {
-            json!({"path": path, "range": {"start": start, "end": start + 2}, "role": role, "basis": basis, "why": why})
-        };
+        let location = |path: &str, start: u64, role: &str, basis: &str, why: &str| json!({"path": path, "range": {"start": start, "end": start + 2}, "role": role, "basis": basis, "why": why});
         let reply = json!({
             "schema": "airk.agent.related/1",
             "locations": [
@@ -2245,16 +2876,32 @@ mod tests {
             ]
         });
         let root = root.path().to_str().unwrap();
-        let (text, ids) = render_related(&reply, root, "src/price.rs", &|p| p == "src/read.rs", &|_| true).unwrap();
+        let (text, ids) = render_related(
+            &reply,
+            root,
+            "src/price.rs",
+            &|p| p == "src/read.rs",
+            &|_| true,
+        )
+        .unwrap();
         assert_eq!(
             text,
             "Related to src/price.rs (AIRK index):\n- src/lib.rs:2-4 (caller): checkout calls apply_tax\n\
              - config/app.toml:1-3 (configuration): names apply_tax"
         );
-        assert_eq!(ids, ["related-at:src/lib.rs:2", "related-at:config/app.toml:1"]);
+        assert_eq!(
+            ids,
+            ["related-at:src/lib.rs:2", "related-at:config/app.toml:1"]
+        );
         // Once supplied, a location is not offered again, and one alone is not worth adding.
         assert_eq!(
-            render_related(&reply, root, "src/price.rs", &|p| p == "src/read.rs", &|id| id != "related-at:src/lib.rs:2"),
+            render_related(
+                &reply,
+                root,
+                "src/price.rs",
+                &|p| p == "src/read.rs",
+                &|id| id != "related-at:src/lib.rs:2"
+            ),
             None
         );
     }

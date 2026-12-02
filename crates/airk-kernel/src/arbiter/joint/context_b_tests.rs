@@ -51,7 +51,13 @@ fn gathered() -> Result<Gathering> {
         },
     };
     let now = Instant::now();
-    let mut gather = Gathering::with_layers(request, scope.clone(), application, now, software::Layers::all())?;
+    let mut gather = Gathering::with_layers(
+        request,
+        scope.clone(),
+        application,
+        now,
+        software::Layers::all(),
+    )?;
     gather.next(now)?;
     let mut body = native.records[0].canonical_result.clone();
     body["publication"] = serde_json::to_value(&scope.publication)?;
@@ -81,15 +87,22 @@ fn rosters(gather: &Gathering) -> Result<(ContextActionRoster, ContextActionRost
 }
 
 #[test]
-fn option_b_widens_the_roster_under_its_own_policy_and_leaves_the_product_roster_alone() -> Result<()> {
+fn option_b_widens_the_roster_under_its_own_policy_and_leaves_the_product_roster_alone()
+-> Result<()> {
     let gather = gathered()?;
     let choices = gather.choices();
-    assert!(choices.len() > 5, "more change-set reads queued than the product offers");
+    assert!(
+        choices.len() > 5,
+        "more change-set reads queued than the product offers"
+    );
     let (product, wide) = rosters(&gather)?;
     assert_eq!(product.policy, context_action::policy_digest()?);
     assert_eq!(wide.policy, context_wide::policy_digest()?);
     assert_ne!(wide.policy, product.policy);
-    assert_eq!(product.basis.read_choices_scored.len(), choices.len().min(5));
+    assert_eq!(
+        product.basis.read_choices_scored.len(),
+        choices.len().min(5)
+    );
     assert_eq!(
         wide.basis.read_choices_scored.len(),
         choices.len().min(context_wide::READS)
@@ -103,16 +116,29 @@ fn option_b_widens_the_roster_under_its_own_policy_and_leaves_the_product_roster
     assert!(units >= product.basis.source_units_presented.len());
     assert_eq!(
         units,
-        product.basis.source_units_available.min(context_wide::UNITS)
+        product
+            .basis
+            .source_units_available
+            .min(context_wide::UNITS)
     );
     assert!(wide.cards.len() <= airk_core::arbiter::context_action::MAX_ACTION_CARDS);
     wide.validate(gather.records())?;
     // No product identity is moved by option B: the product roster rebuilds
     // and its prompt still passes the product owner's checks.
-    context_action::prompt_from_parts(&gather.request.question, gather.records(), &choices, &product)?;
+    context_action::prompt_from_parts(
+        &gather.request.question,
+        gather.records(),
+        &choices,
+        &product,
+    )?;
     assert!(
-        context_action::prompt_from_parts(&gather.request.question, gather.records(), &choices, &wide)
-            .is_err()
+        context_action::prompt_from_parts(
+            &gather.request.question,
+            gather.records(),
+            &choices,
+            &wide
+        )
+        .is_err()
     );
     Ok(())
 }
@@ -122,18 +148,32 @@ fn option_b_rendering_equals_the_product_prompt_on_a_product_roster() -> Result<
     let gather = gathered()?;
     let choices = gather.choices();
     let (product, wide) = rosters(&gather)?;
-    let official =
-        context_action::prompt_from_parts(&gather.request.question, gather.records(), &choices, &product)?;
-    let rendered = context_wide::render(&gather.request.question, gather.records(), &choices, &product)?;
-    assert_eq!(serde_json::to_value(&rendered)?, serde_json::to_value(&official)?);
-    let wide_prompt = context_wide::render(&gather.request.question, gather.records(), &choices, &wide)?;
+    let official = context_action::prompt_from_parts(
+        &gather.request.question,
+        gather.records(),
+        &choices,
+        &product,
+    )?;
+    let rendered = context_wide::render(
+        &gather.request.question,
+        gather.records(),
+        &choices,
+        &product,
+    )?;
+    assert_eq!(
+        serde_json::to_value(&rendered)?,
+        serde_json::to_value(&official)?
+    );
+    let wide_prompt =
+        context_wide::render(&gather.request.question, gather.records(), &choices, &wide)?;
     assert_eq!(wide_prompt.candidates.len(), wide.cards.len());
     assert_eq!(wide_prompt.policy, wide.policy);
     Ok(())
 }
 
 #[test]
-fn option_b_takes_the_best_read_over_a_winning_terminal_and_the_product_rule_does_not() -> Result<()> {
+fn option_b_takes_the_best_read_over_a_winning_terminal_and_the_product_rule_does_not() -> Result<()>
+{
     let gather = gathered()?;
     let (product, wide) = rosters(&gather)?;
     let scores_for = |roster: &ContextActionRoster| {
@@ -166,7 +206,10 @@ fn option_b_takes_the_best_read_over_a_winning_terminal_and_the_product_rule_doe
     // Tied best Reads abstain.
     let mut tied = scores.clone();
     tied[reads[0]] = tied[best];
-    assert_eq!(context_wide::selected_action(&tied, &wide, &calibration)?, None);
+    assert_eq!(
+        context_wide::selected_action(&tied, &wide, &calibration)?,
+        None
+    );
     // A calibration bound to another policy is refused.
     assert!(context_wide::selected_action(&scores, &wide, &provisional(product.policy)?).is_err());
     // The product owner on the same shape abstains: its top card is a terminal.
@@ -189,11 +232,21 @@ fn only_a_profile_declaring_option_b_is_scored_under_it() -> Result<()> {
     let mut profile: Profile = serde_json::from_slice(include_bytes!(
         "../../../../../fixtures/arbiter/profile-downloads.json"
     ))?;
-    profile.task_policies = BTreeMap::from([(Task::ContextAction, context_action::policy_digest()?)]);
-    assert_eq!(context_wide::policy_for(&profile)?, context_action::policy_digest()?);
+    profile.task_policies =
+        BTreeMap::from([(Task::ContextAction, context_action::policy_digest()?)]);
+    assert_eq!(
+        context_wide::policy_for(&profile)?,
+        context_action::policy_digest()?
+    );
     profile.task_policies = BTreeMap::from([(Task::ContextAction, context_wide::policy_digest()?)]);
-    assert_eq!(context_wide::policy_for(&profile)?, context_wide::policy_digest()?);
+    assert_eq!(
+        context_wide::policy_for(&profile)?,
+        context_wide::policy_digest()?
+    );
     profile.task_policies = BTreeMap::from([(Task::ContextAction, digest(1))]);
-    assert_eq!(context_wide::policy_for(&profile)?, context_action::policy_digest()?);
+    assert_eq!(
+        context_wide::policy_for(&profile)?,
+        context_action::policy_digest()?
+    );
     Ok(())
 }

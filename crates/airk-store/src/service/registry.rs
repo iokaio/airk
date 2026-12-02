@@ -33,8 +33,8 @@ pub use source_relationships::source_relation;
 mod scope;
 mod stopped_recovery;
 pub use scope::{
-    SavedReadCancel, SavedScopeExpired, SavedScopeObservation, SavedScopeResolution, SavedScopeStamp,
-    source_scope_retryable,
+    SavedReadCancel, SavedScopeExpired, SavedScopeObservation, SavedScopeResolution,
+    SavedScopeStamp, source_scope_retryable,
 };
 
 /// Only callers that have established a read-only operation may retry this failure.
@@ -537,7 +537,8 @@ impl ServiceRegistry {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
         };
         let connection = Connection::open_with_flags(&path, flags)?;
-        let registry = Self::validate_existing_connection(root, connection, namespace, writable, deadline)?;
+        let registry =
+            Self::validate_existing_connection(root, connection, namespace, writable, deadline)?;
         #[cfg(test)]
         scope::deadline_tests::after_open();
         Ok((registry, namespace))

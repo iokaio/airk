@@ -124,8 +124,11 @@ fn candidates(
 fn issue_after(tail: &str) -> Option<&str> {
     let count = tail.bytes().take(10).take_while(u8::is_ascii_digit).count();
     ((1..=9).contains(&count)
-        && tail.as_bytes().get(count).is_none_or(|byte| !byte.is_ascii_alphanumeric()))
-        .then(|| &tail[..count])
+        && tail
+            .as_bytes()
+            .get(count)
+            .is_none_or(|byte| !byte.is_ascii_alphanumeric()))
+    .then(|| &tail[..count])
 }
 
 fn document_selector(
@@ -439,7 +442,10 @@ async fn search(
         arguments["path"] = ".github/workflows/".into();
     }
     let call = open_call(index, "airk_find_code", arguments.as_object()?.clone());
-    let reply = work.search(Box::pin(open_reads::response(cx.state, call))).await.ok()?;
+    let reply = work
+        .search(Box::pin(open_reads::response(cx.state, call)))
+        .await
+        .ok()?;
     candidates(&reply, mode, query, &work.foreground_budget(SCAN_LIMITS))
 }
 

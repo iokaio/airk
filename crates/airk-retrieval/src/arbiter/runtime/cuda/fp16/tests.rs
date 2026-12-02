@@ -335,7 +335,9 @@ fn protected_efficient_mha_binds_the_model_graph_and_half_weight_identity() -> R
 #[test]
 fn protected_efficient_mha_requires_every_model_specific_cuda_attention_and_projection()
 -> Result<()> {
-    for (model, prefix, layers) in std::iter::once((ModelChoice::ContextQwenCompact, "airk_compact_cutlass", 28)) {
+    for (model, prefix, layers) in
+        std::iter::once((ModelChoice::ContextQwenCompact, "airk_compact_cutlass", 28))
+    {
         let candidate = ProtectedContextMha::for_model(model)?;
         let plan = AttentionPlan {
             schema: "airk.native.cuda-fp16-attention-plan/1",
@@ -488,7 +490,10 @@ fn evaluation_admission_refuses_everything_outside_the_private_protected_shape()
         p.device_execution.as_mut().unwrap().provider_options =
             BoundedContextOptimizer::ProtectedProjections.provider_options(model)?;
         refused.push(("other optimizer", p));
-        assert!(refused.len() >= 6, "the catalog fixture lost its release fields");
+        assert!(
+            refused.len() >= 6,
+            "the catalog fixture lost its release fields"
+        );
         for (case, profile) in refused {
             assert!(
                 !evaluation_bounded(&profile).unwrap_or(false),
@@ -508,9 +513,15 @@ fn pass1_sentinel_opens_only_for_the_graph_diagnostic() -> Result<()> {
     profile.device_execution.as_mut().unwrap().placement = PlacementPolicy::BoundedHybrid {
         policy: protected_mha_pass1_policy(),
     };
-    assert!(!evaluation_admits(&profile, true)?, "execution admitted the pass-1 sentinel");
+    assert!(
+        !evaluation_admits(&profile, true)?,
+        "execution admitted the pass-1 sentinel"
+    );
     assert!(evaluation_admits(&profile, false)?);
-    assert_ne!(protected_mha_pass1_policy(), Sha256Digest::from_bytes([0; 32]));
+    assert_ne!(
+        protected_mha_pass1_policy(),
+        Sha256Digest::from_bytes([0; 32])
+    );
     Ok(())
 }
 
@@ -550,7 +561,9 @@ fn measurement_receipt_must_match_and_bound_the_declared_values() -> Result<()> 
     let sha = |raw: &[u8]| Sha256Digest::from_bytes(Sha256::digest(raw).into());
     let good = receipt(6 << 30, 9 << 30);
     verify_measurement_receipt(&measurement, &good, sha(&good))?;
-    assert!(verify_measurement_receipt(&measurement, &good, Sha256Digest::from_bytes([1; 32])).is_err());
+    assert!(
+        verify_measurement_receipt(&measurement, &good, Sha256Digest::from_bytes([1; 32])).is_err()
+    );
     let device = receipt(9 << 30, 9 << 30);
     assert!(verify_measurement_receipt(&measurement, &device, sha(&device)).is_err());
     let host = receipt(6 << 30, 12 << 30);

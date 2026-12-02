@@ -642,14 +642,21 @@ pub(super) fn remove_member(source: &str, path: &[String], key: &str) -> Result<
 }
 
 /// Append one complete JSON value to the array at `path`, keeping the file's own layout.
-pub(super) fn append_element(source: &str, path: &[String], value: &Value) -> Result<String, String> {
+pub(super) fn append_element(
+    source: &str,
+    path: &[String],
+    value: &Value,
+) -> Result<String, String> {
     let tree = parse(source)?;
     match tree.at(path) {
         Some(node) if matches!(&node.kind, Kind::Array(_)) => {
             let text = value.to_string();
             Ok(insert_child(source, node, &|_, _| text.clone()))
         }
-        _ => Err(format!("{} must be an array; existing configuration preserved.", path.join("."))),
+        _ => Err(format!(
+            "{} must be an array; existing configuration preserved.",
+            path.join(".")
+        )),
     }
 }
 

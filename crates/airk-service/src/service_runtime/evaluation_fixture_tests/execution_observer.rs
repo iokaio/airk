@@ -45,7 +45,9 @@ impl Bounds {
             bytes: MAX_BYTES.max(records as u64 * BYTES_PER_RECORD),
         })
     }
-    pub(super) fn from_value(value: std::result::Result<String, std::env::VarError>) -> Result<Self> {
+    pub(super) fn from_value(
+        value: std::result::Result<String, std::env::VarError>,
+    ) -> Result<Self> {
         match value {
             Err(std::env::VarError::NotPresent) => Self::for_dispatches(DEFAULT_DISPATCHES),
             Ok(text) => {
@@ -179,8 +181,14 @@ fn census_default_keeps_the_old_bound_and_a_lifetime_may_raise_it() -> Result<()
     let default = Bounds::from_value(Err(VarError::NotPresent))?;
     default.admit_dispatch(1024)?;
     let refused = default.admit_dispatch(1025).unwrap_err().to_string();
-    assert!(refused.contains("dispatch 1025 of a lifetime bounded at 1024"), "{refused}");
-    assert!(refused.contains("AIRK_NATIVE_DISPATCH_CENSUS_BOUND"), "{refused}");
+    assert!(
+        refused.contains("dispatch 1025 of a lifetime bounded at 1024"),
+        "{refused}"
+    );
+    assert!(
+        refused.contains("AIRK_NATIVE_DISPATCH_CENSUS_BOUND"),
+        "{refused}"
+    );
     default.admit_record(8192, 64 << 20)?;
     assert!(default.admit_record(8193, 1).is_err());
 
@@ -194,7 +202,10 @@ fn census_default_keeps_the_old_bound_and_a_lifetime_may_raise_it() -> Result<()
     assert!(gate.admit_record(80001, 1).is_err());
 
     for bad in ["0", "", "-1", "+5", "1e4", " 10", "65537"] {
-        assert!(Bounds::from_value(Ok(bad.into())).is_err(), "{bad:?} was accepted");
+        assert!(
+            Bounds::from_value(Ok(bad.into())).is_err(),
+            "{bad:?} was accepted"
+        );
     }
     assert!(Bounds::from_value(Ok("65536".into())).is_ok());
     Ok(())

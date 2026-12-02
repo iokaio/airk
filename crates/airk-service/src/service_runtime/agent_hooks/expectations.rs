@@ -33,10 +33,14 @@ use super::claims::{MAX_DOC_BYTES, safe_path};
 use super::evidence::{Evidence, ReadFailure, ReadLimits};
 use super::proposals::{find, secret};
 use super::render::{
-    AbsenceClaim, CitationStyle, ClaimText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
+    AbsenceClaim, CitationStyle, ClaimText, LineAnchor, TokenKind, VerifiedFact, render_citation,
+    render_token,
 };
 use super::search::{CompleteSearch, SearchCompleteness, classify, decode_reply};
-use super::text::{DataKey, HeaderSyntax, OperandKind, OperandSpan, TextFormat, generated_header, span_range, structural_spans};
+use super::text::{
+    DataKey, HeaderSyntax, OperandKind, OperandSpan, TextFormat, generated_header, span_range,
+    structural_spans,
+};
 use super::{Context, HookReason, HookReply, admit_after_read, generated, projection};
 use airk_core::agent_assist::{
     FileRole,
@@ -68,8 +72,14 @@ const MAX_BINDING_LINES: usize = 80;
 const SEARCH_LIMIT: usize = 16;
 const DEFINITION_LIMIT: usize = 8;
 const GENERATOR_LIMIT: usize = 8;
-const LOOKUP_SCAN: ScanLimits = ScanLimits { matches: 2_048, bytes: 128 * 1024 };
-const SCAN: ScanLimits = ScanLimits { matches: 200_000, bytes: 8 * 1024 * 1024 };
+const LOOKUP_SCAN: ScanLimits = ScanLimits {
+    matches: 2_048,
+    bytes: 128 * 1024,
+};
+const SCAN: ScanLimits = ScanLimits {
+    matches: 200_000,
+    bytes: 8 * 1024 * 1024,
+};
 const READS: ReadLimits = ReadLimits {
     files: 16,
     file_bytes: MAX_DOC_BYTES,
@@ -85,27 +95,94 @@ const ASSERTIONS: [&str; 7] = [
     "Assert.True(",
     "expect(",
 ];
-const MATCHERS: [&str; 8] =
-    ["to_be", "to_equal", "toBe", "toEqual", "toStrictEqual", "Be", "Equal", "BeEquivalentTo"];
+const MATCHERS: [&str; 8] = [
+    "to_be",
+    "to_equal",
+    "toBe",
+    "toEqual",
+    "toStrictEqual",
+    "Be",
+    "Equal",
+    "BeEquivalentTo",
+];
 /// Calls that adapt a value rather than produce it.
 const ADAPTERS: [&str; 44] = [
-    "Some", "Ok", "Err", "Box", "Vec", "String", "format", "vec", "from", "into", "to_string",
-    "to_owned", "clone", "as_str", "as_ref", "as_deref", "unwrap", "unwrap_or", "expect", "collect",
-    "iter", "new", "default", "len", "get", "first", "last", "map", "cloned", "copied", "is_some",
-    "is_none", "is_ok", "is_err", "trim", "lines", "split", "join", "parse", "to_vec", "contains",
-    "ToString", "Count", "Length",
+    "Some",
+    "Ok",
+    "Err",
+    "Box",
+    "Vec",
+    "String",
+    "format",
+    "vec",
+    "from",
+    "into",
+    "to_string",
+    "to_owned",
+    "clone",
+    "as_str",
+    "as_ref",
+    "as_deref",
+    "unwrap",
+    "unwrap_or",
+    "expect",
+    "collect",
+    "iter",
+    "new",
+    "default",
+    "len",
+    "get",
+    "first",
+    "last",
+    "map",
+    "cloned",
+    "copied",
+    "is_some",
+    "is_none",
+    "is_ok",
+    "is_err",
+    "trim",
+    "lines",
+    "split",
+    "join",
+    "parse",
+    "to_vec",
+    "contains",
+    "ToString",
+    "Count",
+    "Length",
 ];
-const KEYWORDS: [&str; 12] =
-    ["if", "match", "while", "for", "return", "fn", "let", "mut", "in", "as", "ref", "move"];
+const KEYWORDS: [&str; 12] = [
+    "if", "match", "while", "for", "return", "fn", "let", "mut", "in", "as", "ref", "move",
+];
 /// Path components that mark tests, fixtures, snapshots and superseded material.
 const EXCLUDED_DIRECTORIES: [&str; 11] = [
-    "tests", "test", "fixtures", "fixture", "testdata", "snapshots", "__snapshots__", "archive",
-    "archived", "deprecated", "legacy",
+    "tests",
+    "test",
+    "fixtures",
+    "fixture",
+    "testdata",
+    "snapshots",
+    "__snapshots__",
+    "archive",
+    "archived",
+    "deprecated",
+    "legacy",
 ];
 /// Wording that makes a line a note or a prohibition rather than a rule.
 const DISQUALIFIERS: [&str; 12] = [
-    "not", "never", "no", "don't", "avoid", "deprecated", "obsolete", "instead", "previously",
-    "formerly", "old", "superseded",
+    "not",
+    "never",
+    "no",
+    "don't",
+    "avoid",
+    "deprecated",
+    "obsolete",
+    "instead",
+    "previously",
+    "formerly",
+    "old",
+    "superseded",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -215,7 +292,10 @@ fn literal_body<'s>(operand: &OperandSpan<'s>) -> Option<&'s str> {
             body.strip_suffix(hashes)?.strip_suffix('"')?
         }
         OperandKind::RustString => text.strip_prefix('"')?.strip_suffix('"')?,
-        OperandKind::CSharpString { interpolated: false, .. } => text,
+        OperandKind::CSharpString {
+            interpolated: false,
+            ..
+        } => text,
         _ => return None,
     };
     (!body.contains(['"', '\\'])).then_some(body)
@@ -258,7 +338,11 @@ fn lex(text: &str, format: TextFormat, budget: &ScanBudget<'_>) -> Option<Masked
 }
 
 /// The literals marked inside one masked operand, in order.
-fn operand_literals<'a>(operand: &str, literals: &'a [String], budget: &ScanBudget<'_>) -> Option<Vec<&'a str>> {
+fn operand_literals<'a>(
+    operand: &str,
+    literals: &'a [String],
+    budget: &ScanBudget<'_>,
+) -> Option<Vec<&'a str>> {
     let mut found = Vec::new();
     let mut rest = operand;
     while let Some(open) = rest.find(MARK_OPEN) {
@@ -312,7 +396,9 @@ fn split_args<'a>(masked: &'a str, budget: &ScanBudget<'_>) -> Option<(Vec<Strin
                 depth -= 1;
             }
             ',' if depth == 0 => {
-                if args.len() == 15 { return None; }
+                if args.len() == 15 {
+                    return None;
+                }
                 args.push(masked[start..at].trim().to_owned());
                 start = at + 1;
             }
@@ -356,7 +442,10 @@ fn split_comparison(masked: &str, budget: &ScanBudget<'_>) -> Option<(String, St
         at += 1;
     }
     let at = found?;
-    Some((text[..at].trim().to_owned(), text[at + 2..].trim().to_owned()))
+    Some((
+        text[..at].trim().to_owned(),
+        text[at + 2..].trim().to_owned(),
+    ))
 }
 
 /// Identifiers in masked text with whether each is a method (after `.`) and whether it is called
@@ -432,7 +521,12 @@ struct Assertion {
 }
 
 /// The first recognized equality assertion that starts on `lines[index]` of the masked file.
-fn assertion_at(lines: &[&str], index: usize, literals: &[String], budget: &ScanBudget<'_>) -> Option<Assertion> {
+fn assertion_at(
+    lines: &[&str],
+    index: usize,
+    literals: &[String],
+    budget: &ScanBudget<'_>,
+) -> Option<Assertion> {
     let line = *lines.get(index)?;
     let (name, at) = ASSERTIONS.iter().find_map(|name| {
         let at = line.find(name)?;
@@ -448,7 +542,9 @@ fn assertion_at(lines: &[&str], index: usize, literals: &[String], budget: &Scan
             break;
         }
     }
-    let end = (0..=MAX_CALL_BYTES.min(text.len())).rev().find(|n| text.is_char_boundary(*n))?;
+    let end = (0..=MAX_CALL_BYTES.min(text.len()))
+        .rev()
+        .find(|n| text.is_char_boundary(*n))?;
     let text = &text[..end];
     let (args, rest) = split_args(text, budget)?;
     let mut consumed = text.len() - rest.len();
@@ -457,7 +553,8 @@ fn assertion_at(lines: &[&str], index: usize, literals: &[String], budget: &Scan
             return None;
         };
         // xunit orders the expected value first: the call decides which operand is the result.
-        let first_plain = calls(first, budget)?.is_empty() && !operand_literals(first, literals, budget)?.is_empty();
+        let first_plain = calls(first, budget)?.is_empty()
+            && !operand_literals(first, literals, budget)?.is_empty();
         if first_plain && !calls(second, budget)?.is_empty() {
             (second.clone(), first.clone())
         } else {
@@ -485,7 +582,12 @@ fn assertion_at(lines: &[&str], index: usize, literals: &[String], budget: &Scan
         split_comparison(condition, budget)?
     };
     let last = index + text[..consumed].matches('\n').count();
-    Some(Assertion { rust_macro: name.strip_suffix("!("), actual, expected, last })
+    Some(Assertion {
+        rust_macro: name.strip_suffix("!("),
+        actual,
+        expected,
+        last,
+    })
 }
 
 fn bare_name(operand: &str) -> bool {
@@ -521,7 +623,12 @@ fn statement_of(lines: &[&str], at: usize, budget: &ScanBudget<'_>) -> Option<St
 
 /// Resolve only the nearest simple binding. Any intervening mention can be a
 /// rebind, even when an assignment, destructure or condition wraps across lines.
-fn binding_of(lines: &[&str], before: usize, name: &str, budget: &ScanBudget<'_>) -> Option<(usize, String)> {
+fn binding_of(
+    lines: &[&str],
+    before: usize,
+    name: &str,
+    budget: &ScanBudget<'_>,
+) -> Option<(usize, String)> {
     let floor = before.saturating_sub(MAX_BINDING_LINES);
     for item in budget.iter((floor..before).rev()) {
         let index = item.ok()?;
@@ -539,11 +646,16 @@ fn binding_of(lines: &[&str], before: usize, name: &str, budget: &ScanBudget<'_>
             (pattern.trim() == name).then_some(rhs)?
         } else {
             let (pattern, iterable) = statement.strip_prefix("for ")?.split_once(" in ")?;
-            let (key, value) = pattern.trim().strip_prefix('(')?.strip_suffix(')')?.split_once(',')?;
+            let (key, value) = pattern
+                .trim()
+                .strip_prefix('(')?
+                .strip_suffix(')')?
+                .split_once(',')?;
             // This one table-loop shape has a known positional binding for
             // its value. No other destructuring is followed.
             let key = key.trim();
-            (bare_name(key) && key.bytes().all(ident_byte) && value.trim() == name).then_some(iterable)?
+            (bare_name(key) && key.bytes().all(ident_byte) && value.trim() == name)
+                .then_some(iterable)?
         };
         return Some((index, expression.to_owned()));
     }
@@ -553,8 +665,12 @@ fn binding_of(lines: &[&str], before: usize, name: &str, budget: &ScanBudget<'_>
 /// The line span `(first, last)` of the one `const` or `static` table named `name`.
 fn table_span(lines: &[&str], name: &str, budget: &ScanBudget<'_>) -> Option<(usize, usize)> {
     let mut start = None;
-    let heads = [format!("const {name}:"), format!("const {name} ="),
-        format!("static {name}:"), format!("static {name} =")];
+    let heads = [
+        format!("const {name}:"),
+        format!("const {name} ="),
+        format!("static {name}:"),
+        format!("static {name} ="),
+    ];
     for item in budget.iter(lines.iter().enumerate()) {
         let (index, line) = item.ok()?;
         if heads.iter().any(|head| line.contains(head)) && start.replace(index).is_some() {
@@ -587,15 +703,21 @@ fn table_span(lines: &[&str], name: &str, budget: &ScanBudget<'_>) -> Option<(us
 
 /// Every named table reachable from `expression` through at most two local bindings.
 fn tables_in(
-    lines: &[&str], before: usize, expression: &str, depth: u8,
-    out: &mut BTreeSet<String>, budget: &ScanBudget<'_>,
+    lines: &[&str],
+    before: usize,
+    expression: &str,
+    depth: u8,
+    out: &mut BTreeSet<String>,
+    budget: &ScanBudget<'_>,
 ) -> Option<()> {
     for item in budget.iter(idents(expression, budget)?) {
         let (name, method, called) = item.ok()?;
         if method || called || KEYWORDS.contains(&name) {
             continue;
         }
-        let constant = name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        let constant = name
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
             && name.bytes().any(|b| b.is_ascii_uppercase());
         if constant {
             if table_span(lines, name, budget).is_some() {
@@ -622,13 +744,20 @@ fn rows_in(lines: &[&str], literals: &[String], budget: &ScanBudget<'_>) -> Opti
         if !line.trim().starts_with('(') {
             continue;
         }
-        let usable: Vec<&str> =
-            operand_literals(line, literals, budget)?.into_iter().filter(|l| value_literal(l)).collect();
+        let usable: Vec<&str> = operand_literals(line, literals, budget)?
+            .into_iter()
+            .filter(|l| value_literal(l))
+            .collect();
         if let (Some(key), Some(value)) = (usable.first(), usable.last())
             && key != value
         {
-            if rows.len() == MAX_ROWS { return None; }
-            rows.push(Row { key: Some((*key).to_owned()), value: (*value).to_owned() });
+            if rows.len() == MAX_ROWS {
+                return None;
+            }
+            rows.push(Row {
+                key: Some((*key).to_owned()),
+                value: (*value).to_owned(),
+            });
         }
     }
     Some(rows)
@@ -645,7 +774,10 @@ fn expectation_of(
     call: &str,
     budget: &ScanBudget<'_>,
 ) -> Option<(Vec<Row>, Option<String>)> {
-    let other = calls(&assertion.expected, budget)?.into_iter().map(|(name, _)| name).find(|name| name != call);
+    let other = calls(&assertion.expected, budget)?
+        .into_iter()
+        .map(|(name, _)| name)
+        .find(|name| name != call);
     if other.is_some() {
         return Some((Vec::new(), other));
     }
@@ -654,7 +786,10 @@ fn expectation_of(
     }
     let name = assertion.expected.trim_start_matches(['*', '&']).trim();
     let line = lines[index];
-    let assertion_start = ASSERTIONS.iter().filter_map(|marker| line.find(marker)).min()?;
+    let assertion_start = ASSERTIONS
+        .iter()
+        .filter_map(|marker| line.find(marker))
+        .min()?;
     if token_in(&line[..assertion_start], name, budget)? {
         return None;
     }
@@ -704,7 +839,10 @@ fn locate_in(
     let format = source_format(doc)?;
     let masked = lex(&text, format, budget)?;
     let located = {
-        let lines = budget.iter(masked.text.split('\n')).collect::<Result<Vec<_>, _>>().ok()?;
+        let lines = budget
+            .iter(masked.text.split('\n'))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
         let mut chosen = None;
         for item in budget.iter(numbers.iter()) {
             let number = *item.ok()?;
@@ -712,10 +850,13 @@ fn locate_in(
             let Some(assertion) = assertion_at(&lines, index, &masked.literals, budget) else {
                 continue;
             };
-            if !(index..=assertion.last).all(|i| u32::try_from(i + 1).is_ok_and(|n| numbers.contains(&n))) {
+            if !(index..=assertion.last)
+                .all(|i| u32::try_from(i + 1).is_ok_and(|n| numbers.contains(&n)))
+            {
                 continue;
             }
-            let Some((call, qualifier)) = calls(&assertion.actual, budget)?.into_iter().next() else {
+            let Some((call, qualifier)) = calls(&assertion.actual, budget)?.into_iter().next()
+            else {
                 continue;
             };
             if !unambiguous_name(&lines, &call, true, budget)?
@@ -725,9 +866,15 @@ fn locate_in(
             {
                 continue;
             }
-            let Some((rows, other_call)) =
-                expectation_of(&assertion, &masked.literals, &lines, index, &numbers, &call, budget)
-            else {
+            let Some((rows, other_call)) = expectation_of(
+                &assertion,
+                &masked.literals,
+                &lines,
+                index,
+                &numbers,
+                &call,
+                budget,
+            ) else {
                 continue;
             };
             if matches!(format, TextFormat::Rust)
@@ -736,7 +883,14 @@ fn locate_in(
             {
                 return None;
             }
-            chosen = Some(Located { path: doc.to_owned(), line: number, call, qualifier, rows, other_call });
+            chosen = Some(Located {
+                path: doc.to_owned(),
+                line: number,
+                call,
+                qualifier,
+                rows,
+                other_call,
+            });
             break;
         }
         chosen?
@@ -788,7 +942,10 @@ fn test_like(path: &str) -> bool {
         || name.contains(".test.")
         || name.contains(".spec.")
         || lower.contains("snapshot")
-        || lower.rsplit('/').skip(1).any(|part| EXCLUDED_DIRECTORIES.contains(&part))
+        || lower
+            .rsplit('/')
+            .skip(1)
+            .any(|part| EXCLUDED_DIRECTORIES.contains(&part))
 }
 
 /// A path that could hold an independent source, before its content is read. Paths that cannot
@@ -880,7 +1037,12 @@ fn score_source<'a>(
             }
         }
         if count != 0 && best.as_ref().is_none_or(|old| count > old.covered) {
-            best = Some(Source { path: path.to_owned(), line: u32::try_from(number).ok()?, tokens, covered: count });
+            best = Some(Source {
+                path: path.to_owned(),
+                line: u32::try_from(number).ok()?,
+                tokens,
+                covered: count,
+            });
         }
     }
     if let Some(best) = &mut best {
@@ -893,7 +1055,12 @@ fn score_source<'a>(
 }
 
 /// Only live Markdown delimiters and the cells' intentional operands can form a table row.
-fn corroboration(text: &str, path: &str, rows: &[Row], budget: &ScanBudget<'_>) -> Option<Option<Source>> {
+fn corroboration(
+    text: &str,
+    path: &str,
+    rows: &[Row],
+    budget: &ScanBudget<'_>,
+) -> Option<Option<Source>> {
     let format = match extension(path) {
         "json" => TextFormat::Json,
         "yaml" | "yml" => TextFormat::YamlSequences,
@@ -924,7 +1091,9 @@ fn corroboration(text: &str, path: &str, rows: &[Row], budget: &ScanBudget<'_>) 
         )
     });
     for item in budget.iter(prose.chain(operands)) {
-        let (line, Some(text)) = item.ok()? else { continue };
+        let (line, Some(text)) = item.ok()? else {
+            continue;
+        };
         let lower = text.to_ascii_lowercase();
         for word in budget.iter(DISQUALIFIERS) {
             if token_in(&lower, word.ok()?, budget)? {
@@ -944,7 +1113,10 @@ fn corroboration(text: &str, path: &str, rows: &[Row], budget: &ScanBudget<'_>) 
         path,
         structure.lines().enumerate().map(|(index, line)| {
             let number = index + 1;
-            (number, (!disqualified.contains(&number)).then_some(Witness::Table(line)))
+            (
+                number,
+                (!disqualified.contains(&number)).then_some(Witness::Table(line)),
+            )
         }),
         rows,
         budget,
@@ -966,9 +1138,15 @@ fn unambiguous_name(
         text.push('\n');
     }
     let tokens = lex_with_budget(&text, budget)?;
-    let at = |i: usize| tokens.get(i).map_or("", |token| {
-        if matches!(token.kind, Kind::Literal | Kind::Opaque) { "" } else { token.text }
-    });
+    let at = |i: usize| {
+        tokens.get(i).map_or("", |token| {
+            if matches!(token.kind, Kind::Literal | Kind::Opaque) {
+                ""
+            } else {
+                token.text
+            }
+        })
+    };
     let mut proven_import = None;
     let mut proven_definition = None;
     for item in budget.iter(tokens.iter().enumerate()) {
@@ -977,7 +1155,9 @@ fn unambiguous_name(
         if current == "use" {
             for part in budget.iter(index + 1..tokens.len()) {
                 let part = part.ok()?;
-                if at(part) == ";" { break; }
+                if at(part) == ";" {
+                    break;
+                }
                 if matches!(at(part), "{" | "*") {
                     return Some(false);
                 }
@@ -993,23 +1173,25 @@ fn unambiguous_name(
                 }
             }
         }
-        if current == "using" && (at(index + 1) == "static"
-            || at(index + 1) == name && at(index + 2) == "=")
+        if current == "using"
+            && (at(index + 1) == "static" || at(index + 1) == name && at(index + 2) == "=")
         {
             return Some(false);
         }
-        if current != name { continue; }
+        if current != name {
+            continue;
+        }
         let previous = at(index.wrapping_sub(1));
-        if matches!(previous, "as" | "mod" | "type" | "trait" | "struct" | "enum" | "class" | "record" | "union")
-            || at(index + 1) == "="
+        if matches!(
+            previous,
+            "as" | "mod" | "type" | "trait" | "struct" | "enum" | "class" | "record" | "union"
+        ) || at(index + 1) == "="
             || at(index + 1) == ":" && !matches!(previous, "const" | "static")
             || matches!(previous, "<" | ",") && matches!(at(index + 1), ">" | ",")
         {
             return Some(false);
         }
-        if (previous == "." || previous == "::" && !allow_qualified)
-            && at(index + 1) == "("
-        {
+        if (previous == "." || previous == "::" && !allow_qualified) && at(index + 1) == "(" {
             return Some(false);
         }
         if matches!(previous, "fn" | "const" | "static")
@@ -1051,8 +1233,10 @@ fn csharp_call_is_unambiguous(code: &str, name: &str, budget: &ScanBudget<'_>) -
         }
         let previous = tokens.get(i.wrapping_sub(1))?.text;
         let opener = tokens.get(i + 1)?;
-        if !matches!(previous, "{" | ";" | "(" | "," | "=" | "=>" | "return" | "await")
-            || opener.text != "("
+        if !matches!(
+            previous,
+            "{" | ";" | "(" | "," | "=" | "=>" | "return" | "await"
+        ) || opener.text != "("
             || tokens
                 .get(opener.close + 1)
                 .is_some_and(|next| matches!(next.text, "{" | "=>"))
@@ -1098,7 +1282,10 @@ fn callee(lines: &[&str], name: &str, budget: &ScanBudget<'_>) -> Option<(u32, S
         }
     }
     match found.as_slice() {
-        [only] if unambiguous_name(lines, name, false, budget)? && unambiguous_name(lines, only, false, budget)? => {
+        [only]
+            if unambiguous_name(lines, name, false, budget)?
+                && unambiguous_name(lines, only, false, budget)? =>
+        {
             Some((u32::try_from(start + 1).ok()?, only.clone()))
         }
         _ => None,
@@ -1107,7 +1294,12 @@ fn callee(lines: &[&str], name: &str, budget: &ScanBudget<'_>) -> Option<(u32, S
 
 /// The values of `other` and `under_test` derive from one source when `other` directly calls
 /// `under_test`, or each directly calls the same single function.
-fn shared_call(lines: &[&str], other: &str, under_test: &str, budget: &ScanBudget<'_>) -> Option<(u32, String)> {
+fn shared_call(
+    lines: &[&str],
+    other: &str,
+    under_test: &str,
+    budget: &ScanBudget<'_>,
+) -> Option<(u32, String)> {
     let (line, theirs) = callee(lines, other, budget)?;
     if theirs == under_test {
         return Some((line, theirs));
@@ -1123,7 +1315,10 @@ fn select_definition(
     budget: &ScanBudget<'_>,
 ) -> Option<(String, u32)> {
     let mut selected = None;
-    let qualifier = located.qualifier.as_deref().filter(|q| !matches!(*q, "self" | "Self" | "super" | "crate"));
+    let qualifier = located
+        .qualifier
+        .as_deref()
+        .filter(|q| !matches!(*q, "self" | "Self" | "super" | "crate"));
     for item in budget.iter(definitions) {
         let (path, line) = item.ok()?;
         if qualifier.is_some_and(|q| {
@@ -1169,11 +1364,16 @@ fn prepare_bounded(
     {
         let text = read(&mut ev, budget, &definition.0)?;
         let parsed = lex(&text, source_format(&definition.0)?, budget)?;
-        let lines = budget.iter(parsed.text.split('\n')).collect::<Result<Vec<_>, _>>().ok()?;
+        let lines = budget
+            .iter(parsed.text.split('\n'))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
         if !unambiguous_name(&lines, &located.call, true, budget)? {
             return None;
         }
-        if definition_line(&lines, &located.call, budget).and_then(|at| u32::try_from(at + 1).ok()) != Some(definition.1) {
+        if definition_line(&lines, &located.call, budget).and_then(|at| u32::try_from(at + 1).ok())
+            != Some(definition.1)
+        {
             return None;
         }
     }
@@ -1210,7 +1410,10 @@ fn prepare_bounded(
             "yaml" | "yml" => HeaderSyntax::Hash,
             _ => HeaderSyntax::Html,
         };
-        if generated_header(text.as_bytes(), header, budget).ok()?.is_some() {
+        if generated_header(text.as_bytes(), header, budget)
+            .ok()?
+            .is_some()
+        {
             continue;
         }
         let mut named = false;
@@ -1224,15 +1427,23 @@ fn prepare_bounded(
             sources.push(source);
         }
     }
-    sources.sort_by(|a, b| (usize::MAX - a.covered, &a.path).cmp(&(usize::MAX - b.covered, &b.path)));
+    sources
+        .sort_by(|a, b| (usize::MAX - a.covered, &a.path).cmp(&(usize::MAX - b.covered, &b.path)));
     sources.truncate(MAX_SOURCES);
 
-    let lines = budget.iter(masked.text.split('\n')).collect::<Result<Vec<_>, _>>().ok()?;
+    let lines = budget
+        .iter(masked.text.split('\n'))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
     let mut same: Vec<Same> = Vec::new();
     if let Some(other) = &located.other_call
         && let Some((line, call)) = shared_call(&lines, other, &located.call, budget)
     {
-        same.push(Same { path: doc.to_owned(), line, call });
+        same.push(Same {
+            path: doc.to_owned(),
+            line,
+            call,
+        });
     }
     for item in budget.iter(inputs.refs.iter().take(MAX_REFS)) {
         let (path, line) = item.ok()?;
@@ -1263,7 +1474,10 @@ fn prepare_bounded(
             continue;
         };
         let number = (*line as usize).checked_sub(1)?;
-        let lines = budget.iter(parsed.text.split('\n')).collect::<Result<Vec<_>, _>>().ok()?;
+        let lines = budget
+            .iter(parsed.text.split('\n'))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
         if !unambiguous_name(&lines, &located.call, false, budget)?
             || matches!(format, TextFormat::CSharp)
                 && !csharp_call_is_unambiguous(&parsed.text, &located.call, budget)?
@@ -1273,14 +1487,27 @@ fn prepare_bounded(
         let held = lines.get(number).copied();
         budget.checkpoint().ok()?;
         if let Some(held) = held
-            && calls(held, budget)?.iter().any(|(name, qualifier)| *name == located.call && qualifier.is_none())
+            && calls(held, budget)?
+                .iter()
+                .any(|(name, qualifier)| *name == located.call && qualifier.is_none())
         {
-            same.push(Same { path: path.clone(), line: *line, call: located.call.clone() });
+            same.push(Same {
+                path: path.clone(),
+                line: *line,
+                call: located.call.clone(),
+            });
         }
     }
     same.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
     let keyed = rows.iter().filter(|row| row.key.is_some()).count();
-    let found = Found { located, definition, values, keyed, sources, same };
+    let found = Found {
+        located,
+        definition,
+        values,
+        keyed,
+        sources,
+        same,
+    };
     let absence = if found.sources.is_empty() {
         if !definitive {
             return None;
@@ -1316,9 +1543,21 @@ fn render(
     budget: &ScanBudget<'_>,
     absence: Option<&CompleteSearch<'_>>,
 ) -> Option<ClaimText> {
-    let cs = if style.wiki { CitationStyle::Wiki } else { CitationStyle::Code };
+    let cs = if style.wiki {
+        CitationStyle::Wiki
+    } else {
+        CitationStyle::Code
+    };
     let cite = |path: &str, line: u32| {
-        render_citation(path, Some(LineAnchor { first: u64::from(line), through: None, outside: false }), cs)
+        render_citation(
+            path,
+            Some(LineAnchor {
+                first: u64::from(line),
+                through: None,
+                outside: false,
+            }),
+            cs,
+        )
     };
     let mut out = ClaimText::new(style.max_bytes);
     out.literal("Expectation ")?;
@@ -1343,7 +1582,10 @@ fn render(
         quoted_list(&mut out, &source.tokens, budget)?;
         if found.keyed > 0 {
             out.literal(", ")?;
-            out.push(&render_token(TokenKind::Value, &source.covered.to_string())?)?;
+            out.push(&render_token(
+                TokenKind::Value,
+                &source.covered.to_string(),
+            )?)?;
             out.literal(" of ")?;
             out.push(&render_token(TokenKind::Value, &found.keyed.to_string())?)?;
             out.literal(" expected rows")?;
@@ -1378,7 +1620,10 @@ fn span_of(returned: &[Observation]) -> Option<&str> {
     returned
         .iter()
         .find(|o| {
-            code_path(&o.path) && o.first_line.is_some() && o.last_line.is_some() && !o.line_sha256.is_empty()
+            code_path(&o.path)
+                && o.first_line.is_some()
+                && o.last_line.is_some()
+                && !o.line_sha256.is_empty()
         })
         .map(|o| o.path.as_str())
 }
@@ -1426,7 +1671,10 @@ async fn ask(
     limit: usize,
     cutoff: Instant,
 ) -> Option<FindReply> {
-    match job.search(Box::pin(find(cx, index, query, kind, limit, cutoff))).await {
+    match job
+        .search(Box::pin(find(cx, index, query, kind, limit, cutoff)))
+        .await
+    {
         Ok(Some(Some(reply))) => decode_reply(reply).filter(|reply| reply.results.len() <= limit),
         _ => None,
     }
@@ -1454,7 +1702,12 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let doc = span_of(returned)?.to_owned();
     let gate = generated::gate_of(&cx.state.agent_hooks)?;
     let nothing = || Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
-    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, Duration::from_millis(100)) else {
+    let Ok(mut job) = Resolution::begin(
+        &gate,
+        format!("{:?}", cx.key),
+        deadline,
+        Duration::from_millis(100),
+    ) else {
         return nothing();
     };
     let cutoff = job.deadline();
@@ -1474,15 +1727,38 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         located
     };
 
-    let mut inputs = Inputs { complete: true, ..Inputs::default() };
-    let Some(reply) = ask(cx, &mut job, index, &located.call, "definition", DEFINITION_LIMIT, cutoff).await else {
+    let mut inputs = Inputs {
+        complete: true,
+        ..Inputs::default()
+    };
+    let Some(reply) = ask(
+        cx,
+        &mut job,
+        index,
+        &located.call,
+        "definition",
+        DEFINITION_LIMIT,
+        cutoff,
+    )
+    .await
+    else {
         return nothing();
     };
     if !inputs.observe_search(&reply, DEFINITION_LIMIT) {
         return nothing();
     }
     inputs.definitions = definitions_of(&reply, &job.foreground_budget(LOOKUP_SCAN))?;
-    let Some(reply) = ask(cx, &mut job, index, &located.call, "text", SEARCH_LIMIT, cutoff).await else {
+    let Some(reply) = ask(
+        cx,
+        &mut job,
+        index,
+        &located.call,
+        "text",
+        SEARCH_LIMIT,
+        cutoff,
+    )
+    .await
+    else {
         return nothing();
     };
     inputs.observe_search(&reply, SEARCH_LIMIT);
@@ -1494,7 +1770,8 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     for (order, value) in values.iter().enumerate() {
         // At most MAX_SEARCHES values were retained from the budgeted source scan.
         job.foreground_budget(LOOKUP_SCAN).charge_matches(1).ok()?;
-        let Some(reply) = ask(cx, &mut job, index, value, "text", SEARCH_LIMIT, cutoff).await else {
+        let Some(reply) = ask(cx, &mut job, index, value, "text", SEARCH_LIMIT, cutoff).await
+        else {
             return nothing();
         };
         inputs.observe_search(&reply, SEARCH_LIMIT);
@@ -1507,9 +1784,14 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         }
     }
     let mut ranked: Vec<(String, (usize, usize))> = counts.into_iter().collect();
-    ranked.sort_by(|a, b| (usize::MAX - a.1.0, a.1.1, &a.0).cmp(&(usize::MAX - b.1.0, b.1.1, &b.0)));
+    ranked
+        .sort_by(|a, b| (usize::MAX - a.1.0, a.1.1, &a.0).cmp(&(usize::MAX - b.1.0, b.1.1, &b.0)));
     inputs.complete &= ranked.len() <= MAX_SOURCES + 1;
-    inputs.candidates = ranked.into_iter().map(|(path, _)| path).take(MAX_SOURCES + 1).collect();
+    inputs.candidates = ranked
+        .into_iter()
+        .map(|(path, _)| path)
+        .take(MAX_SOURCES + 1)
+        .collect();
     for path in inputs.candidates.clone() {
         // The ranked path set was capped before the follow-up requests.
         job.foreground_budget(LOOKUP_SCAN).charge_matches(1).ok()?;
@@ -1517,7 +1799,8 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
             inputs.complete = false;
             break;
         }
-        let Some(reply) = ask(cx, &mut job, index, &path, "text", GENERATOR_LIMIT, cutoff).await else {
+        let Some(reply) = ask(cx, &mut job, index, &path, "text", GENERATOR_LIMIT, cutoff).await
+        else {
             return nothing();
         };
         if !inputs.observe_search(&reply, GENERATOR_LIMIT) {
@@ -1538,14 +1821,23 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
             }
         }
         if !capped {
-            inputs.generators.insert(path, scan.iter(generators).collect::<Result<Vec<_>, _>>().ok()?);
+            inputs.generators.insert(
+                path,
+                scan.iter(generators).collect::<Result<Vec<_>, _>>().ok()?,
+            );
         }
     }
 
-    let style = Style { wiki: cx.wording.wiki, prefix: cx.wording.prefix, max_bytes: cx.wording.max_bytes };
+    let style = Style {
+        wiki: cx.wording.wiki,
+        prefix: cx.wording.prefix,
+        max_bytes: cx.wording.max_bytes,
+    };
     let Ok(Some(fact)) = job
         .blocking(SCAN, move |budget| {
-            prepare_bounded(&root_path, style, &doc, &observed, &located, &inputs, budget)
+            prepare_bounded(
+                &root_path, style, &doc, &observed, &located, &inputs, budget,
+            )
         })
         .await
     else {
@@ -1553,7 +1845,11 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     };
     let digest = framed_digest(
         b"expectation-sources/2",
-        &[index.as_bytes(), fact.root().as_os_str().as_encoded_bytes(), fact.text().as_bytes()],
+        &[
+            index.as_bytes(),
+            fact.root().as_os_str().as_encoded_bytes(),
+            fact.text().as_bytes(),
+        ],
     );
     let id = format!("expectation:{digest}");
     let reply = admit_after_read(cx, &id, fact, cutoff, |sessions| {

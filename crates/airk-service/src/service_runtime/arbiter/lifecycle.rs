@@ -449,7 +449,15 @@ fn restore_failure_applies(current_serial: u64, started_serial: u64, busy: bool)
 
 /// Private entries a GPU-use revocation releases: every entry the native owner
 /// holds active or warming, and the selected entry while its operation runs.
-#[cfg(any(test, all(windows, target_arch = "x86_64", feature = "test-support", feature = "gpu-cuda")))]
+#[cfg(any(
+    test,
+    all(
+        windows,
+        target_arch = "x86_64",
+        feature = "test-support",
+        feature = "gpu-cuda"
+    )
+))]
 pub(super) fn private_release_targets(
     entries: impl IntoIterator<Item = Sha256Digest>,
     active: Option<Sha256Digest>,
@@ -2405,8 +2413,14 @@ mod tests {
         let (compact, large, cpu) = (digest(1), digest(2), digest(3));
         // A private device resident is released before the next profile loads,
         // whether that profile is the other device entry or a CPU profile.
-        assert_eq!(device_switch_release(Some(compact), large, true), Some(compact));
-        assert_eq!(device_switch_release(Some(large), compact, true), Some(large));
+        assert_eq!(
+            device_switch_release(Some(compact), large, true),
+            Some(compact)
+        );
+        assert_eq!(
+            device_switch_release(Some(large), compact, true),
+            Some(large)
+        );
         assert_eq!(device_switch_release(Some(large), cpu, true), Some(large));
         // The same profile, no resident, or a CPU resident: no early release;
         // the budget-driven drain still applies.

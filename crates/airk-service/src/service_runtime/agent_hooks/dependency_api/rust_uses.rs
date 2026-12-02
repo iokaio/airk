@@ -137,7 +137,9 @@ fn local<'a>(
     {
         variable += 1;
     }
-    let [name, marker] = tokens.get(variable..variable + 2)? else { return None };
+    let [name, marker] = tokens.get(variable..variable + 2)? else {
+        return None;
+    };
     // A non-simple pattern can replace the receiver without preserving its origin.
     if !word(name) || !matches!(marker.text, ":" | "=" | ";") {
         return None;
@@ -160,8 +162,7 @@ fn local<'a>(
         }
         _ => Origin::Unknown,
     };
-    let origin = if origin != Origin::Unknown
-        && receiver_shadowed(source, tokens, variable, scan)?
+    let origin = if origin != Origin::Unknown && receiver_shadowed(source, tokens, variable, scan)?
     {
         Origin::Unknown
     } else {
@@ -227,7 +228,9 @@ fn dependency_shadowed(
         let (i, token) = item.ok()?;
         if matches!(token.text, ")" | "]" | "}")
             && !tokens[token.close].opaque
-            && tokens.get(i + 1).is_some_and(|next| next.text == "=" && !next.opaque)
+            && tokens
+                .get(i + 1)
+                .is_some_and(|next| next.text == "=" && !next.opaque)
         {
             // A destructuring assignment can change more than one receiver.
             return Some(true);

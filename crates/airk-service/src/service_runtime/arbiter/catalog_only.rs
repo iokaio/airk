@@ -192,7 +192,9 @@ mod tests {
         assert!(lookup(manifest, &lease)?.is_some());
         assert!(lookup(Sha256Digest::from_bytes([78; 32]), &lease)?.is_none());
         let other_root = tempfile::tempdir()?;
-        let other = Arc::new(airk_store::service::ServiceLease::acquire(other_root.path())?);
+        let other = Arc::new(airk_store::service::ServiceLease::acquire(
+            other_root.path(),
+        )?);
         assert!(lookup(manifest, &other)?.is_none());
         drop(lease);
         assert!(lookup(manifest, &other)?.is_none());
@@ -226,13 +228,17 @@ mod tests {
         std::fs::write(&path, b"pruned weights")?;
         let manifest = Sha256Digest::from_bytes([80; 32]);
         let lease_root = tempfile::tempdir()?;
-        let lease = Arc::new(airk_store::service::ServiceLease::acquire(lease_root.path())?);
+        let lease = Arc::new(airk_store::service::ServiceLease::acquire(
+            lease_root.path(),
+        )?);
         hold(manifest, &lease, &path)?;
         assert!(REGISTRY.lock().unwrap().contains_key(&manifest));
         drop(lease);
         // Any lookup prunes the dead registration and closes its descriptor.
         let other_root = tempfile::tempdir()?;
-        let other = Arc::new(airk_store::service::ServiceLease::acquire(other_root.path())?);
+        let other = Arc::new(airk_store::service::ServiceLease::acquire(
+            other_root.path(),
+        )?);
         assert!(lookup(Sha256Digest::from_bytes([81; 32]), &other)?.is_none());
         assert!(!REGISTRY.lock().unwrap().contains_key(&manifest));
         std::fs::remove_file(&path)?;
@@ -280,7 +286,9 @@ mod tests {
         let path = root.path().join("weights.bin");
         std::fs::write(&path, b"status weights")?;
         let lease_root = tempfile::tempdir()?;
-        let lease = Arc::new(airk_store::service::ServiceLease::acquire(lease_root.path())?);
+        let lease = Arc::new(airk_store::service::ServiceLease::acquire(
+            lease_root.path(),
+        )?);
         let gate = NativeCatalogAdmission::new(
             Incarnation::from_bytes([93; 16]),
             Incarnation::from_bytes([94; 16]),
@@ -349,7 +357,9 @@ mod tests {
         assert!(!owner.focus.catalog_only_held(manifest)?);
         assert!(!held(false, manifest, &lease)?);
         let other_root = tempfile::tempdir()?;
-        let other = Arc::new(airk_store::service::ServiceLease::acquire(other_root.path())?);
+        let other = Arc::new(airk_store::service::ServiceLease::acquire(
+            other_root.path(),
+        )?);
         assert!(!held(true, manifest, &other)?);
         REGISTRY.lock().unwrap().remove(&manifest);
         assert!(!held(true, manifest, &lease)?);

@@ -431,7 +431,8 @@ fn payload(owner: &Path) -> Result<(PathBuf, String)> {
 /// Like `catalog_outcome_unknown`, it is settled by reading the receipt by key under the RPC
 /// budget's deadline, never by submitting the mutation again.
 fn registry_unknown(response: &Value) -> bool {
-    response["status"] == "failure" && response["code"] == "registry_response_unknown_retry_with_key"
+    response["status"] == "failure"
+        && response["code"] == "registry_response_unknown_retry_with_key"
 }
 
 fn apply(rpc: &mut Rpc, request: Value, preview: Value) -> Result<Value> {
@@ -1695,7 +1696,9 @@ mod registry_unknown_tests {
 
     #[test]
     fn an_unknown_registry_reply_is_settled_by_receipt() {
-        assert!(registry_unknown(&wire("registry_response_unknown_retry_with_key")));
+        assert!(registry_unknown(&wire(
+            "registry_response_unknown_retry_with_key"
+        )));
     }
 
     #[test]
@@ -1703,6 +1706,8 @@ mod registry_unknown_tests {
         // A full queue never submitted the request; it is not an unknown outcome.
         assert!(!registry_unknown(&wire("registry_busy")));
         assert!(!registry_unknown(&wire("catalog_setup_refused")));
-        assert!(!registry_unknown(&json!({"status": "catalog_outcome_unknown"})));
+        assert!(!registry_unknown(
+            &json!({"status": "catalog_outcome_unknown"})
+        ));
     }
 }

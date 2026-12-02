@@ -2105,7 +2105,13 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
                 } else {
                     crate::agents::config::Scope::Project
                 };
-                manage::connect(&inputs, *client, scope, server_key, configured_scope.as_deref())
+                manage::connect(
+                    &inputs,
+                    *client,
+                    scope,
+                    server_key,
+                    configured_scope.as_deref(),
+                )
             }
         },
         AgentsCommand::Hooks {
@@ -2116,7 +2122,13 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
         } => match inputs(&[], true) {
             Err(line) => Err(line),
             Ok((projects, airkctl, user)) => manage::hooks(
-                &manage::Inputs { control: &control, version: VERSION, airkctl: &airkctl, projects, user },
+                &manage::Inputs {
+                    control: &control,
+                    version: VERSION,
+                    airkctl: &airkctl,
+                    projects,
+                    user,
+                },
                 hooks,
                 *development,
                 client.as_deref().map(|client| match client {
@@ -2126,10 +2138,19 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
                 }),
             ),
         },
-        AgentsCommand::Sessions { clear, client, session, .. } => {
+        AgentsCommand::Sessions {
+            clear,
+            client,
+            session,
+            ..
+        } => {
             match crate::service::request(
                 &control,
-                ControlMethod::AgentSessions { clear: *clear, client: client.clone(), session: session.clone() },
+                ControlMethod::AgentSessions {
+                    clear: *clear,
+                    client: client.clone(),
+                    session: session.clone(),
+                },
                 VERSION,
             ) {
                 Ok(airk_core::service::ControlResponse::AgentSessions { sessions, cleared }) => {
@@ -2139,7 +2160,9 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
                 Err(line) => Err(line),
             }
         }
-        AgentsCommand::Silence { folder, remove, .. } => silence(&control, folder.as_deref(), *remove),
+        AgentsCommand::Silence { folder, remove, .. } => {
+            silence(&control, folder.as_deref(), *remove)
+        }
     };
     match result {
         Ok(value) => json_line(cx, &value),
@@ -2150,32 +2173,43 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
 /// `agents silence`: the per-user list of folders where AIRK's hooks add nothing, kept as an
 /// owner-private record in the service's control folder (decision A7). The service reads it on
 /// every hook event, so a change applies at once.
-fn silence(control: &Path, folder: Option<&Path>, remove: bool) -> Result<serde_json::Value, ErrorLine> {
+fn silence(
+    control: &Path,
+    folder: Option<&Path>,
+    remove: bool,
+) -> Result<serde_json::Value, ErrorLine> {
     const FILE: &str = "agent-silent-folders.json";
     const LIMIT: usize = 256 * 1024;
     let failed = |message: String| crate::registration::failed(&message);
-    let mut folders: Vec<String> = match airk_ipc::private_record::read_private(control, FILE, LIMIT) {
-        Ok(Some(bytes)) => serde_json::from_slice::<serde_json::Value>(&bytes)
-            .ok()
-            .and_then(|value| serde_json::from_value(value["folders"].clone()).ok())
-            .unwrap_or_default(),
-        Ok(None) => Vec::new(),
-        Err(error) => return Err(failed(format!("{error:#}"))),
-    };
+    let mut folders: Vec<String> =
+        match airk_ipc::private_record::read_private(control, FILE, LIMIT) {
+            Ok(Some(bytes)) => serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .and_then(|value| serde_json::from_value(value["folders"].clone()).ok())
+                .unwrap_or_default(),
+            Ok(None) => Vec::new(),
+            Err(error) => return Err(failed(format!("{error:#}"))),
+        };
     if let Some(folder) = folder {
         let absolute = std::path::absolute(folder).map_err(|error| failed(error.to_string()))?;
         let text = plain(absolute).to_string_lossy().replace('\\', "/");
         if remove {
             folders.retain(|existing| !existing.eq_ignore_ascii_case(&text));
-        } else if !folders.iter().any(|existing| existing.eq_ignore_ascii_case(&text)) {
+        } else if !folders
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&text))
+        {
             folders.push(text);
         }
         if folders.len() > 1024 {
             return Err(failed("too many silent folders".into()));
         }
-        let bytes = serde_json::to_vec(&serde_json::json!({"schema": "airk.agent.silent/1", "folders": folders}))
-            .map_err(|error| failed(error.to_string()))?;
-        airk_ipc::private_record::write_private(control, FILE, &bytes, LIMIT, true).map_err(|error| failed(format!("{error:#}")))?;
+        let bytes = serde_json::to_vec(
+            &serde_json::json!({"schema": "airk.agent.silent/1", "folders": folders}),
+        )
+        .map_err(|error| failed(error.to_string()))?;
+        airk_ipc::private_record::write_private(control, FILE, &bytes, LIMIT, true)
+            .map_err(|error| failed(format!("{error:#}")))?;
     }
     Ok(serde_json::json!({"schema": 1, "silent_folders": folders}))
 }
@@ -3253,7 +3287,13 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
             let control = PathBuf::from(&verified.record.locations.state);
             let hooks = this_airkctl().and_then(|airkctl| {
                 crate::agents::manage::hooks(
-                    &crate::agents::manage::Inputs { control: &control, version: VERSION, airkctl: &airkctl, projects: Vec::new(), user: true },
+                    &crate::agents::manage::Inputs {
+                        control: &control,
+                        version: VERSION,
+                        airkctl: &airkctl,
+                        projects: Vec::new(),
+                        user: true,
+                    },
                     "remove",
                     false,
                     None,
@@ -3261,7 +3301,8 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
             });
             return match crate::uninstall::launch(&verified, purge_indexes) {
                 Ok(mut value) => {
-                    value["hooks"] = hooks.unwrap_or_else(|line| serde_json::json!({"skipped": line.message}));
+                    value["hooks"] =
+                        hooks.unwrap_or_else(|line| serde_json::json!({"skipped": line.message}));
                     json_line(cx, &value)
                 }
                 Err(line) => fail(cx, &line),

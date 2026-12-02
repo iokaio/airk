@@ -199,9 +199,13 @@ impl Kernel {
         }
         let settings = assist();
         let max_limit = usize_of(settings.find_max_limit);
-        let limit = request.limit.unwrap_or(usize_of(settings.find_default_limit));
+        let limit = request
+            .limit
+            .unwrap_or(usize_of(settings.find_default_limit));
         if !(1..=max_limit).contains(&limit) {
-            return Err(AgentToolError::invalid(format!("limit must be 1..{max_limit}")));
+            return Err(AgentToolError::invalid(format!(
+                "limit must be 1..{max_limit}"
+            )));
         }
         let prefix = request.path.as_deref().filter(|p| !p.is_empty());
         if prefix.is_some_and(|p| !valid_relative(p)) {
@@ -428,7 +432,11 @@ impl Kernel {
                 if settings.model_find
                     && let Some(rank) = self.model_rank(query, text.len(), deadline)
                 {
-                    text.sort_by_key(|f| rank.get(f.result.path.as_str()).copied().unwrap_or(usize::MAX));
+                    text.sort_by_key(|f| {
+                        rank.get(f.result.path.as_str())
+                            .copied()
+                            .unwrap_or(usize::MAX)
+                    });
                 }
             } else {
                 cut = true;

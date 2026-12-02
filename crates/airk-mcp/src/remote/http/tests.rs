@@ -316,11 +316,7 @@ async fn standard_streamable_http_negotiates_lists_calls_and_keeps_credentials_s
     a.service.close().await;
     assert_eq!(
         b.service
-            .handle(request(
-                Method::POST,
-                "/api/v1/tools/find_code",
-                json!({})
-            ))
+            .handle(request(Method::POST, "/api/v1/tools/find_code", json!({})))
             .await
             .status(),
         StatusCode::OK,
@@ -772,18 +768,30 @@ async fn http_refuses_answer_and_an_offered_tool_with_a_progress_token_still_rep
             json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":{},"_meta":meta}}),
         ))
     };
-    let refused = value(service.handle(call(3, "airk_answer", json!({"progressToken":"answer-3"}))).await).await?;
+    let refused = value(
+        service
+            .handle(call(3, "airk_answer", json!({"progressToken":"answer-3"})))
+            .await,
+    )
+    .await?;
     assert_eq!(
         refused["result"]["structuredContent"]["error"]["code"], "UNKNOWN_TOOL",
         "{refused}"
     );
-    assert_eq!(calls.load(Ordering::SeqCst), 0, "a refused tool never reaches the backend");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "a refused tool never reaches the backend"
+    );
     let response = service
         .handle(call(4, "find_code", json!({"progressToken":"find-4"})))
         .await;
     let reply = value(response).await?;
     assert_eq!(reply["id"], 4, "{reply}");
-    assert_eq!(reply["result"]["structuredContent"]["tool"], "find_code", "{reply}");
+    assert_eq!(
+        reply["result"]["structuredContent"]["tool"], "find_code",
+        "{reply}"
+    );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     service.close().await;
     Ok(())
@@ -800,7 +808,9 @@ async fn configured_scope_header_reaches_the_backend_and_overrides_any_sent_valu
         "/mcp",
         json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}}),
     );
-    initialize.headers_mut().insert("x-airk-scope", "Team Set".parse()?);
+    initialize
+        .headers_mut()
+        .insert("x-airk-scope", "Team Set".parse()?);
     let response = f.service.handle(initialize).await;
     assert_eq!(response.status(), StatusCode::OK);
     let session = response
@@ -814,8 +824,12 @@ async fn configured_scope_header_reaches_the_backend_and_overrides_any_sent_valu
         "/mcp",
         json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
     );
-    ready.headers_mut().insert("mcp-session-id", session.clone());
-    ready.headers_mut().insert("x-airk-scope", "Team Set".parse()?);
+    ready
+        .headers_mut()
+        .insert("mcp-session-id", session.clone());
+    ready
+        .headers_mut()
+        .insert("x-airk-scope", "Team Set".parse()?);
     assert!(f.service.handle(ready).await.status().is_success());
     let mut call = request(
         Method::POST,
@@ -823,7 +837,8 @@ async fn configured_scope_header_reaches_the_backend_and_overrides_any_sent_valu
         json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"find_code","arguments":{"query":"q","configured_scope":"spoofed"}}}),
     );
     call.headers_mut().insert("mcp-session-id", session.clone());
-    call.headers_mut().insert("x-airk-scope", "Team Set".parse()?);
+    call.headers_mut()
+        .insert("x-airk-scope", "Team Set".parse()?);
     let reply = value(f.service.handle(call).await).await?;
     assert_ne!(reply["result"]["isError"], true, "{reply}");
     let calls = f.calls.lock().unwrap().clone();

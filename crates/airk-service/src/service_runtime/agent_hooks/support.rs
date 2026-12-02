@@ -32,9 +32,13 @@ use super::budget::{Resolution, ScanBudget, ScanLimits, checked_u64};
 use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
 use super::definitions::{has_term, heading};
 use super::evidence::{Evidence, ReadLimits};
-use super::render::{CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token};
+use super::render::{
+    CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
+};
 use super::text::{OperandKind, TextFormat, structural_spans};
-use super::{Context, HookReason, HookReply, Wording, admit_after_read, generated, read_within, tool_reply};
+use super::{
+    Context, HookReason, HookReply, Wording, admit_after_read, generated, read_within, tool_reply,
+};
 use airk_core::agent_assist::session::{TaskKind, TaskPayload};
 use airk_core::agent_assist::{hook::Observation, settings::AssistSettings, tools::FIND_SCHEMA};
 use airk_core::identity::framed_digest;
@@ -50,10 +54,16 @@ const MAX_LINES: usize = 8;
 const SEARCH_LIMIT: usize = 32;
 /// Front-matter lines inspected before the block must have closed.
 const MAX_FRONT_MATTER: usize = 64;
-const READ_LIMITS: ReadLimits =
-    ReadLimits { files: 1 + MAX_EXTRA_DOCS, file_bytes: MAX_DOC_BYTES, total_bytes: 1024 * 1024 };
+const READ_LIMITS: ReadLimits = ReadLimits {
+    files: 1 + MAX_EXTRA_DOCS,
+    file_bytes: MAX_DOC_BYTES,
+    total_bytes: 1024 * 1024,
+};
 /// Lines scanned across all documents, and the bytes read.
-const SCAN: ScanLimits = ScanLimits { matches: 64 * 1024, bytes: 1024 * 1024 };
+const SCAN: ScanLimits = ScanLimits {
+    matches: 64 * 1024,
+    bytes: 1024 * 1024,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Audience {
@@ -92,12 +102,16 @@ fn internal_path(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     let segments: Vec<&str> = lower.split('/').collect();
     let directories = segments.split_last().map_or(&[][..], |(_, dirs)| dirs);
-    directories.iter().any(|d| matches!(*d, "design" | "internal")) || segments.iter().any(|s| s.contains("ledger"))
+    directories
+        .iter()
+        .any(|d| matches!(*d, "design" | "internal"))
+        || segments.iter().any(|s| s.contains("ledger"))
 }
 
 /// A read-me leaf, by its conventional stem and Markdown extension.
 fn public_readme(file: &str) -> bool {
-    file.rsplit_once('.').is_some_and(|(stem, extension)| stem == "readme" && extension == "md")
+    file.rsplit_once('.')
+        .is_some_and(|(stem, extension)| stem == "readme" && extension == "md")
 }
 
 fn audience(path: &str, text: &str) -> Option<Audience> {
@@ -133,7 +147,11 @@ impl Version {
             return None;
         }
         let parts: Vec<&str> = text.split('.').collect();
-        if !(2..=3).contains(&parts.len()) || parts.iter().any(|p| !(1..=4).contains(&p.len()) || !p.bytes().all(|b| b.is_ascii_digit())) {
+        if !(2..=3).contains(&parts.len())
+            || parts
+                .iter()
+                .any(|p| !(1..=4).contains(&p.len()) || !p.bytes().all(|b| b.is_ascii_digit()))
+        {
             return None;
         }
         let mut numbers = Vec::with_capacity(parts.len());
@@ -144,7 +162,11 @@ impl Version {
     }
 
     fn text(&self) -> String {
-        self.0.iter().map(u64::to_string).collect::<Vec<_>>().join(".")
+        self.0
+            .iter()
+            .map(u64::to_string)
+            .collect::<Vec<_>>()
+            .join(".")
     }
 
     /// One version names the other when the shorter's parts are the longer's leading parts.
@@ -154,7 +176,13 @@ impl Version {
 
     fn order(&self, other: &Self) -> Ordering {
         (0..3)
-            .map(|i| self.0.get(i).copied().unwrap_or(0).cmp(&other.0.get(i).copied().unwrap_or(0)))
+            .map(|i| {
+                self.0
+                    .get(i)
+                    .copied()
+                    .unwrap_or(0)
+                    .cmp(&other.0.get(i).copied().unwrap_or(0))
+            })
             .find(|o| o.is_ne())
             .unwrap_or(Ordering::Equal)
     }
@@ -251,7 +279,9 @@ fn markers(line: &str, scan: &ScanBudget<'_>) -> Result<Vec<Marker>, ()> {
         let start = i;
         let prefixed = matches!(bytes[i], b'v' | b'V');
         let digit_start = if prefixed { i + 1 } else { i };
-        let boundary = start == 0 || !(bytes[start - 1].is_ascii_alphanumeric() || matches!(bytes[start - 1], b'.' | b'_'));
+        let boundary = start == 0
+            || !(bytes[start - 1].is_ascii_alphanumeric()
+                || matches!(bytes[start - 1], b'.' | b'_'));
         if !boundary || !bytes.get(digit_start).is_some_and(u8::is_ascii_digit) {
             i += 1;
             continue;
@@ -266,7 +296,10 @@ fn markers(line: &str, scan: &ScanBudget<'_>) -> Result<Vec<Marker>, ()> {
         }
         let next = bytes.get(end).copied();
         let trailing = next.is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_');
-        let Some(version) = (!trailing).then(|| Version::parse(&line[digit_start..end])).flatten() else {
+        let Some(version) = (!trailing)
+            .then(|| Version::parse(&line[digit_start..end]))
+            .flatten()
+        else {
             i = end.max(start + 1);
             continue;
         };
@@ -279,7 +312,8 @@ fn markers(line: &str, scan: &ScanBudget<'_>) -> Result<Vec<Marker>, ()> {
             _ => prefixed.then_some(Relation::At),
         };
         if let Some(relation) = relation {
-            let prerelease = matches!(next, Some(b'-' | b'+')) && bytes.get(end + 1).is_some_and(u8::is_ascii_alphanumeric);
+            let prerelease = matches!(next, Some(b'-' | b'+'))
+                && bytes.get(end + 1).is_some_and(u8::is_ascii_alphanumeric);
             if prerelease || out.len() == MAX_LINE_MARKERS {
                 return Err(());
             }
@@ -298,7 +332,8 @@ fn constraint(found: Vec<Marker>) -> Result<Option<Constraint>, ()> {
         [] => Ok(None),
         [one] => Ok(Some(Constraint::One(one.clone()))),
         [low, high]
-            if low.relation == Relation::Since && matches!(high.relation, Relation::Until | Relation::Before) =>
+            if low.relation == Relation::Since
+                && matches!(high.relation, Relation::Until | Relation::Before) =>
         {
             Ok(Some(Constraint::Between(low.clone(), high.clone())))
         }
@@ -330,12 +365,22 @@ fn live_lines(text: &str, scan: &ScanBudget<'_>) -> Option<BTreeMap<usize, Strin
     let mut pieces: Vec<(usize, usize, &str, bool)> = Vec::new();
     for span in scan.iter(&read.live) {
         let span = span.ok()?;
-        pieces.push((span.text.as_ptr() as usize - base, span.line, span.text, false));
+        pieces.push((
+            span.text.as_ptr() as usize - base,
+            span.line,
+            span.text,
+            false,
+        ));
     }
     for operand in scan.iter(&read.operands) {
         let operand = operand.ok()?;
         if operand.kind == OperandKind::InlineCode && !operand.text.contains('\n') {
-            pieces.push((operand.text.as_ptr() as usize - base, operand.line, operand.text, true));
+            pieces.push((
+                operand.text.as_ptr() as usize - base,
+                operand.line,
+                operand.text,
+                true,
+            ));
         }
     }
     pieces.sort_unstable_by_key(|piece| piece.0);
@@ -410,7 +455,12 @@ fn cite(
             Some(_) => Fit::Other,
             None => Fit::Unmarked,
         };
-        out.push(Cited { path: path.to_owned(), line: number, fit, constraint: scoped });
+        out.push(Cited {
+            path: path.to_owned(),
+            line: number,
+            fit,
+            constraint: scoped,
+        });
         if out.len() > MAX_LINES {
             return None;
         }
@@ -437,8 +487,16 @@ fn prepare(
     let requested = Version::parse(request.version)?;
     let term = request.term.map(str::to_ascii_lowercase);
     let mut evidence = Evidence::open(root, scan.token(), READ_LIMITS).ok()?;
-    let doc_path = returned.iter().find(|o| is_prose(&o.path) && safe_path(&o.path))?.path.clone();
-    let observed: Vec<Observation> = returned.iter().filter(|o| o.path == doc_path).cloned().collect();
+    let doc_path = returned
+        .iter()
+        .find(|o| is_prose(&o.path) && safe_path(&o.path))?
+        .path
+        .clone();
+    let observed: Vec<Observation> = returned
+        .iter()
+        .filter(|o| o.path == doc_path)
+        .cloned()
+        .collect();
     let doc = evidence.load(&doc_path).ok()??;
     let seen = generated::observed_lines(&doc, &observed)?;
     let mut documents = vec![(doc_path.clone(), doc)];
@@ -473,11 +531,22 @@ fn prepare(
                 if index == 0 {
                     let chosen = |n: u64, line: &str| {
                         u32::try_from(n).is_ok_and(|n| seen.contains(&n))
-                            && if term.is_some() { mentions(line) } else { markers(line, scan).is_ok_and(|m| !m.is_empty()) }
+                            && if term.is_some() {
+                                mentions(line)
+                            } else {
+                                markers(line, scan).is_ok_and(|m| !m.is_empty())
+                            }
                     };
                     cite(path, text, chosen, &requested, scan, &mut cited)?;
                 } else if term.is_some() {
-                    cite(path, text, |_, line| mentions(line), &requested, scan, &mut cited)?;
+                    cite(
+                        path,
+                        text,
+                        |_, line| mentions(line),
+                        &requested,
+                        scan,
+                        &mut cited,
+                    )?;
                 }
             }
         }
@@ -493,10 +562,23 @@ fn version_token(text: &mut FactText, version: &Version) -> Option<()> {
     text.push(&render_token(TokenKind::Value, &value)?)
 }
 
-fn render(wording: &Wording, requested: &Version, cited: &[Cited], internal: usize) -> Option<FactText> {
-    let style = if wording.wiki { CitationStyle::Wiki } else { CitationStyle::Code };
+fn render(
+    wording: &Wording,
+    requested: &Version,
+    cited: &[Cited],
+    internal: usize,
+) -> Option<FactText> {
+    let style = if wording.wiki {
+        CitationStyle::Wiki
+    } else {
+        CitationStyle::Code
+    };
     let cite = |text: &mut FactText, row: &Cited| -> Option<()> {
-        let anchor = LineAnchor { first: row.line, through: None, outside: false };
+        let anchor = LineAnchor {
+            first: row.line,
+            through: None,
+            outside: false,
+        };
         text.push(&render_citation(&row.path, Some(anchor), style)?)
     };
     let mut t = FactText::new(wording.max_bytes);
@@ -553,7 +635,11 @@ fn render(wording: &Wording, requested: &Version, cited: &[Cited], internal: usi
         t.literal("\n- internal note excluded: ")?;
         let count = internal.to_string();
         t.push(&render_token(TokenKind::Value, &count)?)?;
-        t.literal(if internal == 1 { " document." } else { " documents." })?;
+        t.literal(if internal == 1 {
+            " document."
+        } else {
+            " documents."
+        })?;
     }
     Some(t)
 }
@@ -569,7 +655,11 @@ fn indexed_markdown(reply: &Value, read: &str) -> (Vec<String>, usize) {
         .flatten()
         .filter_map(|item| item.get("path")?.as_str())
     {
-        if path != read && is_prose(path) && safe_path(path) && !found.iter().any(|known| known == path) {
+        if path != read
+            && is_prose(path)
+            && safe_path(path)
+            && !found.iter().any(|known| known == path)
+        {
             found.push(path.to_owned());
         }
     }
@@ -580,7 +670,11 @@ fn indexed_markdown(reply: &Value, read: &str) -> (Vec<String>, usize) {
 
 /// Whether this event may start a lookup: the switch, an open request and a Markdown read.
 fn admitted(settings: &AssistSettings, requested: bool, returned: &[Observation]) -> bool {
-    settings.fact_support_sources && requested && returned.iter().any(|o| is_prose(&o.path) && safe_path(&o.path))
+    settings.fact_support_sources
+        && requested
+        && returned
+            .iter()
+            .any(|o| is_prose(&o.path) && safe_path(&o.path))
 }
 
 pub(in crate::service_runtime::agent_hooks) async fn after_read(
@@ -593,8 +687,12 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let ticket = cx.ticket.as_ref()?;
     let (version, term, slot_id) = {
         let hooks = cx.state.agent_hooks.lock().ok()?;
-        let slot = hooks.sessions.task_slot(cx.key, TaskKind::SupportAnswer, root);
-        if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) || !admitted(cx.s, slot.is_some(), returned) {
+        let slot = hooks
+            .sessions
+            .task_slot(cx.key, TaskKind::SupportAnswer, root);
+        if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket)
+            || !admitted(cx.s, slot.is_some(), returned)
+        {
             return None;
         }
         let slot = slot?;
@@ -604,11 +702,20 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         (version.clone(), term.clone(), slot.id)
     };
     let gate = generated::gate_of(&cx.state.agent_hooks)?;
-    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, super::budget::FALLBACK_RESERVE) else {
+    let Ok(mut job) = Resolution::begin(
+        &gate,
+        format!("{:?}", cx.key),
+        deadline,
+        super::budget::FALLBACK_RESERVE,
+    ) else {
         return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
     };
     let cutoff = job.deadline();
-    let read = returned.iter().find(|o| is_prose(&o.path) && safe_path(&o.path))?.path.clone();
+    let read = returned
+        .iter()
+        .find(|o| is_prose(&o.path) && safe_path(&o.path))?
+        .path
+        .clone();
     let (extra, unread_internal) = match &term {
         Some(term) => {
             let mut arguments = Map::new();
@@ -620,7 +727,16 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
             }
             arguments.insert("assist_hook".into(), json!(false));
             let remaining = cutoff.saturating_duration_since(Instant::now());
-            let Ok(Some(response)) = job.search(Box::pin(read_within(cx, index, "airk_find_code", arguments, remaining))).await else {
+            let Ok(Some(response)) = job
+                .search(Box::pin(read_within(
+                    cx,
+                    index,
+                    "airk_find_code",
+                    arguments,
+                    remaining,
+                )))
+                .await
+            else {
                 return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
             };
             let Some(reply) = tool_reply(&response, FIND_SCHEMA) else {
@@ -635,8 +751,19 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let (job_version, job_term) = (version, term);
     let Ok(Some(fact)) = job
         .blocking(SCAN, move |scan| {
-            let request = Request { version: &job_version, term: job_term.as_deref(), wording };
-            prepare(&root_path, &request, &returned, &extra, unread_internal, scan)
+            let request = Request {
+                version: &job_version,
+                term: job_term.as_deref(),
+                wording,
+            };
+            prepare(
+                &root_path,
+                &request,
+                &returned,
+                &extra,
+                unread_internal,
+                scan,
+            )
         })
         .await
     else {
@@ -644,13 +771,23 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     };
     let digest = framed_digest(
         b"support-source/2",
-        &[index.as_bytes(), fact.root().as_os_str().as_encoded_bytes(), fact.text().as_bytes()],
+        &[
+            index.as_bytes(),
+            fact.root().as_os_str().as_encoded_bytes(),
+            fact.text().as_bytes(),
+        ],
     );
     let id = format!("support:{digest}");
     let reply = admit_after_read(cx, &id, fact, cutoff, |sessions| {
-        sessions.task_slot(cx.key, TaskKind::SupportAnswer, root).is_some_and(|slot| slot.id == slot_id)
+        sessions
+            .task_slot(cx.key, TaskKind::SupportAnswer, root)
+            .is_some_and(|slot| slot.id == slot_id)
     });
-    Some(Ok(if reply.reason == HookReason::Late { HookReply::nothing(HookReason::NothingToAdd) } else { reply }))
+    Some(Ok(if reply.reason == HookReason::Late {
+        HookReply::nothing(HookReason::NothingToAdd)
+    } else {
+        reply
+    }))
 }
 
 #[cfg(test)]

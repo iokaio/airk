@@ -270,7 +270,12 @@ impl Kernel {
     )> {
         let state = self.lexical_repair_timing.try_lock().ok()?;
         let observed = state.as_ref()?;
-        Some((observed.publication, observed.settings, observed.repair, observed.replay?))
+        Some((
+            observed.publication,
+            observed.settings,
+            observed.repair,
+            observed.replay?,
+        ))
     }
 
     pub(crate) fn observe_lexical_replay_time(
@@ -282,7 +287,9 @@ impl Kernel {
     ) {
         use airk_core::search_execution::{RequestedMode, ServedMode};
 
-        let [hit] = response.hits.as_slice() else { return };
+        let [hit] = response.hits.as_slice() else {
+            return;
+        };
         if elapsed.is_zero()
             || response.truncated
             || hit.truncated
@@ -299,10 +306,21 @@ impl Kernel {
         if let Some(publication) = response.publication.as_ref()
             && let Ok(mut state) = self.lexical_repair_timing.try_lock()
             && let Some(observed) = state.as_mut()
-            && (publication.incarnation, publication.generation, publication.revision)
-                == (observed.publication.incarnation, observed.publication.sequence, observed.publication.digest)
+            && (
+                publication.incarnation,
+                publication.generation,
+                publication.revision,
+            ) == (
+                observed.publication.incarnation,
+                observed.publication.sequence,
+                observed.publication.digest,
+            )
         {
-            observed.replay = Some(observed.replay.map_or(elapsed, |previous| previous.max(elapsed)));
+            observed.replay = Some(
+                observed
+                    .replay
+                    .map_or(elapsed, |previous| previous.max(elapsed)),
+            );
         }
     }
 
@@ -312,8 +330,8 @@ impl Kernel {
         publication: airk_store::current::CurrentToken,
         deadline: std::time::Instant,
         callback: impl FnOnce(airk_store::service::collection::integrity::VerifiedLexicalRepair)
-            + Send
-            + 'static,
+        + Send
+        + 'static,
     ) -> (Self, crate::LexicalRepairReservation) {
         let reservation = crate::LexicalRepairReservation(std::sync::Arc::new(
             std::sync::Mutex::new(crate::LexicalRepairRegistration {
@@ -342,7 +360,11 @@ impl Kernel {
             return Ok(None);
         };
         if (old.incarnation, old.generation, old.revision)
-            != (notice.old.incarnation, notice.old.sequence, notice.old.digest)
+            != (
+                notice.old.incarnation,
+                notice.old.sequence,
+                notice.old.digest,
+            )
             || notice.old.incarnation != notice.new.incarnation
         {
             return Ok(None);
@@ -361,7 +383,11 @@ impl Kernel {
             return Ok(None);
         };
         if (new.incarnation, new.generation, new.revision)
-            != (notice.new.incarnation, notice.new.sequence, notice.new.digest)
+            != (
+                notice.new.incarnation,
+                notice.new.sequence,
+                notice.new.digest,
+            )
         {
             return Ok(None);
         }
@@ -404,7 +430,10 @@ impl Kernel {
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(20);
         let checkpoint = || {
             outer()?;
-            ensure!(std::time::Instant::now() < deadline, "lexical nomination window elapsed");
+            ensure!(
+                std::time::Instant::now() < deadline,
+                "lexical nomination window elapsed"
+            );
             Ok(())
         };
         checkpoint()?;
@@ -418,9 +447,8 @@ impl Kernel {
                 && read.token()? == state.publication
                 && let Some(callback) = state.callback.take()
             {
-                state.waiter = cursor.note_search_miss_with_waiter(
-                    candidate, state.deadline, callback,
-                );
+                state.waiter =
+                    cursor.note_search_miss_with_waiter(candidate, state.deadline, callback);
                 return Ok(state.waiter.is_some());
             }
             return Ok(cursor.note_search_miss(candidate));
@@ -571,7 +599,15 @@ impl Kernel {
         epoch: &airk_store::service::collection::integrity::verify::RecoveryEpoch,
         max_bytes: u64,
     ) -> Result<airk_store::service::collection::integrity::verify::VerifyTurn> {
-        self.verify_service_turn_inner(registry, lease, bound, epoch.job(), max_bytes, Some(epoch), None)
+        self.verify_service_turn_inner(
+            registry,
+            lease,
+            bound,
+            epoch.job(),
+            max_bytes,
+            Some(epoch),
+            None,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]

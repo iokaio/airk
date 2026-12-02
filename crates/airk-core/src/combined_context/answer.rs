@@ -153,8 +153,7 @@ pub fn returned_allowance(
     // A member needs room for the question and a minimal reply (review
     // finding 3 of L3-10 (a)); `minimum_bytes` is the caller's
     // `question.len() + MIN_REPLY_SKELETON_BYTES`.
-    if returned.calls == 0 || returned.candidates == 0 || returned.bytes < minimum_bytes.max(1024)
-    {
+    if returned.calls == 0 || returned.candidates == 0 || returned.bytes < minimum_bytes.max(1024) {
         return Ok(None);
     }
     let mut allowance = PartitionAllowanceV3 {

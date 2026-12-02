@@ -915,9 +915,13 @@ pub(super) async fn finish(
         } else {
             &actor.shown
         };
-        let candidate = join(&run.project, &folder.root, &run.links, &failed, |candidate| {
-            !shown.contains(&fact_id(&run, candidate))
-        })?
+        let candidate = join(
+            &run.project,
+            &folder.root,
+            &run.links,
+            &failed,
+            |candidate| !shown.contains(&fact_id(&run, candidate)),
+        )?
         .clone();
         let id = fact_id(&run, &candidate);
         (run, hooks.generated.clone(), candidate, id)

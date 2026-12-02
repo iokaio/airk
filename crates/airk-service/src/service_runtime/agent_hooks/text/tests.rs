@@ -28,12 +28,21 @@ fn read(
 #[test]
 fn code_projection_keeps_literal_shape_and_layout_and_excludes_comments() {
     let flag = AtomicBool::new(false);
-    let budget = ScanBudget::new(StopToken::new(&flag, None), ScanLimits { matches: 128, bytes: 1024 });
+    let budget = ScanBudget::new(
+        StopToken::new(&flag, None),
+        ScanLimits {
+            matches: 128,
+            bytes: 1024,
+        },
+    );
     let source = "fn fixture() {\n /* hidden_sink(\"wrong\")\n still hidden */ query(\"read // literal\");\n}\n";
     let projection = code_projection(source, TextFormat::Rust, &budget).unwrap();
     let code = projection.as_str();
     assert!(!code.contains("hidden_sink") && !code.contains("still hidden"));
-    assert_eq!(code.lines().nth(2).unwrap().trim(), "query(\"read // literal\");");
+    assert_eq!(
+        code.lines().nth(2).unwrap().trim(),
+        "query(\"read // literal\");"
+    );
     assert_eq!(code.len(), source.len());
     let call = code.find("query").unwrap();
     assert!(projection.is_structural(&code[call..call + 5]));
@@ -41,7 +50,12 @@ fn code_projection_keeps_literal_shape_and_layout_and_excludes_comments() {
     assert!(!projection.is_structural(&code[operand..operand + 4]));
 
     let cs = "f('x', @\"known\");";
-    assert_eq!(code_projection(cs, TextFormat::CSharp, &budget).unwrap().as_str(), cs);
+    assert_eq!(
+        code_projection(cs, TextFormat::CSharp, &budget)
+            .unwrap()
+            .as_str(),
+        cs
+    );
     let only_hole = r#"f($"{Borrow()}");"#;
     assert!(code_projection(only_hole, TextFormat::CSharp, &budget).is_none());
 }

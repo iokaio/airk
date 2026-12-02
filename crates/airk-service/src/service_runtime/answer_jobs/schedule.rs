@@ -81,7 +81,11 @@ impl AnswerScope {
         self.authority = if include_status {
             framed_digest(
                 b"airk.answer.job.scope.reserve/2",
-                &[self.authority.as_bytes(), &(reserve as u64).to_be_bytes(), &[1]],
+                &[
+                    self.authority.as_bytes(),
+                    &(reserve as u64).to_be_bytes(),
+                    &[1],
+                ],
             )
         } else {
             framed_digest(
@@ -492,7 +496,10 @@ impl<R> Schedule<R> {
     /// Queued jobs no call waits on, not interactive, whose due time has
     /// passed: they are dropped unrun and keep their place in line. Returns
     /// their outcomes for their signals.
-    pub(crate) fn expire_unattended(&mut self, now: u64) -> Vec<(Sha256Digest, Arc<JobOutcome<R>>)> {
+    pub(crate) fn expire_unattended(
+        &mut self,
+        now: u64,
+    ) -> Vec<(Sha256Digest, Arc<JobOutcome<R>>)> {
         let expired: Vec<_> = self
             .jobs
             .iter()
@@ -597,7 +604,14 @@ impl<R> Schedule<R> {
         publication: Option<Sha256Digest>,
         now: u64,
     ) -> Result<Submitted> {
-        self.submit_with(scope, request, model, publication, now, &JobOptions::default())
+        self.submit_with(
+            scope,
+            request,
+            model,
+            publication,
+            now,
+            &JobOptions::default(),
+        )
     }
 
     /// `submit` with the call's job options: `fresh` never reuses by digest,

@@ -1590,7 +1590,12 @@ mod tests {
             "report-reconciliation",
             Some(r#"{ "[profile:bearing]": { "hooks.facts.reportReconciliation": true } }"#),
         );
-        assert!(!store.resolve(None, None).settings.fact_report_reconciliation);
+        assert!(
+            !store
+                .resolve(None, None)
+                .settings
+                .fact_report_reconciliation
+        );
         let enabled = store.resolve(Some("bearing"), None).settings;
         assert!(enabled.fact_report_reconciliation);
         assert!(store.document("").problems.is_empty());
@@ -1790,12 +1795,20 @@ mod tests {
         assert!(spec_of("hooks.facts.failureLink").unwrap().global_only);
         let off = settings.digest();
         assert_eq!(off, "594c4a5759f0fc3d");
-        settings.set("hooks.facts.failureLink", &serde_json::json!("shadow")).unwrap();
+        settings
+            .set("hooks.facts.failureLink", &serde_json::json!("shadow"))
+            .unwrap();
         let shadow = settings.digest();
         assert_ne!(shadow, off);
-        settings.set("hooks.facts.failureLink", &serde_json::json!("on")).unwrap();
+        settings
+            .set("hooks.facts.failureLink", &serde_json::json!("on"))
+            .unwrap();
         assert_ne!(settings.digest(), shadow);
-        assert!(settings.set("hooks.facts.failureLink", &serde_json::json!("enabled")).is_err());
+        assert!(
+            settings
+                .set("hooks.facts.failureLink", &serde_json::json!("enabled"))
+                .is_err()
+        );
     }
 
     #[test]
@@ -1804,12 +1817,7 @@ mod tests {
             "profile-conditionals",
             Some(r#"{ "[profile:bearing]": { "hooks.facts.profileConditionals": true } }"#),
         );
-        assert!(
-            !store
-                .resolve(None, None)
-                .settings
-                .fact_profile_conditionals
-        );
+        assert!(!store.resolve(None, None).settings.fact_profile_conditionals);
         let enabled = store.resolve(Some("bearing"), None).settings;
         assert!(enabled.fact_profile_conditionals);
         assert!(store.document("").problems.is_empty());
@@ -2170,7 +2178,6 @@ mod tests {
         assert_eq!(settings.digest(), "c75a0364de368dd6");
     }
 
-
     #[test]
     fn finding_review_defaults_off_and_enters_the_digest() {
         let mut settings = AssistSettings::default();
@@ -2180,7 +2187,6 @@ mod tests {
         settings.fact_finding_review = true;
         assert_eq!(settings.digest(), "a5dbf393b4e8b4ea");
     }
-
 
     #[test]
     fn plan_prerequisites_default_off_and_enter_the_digest() {
@@ -2204,5 +2210,4 @@ mod tests {
         settings.fact_rollout_compatibility = true;
         assert_eq!(settings.digest(), "c6708fffea8ea85c");
     }
-
 }

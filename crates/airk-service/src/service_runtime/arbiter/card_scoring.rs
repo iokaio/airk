@@ -607,7 +607,11 @@ impl StageOwner {
                     };
                 }
             }
-            if let Some(code) = advice.segments.first().and_then(|segment| card_refusal_code(&segment.outcome)) {
+            if let Some(code) = advice
+                .segments
+                .first()
+                .and_then(|segment| card_refusal_code(&segment.outcome))
+            {
                 self.record_model_refusal(code);
             }
             advice.validate()?;

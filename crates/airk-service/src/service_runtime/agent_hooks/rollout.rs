@@ -26,8 +26,10 @@
 use super::budget::{Resolution, ScanBudget, ScanLimits};
 use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
 use super::evidence::{Evidence, ReadLimits};
+use super::render::{
+    CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
+};
 use super::text::{OperandKind, TextFormat, structural_spans};
-use super::render::{CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token};
 use super::{Context, HookReason, HookReply, Wording, admit_after_read, generated};
 use airk_core::agent_assist::session::{TaskKind, TaskPayload};
 use airk_core::agent_assist::{hook::Observation, settings::AssistSettings};
@@ -40,10 +42,23 @@ use tokio::time::Instant;
 const MAX_CITED: usize = 6;
 /// A longer line refuses the document: the shared reader's physical-line limit.
 const MAX_LINE: usize = 1024;
-const READ_LIMITS: ReadLimits = ReadLimits { files: 1, file_bytes: MAX_DOC_BYTES, total_bytes: MAX_DOC_BYTES };
-const SCAN: ScanLimits = ScanLimits { matches: 256 * 1024, bytes: 3 * MAX_DOC_BYTES as usize };
+const READ_LIMITS: ReadLimits = ReadLimits {
+    files: 1,
+    file_bytes: MAX_DOC_BYTES,
+    total_bytes: MAX_DOC_BYTES,
+};
+const SCAN: ScanLimits = ScanLimits {
+    matches: 256 * 1024,
+    bytes: 3 * MAX_DOC_BYTES as usize,
+};
 
-const ORDER_FREE: [&str; 5] = ["in any order", "in whatever order", "no flag day", "nothing has to move in lockstep", "order does not matter"];
+const ORDER_FREE: [&str; 5] = [
+    "in any order",
+    "in whatever order",
+    "no flag day",
+    "nothing has to move in lockstep",
+    "order does not matter",
+];
 const ORDER_REQUIRED: [&str; 9] = [
     "upgrade the hosts first",
     "upgrade hosts first",
@@ -55,15 +70,53 @@ const ORDER_REQUIRED: [&str; 9] = [
     "before upgrading the clients",
     "before upgrading clients",
 ];
-const CAVEATS: [&str; 8] = ["replace", "replacing", "downgrade", "roll back", "rollback", "back out", "revert", "rolled back"];
+const CAVEATS: [&str; 8] = [
+    "replace",
+    "replacing",
+    "downgrade",
+    "roll back",
+    "rollback",
+    "back out",
+    "revert",
+    "rolled back",
+];
 const FAILURES: [&str; 6] = ["fail", "fails", "break", "breaks", "reject", "rejects"];
 const NEGATIONS: [&str; 19] = [
-    "not", "no", "never", "nor", "without", "cannot", "can't", "cant", "don't", "doesn't", "didn't", "won't", "isn't",
-    "aren't", "shouldn't", "needn't", "mustn't", "couldn't", "wouldn't",
+    "not",
+    "no",
+    "never",
+    "nor",
+    "without",
+    "cannot",
+    "can't",
+    "cant",
+    "don't",
+    "doesn't",
+    "didn't",
+    "won't",
+    "isn't",
+    "aren't",
+    "shouldn't",
+    "needn't",
+    "mustn't",
+    "couldn't",
+    "wouldn't",
 ];
 const ROLES: [&str; 14] = [
-    "host", "hosts", "server", "servers", "client", "clients", "reader", "readers", "writer", "writers", "producer",
-    "producers", "consumer", "consumers",
+    "host",
+    "hosts",
+    "server",
+    "servers",
+    "client",
+    "clients",
+    "reader",
+    "readers",
+    "writer",
+    "writers",
+    "producer",
+    "producers",
+    "consumer",
+    "consumers",
 ];
 
 fn words(line: &str) -> Vec<String> {
@@ -103,8 +156,16 @@ fn versions(line: &str, budget: &ScanBudget<'_>) -> Option<Vec<Vec<String>>> {
         let parts: Vec<&str> = run.split('.').collect();
         let head = parts[0].strip_prefix('v').unwrap_or(parts[0]);
         let digits = |p: &str| (1..=4).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit());
-        if (2..=4).contains(&parts.len()) && digits(head) && parts[1..].iter().all(|p| *p == "x" || digits(p)) {
-            out.push(std::iter::once(head).chain(parts[1..].iter().copied()).map(str::to_owned).collect());
+        if (2..=4).contains(&parts.len())
+            && digits(head)
+            && parts[1..].iter().all(|p| *p == "x" || digits(p))
+        {
+            out.push(
+                std::iter::once(head)
+                    .chain(parts[1..].iter().copied())
+                    .map(str::to_owned)
+                    .collect(),
+            );
         }
     }
     Some(out)
@@ -147,7 +208,10 @@ fn named(tokens: &[Vec<String>], requested: &[Vec<&str>; 2]) -> Option<[bool; 2]
 /// the document, as do TOML front matter, a reader error and a line over the limit. Every line,
 /// span and operand is charged.
 fn statement_lines(text: &str, budget: &ScanBudget<'_>) -> Option<Vec<(u32, String)>> {
-    let first = text.lines().next().map(|l| l.trim_start_matches('\u{feff}').trim_end());
+    let first = text
+        .lines()
+        .next()
+        .map(|l| l.trim_start_matches('\u{feff}').trim_end());
     let format = match first {
         Some("+++") => return None,
         Some("---") => TextFormat::YamlFrontMatter,
@@ -186,7 +250,10 @@ fn statement_lines(text: &str, budget: &ScanBudget<'_>) -> Option<Vec<(u32, Stri
     budget.charge_matches(pieces.len()).ok()?;
     pieces.sort_unstable_by_key(|piece| piece.0);
     let delimiters = |from: usize, to: usize| {
-        from <= to && bytes[from..to].iter().all(|&b| matches!(b, b'`' | b' ' | b'\t' | b'\r'))
+        from <= to
+            && bytes[from..to]
+                .iter()
+                .all(|&b| matches!(b, b'`' | b' ' | b'\t' | b'\r'))
     };
     let mut out: Vec<(u32, String)> = Vec::new();
     let mut previous: Option<(usize, usize)> = None;
@@ -246,7 +313,11 @@ fn separator(cell: &str) -> bool {
 
 /// A role cell: it names a host, server, client, reader, writer, producer or consumer, and its
 /// versions name exactly one requested version.
-fn role_cell(cell: &str, requested: &[Vec<&str>; 2], budget: &ScanBudget<'_>) -> Option<Option<usize>> {
+fn role_cell(
+    cell: &str,
+    requested: &[Vec<&str>; 2],
+    budget: &ScanBudget<'_>,
+) -> Option<Option<usize>> {
     let tokens = versions(cell, budget)?;
     let Some(hit) = named(&tokens, requested) else {
         return Some(None);
@@ -270,12 +341,17 @@ fn table_at(
     budget: &ScanBudget<'_>,
 ) -> Option<Option<(usize, usize, usize)>> {
     let (number, header) = &lines[index];
-    let Some(head) = cells(header) else { return Some(None) };
+    let Some(head) = cells(header) else {
+        return Some(None);
+    };
     let contiguous = |at: usize| {
-        lines.get(at).is_some_and(|(n, _)| *n == number + (at - index) as u32 && seen.contains(n))
+        lines
+            .get(at)
+            .is_some_and(|(n, _)| *n == number + (at - index) as u32 && seen.contains(n))
     };
     let separated = contiguous(index + 1)
-        && cells(&lines[index + 1].1).is_some_and(|sep| sep.len() == head.len() && sep.iter().all(|c| separator(c)));
+        && cells(&lines[index + 1].1)
+            .is_some_and(|sep| sep.len() == head.len() && sep.iter().all(|c| separator(c)));
     if !separated || head.len() < 3 {
         return Some(None);
     }
@@ -292,7 +368,9 @@ fn table_at(
     let mut at = index + 2;
     while contiguous(at) {
         budget.charge_matches(1).ok()?;
-        let Some(row) = cells(&lines[at].1) else { break };
+        let Some(row) = cells(&lines[at].1) else {
+            break;
+        };
         if row.len() != head.len() {
             return Some(None);
         }
@@ -302,7 +380,13 @@ fn table_at(
         count += 1;
         at += 1;
     }
-    Some((columns == [true, true] && rows == [true, true] && count >= 2).then_some((at - 1, count, versioned)))
+    Some(
+        (columns == [true, true] && rows == [true, true] && count >= 2).then_some((
+            at - 1,
+            count,
+            versioned,
+        )),
+    )
 }
 
 #[derive(Default)]
@@ -315,7 +399,12 @@ struct Found {
 }
 
 /// One pass over the returned statement lines; `None` refuses the document.
-fn scan(lines: &[(u32, String)], seen: &BTreeSet<u32>, requested: &[Vec<&str>; 2], budget: &ScanBudget<'_>) -> Option<(Found, bool)> {
+fn scan(
+    lines: &[(u32, String)],
+    seen: &BTreeSet<u32>,
+    requested: &[Vec<&str>; 2],
+    budget: &ScanBudget<'_>,
+) -> Option<(Found, bool)> {
     let mut found = Found::default();
     let mut both_named = false;
     let mut index = 0;
@@ -333,7 +422,8 @@ fn scan(lines: &[(u32, String)], seen: &BTreeSet<u32>, requested: &[Vec<&str>; 2
         both_named |= names_both;
         if line.trim_start().starts_with('|') {
             if found.table.is_none()
-                && let Some((last, rows, columns)) = table_at(lines, index, seen, requested, budget)?
+                && let Some((last, rows, columns)) =
+                    table_at(lines, index, seen, requested, budget)?
             {
                 found.table = Some((*number, lines[last].0, rows, columns));
                 index = last + 1;
@@ -350,8 +440,12 @@ fn scan(lines: &[(u32, String)], seen: &BTreeSet<u32>, requested: &[Vec<&str>; 2
             // An order line must be unnegated outside A67's closed free-order phrases ("no flag
             // day" and "order does not matter" carry their own negation) and name no version other
             // than the requested ones.
-            let other = tokens.iter().any(|t| !requested.iter().any(|wanted| names(t, wanted)));
-            let rest = ORDER_FREE.iter().fold(lower.clone(), |rest, phrase| rest.replace(phrase, " "));
+            let other = tokens
+                .iter()
+                .any(|t| !requested.iter().any(|wanted| names(t, wanted)));
+            let rest = ORDER_FREE
+                .iter()
+                .fold(lower.clone(), |rest, phrase| rest.replace(phrase, " "));
             if negated(&rest) || other {
                 return None;
             }
@@ -381,14 +475,25 @@ struct Request<'a> {
 }
 
 fn prepare(root: &Path, request: &Request<'_>, budget: &ScanBudget<'_>) -> Option<VerifiedFact> {
-    let requested: [Vec<&str>; 2] = [request.versions[0].split('.').collect(), request.versions[1].split('.').collect()];
+    let requested: [Vec<&str>; 2] = [
+        request.versions[0].split('.').collect(),
+        request.versions[1].split('.').collect(),
+    ];
     // Two releases of one major cannot be told apart by this reader (recorded in A67).
     if requested[0][0] == requested[1][0] {
         return None;
     }
     let returned = request.returned;
-    let path = returned.iter().find(|o| is_prose(&o.path) && safe_path(&o.path))?.path.clone();
-    let observed: Vec<Observation> = returned.iter().filter(|o| o.path == path).cloned().collect();
+    let path = returned
+        .iter()
+        .find(|o| is_prose(&o.path) && safe_path(&o.path))?
+        .path
+        .clone();
+    let observed: Vec<Observation> = returned
+        .iter()
+        .filter(|o| o.path == path)
+        .cloned()
+        .collect();
     let mut evidence = Evidence::open(root, budget.token(), READ_LIMITS).ok()?;
     let text = evidence.load(&path).ok()??;
     budget.charge_bytes(text.len()).ok()?;
@@ -397,17 +502,37 @@ fn prepare(root: &Path, request: &Request<'_>, budget: &ScanBudget<'_>) -> Optio
     let (found, both_named) = scan(&lines, &seen, &requested, budget)?;
     let order_known = !found.order_free.is_empty() || !found.order_required.is_empty();
     let conflicting = !found.order_free.is_empty() && !found.order_required.is_empty();
-    let over = [&found.order_free, &found.order_required, &found.caveats, &found.failures].iter().any(|v| v.len() > MAX_CITED);
+    let over = [
+        &found.order_free,
+        &found.order_required,
+        &found.caveats,
+        &found.failures,
+    ]
+    .iter()
+    .any(|v| v.len() > MAX_CITED);
     if !both_named || !order_known || conflicting || over {
         return None;
     }
     render(&request.wording, &path, request.versions, &found)?.finish(evidence.verify_cited(root)?)
 }
 
-fn render(wording: &Wording, path: &str, versions: &[String; 2], found: &Found) -> Option<FactText> {
-    let style = if wording.wiki { CitationStyle::Wiki } else { CitationStyle::Code };
+fn render(
+    wording: &Wording,
+    path: &str,
+    versions: &[String; 2],
+    found: &Found,
+) -> Option<FactText> {
+    let style = if wording.wiki {
+        CitationStyle::Wiki
+    } else {
+        CitationStyle::Code
+    };
     let cite = |t: &mut FactText, first: u32, through: Option<u32>| -> Option<()> {
-        let anchor = LineAnchor { first: u64::from(first), through: through.map(u64::from), outside: false };
+        let anchor = LineAnchor {
+            first: u64::from(first),
+            through: through.map(u64::from),
+            outside: false,
+        };
         t.push(&render_citation(path, Some(anchor), style)?)
     };
     let list = |t: &mut FactText, lines: &[u32]| -> Option<()> {
@@ -460,13 +585,19 @@ fn render(wording: &Wording, path: &str, versions: &[String; 2], found: &Found) 
         list(&mut t, &found.failures)?;
         t.literal(".")?;
     }
-    t.literal("\nThese are the document's statements; the code paths they describe are not verified.")?;
+    t.literal(
+        "\nThese are the document's statements; the code paths they describe are not verified.",
+    )?;
     Some(t)
 }
 
 /// Whether this event may start a check: the switch, an open request and a Markdown read.
 fn admitted(settings: &AssistSettings, requested: bool, returned: &[Observation]) -> bool {
-    settings.fact_rollout_compatibility && requested && returned.iter().any(|o| is_prose(&o.path) && safe_path(&o.path))
+    settings.fact_rollout_compatibility
+        && requested
+        && returned
+            .iter()
+            .any(|o| is_prose(&o.path) && safe_path(&o.path))
 }
 
 /// Keep N4's scan future off the shared hook dispatcher's stack (the C4 pattern).
@@ -491,8 +622,12 @@ async fn resolve_after_read(
     let ticket = cx.ticket.as_ref()?;
     let (versions, slot_id) = {
         let hooks = cx.state.agent_hooks.lock().ok()?;
-        let slot = hooks.sessions.task_slot(cx.key, TaskKind::RolloutReview, root);
-        if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) || !admitted(cx.s, slot.is_some(), returned) {
+        let slot = hooks
+            .sessions
+            .task_slot(cx.key, TaskKind::RolloutReview, root);
+        if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket)
+            || !admitted(cx.s, slot.is_some(), returned)
+        {
             return None;
         }
         let slot = slot?;
@@ -502,7 +637,12 @@ async fn resolve_after_read(
         (versions.clone(), slot.id)
     };
     let gate = generated::gate_of(&cx.state.agent_hooks)?;
-    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, super::budget::FALLBACK_RESERVE) else {
+    let Ok(mut job) = Resolution::begin(
+        &gate,
+        format!("{:?}", cx.key),
+        deadline,
+        super::budget::FALLBACK_RESERVE,
+    ) else {
         return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
     };
     let cutoff = job.deadline();
@@ -510,7 +650,11 @@ async fn resolve_after_read(
     let wording = cx.wording;
     let Ok(Some(fact)) = job
         .blocking(SCAN, move |budget| {
-            let request = Request { versions: &versions, returned: &returned, wording };
+            let request = Request {
+                versions: &versions,
+                returned: &returned,
+                wording,
+            };
             prepare(&root_path, &request, budget)
         })
         .await
@@ -519,13 +663,23 @@ async fn resolve_after_read(
     };
     let digest = framed_digest(
         b"rollout-compatibility/1",
-        &[index.as_bytes(), fact.root().as_os_str().as_encoded_bytes(), fact.text().as_bytes()],
+        &[
+            index.as_bytes(),
+            fact.root().as_os_str().as_encoded_bytes(),
+            fact.text().as_bytes(),
+        ],
     );
     let id = format!("rollout:{digest}");
     let reply = admit_after_read(cx, &id, fact, cutoff, |sessions| {
-        sessions.task_slot(cx.key, TaskKind::RolloutReview, root).is_some_and(|slot| slot.id == slot_id)
+        sessions
+            .task_slot(cx.key, TaskKind::RolloutReview, root)
+            .is_some_and(|slot| slot.id == slot_id)
     });
-    Some(Ok(if reply.reason == HookReason::Late { HookReply::nothing(HookReason::NothingToAdd) } else { reply }))
+    Some(Ok(if reply.reason == HookReason::Late {
+        HookReply::nothing(HookReason::NothingToAdd)
+    } else {
+        reply
+    }))
 }
 
 #[cfg(test)]

@@ -13,16 +13,16 @@ mod tutorial;
 mod upgrade;
 mod verified;
 
-pub(super) use revert::after_read as revert_after_read;
 pub(super) use finding::after_read as finding_after_read;
+pub(super) use revert::after_read as revert_after_read;
 pub(super) use upgrade::after_read as upgrade_after_read;
 
 use super::budget::ScanBudget;
 pub(super) use handoff::after_read as handoff_after_read;
 pub(super) use readiness::after_read as readiness_after_read;
 pub(super) use release_notes::after_read as release_notes_after_read;
-pub(super) use store::VerifiedCommitId;
 use std::{path::Path, time::Duration};
+pub(super) use store::VerifiedCommitId;
 use tokio::time::Instant;
 pub(super) use tutorial::after_read as tutorial_after_read;
 
@@ -71,8 +71,14 @@ impl<'a> ReviewRange<'a> {
 
     pub(super) fn current(&mut self, root: &Path, selectors: (&str, &str)) -> bool {
         self.store.same_root(root) == Ok(true)
-            && self.store.resolve(selectors.0).is_ok_and(|base| self.base == base)
-            && self.store.resolve(selectors.1).is_ok_and(|head| self.head == head)
+            && self
+                .store
+                .resolve(selectors.0)
+                .is_ok_and(|base| self.base == base)
+            && self
+                .store
+                .resolve(selectors.1)
+                .is_ok_and(|head| self.head == head)
             && self.store.tick().is_ok()
     }
 }

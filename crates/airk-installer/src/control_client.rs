@@ -2,7 +2,8 @@
 //! Client side of the native service control transport: versioned and
 //! instance-checked control requests and the installer's initialized probe.
 use crate::ipc::control::{
-    registry_busy_retry, registry_busy_retry_until, request_deadline, request_once, request_once_before,
+    registry_busy_retry, registry_busy_retry_until, request_deadline, request_once,
+    request_once_before,
 };
 use airk_core::service::{ControlMethod, ControlResponse};
 use anyhow::{Context, Result, ensure};
@@ -111,7 +112,10 @@ async fn request_scoped(
     // classified read-only contention failure. Retain every request identity;
     // uncertain outcomes and other refusals never enter this retry contract.
     if prebaseline_metadata_method(&method)? {
-        return registry_busy_retry(|| request_once(root, method.clone(), version, expected_instance)).await;
+        return registry_busy_retry(|| {
+            request_once(root, method.clone(), version, expected_instance)
+        })
+        .await;
     }
     // One absolute deadline covers the baseline check and the request itself.
     let deadline = request_deadline(&method)?;
@@ -153,7 +157,9 @@ mod off_worker_tests {
     #[test]
     fn an_expired_baseline_check_is_cancelled_without_blocking_the_worker() -> Result<()> {
         let (observed, cancelled) = std::sync::mpsc::channel();
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
         let result = runtime.block_on(async {
             let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(100);
             off_worker(deadline, move |cancel| {

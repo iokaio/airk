@@ -43,7 +43,10 @@ fn observed_results_record_returned_bounds_and_no_source_text() {
         "tool_name":"Read","tool_input":{"file_path":"other","offset":1,"limit":300},
         "tool_response":{"type":"text","file":{"filePath":"seen.rs","content":"abc","startLine":40,"numLines":1,"totalLines":90}}});
     let read = translate_claude(&event).unwrap();
-    assert_eq!(read.tool_evidence.as_ref().unwrap().source, EvidenceSource::ClaudeRead);
+    assert_eq!(
+        read.tool_evidence.as_ref().unwrap().source,
+        EvidenceSource::ClaudeRead
+    );
     let row = &read.observations[0];
     assert_eq!(
         (&*row.path, row.first_line, row.last_line),
@@ -60,7 +63,10 @@ fn observed_results_record_returned_bounds_and_no_source_text() {
     event["tool_input"] = json!({"path":"src"});
     event["tool_response"] = json!({"mode":"content","content":"D:\\work\\tests.rs:17:abc\nambiguous text\nsrc/mod.rs-12 context"});
     let grep = translate_claude(&event).unwrap();
-    assert_eq!(grep.tool_evidence.as_ref().unwrap().source, EvidenceSource::GrepLines);
+    assert_eq!(
+        grep.tool_evidence.as_ref().unwrap().source,
+        EvidenceSource::GrepLines
+    );
     assert_eq!(grep.observations.len(), 1);
     assert_eq!(
         (
@@ -72,7 +78,10 @@ fn observed_results_record_returned_bounds_and_no_source_text() {
     assert_eq!(grep.observations[0].line_sha256, row.line_sha256);
     event["tool_response"] = json!({"mode":"files_with_matches","filenames":["test.rs"]});
     let files = translate_claude(&event).unwrap();
-    assert_eq!(files.tool_evidence.as_ref().unwrap().source, EvidenceSource::GrepFiles);
+    assert_eq!(
+        files.tool_evidence.as_ref().unwrap().source,
+        EvidenceSource::GrepFiles
+    );
     files.validate().unwrap();
     assert!(
         translate_claude(&event).unwrap().observations[0]
@@ -84,7 +93,10 @@ fn observed_results_record_returned_bounds_and_no_source_text() {
     event["tool_name"] = json!("Glob");
     event["tool_response"] = json!({"filenames":["test.rs"]});
     let glob = translate_claude(&event).unwrap();
-    assert_eq!(glob.tool_evidence.as_ref().unwrap().source, EvidenceSource::Glob);
+    assert_eq!(
+        glob.tool_evidence.as_ref().unwrap().source,
+        EvidenceSource::Glob
+    );
     glob.validate().unwrap();
     event["hook_event_name"] = json!("PreToolUse");
     assert!(translate_claude(&event).unwrap().observations.is_empty());
@@ -102,10 +114,12 @@ fn airk_envelopes_preserve_only_qualified_result_ranges() {
             "location":{"Lines":{"start":5,"end":5}}
         }}]
     });
-    let capture = |body: &serde_json::Value| json!({
-        "stdout":json!({"structuredContent": body}).to_string(),
-        "stderr":"", "isImage":false, "interrupted":false,
-    });
+    let capture = |body: &serde_json::Value| {
+        json!({
+            "stdout":json!({"structuredContent": body}).to_string(),
+            "stderr":"", "isImage":false, "interrupted":false,
+        })
+    };
     let mut input = json!({
         "session_id":"s", "cwd":"D:/work", "hook_event_name":"PostToolUse",
         "tool_name":"Bash", "tool_input":{"command":"rk --output json tools call search_passages --index test"},
@@ -120,10 +134,16 @@ fn airk_envelopes_preserve_only_qualified_result_ranges() {
     assert_eq!(witness.observation.first_line, Some(5));
     assert_eq!(witness.revision.publication.to_string(), token);
     assert_eq!(witness.revision.index.to_string(), index);
-    assert!(!serde_json::to_string(&search).unwrap().contains("visible bytes"));
+    assert!(
+        !serde_json::to_string(&search)
+            .unwrap()
+            .contains("visible bytes")
+    );
 
     body["read"] = json!({"status":"content","publication":{"ref":"publication"}});
-    input["tool_input"]["command"] = json!("airkctl tools call read_indexed_range --output json --index test --args '{\"path\":\"src/work.rs\"}'");
+    input["tool_input"]["command"] = json!(
+        "airkctl tools call read_indexed_range --output json --index test --args '{\"path\":\"src/work.rs\"}'"
+    );
     input["tool_response"] = capture(&body);
     let read = translate_claude(&input).unwrap();
     read.validate().unwrap();
@@ -139,11 +159,15 @@ fn airk_envelopes_preserve_only_qualified_result_ranges() {
         let mut invalid = body.clone();
         *invalid.pointer_mut(path).unwrap() = value;
         input["tool_response"] = capture(&invalid);
-        assert!(translate_claude(&input).unwrap().tool_evidence.is_none(), "{path}");
+        assert!(
+            translate_claude(&input).unwrap().tool_evidence.is_none(),
+            "{path}"
+        );
     }
 
     input["tool_response"] = capture(&body);
-    input["tool_input"]["command"] = json!("airkctl --output json tools call read_indexed_range | other");
+    input["tool_input"]["command"] =
+        json!("airkctl --output json tools call read_indexed_range | other");
     assert!(translate_claude(&input).unwrap().tool_evidence.is_none());
 }
 

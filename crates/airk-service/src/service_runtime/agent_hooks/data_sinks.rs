@@ -64,11 +64,27 @@ const MAX_WORK: usize = 400_000;
 const REDACTION_CUES: [&str; 4] = ["redact", "mask", "hash", "digest"];
 /// Methods on a carried local that neither change it nor move it elsewhere.
 const READ_ONLY_METHODS: [&str; 12] = [
-    "len", "is_empty", "as_str", "as_bytes", "as_ref", "clone", "to_string", "to_owned", "trim",
-    "chars", "bytes", "iter",
+    "len",
+    "is_empty",
+    "as_str",
+    "as_bytes",
+    "as_ref",
+    "clone",
+    "to_string",
+    "to_owned",
+    "trim",
+    "chars",
+    "bytes",
+    "iter",
 ];
 /// SQL builder methods that execute the statement when awaited.
-const EXECUTES: [&str; 5] = ["execute", "fetch_one", "fetch_optional", "fetch_all", "fetch"];
+const EXECUTES: [&str; 5] = [
+    "execute",
+    "fetch_one",
+    "fetch_optional",
+    "fetch_all",
+    "fetch",
+];
 
 fn rust_path(path: &str) -> bool {
     path.ends_with(".rs")
@@ -225,7 +241,10 @@ fn prepare(
         if !observations.contains_key(item.path.as_str()) && observations.len() == MAX_READ_PATHS {
             return None;
         }
-        observations.entry(&item.path).or_default().push(item.clone());
+        observations
+            .entry(&item.path)
+            .or_default()
+            .push(item.clone());
     }
     let mut evidence = Evidence::open(root, budget.token(), read_limits(MAX_READ_PATHS)).ok()?;
     let mut found = Vec::new();
@@ -334,9 +353,18 @@ fn uses_of(reply: &FindReply, field: &str, budget: &ScanBudget<'_>) -> Option<Us
             }
             files.insert(path.clone());
         }
-        readers.push(Function { path, name, start, end, lines });
+        readers.push(Function {
+            path,
+            name,
+            start,
+            end,
+            lines,
+        });
     }
-    Some(Uses { functions: readers, untraced })
+    Some(Uses {
+        functions: readers,
+        untraced,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -513,7 +541,9 @@ impl<'a> Rust<'_, 'a> {
                 while item < close {
                     self.budget.charge_matches(1)?;
                     let next = self
-                        .find_index(item..close, |k| self.punct(k, ",") && self.tokens[k].parent == Some(at))?
+                        .find_index(item..close, |k| {
+                            self.punct(k, ",") && self.tokens[k].parent == Some(at)
+                        })?
                         .unwrap_or(close);
                     self.use_tree(item, next, prefix.clone(), out)?;
                     item = next + 1;
@@ -563,7 +593,9 @@ impl<'a> Rust<'_, 'a> {
             }
             if token.text == "use" {
                 let end = self
-                    .find_index(i + 1..self.tokens.len(), |k| self.punct(k, ";") && self.tokens[k].parent.is_none())
+                    .find_index(i + 1..self.tokens.len(), |k| {
+                        self.punct(k, ";") && self.tokens[k].parent.is_none()
+                    })
                     .ok()?
                     .unwrap_or(self.tokens.len());
                 self.use_tree(i + 1, end, Vec::new(), &mut imports).ok()?;
@@ -628,7 +660,9 @@ impl<'a> Rust<'_, 'a> {
             _ => {}
         }
         for item in self.budget.iter(rest) {
-            let Ok(segment) = item else { return Bind::Refuse };
+            let Ok(segment) = item else {
+                return Bind::Refuse;
+            };
             full.push((*segment).to_owned());
         }
         if full == declaration.full {
@@ -682,7 +716,9 @@ impl<'a> Rust<'_, 'a> {
         let mut at = params + 1;
         while at < end {
             let item_end = self
-                .find_index(at..end, |i| self.punct(i, ",") && self.tokens[i].parent == Some(params))
+                .find_index(at..end, |i| {
+                    self.punct(i, ",") && self.tokens[i].parent == Some(params)
+                })
                 .map_err(|_| ())?
                 .unwrap_or(end);
             let start = at + usize::from(self.word(at) == Some("mut"));
@@ -719,14 +755,23 @@ impl<'a> Rust<'_, 'a> {
     }
 
     /// Whether the function sits directly in `impl Type` or `impl Trait for Type` of the struct.
-    fn in_impl_of(&self, fn_token: usize, scope: &Scope, declaration: &Declaration) -> Result<Bind, Stop> {
+    fn in_impl_of(
+        &self,
+        fn_token: usize,
+        scope: &Scope,
+        declaration: &Declaration,
+    ) -> Result<Bind, Stop> {
         let Some(brace) = self.tokens[fn_token].parent else {
             return Ok(Bind::No);
         };
         if !self.punct(brace, "{")
             || brace == 0
             || self.word(brace - 1) != Some(declaration.ty.as_str())
-            || self.find_index(brace.saturating_sub(12)..brace, |i| self.word(i) == Some("impl"))?.is_none()
+            || self
+                .find_index(brace.saturating_sub(12)..brace, |i| {
+                    self.word(i) == Some("impl")
+                })?
+                .is_none()
         {
             return Ok(Bind::No);
         }
@@ -905,7 +950,9 @@ impl Walk<'_, '_, '_> {
             } else {
                 let_binding.then_some(Write::Ambiguous)
             };
-            if let Some(found) = found && write.replace((j, found)).is_some() {
+            if let Some(found) = found
+                && write.replace((j, found)).is_some()
+            {
                 return Ok(Write::Ambiguous);
             }
         }
@@ -933,10 +980,7 @@ impl Walk<'_, '_, '_> {
         if self.reader.receivers.contains(name) {
             // `recv.other_field` reads another field; anything else moves the whole struct.
             return Ok(
-                if rust.punct(i + 1, ".")
-                    && rust.word(i + 2).is_some()
-                    && !rust.punct(i + 3, "(")
-                {
+                if rust.punct(i + 1, ".") && rust.word(i + 2).is_some() && !rust.punct(i + 3, "(") {
                     Carry::No
                 } else {
                     Carry::Unknown
@@ -1063,7 +1107,11 @@ fn sql_literal(raw: &str, field: &str, budget: &ScanBudget<'_>) -> Result<Option
         if index == 64 {
             return Err(());
         }
-        let name = if is_insert { name } else { name.split('=').next().ok_or(())? };
+        let name = if is_insert {
+            name
+        } else {
+            name.split('=').next().ok_or(())?
+        };
         let name = name.trim().trim_matches('"');
         if !name_ok(name) {
             return Err(());
@@ -1132,7 +1180,11 @@ fn sink(rust: &Rust<'_, '_>, i: usize, field: &str) -> Result<Option<Shape>, ()>
         && rust.punct(i + 3, "(")
     {
         let args = vec![(i + 3, rust.close(i + 3))];
-        if word == "serde_json" && !rust.before(i, "::") && callee.starts_with("to_") && name_ok(callee) {
+        if word == "serde_json"
+            && !rust.before(i, "::")
+            && callee.starts_with("to_")
+            && name_ok(callee)
+        {
             return Ok(Some((SinkKind::Serialize(callee.to_owned()), args)));
         }
         if word == "fs"
@@ -1179,7 +1231,10 @@ fn sink(rust: &Rust<'_, '_>, i: usize, field: &str) -> Result<Option<Shape>, ()>
             },
             _ => return Ok(None),
         };
-        return Ok(Some((SinkKind::Log(label), vec![(i + 2, rust.close(i + 2))])));
+        return Ok(Some((
+            SinkKind::Log(label),
+            vec![(i + 2, rust.close(i + 2))],
+        )));
     }
     Ok(None)
 }
@@ -1210,7 +1265,9 @@ fn reader_of<'a>(
     };
     // A generic parameter can bind the same spelling as the imported struct.
     if rust
-        .find_index(fn_token + 2..params, |i| rust.word(i) == Some(declaration.ty.as_str()))
+        .find_index(fn_token + 2..params, |i| {
+            rust.word(i) == Some(declaration.ty.as_str())
+        })
         .map_err(|_| ())?
         .is_some()
     {
@@ -1222,7 +1279,10 @@ fn reader_of<'a>(
             && (rust.word(params + 2) == Some("self")
                 || rust.word(params + 2) == Some("mut") && rust.word(params + 3) == Some("self"));
     if self_param {
-        match rust.in_impl_of(fn_token, scope, declaration).map_err(|_| ())? {
+        match rust
+            .in_impl_of(fn_token, scope, declaration)
+            .map_err(|_| ())?
+        {
             Bind::Yes => {
                 receivers.insert("self");
             }
@@ -1238,8 +1298,12 @@ fn reader_of<'a>(
             .map_err(|_| ())?
             .is_some()
     {
-        let start = super::text::span_range(rust.source, rust.tokens[body.0].raw).ok_or(())?.end;
-        let end = super::text::span_range(rust.source, rust.tokens[body.1].raw).ok_or(())?.start;
+        let start = super::text::span_range(rust.source, rust.tokens[body.0].raw)
+            .ok_or(())?
+            .end;
+        let end = super::text::span_range(rust.source, rust.tokens[body.1].raw)
+            .ok_or(())?
+            .start;
         for name in rust.budget.iter(&receivers) {
             if syntax::name_shadowed(&rust.source[start..end], name.map_err(|_| ())?, rust.budget)
                 .ok_or(())?
@@ -1254,8 +1318,10 @@ fn reader_of<'a>(
         if let Some(name) = rust.word(i)
             && receivers.contains(name)
             && !rust.before(i, ".")
-            && (matches!(rust.word(i.wrapping_sub(1)), Some("let" | "mut" | "ref" | "for"))
-                || rust.before(i, "|")
+            && (matches!(
+                rust.word(i.wrapping_sub(1)),
+                Some("let" | "mut" | "ref" | "for")
+            ) || rust.before(i, "|")
                 || rust.punct(i + 1, "@")
                 || rust.punct(i + 1, "=>")
                 || rust.punct(i + 1, "=")
@@ -1282,7 +1348,11 @@ fn reader_of<'a>(
         if !named || !bound || !matches!(rust.text(i - 1), "{" | ",") {
             continue;
         }
-        match rust.bind(&rust.path_ending(parent - 1).map_err(|_| ())?, scope, declaration) {
+        match rust.bind(
+            &rust.path_ending(parent - 1).map_err(|_| ())?,
+            scope,
+            declaration,
+        ) {
             Bind::Yes => {}
             Bind::Refuse => return Err(()),
             Bind::No => continue,
@@ -1307,15 +1377,19 @@ fn reader_of<'a>(
             return Ok(Some(reader));
         }
     }
-    let found = rust.find_index(body.0 + 1..body.1, |i| {
-        function.lines.contains(&rust.line(i))
-            && rust.word(i) == Some(field)
-            && rust.before(i, ".")
-            && !rust.punct(i + 1, "(")
-            && i >= 2
-            && rust.word(i - 2).is_some_and(|recv| reader.receivers.contains(recv))
-            && !rust.before(i - 2, ".")
-    }).map_err(|_| ())?;
+    let found = rust
+        .find_index(body.0 + 1..body.1, |i| {
+            function.lines.contains(&rust.line(i))
+                && rust.word(i) == Some(field)
+                && rust.before(i, ".")
+                && !rust.punct(i + 1, "(")
+                && i >= 2
+                && rust
+                    .word(i - 2)
+                    .is_some_and(|recv| reader.receivers.contains(recv))
+                && !rust.before(i - 2, ".")
+        })
+        .map_err(|_| ())?;
     Ok(found.map(|_| reader))
 }
 
@@ -1356,7 +1430,11 @@ fn trace(
         let function = entry.ok()?;
         let tokens = lexed.get(function.path.as_str())?;
         let (source, projection) = contents.get(&function.path)?;
-        let rust = Rust { tokens, source: projection.as_str(), budget };
+        let rust = Rust {
+            tokens,
+            source: projection.as_str(),
+            budget,
+        };
         // The lexical index also returns matching string keys. Check that they are
         // still present, without treating them as typed field reads.
         let mut current = BTreeSet::new();
@@ -1406,7 +1484,9 @@ fn trace(
                 SinkKind::SqlInsert { .. } | SinkKind::SqlUpdate { .. } => Some("sqlx"),
                 SinkKind::Serialize(_) => Some("serde_json"),
                 SinkKind::FsWrite(_) => Some("std"),
-                SinkKind::Log(label) => Some(label.split_once("::").map_or(*label, |(root, _)| root)),
+                SinkKind::Log(label) => {
+                    Some(label.split_once("::").map_or(*label, |(root, _)| root))
+                }
                 SinkKind::WriteAll => None,
             };
             if let Some(name) = name {
@@ -1607,7 +1687,12 @@ fn render(
     Some(text)
 }
 
-async fn index_uses(cx: &Context<'_>, index: &str, field: &str, deadline: Instant) -> Option<FindReply> {
+async fn index_uses(
+    cx: &Context<'_>,
+    index: &str,
+    field: &str,
+    deadline: Instant,
+) -> Option<FindReply> {
     let mut args = Map::new();
     args.insert("query".into(), json!(field));
     args.insert("kind".into(), json!(FindKind::Uses));

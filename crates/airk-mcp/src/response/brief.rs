@@ -946,12 +946,16 @@ fn sources_differ(receipt: &Value) -> bool {
     receipt["counts"]["mismatched_sources"]
         .as_u64()
         .is_some_and(|count| count > 0)
-        || receipt["sources"].as_array().into_iter().flatten().any(|source| {
-            matches!(
-                source["state"].as_str(),
-                Some("mismatch" | "missing" | "changed_during_check")
-            )
-        })
+        || receipt["sources"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|source| {
+                matches!(
+                    source["state"].as_str(),
+                    Some("mismatch" | "missing" | "changed_during_check")
+                )
+            })
 }
 
 /// One line for a saved-source verification receipt: its status, sources

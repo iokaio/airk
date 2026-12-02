@@ -334,12 +334,21 @@ fn more_than_128_changed_trees_refuses_a_partial_migration_count() {
     let repo = Repo::new();
     base(&repo);
     for id in 0..128 {
-        write(&repo, &format!("app/extra-{id}/notes.txt"), "Ordinary content");
+        write(
+            &repo,
+            &format!("app/extra-{id}/notes.txt"),
+            "Ordinary content",
+        );
     }
     let text = r#"[{"id":"build","required":true}]"#;
     candidate(&repo, ANCHOR, text);
     assert!(matches!(
-        fact(&repo, &request("version=1.1.0"), &[observe(ANCHOR, text)], 1600),
+        fact(
+            &repo,
+            &request("version=1.1.0"),
+            &[observe(ANCHOR, text)],
+            1600
+        ),
         Err(Error::Limit)
     ));
 }

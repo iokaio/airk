@@ -230,8 +230,14 @@ fn a_partial_policy_statement_cannot_waive_retired_format_requirements() {
 
 #[test]
 fn search_reply_rejects_excessive_wrapper_depth() {
-    let body = serde_json::json!({"collection": "c", "generation": 1, "hits": [], "truncated": false});
-    let wrapped = |depth| (0..depth).fold(body.clone(), |nested, _| serde_json::json!({"data": nested}));
+    let body =
+        serde_json::json!({"collection": "c", "generation": 1, "hits": [], "truncated": false});
+    let wrapped = |depth| {
+        (0..depth).fold(
+            body.clone(),
+            |nested, _| serde_json::json!({"data": nested}),
+        )
+    };
     let reply = |depth| ControlResponse::ToolResult {
         result: serde_json::json!({"structuredContent": wrapped(depth)}),
     };
@@ -329,12 +335,15 @@ pub fn decode(tag: Code, reader: Reader) -> Value {
     let path = "src/codec.rs";
     store(tree.path(), path, source);
     let cancel = AtomicBool::new(false);
-    assert!(prepare(
-        tree.path(),
-        &[read(path, source, 5, 5)],
-        &["Legacy".to_owned()],
-        &budget(&cancel),
-    ).is_none());
+    assert!(
+        prepare(
+            tree.path(),
+            &[read(path, source, 5, 5)],
+            &["Legacy".to_owned()],
+            &budget(&cancel),
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -348,7 +357,15 @@ fn c5_liveness_csharp_if_decoder_is_silent() {
     store(root, CODEC, &altered);
     store(root, CODES, TAGS);
     let cancel = AtomicBool::new(false);
-    assert!(source_candidate(root, &altered, "case Codes.WallTime: return", &budget(&cancel)).is_none());
+    assert!(
+        source_candidate(
+            root,
+            &altered,
+            "case Codes.WallTime: return",
+            &budget(&cancel)
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -370,10 +387,21 @@ fn c5_liveness_csharp_deconstruction_cannot_prove_a_decode_fixture() {
     }
 }"#;
     let fixture = store(root, TESTS, live);
-    let fact = finish(root, &candidate, &[fixture], std::slice::from_ref(&doc), wording(false), &time).unwrap();
+    let fact = finish(
+        root,
+        &candidate,
+        &[fixture],
+        std::slice::from_ref(&doc),
+        wording(false),
+        &time,
+    )
+    .unwrap();
     assert!(fact.text().contains("Golden fixture (decode)"));
 
-    let altered = live.replace("        byte[] old", "        (codec, _) = (new OtherCodec(), 0);\n        byte[] old");
+    let altered = live.replace(
+        "        byte[] old",
+        "        (codec, _) = (new OtherCodec(), 0);\n        byte[] old",
+    );
     let fixture = store(root, TESTS, &altered);
     assert!(finish(root, &candidate, &[fixture], &[doc], wording(false), &time).is_none());
 }
@@ -434,7 +462,11 @@ fn old_fixture() {
     let time = budget(&cancel);
     store(root, "src/codec.rs", SOURCE);
     let candidate = prepare(root, &[read("src/codec.rs", SOURCE, 4, 4)], &[], &time).unwrap();
-    let doc = store(root, POLICY, "The Legacy format is compatible with older peers.\n");
+    let doc = store(
+        root,
+        POLICY,
+        "The Legacy format is compatible with older peers.\n",
+    );
     let fixture = store(root, "tests/golden.rs", FIXTURE);
     assert!(finish(root, &candidate, &[fixture], &[doc], wording(false), &time).is_none());
 }
@@ -443,7 +475,11 @@ fn old_fixture() {
 fn c5_liveness_csharp_owner_member_and_parameter_are_inconclusive() {
     let cancel = AtomicBool::new(false);
     for (imports, member, args) in [
-        ("", "private readonly OtherCodec BlockCodec = new OtherCodec();", ""),
+        (
+            "",
+            "private readonly OtherCodec BlockCodec = new OtherCodec();",
+            "",
+        ),
         ("", "", "OtherCodec BlockCodec"),
         ("using static Other.Host;", "", ""),
     ] {
@@ -455,7 +491,16 @@ fn c5_liveness_csharp_owner_member_and_parameter_are_inconclusive() {
         let parsed = Source::parse(Language::CSharp, &projected, &time).unwrap();
         let entries = ["ReadBlock".to_string()].into_iter().collect();
         assert!(
-            parsed.fixtures(0x2a, &entries, &BTreeSet::new(), Some("BlockCodec"), "", &time).is_none(),
+            parsed
+                .fixtures(
+                    0x2a,
+                    &entries,
+                    &BTreeSet::new(),
+                    Some("BlockCodec"),
+                    "",
+                    &time
+                )
+                .is_none(),
             "{fixture}"
         );
     }
@@ -465,11 +510,17 @@ fn c5_liveness_csharp_owner_member_and_parameter_are_inconclusive() {
 fn c5_liveness_rust_patterns_items_and_helper_parameters_are_inconclusive() {
     let cancel = AtomicBool::new(false);
     for (helper, call) in [
-        ("", "match Some(noop) { Some(decode) => decode(&bytes), None => {} }"),
+        (
+            "",
+            "match Some(noop) { Some(decode) => decode(&bytes), None => {} }",
+        ),
         ("", "apply(|decode| decode(&bytes));"),
         ("", "const decode: fn(&[u8]) = noop; decode(&bytes);"),
         ("", "static decode: fn(&[u8]) = noop; decode(&bytes);"),
-        ("fn run(decode: fn(&[u8]), bytes: &[u8]) { decode(bytes); }", "run(noop, &bytes);"),
+        (
+            "fn run(decode: fn(&[u8]), bytes: &[u8]) { decode(bytes); }",
+            "run(noop, &bytes);",
+        ),
     ] {
         let time = budget(&cancel);
         let fixture = format!(
@@ -479,7 +530,9 @@ fn c5_liveness_rust_patterns_items_and_helper_parameters_are_inconclusive() {
         let parsed = Source::parse(Language::Rust, &projected, &time).unwrap();
         let entries = ["decode".to_string()].into_iter().collect();
         assert!(
-            parsed.fixtures(0x17, &entries, &BTreeSet::new(), None, "codec", &time).is_none(),
+            parsed
+                .fixtures(0x17, &entries, &BTreeSet::new(), None, "codec", &time)
+                .is_none(),
             "{fixture}"
         );
     }
@@ -496,12 +549,16 @@ fn c5_liveness_rust_competing_fixture_names_are_inconclusive() {
         "fn r#decode(_: &[u8]) {}",
     ] {
         let time = budget(&cancel);
-        let fixture = format!("{prefix}\n#[test]\nfn old_fixture() {{ let bytes = [0x17, 0x02]; codec::decode(&bytes); }}");
+        let fixture = format!(
+            "{prefix}\n#[test]\nfn old_fixture() {{ let bytes = [0x17, 0x02]; codec::decode(&bytes); }}"
+        );
         let projected = Language::Rust.project(&fixture, &time).unwrap();
         if let Some(parsed) = Source::parse(Language::Rust, &projected, &time) {
             let entries = ["decode".to_string()].into_iter().collect();
             assert!(
-                parsed.fixtures(0x17, &entries, &BTreeSet::new(), None, "codec", &time).is_none(),
+                parsed
+                    .fixtures(0x17, &entries, &BTreeSet::new(), None, "codec", &time)
+                    .is_none(),
                 "{prefix}"
             );
         } else {
@@ -674,9 +731,11 @@ fn nested_groups_stop_at_a_fixed_depth() {
         let projected = lang.project(&within, &scan).unwrap();
         assert!(syntax::Source::parse(lang, &projected, &scan).is_some());
         let beyond = format!("{}{}", "{".repeat(65), "}".repeat(65));
-        assert!(lang.project(&beyond, &scan).is_none_or(|projected| {
-            syntax::Source::parse(lang, &projected, &scan).is_none()
-        }));
+        assert!(
+            lang.project(&beyond, &scan).is_none_or(|projected| {
+                syntax::Source::parse(lang, &projected, &scan).is_none()
+            })
+        );
     }
 }
 
@@ -726,7 +785,11 @@ fn a_cut_search_or_file_set_refuses_conclusions_that_need_every_result() {
         &time,
     )
     .unwrap();
-    assert!(with_decode.text().contains("Golden fixture (decode)"), "{}", with_decode.text());
+    assert!(
+        with_decode.text().contains("Golden fixture (decode)"),
+        "{}",
+        with_decode.text()
+    );
     assert!(!with_decode.text().contains("no fixture decodes"));
 }
 
@@ -764,7 +827,11 @@ fn search_replies_report_truncation_and_the_file_cap() {
     clipped_excerpt.hits[0].truncated = true;
     let (files, complete) = paths(&clipped_excerpt, md, MAX_POLICY_FILES, &time).unwrap();
     assert_eq!((files.len(), complete), (2, true));
-    assert!(!paths(&reply(2, true), md, MAX_POLICY_FILES, &time).unwrap().1);
+    assert!(
+        !paths(&reply(2, true), md, MAX_POLICY_FILES, &time)
+            .unwrap()
+            .1
+    );
     let (files, complete) = paths(&reply(7, false), md, MAX_POLICY_FILES, &time).unwrap();
     assert_eq!((files.len(), complete), (MAX_POLICY_FILES, false));
     let (files, complete) = paths(&reply(6, false), md, MAX_POLICY_FILES, &time).unwrap();
@@ -781,6 +848,7 @@ fn fences_close_only_with_the_same_character_and_length() {
     assert!(policy(mixed, "v1", &scan).unwrap().compatible.is_empty());
     let info = "\x60\x60\x60\n\x60\x60\x60text\nv1 reads and writes the old frame\n\x60\x60\x60\n";
     assert!(policy(info, "v1", &scan).unwrap().compatible.is_empty());
-    let after = "\x60\x60\x60\x60\nexample\n\x60\x60\x60\x60\x60\nv1 reads and writes the old frame\n";
+    let after =
+        "\x60\x60\x60\x60\nexample\n\x60\x60\x60\x60\x60\nv1 reads and writes the old frame\n";
     assert_eq!(policy(after, "v1", &scan).unwrap().compatible, [4]);
 }

@@ -19,8 +19,13 @@ mod tests;
 pub(super) const HOOK_BUDGET: Duration = Duration::from_secs(5);
 const MAX_COMMAND_BYTES: usize = 4_096;
 
-pub(super) fn start(client: HookClient, input: &Value, windows: bool) -> Option<FailureLinkEvidence> {
-    if !windows || client != HookClient::ClaudeCode
+pub(super) fn start(
+    client: HookClient,
+    input: &Value,
+    windows: bool,
+) -> Option<FailureLinkEvidence> {
+    if !windows
+        || client != HookClient::ClaudeCode
         || input.get("hook_event_name")?.as_str()? != "PreToolUse"
         || input.get("tool_name")?.as_str()? != "Bash"
     {
@@ -28,14 +33,19 @@ pub(super) fn start(client: HookClient, input: &Value, windows: bool) -> Option<
     }
     let args = input.get("tool_input")?;
     plain_cargo_test(args.get("command")?.as_str()?)?;
-    if !matches!(args.get("run_in_background"), None | Some(Value::Bool(false)))
-        || !cargo_link_context(input)
+    if !matches!(
+        args.get("run_in_background"),
+        None | Some(Value::Bool(false))
+    ) || !cargo_link_context(input)
     {
         return None;
     }
-    let id = |key| input.get(key)?.as_str().filter(|s| {
-        !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control)
-    });
+    let id = |key| {
+        input
+            .get(key)?
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
+    };
     Some(FailureLinkEvidence::CommandStart {
         invocation_id: cargo_hook_invocation_id(id("session_id")?, id("tool_use_id")?),
     })

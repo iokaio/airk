@@ -155,9 +155,18 @@ async fn listing(state: &State, sources: bool) -> Result<CatalogListing, &'stati
 }
 
 /// Every live index's enabled source folders, their aliases and their source identities.
-pub(super) async fn catalog_sources(state: &State) -> anyhow::Result<Vec<airk_core::catalog_management::CatalogSource>> {
-    let listing = listing(state, true).await.map_err(|code| anyhow::anyhow!(code))?;
-    let live: std::collections::BTreeSet<_> = listing.indexes.iter().filter(|index| !index.tombstone).map(|index| index.id).collect();
+pub(super) async fn catalog_sources(
+    state: &State,
+) -> anyhow::Result<Vec<airk_core::catalog_management::CatalogSource>> {
+    let listing = listing(state, true)
+        .await
+        .map_err(|code| anyhow::anyhow!(code))?;
+    let live: std::collections::BTreeSet<_> = listing
+        .indexes
+        .iter()
+        .filter(|index| !index.tombstone)
+        .map(|index| index.id)
+        .collect();
     Ok(listing
         .sources
         .into_iter()
@@ -234,9 +243,15 @@ async fn response_inner(
         configured = [name.to_owned()];
         scope = json!({"source": "configured", "name": name});
         if name.starts_with("idx_") || agent_scope::names_index_only(&listing, name) {
-            agent_scope::Requested::Named { indexes: &configured, sets: &[] }
+            agent_scope::Requested::Named {
+                indexes: &configured,
+                sets: &[],
+            }
         } else {
-            agent_scope::Requested::Named { indexes: &[], sets: &configured }
+            agent_scope::Requested::Named {
+                indexes: &[],
+                sets: &configured,
+            }
         }
     } else if !named {
         let Some(workspace) = call.workspace.as_deref() else {

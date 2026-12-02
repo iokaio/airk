@@ -504,8 +504,14 @@ fn markup_preserves_positions_depth_flags_and_literal_attributes() {
     let [alt, src] = image.attributes.as_slice() else {
         panic!("expected two literal attributes");
     };
-    assert_eq!((alt.name, alt.value, alt.quoted), ("alt", Some("Plot"), true));
-    assert_eq!((src.name, src.value, src.quoted), ("src", Some("chart.svg"), true));
+    assert_eq!(
+        (alt.name, alt.value, alt.quoted),
+        ("alt", Some("Plot"), true)
+    );
+    assert_eq!(
+        (src.name, src.value, src.quoted),
+        ("src", Some("chart.svg"), true)
+    );
     assert!(closer.closing && !closer.empty);
     assert_eq!((closer.name, closer.depth, closer.line), ("figure", 0, 4));
 }
@@ -521,7 +527,13 @@ fn captured_svg_keeps_metadata_tags_but_excludes_metadata_bodies_from_prose() {
     );
     for format in [TextFormat::Svg, TextFormat::Html, TextFormat::Markdown] {
         let result = read_markup(source, format).unwrap();
-        assert_eq!(result.live, [LiveSpan { line: 4, text: "Visible caption" }]);
+        assert_eq!(
+            result.live,
+            [LiveSpan {
+                line: 4,
+                text: "Visible caption"
+            }]
+        );
         let title = &result.markup[1];
         assert_eq!((title.name, title.depth, title.line), ("title", 1, 2));
         assert!(!title.hidden && !result.markup[2].hidden);
@@ -531,10 +543,23 @@ fn captured_svg_keeps_metadata_tags_but_excludes_metadata_bodies_from_prose() {
     }
     assert_eq!(
         scan(source, TextFormat::Svg).unwrap().live,
-        [LiveSpan { line: 2, text: "Label only" }, LiveSpan { line: 4, text: "Visible caption" }]
+        [
+            LiveSpan {
+                line: 2,
+                text: "Label only"
+            },
+            LiveSpan {
+                line: 4,
+                text: "Visible caption"
+            }
+        ]
     );
     assert_eq!(
-        read_markup("<svg><foreignObject></foreignObject></svg>", TextFormat::Svg).err(),
+        read_markup(
+            "<svg><foreignObject></foreignObject></svg>",
+            TextFormat::Svg
+        )
+        .err(),
         Some(TextError::Unsupported)
     );
 }
@@ -545,10 +570,21 @@ fn captured_markup_uses_the_stricter_attribute_cap_without_narrowing_default_htm
         let attrs: String = (0..count).map(|i| format!(" data-{i}='item'")).collect();
         format!("<img{attrs}>Visible")
     };
-    assert_eq!(read_markup(&image(24), TextFormat::Html).unwrap().markup[0].attributes.len(), 24);
+    assert_eq!(
+        read_markup(&image(24), TextFormat::Html).unwrap().markup[0]
+            .attributes
+            .len(),
+        24
+    );
     let over = image(25);
-    assert_eq!(read_markup(&over, TextFormat::Html).err(), Some(TextError::Limit));
-    assert_eq!(scan(&over, TextFormat::Html).unwrap().live[0].text, "Visible");
+    assert_eq!(
+        read_markup(&over, TextFormat::Html).err(),
+        Some(TextError::Limit)
+    );
+    assert_eq!(
+        scan(&over, TextFormat::Html).unwrap().live[0].text,
+        "Visible"
+    );
     assert_eq!(
         read_markup("<img src='one.svg' SRC='two.svg'>", TextFormat::Html).err(),
         Some(TextError::Unsupported)

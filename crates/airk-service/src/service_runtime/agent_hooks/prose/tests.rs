@@ -28,23 +28,53 @@ fn lines(path: &str, text: &str, first: u32, last: u32) -> Observation {
         path: path.into(),
         first_line: Some(first),
         last_line: Some(last),
-        line_sha256: text.lines().skip(first as usize - 1).take((last - first + 1) as usize).map(line_sha256).collect(),
+        line_sha256: text
+            .lines()
+            .skip(first as usize - 1)
+            .take((last - first + 1) as usize)
+            .map(line_sha256)
+            .collect(),
     }
 }
 
 fn budget(stop: &AtomicBool) -> ScanBudget<'_> {
-    ScanBudget::new(StopToken::new(stop, None), ScanLimits { matches: SCAN_MATCHES, bytes: SCAN_BYTES })
+    ScanBudget::new(
+        StopToken::new(stop, None),
+        ScanLimits {
+            matches: SCAN_MATCHES,
+            bytes: SCAN_BYTES,
+        },
+    )
 }
 
 fn shared(root: &Path, returned: Vec<Observation>) -> Shared {
-    Shared { root: root.to_owned(), doc: DOC.into(), style: CitationStyle::Code, prefix: true, limit: 8192, returned }
+    Shared {
+        root: root.to_owned(),
+        doc: DOC.into(),
+        style: CitationStyle::Code,
+        prefix: true,
+        limit: 8192,
+        returned,
+    }
 }
 
-fn run(root: &Path, doc: &str, first: u32, last: u32, found: &[(&str, &[&str])]) -> Option<Resolved> {
+fn run(
+    root: &Path,
+    doc: &str,
+    first: u32,
+    last: u32,
+    found: &[(&str, &[&str])],
+) -> Option<Resolved> {
     let stop = AtomicBool::new(false);
-    let found: Vec<(String, Vec<String>)> =
-        found.iter().map(|(t, p)| ((*t).to_owned(), p.iter().map(|x| (*x).to_owned()).collect())).collect();
-    resolve(&shared(root, vec![lines(DOC, doc, first, last)]), &found, &budget(&stop))
+    let found: Vec<(String, Vec<String>)> = found
+        .iter()
+        .map(|(t, p)| ((*t).to_owned(), p.iter().map(|x| (*x).to_owned()).collect()))
+        .collect();
+    resolve(
+        &shared(root, vec![lines(DOC, doc, first, last)]),
+        &found,
+        &budget(&stop),
+    )
 }
 
 fn text(got: Option<Resolved>) -> String {
@@ -59,10 +89,34 @@ fn at(n: u32) -> String {
 fn exceptions_and_a_defined_term_are_listed_without_quoting_prose() {
     let tree = worktree(GUIDE);
     let t = text(run(tree.path(), GUIDE, 8, 11, &[]));
-    assert!(t.starts_with(&format!("Meaning inside the span `{DOC}:8-11` (AIRK, read from the working folder):")), "{t}");
-    assert!(t.contains(&format!("- exception clause (cue `only after`) at {}", at(8))), "{t}");
-    assert!(t.contains(&format!("- exception clause (cue `regardless of`) at {}", at(9))), "{t}");
-    assert!(t.contains(&format!("- defined term `later` at {}; defined at {}", at(11), at(6))), "{t}");
+    assert!(
+        t.starts_with(&format!(
+            "Meaning inside the span `{DOC}:8-11` (AIRK, read from the working folder):"
+        )),
+        "{t}"
+    );
+    assert!(
+        t.contains(&format!(
+            "- exception clause (cue `only after`) at {}",
+            at(8)
+        )),
+        "{t}"
+    );
+    assert!(
+        t.contains(&format!(
+            "- exception clause (cue `regardless of`) at {}",
+            at(9)
+        )),
+        "{t}"
+    );
+    assert!(
+        t.contains(&format!(
+            "- defined term `later` at {}; defined at {}",
+            at(11),
+            at(6)
+        )),
+        "{t}"
+    );
     assert!(t.ends_with("\nKeep these when rewriting the span."), "{t}");
     for prose in ["verified repair", "Session turns", "limiting condition"] {
         assert!(!t.contains(prose), "{t}");
@@ -74,9 +128,27 @@ fn a_placeholder_is_listed_and_a_term_is_defined_in_a_searched_document() {
     let tree = worktree(GUIDE);
     let first = run(tree.path(), GUIDE, 15, 16, &[]).unwrap();
     assert_eq!(first.needs, ["coverage_check"]);
-    assert!(first.fact.unwrap().into_text().contains(&format!("- placeholder `<slug>` at {}", at(15))));
-    let t = text(run(tree.path(), GUIDE, 15, 16, &[("coverage_check", &[OTHER])]));
-    assert!(t.contains(&format!("- defined term `coverage_check` at {}; defined at `{OTHER}:3`", at(16))), "{t}");
+    assert!(
+        first
+            .fact
+            .unwrap()
+            .into_text()
+            .contains(&format!("- placeholder `<slug>` at {}", at(15)))
+    );
+    let t = text(run(
+        tree.path(),
+        GUIDE,
+        15,
+        16,
+        &[("coverage_check", &[OTHER])],
+    ));
+    assert!(
+        t.contains(&format!(
+            "- defined term `coverage_check` at {}; defined at `{OTHER}:3`",
+            at(16)
+        )),
+        "{t}"
+    );
 }
 
 #[test]
@@ -97,21 +169,41 @@ fn a_discontiguous_or_oversized_span_is_refused() {
 fn code_fences_comments_and_longer_backtick_runs_are_inert() {
     let doc = "# T\n\n````\n```\nEvery value MUST stay, unless noted.\n```\nregardless of this\n````\n\n<!--\nunless hidden\n-->\n\n``a ` MUST b`` and `unless`\n";
     let tree = worktree(doc);
-    assert!(run(tree.path(), doc, 1, doc.lines().count() as u32, &[]).unwrap().fact.is_none());
+    assert!(
+        run(tree.path(), doc, 1, doc.lines().count() as u32, &[])
+            .unwrap()
+            .fact
+            .is_none()
+    );
 }
 
 #[test]
 fn a_conflicting_or_truncated_definition_is_omitted() {
     let tree = worktree(GUIDE);
-    put(tree.path(), "docs/third.md", "# More\n\n| `coverage_check` | also defined here |\n");
-    let got = run(tree.path(), GUIDE, 15, 16, &[("coverage_check", &[OTHER, "docs/third.md"])]).unwrap();
+    put(
+        tree.path(),
+        "docs/third.md",
+        "# More\n\n| `coverage_check` | also defined here |\n",
+    );
+    let got = run(
+        tree.path(),
+        GUIDE,
+        15,
+        16,
+        &[("coverage_check", &[OTHER, "docs/third.md"])],
+    )
+    .unwrap();
     assert!(!got.fact.unwrap().into_text().contains("coverage_check"));
     let mut full = definition_page();
-    full["results"] = serde_json::json!((0..SEARCH_LIMIT).map(|n| {
-        let mut result = definition_page()["results"][0].clone();
-        result["path"] = format!("docs/d{n}.md").into();
-        result
-    }).collect::<Vec<_>>());
+    full["results"] = serde_json::json!(
+        (0..SEARCH_LIMIT)
+            .map(|n| {
+                let mut result = definition_page()["results"][0].clone();
+                result["path"] = format!("docs/d{n}.md").into();
+                result
+            })
+            .collect::<Vec<_>>()
+    );
     full["total"] = SEARCH_LIMIT.into();
     let cancel = AtomicBool::new(false);
     assert!(markdown_hits(full, "widget", DOC, &budget(&cancel)).is_none());
@@ -120,9 +212,27 @@ fn a_conflicting_or_truncated_definition_is_omitted() {
 #[test]
 fn an_unavailable_candidate_refuses_uniqueness() {
     let tree = worktree(GUIDE);
-    assert!(run(tree.path(), GUIDE, 15, 16, &[("coverage_check", &["docs/missing.md", OTHER])]).is_none());
+    assert!(
+        run(
+            tree.path(),
+            GUIDE,
+            15,
+            16,
+            &[("coverage_check", &["docs/missing.md", OTHER])]
+        )
+        .is_none()
+    );
     put(tree.path(), "docs/dir.md/x", "x");
-    assert!(run(tree.path(), GUIDE, 15, 16, &[("coverage_check", &["docs/dir.md"])]).is_none());
+    assert!(
+        run(
+            tree.path(),
+            GUIDE,
+            15,
+            16,
+            &[("coverage_check", &["docs/dir.md"])]
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -137,7 +247,11 @@ fn credential_shaped_placeholders_are_never_emitted() {
 #[test]
 fn a_document_that_changes_after_the_read_is_refused() {
     let tree = worktree(GUIDE);
-    put(tree.path(), DOC, &GUIDE.replace("only after", "only before"));
+    put(
+        tree.path(),
+        DOC,
+        &GUIDE.replace("only after", "only before"),
+    );
     assert!(run(tree.path(), GUIDE, 8, 11, &[]).is_none());
 }
 
@@ -190,7 +304,10 @@ fn a_definition_candidate_requires_a_complete_find_page() {
     ] {
         let mut reply = full.clone();
         reply[field] = incomplete;
-        assert!(markdown_hits(reply, "widget", DOC, &scan).is_none(), "{field}");
+        assert!(
+            markdown_hits(reply, "widget", DOC, &scan).is_none(),
+            "{field}"
+        );
     }
     let mut wrong_hit = full;
     wrong_hit["results"][0]["kind"] = serde_json::json!("definition");
@@ -203,7 +320,10 @@ fn a_comment_cannot_supply_a_missing_definition() {
     let tree = worktree(doc);
     let text = text(run(tree.path(), doc, 3, 3, &[]));
     assert!(text.contains("unless"), "{text}");
-    assert!(!text.contains("defined term") && !text.contains("undecided"), "{text}");
+    assert!(
+        !text.contains("defined term") && !text.contains("undecided"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -218,8 +338,14 @@ fn opaque_inline_negation_cannot_supply_an_affirmative_modal() {
     let doc = "# Notes\n\nClients MUST `NOT` reuse a token.\nClients MUST authenticate.\nClients MUST NOT retry.\nClients MUST\n";
     let tree = worktree(doc);
     let report = text(run(tree.path(), doc, 3, 6, &[]));
-    assert!(report.contains("normative keyword `MUST` at `docs/guide.md:4`"), "{report}");
-    assert!(report.contains("normative keyword `MUST NOT` at `docs/guide.md:5`"), "{report}");
+    assert!(
+        report.contains("normative keyword `MUST` at `docs/guide.md:4`"),
+        "{report}"
+    );
+    assert!(
+        report.contains("normative keyword `MUST NOT` at `docs/guide.md:5`"),
+        "{report}"
+    );
     assert!(
         !report.contains("at `docs/guide.md:3`") && !report.contains("at `docs/guide.md:6`"),
         "{report}"
@@ -232,5 +358,8 @@ fn live_words_are_not_joined_across_a_comment_or_html_tag() {
     let tree = worktree(doc);
     let text = text(run(tree.path(), doc, 3, 5, &[]));
     assert!(text.contains("normative keyword `MUST NOT` at"), "{text}");
-    assert!(!text.contains("only after") && !text.contains("SHALL") && !text.contains("unless"), "{text}");
+    assert!(
+        !text.contains("only after") && !text.contains("SHALL") && !text.contains("unless"),
+        "{text}"
+    );
 }

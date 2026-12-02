@@ -4,16 +4,18 @@
 //! hook event, and what the service answers. Client field names never reach
 //! the service; each adapter translates its client's input into this form and
 //! the reply back into its client's output. Contract: `CONTRACT.md` decision A4.
-use super::receipt::CommandResultExtension;
-use serde::{Deserialize, Serialize};
+pub use super::prompt::intent;
 pub use super::prompt::{
     PreparedPrompt, PromptClues, PromptDetector, extract_prompt, extract_prompt_with_detectors,
     prepare_prompt,
 };
-pub use super::prompt::intent;
+use super::receipt::CommandResultExtension;
+use serde::{Deserialize, Serialize};
 mod evidence;
 pub mod failure_link;
-pub use evidence::{EvidenceCandidate, EvidenceSource, IndexedObservation, IndexedRevision, ToolEvidence};
+pub use evidence::{
+    EvidenceCandidate, EvidenceSource, IndexedObservation, IndexedRevision, ToolEvidence,
+};
 
 pub const HOOK_SCHEMA: &str = "airk.agent.hook/1";
 /// Bytes of context one addition after a tool may carry (about 400 tokens).
@@ -99,8 +101,12 @@ pub enum ToolKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HookEventKind {
-    SessionStart { source: StartSource },
-    SubagentStart { agent_type: Option<String> },
+    SessionStart {
+        source: StartSource,
+    },
+    SubagentStart {
+        agent_type: Option<String>,
+    },
     UserPromptSubmit {
         /// Identifiers and paths the adapter found in the prompt (never the prompt text); used only
         /// when `hooks.prompt.useNames` is on (decision A14).
@@ -109,8 +115,14 @@ pub enum HookEventKind {
         #[serde(default, skip_serializing_if = "PromptClues::is_empty")]
         clues: PromptClues,
     },
-    PreToolUse { tool: ToolKind, paths: Vec<String> },
-    PostToolUse { tool: ToolKind, paths: Vec<String> },
+    PreToolUse {
+        tool: ToolKind,
+        paths: Vec<String>,
+    },
+    PostToolUse {
+        tool: ToolKind,
+        paths: Vec<String>,
+    },
     PreCompact,
     SessionEnd,
 }
@@ -301,7 +313,10 @@ impl HookEvent {
             anyhow::ensure!(
                 matches!(
                     self.event,
-                    HookEventKind::PostToolUse { tool: ToolKind::Other, .. }
+                    HookEventKind::PostToolUse {
+                        tool: ToolKind::Other,
+                        ..
+                    }
                 ) && command_result.validate().is_ok(),
                 "invalid hook command result"
             );
@@ -320,13 +335,18 @@ impl HookEvent {
             anyhow::ensure!(
                 !profile.is_empty()
                     && profile.len() <= 64
-                    && profile.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)),
+                    && profile
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)),
                 "hook event profile must be 1 to 64 letters, digits, '.', '_' or '-'"
             );
         }
         if let HookEventKind::UserPromptSubmit { names, clues } = &self.event {
             anyhow::ensure!(clues.valid(), "hook event prompt clues are invalid");
-            anyhow::ensure!(names.len() <= MAX_PROMPT_NAMES, "hook event names too many prompt names");
+            anyhow::ensure!(
+                names.len() <= MAX_PROMPT_NAMES,
+                "hook event names too many prompt names"
+            );
             for name in names {
                 anyhow::ensure!(
                     super::prompt::code_name(name),

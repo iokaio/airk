@@ -256,9 +256,20 @@ fn repro_request_and_permit_require_direct_opt_in_and_current_root() {
 fn reproduction_selector_must_be_a_live_issue_or_literal_operand() {
     let lines = [1, 2, 3, 4, 5].into_iter().collect();
     with_scan(|scan| {
-        assert!(document_selector("<!-- Output was \x60Garden.Record[]\x60 (#27). -->\n", &lines, "Garden.Record[]", scan).is_none());
+        assert!(
+            document_selector(
+                "<!-- Output was \x60Garden.Record[]\x60 (#27). -->\n",
+                &lines,
+                "Garden.Record[]",
+                scan
+            )
+            .is_none()
+        );
         assert!(document_selector("~~~\nFailure #27\n~~~\n", &lines, "Issue27", scan).is_none());
-        assert_eq!(document_selector(ISSUE, &lines, "Garden.Record[]", scan).as_deref(), Some("Issue27"));
+        assert_eq!(
+            document_selector(ISSUE, &lines, "Garden.Record[]", scan).as_deref(),
+            Some("Issue27")
+        );
     });
 }
 
@@ -324,12 +335,14 @@ fn incomplete_search_cannot_nominate_a_unique_test() {
             "type": "text",
             "text": serde_json::to_string(reply).unwrap()
         }]});
-        with_scan(|scan| candidates(
-            &ControlResponse::ToolResult { result },
-            Search::Test,
-            "Issue27",
-            scan,
-        ))
+        with_scan(|scan| {
+            candidates(
+                &ControlResponse::ToolResult { result },
+                Search::Test,
+                "Issue27",
+                scan,
+            )
+        })
     };
     assert_eq!(paths(&good).unwrap(), [TEST]);
     for reply in [
@@ -455,10 +468,16 @@ fn hidden_issue_operands_do_not_nominate_a_recipe() {
     let seen = BTreeSet::from([1, 2]);
     with_scan(|scan| {
         let hidden = "Report <!-- `Garden.Record[]` #27 -->\n<pre>#27</pre>";
-        assert_eq!(document_selector(hidden, &seen, "Garden.Record[]", scan), None);
+        assert_eq!(
+            document_selector(hidden, &seen, "Garden.Record[]", scan),
+            None
+        );
         assert_eq!(document_selector(hidden, &seen, "Issue27", scan), None);
         let split = "Report `Garden.Record[]` <!-- hidden --> (#27).\n";
-        assert_eq!(document_selector(split, &seen, "Garden.Record[]", scan), None);
+        assert_eq!(
+            document_selector(split, &seen, "Garden.Record[]", scan),
+            None
+        );
         let live = "Report `Garden.Record[]` (#27).\n";
         assert_eq!(
             document_selector(live, &seen, "Garden.Record[]", scan).as_deref(),
@@ -485,7 +504,10 @@ fn a_workflow_comment_or_unrelated_key_cannot_supply_a_runner_or_command() {
     let answer = resolve(repo.path(), &read, "Issue27", None, &[CI]).unwrap();
     assert!(!answer.contains("CI command at"), "{answer}");
     assert!(!answer.contains("ubuntu-latest"), "{answer}");
-    assert!(answer.contains("No attributable execution in this session."), "{answer}");
+    assert!(
+        answer.contains("No attributable execution in this session."),
+        "{answer}"
+    );
 }
 
 #[test]
@@ -540,9 +562,8 @@ fn repro_declines_conditional_setup_or_assertions() {
         "#[cfg(any())] assert_eq!(record.lines().count(), 0);",
         "if cfg!(any()) { assert_eq!(record.lines().count(), 0); }",
     ] {
-        let text = format!(
-            "#[test]\nfn prints_empty_record() {{ let record = String::new(); {body} }}"
-        );
+        let text =
+            format!("#[test]\nfn prints_empty_record() {{ let record = String::new(); {body} }}");
         with_scan(|scan| {
             assert!(source::locate(&text, "prints_empty_record", true, None, scan).is_none());
         });
@@ -558,13 +579,19 @@ fn repro_refuses_unquoted_path_qualified_cfg() {
     let source = "#[test]\nfn prints_empty_record() {\n    let record = String::new();\n    assert_eq!(record.lines().count(), 0);\n}\n";
     let inner = format!("#![core::prelude::v1::cfg(any())]\n{source}");
     let module = format!("#[core::prelude::v1::cfg(any())]\npub mod hidden {{\n{source}\n}}");
-    let body = source.replace("    assert_eq!", "    #[core::prelude::v1::cfg_attr(unix, cfg(any()))]\n    assert_eq!");
+    let body = source.replace(
+        "    assert_eq!",
+        "    #[core::prelude::v1::cfg_attr(unix, cfg(any()))]\n    assert_eq!",
+    );
     with_scan(|scan| {
         assert!(source::locate(source, "prints_empty_record", true, None, scan).is_some());
     });
     for text in [inner, module, body] {
         with_scan(|scan| {
-            assert!(source::locate(&text, "prints_empty_record", true, None, scan).is_none(), "{text}");
+            assert!(
+                source::locate(&text, "prints_empty_record", true, None, scan).is_none(),
+                "{text}"
+            );
         });
     }
 }
@@ -589,7 +616,10 @@ fn repro_refuses_conditional_control_flow_inside_csharp_test_body() {
     with_scan(|scan| {
         assert!(source::locate(&live, "PrintsEmptyRecord", false, None, scan).is_some());
     });
-    let comment = live.replace("        Assert.Equal", "/*\n#if WINDOWS\n#endif\n*/\n        Assert.Equal");
+    let comment = live.replace(
+        "        Assert.Equal",
+        "/*\n#if WINDOWS\n#endif\n*/\n        Assert.Equal",
+    );
     with_scan(|scan| {
         assert!(source::locate(&comment, "PrintsEmptyRecord", false, None, scan).is_some());
     });
@@ -606,7 +636,10 @@ fn repro_refuses_shadowed_rust_test_attributes() {
     ] {
         let text = format!("{shadow}\n{test}");
         with_scan(|scan| {
-            assert!(source::locate(&text, "prints_empty_record", true, None, scan).is_none(), "{shadow}");
+            assert!(
+                source::locate(&text, "prints_empty_record", true, None, scan).is_none(),
+                "{shadow}"
+            );
         });
     }
 }
@@ -622,7 +655,10 @@ fn repro_refuses_shadowed_csharp_fact_attributes() {
     ] {
         let text = format!("{shadow}\n{test}");
         with_scan(|scan| {
-            assert!(source::locate(&text, "PrintsEmptyRecord", false, None, scan).is_none(), "{shadow}");
+            assert!(
+                source::locate(&text, "PrintsEmptyRecord", false, None, scan).is_none(),
+                "{shadow}"
+            );
         });
     }
 }

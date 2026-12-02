@@ -36,7 +36,9 @@ use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
 use super::definitions::{Markers, nearest, statuses_within};
 use super::evidence::{Evidence, ReadFailure, ReadLimits};
 use super::layout::{self, Expiry, Note};
-use super::render::{CitationStyle, FactText, LineAnchor, TokenKind, render_citation, render_token};
+use super::render::{
+    CitationStyle, FactText, LineAnchor, TokenKind, render_citation, render_token,
+};
 use super::{Context, HookReason, HookReply, admit_after_read, generated};
 use airk_core::agent_assist::{
     hook::Observation,
@@ -53,7 +55,10 @@ const MAX_OBLIGATIONS: usize = 8;
 const MAX_EXCEPTIONS: usize = 3;
 const MAX_EVIDENCE: usize = 6;
 const MAX_LINES: usize = 60_000;
-const SCAN: ScanLimits = ScanLimits { matches: MAX_LINES + 512, bytes: 4 * 1024 * 1024 };
+const SCAN: ScanLimits = ScanLimits {
+    matches: MAX_LINES + 512,
+    bytes: 4 * 1024 * 1024,
+};
 const READS: ReadLimits = ReadLimits {
     files: 1 + MAX_OBLIGATIONS * MAX_EVIDENCE * 2,
     file_bytes: MAX_DOC_BYTES,
@@ -61,17 +66,51 @@ const READS: ReadLimits = ReadLimits {
 };
 const KEYWORDS: [&str; 3] = ["MUST", "SHALL", "REQUIRED"];
 const EXCEPTION_CUES: [&str; 7] = [
-    "except", "exempt", "exempted", "exemption", "exemptions", "waiver", "waivers",
+    "except",
+    "exempt",
+    "exempted",
+    "exemption",
+    "exemptions",
+    "waiver",
+    "waivers",
 ];
 const NEGATIONS: [&str; 6] = ["no", "not", "without", "never", "nor", "cannot"];
-const EXPIRY_CUES: [&str; 6] = ["until", "till", "through", "expires", "expiry", "expiration"];
-const GRANT_WORDS: [&str; 20] = [
-    "approved", "granted", "signed", "reviewed", "recorded", "added", "created", "opened", "dated",
-    "since", "from", "effective", "accepted", "decided", "requested", "filed", "issued", "updated",
-    "on", "logged",
+const EXPIRY_CUES: [&str; 6] = [
+    "until",
+    "till",
+    "through",
+    "expires",
+    "expiry",
+    "expiration",
 ];
-pub(super) const NOT_IDENTIFIERS: [&str; 10] = ["SHA", "UTF", "ISO", "MD", "RFC", "CVE", "TLS", "AES", "RSA", "USB"];
-const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const GRANT_WORDS: [&str; 20] = [
+    "approved",
+    "granted",
+    "signed",
+    "reviewed",
+    "recorded",
+    "added",
+    "created",
+    "opened",
+    "dated",
+    "since",
+    "from",
+    "effective",
+    "accepted",
+    "decided",
+    "requested",
+    "filed",
+    "issued",
+    "updated",
+    "on",
+    "logged",
+];
+pub(super) const NOT_IDENTIFIERS: [&str; 10] = [
+    "SHA", "UTF", "ISO", "MD", "RFC", "CVE", "TLS", "AES", "RSA", "USB",
+];
+const MONTHS: [&str; 12] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+];
 
 pub(super) use super::layout::Day;
 
@@ -116,14 +155,23 @@ fn number(token: &str, digits: std::ops::RangeInclusive<usize>) -> Option<u32> {
 fn iso(token: &str) -> Option<Day> {
     let bytes = token.as_bytes();
     (bytes.len() == 10 && bytes[4] == b'-' && bytes[7] == b'-').then(|| {
-        valid((number(&token[..4], 4..=4)?, number(&token[5..7], 2..=2)?, number(&token[8..], 2..=2)?))
+        valid((
+            number(&token[..4], 4..=4)?,
+            number(&token[5..7], 2..=2)?,
+            number(&token[8..], 2..=2)?,
+        ))
     })?
 }
 
 fn month_of(token: &str) -> Option<u32> {
     let lower = token.to_ascii_lowercase();
     (lower.len() >= 3 && lower.bytes().all(|b| b.is_ascii_lowercase()))
-        .then(|| MONTHS.iter().position(|m| lower.starts_with(m)).map(|at| at as u32 + 1))
+        .then(|| {
+            MONTHS
+                .iter()
+                .position(|m| lower.starts_with(m))
+                .map(|at| at as u32 + 1)
+        })
         .flatten()
 }
 
@@ -141,10 +189,16 @@ fn date_at(tokens: &[&str]) -> Option<Day> {
         return Some(day);
     }
     let (second, third) = (tokens.get(1)?, tokens.get(2)?);
-    if let (Some(date), Some(month), Some(year)) = (number(first, 1..=2), month_of(second), number(third, 4..=4)) {
+    if let (Some(date), Some(month), Some(year)) =
+        (number(first, 1..=2), month_of(second), number(third, 4..=4))
+    {
         return valid((year, month, date));
     }
-    valid((number(third, 4..=4)?, month_of(first)?, number(second, 1..=2)?))
+    valid((
+        number(third, 4..=4)?,
+        month_of(first)?,
+        number(second, 1..=2)?,
+    ))
 }
 
 /// Keep the earliest explicit date when the expiry wording is unclear.
@@ -177,17 +231,20 @@ pub(super) fn expiry(line: &str) -> Expiry {
         return Expiry::Dated(day);
     }
     // Keep a bare date separate from a nearby approval or grant.
-    let bare: Vec<(usize, Day)> = tokens.iter().enumerate().filter_map(|(at, t)| Some((at, iso(t)?))).collect();
+    let bare: Vec<(usize, Day)> = tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(at, t)| Some((at, iso(t)?)))
+        .collect();
     let distinct: BTreeSet<Day> = bare.iter().map(|(_, day)| *day).collect();
     if distinct.len() != 1 {
         return Expiry::Unstated;
     }
     let beside = |at: usize| {
         let (from, to) = (at.saturating_sub(3), (at + 3).min(tokens.len()));
-        tokens[from..to]
-            .iter()
-            .enumerate()
-            .any(|(offset, w)| from + offset != at && GRANT_WORDS.contains(&w.to_ascii_lowercase().as_str()))
+        tokens[from..to].iter().enumerate().any(|(offset, w)| {
+            from + offset != at && GRANT_WORDS.contains(&w.to_ascii_lowercase().as_str())
+        })
     };
     if bare.iter().all(|(at, _)| !beside(*at)) {
         Expiry::Dated(bare[0].1)
@@ -205,8 +262,13 @@ fn identifier(token: &str) -> bool {
         && !NOT_IDENTIFIERS.contains(&prefix)
         && !rest.is_empty()
         && rest.len() <= 24
-        && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
-        && rest.bytes().last().is_some_and(|b| b.is_ascii_alphanumeric())
+        && rest
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+        && rest
+            .bytes()
+            .last()
+            .is_some_and(|b| b.is_ascii_alphanumeric())
         && (prefix == "REQ" || rest.bytes().any(|b| b.is_ascii_digit()))
 }
 
@@ -237,7 +299,11 @@ pub(super) fn operative(line: &str) -> String {
 
 pub(super) fn obligation(operative: &str) -> bool {
     let lower = operative.to_ascii_lowercase();
-    if lower.contains("rfc 2119") || lower.contains("rfc2119") || lower.contains("rfc 8174") || lower.contains("bcp 14") {
+    if lower.contains("rfc 2119")
+        || lower.contains("rfc2119")
+        || lower.contains("rfc 8174")
+        || lower.contains("bcp 14")
+    {
         return false;
     }
     operative
@@ -264,9 +330,12 @@ pub(super) fn exception(operative: &str) -> bool {
         let next = normalized.get(at + 1).map(String::as_str);
         let grant = tokens[at].eq_ignore_ascii_case("exception")
             && (matches!(next, Some("for" | "granted"))
-                || next == Some("to") && tokens.get(at + 2).is_some_and(|id| identifier(id.trim_end_matches(punctuation))));
-        let label_cue = matches!(word, "exception" | "exceptions")
-            && (label.is_some() || next == Some(":"));
+                || next == Some("to")
+                    && tokens
+                        .get(at + 2)
+                        .is_some_and(|id| identifier(id.trim_end_matches(punctuation))));
+        let label_cue =
+            matches!(word, "exception" | "exceptions") && (label.is_some() || next == Some(":"));
         if !EXCEPTION_CUES.contains(&word) && !label_cue && !grant {
             return false;
         }
@@ -316,7 +385,8 @@ fn link_target(raw: &str) -> Option<&str> {
     let raw = raw.trim().trim_start_matches('<');
     let end = raw.find(['>', ')', ' ', '"', '\'']).unwrap_or(raw.len());
     let target = raw[..end].split(['#', '?']).next().unwrap_or("");
-    (!target.is_empty() && !target.contains("://") && !target.starts_with("mailto:")).then_some(target)
+    (!target.is_empty() && !target.contains("://") && !target.starts_with("mailto:"))
+        .then_some(target)
 }
 
 /// A backticked token shaped like a file path: a slash, or a name with a lettered extension.
@@ -332,7 +402,8 @@ fn path_like(token: &str) -> Option<&str> {
             && ext.bytes().any(|b| b.is_ascii_alphabetic())
             && ext.bytes().all(|b| b.is_ascii_alphanumeric())
     });
-    ((path.contains('/') || lettered) && !path.contains("://") && !path.contains(' ')).then_some(path)
+    ((path.contains('/') || lettered) && !path.contains("://") && !path.contains(' '))
+        .then_some(path)
 }
 
 /// Preserve the offsets of active markup while masking inline code and quoted prose.
@@ -370,10 +441,17 @@ fn first_phrase(text: &str, phrase: &str) -> Option<usize> {
 }
 
 fn first_evidence_cue(prose: &str) -> Option<usize> {
-    ["evidence:", "see", "verified by", "checked by", "gate:", "gate script:"]
-        .into_iter()
-        .filter_map(|phrase| first_phrase(prose, phrase))
-        .min()
+    [
+        "evidence:",
+        "see",
+        "verified by",
+        "checked by",
+        "gate:",
+        "gate script:",
+    ]
+    .into_iter()
+    .filter_map(|phrase| first_phrase(prose, phrase))
+    .min()
 }
 
 /// A relative link is itself an evidence reference. A backticked path needs a preceding cue
@@ -390,7 +468,11 @@ fn candidates(line: &str, dir: &str) -> Vec<Vec<String>> {
     {
         return Vec::new();
     }
-    let Some(after_keyword) = KEYWORDS.iter().filter_map(|word| first_phrase(&sight, word)).min() else {
+    let Some(after_keyword) = KEYWORDS
+        .iter()
+        .filter_map(|word| first_phrase(&sight, word))
+        .min()
+    else {
         return Vec::new();
     };
     let mut cue = None;
@@ -497,7 +579,11 @@ fn prepare_bounded(
     budget: &ScanBudget<'_>,
 ) -> Option<super::render::VerifiedFact> {
     let mut reader = Evidence::open(root, budget.token(), READS).ok()?;
-    let doc = returned.iter().find(|o| is_prose(&o.path) && safe_path(&o.path))?.path.clone();
+    let doc = returned
+        .iter()
+        .find(|o| is_prose(&o.path) && safe_path(&o.path))?
+        .path
+        .clone();
     let observed: Vec<Observation> = returned.iter().filter(|o| o.path == doc).cloned().collect();
     let text = reader.load(&doc).ok()??;
     budget.charge_bytes(text.len()).ok()?;
@@ -516,16 +602,17 @@ fn prepare_bounded(
         exception,
         expiry,
     };
-    let mut found: Vec<Obligation> = layout::collect(&lay, &span, &rules, MAX_OBLIGATIONS, MAX_EXCEPTIONS, budget)?
-        .into_iter()
-        .map(|item| Obligation {
-            line: item.line,
-            id: item.id,
+    let mut found: Vec<Obligation> =
+        layout::collect(&lay, &span, &rules, MAX_OBLIGATIONS, MAX_EXCEPTIONS, budget)?
+            .into_iter()
+            .map(|item| Obligation {
+                line: item.line,
+                id: item.id,
 
-            exceptions: item.exceptions,
-            evidence: Vec::new(),
-        })
-        .collect();
+                exceptions: item.exceptions,
+                evidence: Vec::new(),
+            })
+            .collect();
 
     let mut seen: BTreeMap<String, Presence> = BTreeMap::new();
     for item in &mut found {
@@ -538,9 +625,16 @@ fn prepare_bounded(
             for path in &tries {
                 hits.push((path, probe(&mut reader, &mut seen, path)?));
             }
-            let present: Vec<&(&String, Presence)> = hits.iter().filter(|(_, p)| *p == Presence::Present).collect();
+            let present: Vec<&(&String, Presence)> = hits
+                .iter()
+                .filter(|(_, p)| *p == Presence::Present)
+                .collect();
             let (path, presence) = match present.len() {
-                0 => hits.iter().find(|(_, p)| *p == Presence::Unread).unwrap_or(&hits[0]).to_owned(),
+                0 => hits
+                    .iter()
+                    .find(|(_, p)| *p == Presence::Unread)
+                    .unwrap_or(&hits[0])
+                    .to_owned(),
                 1 => *present[0],
                 _ => return None,
             };
@@ -550,13 +644,28 @@ fn prepare_bounded(
             if item.evidence.len() >= MAX_EVIDENCE {
                 return None;
             }
-            item.evidence.push(Observed { path: path.clone(), presence });
+            item.evidence.push(Observed {
+                path: path.clone(),
+                presence,
+            });
         }
     }
 
-    let cite_style = if style.wiki { CitationStyle::Wiki } else { CitationStyle::Code };
+    let cite_style = if style.wiki {
+        CitationStyle::Wiki
+    } else {
+        CitationStyle::Code
+    };
     let cite = |line: u32| {
-        render_citation(&doc, Some(LineAnchor { first: u64::from(line), through: None, outside: false }), cite_style)
+        render_citation(
+            &doc,
+            Some(LineAnchor {
+                first: u64::from(line),
+                through: None,
+                outside: false,
+            }),
+            cite_style,
+        )
     };
     let mut out = FactText::new(style.max_bytes);
     out.literal("Requirement audit of ")?;
@@ -630,13 +739,19 @@ fn prepare_bounded(
                         cannot = true;
                         out.literal("`")?;
                         out.push(&render_token(TokenKind::Value, &observed.path)?)?;
-                        out.literal(if observed.presence == Presence::Missing { "` missing" } else { "` unreadable" })?;
+                        out.literal(if observed.presence == Presence::Missing {
+                            "` missing"
+                        } else {
+                            "` unreadable"
+                        })?;
                     }
                 }
             }
         }
         if cannot {
-            out.literal("\n  An expired exception or missing evidence cannot close this obligation.")?;
+            out.literal(
+                "\n  An expired exception or missing evidence cannot close this obligation.",
+            )?;
         }
     }
     out.finish(reader.verify_cited(root)?)
@@ -657,7 +772,9 @@ fn prepare(
 /// Whether this event may start an audit: the switch and a prose read.
 fn admitted(settings: &AssistSettings, returned: &[Observation]) -> bool {
     settings.fact_requirement_obligations
-        && returned.iter().any(|o| is_prose(&o.path) && safe_path(&o.path))
+        && returned
+            .iter()
+            .any(|o| is_prose(&o.path) && safe_path(&o.path))
 }
 
 pub(in crate::service_runtime::agent_hooks) async fn after_read(
@@ -673,26 +790,45 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) || !admitted(cx.s, returned) {
             return None;
         }
-        hooks.sessions.task_slot(cx.key, TaskKind::RequirementAudit, root).filter(|slot| *slot.payload == TaskPayload::RequirementAudit)?.id
+        hooks
+            .sessions
+            .task_slot(cx.key, TaskKind::RequirementAudit, root)
+            .filter(|slot| *slot.payload == TaskPayload::RequirementAudit)?
+            .id
     };
     let gate = generated::gate_of(&cx.state.agent_hooks)?;
-    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, Duration::from_millis(100)) else {
+    let Ok(mut job) = Resolution::begin(
+        &gate,
+        format!("{:?}", cx.key),
+        deadline,
+        Duration::from_millis(100),
+    ) else {
         return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
     };
     let cutoff = job.deadline();
     let root_path = Path::new(root).to_owned();
     let returned = returned.to_vec();
-    let style = Style { wiki: cx.wording.wiki, prefix: cx.wording.prefix, max_bytes: cx.wording.max_bytes };
+    let style = Style {
+        wiki: cx.wording.wiki,
+        prefix: cx.wording.prefix,
+        max_bytes: cx.wording.max_bytes,
+    };
     let today = day_of(cx.now);
     let Ok(Some(fact)) = job
-        .blocking(SCAN, move |budget| prepare_bounded(&root_path, style, today, &returned, budget))
+        .blocking(SCAN, move |budget| {
+            prepare_bounded(&root_path, style, today, &returned, budget)
+        })
         .await
     else {
         return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
     };
     let digest = framed_digest(
         b"requirement-obligations/2",
-        &[index.as_bytes(), fact.root().as_os_str().as_encoded_bytes(), fact.text().as_bytes()],
+        &[
+            index.as_bytes(),
+            fact.root().as_os_str().as_encoded_bytes(),
+            fact.text().as_bytes(),
+        ],
     );
     let id = format!("obligations:{digest}");
     let reply = admit_after_read(cx, &id, fact, cutoff, |sessions| {

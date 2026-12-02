@@ -250,7 +250,8 @@ fn fixture(pinned: bool) -> Result<(tempfile::TempDir, PathBuf, SourceFence, Arc
     let mut registry = ServiceRegistry::open(&root, Incarnation::from_bytes([101; 16]))?;
     registry.register(&project)?;
     drop(registry);
-    let Some(CacheScope::Registered(observed)) = status_scope(&root, project.binding, None, None)? else {
+    let Some(CacheScope::Registered(observed)) = status_scope(&root, project.binding, None, None)?
+    else {
         anyhow::bail!("fixture registration missing")
     };
     assert_eq!(observed.fencing_generation, 0);
@@ -312,7 +313,10 @@ async fn actual_newer_grants_fence_both_channel_directions_without_renewing_heal
             );
             // Saved registry generation remains zero: only the actual accepted
             // grant, shared across the two transports, can reject worker one.
-            assert!(status_scope(&root, scope.project, None, None)? == Some(CacheScope::Registered(scope)));
+            assert!(
+                status_scope(&root, scope.project, None, None)?
+                    == Some(CacheScope::Registered(scope))
+            );
             assert_eq!(
                 response_body(&call(&backend, pinned, scope, first).await?)?["publication"]["token"],
                 worker_publication(newer)

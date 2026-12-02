@@ -196,13 +196,20 @@ fn failure_link_joins_only_exact_target_and_test() {
         receipt("fixture", "fixture", &second.proof.test),
     ];
     let pick = |candidates: &[Candidate], unshown: fn(&Candidate) -> bool| {
-        join(&prepared.project, "C:/fixture", candidates, &failed, unshown)
-            .map(|candidate| candidate.proof.test.clone())
+        join(
+            &prepared.project,
+            "C:/fixture",
+            candidates,
+            &failed,
+            unshown,
+        )
+        .map(|candidate| candidate.proof.test.clone())
     };
     assert_eq!(
         pick(&[first.clone(), second.clone()], |candidate| {
             candidate.proof.test.ends_with("also_fails")
-        }).unwrap(),
+        })
+        .unwrap(),
         second.proof.test
     );
     first.already_seen = true;
@@ -211,7 +218,13 @@ fn failure_link_joins_only_exact_target_and_test() {
         second.proof.test
     );
     assert!(matches!(
-        join(&prepared.project, "C:/fixture", &prepared.candidates, &[], |_| true),
+        join(
+            &prepared.project,
+            "C:/fixture",
+            &prepared.candidates,
+            &[],
+            |_| true
+        ),
         Err(Reason::ProofFailed)
     ));
 }

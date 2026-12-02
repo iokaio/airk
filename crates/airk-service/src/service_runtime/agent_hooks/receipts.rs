@@ -13,8 +13,9 @@ use airk_core::{
         hook::{HookClient, HookEventKind, HookReply, StartSource, ToolKind},
         locate::{self, Located},
         receipt::{
-            CaptureState, CargoTargetSelector, CommandResultExtension, CommandResultObservation, Completion, Coverage,
-            ExecutionDirectory, Selection, TargetRow, Termination, TestOutcome,
+            CaptureState, CargoTargetSelector, CommandResultExtension, CommandResultObservation,
+            Completion, Coverage, ExecutionDirectory, Selection, TargetRow, Termination,
+            TestOutcome,
         },
         session::{SessionKey, Sessions, TaskId, TaskKind, TaskPayload, Ticket},
     },
@@ -255,26 +256,37 @@ impl Cache {
         let expected = if test.directory.is_empty() {
             scope.root.clone()
         } else {
-            locate::normalize(&format!("{}/{}", scope.root.trim_end_matches('/'), test.directory), case_insensitive())
+            locate::normalize(
+                &format!("{}/{}", scope.root.trim_end_matches('/'), test.directory),
+                case_insensitive(),
+            )
         };
-        let mut candidates = self.entries.iter().filter(|entry| {
-            let receipt = &entry.receipt;
-            &receipt.actor == key
-                && receipt.generation == generation
-                && &receipt.scope == scope
-                && receipt.directory.to_str().is_some_and(|path| locate::normalize(path, case_insensitive()) == expected)
-                && now.saturating_duration_since(entry.added) < TTL
-        }).flat_map(|entry| {
-            let result = &entry.receipt.invocation;
-            result.targets.iter().filter_map(move |row| {
-                repro_row(result, row, test).map(|outcome| (entry, outcome))
-            })
-        });
+        let mut candidates =
+            self.entries
+                .iter()
+                .filter(|entry| {
+                    let receipt = &entry.receipt;
+                    &receipt.actor == key
+                        && receipt.generation == generation
+                        && &receipt.scope == scope
+                        && receipt.directory.to_str().is_some_and(|path| {
+                            locate::normalize(path, case_insensitive()) == expected
+                        })
+                        && now.saturating_duration_since(entry.added) < TTL
+                })
+                .flat_map(|entry| {
+                    let result = &entry.receipt.invocation;
+                    result.targets.iter().filter_map(move |row| {
+                        repro_row(result, row, test).map(|outcome| (entry, outcome))
+                    })
+                });
         let (entry, outcome) = candidates.next()?;
-        (candidates.next().is_none() && !entry.conflict && !entry.edited).then_some(ReproObservation {
-            serial: entry.serial,
-            outcome,
-        })
+        (candidates.next().is_none() && !entry.conflict && !entry.edited).then_some(
+            ReproObservation {
+                serial: entry.serial,
+                outcome,
+            },
+        )
     }
 
     pub(super) fn pending(&mut self, token: &DeliveryToken, now: Instant) -> Option<&mut bool> {
@@ -374,14 +386,25 @@ pub(super) fn failed_tests(result: &CommandResultObservation) -> Option<Vec<Fail
         return None;
     }
     let mut failed = Vec::new();
-    for row in result.targets.iter().filter(|row| row.coverage == Coverage::Complete) {
+    for row in result
+        .targets
+        .iter()
+        .filter(|row| row.coverage == Coverage::Complete)
+    {
         if row.identity.package != "unknown" || !row.identity.executable.starts_with("reported/") {
             continue;
         }
-        failed.extend(row.named.iter().filter(|test| test.outcome == TestOutcome::Failed).map(|test| FailedTest {
-            package: &build.package, target: &row.identity.target, name: &test.name,
-            build_directory: build.directory_sha256,
-        }));
+        failed.extend(
+            row.named
+                .iter()
+                .filter(|test| test.outcome == TestOutcome::Failed)
+                .map(|test| FailedTest {
+                    package: &build.package,
+                    target: &row.identity.target,
+                    name: &test.name,
+                    build_directory: build.directory_sha256,
+                }),
+        );
     }
     Some(failed)
 }
@@ -428,8 +451,14 @@ fn incomplete_cause(result: &CommandResultObservation) -> Option<&'static str> {
     }
 }
 
-fn repro_row(result: &CommandResultObservation, row: &TargetRow, test: &ReproTest) -> Option<TestOutcome> {
-    let Selection::Known(selection) = &result.selection else { return None };
+fn repro_row(
+    result: &CommandResultObservation,
+    row: &TargetRow,
+    test: &ReproTest,
+) -> Option<TestOutcome> {
+    let Selection::Known(selection) = &result.selection else {
+        return None;
+    };
     let target_matches = match selection.targets.as_slice() {
         [CargoTargetSelector::Lib] => test.lib,
         [CargoTargetSelector::Test { name }] => !test.lib && *name == test.target,
@@ -455,8 +484,7 @@ fn repro_row(result: &CommandResultObservation, row: &TargetRow, test: &ReproTes
         && !overflow.rows
         && !overflow.strings
         && outcome == TestOutcome::Failed;
-    (attributed || hook_failure)
-        .then_some(outcome)
+    (attributed || hook_failure).then_some(outcome)
 }
 
 fn word(text: &mut FactText, kind: TokenKind, value: &str) -> Option<()> {

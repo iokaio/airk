@@ -200,7 +200,9 @@ fn placement_summary(p: &cuda::PlacementObservation) -> Value {
     for n in &p.nodes {
         *by_ep.entry(n.ep.clone()).or_default() += 1;
         if n.ep != "CUDAExecutionProvider" {
-            *by_op_cpu.entry(format!("{}::{}", n.domain, n.op)).or_default() += 1;
+            *by_op_cpu
+                .entry(format!("{}::{}", n.domain, n.op))
+                .or_default() += 1;
             if cpu_nodes.len() < 256 {
                 cpu_nodes.push(json!({"name": n.name, "op": n.op, "domain": n.domain, "ep": n.ep, "subgraph": n.subgraph_index}));
             }
@@ -237,13 +239,19 @@ fn l5a_prepare() -> Result<()> {
         "qualification": false, "model_inference": false,
     });
     // Name -> (role, override variable) of a replacement model/weight pair.
-    let replace = |source: &mut Files, pairs: &[(&str, AssetRole, &str)], dir: Option<PathBuf>| -> Result<Vec<Asset>> {
+    let replace = |source: &mut Files,
+                   pairs: &[(&str, AssetRole, &str)],
+                   dir: Option<PathBuf>|
+     -> Result<Vec<Asset>> {
         let mut assets = Vec::new();
         for (name, role, over) in pairs {
             // A staged graph may sit apart from its unchanged weight sidecar.
             let path = match std::env::var(over) {
                 Ok(path) => PathBuf::from(path),
-                Err(_) => dir.as_ref().context("replacement directory missing")?.join(name),
+                Err(_) => dir
+                    .as_ref()
+                    .context("replacement directory missing")?
+                    .join(name),
             };
             let (bytes, digest) = file_sha(&path)?;
             assets.push(Asset {
@@ -258,7 +266,11 @@ fn l5a_prepare() -> Result<()> {
     };
     let fp16_pairs = [
         ("model.onnx", AssetRole::Model, "L5A_FP16_MODEL"),
-        ("weights.bin", AssetRole::ExternalWeights, "L5A_FP16_WEIGHTS"),
+        (
+            "weights.bin",
+            AssetRole::ExternalWeights,
+            "L5A_FP16_WEIGHTS",
+        ),
     ];
     let result = (|| -> Result<(Profile, String, Vec<u8>, Option<Value>)> {
         match precision.as_str() {
@@ -269,7 +281,11 @@ fn l5a_prepare() -> Result<()> {
                         &mut source,
                         &[
                             ("model.onnx", AssetRole::Model, "L5A_FP32_MODEL"),
-                            ("model.onnx.data", AssetRole::ExternalWeights, "L5A_FP32_WEIGHTS"),
+                            (
+                                "model.onnx.data",
+                                AssetRole::ExternalWeights,
+                                "L5A_FP32_WEIGHTS",
+                            ),
                         ],
                         Some(PathBuf::from(dir)),
                     )?),
@@ -298,7 +314,12 @@ fn l5a_prepare() -> Result<()> {
                     manifest_sha,
                     plan,
                 )?;
-                Ok((p.profile, p.calibration_name, p.calibration_bytes, Some(p.attention_plan)))
+                Ok((
+                    p.profile,
+                    p.calibration_name,
+                    p.calibration_bytes,
+                    Some(p.attention_plan),
+                ))
             }
             "protected" => {
                 // Two-pass protected MHA emitter: L5A_POLICY absent = pass 1 (sentinel).
@@ -380,12 +401,18 @@ fn l5a_prepare() -> Result<()> {
                 };
                 map.insert(asset.name.clone(), path);
             }
-            let profile_sha = write_fresh(&output.join("profile.json"), &serde_json::to_value(&profile)?)?;
-            let map_sha = write_fresh(&output.join("asset-map.json"), &serde_json::to_value(&map)?)?;
+            let profile_sha = write_fresh(
+                &output.join("profile.json"),
+                &serde_json::to_value(&profile)?,
+            )?;
+            let map_sha =
+                write_fresh(&output.join("asset-map.json"), &serde_json::to_value(&map)?)?;
             receipt["profile"] = json!({"path": output.join("profile.json"), "sha256": profile_sha, "manifest": profile.manifest, "id": profile.profile_id,
                 "device_execution": profile.device_execution});
-            receipt["asset_map_out"] = json!({"path": output.join("asset-map.json"), "sha256": map_sha});
-            receipt["calibration"] = json!({"name": calibration_name, "sha256": sha(&calibration_bytes)});
+            receipt["asset_map_out"] =
+                json!({"path": output.join("asset-map.json"), "sha256": map_sha});
+            receipt["calibration"] =
+                json!({"name": calibration_name, "sha256": sha(&calibration_bytes)});
             receipt["attention_plan"] = json!(attention);
             receipt["elapsed_s"] = json!(started.elapsed().as_secs_f64());
             write_fresh(&output.join("prepare-receipt.json"), &receipt)?;
@@ -416,7 +443,8 @@ fn native(deadline: Instant) -> Result<Native> {
         .to_path_buf();
     let manifest = root.join("airk-cuda-runtime.json");
     // SAFETY: the same retained real service lease, on this compute thread.
-    let runtime = unsafe { CudaRuntime::from_native_lease(lease.clone(), &root, &manifest, deadline)? };
+    let runtime =
+        unsafe { CudaRuntime::from_native_lease(lease.clone(), &root, &manifest, deadline)? };
     Ok(Native {
         _control: control,
         lease,
@@ -450,7 +478,11 @@ fn context_inputs() -> Result<Vec<(String, CompiledInput, Option<Value>)>> {
     for width in widths {
         let row = rows
             .iter()
-            .find(|r| r["input"]["input_ids"].as_array().is_some_and(|v| v.len() == width))
+            .find(|r| {
+                r["input"]["input_ids"]
+                    .as_array()
+                    .is_some_and(|v| v.len() == width)
+            })
             .with_context(|| format!("no frozen Context row of width {width}"))?;
         let input: CompiledInput = serde_json::from_value(row["input"].clone())?;
         out.push((format!("context-t{width}"), input, None));
@@ -459,7 +491,11 @@ fn context_inputs() -> Result<Vec<(String, CompiledInput, Option<Value>)>> {
 }
 
 /// Focus pair inputs: one synthetic full-width pair plus the profile fixture's real pairs.
-fn focus_inputs(compiler: &Compiler, fixture: Option<&[u8]>, width: usize) -> Result<Vec<(String, CompiledInput, Option<Value>)>> {
+fn focus_inputs(
+    compiler: &Compiler,
+    fixture: Option<&[u8]>,
+    width: usize,
+) -> Result<Vec<(String, CompiledInput, Option<Value>)>> {
     let mut rows = Vec::new();
     let compile = |q: &str, d: &str| {
         compiler.compile(
@@ -490,7 +526,10 @@ fn focus_inputs(compiler: &Compiler, fixture: Option<&[u8]>, width: usize) -> Re
     if let Some(raw) = fixture {
         let value: Value = serde_json::from_slice(raw)?;
         for row in value["rows"].as_array().into_iter().flatten() {
-            let (Some(q), Some(d)) = (row["scoring_query"].as_str(), row["scoring_document"].as_str()) else {
+            let (Some(q), Some(d)) = (
+                row["scoring_query"].as_str(),
+                row["scoring_document"].as_str(),
+            ) else {
                 continue;
             };
             let id = row["id"].as_str().unwrap_or("row").to_string();
@@ -529,7 +568,11 @@ fn l5a_gpu() -> Result<()> {
     let profile: Profile = serde_json::from_slice(&raw_profile)?;
     let source = files(&raw_map)?;
     let plan = plan()?;
-    let warm: usize = std::env::var("L5A_WARM").ok().map(|v| v.parse()).transpose()?.unwrap_or(10);
+    let warm: usize = std::env::var("L5A_WARM")
+        .ok()
+        .map(|v| v.parse())
+        .transpose()?
+        .unwrap_or(10);
     let output = PathBuf::from(env("L5A_OUTPUT")?);
     let mut receipt = json!({
         "schema": "airk.private.l5a-gpu/1", "step": step, "complete": false,
@@ -549,7 +592,9 @@ fn l5a_gpu() -> Result<()> {
         let device = n.runtime.device(adapters[0].uuid, deadline)?;
         receipt["adapter_before"] = serde_json::to_value(device.observation(deadline)?)?;
         // SAFETY: the actual exclusive lease is retained by `n` throughout.
-        let catalog = unsafe { EvaluationCatalog::from_native_lease(n.lease.clone(), vec![profile.clone()])? };
+        let catalog = unsafe {
+            EvaluationCatalog::from_native_lease(n.lease.clone(), vec![profile.clone()])?
+        };
         let execution = catalog
             .execution_profile(profile.manifest)?
             .bind_cuda_probe(device.clone(), plan, deadline)?;
@@ -578,25 +623,33 @@ fn l5a_gpu() -> Result<()> {
                 // ProtectedMha pass 1: the bounded policy the pass-2 profile must carry.
                 if let (Some(placement), true) = (
                     snapshot.placement.as_ref(),
-                    profile.device_execution.as_ref().is_some_and(|d| matches!(
-                        d.placement,
-                        airk_core::arbiter::device::PlacementPolicy::BoundedHybrid { .. }
-                    )),
+                    profile.device_execution.as_ref().is_some_and(|d| {
+                        matches!(
+                            d.placement,
+                            airk_core::arbiter::device::PlacementPolicy::BoundedHybrid { .. }
+                        )
+                    }),
                 ) {
                     let policy = metadata.bounded_context_execution_policy(
                         &profile,
                         cuda::BoundedContextOptimizer::ProtectedEfficientMha,
                         placement,
                     );
-                    let cap = if profile.model == ModelChoice::ContextQwenLarge { 12_067 } else { 9_443 };
+                    let cap = if profile.model == ModelChoice::ContextQwenLarge {
+                        12_067
+                    } else {
+                        9_443
+                    };
                     receipt["bounded_policy"] = match policy {
                         Ok(digest) => json!(digest),
                         Err(error) => error_value(&error),
                     };
-                    receipt["cpu_payload_check"] = json!(metadata
-                        .validate_bounded_fp16_cpu_values(cap)
-                        .map_err(|e| format!("{e:#}"))
-                        .err());
+                    receipt["cpu_payload_check"] = json!(
+                        metadata
+                            .validate_bounded_fp16_cpu_values(cap)
+                            .map_err(|e| format!("{e:#}"))
+                            .err()
+                    );
                     std::fs::OpenOptions::new()
                         .write(true)
                         .create_new(true)
@@ -614,9 +667,20 @@ fn l5a_gpu() -> Result<()> {
             return Ok(());
         }
         ensure!(step == "strict", "L5A_STEP is placement, graph or strict");
-        let compiler_asset = profile.assets.iter().find(|a| a.role == AssetRole::Compiler).context("compiler")?;
-        let tokenizer_asset = profile.assets.iter().find(|a| a.role == AssetRole::Tokenizer).context("tokenizer")?;
-        let compiler = Compiler::from_verified(&source.read_asset(compiler_asset)?, &source.read_asset(tokenizer_asset)?)?;
+        let compiler_asset = profile
+            .assets
+            .iter()
+            .find(|a| a.role == AssetRole::Compiler)
+            .context("compiler")?;
+        let tokenizer_asset = profile
+            .assets
+            .iter()
+            .find(|a| a.role == AssetRole::Tokenizer)
+            .context("tokenizer")?;
+        let compiler = Compiler::from_verified(
+            &source.read_asset(compiler_asset)?,
+            &source.read_asset(tokenizer_asset)?,
+        )?;
         let fixture = profile
             .assets
             .iter()
@@ -665,13 +729,16 @@ fn l5a_gpu() -> Result<()> {
                 "adapter_after": serde_json::to_value(device.observation(deadline)?)?});
             if let Some(reference) = reference {
                 row["reference"] = reference.clone();
-                row["max_abs_vs_python_weight8"] = json!(max_abs(&scores, &reference["python_weight8_logits"]));
+                row["max_abs_vs_python_weight8"] =
+                    json!(max_abs(&scores, &reference["python_weight8_logits"]));
                 row["max_abs_vs_official"] = json!(max_abs(&scores, &reference["official_logits"]));
                 let argmax = |v: &[f64]| if v[1] > v[0] { 1 } else { 0 };
                 if let Some(official) = reference["official_logits"].as_array() {
                     let o: Vec<f64> = official.iter().filter_map(Value::as_f64).collect();
                     if o.len() == 2 {
-                        row["argmax_matches_official"] = json!(argmax(&o) == argmax(&[f64::from(scores[0]), f64::from(scores[1])]));
+                        row["argmax_matches_official"] = json!(
+                            argmax(&o) == argmax(&[f64::from(scores[0]), f64::from(scores[1])])
+                        );
                     }
                 }
             }
@@ -706,8 +773,15 @@ fn l5a_cutlass() -> Result<()> {
     let gate = env("L5A_GATE")?;
     let campaign = PathBuf::from(env("L5A_CAMPAIGN")?);
     let output = PathBuf::from(env("L5A_OUTPUT")?);
-    let warm: usize = std::env::var("L5A_WARM").ok().map(|v| v.parse()).transpose()?.unwrap_or(5);
-    ensure!(3 * (1 + warm) <= 21, "scientific owner caps a session at 21 calls");
+    let warm: usize = std::env::var("L5A_WARM")
+        .ok()
+        .map(|v| v.parse())
+        .transpose()?
+        .unwrap_or(5);
+    ensure!(
+        3 * (1 + warm) <= 21,
+        "scientific owner caps a session at 21 calls"
+    );
     let mut receipt = json!({"schema": "airk.private.l5a-cutlass/1", "model": model, "gate": gate, "campaign": campaign,
         "complete": false, "math_environment": math_environment(), "pid": std::process::id(),
         "image": std::env::current_exe()?, "scope": "raw scientific session, file-loaded weights; not the Scorer path (design F2)",
@@ -716,7 +790,9 @@ fn l5a_cutlass() -> Result<()> {
     let run = (|| -> Result<Value> {
         let n = native(deadline)?;
         receipt["runtime_manifest"] = json!(n.runtime.manifest_identity());
-        let measure = |call: &mut dyn FnMut(usize) -> Result<Vec<f32>>, snapshot: &mut dyn FnMut() -> Result<Value>| -> Result<Value> {
+        let measure = |call: &mut dyn FnMut(usize) -> Result<Vec<f32>>,
+                       snapshot: &mut dyn FnMut() -> Result<Value>|
+         -> Result<Value> {
             let mut rows = Vec::new();
             for (index, width) in [(0usize, 32usize), (2, 1024), (3, 8192)] {
                 let before = snapshot()?;
@@ -729,15 +805,19 @@ fn l5a_cutlass() -> Result<()> {
                 }
                 let mut sorted = times[1..].to_vec();
                 sorted.sort_unstable();
-                rows.push(json!({"tokens": width, "first_call_us": times[0], "warm_us": &times[1..],
+                rows.push(
+                    json!({"tokens": width, "first_call_us": times[0], "warm_us": &times[1..],
                     "warm_median_us": sorted.get(sorted.len() / 2), "warm_max_us": sorted.last(),
                     "scores": scores, "adapter_before": before, "adapter_after": snapshot()?,
-                    "host": serde_json::to_value(host_memory())?}));
+                    "host": serde_json::to_value(host_memory())?}),
+                );
             }
             Ok(json!(rows))
         };
         match model.as_str() {
-            "compact" => n.runtime.time_protected_cutlass_model(&campaign, &gate, deadline, None, measure),
+            "compact" => n
+                .runtime
+                .time_protected_cutlass_model(&campaign, &gate, deadline, None, measure),
             _ => anyhow::bail!("L5A_MODEL is compact"),
         }
     })();
@@ -764,7 +844,10 @@ fn l5a_cutlass() -> Result<()> {
 fn panel_rows() -> Result<Vec<(u64, CompiledInput)>> {
     let (_, raw, _) = pinned("L5A_PANEL")?;
     let value: Value = serde_json::from_slice(&raw)?;
-    let limit = std::env::var("L5A_PANEL_LIMIT").ok().map(|v| v.parse::<usize>()).transpose()?;
+    let limit = std::env::var("L5A_PANEL_LIMIT")
+        .ok()
+        .map(|v| v.parse::<usize>())
+        .transpose()?;
     let mut rows = Vec::new();
     for row in value["rows"].as_array().context("panel rows missing")? {
         let ordinal = row["ordinal"].as_u64().context("ordinal")?;
@@ -798,10 +881,15 @@ fn l5a_replay() -> Result<()> {
             let (_, raw, _) = pinned("L5A_REVIEW_RECEIPT")?;
             let review: Value = serde_json::from_slice(&raw)?;
             ensure!(
-                review["schema"] == "airk.private.l5a-gpu/1" && review["step"] == "graph" && review["complete"] == true,
+                review["schema"] == "airk.private.l5a-gpu/1"
+                    && review["step"] == "graph"
+                    && review["complete"] == true,
                 "review receipt is not a complete graph diagnostic"
             );
-            let pin: Sha256Digest = review["bounded_policy"].as_str().context("review policy missing")?.parse()?;
+            let pin: Sha256Digest = review["bounded_policy"]
+                .as_str()
+                .context("review policy missing")?
+                .parse()?;
             (Vec::new(), pin)
         }
     };
@@ -819,16 +907,23 @@ fn l5a_replay() -> Result<()> {
     write_fresh(&output, &receipt)?;
     let run = (|| -> Result<()> {
         let load_deadline = Instant::now() + Duration::from_secs(110);
-        let overall = Instant::now() + Duration::from_secs(
-            std::env::var("L5A_DEADLINE_S").ok().map(|v| v.parse()).transpose()?.unwrap_or(1800),
-        );
+        let overall = Instant::now()
+            + Duration::from_secs(
+                std::env::var("L5A_DEADLINE_S")
+                    .ok()
+                    .map(|v| v.parse())
+                    .transpose()?
+                    .unwrap_or(1800),
+            );
         let n = native(load_deadline)?;
         let adapters = n.runtime.adapters(load_deadline)?;
         ensure!(adapters.len() == 1, "exactly one adapter required");
         let device = n.runtime.device(adapters[0].uuid, load_deadline)?;
         receipt["adapter_before"] = serde_json::to_value(device.observation(load_deadline)?)?;
         // SAFETY: the actual exclusive lease is retained by `n` throughout.
-        let catalog = unsafe { EvaluationCatalog::from_native_lease(n.lease.clone(), vec![profile.clone()])? };
+        let catalog = unsafe {
+            EvaluationCatalog::from_native_lease(n.lease.clone(), vec![profile.clone()])?
+        };
         let unbound = catalog.execution_profile(profile.manifest)?;
         let plan = Scorer::private_compact_answer_capacity(&unbound, graph_sha)?;
         receipt["plan"] = json!({"cold_peak_bytes": plan.cold_peak_bytes(), "warm_extra_bytes": plan.warm_extra_bytes(), "headroom_bytes": plan.headroom_bytes()});
@@ -1165,7 +1260,10 @@ fn directory_files(directory: &Path) -> Result<Files> {
     for entry in std::fs::read_dir(directory)? {
         let entry = entry?;
         if entry.file_type()?.is_file() {
-            map.insert(entry.file_name().to_string_lossy().into_owned(), entry.path());
+            map.insert(
+                entry.file_name().to_string_lossy().into_owned(),
+                entry.path(),
+            );
         }
     }
     Ok(Files(map))
@@ -1448,8 +1546,16 @@ fn l5c_focus_parity() -> Result<()> {
         let catalog = unsafe {
             EvaluationCatalog::from_native_lease(n.lease.clone(), vec![cpu.clone(), cuda.clone()])?
         };
-        let compiler_asset = cpu.assets.iter().find(|a| a.role == AssetRole::Compiler).context("compiler")?;
-        let tokenizer_asset = cpu.assets.iter().find(|a| a.role == AssetRole::Tokenizer).context("tokenizer")?;
+        let compiler_asset = cpu
+            .assets
+            .iter()
+            .find(|a| a.role == AssetRole::Compiler)
+            .context("compiler")?;
+        let tokenizer_asset = cpu
+            .assets
+            .iter()
+            .find(|a| a.role == AssetRole::Tokenizer)
+            .context("tokenizer")?;
         let compiler = Compiler::from_verified(
             &cpu_source.read_asset(compiler_asset)?,
             &cpu_source.read_asset(tokenizer_asset)?,
@@ -1480,13 +1586,16 @@ fn l5c_focus_parity() -> Result<()> {
         let adapters = n.runtime.adapters(deadline)?;
         ensure!(adapters.len() == 1, "exactly one adapter required");
         let device = n.runtime.device(adapters[0].uuid, deadline)?;
-        let execution = catalog
-            .execution_profile(cuda.manifest)?
-            .bind_cuda_probe(device.clone(), plan, deadline)?;
+        let execution = catalog.execution_profile(cuda.manifest)?.bind_cuda_probe(
+            device.clone(),
+            plan,
+            deadline,
+        )?;
         let t = Instant::now();
         let scorer = Scorer::open(execution, &cuda_source)?;
         receipt["cuda"]["open_us"] = json!(t.elapsed().as_micros());
-        receipt["cuda"]["placement"] = json!(scorer.device_placement()?.as_ref().map(placement_summary));
+        receipt["cuda"]["placement"] =
+            json!(scorer.device_placement()?.as_ref().map(placement_summary));
         let (cuda_scores, cuda_times) = score(&scorer)?;
         drop(scorer);
         let mut rows = Vec::new();
@@ -1509,9 +1618,11 @@ fn l5c_focus_parity() -> Result<()> {
             let agree = winner(a) == winner(b);
             winners += usize::from(agree);
             worst = worst.max(diff);
-            rows.push(json!({"id": id, "tokens": input.input_ids.len(), "cpu": a, "cuda": b,
+            rows.push(
+                json!({"id": id, "tokens": input.input_ids.len(), "cpu": a, "cuda": b,
                 "max_abs": diff, "winner_agrees": agree,
-                "cpu_us": cpu_times[index], "cuda_us": cuda_times[index]}));
+                "cpu_us": cpu_times[index], "cuda_us": cuda_times[index]}),
+            );
         }
         receipt["rows"] = json!(rows);
         receipt["row_count"] = json!(inputs.len());

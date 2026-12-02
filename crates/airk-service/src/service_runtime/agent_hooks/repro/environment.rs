@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Literal project settings and attributed CI command sites.
 
+use super::super::text::{DataKey, TextFormat, XmlElementSpan, XmlSegment, structural_spans};
 use super::source::safe_token;
 use super::{Evidence, ScanBudget, load, receipts::ReproTest};
-use super::super::text::{DataKey, TextFormat, XmlElementSpan, XmlSegment, structural_spans};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,7 +72,11 @@ fn property_scope(group: &XmlElementSpan<'_>, scan: &ScanBudget<'_>) -> Option<O
 fn target_frameworks(text: &str, scan: &ScanBudget<'_>) -> Option<Vec<Framework>> {
     let spans = structural_spans(text.as_bytes(), TextFormat::Xml, scan).ok()?;
     let root = spans.elements.first()?;
-    if root.path.as_slice() != [XmlSegment { name: "Project", child: 0 }]
+    if root.path.as_slice()
+        != [XmlSegment {
+            name: "Project",
+            child: 0,
+        }]
         || root.value.is_some()
     {
         return None;
@@ -80,7 +84,8 @@ fn target_frameworks(text: &str, scan: &ScanBudget<'_>) -> Option<Vec<Framework>
     for attr in scan.iter(&root.attributes) {
         let attr = attr.ok()?;
         if !matches!(attr.name, "Sdk" | "ToolsVersion")
-            && !(attr.name == "xmlns" && attr.text == "http://schemas.microsoft.com/developer/msbuild/2003")
+            && !(attr.name == "xmlns"
+                && attr.text == "http://schemas.microsoft.com/developer/msbuild/2003")
         {
             return None;
         }
@@ -90,7 +95,10 @@ fn target_frameworks(text: &str, scan: &ScanBudget<'_>) -> Option<Vec<Framework>
     for element in scan.iter(spans.elements.iter().skip(1)) {
         let element = element.ok()?;
         let tag = element.path.last()?.name;
-        if matches!(tag, "EnableDefaultCompileItems" | "DefaultItemExcludes" | "Compile" | "Import") {
+        if matches!(
+            tag,
+            "EnableDefaultCompileItems" | "DefaultItemExcludes" | "Compile" | "Import"
+        ) {
             return None;
         }
         for attr in scan.iter(&element.attributes) {
@@ -105,7 +113,8 @@ fn target_frameworks(text: &str, scan: &ScanBudget<'_>) -> Option<Vec<Framework>
             continue;
         }
         let group = active_group?;
-        if element.path.len() != 3 || !element.path.starts_with(&group.path)
+        if element.path.len() != 3
+            || !element.path.starts_with(&group.path)
             || !element.attributes.is_empty()
         {
             return None;
@@ -374,7 +383,10 @@ fn command_at(
             argv.push((word, site));
         }
     }
-    let words = scan.iter(argv.iter().map(|&(arg, _)| arg)).collect::<Result<Vec<_>, _>>().ok()?;
+    let words = scan
+        .iter(argv.iter().map(|&(arg, _)| arg))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
     if !target_match(&words, project, cwd, scan) {
         return None;
     }
@@ -408,13 +420,18 @@ pub(super) fn workflow(
         let path = value.path.as_slice();
         for key in scan.iter(path.iter().skip(2)) {
             if let DataKey::Key(key) = key.ok()?
-                && matches!(key.as_str(), "if" | "continue-on-error" | "include" | "exclude")
+                && matches!(
+                    key.as_str(),
+                    "if" | "continue-on-error" | "include" | "exclude"
+                )
             {
                 return Some(Vec::new());
             }
         }
         if let [DataKey::Key(defaults), DataKey::Key(run), DataKey::Key(key)] = path
-            && defaults == "defaults" && run == "run" && key == "working-directory"
+            && defaults == "defaults"
+            && run == "run"
+            && key == "working-directory"
         {
             let directory = scalar(value.text)?;
             cwd = directory.strip_prefix("./").unwrap_or(directory);
@@ -425,12 +442,16 @@ pub(super) fn workflow(
                 }
             }
         }
-        let [DataKey::Key(root), DataKey::Key(job), tail @ ..] = path else { continue };
+        let [DataKey::Key(root), DataKey::Key(job), tail @ ..] = path else {
+            continue;
+        };
         if root != "jobs" {
             continue;
         }
         for key in scan.iter(tail) {
-            if let DataKey::Key(key) = key.ok()? && key == "working-directory" {
+            if let DataKey::Key(key) = key.ok()?
+                && key == "working-directory"
+            {
                 return Some(Vec::new());
             }
         }
@@ -443,12 +464,19 @@ pub(super) fn workflow(
             [DataKey::Key(key)] if key == "runs-on" => {
                 job.runner = Some((scalar(value.text)?, site));
             }
-            [DataKey::Key(strategy), DataKey::Key(matrix), DataKey::Key(key), DataKey::Index(index)]
-                if strategy == "strategy" && matrix == "matrix" =>
-            {
+            [
+                DataKey::Key(strategy),
+                DataKey::Key(matrix),
+                DataKey::Key(key),
+                DataKey::Index(index),
+            ] if strategy == "strategy" && matrix == "matrix" => {
                 let (prior, entries) = job.matrix.get_or_insert_with(|| (key.as_str(), Vec::new()));
                 let label = scalar(value.text)?;
-                if *prior != key.as_str() || entries.len() != *index || entries.len() == 4 || !runner(label) {
+                if *prior != key.as_str()
+                    || entries.len() != *index
+                    || entries.len() == 4
+                    || !runner(label)
+                {
                     return Some(Vec::new());
                 }
                 entries.push((label.to_owned(), site));
@@ -458,20 +486,34 @@ pub(super) fn workflow(
     }
     let mut commands = Vec::new();
     for item in scan.iter(
-        spans.values.iter().map(|value| (false, value))
+        spans
+            .values
+            .iter()
+            .map(|value| (false, value))
             .chain(spans.folded.iter().map(|value| (true, value))),
     ) {
         let (folded, value) = item.ok()?;
-        let [DataKey::Key(root), DataKey::Key(job), DataKey::Key(steps), DataKey::Index(_), DataKey::Key(run)] =
-            value.path.as_slice()
+        let [
+            DataKey::Key(root),
+            DataKey::Key(job),
+            DataKey::Key(steps),
+            DataKey::Index(_),
+            DataKey::Key(run),
+        ] = value.path.as_slice()
         else {
             continue;
         };
         if root != "jobs" || steps != "steps" || run != "run" {
             continue;
         }
-        let command = if folded { value.text } else { scalar(value.text)? };
-        if let Some((line, framework)) = command_at(command, u32::try_from(value.line).ok()?, project, cwd, scan) {
+        let command = if folded {
+            value.text
+        } else {
+            scalar(value.text)?
+        };
+        if let Some((line, framework)) =
+            command_at(command, u32::try_from(value.line).ok()?, project, cwd, scan)
+        {
             if commands.len() == 6 {
                 return None;
             }

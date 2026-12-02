@@ -395,7 +395,9 @@ impl Unified {
             }
             None => self.default.clone(),
         };
-        selected.and_then(|id|self.projects.get(&id)).ok_or_else(|| self.project_required())
+        selected
+            .and_then(|id| self.projects.get(&id))
+            .ok_or_else(|| self.project_required())
     }
     /// A connection with several bindings and no default cannot choose for
     /// an agent, and an agent is never asked to choose (27 November 2026):
@@ -1171,7 +1173,12 @@ mod tests {
         ] {
             assert!(!GUIDANCE.contains(gone), "removed tool named: {gone}");
         }
-        for gone in ["airk_answer", "airk_symbols", "airk_search", "airk_read_file"] {
+        for gone in [
+            "airk_answer",
+            "airk_symbols",
+            "airk_search",
+            "airk_read_file",
+        ] {
             assert!(
                 !crate::response::GUIDANCE.contains(gone),
                 "removed native tool named: {gone}"

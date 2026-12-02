@@ -349,7 +349,11 @@ mod tests {
         });
         let plan = AnswerRecipe::ProtectedMha.capacity_for(&profile)?;
         assert_eq!(
-            (plan.cold_peak_bytes(), plan.warm_extra_bytes(), plan.headroom_bytes()),
+            (
+                plan.cold_peak_bytes(),
+                plan.warm_extra_bytes(),
+                plan.headroom_bytes()
+            ),
             (8 << 30, 8 << 30, 2 << 30)
         );
         assert!(AnswerRecipe::ProtectedMha.capacity().is_err());
@@ -405,17 +409,32 @@ mod tests {
         assert!(protected_mha_admits(&looped, &resource, pin), "loop");
         // Still refused: another pin, other limits, no Context task.
         let other = Sha256Digest::from_bytes([7; 32]);
-        assert!(!protected_mha_admits(&looped, &resource, other), "wrong pin");
+        assert!(
+            !protected_mha_admits(&looped, &resource, other),
+            "wrong pin"
+        );
         let mut short = looped.clone();
         short.max_tokens = 2048;
-        assert!(!protected_mha_admits(&short, &resource, pin), "2,048 tokens");
+        assert!(
+            !protected_mha_admits(&short, &resource, pin),
+            "2,048 tokens"
+        );
         let mut wide = looped.clone();
         wide.max_candidates = 16;
-        assert!(!protected_mha_admits(&wide, &resource, pin), "16 candidates");
+        assert!(
+            !protected_mha_admits(&wide, &resource, pin),
+            "16 candidates"
+        );
         let mut unpinned = looped.clone();
-        unpinned.device_execution.as_mut().context("device")?.placement =
-            PlacementPolicy::StrictGpu;
-        assert!(!protected_mha_admits(&unpinned, &resource, pin), "no bounded pin");
+        unpinned
+            .device_execution
+            .as_mut()
+            .context("device")?
+            .placement = PlacementPolicy::StrictGpu;
+        assert!(
+            !protected_mha_admits(&unpinned, &resource, pin),
+            "no bounded pin"
+        );
         for tasks in [vec![], vec![Task::FocusRank]] {
             let mut neither = looped.clone();
             neither.tasks = tasks.iter().copied().collect();

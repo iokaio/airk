@@ -385,7 +385,9 @@ mod retry_until_tests {
     use super::*;
 
     fn busy() -> ControlResponse {
-        ControlResponse::Failure { code: "registry_busy".into() }
+        ControlResponse::Failure {
+            code: "registry_busy".into(),
+        }
     }
 
     /// Run `retry` on a paused clock; return the attempts made and how far past `deadline` the
@@ -406,15 +408,26 @@ mod retry_until_tests {
             .await
             .expect("busy response");
             assert!(matches!(response, ControlResponse::Failure { .. }));
-            (count, tokio::time::Instant::now().saturating_duration_since(deadline))
+            (
+                count,
+                tokio::time::Instant::now().saturating_duration_since(deadline),
+            )
         })
     }
 
     /// Retry admission and every backoff sleep stop at the caller's instant, not three seconds.
     #[test]
     fn busy_retries_stop_at_the_callers_deadline() {
-        assert_eq!(attempts(Duration::from_millis(50)), (1, Duration::ZERO), "slept past a 50 ms deadline");
-        assert_eq!(attempts(Duration::from_millis(150)), (2, Duration::ZERO), "slept past a 150 ms deadline");
+        assert_eq!(
+            attempts(Duration::from_millis(50)),
+            (1, Duration::ZERO),
+            "slept past a 50 ms deadline"
+        );
+        assert_eq!(
+            attempts(Duration::from_millis(150)),
+            (2, Duration::ZERO),
+            "slept past a 150 ms deadline"
+        );
         // Without a nearer deadline the three-second window still allows every backoff step.
         let (count, late) = attempts(Duration::from_secs(60));
         assert_eq!((count, late), (7, Duration::ZERO));

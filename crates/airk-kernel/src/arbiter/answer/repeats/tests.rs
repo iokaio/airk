@@ -420,7 +420,10 @@ fn two_indexes_with_the_same_path_and_hash_each_keep_their_text() {
     // two indexes holding the same file each carry the text in their own
     // reply. Present: one row in each reply. Recoverable: the text in both.
     let text = lines(1, 9);
-    for index in [hit("src/guard.rs", 1, (1, 9), &text), hit("src/guard.rs", 1, (1, 9), &text)] {
+    for index in [
+        hit("src/guard.rs", 1, (1, 9), &text),
+        hit("src/guard.rs", 1, (1, 9), &text),
+    ] {
         let hits = [index];
         assert_eq!(plan(&candidates(&hits, &[None]), true), [whole(&text)]);
     }

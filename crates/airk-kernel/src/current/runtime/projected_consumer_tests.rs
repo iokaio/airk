@@ -661,7 +661,13 @@ fn automatic_verify_restores_missing_plain_fts_before_canonical_search() -> Resu
         .context("automatic Verify cohort missing")?;
     assert!(!cohort.manual());
     let turn = kernel.verify_service_turn_inner(
-        &registry, &lease, &bound, job.id, 64 << 20, None, Some(NOW),
+        &registry,
+        &lease,
+        &bound,
+        job.id,
+        64 << 20,
+        None,
+        Some(NOW),
     )?;
     let proof = turn
         .query_completed
@@ -758,7 +764,13 @@ fn automatic_verify_restores_missing_plain_fts_before_canonical_search() -> Resu
         .claim_job_id(&lease, idle_job.id)?
         .context("idle Verify was not claimed")?;
     let turn = kernel.verify_service_turn_inner(
-        &registry, &lease, &bound, idle_job.id, 64 << 20, None, Some(idle_time),
+        &registry,
+        &lease,
+        &bound,
+        idle_job.id,
+        64 << 20,
+        None,
+        Some(idle_time),
     )?;
     let idle_proof = turn
         .query_completed
@@ -781,7 +793,9 @@ fn automatic_verify_restores_missing_plain_fts_before_canonical_search() -> Resu
         (hit.citation.path.as_str(), hit.text.as_str()),
         (CONTROL, CONTROL_TEXT)
     );
-    let request_time = idle_time.checked_add(1).context("repair request clock overflow")?;
+    let request_time = idle_time
+        .checked_add(1)
+        .context("repair request clock overflow")?;
     assert!(registry.due_automatic_audits(request_time, 8)?.is_empty());
     let selected = kernel
         .refresh_service_snapshot()?
@@ -801,9 +815,19 @@ fn automatic_verify_restores_missing_plain_fts_before_canonical_search() -> Resu
         )
     };
     assert!(exact(&selected, "unmatchedneedle")?.hits.is_empty());
-    assert!(kernel.lexical_audit.lock().unwrap().pending_search_arm().is_none());
+    assert!(
+        kernel
+            .lexical_audit
+            .lock()
+            .unwrap()
+            .pending_search_arm()
+            .is_none()
+    );
     let damaged = Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    assert_eq!(damaged.execute("DELETE FROM fts WHERE rowid=?1", [target])?, 1);
+    assert_eq!(
+        damaged.execute("DELETE FROM fts WHERE rowid=?1", [target])?,
+        1
+    );
     assert_eq!(fts_rows(&damaged)?, (0, 1));
     drop(damaged);
     let (send, receive) = std::sync::mpsc::sync_channel(1);
@@ -835,16 +859,29 @@ fn automatic_verify_restores_missing_plain_fts_before_canonical_search() -> Resu
         Incarnation::from_bytes([215; 16]),
         request_time,
     )?;
-    registry.claim_job_id(&lease, requested.id)?.context("nominated Verify was not claimed")?;
+    registry
+        .claim_job_id(&lease, requested.id)?
+        .context("nominated Verify was not claimed")?;
     let turn = kernel.verify_service_turn_inner(
-        &registry, &lease, &bound, requested.id, 64 << 20, None, Some(request_time),
+        &registry,
+        &lease,
+        &bound,
+        requested.id,
+        64 << 20,
+        None,
+        Some(request_time),
     )?;
-    let recovered = turn.query_completed.as_ref().context("nominated Verify did not complete")?;
+    let recovered = turn
+        .query_completed
+        .as_ref()
+        .context("nominated Verify did not complete")?;
     registry.complete_automatic_audit(&lease, recovered, request_time)?;
     let token = store.plain_read()?.token();
     assert_eq!(token.sequence, idle_token.sequence + 1);
     assert_eq!(token.digest, recovered.revision().revision);
-    let notice = receive.try_recv().context("verified repair did not notify the reader")?;
+    let notice = receive
+        .try_recv()
+        .context("verified repair did not notify the reader")?;
     assert_eq!(notice.old, idle_token);
     assert_eq!(notice.new, token);
     assert!(!notice.elapsed.is_zero());
@@ -866,10 +903,19 @@ fn automatic_verify_restores_missing_plain_fts_before_canonical_search() -> Resu
     let [hit] = reply.hits.as_slice() else {
         anyhow::bail!("expected one exact Search hit after nominated repair");
     };
-    assert_eq!((hit.citation.path.as_str(), hit.text.as_str()), (TARGET, TARGET_TEXT));
+    assert_eq!(
+        (hit.citation.path.as_str(), hit.text.as_str()),
+        (TARGET, TARGET_TEXT)
+    );
     assert_eq!((hit.citation.start_line, hit.citation.end_line), (1, 1));
-    assert!(kernel.lexical_audit.lock().unwrap().pending_search_arm().is_none());
-
+    assert!(
+        kernel
+            .lexical_audit
+            .lock()
+            .unwrap()
+            .pending_search_arm()
+            .is_none()
+    );
 
     assert!(registry.recorded_integrity_damage(&lease)?.is_empty());
     kernel.settle_native_owner_after_owned_drain(&mut registry)?;

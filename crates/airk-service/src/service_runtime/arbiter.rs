@@ -27,19 +27,19 @@ mod failure_tests;
 mod final_distribution;
 mod focus_batch;
 mod focus_scoring;
+#[cfg(feature = "local-inference")]
+mod idle;
 #[cfg(any(feature = "local-inference", test))]
 mod joint_ledger;
 mod joint_scoring;
-#[cfg(feature = "local-inference")]
-mod idle;
-#[cfg(feature = "local-inference")]
-mod release;
 #[cfg(feature = "local-inference")]
 mod lifecycle;
 #[cfg(any(feature = "local-inference", test))]
 mod loop_ledger;
 pub(super) mod policy_delivery;
 mod read_device_status;
+#[cfg(feature = "local-inference")]
+mod release;
 mod scoring;
 #[cfg(all(test, feature = "local-inference", feature = "test-support"))]
 pub(super) mod warm_observer;
@@ -151,7 +151,8 @@ impl Owner {
     }
     #[cfg(feature = "local-inference")]
     pub(super) fn hook_model_gate(&self, on_cpu_allowed: bool, yield_busy: bool) -> bool {
-        self.hook_resident(yield_busy).is_some_and(|(_, cpu)| on_cpu_allowed || !cpu)
+        self.hook_resident(yield_busy)
+            .is_some_and(|(_, cpu)| on_cpu_allowed || !cpu)
     }
 
     #[cfg(feature = "local-inference")]
@@ -163,20 +164,40 @@ impl Owner {
             NativeConfiguration::Device { document, selected } => {
                 let status = self.focus.device_stage_status(&document).ok()?;
                 let cpu = selected.get(&Stage::Focus)?.device_execution.is_none();
-                (status.availability, status.active_profile, status.queued, status.running, cpu)
+                (
+                    status.availability,
+                    status.active_profile,
+                    status.queued,
+                    status.running,
+                    cpu,
+                )
             }
             NativeConfiguration::Legacy(_) => {
                 let status = self.focus.status().ok()?;
-                (status.availability, status.active_profile, status.queued, status.running, true)
+                (
+                    status.availability,
+                    status.active_profile,
+                    status.queued,
+                    status.running,
+                    true,
+                )
             }
         };
-        (availability == Availability::Ready && profile == Some(selected)
-            && !(yield_busy && (running > 0 || queued > 0))).then_some((selected, cpu))
+        (availability == Availability::Ready
+            && profile == Some(selected)
+            && !(yield_busy && (running > 0 || queued > 0)))
+            .then_some((selected, cpu))
     }
     /// A cached score remains eligible only for its original, still resident Focus profile.
-    pub(super) fn hook_ranking_identity_matches(&self, ranking: &airk_core::agent_assist::HookRanking) -> bool {
+    pub(super) fn hook_ranking_identity_matches(
+        &self,
+        ranking: &airk_core::agent_assist::HookRanking,
+    ) -> bool {
         #[cfg(not(feature = "local-inference"))]
-        { let _ = ranking; false }
+        {
+            let _ = ranking;
+            false
+        }
         #[cfg(feature = "local-inference")]
         {
             let matches = || -> Result<bool> {
@@ -185,14 +206,19 @@ impl Owner {
                 let id = &ranking.identity;
                 let scope = &ranking.scope;
                 if resident.map(|(profile, _)| profile) != Some(id.profile)
-                    || current.revision() != scope.configuration_revision || current.catalog() != scope.catalog
-                    || current.installation() != scope.installation || current.selected_profile(Stage::Focus) != Some(id.profile)
-                    || !current.eligible_for(Stage::Focus, scope.index_id, Task::FocusRank) {
+                    || current.revision() != scope.configuration_revision
+                    || current.catalog() != scope.catalog
+                    || current.installation() != scope.installation
+                    || current.selected_profile(Stage::Focus) != Some(id.profile)
+                    || !current.eligible_for(Stage::Focus, scope.index_id, Task::FocusRank)
+                {
                     return Ok(false);
                 }
                 let profile = self.focus.profile_description(id.profile)?;
-                Ok(profile.advice_runtime()? == id.runtime && profile.compiler == id.compiler
-                    && profile.calibration == id.calibration && profile.task_policies.get(&Task::FocusRank) == Some(&id.task_policy))
+                Ok(profile.advice_runtime()? == id.runtime
+                    && profile.compiler == id.compiler
+                    && profile.calibration == id.calibration
+                    && profile.task_policies.get(&Task::FocusRank) == Some(&id.task_policy))
             };
             matches().unwrap_or(false)
         }

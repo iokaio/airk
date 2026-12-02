@@ -33,7 +33,11 @@ impl MapFocus {
     /// The focus for a sub-agent type by the words of `map.subagent.exploreWords`.
     pub fn for_agent_type_with(agent_type: Option<&str>, explore: &[String]) -> Self {
         let kind = agent_type.map(str::to_ascii_lowercase).unwrap_or_default();
-        if !kind.is_empty() && explore.iter().any(|word| kind.contains(&word.to_ascii_lowercase())) {
+        if !kind.is_empty()
+            && explore
+                .iter()
+                .any(|word| kind.contains(&word.to_ascii_lowercase()))
+        {
             Self::Components
         } else {
             Self::Testing

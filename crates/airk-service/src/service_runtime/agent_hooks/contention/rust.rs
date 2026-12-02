@@ -111,7 +111,15 @@ impl<'a> Source<'a> {
             });
         }
 
-        let roots = ["sqlx", "tokio", "JoinSet", "join_all", "try_join_all", "assert", "assert_eq"];
+        let roots = [
+            "sqlx",
+            "tokio",
+            "JoinSet",
+            "join_all",
+            "try_join_all",
+            "assert",
+            "assert_eq",
+        ];
         let mut mentioned = BTreeSet::new();
         for token in scan.iter(&tokens) {
             let token = token.ok()?;
@@ -402,7 +410,9 @@ impl<'a> Source<'a> {
                         && self.is(open.wrapping_sub(2), ".")
                         && matches!(
                             self.word(open.wrapping_sub(1)),
-                            Some("execute" | "fetch_one" | "fetch_optional" | "fetch_all" | "fetch")
+                            Some(
+                                "execute" | "fetch_one" | "fetch_optional" | "fetch_all" | "fetch"
+                            )
                         )
                 });
             !(borrowed_as_executor
@@ -672,7 +682,8 @@ impl<'a> Source<'a> {
                 && self.top_any(i + 4, spawn, &[";"]).is_some_and(|end| {
                     self.indices(i + 4..end).any(|j| {
                         self.is(j, "JoinSet")
-                            && (!self.is(j.wrapping_sub(1), "::") && !self.shadowed.contains("JoinSet")
+                            && (!self.is(j.wrapping_sub(1), "::")
+                                && !self.shadowed.contains("JoinSet")
                                 || j >= 4
                                     && self.is(j - 4, "tokio")
                                     && self.is(j - 3, "::")
@@ -759,7 +770,9 @@ impl<'a> Source<'a> {
         self.indices(f.open + 1..f.end).any(|i| {
             if self.tokens[i].opaque
                 || !matches!(self.word(i), Some("spawn" | "join_all" | "try_join_all"))
-                || self.word(i).is_some_and(|name| name != "spawn" && self.shadowed.contains(name))
+                || self
+                    .word(i)
+                    .is_some_and(|name| name != "spawn" && self.shadowed.contains(name))
                 || !self.is(i + 1, "(")
             {
                 return false;
@@ -792,8 +805,7 @@ impl<'a> Source<'a> {
             }
             let joined = if let Some(qualifier) = i.checked_sub(2)
                 && self.is(qualifier + 1, "::")
-                && (self.is(qualifier, "tokio")
-                    && !self.is(qualifier.wrapping_sub(1), "::")
+                && (self.is(qualifier, "tokio") && !self.is(qualifier.wrapping_sub(1), "::")
                     || qualifier >= 2
                         && self.is(qualifier, "task")
                         && self.is(qualifier - 1, "::")

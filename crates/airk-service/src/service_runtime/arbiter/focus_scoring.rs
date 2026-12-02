@@ -58,7 +58,9 @@ impl StageOwner {
         // stage not Ready).
         #[cfg(feature = "local-inference")]
         let _model_use = if resident_only {
-            let Some(guard) = super::idle::try_resident_use(&self.lifecycle)? else { return Ok(None) };
+            let Some(guard) = super::idle::try_resident_use(&self.lifecycle)? else {
+                return Ok(None);
+            };
             guard
         } else {
             self.begin_model_use(supervisor).await?

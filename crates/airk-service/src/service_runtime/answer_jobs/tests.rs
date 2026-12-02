@@ -1482,7 +1482,10 @@ async fn delivery_maps_every_table_reply_and_checks_the_scope() {
         panic!("a timed-out call is delivered a reply");
     };
     assert!(!record.reused);
-    assert_eq!((record.job, record.wait_ms), (response.ticket.as_ref().unwrap().id, 5_000));
+    assert_eq!(
+        (record.job, record.wait_ms),
+        (response.ticket.as_ref().unwrap().id, 5_000)
+    );
     let ticket = response.ticket.clone().expect("a ticket-shaped reply");
     response.validate(&request.budget).unwrap();
     release.send(()).unwrap();

@@ -65,7 +65,8 @@ impl State {
 pub(crate) fn evidence_units(body: &Value) -> Vec<&Value> {
     [
         body.get("hits"),
-        body.get("evidence").and_then(|evidence| evidence.get("hits")),
+        body.get("evidence")
+            .and_then(|evidence| evidence.get("hits")),
         body.get("facts"),
     ]
     .into_iter()
@@ -110,9 +111,7 @@ impl ContextGate {
         } else {
             FIRST_CONTEXT_ESTIMATE_MS
         };
-        let expected = self
-            .last_ms
-            .map_or(first, |ms| ms.saturating_mul(5) / 4);
+        let expected = self.last_ms.map_or(first, |ms| ms.saturating_mul(5) / 4);
         !self.stopped
             && deadline.saturating_duration_since(now).as_millis()
                 >= u128::from(expected.saturating_add(READ_RESERVE_MS))
@@ -128,7 +127,10 @@ impl ContextGate {
 /// scored hits at or above `FOCUS_KEEP`, then the unscored tail in order, then
 /// the remaining scored hits. Focus never removes a hit from its record.
 #[cfg(test)]
-pub(crate) fn select_kept(order: &[Sha256Digest], scores: &BTreeMap<Sha256Digest, f32>) -> Vec<usize> {
+pub(crate) fn select_kept(
+    order: &[Sha256Digest],
+    scores: &BTreeMap<Sha256Digest, f32>,
+) -> Vec<usize> {
     select_kept_with(order, scores, KEPT, FOCUS_KEEP)
 }
 
@@ -293,7 +295,11 @@ impl Gathering {
         (0..count.min(self.plan.layers.kept())).collect()
     }
 
-    pub(in crate::arbiter) fn plan_followups(&mut self, dispatch: &Dispatch, body: &Value) -> Result<()> {
+    pub(in crate::arbiter) fn plan_followups(
+        &mut self,
+        dispatch: &Dispatch,
+        body: &Value,
+    ) -> Result<()> {
         let round = dispatch.round.saturating_add(1);
         if round > self.request.budget.rounds || self.output.work.bytes * 5 / 4 > FRAME_PLAN {
             return Ok(());
@@ -313,8 +319,17 @@ impl Gathering {
 
     /// `pool_full=<n>` below an initial snippet pool: one search of the same
     /// question for the top `n` hits with full chunks, run next.
-    fn full_chunk_search(&self, initial: &Dispatch, hits: &[Hit], round: usize) -> Result<Option<Dispatch>> {
-        let limit = initial.arguments.get("limit").and_then(Value::as_u64).unwrap_or(0) as usize;
+    fn full_chunk_search(
+        &self,
+        initial: &Dispatch,
+        hits: &[Hit],
+        round: usize,
+    ) -> Result<Option<Dispatch>> {
+        let limit = initial
+            .arguments
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize;
         let snippets = initial.arguments.get("full_chunks") == Some(&Value::Bool(false));
         let Some(full) = self.plan.layers.pool_full.map(usize::from) else {
             return Ok(None);
@@ -362,13 +377,21 @@ impl Gathering {
             .collect::<std::result::Result<Vec<_>, _>>()?;
         for hit in &hits {
             ensure!(
-                safe_range(&hit.citation.path, hit.citation.start_line, hit.citation.end_line),
+                safe_range(
+                    &hit.citation.path,
+                    hit.citation.start_line,
+                    hit.citation.end_line
+                ),
                 "unsafe indexed Arbiter target"
             );
         }
         let full_search = self.full_chunk_search(initial, &hits, round)?;
         let reserved = full_search.as_ref().map_or(0, |search| {
-            search.arguments.get("max_bytes").and_then(Value::as_u64).unwrap_or(0) as usize
+            search
+                .arguments
+                .get("max_bytes")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize
         });
         let layers = self.plan.layers;
         self.plan.per_read = per_read_bytes_with(
@@ -379,7 +402,12 @@ impl Gathering {
         let per_read = self.plan.per_read;
         let kept = self.kept(body, hits.len());
         self.plan.kept.clone_from(&kept);
-        let record = self.output.records.last().context("missing initial record")?.id;
+        let record = self
+            .output
+            .records
+            .last()
+            .context("missing initial record")?
+            .id;
         let mut lanes: BTreeMap<FollowUp, Vec<Dispatch>> = BTreeMap::new();
         let mut in_order = Vec::new();
         for &index in &kept {
@@ -392,8 +420,7 @@ impl Gathering {
             // A pool hit cites only its focused snippet (often 1-12 lines);
             // the whole-chunk read covers at least WHOLE_CHUNK_LINES from it,
             // or only the hit's own location for a document hit.
-            if let Some(after) =
-                whole_chunk_after(hit, (end - start).clamp(WHOLE_CHUNK_LINES, 100))
+            if let Some(after) = whole_chunk_after(hit, (end - start).clamp(WHOLE_CHUNK_LINES, 100))
             {
                 let chunk = self.followup(
                     FollowUp::WholeChunk,
@@ -403,10 +430,15 @@ impl Gathering {
                     (path, start, end),
                     round,
                 )?;
-                lanes.entry(FollowUp::WholeChunk).or_default().push(chunk.clone());
+                lanes
+                    .entry(FollowUp::WholeChunk)
+                    .or_default()
+                    .push(chunk.clone());
                 in_order.push(chunk);
             }
-            if self.plan.outlined.len() < OUTLINED_FILES && self.plan.outlined.insert(path.to_owned()) {
+            if self.plan.outlined.len() < OUTLINED_FILES
+                && self.plan.outlined.insert(path.to_owned())
+            {
                 let outline = self.followup(
                     FollowUp::Outline,
                     ("outline", NativeRead::DocumentSections),
@@ -415,7 +447,10 @@ impl Gathering {
                     (path, start, end),
                     round,
                 )?;
-                lanes.entry(FollowUp::Outline).or_default().push(outline.clone());
+                lanes
+                    .entry(FollowUp::Outline)
+                    .or_default()
+                    .push(outline.clone());
                 in_order.push(outline);
             }
             for candidate in governing_candidates(path)
@@ -423,9 +458,13 @@ impl Gathering {
                 .filter(|candidate| !layers.governing_project || in_project(path, candidate))
                 .take(4)
             {
-                if self.plan.probed.len() < GOVERNING_PROBES && self.plan.probed.insert(candidate.clone())
+                if self.plan.probed.len() < GOVERNING_PROBES
+                    && self.plan.probed.insert(candidate.clone())
                 {
-                    let folder = candidate.rsplit_once('/').map_or("", |(folder, _)| folder).to_owned();
+                    let folder = candidate
+                        .rsplit_once('/')
+                        .map_or("", |(folder, _)| folder)
+                        .to_owned();
                     self.plan.probes.push_back(Probe {
                         path: candidate,
                         folder,
@@ -437,7 +476,8 @@ impl Gathering {
             if is_document_path(path) {
                 for (from, to) in literal::source_spans(&hit.text) {
                     let query = &hit.text[from..to];
-                    if self.plan.literals >= 2 || !self.literal_queries.insert(query.to_lowercase()) {
+                    if self.plan.literals >= 2 || !self.literal_queries.insert(query.to_lowercase())
+                    {
                         continue;
                     }
                     let source = literal::SourceLiteral {
@@ -448,7 +488,9 @@ impl Gathering {
                         returned_utf8_end: to,
                         query: query.into(),
                     };
-                    let arguments = object(json!({"query":query,"limit":4,"max_bytes":4096,"full_chunks":true}));
+                    let arguments = object(
+                        json!({"query":query,"limit":4,"max_bytes":4096,"full_chunks":true}),
+                    );
                     let revision = self.scope.publication.token.to_string();
                     let literal = Dispatch {
                         choice: ReadChoice {
@@ -464,7 +506,10 @@ impl Gathering {
                         subject: query.into(),
                     };
                     self.plan.literals += 1;
-                    lanes.entry(FollowUp::Literal).or_default().push(literal.clone());
+                    lanes
+                        .entry(FollowUp::Literal)
+                        .or_default()
+                        .push(literal.clone());
                     in_order.push(literal);
                 }
             }
@@ -476,7 +521,9 @@ impl Gathering {
         let admitted = |name: &String| {
             !strict
                 || strict_subject(name)
-                    && kept.iter().any(|index| names_identifier(&hits[*index].text, name))
+                    && kept
+                        .iter()
+                        .any(|index| names_identifier(&hits[*index].text, name))
         };
         let mut subjects: Vec<String> = identifiers(&self.request.question, scan)
             .into_iter()
@@ -497,7 +544,11 @@ impl Gathering {
             }
             // With no hit, the subject itself is the stated anchor.
             let anchor = top.map_or((subject.as_str(), 1, 1), |citation| {
-                (citation.path.as_str(), citation.start_line, citation.end_line)
+                (
+                    citation.path.as_str(),
+                    citation.start_line,
+                    citation.end_line,
+                )
             });
             let definition = self.followup(
                 FollowUp::Definition,
@@ -515,13 +566,23 @@ impl Gathering {
                 anchor,
                 round,
             )?;
-            lanes.entry(FollowUp::Definition).or_default().push(definition.clone());
-            lanes.entry(FollowUp::References).or_default().push(references.clone());
+            lanes
+                .entry(FollowUp::Definition)
+                .or_default()
+                .push(definition.clone());
+            lanes
+                .entry(FollowUp::References)
+                .or_default()
+                .push(references.clone());
             in_order.extend([definition, references]);
         }
         // Change set 3: identifier and key-noun searches, one lane like the others.
         let anchor = top.map_or(("index", 1, 1), |citation| {
-            (citation.path.as_str(), citation.start_line, citation.end_line)
+            (
+                citation.path.as_str(),
+                citation.start_line,
+                citation.end_line,
+            )
         });
         for query in keyword_queries(
             &self.request.question,
@@ -538,7 +599,10 @@ impl Gathering {
                 anchor,
                 round,
             )?;
-            lanes.entry(FollowUp::Keyword).or_default().push(search.clone());
+            lanes
+                .entry(FollowUp::Keyword)
+                .or_default()
+                .push(search.clone());
             in_order.push(search);
         }
         let front: Vec<Dispatch> = full_search.into_iter().collect();
@@ -646,7 +710,10 @@ impl Gathering {
 
     /// Decision 6: a governing document is queued only after the canonical
     /// reader shows it is indexed at this revision; no failing guessed reads.
-    pub(in crate::arbiter) fn resolve_governing(&mut self, reader: &CanonicalReader<'_>) -> Result<()> {
+    pub(in crate::arbiter) fn resolve_governing(
+        &mut self,
+        reader: &CanonicalReader<'_>,
+    ) -> Result<()> {
         if !self.plan.layers.followups {
             return Ok(());
         }
@@ -724,17 +791,24 @@ impl Gathering {
         let mut menu: Vec<String> = Vec::new();
         let mut wide_bytes = 0usize;
         for (index, record) in self.output.records.iter().enumerate() {
-            let kind = self.plan.kinds.get(&record.id).copied().unwrap_or(if index == 0 {
-                FollowUp::Initial
-            } else {
-                FollowUp::Literal
-            });
+            let kind = self
+                .plan
+                .kinds
+                .get(&record.id)
+                .copied()
+                .unwrap_or(if index == 0 {
+                    FollowUp::Initial
+                } else {
+                    FollowUp::Literal
+                });
             let body = &record.canonical_result;
             if matches!(kind, FollowUp::Outline | FollowUp::Definition) {
                 let mut lines: BTreeMap<String, Vec<String>> = BTreeMap::new();
                 for row in crate::workbench::locations(body).unwrap_or_default() {
                     let citation = &row["citation"];
-                    let Some(path) = citation["path"].as_str() else { continue };
+                    let Some(path) = citation["path"].as_str() else {
+                        continue;
+                    };
                     let name = row["text"].as_str().unwrap_or("");
                     let detail = row["fact"]["kind"].as_str().unwrap_or("");
                     lines.entry(path.to_owned()).or_default().push(format!(
@@ -757,7 +831,10 @@ impl Gathering {
             }
             let Some(values) = body
                 .get("hits")
-                .or_else(|| body.get("evidence").and_then(|evidence| evidence.get("hits")))
+                .or_else(|| {
+                    body.get("evidence")
+                        .and_then(|evidence| evidence.get("hits"))
+                })
                 .and_then(Value::as_array)
             else {
                 continue;
@@ -780,7 +857,11 @@ impl Gathering {
             } else {
                 order.extend(rest);
             }
-            let limit = if kind == FollowUp::References { 6 } else { usize::MAX };
+            let limit = if kind == FollowUp::References {
+                6
+            } else {
+                usize::MAX
+            };
             for (rank, position) in order.into_iter().take(limit).enumerate() {
                 let Ok(mut hit) = serde_json::from_value::<Hit>(values[position].clone()) else {
                     continue;
@@ -835,7 +916,9 @@ impl Gathering {
                         shared * 2 > shorter
                     }
                 });
-            if overlaps || !texts.insert((unit.path.clone(), unit.start, unit.end, unit.text.clone())) {
+            if overlaps
+                || !texts.insert((unit.path.clone(), unit.start, unit.end, unit.text.clone()))
+            {
                 dropped += 1;
             } else {
                 accepted[index] = true;
@@ -868,7 +951,10 @@ impl Gathering {
                 let text = if unit.exempt {
                     unit.text.clone()
                 } else {
-                    format!("({}:{}–{}):\n\n{}", unit.path, unit.start, unit.end, unit.text)
+                    format!(
+                        "({}:{}–{}):\n\n{}",
+                        unit.path, unit.start, unit.end, unit.text
+                    )
                 };
                 self.output.paragraphs.push(GroundedParagraph {
                     text,
@@ -910,6 +996,10 @@ impl Gathering {
 #[cfg(test)]
 impl Gathering {
     pub(crate) fn plan_probe_paths(&self) -> Vec<String> {
-        self.plan.probes.iter().map(|probe| probe.path.clone()).collect()
+        self.plan
+            .probes
+            .iter()
+            .map(|probe| probe.path.clone())
+            .collect()
     }
 }

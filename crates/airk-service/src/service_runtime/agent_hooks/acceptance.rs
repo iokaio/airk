@@ -39,17 +39,18 @@ use super::layout::{self, Expiry, Note, Rules};
 use super::obligations::{self, Day, NOT_IDENTIFIERS};
 use super::proposals;
 use super::render::{
-    AbsenceClaim, CitationStyle, ClaimText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
+    AbsenceClaim, CitationStyle, ClaimText, LineAnchor, TokenKind, VerifiedFact, render_citation,
+    render_token,
 };
 use super::search::{SearchCompleteness, classify, decode_reply};
 use super::{Context, HookReason, HookReply, admit_after_read, generated};
 use airk_core::agent_assist::{
+    FileRole,
     hook::Observation,
     secret_marker,
     session::{TaskKind, TaskPayload},
     settings::AssistSettings,
     tools::{FindKind, FindReply, Outcome},
-    FileRole,
 };
 use airk_core::identity::framed_digest;
 use serde_json::Value;
@@ -65,8 +66,15 @@ const MAX_SEARCHES: usize = 6;
 const SEARCH_LIMIT: usize = 8;
 const MAX_SHOWN: usize = 2;
 const MAX_LINES: usize = 60_000;
-const SCAN: ScanLimits = ScanLimits { matches: 2 * MAX_LINES + 4096, bytes: 8 * 1024 * 1024 };
-const DOC_READS: ReadLimits = ReadLimits { files: 1, file_bytes: MAX_DOC_BYTES, total_bytes: MAX_DOC_BYTES };
+const SCAN: ScanLimits = ScanLimits {
+    matches: 2 * MAX_LINES + 4096,
+    bytes: 8 * 1024 * 1024,
+};
+const DOC_READS: ReadLimits = ReadLimits {
+    files: 1,
+    file_bytes: MAX_DOC_BYTES,
+    total_bytes: MAX_DOC_BYTES,
+};
 const HIT_READS: ReadLimits = ReadLimits {
     files: 1 + MAX_SEARCHES * SEARCH_LIMIT,
     file_bytes: 1024 * 1024,
@@ -128,13 +136,19 @@ fn exclusion(clause: &str) -> bool {
         .map(|word| word.trim_matches([',', '.', ';', ':', '*', '(', ')']))
         .filter(|word| !word.is_empty())
         .collect();
-    if words.iter().any(|word| matches!(
-        *word, "if" | "unless" | "whether" | "when" | "while" | "but" | "that" | "which"
-    )) {
+    if words.iter().any(|word| {
+        matches!(
+            *word,
+            "if" | "unless" | "whether" | "when" | "while" | "but" | "that" | "which"
+        )
+    }) {
         return false;
     }
     if let Some((label, text)) = prose.split_once(':')
-        && matches!(label.trim_end_matches([' ', '*']), "deferred" | "out of scope" | "out-of-scope" | "not in scope")
+        && matches!(
+            label.trim_end_matches([' ', '*']),
+            "deferred" | "out of scope" | "out-of-scope" | "not in scope"
+        )
         && !text.trim().is_empty()
     {
         return true;
@@ -147,16 +161,24 @@ fn exclusion(clause: &str) -> bool {
         return false;
     }
     let tail = &words[verb + 1..];
-    let end = tail.iter().position(|word| matches!(
-        *word, "until" | "till" | "through" | "expires" | "expiry" | "expiration"
-    )).unwrap_or(tail.len());
+    let end = tail
+        .iter()
+        .position(|word| {
+            matches!(
+                *word,
+                "until" | "till" | "through" | "expires" | "expiry" | "expiration"
+            )
+        })
+        .unwrap_or(tail.len());
     let scope_noun = |word| matches!(word, "requirement" | "scope" | "feature" | "proposal");
     match &tail[..end] {
         ["out", "of", "scope"] | ["out-of-scope"] | ["not", "in", "scope"] => true,
         ["deferred"] => words[verb] == "is",
         ["deferred", "to", _, ..] => true,
         ["outside", "this", noun] => scope_noun(noun),
-        ["outside", "this", modifier, noun] => modifier.bytes().all(|byte| byte.is_ascii_alphabetic()) && scope_noun(noun),
+        ["outside", "this", modifier, noun] => {
+            modifier.bytes().all(|byte| byte.is_ascii_alphabetic()) && scope_noun(noun)
+        }
         _ => false,
     }
 }
@@ -181,12 +203,17 @@ fn bold_label(line: &str) -> Option<String> {
 /// The grammar of a criterion label: 2 to 16 capitals, digits and hyphens with a letter and a digit.
 fn label_like(word: &str) -> bool {
     (2..=16).contains(&word.len())
-        && word.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
         && word.bytes().any(|b| b.is_ascii_uppercase())
         && word.bytes().any(|b| b.is_ascii_digit())
         && !word.starts_with('-')
         && !word.ends_with('-')
-        && !word.split('-').next().is_some_and(|prefix| NOT_IDENTIFIERS.contains(&prefix))
+        && !word
+            .split('-')
+            .next()
+            .is_some_and(|prefix| NOT_IDENTIFIERS.contains(&prefix))
 }
 
 fn list_item(line: &str) -> bool {
@@ -222,7 +249,9 @@ fn named(line: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for word in line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')) {
         let word = word.trim_matches('-');
-        if (label_like(word) || !obligations::identifiers(word).is_empty()) && !found.iter().any(|known| known == word) {
+        if (label_like(word) || !obligations::identifiers(word).is_empty())
+            && !found.iter().any(|known| known == word)
+        {
             found.push(word.to_owned());
         }
     }
@@ -256,7 +285,10 @@ fn tokens(line: &str) -> Vec<String> {
             found.push(token.to_owned());
         }
     };
-    for sentence in line.split(". ").filter(|s| !exception_line(&obligations::operative(s))) {
+    for sentence in line
+        .split(". ")
+        .filter(|s| !exception_line(&obligations::operative(s)))
+    {
         let plain = sentence.replace(['\u{201c}', '\u{201d}'], "\"");
         let parts: Vec<&str> = plain.split('`').collect();
         let closed = parts.len() % 2 == 1;
@@ -306,7 +338,11 @@ fn doc_digest(text: &str) -> String {
 
 fn plan_bounded(root: &Path, returned: &[Observation], budget: &ScanBudget<'_>) -> Option<Plan> {
     let mut reader = Evidence::open(root, budget.token(), DOC_READS).ok()?;
-    let doc = returned.iter().find(|o| is_prose(&o.path) && safe_path(&o.path))?.path.clone();
+    let doc = returned
+        .iter()
+        .find(|o| is_prose(&o.path) && safe_path(&o.path))?
+        .path
+        .clone();
     let observed: Vec<Observation> = returned.iter().filter(|o| o.path == doc).cloned().collect();
     let text = reader.load(&doc).ok()??;
     budget.charge_bytes(text.len()).ok()?;
@@ -325,7 +361,11 @@ fn plan_bounded(root: &Path, returned: &[Observation], budget: &ScanBudget<'_>) 
         let mut own: Markers = Vec::new();
         for each in budget.iter(markers.iter().copied()) {
             let (at, status) = each.ok()?;
-            if at.checked_sub(1).and_then(|n| lay.meta.get(n as usize)).is_some_and(|meta| meta.section == item.section) {
+            if at
+                .checked_sub(1)
+                .and_then(|n| lay.meta.get(n as usize))
+                .is_some_and(|meta| meta.section == item.section)
+            {
                 own.push((at, status));
             }
         }
@@ -336,18 +376,27 @@ fn plan_bounded(root: &Path, returned: &[Observation], budget: &ScanBudget<'_>) 
             tokens: all,
             omitted,
             status: nearest(&own, item.line).map(|(at, status)| (at, status.word())),
-            open: open.iter().find(|(s, e)| (*s..=*e).contains(&item.line)).map(|(s, _)| *s),
+            open: open
+                .iter()
+                .find(|(s, e)| (*s..=*e).contains(&item.line))
+                .map(|(s, _)| *s),
         });
     }
-    let screened = criteria
-        .iter()
-        .filter_map(|c| c.id.as_deref())
-        .chain(criteria.iter().flat_map(|c| c.tokens.iter().map(String::as_str)));
+    let screened = criteria.iter().filter_map(|c| c.id.as_deref()).chain(
+        criteria
+            .iter()
+            .flat_map(|c| c.tokens.iter().map(String::as_str)),
+    );
     if screened.into_iter().any(secret_marker) {
         return None;
     }
     let queries = queries(&criteria);
-    Some(Plan { doc, digest: doc_digest(&text), criteria, queries })
+    Some(Plan {
+        doc,
+        digest: doc_digest(&text),
+        criteria,
+        queries,
+    })
 }
 
 fn test_path(path: &str) -> bool {
@@ -390,7 +439,11 @@ fn hits_of(reply: Value, query: &str, doc: &str) -> Option<Searched> {
         }
         let line = u32::try_from(item.line).ok()?;
         let class = class_of(&item.path, item.role);
-        let hit = Hit { path: item.path.clone(), line, class };
+        let hit = Hit {
+            path: item.path.clone(),
+            line,
+            class,
+        };
         if !found.contains(&hit) {
             found.push(hit);
         }
@@ -418,15 +471,30 @@ fn finish_bounded(
             budget.charge_matches(1).ok()?;
             let body = reader.load(&hit.path).ok()??;
             budget.charge_bytes(body.len()).ok()?;
-            if hit.line == 0 || hit.line as usize > body.lines().count() || !body.contains(query.as_str()) {
+            if hit.line == 0
+                || hit.line as usize > body.lines().count()
+                || !body.contains(query.as_str())
+            {
                 return None;
             }
         }
     }
 
-    let cite_style = if style.wiki { CitationStyle::Wiki } else { CitationStyle::Code };
+    let cite_style = if style.wiki {
+        CitationStyle::Wiki
+    } else {
+        CitationStyle::Code
+    };
     let at = |path: &str, line: u32| {
-        render_citation(path, Some(LineAnchor { first: u64::from(line), through: None, outside: false }), cite_style)
+        render_citation(
+            path,
+            Some(LineAnchor {
+                first: u64::from(line),
+                through: None,
+                outside: false,
+            }),
+            cite_style,
+        )
     };
     let mut out = ClaimText::new(style.max_bytes);
     out.literal("Acceptance review of ")?;
@@ -437,7 +505,10 @@ fn finish_bounded(
     out.literal(", as of ")?;
     out.push(&render_token(TokenKind::Value, &show(today))?)?;
     out.literal("; criteria: ")?;
-    out.push(&render_token(TokenKind::Value, &plan.criteria.len().to_string())?)?;
+    out.push(&render_token(
+        TokenKind::Value,
+        &plan.criteria.len().to_string(),
+    )?)?;
     out.literal("; searches: ")?;
     out.push(&render_token(TokenKind::Value, &hits.len().to_string())?)?;
     out.literal(".")?;
@@ -483,7 +554,11 @@ fn finish_bounded(
             out.literal("\n  names nothing to search")?;
             continue;
         }
-        let searched = criterion.tokens.iter().filter(|t| hits.contains_key(*t)).count();
+        let searched = criterion
+            .tokens
+            .iter()
+            .filter(|t| hits.contains_key(*t))
+            .count();
         let mut seen: Vec<&Hit> = Vec::new();
         for token in criterion.tokens.iter().filter(|t| hits.contains_key(*t)) {
             for hit in &hits[token].hits {
@@ -497,7 +572,11 @@ fn finish_bounded(
             (Class::Test, "\n  referenced in tests at "),
             (Class::Doc, "\n  referenced in docs at "),
         ] {
-            let places: Vec<&&Hit> = seen.iter().filter(|h| h.class == class).take(MAX_SHOWN).collect();
+            let places: Vec<&&Hit> = seen
+                .iter()
+                .filter(|h| h.class == class)
+                .take(MAX_SHOWN)
+                .collect();
             if places.is_empty() {
                 continue;
             }
@@ -511,9 +590,11 @@ fn finish_bounded(
         }
         let complete = searched == criterion.tokens.len() && !criterion.omitted;
         // Every identifier was searched and each reply was proved complete when it was kept.
-        let proof = criterion.tokens.first().and_then(|token| match classify(&hits.get(token)?.reply, SEARCH_LIMIT) {
-            SearchCompleteness::Complete(proof) => Some(proof),
-            SearchCompleteness::Incomplete => None,
+        let proof = criterion.tokens.first().and_then(|token| {
+            match classify(&hits.get(token)?.reply, SEARCH_LIMIT) {
+                SearchCompleteness::Complete(proof) => Some(proof),
+                SearchCompleteness::Incomplete => None,
+            }
         });
         if !complete {
             out.literal("\n  search incomplete for its identifiers (search limit)")?;
@@ -535,7 +616,11 @@ fn show(day: Day) -> String {
 }
 
 #[cfg(test)]
-fn plan(root: &Path, returned: &[Observation], cancel: &std::sync::atomic::AtomicBool) -> Option<Plan> {
+fn plan(
+    root: &Path,
+    returned: &[Observation],
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Option<Plan> {
     let budget = ScanBudget::new(super::budget::StopToken::new(cancel, None), SCAN);
     plan_bounded(root, returned, &budget)
 }
@@ -555,7 +640,10 @@ fn finish(
 
 /// Whether this event may start a review: the switch and a prose read.
 fn admitted(settings: &AssistSettings, returned: &[Observation]) -> bool {
-    settings.fact_acceptance_criteria && returned.iter().any(|o| is_prose(&o.path) && safe_path(&o.path))
+    settings.fact_acceptance_criteria
+        && returned
+            .iter()
+            .any(|o| is_prose(&o.path) && safe_path(&o.path))
 }
 
 pub(in crate::service_runtime::agent_hooks) async fn after_read(
@@ -579,7 +667,12 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     };
     let gate = generated::gate_of(&cx.state.agent_hooks)?;
     let nothing = || Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
-    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, Duration::from_millis(100)) else {
+    let Ok(mut job) = Resolution::begin(
+        &gate,
+        format!("{:?}", cx.key),
+        deadline,
+        Duration::from_millis(100),
+    ) else {
         return nothing();
     };
     let cutoff = job.deadline();
@@ -597,7 +690,14 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let mut hits: BTreeMap<String, Searched> = BTreeMap::new();
     for query in plan.queries.clone() {
         let Ok(Some(Some(reply))) = job
-            .search(Box::pin(proposals::find(cx, index, &query, "text", SEARCH_LIMIT, cutoff)))
+            .search(Box::pin(proposals::find(
+                cx,
+                index,
+                &query,
+                "text",
+                SEARCH_LIMIT,
+                cutoff,
+            )))
             .await
         else {
             return nothing();
@@ -607,17 +707,27 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         };
         hits.insert(query, found);
     }
-    let style = Style { wiki: cx.wording.wiki, prefix: cx.wording.prefix, max_bytes: cx.wording.max_bytes };
+    let style = Style {
+        wiki: cx.wording.wiki,
+        prefix: cx.wording.prefix,
+        max_bytes: cx.wording.max_bytes,
+    };
     let today = obligations::day_of(cx.now);
     let Ok(Some(fact)) = job
-        .blocking(SCAN, move |budget| finish_bounded(&root_path, style, today, &plan, &hits, budget))
+        .blocking(SCAN, move |budget| {
+            finish_bounded(&root_path, style, today, &plan, &hits, budget)
+        })
         .await
     else {
         return nothing();
     };
     let digest = framed_digest(
         b"acceptance-criteria/2",
-        &[index.as_bytes(), fact.root().as_os_str().as_encoded_bytes(), fact.text().as_bytes()],
+        &[
+            index.as_bytes(),
+            fact.root().as_os_str().as_encoded_bytes(),
+            fact.text().as_bytes(),
+        ],
     );
     let id = format!("acceptance:{digest}");
     let reply = admit_after_read(cx, &id, fact, cutoff, |sessions| {

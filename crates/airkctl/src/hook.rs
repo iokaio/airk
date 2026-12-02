@@ -25,8 +25,8 @@ use serde_json::{Value, json};
 mod command_result;
 mod edits;
 pub(crate) mod indexed_result;
-mod prompt_context;
 mod observations;
+mod prompt_context;
 
 /// Bytes of client input read; a larger input is not an event AIRK acts on.
 const MAX_INPUT_BYTES: usize = 1024 * 1024;
@@ -134,7 +134,9 @@ pub(crate) fn translate_snake(client: HookClient, input: &Value) -> Option<HookE
     let session = text("session_id")?;
     let cwd = text("cwd")?;
     let name = input["tool_name"].as_str();
-    let tool = || observations::cli_kind(client, input).or_else(|| name.map(|name| tool_kind(client, name)));
+    let tool = || {
+        observations::cli_kind(client, input).or_else(|| name.map(|name| tool_kind(client, name)))
+    };
     let paths = |tool| observed_tool_paths(name, tool, input.get("tool_input"));
     let command_result = command_result::extract(client, input, cfg!(windows));
     let event = match input.get("hook_event_name").and_then(Value::as_str)? {
@@ -144,7 +146,9 @@ pub(crate) fn translate_snake(client: HookClient, input: &Value) -> Option<HookE
         "SubagentStart" => HookEventKind::SubagentStart {
             agent_type: text("agent_type"),
         },
-        "UserPromptSubmit" => prompt_event(input.get("prompt").and_then(Value::as_str).unwrap_or("")),
+        "UserPromptSubmit" => {
+            prompt_event(input.get("prompt").and_then(Value::as_str).unwrap_or(""))
+        }
         "PreToolUse" => {
             let tool = tool()?;
             HookEventKind::PreToolUse {
@@ -226,7 +230,9 @@ pub(crate) fn translate_copilot(event: Option<&str>, input: &Value) -> Option<Ho
         "SubagentStart" => HookEventKind::SubagentStart {
             agent_type: text("agentType").or_else(|| text("agentName")),
         },
-        "UserPromptSubmit" => prompt_event(input.get("prompt").and_then(Value::as_str).unwrap_or("")),
+        "UserPromptSubmit" => {
+            prompt_event(input.get("prompt").and_then(Value::as_str).unwrap_or(""))
+        }
         "PreToolUse" => {
             let tool = tool()?;
             HookEventKind::PreToolUse {
@@ -280,7 +286,11 @@ fn prompt_event(prompt: &str) -> HookEventKind {
     HookEventKind::UserPromptSubmit { names, clues }
 }
 
-fn observed_tool_paths(name: Option<&str>, tool: ToolKind, arguments: Option<&Value>) -> Vec<String> {
+fn observed_tool_paths(
+    name: Option<&str>,
+    tool: ToolKind,
+    arguments: Option<&Value>,
+) -> Vec<String> {
     // Indexed paths are relative to a selected index's source, not the client's cwd.
     if name.and_then(observations::indexed_kind).is_some() {
         Vec::new()
@@ -293,7 +303,12 @@ fn observed_tool_paths(name: Option<&str>, tool: ToolKind, arguments: Option<&Va
 pub(crate) fn profile_from_env() -> Option<String> {
     std::env::var(airk_core::agent_assist::settings::PROFILE_ENV)
         .ok()
-        .filter(|p| !p.is_empty() && p.len() <= 64 && p.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)))
+        .filter(|p| {
+            !p.is_empty()
+                && p.len() <= 64
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+        })
 }
 
 /// Claude Code's output for a reply: the addition as `additionalContext` for the same event, or nothing.
@@ -403,17 +418,18 @@ pub(crate) fn run(
     {
         prompt_context::request(&control, neutral, version, prompt)
     } else {
-        let receipt_service = installation
-            .as_deref()
-            .filter(|_| has_witness)
-            .and_then(|verified| {
-                crate::install::hook_receipt_service(
-                    verified,
-                    &control,
-                    &std::env::current_exe().ok()?,
-                    version,
-                )
-            });
+        let receipt_service =
+            installation
+                .as_deref()
+                .filter(|_| has_witness)
+                .and_then(|verified| {
+                    crate::install::hook_receipt_service(
+                        verified,
+                        &control,
+                        &std::env::current_exe().ok()?,
+                        version,
+                    )
+                });
         command_result::request_hook(&control, neutral, version, receipt_service)
     };
     let Some(reply) = reply else { return 0 };
@@ -435,6 +451,11 @@ pub fn replay_paired_hook_fixture(
     service_digest: airk_core::identity::Sha256Digest,
 ) -> Option<String> {
     let event = translate_snake(HookClient::ClaudeCode, input)?;
-    let reply = command_result::request_hook(control, event, env!("CARGO_PKG_VERSION"), Some(service_digest))?;
+    let reply = command_result::request_hook(
+        control,
+        event,
+        env!("CARGO_PKG_VERSION"),
+        Some(service_digest),
+    )?;
     render_claude(input, &reply)
 }

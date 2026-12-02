@@ -12,10 +12,10 @@ mod tests;
 use super::{
     Context, HookReason, HookReply, admit_after_read,
     budget::{FALLBACK_RESERVE, Resolution, ScanBudget, ScanLimits, checked_i64, checked_u64},
-    text::{TextFormat, live_spans},
     evidence::{Evidence, ReadLimits},
     generated,
     render::{CitationStyle, FactText, LineAnchor, TokenKind, render_citation, render_token},
+    text::{TextFormat, live_spans},
 };
 use airk_core::agent_assist::{
     hook::{Observation, line_sha256},
@@ -106,9 +106,7 @@ fn timestamp(line: &str) -> Stamp {
     if !starts {
         return Stamp::None;
     }
-    let digits = |range: std::ops::Range<usize>| -> Option<i64> {
-        checked_i64(line.get(range)?)
-    };
+    let digits = |range: std::ops::Range<usize>| -> Option<i64> { checked_i64(line.get(range)?) };
     let parse = || -> Option<(i64, Option<i64>)> {
         if b.len() < 19
             || b[7] != b'-'
@@ -312,7 +310,13 @@ fn live_lines(text: &str, lines: &[&str], budget: &ScanBudget<'_>) -> Option<BTr
     if lines.is_empty() {
         return None;
     }
-    let spans = live_spans(text.as_bytes(), 1..=lines.len(), TextFormat::Markdown, budget).ok()?;
+    let spans = live_spans(
+        text.as_bytes(),
+        1..=lines.len(),
+        TextFormat::Markdown,
+        budget,
+    )
+    .ok()?;
     let mut parts: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
     for span in budget.iter(&spans) {
         let span = span.ok()?;

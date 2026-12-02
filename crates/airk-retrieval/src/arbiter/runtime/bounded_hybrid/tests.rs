@@ -363,7 +363,10 @@ fn calibration_only_cuda_variant_is_checked_against_its_reviewed_base() -> Resul
     let reviewed = reviewed_profile(base.manifest, Some(&base), &variant)?;
     assert_eq!(reviewed.manifest, base.manifest);
     // Without a base the opened profile itself is checked, unchanged.
-    assert_eq!(reviewed_profile(variant.manifest, None, &variant)?.manifest, variant.manifest);
+    assert_eq!(
+        reviewed_profile(variant.manifest, None, &variant)?.manifest,
+        variant.manifest
+    );
     let mut compact = base.clone();
     compact.model = ModelChoice::ContextQwenCompact;
     let compact_variant = Profile {

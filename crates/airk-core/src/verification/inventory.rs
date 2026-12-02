@@ -253,9 +253,9 @@ impl ReferenceInventory {
             // Answer /3: one reply scope; each record is a span projection
             // of one canonical read at that publication. Only the records
             // carry locators; parts, needs and paragraphs cite record ids.
-            let scope = object
-                .get("scope")
-                .and_then(|raw| serde_json::from_value::<crate::arbiter::ScopeBinding>(raw.clone()).ok());
+            let scope = object.get("scope").and_then(|raw| {
+                serde_json::from_value::<crate::arbiter::ScopeBinding>(raw.clone()).ok()
+            });
             let records = object.get("records").and_then(Value::as_array);
             let (Some(scope), Some(records)) = (scope, records) else {
                 self.complete = false;

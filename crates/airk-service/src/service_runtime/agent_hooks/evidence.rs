@@ -123,9 +123,13 @@ pub(super) struct Snapshot {
 impl Snapshot {
     pub(super) fn same_file(&self, other: &Self, path: &str) -> bool {
         self.identity == other.identity
-            && self.dependencies.get(path).and_then(Option::as_ref).is_some_and(|stamp| {
-                other.dependencies.get(path).and_then(Option::as_ref) == Some(stamp)
-            })
+            && self
+                .dependencies
+                .get(path)
+                .and_then(Option::as_ref)
+                .is_some_and(|stamp| {
+                    other.dependencies.get(path).and_then(Option::as_ref) == Some(stamp)
+                })
     }
 
     pub(super) fn recheck(&self, root: &Path, scan: &ScanBudget<'_>) -> Option<VerifiedEvidence> {
@@ -317,7 +321,9 @@ impl<'a> Evidence<'a> {
     }
 
     pub(super) fn revision(&self, path: &str) -> Option<Sha256Digest> {
-        Some(Sha256Digest::from_bytes(self.dependencies.get(path)?.as_ref()?.digest))
+        Some(Sha256Digest::from_bytes(
+            self.dependencies.get(path)?.as_ref()?.digest,
+        ))
     }
 
     fn load_inner(
@@ -347,7 +353,8 @@ impl<'a> Evidence<'a> {
                         .checked_add(1)
                         .and_then(|size| usize::try_from(size).ok())
                         .ok_or(ReadFailure::Limit)?;
-                    scan.charge_bytes(charged).map_err(|_| ReadFailure::Stopped)?;
+                    scan.charge_bytes(charged)
+                        .map_err(|_| ReadFailure::Stopped)?;
                 }
                 let (read, bytes) = read_bounded(&file, before.size);
                 self.bytes = self.bytes.saturating_add(read);

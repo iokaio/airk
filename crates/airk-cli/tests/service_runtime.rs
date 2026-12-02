@@ -2029,10 +2029,15 @@ fn probe_https_mcp(service: &common::Service) -> Result<()> {
         serde_json::json!({"name":"airk_help","arguments":{"question":"How do I install the hooks for Claude Code?"}}),
     )?;
     let body: serde_json::Value = serde_json::from_str(
-        help["result"]["content"][0]["text"].as_str().context("help text")?,
+        help["result"]["content"][0]["text"]
+            .as_str()
+            .context("help text")?,
     )?;
     ensure!(
-        body["documents"].as_array().context("help documents")?.iter()
+        body["documents"]
+            .as_array()
+            .context("help documents")?
+            .iter()
             .any(|doc| doc["id"] == "hooks-install"),
         "agent help did not identify its installation document"
     );

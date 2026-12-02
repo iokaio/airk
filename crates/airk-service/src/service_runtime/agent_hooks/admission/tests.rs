@@ -30,9 +30,7 @@ fn walk(root: &Path, sources: &mut Vec<PathBuf>) {
 #[test]
 fn legacy_admission_is_confined_to_unmigrated_modules() {
     // Remove each caller as it migrates. Delete the compatibility entry point once this is empty.
-    let allowed = [
-        "diagnostic.rs",
-    ];
+    let allowed = ["diagnostic.rs"];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/service_runtime/agent_hooks");
     let owner = root.join("admission.rs");
     assert_eq!(references(&owner), 1, "the definition only");

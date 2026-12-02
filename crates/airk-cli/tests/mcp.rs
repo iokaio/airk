@@ -1170,7 +1170,10 @@ fn default_terse_https_supports_full_and_requested_status_without_changing_revis
     for (id, args) in [
         (2, json!({"query":"response_fixture"})),
         (3, json!({"query":"response_fixture"})),
-        (4, json!({"query":"response_fixture","response_mode":"full"})),
+        (
+            4,
+            json!({"query":"response_fixture","response_mode":"full"}),
+        ),
         (5, json!({"query":"response_fixture","include_status":true})),
     ] {
         let response = session.read_retry(id, "find_code", args)?;
@@ -1183,7 +1186,9 @@ fn default_terse_https_supports_full_and_requested_status_without_changing_revis
         // The reply may sit inside a scoped envelope; find it by its schema.
         fn find(value: &Value) -> Option<&Value> {
             match value {
-                Value::Object(map) if map.get("schema") == Some(&json!("airk.agent.find/1")) => Some(value),
+                Value::Object(map) if map.get("schema") == Some(&json!("airk.agent.find/1")) => {
+                    Some(value)
+                }
                 Value::Object(map) => map.values().find_map(find),
                 Value::Array(items) => items.iter().find_map(find),
                 _ => None,
@@ -1199,7 +1204,8 @@ fn default_terse_https_supports_full_and_requested_status_without_changing_revis
         assert_eq!(reply["revision"], first["revision"], "{value}");
         assert_eq!(reply["results"], first["results"], "{value}");
         assert!(reply.get("freshness").is_none(), "{value}");
-    }    Ok(())
+    }
+    Ok(())
 }
 
 #[test]
@@ -1422,7 +1428,10 @@ fn find_code_and_related_code_read_alike_through_mcp_and_the_cli() -> anyhow::Re
     let instructions = initialized["result"]["instructions"]
         .as_str()
         .expect("instructions");
-    assert!(instructions.starts_with("find_code returns where"), "{instructions}");
+    assert!(
+        instructions.starts_with("find_code returns where"),
+        "{instructions}"
+    );
     session.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
     session.wait_source_idle()?;
     let payload = |result: Value| -> anyhow::Result<Value> {
@@ -1465,7 +1474,10 @@ fn find_code_and_related_code_read_alike_through_mcp_and_the_cli() -> anyhow::Re
         for value in [&mut expected, &mut actual] {
             common::read_retry::evidence_for_comparison(value)?;
         }
-        assert_eq!(expected, actual, "{public}: MCP and the open CLI read differ");
+        assert_eq!(
+            expected, actual,
+            "{public}: MCP and the open CLI read differ"
+        );
         let text = actual.to_string();
         assert!(text.contains(schema), "{public}: {text}");
         assert!(text.contains("tariff.py"), "{public}: {text}");
@@ -1477,7 +1489,8 @@ fn find_code_and_related_code_read_alike_through_mcp_and_the_cli() -> anyhow::Re
     let refused = session.call(id, "find_code", json!({"query":"apply_tariff","limit":0}))?;
     id += 1;
     assert_eq!(refused["result"]["isError"], true, "{refused}");
-    let body: Value = serde_json::from_str(refused["result"]["content"][0]["text"].as_str().unwrap())?;
+    let body: Value =
+        serde_json::from_str(refused["result"]["content"][0]["text"].as_str().unwrap())?;
     assert_eq!(body["error"]["code"], "invalid_input", "{body}");
     // An earlier tool is refused on MCP (`call` checks UNKNOWN_TOOL) and the CLI still answers it.
     let kept = session.call(id, "find_definition", json!({"name":"apply_tariff"}))?;
@@ -1866,7 +1879,10 @@ fn setup_outputs_client_config_and_mcp_exposes_specialized_tools() -> anyhow::Re
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
     for name in &names {
-        assert!(cli_names.contains(airk_core::tool_names::catalog_name(name)), "MCP tool {name} missing from the CLI catalog");
+        assert!(
+            cli_names.contains(airk_core::tool_names::catalog_name(name)),
+            "MCP tool {name} missing from the CLI catalog"
+        );
         assert!(airk_core::tool_names::on_mcp(name), "MCP lists {name}");
     }
     let drafts = [

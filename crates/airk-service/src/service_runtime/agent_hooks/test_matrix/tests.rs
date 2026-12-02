@@ -52,10 +52,7 @@ const FLEET_TEXT: &str = concat!(
     "}\n",
 );
 
-const STORE_TEXT: &str = concat!(
-    "#[test]\n",
-    "fn postgres_store_round_trips() {}\n",
-);
+const STORE_TEXT: &str = concat!("#[test]\n", "fn postgres_store_round_trips() {}\n",);
 
 /// The LOGIN1 shape: requirement and test-plan prose with no declared dimension table.
 const PROSE_TEXT: &str = concat!(
@@ -99,10 +96,7 @@ fn count(text: &str) -> u32 {
 }
 
 fn budget(cancel: &AtomicBool) -> ScanBudget<'_> {
-    ScanBudget::new(
-        StopToken::new(cancel, None),
-        SCAN_LIMITS,
-    )
+    ScanBudget::new(StopToken::new(cancel, None), SCAN_LIMITS)
 }
 
 /// The table of a read of `observed`, or `None`.
@@ -121,8 +115,17 @@ fn run(
 ) -> Option<String> {
     let table = read(root, doc, observed, cancel)?;
     let replies = replies_for(&table, paths);
-    prepare(root, doc, observed, &table, &replies, SEARCH_LIMIT, style, &budget(cancel))?
-        .map(|fact| fact.text().to_owned())
+    prepare(
+        root,
+        doc,
+        observed,
+        &table,
+        &replies,
+        SEARCH_LIMIT,
+        style,
+        &budget(cancel),
+    )?
+    .map(|fact| fact.text().to_owned())
 }
 
 fn delivered(files: &[(&str, &str)], doc: &str, paths: &[&str]) -> Option<String> {
@@ -161,7 +164,11 @@ fn reply(results: Vec<FindResult>) -> FindReply {
         query: "linux".into(),
         kind: Some(FindKind::Text),
         revision: "r1".into(),
-        outcome: if results.is_empty() { Outcome::NothingFound } else { Outcome::Found },
+        outcome: if results.is_empty() {
+            Outcome::NothingFound
+        } else {
+            Outcome::Found
+        },
         total: results.len(),
         results,
         dropped: 0,
@@ -177,7 +184,12 @@ fn replies_for(table: &Table, paths: &[&str]) -> Vec<FindReply> {
         .iter()
         .map(|query| FindReply {
             query: query.clone(),
-            ..reply(paths.iter().map(|path| result(path, FileRole::Test)).collect())
+            ..reply(
+                paths
+                    .iter()
+                    .map(|path| result(path, FileRole::Test))
+                    .collect(),
+            )
         })
         .collect()
 }
@@ -223,7 +235,10 @@ fn a_stated_table_lists_each_stated_pair_with_the_tests_named_for_both() {
 fn only_stated_rows_are_combinations_never_their_cross_product() {
     let text = delivered(&[(PLAN, PLAN_TEXT), (FLEET, FLEET_TEXT)], PLAN, &[FLEET]).unwrap();
     // windows and postgres never share a row, so that pair is not a configuration.
-    assert!(!text.contains("`windows` \u{d7} database `postgres`"), "{text}");
+    assert!(
+        !text.contains("`windows` \u{d7} database `postgres`"),
+        "{text}"
+    );
     assert_eq!(text.matches("\n- ").count(), 3, "{text}");
 }
 
@@ -270,14 +285,30 @@ fn cfg_or_ignore_on_a_test_and_platform_cfg_in_a_file_refuse_the_file() {
 fn the_public_prose_requirement_without_a_table_delivers_nothing() {
     let tree = worktree(&[("docs/design/analysis.md", PROSE_TEXT)]);
     let cancel = AtomicBool::new(false);
-    let observed = [lines("docs/design/analysis.md", PROSE_TEXT, 1, count(PROSE_TEXT))];
-    assert_eq!(read(tree.path(), "docs/design/analysis.md", &observed, &cancel), None);
+    let observed = [lines(
+        "docs/design/analysis.md",
+        PROSE_TEXT,
+        1,
+        count(PROSE_TEXT),
+    )];
+    assert_eq!(
+        read(tree.path(), "docs/design/analysis.md", &observed, &cancel),
+        None
+    );
     // A list of values is not a declared table, and a table with one dimension is not a matrix.
     let list = "## Platforms\n\n- linux\n- windows\n";
     let single = "| Platform | Notes |\n| --- | --- |\n| linux | x |\n";
     for doc in [list, single] {
         let tree = worktree(&[(PLAN, doc)]);
-        assert_eq!(read(tree.path(), PLAN, &[lines(PLAN, doc, 1, count(doc))], &cancel), None);
+        assert_eq!(
+            read(
+                tree.path(),
+                PLAN,
+                &[lines(PLAN, doc, 1, count(doc))],
+                &cancel
+            ),
+            None
+        );
     }
 }
 
@@ -308,40 +339,104 @@ fn unusable_evidence_falls_through_to_the_ordinary_path() {
     };
     assert_eq!(read(tree.path(), PLAN, &[stale], &cancel), None);
     let halted = AtomicBool::new(true);
-    assert_eq!(read(tree.path(), PLAN, std::slice::from_ref(&whole), &halted), None);
+    assert_eq!(
+        read(tree.path(), PLAN, std::slice::from_ref(&whole), &halted),
+        None
+    );
     // A test file that is missing or outside the root refuses the whole fact.
-    assert!(run(tree.path(), PLAN, std::slice::from_ref(&whole), &["server/tests/gone.rs"], STYLE, &cancel).is_none());
-    assert!(run(tree.path(), PLAN, std::slice::from_ref(&whole), &["../outside.rs"], STYLE, &cancel).is_none());
+    assert!(
+        run(
+            tree.path(),
+            PLAN,
+            std::slice::from_ref(&whole),
+            &["server/tests/gone.rs"],
+            STYLE,
+            &cancel
+        )
+        .is_none()
+    );
+    assert!(
+        run(
+            tree.path(),
+            PLAN,
+            std::slice::from_ref(&whole),
+            &["../outside.rs"],
+            STYLE,
+            &cancel
+        )
+        .is_none()
+    );
     // A plan changed between the first read and delivery refuses too.
     let table = read(tree.path(), PLAN, std::slice::from_ref(&whole), &cancel).unwrap();
     put(tree.path(), PLAN, &PLAN_TEXT.replace("postgres", "mysql"));
     let replies = replies_for(&table, &[FLEET]);
-    assert!(prepare(tree.path(), PLAN, &[whole], &table, &replies, SEARCH_LIMIT, STYLE, &budget(&cancel)).is_none());
+    assert!(
+        prepare(
+            tree.path(),
+            PLAN,
+            &[whole],
+            &table,
+            &replies,
+            SEARCH_LIMIT,
+            STYLE,
+            &budget(&cancel)
+        )
+        .is_none()
+    );
 }
 
 #[test]
 fn capped_partial_or_unindexed_searches_refuse_the_inventory() {
-    let found = reply(vec![result(FLEET, FileRole::Test), result("server/src/lib.rs", FileRole::Source)]);
-    assert_eq!(test_files_full(&[json(&found)]), Some(vec![FLEET.to_owned()]));
+    let found = reply(vec![
+        result(FLEET, FileRole::Test),
+        result("server/src/lib.rs", FileRole::Source),
+    ]);
+    assert_eq!(
+        test_files_full(&[json(&found)]),
+        Some(vec![FLEET.to_owned()])
+    );
     let mut transport_reply = json(&found);
     transport_reply["request_id"] = serde_json::json!("a1");
-    transport_reply["read_scope"] = serde_json::json!({"index_ids": ["synthetic"], "source": "named"});
+    transport_reply["read_scope"] =
+        serde_json::json!({"index_ids": ["synthetic"], "source": "named"});
     transport_reply["scope_observation"] = serde_json::json!({"qualifier": "selected_subset"});
-    assert_eq!(test_files_full(&[transport_reply.clone()]), Some(vec![FLEET.to_owned()]));
+    assert_eq!(
+        test_files_full(&[transport_reply.clone()]),
+        Some(vec![FLEET.to_owned()])
+    );
     transport_reply["unexpected"] = serde_json::json!(true);
     assert_eq!(test_files_full(&[transport_reply]), None);
 
-    let wrong_schema = FindReply { schema: "foreign.find/1".into(), ..found.clone() };
+    let wrong_schema = FindReply {
+        schema: "foreign.find/1".into(),
+        ..found.clone()
+    };
     assert_eq!(test_files_full(&[json(&wrong_schema)]), None);
-    let capped = FindReply { limit_reached: Some(LimitReached::Size), ..found.clone() };
+    let capped = FindReply {
+        limit_reached: Some(LimitReached::Size),
+        ..found.clone()
+    };
     assert_eq!(test_files_full(&[json(&found), json(&capped)]), None);
-    let dropped = FindReply { dropped: 2, ..found.clone() };
+    let dropped = FindReply {
+        dropped: 2,
+        ..found.clone()
+    };
     assert_eq!(test_files_full(&[json(&dropped)]), None);
-    let more = FindReply { total: 40, ..found.clone() };
+    let more = FindReply {
+        total: 40,
+        ..found.clone()
+    };
     assert_eq!(test_files_full(&[json(&more)]), None);
-    let full = reply((0..SEARCH_LIMIT).map(|n| result(&format!("t/t{n}.rs"), FileRole::Test)).collect());
+    let full = reply(
+        (0..SEARCH_LIMIT)
+            .map(|n| result(&format!("t/t{n}.rs"), FileRole::Test))
+            .collect(),
+    );
     assert_eq!(test_files_full(&[json(&full)]), None);
-    let unindexed = FindReply { outcome: Outcome::NotIndexed, ..reply(Vec::new()) };
+    let unindexed = FindReply {
+        outcome: Outcome::NotIndexed,
+        ..reply(Vec::new())
+    };
     assert_eq!(test_files_full(&[json(&unindexed)]), None);
     let many: Vec<serde_json::Value> = (0..=MAX_FILES)
         .map(|n| json(&reply(vec![result(&format!("t/f{n}.rs"), FileRole::Test)])))
@@ -352,21 +447,54 @@ fn capped_partial_or_unindexed_searches_refuse_the_inventory() {
 #[test]
 fn over_bound_tables_and_spans_deliver_nothing() {
     let cancel = AtomicBool::new(false);
-    let rows: String = (0..=MAX_ROWS).map(|n| format!("| linux | v{} |\n", n % 3)).collect();
+    let rows: String = (0..=MAX_ROWS)
+        .map(|n| format!("| linux | v{} |\n", n % 3))
+        .collect();
     let long = format!("| OS | Version |\n| --- | --- |\n{rows}");
     let tree = worktree(&[(PLAN, &long)]);
-    assert_eq!(read(tree.path(), PLAN, &[lines(PLAN, &long, 1, count(&long))], &cancel), None);
-    let wide: String = (0..=MAX_VALUES).map(|n| format!("| linux | v{n} |\n")).collect();
+    assert_eq!(
+        read(
+            tree.path(),
+            PLAN,
+            &[lines(PLAN, &long, 1, count(&long))],
+            &cancel
+        ),
+        None
+    );
+    let wide: String = (0..=MAX_VALUES)
+        .map(|n| format!("| linux | v{n} |\n"))
+        .collect();
     let wide = format!("| OS | Version |\n| --- | --- |\n{wide}");
     let tree = worktree(&[(PLAN, &wide)]);
-    assert_eq!(read(tree.path(), PLAN, &[lines(PLAN, &wide, 1, count(&wide))], &cancel), None);
-    let span: String = (0..=MAX_SPAN_LINES).map(|n| format!("line {n}\n")).collect();
+    assert_eq!(
+        read(
+            tree.path(),
+            PLAN,
+            &[lines(PLAN, &wide, 1, count(&wide))],
+            &cancel
+        ),
+        None
+    );
+    let span: String = (0..=MAX_SPAN_LINES)
+        .map(|n| format!("line {n}\n"))
+        .collect();
     let span = format!("{span}| OS | Mode |\n| --- | --- |\n| linux | fast |\n");
     let tree = worktree(&[(PLAN, &span)]);
-    assert_eq!(read(tree.path(), PLAN, &[lines(PLAN, &span, 1, count(&span))], &cancel), None);
+    assert_eq!(
+        read(
+            tree.path(),
+            PLAN,
+            &[lines(PLAN, &span, 1, count(&span))],
+            &cancel
+        ),
+        None
+    );
     // A fact over the byte bound is refused whole.
     let tree = worktree(&[(PLAN, PLAN_TEXT), (FLEET, FLEET_TEXT)]);
-    let small = Style { max_bytes: 200, ..STYLE };
+    let small = Style {
+        max_bytes: 200,
+        ..STYLE
+    };
     assert!(
         run(
             tree.path(),
@@ -385,14 +513,33 @@ fn two_tables_and_fenced_tables_are_not_evidence() {
     let cancel = AtomicBool::new(false);
     let two = format!("{PLAN_TEXT}\n| OS | Mode |\n| --- | --- |\n| linux | fast |\n");
     let tree = worktree(&[(PLAN, &two)]);
-    assert_eq!(read(tree.path(), PLAN, &[lines(PLAN, &two, 1, count(&two))], &cancel), None);
+    assert_eq!(
+        read(
+            tree.path(),
+            PLAN,
+            &[lines(PLAN, &two, 1, count(&two))],
+            &cancel
+        ),
+        None
+    );
     // The inner, shorter fence neither opens nor closes; the table sits inside the outer one.
     let fenced = "````markdown\n```\n| OS | Mode |\n| --- | --- |\n| linux | fast |\n```\n````\n";
     let tree = worktree(&[(PLAN, fenced)]);
-    assert_eq!(read(tree.path(), PLAN, &[lines(PLAN, fenced, 1, count(fenced))], &cancel), None);
+    assert_eq!(
+        read(
+            tree.path(),
+            PLAN,
+            &[lines(PLAN, fenced, 1, count(fenced))],
+            &cancel
+        ),
+        None
+    );
     // Only the returned lines are evidence: a table outside the read range is not seen.
     let tree = worktree(&[(PLAN, PLAN_TEXT)]);
-    assert_eq!(read(tree.path(), PLAN, &[lines(PLAN, PLAN_TEXT, 1, 4)], &cancel), None);
+    assert_eq!(
+        read(tree.path(), PLAN, &[lines(PLAN, PLAN_TEXT, 1, 4)], &cancel),
+        None
+    );
 }
 
 #[test]
@@ -401,7 +548,15 @@ fn a_secret_shaped_value_or_path_never_appears_in_any_output() {
     let cancel = AtomicBool::new(false);
     let doc = format!("| OS | Profile |\n| --- | --- |\n| linux | {canary} |\n");
     let tree = worktree(&[(PLAN, &doc)]);
-    assert_eq!(read(tree.path(), PLAN, &[lines(PLAN, &doc, 1, count(&doc))], &cancel), None);
+    assert_eq!(
+        read(
+            tree.path(),
+            PLAN,
+            &[lines(PLAN, &doc, 1, count(&doc))],
+            &cancel
+        ),
+        None
+    );
     let secret_path = format!("server/tests/{canary}.rs");
     let tree = worktree(&[(PLAN, PLAN_TEXT), (&secret_path, FLEET_TEXT)]);
     let out = run(
@@ -412,12 +567,20 @@ fn a_secret_shaped_value_or_path_never_appears_in_any_output() {
         STYLE,
         &cancel,
     );
-    assert!(out.as_deref().is_none_or(|text| !text.contains(canary)), "{out:?}");
+    assert!(
+        out.as_deref().is_none_or(|text| !text.contains(canary)),
+        "{out:?}"
+    );
 }
 
 fn table_of(doc: &str) -> Option<Table> {
     let tree = worktree(&[(PLAN, doc)]);
-    read(tree.path(), PLAN, &[lines(PLAN, doc, 1, count(doc))], &AtomicBool::new(false))
+    read(
+        tree.path(),
+        PLAN,
+        &[lines(PLAN, doc, 1, count(doc))],
+        &AtomicBool::new(false),
+    )
 }
 
 #[test]
@@ -443,7 +606,10 @@ fn empty_cells_and_malformed_separators_keep_columns_or_refuse() {
 
 #[test]
 fn a_repeated_dimension_is_not_a_pair_of_dimensions() {
-    assert_eq!(table_of("| OS | OS |\n| --- | --- |\n| linux | windows |\n"), None);
+    assert_eq!(
+        table_of("| OS | OS |\n| --- | --- |\n| linux | windows |\n"),
+        None
+    );
 }
 
 #[test]
@@ -452,7 +618,8 @@ fn wide_tables_and_many_values_refuse_before_building_pairs() {
     let rule: String = (0..512).map(|_| "| - ").collect::<String>() + "|\n";
     let row: String = (0..512).map(|n| format!("| v{n} ")).collect::<String>() + "|\n";
     assert_eq!(table_of(&format!("{heads}{rule}{row}")), None);
-    let many = "| OS | Runtime |\n| --- | --- |\n| a1 | b1 |\n| a2 | b2 |\n| a3 | b3 |\n| a4 | b4 |\n";
+    let many =
+        "| OS | Runtime |\n| --- | --- |\n| a1 | b1 |\n| a2 | b2 |\n| a3 | b3 |\n| a4 | b4 |\n";
     assert_eq!(table_of(many), None);
 }
 
@@ -463,18 +630,39 @@ fn macro_templates_raw_byte_strings_and_unclosed_attributes_are_not_tests() {
     assert_eq!(rust_tests(FLEET, template, &budget(&cancel)), None);
     let raw = "const SAMPLE: &[u8] = br#\"\"\n#[test]\nfn linux_native() {}\n\"#;\n#[test]\nfn real_check() {}\n";
     let tests = rust_tests(FLEET, raw, &budget(&cancel)).unwrap();
-    assert_eq!(tests.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["real_check"]);
-    assert_eq!(rust_tests(FLEET, "#[test]\nfn a() {}\n#[", &budget(&cancel)), None);
+    assert_eq!(
+        tests.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+        ["real_check"]
+    );
+    assert_eq!(
+        rust_tests(FLEET, "#[test]\nfn a() {}\n#[", &budget(&cancel)),
+        None
+    );
 }
 
 #[test]
 fn a_reply_at_the_kernel_text_cap_is_a_full_page() {
-    let capped = reply((0..16).map(|n| result(&format!("t/t{n}.rs"), FileRole::Test)).collect());
+    let capped = reply(
+        (0..16)
+            .map(|n| result(&format!("t/t{n}.rs"), FileRole::Test))
+            .collect(),
+    );
     assert_eq!(test_files_at_cap(&[json(&capped)], 16), None);
-    let under = reply((0..15).map(|n| result(&format!("t/t{n}.rs"), FileRole::Test)).collect());
-    assert_eq!(test_files_at_cap(&[json(&under)], 16), None, "more than MAX_FILES test files");
+    let under = reply(
+        (0..15)
+            .map(|n| result(&format!("t/t{n}.rs"), FileRole::Test))
+            .collect(),
+    );
+    assert_eq!(
+        test_files_at_cap(&[json(&under)], 16),
+        None,
+        "more than MAX_FILES test files"
+    );
     let few = reply(vec![result(FLEET, FileRole::Test)]);
-    assert_eq!(test_files_at_cap(&[json(&few)], 16), Some(vec![FLEET.to_owned()]));
+    assert_eq!(
+        test_files_at_cap(&[json(&few)], 16),
+        Some(vec![FLEET.to_owned()])
+    );
 }
 
 #[test]

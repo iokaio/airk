@@ -139,7 +139,12 @@ fn observed(path: &str, text: &str, first: u32, last: u32) -> Observation {
 
 /// The agent's read of the spawn function, which writes the flag.
 fn spawn_read(text: &str) -> Observation {
-    observed(LIMITS, text, line(text, "pub fn spawn"), line(text, "Some(cmd)"))
+    observed(
+        LIMITS,
+        text,
+        line(text, "pub fn spawn"),
+        line(text, "Some(cmd)"),
+    )
 }
 
 fn follow() -> Vec<String> {
@@ -153,15 +158,29 @@ fn job(root: &Path, read: Observation, identifiers: &[&str], follow: Vec<String>
         observed: vec![read],
         identifiers: identifiers.iter().map(|s| (*s).to_owned()).collect(),
         search: Box::new(move |_, _| Some(follow)),
-        wording: Wording { full: false, prefix: true, wiki: false, max_bytes: 4096 },
+        wording: Wording {
+            full: false,
+            prefix: true,
+            wiki: false,
+            max_bytes: 4096,
+        },
         deadline: std::time::Instant::now() + Duration::from_secs(60),
         cancel_in: None,
         between: None,
     }
 }
 
-fn run(root: &Path, read: Observation, identifiers: &[&str], follow: Vec<String>) -> Option<String> {
-    resolve(job(root, read, identifiers, follow), &AtomicBool::new(false)).map(|p| p.fact.into_text())
+fn run(
+    root: &Path,
+    read: Observation,
+    identifiers: &[&str],
+    follow: Vec<String>,
+) -> Option<String> {
+    resolve(
+        job(root, read, identifiers, follow),
+        &AtomicBool::new(false),
+    )
+    .map(|p| p.fact.into_text())
 }
 
 fn positive() -> String {
@@ -199,7 +218,10 @@ fn positive() -> String {
 #[test]
 fn positive_names_every_side_with_its_unit() {
     let tree = worktree();
-    assert_eq!(run(tree.path(), spawn_read(LIMITS_SOURCE), &[ENV], follow()).unwrap(), positive());
+    assert_eq!(
+        run(tree.path(), spawn_read(LIMITS_SOURCE), &[ENV], follow()).unwrap(),
+        positive()
+    );
 }
 
 #[test]
@@ -229,7 +251,10 @@ fn an_unrelated_struct_with_the_same_field_name_is_not_joined() {
     put(tree.path(), "other/src/lib.rs", other);
     let mut follow = follow();
     follow.insert(0, "other/src/lib.rs".to_owned());
-    assert_eq!(run(tree.path(), spawn_read(LIMITS_SOURCE), &[ENV], follow).unwrap(), positive());
+    assert_eq!(
+        run(tree.path(), spawn_read(LIMITS_SOURCE), &[ENV], follow).unwrap(),
+        positive()
+    );
 }
 
 // Item 1: a different receiving flag, a second parser of the flag, or a writer only inside
@@ -275,7 +300,10 @@ fn shadowed_or_nested_bindings_are_unresolved() {
     put(tree.path(), LIMITS, &shadowed);
     let got = run(tree.path(), spawn_read(&shadowed), &[ENV], follow()).unwrap();
     assert!(
-        got.contains(&format!("- consumer: `{LIMITS}`:{} (bytes).", line(&shadowed, "input.len() as u64 >="))),
+        got.contains(&format!(
+            "- consumer: `{LIMITS}`:{} (bytes).",
+            line(&shadowed, "input.len() as u64 >=")
+        )),
         "{got}"
     );
 }
@@ -290,7 +318,12 @@ fn retry_source(header: &str, argument: &str) -> String {
 
 fn retry(root: &Path, source: &str) -> Option<String> {
     put(root, RETRY, source);
-    let read = observed(RETRY, source, line(source, "pub fn launch"), line(source, "cmd.arg(\"--delay-ms\")"));
+    let read = observed(
+        RETRY,
+        source,
+        line(source, "pub fn launch"),
+        line(source, "cmd.arg(\"--delay-ms\")"),
+    );
     run(root, read, &[], Vec::new())
 }
 
@@ -298,7 +331,10 @@ fn retry(root: &Path, source: &str) -> Option<String> {
 #[test]
 fn duration_constructors_need_the_standard_type() {
     let tree = tempfile::tempdir().unwrap();
-    let wrong = retry_source("use std::process::Command;", "std::time::Duration::from_secs(child.delay_ms)");
+    let wrong = retry_source(
+        "use std::process::Command;",
+        "std::time::Duration::from_secs(child.delay_ms)",
+    );
     let got = retry(tree.path(), &wrong).unwrap();
     assert!(
         got.contains(&format!(
@@ -307,13 +343,32 @@ fn duration_constructors_need_the_standard_type() {
         )),
         "{got}"
     );
-    let imported = retry_source("use std::process::Command;\nuse std::time::Duration;", "Duration::from_secs(child.delay_ms)");
-    assert!(retry(tree.path(), &imported).unwrap().contains("reads `delay_ms` (milliseconds) as seconds"));
+    let imported = retry_source(
+        "use std::process::Command;\nuse std::time::Duration;",
+        "Duration::from_secs(child.delay_ms)",
+    );
+    assert!(
+        retry(tree.path(), &imported)
+            .unwrap()
+            .contains("reads `delay_ms` (milliseconds) as seconds")
+    );
     for quiet in [
-        retry_source("use std::process::Command;", "std::time::Duration::from_secs(child.delay_ms / 1_000)"),
-        retry_source("use std::process::Command;\nuse clock::Duration;", "Duration::from_secs(child.delay_ms)"),
-        retry_source("use std::process::Command;", "Duration::from_secs(child.delay_ms)"),
-        retry_source("use std::process::Command;", "std::time::Duration::from_secs(child.delay_ms / scale())"),
+        retry_source(
+            "use std::process::Command;",
+            "std::time::Duration::from_secs(child.delay_ms / 1_000)",
+        ),
+        retry_source(
+            "use std::process::Command;\nuse clock::Duration;",
+            "Duration::from_secs(child.delay_ms)",
+        ),
+        retry_source(
+            "use std::process::Command;",
+            "Duration::from_secs(child.delay_ms)",
+        ),
+        retry_source(
+            "use std::process::Command;",
+            "std::time::Duration::from_secs(child.delay_ms / scale())",
+        ),
     ] {
         if let Some(got) = retry(tree.path(), &quiet) {
             assert!(!got.contains("mismatch"), "{got}");
@@ -325,12 +380,18 @@ fn duration_constructors_need_the_standard_type() {
 #[test]
 fn duration_accessors_need_a_resolved_standard_field() {
     let tree = tempfile::tempdir().unwrap();
-    let source = retry_source("use std::process::Command;", "std::time::Duration::from_millis(child.delay_ms)")
-        .replace(
-            "delay_ms: number(\"ACME_RETRY_DELAY_MS\", 250),",
-            "delay_ms: read_custom(\"ACME_RETRY_DELAY_MS\").clock.as_secs(),",
-        )
-        .replace("pub struct Retry {", "pub struct Unrelated {\n    pub clock: std::time::Duration,\n}\n\npub struct Retry {");
+    let source = retry_source(
+        "use std::process::Command;",
+        "std::time::Duration::from_millis(child.delay_ms)",
+    )
+    .replace(
+        "delay_ms: number(\"ACME_RETRY_DELAY_MS\", 250),",
+        "delay_ms: read_custom(\"ACME_RETRY_DELAY_MS\").clock.as_secs(),",
+    )
+    .replace(
+        "pub struct Retry {",
+        "pub struct Unrelated {\n    pub clock: std::time::Duration,\n}\n\npub struct Retry {",
+    );
     let got = retry(tree.path(), &source).unwrap();
     assert!(!got.contains("mismatch"), "{got}");
 }
@@ -347,11 +408,15 @@ fn the_conversion_warning_needs_a_plain_helper_multiplication() {
         "fn to_bytes(mib: u64) -> u64 {\n    let _sample = 2 * MIB;\n    mib\n}",
     ] {
         let tree = worktree();
-        let settings = SETTINGS_SOURCE.replace("fn to_bytes(mib: u64) -> u64 {\n    mib * MIB\n}", helper);
+        let settings =
+            SETTINGS_SOURCE.replace("fn to_bytes(mib: u64) -> u64 {\n    mib * MIB\n}", helper);
         assert_ne!(settings, SETTINGS_SOURCE);
         put(tree.path(), SETTINGS, &settings);
         let got = run(tree.path(), spawn_read(LIMITS_SOURCE), &[ENV], follow()).unwrap();
-        assert!(!got.contains("already converted") && !got.contains("- conversion:"), "{got}");
+        assert!(
+            !got.contains("already converted") && !got.contains("- conversion:"),
+            "{got}"
+        );
     }
     let tree = worktree();
     let doubled = SETTINGS_SOURCE.replace(
@@ -383,7 +448,10 @@ fn comments_strings_and_macros_are_not_code() {
     let got = run(tree.path(), spawn_read(&inactive), &[ENV], follow()).unwrap();
     assert!(!got.contains("mismatch"), "{got}");
     assert!(
-        got.contains(&format!("written at `{LIMITS}`:{}", line(&inactive, "        cmd.arg(\"--heap-bytes\").arg(self"))),
+        got.contains(&format!(
+            "written at `{LIMITS}`:{}",
+            line(&inactive, "        cmd.arg(\"--heap-bytes\").arg(self")
+        )),
         "{got}"
     );
 }
@@ -395,7 +463,13 @@ fn test_assertions_are_values_only() {
     let rebound = "use super::*;\n\n#[test]\nfn child_arguments_are_bytes() {\n    let args = vec![\"--heap-bytes=20\".to_owned()];\n    let args = vec![\"--heap-bytes=40\".to_owned()];\n    let parsed = ChildArgs::parse(&args).unwrap();\n    assert_eq!(parsed.heap_bytes, 40);\n}\n";
     put(tree.path(), CHILD_TESTS, rebound);
     let got = run(tree.path(), spawn_read(LIMITS_SOURCE), &[ENV], follow()).unwrap();
-    assert!(got.contains(&format!("a test pins 40 at `{CHILD_TESTS}`:{}", line(rebound, "assert_eq!(parsed"))), "{got}");
+    assert!(
+        got.contains(&format!(
+            "a test pins 40 at `{CHILD_TESTS}`:{}",
+            line(rebound, "assert_eq!(parsed")
+        )),
+        "{got}"
+    );
     assert!(!got.contains("consistent") && !got.contains("=20"), "{got}");
 }
 
@@ -415,15 +489,24 @@ fn two_producers_of_the_setting_are_silent() {
 fn a_credential_like_factor_name_refuses() {
     let tree = worktree();
     let settings = SETTINGS_SOURCE
-        .replace("const MIB: u64 = 1024 * 1024;", "const TOKEN_BYTES: u64 = 1024 * 1024;")
+        .replace(
+            "const MIB: u64 = 1024 * 1024;",
+            "const TOKEN_BYTES: u64 = 1024 * 1024;",
+        )
         .replace("mib * MIB", "mib * TOKEN_BYTES");
     put(tree.path(), SETTINGS, &settings);
     assert!(run(tree.path(), spawn_read(LIMITS_SOURCE), &[ENV], follow()).is_none());
 
     let tree = worktree();
     let limits = LIMITS_SOURCE
-        .replace("const MIB: u64 = 1024 * 1024;", "const MIB: u64 = 1024 * 1024;\nconst TOKEN_BYTES: u64 = 1024;")
-        .replace(".arg(self.limits.heap_bytes.to_string())", ".arg((self.limits.heap_bytes / TOKEN_BYTES).to_string())");
+        .replace(
+            "const MIB: u64 = 1024 * 1024;",
+            "const MIB: u64 = 1024 * 1024;\nconst TOKEN_BYTES: u64 = 1024;",
+        )
+        .replace(
+            ".arg(self.limits.heap_bytes.to_string())",
+            ".arg((self.limits.heap_bytes / TOKEN_BYTES).to_string())",
+        );
     put(tree.path(), LIMITS, &limits);
     assert!(run(tree.path(), spawn_read(&limits), &[ENV], follow()).is_none());
 }
@@ -432,7 +515,16 @@ fn a_credential_like_factor_name_refuses() {
 #[test]
 fn cancellation_inside_every_stage_stops_the_resolution() {
     let tree = worktree();
-    for stage in ["select", "load", "parse", "touched", "endpoints", "producers", "consumers", "tests"] {
+    for stage in [
+        "select",
+        "load",
+        "parse",
+        "touched",
+        "endpoints",
+        "producers",
+        "consumers",
+        "tests",
+    ] {
         let mut job = job(tree.path(), spawn_read(LIMITS_SOURCE), &[ENV], follow());
         job.cancel_in = Some(stage);
         let cancel = AtomicBool::new(false);
@@ -479,17 +571,24 @@ async fn a_timeout_during_the_search_releases_the_gate_slot() {
         }
     });
     // A dropped sender means the resolution ended before its search: the scenario did not occur.
-    searching.await.expect("the resolution reached its index search");
+    searching
+        .await
+        .expect("the resolution reached its index search");
     tokio::time::advance(Duration::from_millis(200)).await;
     assert_eq!(waiter.await.unwrap(), generated::Run::Late);
-    assert!(finished.await.unwrap(), "a cancelled search delivers nothing");
+    assert!(
+        finished.await.unwrap(),
+        "a cancelled search delivers nothing"
+    );
     // The slot is held until the blocking worker exits, just after it reports.
     let until = std::time::Instant::now() + Duration::from_secs(10);
     let probe = Instant::now() + Duration::from_secs(10);
     loop {
         match generated::run(&gate, "session".into(), probe, |_| 1).await {
             generated::Run::Done(1) => break,
-            generated::Run::Busy if std::time::Instant::now() < until => tokio::task::yield_now().await,
+            generated::Run::Busy if std::time::Instant::now() < until => {
+                tokio::task::yield_now().await
+            }
             other => panic!("slot not released: {other:?}"),
         }
     }
@@ -500,7 +599,11 @@ fn a_file_changed_after_its_read_is_not_published() {
     let tree = worktree();
     let mut job = job(tree.path(), spawn_read(LIMITS_SOURCE), &[ENV], follow());
     job.between = Some(|root: &Path| {
-        std::fs::write(root.join(OS), format!("{OS_SOURCE}// changed after the read\n")).unwrap();
+        std::fs::write(
+            root.join(OS),
+            format!("{OS_SOURCE}// changed after the read\n"),
+        )
+        .unwrap();
     });
     assert!(resolve(job, &AtomicBool::new(false)).is_none());
 }
@@ -509,7 +612,15 @@ fn a_file_changed_after_its_read_is_not_published() {
 fn the_aggregate_byte_budget_fails_the_whole_resolution() {
     let tree = worktree();
     let mut follow = vec![SETTINGS.to_owned(), OS.to_owned()];
-    assert!(run(tree.path(), spawn_read(LIMITS_SOURCE), &[ENV], follow.clone()).is_some());
+    assert!(
+        run(
+            tree.path(),
+            spawn_read(LIMITS_SOURCE),
+            &[ENV],
+            follow.clone()
+        )
+        .is_some()
+    );
     for n in 0..4 {
         let path = format!("bulk/f{n}.rs");
         put(tree.path(), &path, &format!("//{}\n", "x".repeat(130_970)));
@@ -552,14 +663,30 @@ fn public_control_without_unit_evidence_delivers_nothing() {
     ] {
         put(tree.path(), path, &text);
     }
-    assert!(run(tree.path(), spawn_read(&limits), &["ACME_WORKER_HEAP"], follow()).is_none());
+    assert!(
+        run(
+            tree.path(),
+            spawn_read(&limits),
+            &["ACME_WORKER_HEAP"],
+            follow()
+        )
+        .is_none()
+    );
 }
 
 #[test]
 fn two_unit_fields_without_a_prompt_link_deliver_nothing() {
     let tree = worktree();
     assert!(run(tree.path(), spawn_read(LIMITS_SOURCE), &[], follow()).is_none());
-    assert!(run(tree.path(), spawn_read(LIMITS_SOURCE), &["ACME_WORKER_QUEUE_MIB"], follow()).is_none());
+    assert!(
+        run(
+            tree.path(),
+            spawn_read(LIMITS_SOURCE),
+            &["ACME_WORKER_QUEUE_MIB"],
+            follow()
+        )
+        .is_none()
+    );
 }
 
 // A64: the request is a typed task slot. An edit during the prompt's folder lookup, an edit
@@ -568,34 +695,75 @@ fn two_unit_fields_without_a_prompt_link_deliver_nothing() {
 fn the_unit_fix_slot_is_fenced_by_edits_and_newer_prompts() {
     use airk_core::agent_assist::{
         hook::HookClient,
-        session::{Policy, PromptFinish, PromptUpdate, SessionKey, Sessions, TaskBoundary, TaskInstall},
+        session::{
+            Policy, PromptFinish, PromptUpdate, SessionKey, Sessions, TaskBoundary, TaskInstall,
+        },
     };
-    let key = SessionKey { client: HookClient::ClaudeCode, session: "units".into(), agent: None };
+    let key = SessionKey {
+        client: HookClient::ClaudeCode,
+        session: "units".into(),
+        agent: None,
+    };
     let policy = Policy::default();
     let install = |sessions: &mut Sessions, now: u64, request: bool, edit_during_lookup: bool| {
-        let permit = sessions.begin_hook_prompt(&key, "/work", &policy, now).unwrap();
+        let permit = sessions
+            .begin_hook_prompt(&key, "/work", &policy, now)
+            .unwrap();
         if edit_during_lookup {
             sessions.task_boundary(&key, TaskBoundary::Edit);
         }
         let tasks = if request {
-            vec![TaskInstall { root: "/work", payload: TaskPayload::UnitFix(vec![ENV.to_owned()]) }]
+            vec![TaskInstall {
+                root: "/work",
+                payload: TaskPayload::UnitFix(vec![ENV.to_owned()]),
+            }]
         } else {
             Vec::new()
         };
-        sessions.finish_hook_prompt(&key, permit, PromptUpdate { policy: &policy, now, ordinary_enabled: true, tasks })
+        sessions.finish_hook_prompt(
+            &key,
+            permit,
+            PromptUpdate {
+                policy: &policy,
+                now,
+                ordinary_enabled: true,
+                tasks,
+            },
+        )
     };
     let mut sessions = Sessions::default();
-    assert_eq!(install(&mut sessions, 1, true, true), PromptFinish::Ordinary);
-    assert!(sessions.task_slot(&key, TaskKind::UnitFix, "/work").is_none());
+    assert_eq!(
+        install(&mut sessions, 1, true, true),
+        PromptFinish::Ordinary
+    );
+    assert!(
+        sessions
+            .task_slot(&key, TaskKind::UnitFix, "/work")
+            .is_none()
+    );
     assert_eq!(install(&mut sessions, 2, true, false), PromptFinish::Tasks);
-    let slot = sessions.task_slot(&key, TaskKind::UnitFix, "/work").unwrap();
+    let slot = sessions
+        .task_slot(&key, TaskKind::UnitFix, "/work")
+        .unwrap();
     assert_eq!(slot.payload, &TaskPayload::UnitFix(vec![ENV.to_owned()]));
-    assert!(sessions.task_slot(&key, TaskKind::UnitFix, "/other").is_none());
+    assert!(
+        sessions
+            .task_slot(&key, TaskKind::UnitFix, "/other")
+            .is_none()
+    );
     sessions.task_boundary(&key, TaskBoundary::Edit);
-    assert!(sessions.task_slot(&key, TaskKind::UnitFix, "/work").is_none());
+    assert!(
+        sessions
+            .task_slot(&key, TaskKind::UnitFix, "/work")
+            .is_none()
+    );
     assert_eq!(install(&mut sessions, 3, true, false), PromptFinish::Tasks);
     assert_eq!(install(&mut sessions, 4, false, false), PromptFinish::Tasks);
-    assert!(sessions.task_slot(&key, TaskKind::UnitFix, "/work").is_none());
+    assert!(
+        sessions
+            .task_slot(&key, TaskKind::UnitFix, "/work")
+            .is_none()
+    );
 }
 
 #[test]
@@ -640,7 +808,15 @@ fn credential_values_and_names_never_appear() {
     let tree = worktree();
     let named = SETTINGS_SOURCE.replace("ACME_WORKER_HEAP_MIB", "ACME_WORKER_TOKEN_HEAP_MIB");
     put(tree.path(), SETTINGS, &named);
-    assert!(run(tree.path(), spawn_read(LIMITS_SOURCE), &["ACME_WORKER_TOKEN_HEAP_MIB"], follow()).is_none());
+    assert!(
+        run(
+            tree.path(),
+            spawn_read(LIMITS_SOURCE),
+            &["ACME_WORKER_TOKEN_HEAP_MIB"],
+            follow()
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -658,9 +834,17 @@ fn units_require_a_closed_suffix() {
 fn a_comment_cannot_supply_an_otherwise_missing_unit() {
     let source = "struct Limits {\n    /// capacity in bytes\n    value: u64,\n}";
     let cancel = AtomicBool::new(false);
-    let clock = Clock::new(&cancel, std::time::Instant::now() + Duration::from_secs(1), None);
+    let clock = Clock::new(
+        &cancel,
+        std::time::Instant::now() + Duration::from_secs(1),
+        None,
+    );
     let rust = Rust::parse("src/limits.rs", source, &clock).unwrap();
-    assert!(candidates(&rust, &BTreeSet::from([2, 3]), &clock).unwrap().is_empty());
+    assert!(
+        candidates(&rust, &BTreeSet::from([2, 3]), &clock)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -677,9 +861,20 @@ fn search_hits_become_bounded_rust_paths() {
         result: json!({"content": [{"type": "text", "text": reply.to_string()}]}),
     };
     let cancel = AtomicBool::new(false);
-    let scan = ScanBudget::new(StopToken::new(&cancel, None), ScanLimits { matches: 128, bytes: 8192 });
-    assert_eq!(search_paths(&response, "read.rs", &scan).unwrap(), ["a.rs", "b.rs"]);
-    let failed = airk_core::service::ControlResponse::ToolResult { result: json!({"isError": true}) };
+    let scan = ScanBudget::new(
+        StopToken::new(&cancel, None),
+        ScanLimits {
+            matches: 128,
+            bytes: 8192,
+        },
+    );
+    assert_eq!(
+        search_paths(&response, "read.rs", &scan).unwrap(),
+        ["a.rs", "b.rs"]
+    );
+    let failed = airk_core::service::ControlResponse::ToolResult {
+        result: json!({"isError": true}),
+    };
     assert!(search_paths(&failed, "read.rs", &scan).unwrap().is_empty());
 }
 
@@ -751,7 +946,11 @@ fn sweep_limits(source: &str, first: u32, last: u32) -> Option<String> {
 
 #[test]
 fn sweep_cfg_dead_writer_is_silent() {
-    assert!(sweep_limits(SWEEP_WORKER, 11, 16).unwrap().contains("--heap-bytes"));
+    assert!(
+        sweep_limits(SWEEP_WORKER, 11, 16)
+            .unwrap()
+            .contains("--heap-bytes")
+    );
     let writer = "        cmd.arg(\"--heap-bytes\")";
     let inactive = SWEEP_WORKER.replace(writer, &format!("        #[cfg(any())]\n{writer}"));
     assert!(sweep_limits(&inactive, 11, 17).is_none());
@@ -813,15 +1012,33 @@ fn sweep_destructure_local_is_silent() {
 fn sweep_duration_aliases_and_shadowing_do_not_supply_standard_units() {
     let tree = tempfile::tempdir().unwrap();
     for (header, expression) in [
-        ("use std::time::{Duration as StdDuration};", "Duration::from_secs(child.delay_ms)"),
-        ("use std::time::{Instant as Duration};", "Duration::from_secs(child.delay_ms)"),
-        ("mod r#std {}", "std::time::Duration::from_secs(child.delay_ms)"),
-        ("use other_crate as std;", "std::time::Duration::from_secs(child.delay_ms)"),
-        ("use std::time::Duration;", "{ use another_clock::Duration; Duration::from_secs(child.delay_ms) }"),
+        (
+            "use std::time::{Duration as StdDuration};",
+            "Duration::from_secs(child.delay_ms)",
+        ),
+        (
+            "use std::time::{Instant as Duration};",
+            "Duration::from_secs(child.delay_ms)",
+        ),
+        (
+            "mod r#std {}",
+            "std::time::Duration::from_secs(child.delay_ms)",
+        ),
+        (
+            "use other_crate as std;",
+            "std::time::Duration::from_secs(child.delay_ms)",
+        ),
+        (
+            "use std::time::Duration;",
+            "{ use another_clock::Duration; Duration::from_secs(child.delay_ms) }",
+        ),
     ] {
         let source = retry_source(header, expression);
         if let Some(text) = retry(tree.path(), &source) {
-            assert!(!text.contains("reads `delay_ms` (milliseconds) as seconds"), "{text}");
+            assert!(
+                !text.contains("reads `delay_ms` (milliseconds) as seconds"),
+                "{text}"
+            );
         }
     }
 }
@@ -842,7 +1059,9 @@ fn sweep_generic_type_and_raw_local_do_not_supply_a_boundary() {
         .replace("fn spawn(limits:", "fn spawn<WorkerLimits>(limits:");
     assert!(sweep_limits(&generic, 10, 16).is_none());
 
-    let source = format!("{SWEEP_WORKER}\nmod alternate {{ pub struct r#WorkerLimits {{ heap_bytes: u64 }} }}");
+    let source = format!(
+        "{SWEEP_WORKER}\nmod alternate {{ pub struct r#WorkerLimits {{ heap_bytes: u64 }} }}"
+    );
     assert!(sweep_limits(&source, 11, 16).is_none());
 }
 
@@ -873,15 +1092,25 @@ fn an_import_of_an_unrelated_type_cannot_supply_the_producer() {
         "use another_worker::Limits as WorkerLimits;",
         "use another_worker::*;",
     ] {
-        put(tree.path(), SETTINGS, &SETTINGS_SOURCE.replace("use worker::WorkerLimits;", import));
-        assert!(run(tree.path(), spawn_read(LIMITS_SOURCE), &[ENV], follow()).is_none(), "{import}");
+        put(
+            tree.path(),
+            SETTINGS,
+            &SETTINGS_SOURCE.replace("use worker::WorkerLimits;", import),
+        );
+        assert!(
+            run(tree.path(), spawn_read(LIMITS_SOURCE), &[ENV], follow()).is_none(),
+            "{import}"
+        );
     }
 }
 
 #[test]
 fn qualified_lookalike_field_type_does_not_bind_a_local_declaration() {
     let tree = worktree();
-    let source = LIMITS_SOURCE.replace("limits: WorkerLimits", "limits: another_worker::WorkerLimits");
+    let source = LIMITS_SOURCE.replace(
+        "limits: WorkerLimits",
+        "limits: another_worker::WorkerLimits",
+    );
     put(tree.path(), LIMITS, &source);
     assert!(run(tree.path(), spawn_read(&source), &[ENV], follow()).is_none());
 }
@@ -906,12 +1135,26 @@ fn sweep_second_closure_parameter_shadows_the_writer_receiver() {
     };
     run((), other);"##,
     );
-    let live = source.replace("|_: (), limits: OtherLimits|", "|_: (), _other: OtherLimits|");
-    assert!(sweep_limits(&live, 12, 20).unwrap().contains("--heap-bytes"));
+    let live = source.replace(
+        "|_: (), limits: OtherLimits|",
+        "|_: (), _other: OtherLimits|",
+    );
+    assert!(
+        sweep_limits(&live, 12, 20)
+            .unwrap()
+            .contains("--heap-bytes")
+    );
     assert!(sweep_limits(&source, 12, 20).is_none());
 
     let local = live
         .replace("limits: WorkerLimits, other:", "other:")
-        .replace("    if input", "    let limits = WorkerLimits::DEFAULT;\n    if input");
-    assert!(sweep_limits(&local, 12, 21).unwrap().contains("--heap-bytes"));
+        .replace(
+            "    if input",
+            "    let limits = WorkerLimits::DEFAULT;\n    if input",
+        );
+    assert!(
+        sweep_limits(&local, 12, 21)
+            .unwrap()
+            .contains("--heap-bytes")
+    );
 }

@@ -1015,10 +1015,13 @@ impl<'a> Store<'a> {
                 "blob" => Kind::Blob,
                 _ => return Err(Error::Unsupported),
             };
-            return self.verify_object(id, Object {
-                kind,
-                body: body.to_vec(),
-            });
+            return self.verify_object(
+                id,
+                Object {
+                    kind,
+                    body: body.to_vec(),
+                },
+            );
         }
         if self.packs.is_none() {
             self.load_packs()?;
@@ -1058,7 +1061,10 @@ impl<'a> Store<'a> {
     }
 
     pub(super) fn commit_proof(&self, id: Id) -> Option<VerifiedCommitId> {
-        self.verified.as_ref()?.contains(&id).then_some(VerifiedCommitId(id))
+        self.verified
+            .as_ref()?
+            .contains(&id)
+            .then_some(VerifiedCommitId(id))
     }
 
     fn load_packs(&mut self) -> Result<()> {

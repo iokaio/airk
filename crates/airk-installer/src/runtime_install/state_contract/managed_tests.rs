@@ -297,7 +297,9 @@ fn a_marker_changed_during_the_registry_wait_is_not_reported() -> Result<()> {
     let fixture = fixture(managed::ManagedLifecycle::UserOnDemand, false)?;
     let path = fixture.control.join(MARKER);
     let original = fs::read(&path)?;
-    assert!(read_with_namespace(&fixture.root, &fixture.control, || Ok(fixture.namespace))?.is_some());
+    assert!(
+        read_with_namespace(&fixture.root, &fixture.control, || Ok(fixture.namespace))?.is_some()
+    );
     let replaced = read_with_namespace(&fixture.root, &fixture.control, || {
         // Still a valid marker with the same fields, but not the one read before the wait.
         fs::write(&path, [original.as_slice(), b" "].concat())?;

@@ -422,17 +422,12 @@ pub(crate) fn hooks_at(
                 json!({"schema": 1, "client": name, "file": file, "action": action, "changed": false}),
             );
         }
-        let changed = config::edit_file_for(
-            config::EditOperation::Remove,
-            file,
-            None,
-            false,
-            |source| {
+        let changed =
+            config::edit_file_for(config::EditOperation::Remove, file, None, false, |source| {
                 let source = checked_hook_source(observed.as_deref(), source)?;
                 config::hooks::remove(flavor, source)
-            },
-        )
-        .map_err(|error| edit_failed_at(error, file, None))?;
+            })
+            .map_err(|error| edit_failed_at(error, file, None))?;
         return Ok(
             json!({"schema": 1, "client": name, "file": file, "action": action, "changed": changed}),
         );

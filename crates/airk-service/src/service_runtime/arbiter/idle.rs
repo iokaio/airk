@@ -113,13 +113,26 @@ pub(super) struct UseStart {
 
 /// Claim a Ready stage under the same lock as idle unload, preserving any cold reload marker.
 pub(super) fn try_resident_use(shared: &Arc<Mutex<lifecycle::State>>) -> Result<Option<UseGuard>> {
-    let mut state = shared.lock().map_err(|_| anyhow::anyhow!("Arbiter lifecycle unavailable"))?;
-    if state.busy || state.stopping || state.idle.in_flight != 0 || state.phase != Availability::Ready || state.idle.unloaded.is_some() {
+    let mut state = shared
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Arbiter lifecycle unavailable"))?;
+    if state.busy
+        || state.stopping
+        || state.idle.in_flight != 0
+        || state.phase != Availability::Ready
+        || state.idle.unloaded.is_some()
+    {
         return Ok(None);
     }
-    state.idle.in_flight = state.idle.in_flight.checked_add(1).context("Arbiter call count exhausted")?;
+    state.idle.in_flight = state
+        .idle
+        .in_flight
+        .checked_add(1)
+        .context("Arbiter call count exhausted")?;
     state.idle.last_use = Instant::now();
-    Ok(Some(UseGuard { shared: Arc::downgrade(shared) }))
+    Ok(Some(UseGuard {
+        shared: Arc::downgrade(shared),
+    }))
 }
 
 pub(super) fn begin_use(shared: &Arc<Mutex<lifecycle::State>>) -> Result<UseStart> {
@@ -443,7 +456,11 @@ mod tests {
         assert!(try_resident_use(&shared)?.is_none());
         assert_eq!(shared.lock().unwrap().idle.in_flight, 1);
         drop(guard);
-        { let mut state = shared.lock().unwrap(); state.phase = Availability::Disabled; state.idle.unloaded = Some(profile); }
+        {
+            let mut state = shared.lock().unwrap();
+            state.phase = Availability::Disabled;
+            state.idle.unloaded = Some(profile);
+        }
         assert!(try_resident_use(&shared)?.is_none());
         let state = shared.lock().unwrap();
         assert_eq!(state.idle.in_flight, 0);

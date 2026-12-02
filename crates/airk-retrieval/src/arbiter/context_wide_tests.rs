@@ -35,7 +35,11 @@ fn cases() -> Result<Vec<(String, ContextResponseV2)>> {
 /// One literal read and `targets` stated-target reads anchored on the record's first hit.
 fn choices(record: &EvidenceRecord, targets: u8) -> Result<Vec<ReadChoice>> {
     let hit: Hit = serde_json::from_value(record.canonical_result["hits"][0].clone())?;
-    let (path, start, end) = (&hit.citation.path, hit.citation.start_line, hit.citation.end_line);
+    let (path, start, end) = (
+        &hit.citation.path,
+        hit.citation.start_line,
+        hit.citation.end_line,
+    );
     let literal = SourceLiteral {
         record: record.id,
         path: path.clone(),
@@ -52,8 +56,15 @@ fn choices(record: &EvidenceRecord, targets: u8) -> Result<Vec<ReadChoice>> {
     for n in 0..targets {
         reads.push(ReadChoice {
             id: Sha256Digest::from_bytes([41 + n; 32]),
-            operation: if n % 2 == 0 { NativeRead::Context } else { NativeRead::Definitions },
-            target: format!("Read the whole indexed chunk of {path} at {path}:{start}-{}", end + usize::from(n)),
+            operation: if n % 2 == 0 {
+                NativeRead::Context
+            } else {
+                NativeRead::Definitions
+            },
+            target: format!(
+                "Read the whole indexed chunk of {path} at {path}:{start}-{}",
+                end + usize::from(n)
+            ),
         });
     }
     Ok(reads)
@@ -68,7 +79,8 @@ fn option_b_render_equals_the_product_prompt_on_every_fixture_case() -> Result<(
             let reads = choices(record, targets)?;
             let product =
                 context_action::build_roster(&case.question, &record.scope, &case.records, &reads)?;
-            let official = context_action::prompt_from_parts(&case.question, &case.records, &reads, &product)?;
+            let official =
+                context_action::prompt_from_parts(&case.question, &case.records, &reads, &product)?;
             let rendered = context_wide::render(&case.question, &case.records, &reads, &product)?;
             assert_eq!(
                 serde_json::to_value(&rendered)?,
@@ -97,20 +109,29 @@ fn option_b_rosters_render_literal_and_target_rows_and_every_card() -> Result<()
                 &eligible,
             )?;
             assert_eq!(wide.policy, context_wide::policy_digest()?, "{name}");
-            assert_eq!(wide.basis.read_choices_scored.len(), reads_offered, "{name}");
+            assert_eq!(
+                wide.basis.read_choices_scored.len(),
+                reads_offered,
+                "{name}"
+            );
             assert_eq!(wide.cards.len(), cards, "{name}");
             let prompt = context_wide::render(&case.question, &case.records, &reads, &wide)?;
             assert_eq!(prompt.candidates.len(), wide.cards.len());
             assert_eq!(prompt.policy, wide.policy);
             assert_eq!(prompt.question, context_action::ACTION_QUESTION);
             let state: Value = serde_json::from_str(&prompt.state)?;
-            let rows = state["verified_reads"].as_array().context("verified reads")?;
+            let rows = state["verified_reads"]
+                .as_array()
+                .context("verified reads")?;
             assert_eq!(rows.len(), reads_offered);
             assert_eq!(rows[0][0], "literal");
             assert_eq!(rows[0][6], "Native Answer");
             assert!(rows[1..].iter().all(|row| row[0] == "target"));
             // The product owner refuses an option-B roster.
-            assert!(context_action::prompt_from_parts(&case.question, &case.records, &reads, &wide).is_err());
+            assert!(
+                context_action::prompt_from_parts(&case.question, &case.records, &reads, &wide)
+                    .is_err()
+            );
         }
     }
     Ok(())

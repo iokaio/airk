@@ -100,8 +100,14 @@ fn lookup_reply(result_count: usize, total: usize) -> FindReply {
 
 #[test]
 fn lookup_refuses_a_full_page_even_when_the_total_matches() {
-    assert!(lookup_is_complete(&lookup_reply(LOOKUP_LIMIT - 1, LOOKUP_LIMIT - 1)));
-    assert!(!lookup_is_complete(&lookup_reply(LOOKUP_LIMIT, LOOKUP_LIMIT)));
+    assert!(lookup_is_complete(&lookup_reply(
+        LOOKUP_LIMIT - 1,
+        LOOKUP_LIMIT - 1
+    )));
+    assert!(!lookup_is_complete(&lookup_reply(
+        LOOKUP_LIMIT,
+        LOOKUP_LIMIT
+    )));
 }
 
 #[test]

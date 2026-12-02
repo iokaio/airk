@@ -134,11 +134,17 @@ impl Layers {
                     layers.keyword_searches = (count > 0).then_some(count);
                 }
                 _ if token.starts_with("focus_keep=") => {
-                    ensure!(valued.insert("focus_keep"), "focus_keep is given more than once");
+                    ensure!(
+                        valued.insert("focus_keep"),
+                        "focus_keep is given more than once"
+                    );
                     layers.focus_keep = Some(number("focus_keep=", 1..=16)? as u8);
                 }
                 _ if token.starts_with("kept=") => {
-                    ensure!(valued.insert("focus_keep"), "focus_keep is given more than once");
+                    ensure!(
+                        valued.insert("focus_keep"),
+                        "focus_keep is given more than once"
+                    );
                     layers.focus_keep = Some(number("kept=", 1..=16)? as u8);
                 }
                 _ if token.starts_with("pool=") => {
@@ -185,7 +191,11 @@ impl Layers {
             names.push(format!("focus_keep={kept}"));
         }
         if let Some(milli) = self.focus_threshold_milli {
-            names.push(format!("focus_threshold={}.{:03}", milli / 1000, milli % 1000));
+            names.push(format!(
+                "focus_threshold={}.{:03}",
+                milli / 1000,
+                milli % 1000
+            ));
         }
         if let Some(pool) = self.pool_size {
             names.push(format!("pool={pool}"));
@@ -469,8 +479,7 @@ pub(crate) fn identifiers(text: &str, limit: usize) -> Vec<String> {
             // In `a::b` the last segment is the item; earlier segments count
             // only when they name a type, never a lowercase module path.
             let accepted = if path {
-                plain
-                    && (index + 1 == segments.len() || name.as_bytes()[0].is_ascii_uppercase())
+                plain && (index + 1 == segments.len() || name.as_bytes()[0].is_ascii_uppercase())
             } else if quoted {
                 plain
             } else {
@@ -586,7 +595,10 @@ pub(crate) fn project_folder(path: &str) -> Option<String> {
 pub(crate) fn in_project(path: &str, candidate: &str) -> bool {
     let folder = candidate.rsplit_once('/').map_or("", |(folder, _)| folder);
     project_folder(path).is_some_and(|project| {
-        folder == project || folder.strip_prefix(project.as_str()).is_some_and(|rest| rest.starts_with('/'))
+        folder == project
+            || folder
+                .strip_prefix(project.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
     })
 }
 
@@ -649,16 +661,20 @@ pub(crate) fn governing_candidates(path: &str) -> Vec<String> {
     }
     folders
         .into_iter()
-        .flat_map(|folder| {
-            ["CONTRACT.md", "README.md"].map(|name| format!("{folder}/{name}"))
-        })
+        .flat_map(|folder| ["CONTRACT.md", "README.md"].map(|name| format!("{folder}/{name}")))
         .filter(|candidate| candidate != path)
         .collect()
 }
 
 /// The words Context sees for each read, ending in the anchor's location so
 /// the next-read parser still finds a range after the last `:`.
-pub(crate) fn target(kind: FollowUp, subject: &str, path: &str, start: usize, end: usize) -> String {
+pub(crate) fn target(
+    kind: FollowUp,
+    subject: &str,
+    path: &str,
+    start: usize,
+    end: usize,
+) -> String {
     let words = match kind {
         FollowUp::Initial => format!("Search the index for: {subject}"),
         FollowUp::WholeChunk => format!("Read the whole indexed chunk of {path}"),
@@ -807,7 +823,12 @@ pub(crate) fn distinct_files_first(paths: &[&str]) -> Vec<usize> {
     let mut round = 0usize;
     while order.len() < paths.len() {
         for (index, path) in paths.iter().enumerate() {
-            if paths[..index].iter().filter(|earlier| *earlier == path).count() == round {
+            if paths[..index]
+                .iter()
+                .filter(|earlier| *earlier == path)
+                .count()
+                == round
+            {
                 order.push(index);
             }
         }
@@ -827,7 +848,10 @@ pub(crate) fn focus_window(text: &str, question: &str, pair_tokens: usize) -> (u
     let names = identifiers(question, 8);
     let mut start = 0;
     if text.len() > budget
-        && let Some(found) = names.iter().filter_map(|name| text.find(name.as_str())).min()
+        && let Some(found) = names
+            .iter()
+            .filter_map(|name| text.find(name.as_str()))
+            .min()
     {
         start = text[..found].rfind('\n').map_or(0, |line| line + 1);
     }
@@ -845,10 +869,10 @@ pub(crate) fn focus_window(text: &str, question: &str, pair_tokens: usize) -> (u
     (start, end)
 }
 
-pub(crate) mod plan;
 #[cfg(test)]
 mod cs3_tests;
 #[cfg(test)]
 mod gathering_tests;
+pub(crate) mod plan;
 #[cfg(test)]
 mod tests;

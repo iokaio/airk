@@ -6,8 +6,8 @@ mod tests;
 
 use super::{
     Context, HookReason, HookReply, Hooks, Policy, Sessions, receipts,
-    render::{VerifiedFact, VerifiedInvocationFact}, repro,
-    settings,
+    render::{VerifiedFact, VerifiedInvocationFact},
+    repro, settings,
 };
 
 enum AfterReadFact<'a> {

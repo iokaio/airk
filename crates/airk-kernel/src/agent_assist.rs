@@ -23,11 +23,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 // The two agent tools (Phase 4, decisions A9 to A12).
 mod find;
+mod hook_ranking;
 mod live;
 mod map;
 mod python;
 mod related;
-mod hook_ranking;
 
 /// Bytes of one test file's extracted text that are scanned.
 const MAX_TEST_BYTES: usize = 512 * 1024;
@@ -70,7 +70,11 @@ pub(crate) fn assist() -> std::sync::Arc<settings::AssistSettings> {
 }
 
 pub(crate) fn caller() -> Caller {
-    ASSIST.with(|cell| cell.borrow().as_ref().map_or(Caller::Tool, |(_, caller)| *caller))
+    ASSIST.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map_or(Caller::Tool, |(_, caller)| *caller)
+    })
 }
 
 pub(crate) fn stamp() -> Option<airk_core::agent_assist::hook::SettingsStamp> {
@@ -121,10 +125,13 @@ impl Kernel {
             schema: TESTS_SCHEMA.into(),
             hook_publication: if matches!(caller(), Caller::Hook { .. }) {
                 Some(find::revision(&read)?)
-            } else { None },
+            } else {
+                None
+            },
             hook_ranking: None,
             target: target.clone(),
-            target_hash: matches!(caller(), Caller::Hook { .. }).then(|| compact.content_hash.clone()),
+            target_hash: matches!(caller(), Caller::Hook { .. })
+                .then(|| compact.content_hash.clone()),
             role,
             language: language.clone(),
             catalog_entry: String::new(),
@@ -389,7 +396,9 @@ impl Kernel {
         links: &mut [TestLink],
     ) -> Result<()> {
         use airk_ingest::syntax::csharp_references::{static_members, verified_calls};
-        let Some(text) = retained_text(read, source)? else { return Ok(()) };
+        let Some(text) = retained_text(read, source)? else {
+            return Ok(());
+        };
         let mut members = static_members(&text);
         members.retain(|m| symbols.contains(&m.name));
         let classes: BTreeSet<_> = members.iter().map(|m| m.class.clone()).collect();
@@ -399,16 +408,29 @@ impl Kernel {
             let page = read.lookup_paths(Lookup::FactName(&class), "", None, 16)?;
             let mut unique = page.next_after.is_none() && page.paths.contains(&source.path);
             for path in page.paths.iter().filter(|path| **path != source.path) {
-                if !unique { break; }
+                if !unique {
+                    break;
+                }
                 let other = self.current_artifact(read, path, false)?;
-                unique = !other.facts.iter().any(|f| f.kind == "definition" && f.name == class);
+                unique = !other
+                    .facts
+                    .iter()
+                    .any(|f| f.kind == "definition" && f.name == class);
             }
-            if !unique { members.retain(|m| m.class != class); }
+            if !unique {
+                members.retain(|m| m.class != class);
+            }
         }
-        if members.is_empty() { return Ok(()) }
+        if members.is_empty() {
+            return Ok(());
+        }
         for link in links {
-            if link.framework.as_deref() != Some("xunit") || link.tests.is_empty() { continue; }
-            let Some(file) = read.artifact(&link.path)? else { continue };
+            if link.framework.as_deref() != Some("xunit") || link.tests.is_empty() {
+                continue;
+            }
+            let Some(file) = read.artifact(&link.path)? else {
+                continue;
+            };
             if let Some(text) = retained_text(read, &file)? {
                 link.verified_references = verified_calls(&text, &members, &link.tests);
             }
@@ -689,7 +711,10 @@ fn package_name(text: &str) -> Option<String> {
 
 fn usable_name(name: &str) -> bool {
     name.len() >= min_name()
-        && !assist().covering_common_names.iter().any(|common| common == name)
+        && !assist()
+            .covering_common_names
+            .iter()
+            .any(|common| common == name)
         && name
             .chars()
             .next()

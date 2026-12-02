@@ -399,8 +399,8 @@ impl StageOwner {
                     return Ok(Some(advice));
                 }
                 let policy_started = Instant::now();
-                let option_b =
-                    request.roster.policy == airk_retrieval::arbiter::context_wide::policy_digest()?;
+                let option_b = request.roster.policy
+                    == airk_retrieval::arbiter::context_wide::policy_digest()?;
                 advice.outcome=match airk_retrieval::arbiter::context_wide::selected_action_for(&scored.scores,&request.roster,&calibration) {
                     Ok(Some(card))=>Outcome::Accepted {decision:Decision::ContextAction(card)},
                     Ok(None) if option_b=>Outcome::Abstained {reason:"Option B: no Read card was offered, the best Read tied another Read, or the calibration did not accept it at its margin over the next Read.".into()},

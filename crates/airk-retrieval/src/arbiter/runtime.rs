@@ -867,9 +867,7 @@ impl Scorer {
                     #[cfg(all(feature = "test-support", windows, target_arch = "x86_64"))]
                     if let (
                         Some(observed),
-                        Some(airk_core::arbiter::device::PlacementPolicy::BoundedHybrid {
-                            policy,
-                        }),
+                        Some(airk_core::arbiter::device::PlacementPolicy::BoundedHybrid { policy }),
                     ) = (
                         _verified,
                         profile

@@ -519,7 +519,8 @@ impl CommandResultObservation {
                 ResultFormat::VstestConsoleText | ResultFormat::PytestTerminalText
             )
         {
-            return self.finish_validation(self.cargo_lib_rebuild.is_none() && console::valid(self));
+            return self
+                .finish_validation(self.cargo_lib_rebuild.is_none() && console::valid(self));
         }
         let named: usize = self.targets.iter().map(|row| row.named.len()).sum();
         let unique: BTreeSet<_> = self.targets.iter().map(|row| &row.identity).collect();

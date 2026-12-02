@@ -162,7 +162,8 @@ fn select<'a>(
     let named = |tag: &str| -> Option<bool> {
         for item in budget.iter(names) {
             let name = item.ok()?;
-            if name.rsplit_once("::")
+            if name
+                .rsplit_once("::")
                 .map_or(name.as_str(), |(_, last)| last)
                 .rsplit('.')
                 .next()
@@ -379,7 +380,10 @@ fn paths(
 ) -> Option<(Vec<IndexedFile>, bool)> {
     let mut complete = !reply.truncated
         && reply.hits.len() < SEARCH_LIMIT
-        && reply.execution.as_ref().is_none_or(|execution| !execution.incomplete);
+        && reply
+            .execution
+            .as_ref()
+            .is_none_or(|execution| !execution.incomplete);
     let mut out: Vec<IndexedFile> = Vec::new();
     for hit in budget.iter(&reply.hits) {
         let hit = hit.ok()?;
@@ -645,7 +649,15 @@ fn finish(
         fixtures: true,
         policies: true,
     };
-    finish_covered(root, candidate, fixture_files, policy_files, complete, wording, budget)
+    finish_covered(
+        root,
+        candidate,
+        fixture_files,
+        policy_files,
+        complete,
+        wording,
+        budget,
+    )
 }
 
 fn finish_covered(

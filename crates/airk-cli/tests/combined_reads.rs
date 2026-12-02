@@ -558,7 +558,8 @@ impl Fixture {
                     };
                     ensure!(
                         !configuration_error
-                            && observation.configuration.memory_bytes == Some(THREE_READER_MEMORY_BYTES)
+                            && observation.configuration.memory_bytes
+                                == Some(THREE_READER_MEMORY_BYTES)
                             && observation.resident_limit >= 3,
                         "fixture lacks explicit three-reader capacity: {}",
                         serde_json::to_string(&observation)?
@@ -4973,7 +4974,9 @@ async fn agent_reads_use_the_configured_scope_or_a_workspace_default() -> Result
     let catalog = mcp.request(2, "tools/list", json!({}))?;
     let names = listed_tools(&catalog)?;
     ensure!(
-        !names.contains(&"list_scopes".to_owned()) && !names.contains(&"search_passages".to_owned()) && names.contains(&"find_code".to_owned()),
+        !names.contains(&"list_scopes".to_owned())
+            && !names.contains(&"search_passages".to_owned())
+            && names.contains(&"find_code".to_owned()),
         "{catalog}"
     );
     let search = catalog["result"]["tools"]
@@ -4983,8 +4986,17 @@ async fn agent_reads_use_the_configured_scope_or_a_workspace_default() -> Result
         .find(|tool| tool["name"] == "find_code")
         .context("search tool")?;
     let properties = &search["inputSchema"]["properties"];
-    for field in ["index_ids", "index_set_ids", "workspace", "project", "project_ids"] {
-        ensure!(properties.get(field).is_none(), "{field} advertised: {search}");
+    for field in [
+        "index_ids",
+        "index_set_ids",
+        "workspace",
+        "project",
+        "project_ids",
+    ] {
+        ensure!(
+            properties.get(field).is_none(),
+            "{field} advertised: {search}"
+        );
     }
     let arguments = json!({"query":"boundaryneedle","limit":8});
     let with = |key: &str, value: Value| {
@@ -5012,8 +5024,15 @@ async fn agent_reads_use_the_configured_scope_or_a_workspace_default() -> Result
     let read = configured.call(2, "find_code", arguments.clone())?;
     ensure!(read["result"]["isError"] != true, "{read}");
     let configured_body = body(&read["result"])?;
-    assert_eq!(configured_body["read_scope"]["source"], "configured", "{configured_body}");
-    assert_eq!(configured_body["read_scope"]["name"], json!(index), "{configured_body}");
+    assert_eq!(
+        configured_body["read_scope"]["source"], "configured",
+        "{configured_body}"
+    );
+    assert_eq!(
+        configured_body["read_scope"]["name"],
+        json!(index),
+        "{configured_body}"
+    );
     let piped = pipe_read(
         &f,
         open_selection(&[index.as_str()], &[]),
@@ -5902,7 +5921,10 @@ async fn a_repeated_answer_in_one_service_is_the_reply_its_job_table_kept() -> R
     };
     let first = typed(&replies[0])?;
     ensure!(
-        first["ticket"].is_null() && first["parts"].as_array().is_some_and(|parts| !parts.is_empty()),
+        first["ticket"].is_null()
+            && first["parts"]
+                .as_array()
+                .is_some_and(|parts| !parts.is_empty()),
         "the first call is a complete answer: {first}"
     );
     ensure!(
@@ -5982,7 +6004,10 @@ impl HeldJob {
         tokio::time::timeout(GATE_WAIT, self.stream.read_line(&mut line))
             .await
             .context("the maker's session did not end under the deadline")??;
-        ensure!(line.trim() == "maker-closed", "unexpected gate line {line:?}");
+        ensure!(
+            line.trim() == "maker-closed",
+            "unexpected gate line {line:?}"
+        );
         Ok(())
     }
     async fn release(mut self) -> Result<()> {
@@ -6074,7 +6099,12 @@ async fn answer_jobs_outlive_their_makers_session_and_are_recovered_by_their_han
     held.release().await?;
     // A new connection recovers the result by the handle alone.
     let recovered = body(
-        &context_pipe_once(&f, selection(), &with(question, json!({"continuation":job}))).await?,
+        &context_pipe_once(
+            &f,
+            selection(),
+            &with(question, json!({"continuation":job})),
+        )
+        .await?,
     )?;
     complete(&recovered)?;
     ensure!(
@@ -6098,7 +6128,10 @@ async fn answer_jobs_outlive_their_makers_session_and_are_recovered_by_their_han
         &context_pipe_once(
             &f,
             selection(),
-            &with("boundaryneedle queued", json!({"fresh":true,"wait_ms":3_000})),
+            &with(
+                "boundaryneedle queued",
+                json!({"fresh":true,"wait_ms":3_000}),
+            ),
         )
         .await?,
     )?;
@@ -6173,7 +6206,10 @@ async fn a_combined_answer_refuses_job_options_it_cannot_honour() -> Result<()> 
         )
         .await?;
         let ControlResponse::ToolResult { result } = response else {
-            anyhow::bail!("{extra}: not a tool result: {}", serde_json::to_string(&response)?)
+            anyhow::bail!(
+                "{extra}: not a tool result: {}",
+                serde_json::to_string(&response)?
+            )
         };
         ensure!(result["isError"] == true, "{extra}: answered: {result}");
         let body = &result["structuredContent"];
@@ -6186,7 +6222,10 @@ async fn a_combined_answer_refuses_job_options_it_cannot_honour() -> Result<()> 
     let mut fresh = base.clone();
     fresh["fresh"] = json!(true);
     let answered = context_pipe_once(&f, combined(), &fresh).await?;
-    ensure!(answered["isError"] != true, "a fresh combined Answer answers: {answered}");
+    ensure!(
+        answered["isError"] != true,
+        "a fresh combined Answer answers: {answered}"
+    );
     f.assert_sources_unchanged()
 }
 #[tokio::test]

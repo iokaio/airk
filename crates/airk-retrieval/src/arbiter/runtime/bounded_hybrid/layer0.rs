@@ -686,11 +686,7 @@ pub(super) fn validate_output_abi(session: &Session, cut: Layer0Cut) -> Result<(
         "layer-0 diagnostic output count differs"
     );
     for &(name, width) in cut.taps() {
-        let batch = if fixed_tap_batch(name) {
-            1
-        } else {
-            -1
-        };
+        let batch = if fixed_tap_batch(name) { 1 } else { -1 };
         ensure!(
             session.outputs.iter().any(|output| output.name == name
                 && matches!(&output.output_type, ValueType::Tensor { ty, shape, .. }

@@ -67,7 +67,11 @@ async fn actual_remote_bridge_selection_help_preserves_full_native_refusal_and_t
         .await?;
     // Question 29 (28 November 2026): MCP offers help as airk_help; the bridge does not refuse it.
     let text = serde_json::to_string(&reply.structured_content).unwrap_or_default()
-        + &reply.content.iter().filter_map(|c| c.as_text().map(|t| t.text.clone())).collect::<String>();
+        + &reply
+            .content
+            .iter()
+            .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+            .collect::<String>();
     assert!(!text.contains("UNKNOWN_TOOL"), "{text}");
     selected.failed.store(true, Ordering::SeqCst);
     let reply = call_observed(selected.as_ref(), "airk_status".into(), Default::default()).await?;
@@ -129,8 +133,12 @@ async fn actual_remote_and_cli_boundaries_preserve_typed_retry_and_unknown_dispa
         let mcp = client
             .call_tool(CallToolRequestParams::new("airk_find_code"))
             .await?;
-        let cli =
-            call_observed(backend.as_ref(), "airk_find_code".into(), Default::default()).await?;
+        let cli = call_observed(
+            backend.as_ref(),
+            "airk_find_code".into(),
+            Default::default(),
+        )
+        .await?;
         // The SDK's default client negotiates 2025-11-25. Only its complete
         // protocol discriminator differs from a direct constructor result.
         let mut expected = rmcp::model::ServerResult::CallToolResult(serde_json::from_value(cli)?);

@@ -143,7 +143,11 @@ pub(crate) fn write_receipt(
     // A resumed receipt may contain HTTPS-era steps. Keep the predecessor
     // history readable while writing only current phases to the active receipt.
     let mut current;
-    let receipt = if receipt.steps.iter().any(|step| step.phase.is_legacy_trust()) {
+    let receipt = if receipt
+        .steps
+        .iter()
+        .any(|step| step.phase.is_legacy_trust())
+    {
         current = receipt.clone();
         current.steps.retain(|step| !step.phase.is_legacy_trust());
         &current

@@ -317,7 +317,8 @@ impl crate::Kernel {
             layers,
         )?;
         #[cfg(feature = "local-inference")]
-        let mut context_gate = software::plan::ContextGate::with_deadline(layers.device, layers.deadline_strict);
+        let mut context_gate =
+            software::plan::ContextGate::with_deadline(layers.device, layers.deadline_strict);
         #[cfg(not(feature = "local-inference"))]
         let _ = (&ordinals, token_limit, &parent_budget);
         let initial_reason = initial_reason(

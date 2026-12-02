@@ -48,7 +48,11 @@ impl AnswerJobAuthority for Authority {
         if let Ok(mut attempts) = self.attempts.lock() {
             attempts.push(remaining);
         }
-        let count = self.attempts.lock().map(|attempts| attempts.len()).unwrap_or(0);
+        let count = self
+            .attempts
+            .lock()
+            .map(|attempts| attempts.len())
+            .unwrap_or(0);
         Ok(airk_core::read_attempt::ReadAttemptBudget {
             schema: 1,
             request_id: Incarnation::from_bytes([u8::try_from(count).unwrap_or(u8::MAX); 16]),
@@ -58,7 +62,9 @@ impl AnswerJobAuthority for Authority {
                 airk_core::read_attempt::ReadClock::UnixMonotonic
             },
             expires_monotonic_ns: u64::MAX / 2,
-            remaining_ns: u64::try_from(remaining.as_nanos()).unwrap_or(u64::MAX).max(1),
+            remaining_ns: u64::try_from(remaining.as_nanos())
+                .unwrap_or(u64::MAX)
+                .max(1),
             native_retry_expires_monotonic_ns: None,
         })
     }
@@ -74,7 +80,10 @@ fn a_failure_keeps_the_receipt_the_direct_path_renders_and_says_what_a_retry_may
     let refused = anyhow::Error::new(airk_core::scoped_reads::ScopeReadRefused);
     let own = failure(&refused);
     assert!(!own.retain && !own.not_run);
-    assert_eq!(rendered(&delivered_failure(own.payload)), rendered(&refused));
+    assert_eq!(
+        rendered(&delivered_failure(own.payload)),
+        rendered(&refused)
+    );
     // A refusal of the job path itself renders as its typed receipt.
     // Each says whether the job's reads ran (independent review, item 3): a
     // client told nothing was submitted may replay work that did run.
@@ -354,7 +363,11 @@ async fn a_reply_packed_to_its_limit_with_status_and_a_delivery_record_fits_the_
         );
         assert!(bytes <= MAX_ANSWER_RESPONSE_BYTES, "{mode:?}: {bytes}");
         let body: serde_json::Value = serde_json::from_str(&text)?;
-        assert_eq!(body["delivery"], serde_json::to_value(&delivery)?, "{mode:?}");
+        assert_eq!(
+            body["delivery"],
+            serde_json::to_value(&delivery)?,
+            "{mode:?}"
+        );
     }
     Ok(())
 }
@@ -445,7 +458,11 @@ async fn a_jobs_work_runs_on_its_own_kernel_and_attempt_after_its_maker_is_gone(
         rounds,
         [serde_json::json!({"kind":"rounds","requested":3,"applied":1,"reason":"queue_wait"})]
     );
-    let attempts = authority.attempts.lock().map(|a| a.clone()).unwrap_or_default();
+    let attempts = authority
+        .attempts
+        .lock()
+        .map(|a| a.clone())
+        .unwrap_or_default();
     assert_eq!(attempts.len(), 1, "one attempt of the job's own");
     assert!(
         attempts[0] > Duration::from_secs(60) && attempts[0] <= Duration::from_secs(120),
@@ -558,10 +575,15 @@ async fn a_job_past_its_deadline_quarantines_its_owner_and_holds_capacity_until_
     // The owner no longer counts it: a stuck job cannot hold the idle exit.
     assert_eq!(owner.jobs_in_flight(), 0);
     let receipt = rendered(&delivered_failure(failure.payload));
-    assert!(receipt.to_string().contains("answer_job_stuck"), "{receipt}");
+    assert!(
+        receipt.to_string().contains("answer_job_stuck"),
+        "{receipt}"
+    );
     // Its reads ran (and may still run): the receipt says so.
     let text: serde_json::Value = serde_json::from_str(
-        receipt["content"][0]["text"].as_str().expect("a text block"),
+        receipt["content"][0]["text"]
+            .as_str()
+            .expect("a text block"),
     )?;
     assert_eq!(text["error"]["query_submitted"], true, "{receipt}");
     // Its capacity is not free until the blocking work has returned.

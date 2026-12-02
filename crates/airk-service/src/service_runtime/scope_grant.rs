@@ -8,13 +8,13 @@
 //! The decision (`decide`) is pure over injected catalog observations; the
 //! registry reader (`check`) only gathers them. Every refusal is the existing
 //! `scoped_read_unavailable` code [V].
-use airk_store::service::registry::ServiceRegistry;
 use airk_core::{
     catalog_management::{CatalogEntity, CatalogItem},
     identity::{Incarnation, Sha256Digest, framed_digest},
     index_catalog::{CatalogRevision, MAX_SELECTION, unique_bounded},
     service::WindowScopeSelection,
 };
+use airk_store::service::registry::ServiceRegistry;
 use anyhow::Result;
 use std::{
     path::Path,

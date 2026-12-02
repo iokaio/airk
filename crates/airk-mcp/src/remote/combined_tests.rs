@@ -328,11 +328,7 @@ async fn actual_combined_mcp_and_public_routes_preserve_complete_native_results(
         .unwrap();
     // An agent never chooses scope (27 November 2026): MCP advertises no
     // selector and no query_scope; the connection's selection applies.
-    assert!(
-        find.input_schema["properties"]
-            .get("project_ids")
-            .is_none()
-    );
+    assert!(find.input_schema["properties"].get("project_ids").is_none());
     assert!(!catalog.iter().any(|tool| tool.name == "airk_query_scope"));
     let args = json!({"query":"Marker","project_ids":backend.selection.project_ids,"response_mode":"full"});
     // MCP offers only the two agent tools (decision A13, 28 November 2026): a

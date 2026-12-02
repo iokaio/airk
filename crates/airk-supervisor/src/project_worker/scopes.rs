@@ -538,10 +538,7 @@ impl airk_mcp::answer_jobs::AnswerJobAuthority for SessionJobAuthority {
     fn attempt(&self, deadline: Instant) -> Result<airk_core::read_attempt::ReadAttemptBudget> {
         let context = airk_mcp::read_attempt::ReadAttemptContext::new(deadline, Default::default())
             .with_read_ceiling(airk_core::read_attempt::MAX_ANSWER_READ_BUDGET);
-        airk_host::read_attempt::encode(
-            &context,
-            airk_kernel::service_broker::new_instance_id()?,
-        )
+        airk_host::read_attempt::encode(&context, airk_kernel::service_broker::new_instance_id()?)
     }
     fn stuck(&self) {
         if let Some(scope) = &self.execution {

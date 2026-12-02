@@ -102,7 +102,7 @@ fn csharp<'a>(text: &'a str, budget: &ScanBudget<'_>) -> Option<Vec<Token<'a>>> 
                         if conditional > MAX_DEPTH {
                             return None;
                         }
-                    },
+                    }
                     "endif" => conditional = conditional.checked_sub(1)?,
                     "elif" | "else" if conditional == 0 => return None,
                     _ => {}
@@ -271,7 +271,11 @@ pub(super) struct Source<'a> {
 }
 
 impl<'a> Source<'a> {
-    pub(super) fn parse(lang: Language, text: &'a CodeProjection, budget: &ScanBudget<'_>) -> Option<Self> {
+    pub(super) fn parse(
+        lang: Language,
+        text: &'a CodeProjection,
+        budget: &ScanBudget<'_>,
+    ) -> Option<Self> {
         let tokens = match lang {
             Language::CSharp => csharp(text.as_str(), budget)?,
             Language::Rust => rust_tokens(text.as_str(), budget)?,
@@ -349,9 +353,10 @@ impl<'a> Source<'a> {
             let at = item.ok()?;
             if matches!(self.at(at), "class" | "struct" | "record" | "enum")
                 && identifier(self.at(at + 1))
-                && let Some(open) = self.find((at + 2..self.tokens.len()).take(32), budget, |i| {
-                    matches!(self.at(i), "{" | ";" | "(" | "=")
-                })?
+                && let Some(open) =
+                    self.find((at + 2..self.tokens.len()).take(32), budget, |i| {
+                        matches!(self.at(i), "{" | ";" | "(" | "=")
+                    })?
                 && self.at(open) == "{"
             {
                 self.types.insert(open, self.at(at + 1));
@@ -369,9 +374,11 @@ impl<'a> Source<'a> {
             let body = match self.lang {
                 Language::CSharp if owner.is_some() && self.at(close + 1) == "{" => close + 1,
                 Language::Rust if self.before(name) == "fn" => {
-                    let Some(body) = self.find((close + 1..self.tokens.len()).take(64), budget, |i| {
-                        self.tokens[i].parent == scope && matches!(self.at(i), "{" | ";")
-                    })? else {
+                    let Some(body) =
+                        self.find((close + 1..self.tokens.len()).take(64), budget, |i| {
+                            self.tokens[i].parent == scope && matches!(self.at(i), "{" | ";")
+                        })?
+                    else {
                         continue;
                     };
                     if self.at(body) != "{" {
@@ -382,21 +389,27 @@ impl<'a> Source<'a> {
                 _ => continue,
             };
             let header = self.header_start(name, scope, budget)?..name;
-            let public = self.find(header.clone(), budget, |i| {
-                matches!(self.at(i), "pub" | "public")
-            })?.is_some();
-            let test = self.find(header, budget, |i| {
-                matches!(
-                    self.at(i),
-                    "Fact" | "Theory" | "Test" | "TestMethod" | "test"
-                ) && self.before(i) == "["
-                    && self.at(i + 1) == "]"
-            })?.is_some();
+            let public = self
+                .find(header.clone(), budget, |i| {
+                    matches!(self.at(i), "pub" | "public")
+                })?
+                .is_some();
+            let test = self
+                .find(header, budget, |i| {
+                    matches!(
+                        self.at(i),
+                        "Fact" | "Theory" | "Test" | "TestMethod" | "test"
+                    ) && self.before(i) == "["
+                        && self.at(i + 1) == "]"
+                })?
+                .is_some();
             let argc = self.argc(at + 1..close, budget)?;
             let variadic = self.lang == Language::CSharp
-                && self.find(at + 1..close, budget, |i| {
-                    self.tokens[i].parent == Some(at) && self.at(i) == "params"
-                })?.is_some();
+                && self
+                    .find(at + 1..close, budget, |i| {
+                        self.tokens[i].parent == Some(at) && self.at(i) == "params"
+                    })?
+                    .is_some();
             let body = body + 1..self.tokens[body].pair;
             if self.methods.len() == MAX_METHODS {
                 return None;
@@ -412,11 +425,11 @@ impl<'a> Source<'a> {
                 public,
                 test,
             });
-
         }
         for item in budget.iter(&self.methods) {
             let method = item.ok()?;
-            self.calls.push(self.collect_calls(method.body.clone(), budget)?);
+            self.calls
+                .push(self.collect_calls(method.body.clone(), budget)?);
         }
         Some(())
     }
@@ -507,7 +520,8 @@ impl<'a> Source<'a> {
             let (discriminator, open) = if self.lang == Language::Rust {
                 let Some(open) = self.find((at + 1..self.tokens.len()).take(32), budget, |i| {
                     self.tokens[i].parent == self.tokens[at].parent && self.at(i) == "{"
-                })? else {
+                })?
+                else {
                     continue;
                 };
                 (at + 1..open, open)
@@ -517,7 +531,11 @@ impl<'a> Source<'a> {
             } else {
                 continue;
             };
-            if self.at(open) != "{" || self.find(discriminator, budget, |i| code_selector(self.at(i)))?.is_none() {
+            if self.at(open) != "{"
+                || self
+                    .find(discriminator, budget, |i| code_selector(self.at(i)))?
+                    .is_none()
+            {
                 continue;
             }
             let mut first = open + 1;
@@ -555,7 +573,10 @@ impl<'a> Source<'a> {
         } else {
             return Some(());
         };
-        let Some(end) = self.find((start..span.end).take(4), budget, |i| self.at(i) == delimiter)? else {
+        let Some(end) = self.find((start..span.end).take(4), budget, |i| {
+            self.at(i) == delimiter
+        })?
+        else {
             return Some(());
         };
         let tag = match end - start {
@@ -616,7 +637,10 @@ impl<'a> Source<'a> {
                 }
                 for item in budget.iter(calls) {
                     let call = *item.ok()?;
-                    if self.local_call(id, call, budget)?.is_some_and(|target| chain.contains(&target)) {
+                    if self
+                        .local_call(id, call, budget)?
+                        .is_some_and(|target| chain.contains(&target))
+                    {
                         parents.insert(id);
                         break;
                     }
@@ -710,7 +734,12 @@ impl<'a> Source<'a> {
         Some(found)
     }
 
-    fn fixture_literal(&self, span: Range<usize>, code: u8, budget: &ScanBudget<'_>) -> Option<bool> {
+    fn fixture_literal(
+        &self,
+        span: Range<usize>,
+        code: u8,
+        budget: &ScanBudget<'_>,
+    ) -> Option<bool> {
         for item in budget.iter(span.clone()) {
             let at = item.ok()?;
             let token = self.at(at);
@@ -840,7 +869,10 @@ impl<'a> Source<'a> {
                 }
                 let start = self.methods[method].body.start;
                 if receiver == owner {
-                    if self.find(start..receiver_at, budget, |i| self.at(i) == owner)?.is_some() {
+                    if self
+                        .find(start..receiver_at, budget, |i| self.at(i) == owner)?
+                        .is_some()
+                    {
                         return None;
                     }
                     return Some(true);
@@ -857,7 +889,10 @@ impl<'a> Source<'a> {
                 {
                     // A second mention could rebind the receiver through tuple
                     // deconstruction, a scoped declaration, or a ref argument.
-                    if self.find(i + 1..receiver_at, budget, |at| self.at(at) == receiver)?.is_some() {
+                    if self
+                        .find(i + 1..receiver_at, budget, |at| self.at(at) == receiver)?
+                        .is_some()
+                    {
                         return None;
                     }
                     return Some(true);
@@ -871,14 +906,19 @@ impl<'a> Source<'a> {
             if self.before(call.at) == "::" {
                 let qualifier = call.at.checked_sub(2)?;
                 if self.at(qualifier) == module
-                    && (self.before(qualifier) != "::" || self.at(qualifier.wrapping_sub(2)) == "crate")
+                    && (self.before(qualifier) != "::"
+                        || self.at(qualifier.wrapping_sub(2)) == "crate")
                 {
                     return Some(true);
                 }
                 continue;
             }
             if self.before(call.at) == "."
-                || self.find(0..self.methods.len(), budget, |i| self.methods[i].name == call.name)?.is_some()
+                || self
+                    .find(0..self.methods.len(), budget, |i| {
+                        self.methods[i].name == call.name
+                    })?
+                    .is_some()
             {
                 continue;
             }
@@ -922,7 +962,9 @@ impl<'a> Source<'a> {
                 }
                 for item in budget.iter(helpers.iter().copied()) {
                     let helper = item.ok()?;
-                    if !self.methods[helper].test && self.calls_entry(helper, entries, owner, module, budget)? {
+                    if !self.methods[helper].test
+                        && self.calls_entry(helper, entries, owner, module, budget)?
+                    {
                         return Some(true);
                     }
                 }

@@ -97,7 +97,11 @@ fn default_pool_funds_four_parts_through_three_evidence_rounds() {
     assert_eq!(budget.input_tokens, 380_000);
     // Each measured round fits the round allowance, so only the part's
     // share can stop it.
-    assert!(ROUNDS.iter().all(|round| *round <= budget.round_input_tokens));
+    assert!(
+        ROUNDS
+            .iter()
+            .all(|round| *round <= budget.round_input_tokens)
+    );
     let shares = Shares::allocate(&budget, 4, budget.context_calls - 1, 380_000 - SPLIT);
     let tokens: Vec<_> = shares.parts.iter().map(|share| share.tokens).collect();
     assert_eq!(tokens, [94_050, 94_050, 94_050, 94_050]);

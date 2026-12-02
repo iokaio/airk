@@ -209,7 +209,8 @@ impl HttpMcpSession {
                     }
                 };
                 let opened = runtime.block_on(async {
-                    tokio::time::timeout(TIMEOUT, Wire::open(&control, mode, existing, wire_scope)).await?
+                    tokio::time::timeout(TIMEOUT, Wire::open(&control, mode, existing, wire_scope))
+                        .await?
                 });
                 let mut wire = match opened {
                     Ok(wire) => wire,

@@ -48,8 +48,16 @@ fn software_compile_uses_the_software_instruction_and_binds_its_policy() -> Resu
         };
         let product = compiler.compile("", "question", std::slice::from_ref(&option))?;
         let software = compile_software(&compiler, "", "question", std::slice::from_ref(&option))?;
-        assert!(software.prompt.contains(&format!("<Instruct>: {SOFTWARE}\n")));
-        assert!(product.prompt.contains(&format!("<Instruct>: {INSTRUCTION}\n")));
+        assert!(
+            software
+                .prompt
+                .contains(&format!("<Instruct>: {SOFTWARE}\n"))
+        );
+        assert!(
+            product
+                .prompt
+                .contains(&format!("<Instruct>: {INSTRUCTION}\n"))
+        );
         assert_ne!(software.input_digest, product.input_digest);
         assert_eq!(software.input_ids.len(), width);
         assert_eq!(
@@ -58,7 +66,9 @@ fn software_compile_uses_the_software_instruction_and_binds_its_policy() -> Resu
                 .input_digest
         );
         // The same admission as product compilation: one pair, empty state.
-        assert!(compile_software(&compiler, " ", "question", std::slice::from_ref(&option)).is_err());
+        assert!(
+            compile_software(&compiler, " ", "question", std::slice::from_ref(&option)).is_err()
+        );
         assert!(compile_software(&compiler, "", "question", &[]).is_err());
     }
     Ok(())

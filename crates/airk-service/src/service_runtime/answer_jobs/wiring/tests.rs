@@ -85,7 +85,8 @@ impl Indexed {
         };
         kernel.with_native_arbiter(self.worker, reference, Arc::new(Disabled))
     }
-}fn indexed() -> Result<Indexed> {
+}
+fn indexed() -> Result<Indexed> {
     let fixture = tempfile::tempdir()?;
     let root = fixture.path().join("source");
     std::fs::create_dir_all(root.join("public"))?;
@@ -1004,8 +1005,7 @@ fn reused_work_is_only_work_made_under_the_callers_own_deadline() -> Result<()> 
         Submitted::Attached(id) if id == short
     ));
     // A call with more time never joins it (M1): it runs on its own.
-    let long =
-        admitted_id(table.submit(scope, asked("q", 300 * SECOND), None, None, SECOND)?);
+    let long = admitted_id(table.submit(scope, asked("q", 300 * SECOND), None, None, SECOND)?);
     assert_ne!(long, short);
     assert_eq!(table.dispatch(SECOND)[0].run_ms, 300 * SECOND);
     // Its loop stops at the reserve and returns what it has, 50 s into a
@@ -1090,7 +1090,13 @@ fn unmeasured_costs_never_reduce_a_request_that_did_not_wait() -> Result<()> {
     let mut table: Schedule<&'static str> = Schedule::new(config, [9; 32]);
     let first =
         admitted_id(table.submit(seam_scope(), asked("first", 300 * SECOND), arbiter, None, 0)?);
-    admitted_id(table.submit(seam_scope(), asked("second", 300 * SECOND), arbiter, None, 0)?);
+    admitted_id(table.submit(
+        seam_scope(),
+        asked("second", 300 * SECOND),
+        arbiter,
+        None,
+        0,
+    )?);
     let started = table.dispatch(0);
     assert_eq!(started.len(), 2);
     for job in &started {
@@ -1397,7 +1403,10 @@ async fn callers_share_work_only_within_one_authority_and_rendering() -> Result<
     assert_complete(&foreign);
     assert_eq!(foreign["delivery"]["reused"], false, "{foreign}");
     assert_ne!(foreign["delivery"]["job"], first["delivery"]["job"]);
-    assert_ne!(foreign["scope"]["authorization"], first["scope"]["authorization"]);
+    assert_ne!(
+        foreign["scope"]["authorization"],
+        first["scope"]["authorization"]
+    );
     assert_eq!(wired.gate.started(), 2);
     // Another status headroom (review M3): its own job.
     let status = delivered(answer_with(
@@ -1439,7 +1448,10 @@ async fn callers_share_work_only_within_one_authority_and_rendering() -> Result<
         json!({"invocation_key":"turn-1"}),
     ))
     .await?;
-    assert_eq!(conflict["error"]["code"], "answer_invocation_conflict", "{conflict}");
+    assert_eq!(
+        conflict["error"]["code"], "answer_invocation_conflict",
+        "{conflict}"
+    );
     let elsewhere = delivered(answer_with(
         other,
         "a different question",
@@ -1497,10 +1509,13 @@ async fn eviction_under_the_byte_cap_never_takes_an_answer_from_a_waiting_caller
         false,
     )
     .await?;
-    let calls: Vec<_> = ["which policy number 0 does amber_queue own", "where is the amber_queue deadline"]
-        .into_iter()
-        .map(|question| answer(&wired, question, 120_000, CancellationToken::new()))
-        .collect();
+    let calls: Vec<_> = [
+        "which policy number 0 does amber_queue own",
+        "where is the amber_queue deadline",
+    ]
+    .into_iter()
+    .map(|question| answer(&wired, question, 120_000, CancellationToken::new()))
+    .collect();
     tokio::time::timeout(WAIT, wired.jobs.table().waiting_at_least(2))
         .await
         .map_err(|_| anyhow!("the calls did not reach the table"))?;
@@ -1609,22 +1624,26 @@ fn an_interactive_unattended_job_never_delays_an_attended_one() -> Result<()> {
         [9; 32],
     );
     let scope = seam_scope();
-    let submit = |table: &mut Schedule<&'static str>, question: &str, deadline: u64, interactive| {
-        table
-            .submit_with(
-                scope,
-                asked(question, deadline),
-                None,
-                None,
-                0,
-                &JobOptions {
-                    interactive,
-                    ..JobOptions::default()
-                },
-            )
-            .map(admitted_id)
-    };
-    let (a, b) = (submit(&mut table, "a", 60 * SECOND, false)?, submit(&mut table, "b", 60 * SECOND, false)?);
+    let submit =
+        |table: &mut Schedule<&'static str>, question: &str, deadline: u64, interactive| {
+            table
+                .submit_with(
+                    scope,
+                    asked(question, deadline),
+                    None,
+                    None,
+                    0,
+                    &JobOptions {
+                        interactive,
+                        ..JobOptions::default()
+                    },
+                )
+                .map(admitted_id)
+        };
+    let (a, b) = (
+        submit(&mut table, "a", 60 * SECOND, false)?,
+        submit(&mut table, "b", 60 * SECOND, false)?,
+    );
     for id in [a, b] {
         table.attend(&id, true);
     }
@@ -1638,9 +1657,15 @@ fn an_interactive_unattended_job_never_delays_an_attended_one() -> Result<()> {
     table.finish(&a, finished_ok("a"), 20 * SECOND);
     // At 20 s the unattended ordinary job has passed its due time: dropped.
     let expired = table.expire_unattended(20 * SECOND);
-    assert_eq!(expired.iter().map(|(id, _)| *id).collect::<Vec<_>>(), vec![ordinary]);
+    assert_eq!(
+        expired.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        vec![ordinary]
+    );
     let next = table.dispatch(20 * SECOND);
-    assert_eq!(next.iter().map(|job| job.id).collect::<Vec<_>>(), vec![attended]);
+    assert_eq!(
+        next.iter().map(|job| job.id).collect::<Vec<_>>(),
+        vec![attended]
+    );
     // The interactive job runs only when no attended job wants the slot.
     table.finish(&b, finished_ok("b"), 30 * SECOND);
     assert!(table.expire_unattended(30 * SECOND).is_empty());

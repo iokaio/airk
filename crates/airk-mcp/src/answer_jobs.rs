@@ -398,9 +398,10 @@ pub(crate) fn run(caller: Caller) -> anyhow::Result<Answered> {
     // The wait: the call's own end, shortened by `wait_ms`. It never
     // shortens the job, whose work budget is the request's deadline.
     let end = caller.options.wait_ms.map_or(caller.deadline, |wait| {
-        caller
-            .deadline
-            .min(now.checked_add(Duration::from_millis(wait)).unwrap_or(caller.deadline))
+        caller.deadline.min(
+            now.checked_add(Duration::from_millis(wait))
+                .unwrap_or(caller.deadline),
+        )
     });
     let remaining = u64::try_from(end.saturating_duration_since(now).as_millis())
         .unwrap_or(u64::MAX)
@@ -496,7 +497,11 @@ fn work(
             // Its selection, lease or owner may have ended while it was queued:
             // that refusal is this invocation's alone, and nothing was read.
             if kernel.scoped_read_fingerprint().is_err() {
-                return Err(refused(AnswerJobRefusal::authority_ended(false), false, None));
+                return Err(refused(
+                    AnswerJobRefusal::authority_ended(false),
+                    false,
+                    None,
+                ));
             }
             let job_deadline = Instant::now()
                 .checked_add(Duration::from_millis(admission.run_ms.max(1)))
@@ -512,7 +517,11 @@ fn work(
                 Err(error) if kernel.scoped_read_fingerprint().is_err() => {
                     // Ended while its attempt was minted: still nothing read.
                     let _ = error;
-                    return Err(refused(AnswerJobRefusal::authority_ended(false), false, None));
+                    return Err(refused(
+                        AnswerJobRefusal::authority_ended(false),
+                        false,
+                        None,
+                    ));
                 }
                 Err(error) => return Err(failure(&error)),
             };

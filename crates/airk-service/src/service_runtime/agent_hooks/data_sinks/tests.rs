@@ -63,8 +63,7 @@ Sink: SQL INSERT into audit_log at `service/src/capture.rs:10`, in capture_reque
   On this path: raw.
 Condition: traced syntactically through 1 reading function(s) that the index's complete use list names, with receivers whose type path resolves to the struct; calls into other functions, whole-body captures and retention after storage are not traced.";
 
-const PROMPT: &str =
-    "Review whether `UploadRequest.body_base64` is redacted before it is stored in the audit table.";
+const PROMPT: &str = "Review whether `UploadRequest.body_base64` is redacted before it is stored in the audit table.";
 
 fn put(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
@@ -107,7 +106,11 @@ fn reply(query: &str, uses: &[(&str, u32, &str, u32, u32)]) -> serde_json::Value
 fn uses(value: serde_json::Value) -> Option<Uses> {
     let cancel = AtomicBool::new(false);
     let budget = ScanBudget::new(StopToken::new(&cancel, None), limits());
-    uses_of(&serde_json::from_value(value).unwrap(), "body_base64", &budget)
+    uses_of(
+        &serde_json::from_value(value).unwrap(),
+        "body_base64",
+        &budget,
+    )
 }
 
 fn listed(rows: &[(&str, u32, &str, u32, u32)]) -> Uses {
@@ -189,8 +192,10 @@ fn audit(signature: &str, body: &str) -> (String, Uses) {
         .filter(|(i, line)| *i >= 3 && line.contains(".body_base64"))
         .map(|(i, _)| i as u32 + 1)
         .collect();
-    let rows: Vec<(&str, u32, &str, u32, u32)> =
-        lines.iter().map(|line| (CAPTURE, *line, "audit", 3, end)).collect();
+    let rows: Vec<(&str, u32, &str, u32, u32)> = lines
+        .iter()
+        .map(|line| (CAPTURE, *line, "audit", 3, end))
+        .collect();
     let uses = listed(&rows);
     (text, uses)
 }
@@ -340,7 +345,10 @@ fn loose(req: Box<UploadRequest>) {
     let root = tree(&legacy);
     let mut rows = vec![(CAPTURE, 4, "capture_request", 3, 19)];
     rows.push((CAPTURE, 27, "legacy", 26, 28));
-    assert_eq!(review(root.path(), &field(PROMPT), (1, 10), &listed(&rows)), None);
+    assert_eq!(
+        review(root.path(), &field(PROMPT), (1, 10), &listed(&rows)),
+        None
+    );
     // A bare name with no import that resolves it refuses.
     let unresolved = CAPTURE_TEXT.replace("use records::UploadRequest;", "use records::*;");
     let root = tree(&unresolved);
@@ -361,7 +369,10 @@ fn loose(req: Box<UploadRequest>) {
         "req: &crate::UploadRequest",
         "    tracing::info!(v = %req.body_base64);\n",
     );
-    assert_eq!(text, None, "crate:: here names the service crate, not records");
+    assert_eq!(
+        text, None,
+        "crate:: here names the service crate, not records"
+    );
     let with_impl = r#"use records::UploadRequest;
 
 impl UploadRequest {
@@ -378,7 +389,10 @@ impl UploadRequest {
         &listed(&[(CAPTURE, 5, "log", 4, 6)]),
     )
     .unwrap();
-    assert!(text.contains("Sink: log tracing::info! at `service/src/capture.rs:5`, in log"), "{text}");
+    assert!(
+        text.contains("Sink: log tracing::info! at `service/src/capture.rs:5`, in log"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -387,7 +401,8 @@ fn data_sinks_leaves_whole_struct_serialization_unestablished() {
         "    pub body_base64: String,\n    #[serde(default",
         "    #[serde(skip)]\n    pub body_base64: String,\n    #[serde(default",
     );
-    let body = "    serde_json::to_string(&req).unwrap();\n    println!(\"{}\", req.body_base64);\n";
+    let body =
+        "    serde_json::to_string(&req).unwrap();\n    println!(\"{}\", req.body_base64);\n";
     let (text, _) = audit("req: &UploadRequest", body);
     let root = tree(&text);
     put(root.path(), TYPES, &types);
@@ -507,7 +522,10 @@ fn data_sinks_sql_needs_a_leading_write_verb_and_execution() {
 ",
     )
     .unwrap();
-    assert!(text.contains("Sink: log tracing::info! at `service/src/capture.rs:4`"), "{text}");
+    assert!(
+        text.contains("Sink: log tracing::info! at `service/src/capture.rs:4`"),
+        "{text}"
+    );
     assert!(!text.contains("`service/src/capture.rs:5`"), "{text}");
     assert!(
         text.contains(
@@ -557,7 +575,10 @@ fn data_sinks_fail_open_on_stale_cut_changed_or_incomplete_evidence() {
     revision["revision"] = json!("index:1");
     assert_eq!(uses(revision), None);
     // An indexed use line that no longer names the field: the list is stale.
-    let stale = listed(&[(CAPTURE, 4, "capture_request", 3, 19), (CAPTURE, 5, "capture_request", 3, 19)]);
+    let stale = listed(&[
+        (CAPTURE, 4, "capture_request", 3, 19),
+        (CAPTURE, 5, "capture_request", 3, 19),
+    ]);
     assert_eq!(review(root.path(), &request, (1, 10), &stale), None);
     // Returned hashes that no longer match the file.
     let cancel = AtomicBool::new(false);
@@ -599,7 +620,15 @@ fn data_sinks_over_bound_readers_files_and_work_add_nothing() {
     put(root.path(), "service/src/many.rs", &many);
     let rows: Vec<(&str, u32, &str, u32, u32)> = rows
         .iter()
-        .map(|(name, start, end)| ("service/src/many.rs", start + 1, name.as_str(), *start, *end))
+        .map(|(name, start, end)| {
+            (
+                "service/src/many.rs",
+                start + 1,
+                name.as_str(),
+                *start,
+                *end,
+            )
+        })
         .collect();
     assert_eq!(review(root.path(), &request, (1, 10), &listed(&rows)), None);
     let six = review(root.path(), &request, (1, 10), &listed(&rows[..6])).unwrap();
@@ -620,7 +649,14 @@ fn data_sinks_over_bound_readers_files_and_work_add_nothing() {
         bytes: MAX_TOTAL_BYTES as usize,
     };
     assert_eq!(
-        review_with(root.path(), &request, (1, 10), &capture_uses(), starved, 4_096),
+        review_with(
+            root.path(),
+            &request,
+            (1, 10),
+            &capture_uses(),
+            starved,
+            4_096
+        ),
         None
     );
     let bytes = ScanLimits {
@@ -628,7 +664,14 @@ fn data_sinks_over_bound_readers_files_and_work_add_nothing() {
         bytes: TYPES_TEXT.len() + 8,
     };
     assert_eq!(
-        review_with(root.path(), &request, (1, 10), &capture_uses(), bytes, 4_096),
+        review_with(
+            root.path(),
+            &request,
+            (1, 10),
+            &capture_uses(),
+            bytes,
+            4_096
+        ),
         None,
         "the reader stage must not get a fresh byte budget"
     );
@@ -727,30 +770,59 @@ fn sweep_capture(capture: &str) -> Option<String> {
     let root = tempfile::tempdir().unwrap();
     let path = "src/capture.rs";
     let types = "src/types.rs";
-    put(root.path(), "Cargo.toml", "[package]\nname = \"sample\"\nversion = \"0.1.0\"\n");
+    put(
+        root.path(),
+        "Cargo.toml",
+        "[package]\nname = \"sample\"\nversion = \"0.1.0\"\n",
+    );
     put(root.path(), "src/lib.rs", "mod types;\nmod capture;\n");
-    put(root.path(), types, &TYPES_TEXT.replace("body_base64", "payload_base64"));
+    put(
+        root.path(),
+        types,
+        &TYPES_TEXT.replace("body_base64", "payload_base64"),
+    );
     put(root.path(), path, capture);
     let lines: Vec<_> = capture.lines().collect();
-    let first = lines.iter().position(|line| line.contains("fn capture_request")).unwrap() as u32 + 1;
-    let rows: Vec<_> = lines.iter().enumerate()
+    let first = lines
+        .iter()
+        .position(|line| line.contains("fn capture_request"))
+        .unwrap() as u32
+        + 1;
+    let rows: Vec<_> = lines
+        .iter()
+        .enumerate()
         .filter(|(_, line)| line.contains("payload_base64"))
-        .map(|(i, _)| (path, i as u32 + 1, "capture_request", first, lines.len() as u32))
+        .map(|(i, _)| {
+            (
+                path,
+                i as u32 + 1,
+                "capture_request",
+                first,
+                lines.len() as u32,
+            )
+        })
         .collect();
-    let request = field(r##"Review whether `UploadRequest.payload_base64` is redacted before it is stored in the audit table."##);
+    let request = field(
+        r##"Review whether `UploadRequest.payload_base64` is redacted before it is stored in the audit table."##,
+    );
     let cancel = AtomicBool::new(false);
     let budget = ScanBudget::new(StopToken::new(&cancel, None), limits());
     let uses = uses_of(
         &serde_json::from_value(reply("payload_base64", &rows)).unwrap(),
         "payload_base64",
         &budget,
-    ).unwrap();
+    )
+    .unwrap();
     review_source(root.path(), &request, (types, 1, 10), &uses, limits(), 4096)
 }
 
 #[test]
 fn sweep_cfg_dead_sink_is_silent() {
-    assert!(sweep_capture(SWEEP_CAPTURE).unwrap().contains("SQL INSERT into audit_log"));
+    assert!(
+        sweep_capture(SWEEP_CAPTURE)
+            .unwrap()
+            .contains("SQL INSERT into audit_log")
+    );
     let inactive = SWEEP_CAPTURE
         .replace("    let result", "    #[cfg(any())]\n    let result")
         .replace("    drop(result)", "    #[cfg(any())]\n    drop(result)");
@@ -765,7 +837,10 @@ fn sweep_cfg_dead_sink_is_silent() {
 #[test]
 fn sweep_destructure_receiver_is_silent() {
     let rebound = SWEEP_CAPTURE
-        .replace("use crate::types::UploadRequest;", "use crate::types::{Other, UploadRequest};")
+        .replace(
+            "use crate::types::UploadRequest;",
+            "use crate::types::{Other, UploadRequest};",
+        )
         .replace(
             "req: &UploadRequest, cap: usize) {",
             "req: &UploadRequest, other: &Other, cap: usize) {\n    let (req,) = (other,);",
@@ -782,14 +857,18 @@ fn sweep_refuses_raw_receiver_and_shadowed_sink_names() {
         "    use alternate::*;\n",
     ] {
         let source = SWEEP_CAPTURE
-            .replace("use crate::types::UploadRequest;", "use crate::types::{Other, UploadRequest};")
+            .replace(
+                "use crate::types::UploadRequest;",
+                "use crate::types::{Other, UploadRequest};",
+            )
             .replace(
                 "req: &UploadRequest, cap: usize) {\n",
                 &format!("req: &UploadRequest, other: &Other, cap: usize) {{\n{body}"),
             );
         assert!(sweep_capture(&source).is_none(), "{source}");
     }
-    let generic = SWEEP_CAPTURE.replace("fn capture_request(", "fn capture_request<UploadRequest>(");
+    let generic =
+        SWEEP_CAPTURE.replace("fn capture_request(", "fn capture_request<UploadRequest>(");
     assert!(sweep_capture(&generic).is_none());
 }
 

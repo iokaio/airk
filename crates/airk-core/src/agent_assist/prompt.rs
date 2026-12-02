@@ -107,7 +107,13 @@ const CONSTRAINTS: &[(&str, &str)] = &[
     ("macos", "macos"),
 ];
 const LEGACY_INTENTS: &[&str] = &[
-    "fix", "trace", "test", "explain", "implement", "investigate", CONFIGURATION_INTENT,
+    "fix",
+    "trace",
+    "test",
+    "explain",
+    "implement",
+    "investigate",
+    CONFIGURATION_INTENT,
 ];
 
 const INTENTS: &[&str] = &[
@@ -302,7 +308,10 @@ impl PromptClues {
         {
             return None;
         }
-        let mut launches = self.identifiers.iter().map(String::as_str)
+        let mut launches = self
+            .identifiers
+            .iter()
+            .map(String::as_str)
             .filter(|item| configuration_label(item).is_some());
         let launch = launches.next()?;
         launches.next().is_none().then_some(launch)
@@ -374,7 +383,10 @@ impl PromptClues {
             return None;
         }
         let packed = |prefix: &str| -> Option<Option<&str>> {
-            let mut found = self.identifiers.iter().filter_map(|s| s.strip_prefix(prefix));
+            let mut found = self
+                .identifiers
+                .iter()
+                .filter_map(|s| s.strip_prefix(prefix));
             let first = found.next();
             found.next().is_none().then_some(first)
         };
@@ -499,11 +511,13 @@ impl PromptClues {
             }
             _ => (None, receipts),
         };
-        (valid_history_ref(base) && valid_history_ref(head) && receipts.len() <= 4
+        (valid_history_ref(base)
+            && valid_history_ref(head)
+            && receipts.len() <= 4
             && receipts.iter().enumerate().all(|(i, name)| {
                 history_receipt_selector(name).is_some() && !receipts[..i].contains(name)
             }))
-            .then_some((base.as_str(), head.as_str(), handoff, receipts))
+        .then_some((base.as_str(), head.as_str(), handoff, receipts))
     }
 
     /// Explicit release tag and optional preceding tag, in prompt order.
@@ -513,8 +527,9 @@ impl PromptClues {
         }
         match self.identifiers.as_slice() {
             [release] if valid_release_tag(release) => Some((release, None)),
-            [release, previous] if valid_release_tag(release) && valid_release_tag(previous) =>
-                Some((release, Some(previous))),
+            [release, previous] if valid_release_tag(release) && valid_release_tag(previous) => {
+                Some((release, Some(previous)))
+            }
             _ => None,
         }
     }
@@ -531,8 +546,16 @@ impl PromptClues {
         if self.intent.as_deref() != Some(SUPPORT_ANSWER_INTENT) {
             return None;
         }
-        let version = self.identifiers.first()?.strip_prefix('v').filter(|v| version_token(v))?;
-        let term = self.identifiers.get(1).or_else(|| self.symptoms.first()).map(String::as_str);
+        let version = self
+            .identifiers
+            .first()?
+            .strip_prefix('v')
+            .filter(|v| version_token(v))?;
+        let term = self
+            .identifiers
+            .get(1)
+            .or_else(|| self.symptoms.first())
+            .map(String::as_str);
         Some((version, term))
     }
 
@@ -564,7 +587,9 @@ impl PromptClues {
         }
         match self.identifiers.as_slice() {
             [candidate] if valid_readiness_selector(candidate) => Some((candidate, None)),
-            [candidate, rollback] if valid_readiness_selector(candidate) && valid_readiness_selector(rollback) => {
+            [candidate, rollback]
+                if valid_readiness_selector(candidate) && valid_readiness_selector(rollback) =>
+            {
                 Some((candidate, Some(rollback)))
             }
             _ => None,
@@ -615,18 +640,22 @@ impl PromptClues {
         if self.intent.as_deref() != Some(COMPILE_FIX_INTENT) {
             return None;
         }
-        let [selector, rest @ ..] = self.identifiers.as_slice() else { return None };
+        let [selector, rest @ ..] = self.identifiers.as_slice() else {
+            return None;
+        };
         if !request::dependency_selector(selector) {
             return None;
         }
         let (mut package, mut file) = (None, None);
         for value in rest {
             if let Some(name) = value.strip_prefix("package.")
-                && package.is_none() && request::dependency_atom(name, true)
+                && package.is_none()
+                && request::dependency_atom(name, true)
             {
                 package = Some(name);
             } else if let Some(path) = value.strip_prefix("file.")
-                && file.is_none() && request::dependency_source(path)
+                && file.is_none()
+                && request::dependency_source(path)
             {
                 file = Some(path);
             } else {
@@ -643,20 +672,19 @@ impl PromptClues {
         };
         (self.intent.as_deref() == Some(WRITE_REPRO_INTENT)
             && request::valid_repro_selector(selector))
-            .then_some(selector.as_str())
+        .then_some(selector.as_str())
     }
 
     /// Two to four explicit option operands from a comparison request.
     pub fn option_evidence(&self) -> Option<&[String]> {
         (self.intent.as_deref() == Some(OPTIONS_INTENT)
             && request::option_labels(&self.identifiers))
-            .then_some(&self.identifiers)
+        .then_some(&self.identifiers)
     }
 
     pub fn restore_reverted(&self) -> Option<&str> {
         let revision = self.identifiers.first()?;
-        (self.intent.as_deref() == Some(RESTORE_REVERTED_INTENT)
-            && request::full_sha1(revision))
+        (self.intent.as_deref() == Some(RESTORE_REVERTED_INTENT) && request::full_sha1(revision))
             .then_some(revision)
     }
 
@@ -668,14 +696,15 @@ impl PromptClues {
     }
 
     pub fn valid(&self) -> bool {
-        self.situation.valid() && [
-            &self.identifiers,
-            &self.errors,
-            &self.symptoms,
-            &self.constraints,
-        ]
-        .into_iter()
-        .all(|group| group.len() <= MAX_CLUES)
+        self.situation.valid()
+            && [
+                &self.identifiers,
+                &self.errors,
+                &self.symptoms,
+                &self.constraints,
+            ]
+            .into_iter()
+            .all(|group| group.len() <= MAX_CLUES)
             && if self.intent.as_deref() == Some(CHANGE_HANDOFF_INTENT) {
                 self.change_handoff().is_some()
             } else if self.intent.as_deref() == Some(RELEASE_READINESS_INTENT) {
@@ -703,8 +732,9 @@ impl PromptClues {
             } else {
                 self.identifiers.iter().enumerate().all(|(index, s)| {
                     code_name(s)
-                        || (index == 0 && (self.define_term() == Some(s)
-                            || self.restore_reverted() == Some(s)))
+                        || (index == 0
+                            && (self.define_term() == Some(s)
+                                || self.restore_reverted() == Some(s)))
                         || (self.intent.as_deref() == Some(PREPARE_DEMO_INTENT)
                             && s.strip_prefix(DEMO_AUDIENCE).is_some_and(audience_code))
                         || (self.intent.as_deref() == Some(BEHAVIOR_INTENT)
@@ -829,7 +859,8 @@ pub fn valid_history_ref(value: &str) -> bool {
     if value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit()) {
         return true;
     }
-    let short = value.strip_prefix("refs/heads/")
+    let short = value
+        .strip_prefix("refs/heads/")
         .or_else(|| value.strip_prefix("refs/tags/"))
         .unwrap_or(value);
     !short.is_empty()
@@ -839,33 +870,47 @@ pub fn valid_history_ref(value: &str) -> bool {
         && !short.ends_with('.')
         && !short.contains("..")
         && !secret_marker(value)
-        && short.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b))
-        && short.split('/').all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
+        && short
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b))
+        && short
+            .split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
         && !(short.len() >= 7 && short.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// A plain, relative file selector for history evidence.
 pub fn valid_history_path(value: &str) -> bool {
-    !value.starts_with("refs/") && valid_history_ref(value)
-        && value.rsplit('/').next().is_some_and(|name| name.contains('.'))
+    !value.starts_with("refs/")
+        && valid_history_ref(value)
+        && value
+            .rsplit('/')
+            .next()
+            .is_some_and(|name| name.contains('.'))
 }
 
 /// Decode a receipt selector to its path and optional explicit evidence line.
 pub fn history_receipt_selector(value: &str) -> Option<(&str, Option<u32>)> {
     let (path, line) = if let Some((path, line)) = value.rsplit_once("#L") {
-        let line = line.parse::<u32>().ok().filter(|line| (1..=100_000).contains(line))?;
+        let line = line
+            .parse::<u32>()
+            .ok()
+            .filter(|line| (1..=100_000).contains(line))?;
         (path, Some(line))
     } else {
         (value, None)
     };
     (valid_history_path(path)
         && ((path.ends_with(".json") && line.is_none()) || path.ends_with(".md")))
-        .then_some((path, line))
+    .then_some((path, line))
 }
 
 fn change_handoff_request(prompt: &str) -> Option<Vec<String>> {
     let mut words = prompt.split_whitespace().peekable();
-    if words.peek().is_some_and(|word| word.eq_ignore_ascii_case("please")) {
+    if words
+        .peek()
+        .is_some_and(|word| word.eq_ignore_ascii_case("please"))
+    {
         words.next();
     }
     let verb = words.next()?.to_ascii_lowercase();
@@ -874,17 +919,22 @@ fn change_handoff_request(prompt: &str) -> Option<Vec<String>> {
     {
         return None;
     }
-    if words.peek().is_some_and(|word| word.eq_ignore_ascii_case("change")) {
+    if words
+        .peek()
+        .is_some_and(|word| word.eq_ignore_ascii_case("change"))
+    {
         words.next();
     }
-    if !words.next()?.eq_ignore_ascii_case("handoff")
-        || !words.next()?.eq_ignore_ascii_case("from")
+    if !words.next()?.eq_ignore_ascii_case("handoff") || !words.next()?.eq_ignore_ascii_case("from")
     {
         return None;
     }
     fn token(word: &str) -> &str {
         let word = word.trim_end_matches([',', '.']);
-        if let Some(content) = word.strip_prefix('\x60').and_then(|s| s.strip_suffix('\x60')) {
+        if let Some(content) = word
+            .strip_prefix('\x60')
+            .and_then(|s| s.strip_suffix('\x60'))
+        {
             content
         } else {
             word
@@ -899,7 +949,10 @@ fn change_handoff_request(prompt: &str) -> Option<Vec<String>> {
         return None;
     }
     let mut selectors = vec![base.to_owned(), head.to_owned()];
-    if words.peek().is_some_and(|word| word.eq_ignore_ascii_case("at")) {
+    if words
+        .peek()
+        .is_some_and(|word| word.eq_ignore_ascii_case("at"))
+    {
         words.next();
         let path = token(words.next()?);
         if !valid_history_path(path) || !path.ends_with(".md") {
@@ -914,8 +967,11 @@ fn change_handoff_request(prompt: &str) -> Option<Vec<String>> {
         }
         let mut count = 0;
         for receipt in words.map(token) {
-            if count >= 4 || history_receipt_selector(receipt).is_none()
-                || selectors[first_receipt..].iter().any(|seen| seen == receipt)
+            if count >= 4
+                || history_receipt_selector(receipt).is_none()
+                || selectors[first_receipt..]
+                    .iter()
+                    .any(|seen| seen == receipt)
             {
                 return None;
             }
@@ -941,9 +997,9 @@ pub fn version_tag(tag: &str) -> bool {
     let tag = tag.strip_prefix(['v', 'V']).unwrap_or(tag);
     let core = tag.split('-').next().unwrap_or_default();
     core.contains('.')
-        && core.split('.').all(|part| {
-            !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
-        })
+        && core
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// Accept a stable three-component version, optionally prefixed with v.
@@ -971,22 +1027,37 @@ fn valid_readiness_selector(selector: &str) -> bool {
 }
 
 fn readiness_selector(input: &str) -> Option<String> {
-    let words: Vec<_> = input.trim().trim_end_matches(['.', '!', '?', ',']).split_whitespace().collect();
+    let words: Vec<_> = input
+        .trim()
+        .trim_end_matches(['.', '!', '?', ','])
+        .split_whitespace()
+        .collect();
     match words.as_slice() {
         [tag, value] if tag.eq_ignore_ascii_case("tag") => {
             let value = code_literal(value);
             let value = value.strip_prefix("refs/tags/").unwrap_or(value);
             valid_release_tag(value).then(|| format!("tag={value}"))
         }
-        [kind, value] if kind.eq_ignore_ascii_case("version") || kind.eq_ignore_ascii_case("candidate") =>
-            Some(format!("version={}", readiness_version(code_literal(value))?)),
-        [value] => Some(format!("version={}", readiness_version(code_literal(value))?)),
+        [kind, value]
+            if kind.eq_ignore_ascii_case("version") || kind.eq_ignore_ascii_case("candidate") =>
+        {
+            Some(format!(
+                "version={}",
+                readiness_version(code_literal(value))?
+            ))
+        }
+        [value] => Some(format!(
+            "version={}",
+            readiness_version(code_literal(value))?
+        )),
         _ => None,
     }
 }
 
 fn readiness_request(prompt: &str) -> Option<Vec<String>> {
-    if prompt.contains(['"', '\'', '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}', '\n', '\r']) {
+    if prompt.contains([
+        '"', '\'', '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}', '\n', '\r',
+    ]) {
         return None;
     }
     let prompt = prompt.trim();
@@ -1001,9 +1072,12 @@ fn readiness_request(prompt: &str) -> Option<Vec<String>> {
         let (product, question) = declaration.split_once(" is ready to ship. ")?;
         let words: Vec<_> = product.split_whitespace().collect();
         let (version, product) = words.split_last()?;
-        if product.len() > 8 || !product.iter().all(|word| {
-            word.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
-        }) {
+        if product.len() > 8
+            || !product.iter().all(|word| {
+                word.bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+            })
+        {
             return None;
         }
         (
@@ -1011,20 +1085,33 @@ fn readiness_request(prompt: &str) -> Option<Vec<String>> {
             question.strip_prefix("is the current candidate ready to release")?,
         )
     } else if let Some(request) = form.strip_prefix("assess release readiness for ") {
-        let end = [" and ", " with "].iter().filter_map(|word| request.find(word)).min()
+        let end = [" and ", " with "]
+            .iter()
+            .filter_map(|word| request.find(word))
+            .min()
             .unwrap_or(request.len());
-        (readiness_selector(original(&request[..end]))?, &request[end..])
+        (
+            readiness_selector(original(&request[..end]))?,
+            &request[end..],
+        )
     } else {
         let (name, rest) = form.strip_prefix("is ")?.split_once(" ready to ")?;
-        let tail = ["release", "ship", "deploy"].iter().find_map(|word| rest.strip_prefix(word))?;
+        let tail = ["release", "ship", "deploy"]
+            .iter()
+            .find_map(|word| rest.strip_prefix(word))?;
         (readiness_selector(original(name))?, tail)
     };
     let mut result = vec![candidate];
-    let tail = tail.trim_start_matches(',').trim().trim_end_matches(['.', '?', '!']);
+    let tail = tail
+        .trim_start_matches(',')
+        .trim()
+        .trim_end_matches(['.', '?', '!']);
     if tail.is_empty() {
         return Some(result);
     }
-    let tail = tail.strip_prefix("and ").or_else(|| tail.strip_prefix("with "))?;
+    let tail = tail
+        .strip_prefix("and ")
+        .or_else(|| tail.strip_prefix("with "))?;
     let (offset, marker) = ["rollback to ", "roll back to ", "get back to "]
         .into_iter()
         .filter_map(|marker| tail.find(marker).map(|offset| (offset, marker)))
@@ -1033,7 +1120,9 @@ fn readiness_request(prompt: &str) -> Option<Vec<String>> {
     if !(preceding.is_empty() || preceding.starts_with("if ") && preceding.ends_with(", can we")) {
         return None;
     }
-    result.push(readiness_selector(original(&tail[offset + marker.len()..]))?);
+    result.push(readiness_selector(original(
+        &tail[offset + marker.len()..],
+    ))?);
     Some(result)
 }
 
@@ -1044,7 +1133,8 @@ fn release_notes_request(prompt: &str) -> Option<Vec<String>> {
     }
     fn tag_token(word: &str) -> &str {
         let word = word.trim_end_matches([',', '.', '!']);
-        let word = word.strip_prefix('`')
+        let word = word
+            .strip_prefix('`')
             .and_then(|quoted| quoted.strip_suffix('`'))
             .unwrap_or(word);
         word.strip_prefix("refs/tags/").unwrap_or(word)
@@ -1052,7 +1142,10 @@ fn release_notes_request(prompt: &str) -> Option<Vec<String>> {
     if is(words.peek(), "please") {
         words.next();
     }
-    if !matches!(words.next()?.to_ascii_lowercase().as_str(), "draft" | "write") {
+    if !matches!(
+        words.next()?.to_ascii_lowercase().as_str(),
+        "draft" | "write"
+    ) {
         return None;
     }
     if is(words.peek(), "the") {
@@ -1075,7 +1168,10 @@ fn release_notes_request(prompt: &str) -> Option<Vec<String>> {
             named = Some(word);
             break;
         }
-        if !word.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte)) {
+        if !word
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+        {
             return None;
         }
     }
@@ -1107,7 +1203,9 @@ fn release_notes_request(prompt: &str) -> Option<Vec<String>> {
     let previous = words.next()?;
     let tag = tag_token(previous);
     if !valid_release_tag(tag)
-        || (!explicit_tag && !previous.trim_start_matches('`').starts_with("refs/tags/") && !version_tag(tag))
+        || (!explicit_tag
+            && !previous.trim_start_matches('`').starts_with("refs/tags/")
+            && !version_tag(tag))
         || !(previous.ends_with(['.', '!']) || words.peek().is_none())
     {
         return None;
@@ -1140,7 +1238,9 @@ fn configuration_slug(label: &str) -> bool {
         && label.len() <= 48
         && !matches!(label, "this" | "that" | "any" | "all" | "unknown" | "same")
         && label.as_bytes()[0].is_ascii_lowercase()
-        && label.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && label
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 fn configuration_request(lower: &str, legacy: bool) -> Option<String> {
@@ -1185,8 +1285,7 @@ fn configuration_request(lower: &str, legacy: bool) -> Option<String> {
     let explicit_file = configuration_label(file).is_some();
     if requested != file {
         let parent = requested.strip_suffix(file)?.strip_suffix('/')?;
-        if (legacy && parent != "deploy")
-            || parent.split('/').any(|part| !configuration_slug(part))
+        if (legacy && parent != "deploy") || parent.split('/').any(|part| !configuration_slug(part))
         {
             return None;
         }
@@ -1196,7 +1295,11 @@ fn configuration_request(lower: &str, legacy: bool) -> Option<String> {
     {
         return None;
     }
-    let label = if explicit_file { configuration_label(file)? } else { requested };
+    let label = if explicit_file {
+        configuration_label(file)?
+    } else {
+        requested
+    };
     if !configuration_slug(label) {
         return None;
     }
@@ -1238,8 +1341,12 @@ fn fact_check_request(lower: &str) -> bool {
     let tail = rest.join(" ");
     let document = rest.iter().any(|word| {
         let word = code_literal(word);
-        matches!(word, "configuration" | "document" | "guide" | "readme" | "docs")
-            || [".md", ".mdx"].iter().any(|extension| word.ends_with(extension))
+        matches!(
+            word,
+            "configuration" | "document" | "guide" | "readme" | "docs"
+        ) || [".md", ".mdx"]
+            .iter()
+            .any(|extension| word.ends_with(extension))
     });
     let current_source = has("source") || has("code");
     let competing_request = sentences(lower).into_iter().skip(1).any(|clause| {
@@ -1254,9 +1361,10 @@ fn fact_check_request(lower: &str) -> bool {
         ["fact-check", ..] | ["fact", "check", ..] => document || current_source,
         ["check", "whether" | "if", ..] => (has("match") || has("matches")) && current_source,
         ["review" | "audit" | "verify" | "check", ..] => {
-            document && (tail.contains(" for accuracy")
-                || tail.contains(" for factual accuracy")
-                || tail.contains(" for correctness"))
+            document
+                && (tail.contains(" for accuracy")
+                    || tail.contains(" for factual accuracy")
+                    || tail.contains(" for correctness"))
         }
         _ => false,
     }
@@ -1308,15 +1416,32 @@ fn proposal_review_request(lower: &str) -> bool {
         .skip_while(|w| {
             matches!(
                 *w,
-                "this" | "the" | "my" | "our" | "a" | "an" | "new" | "draft" | "following"
-                    | "design" | "architecture" | "architectural" | "technical" | "decision"
+                "this"
+                    | "the"
+                    | "my"
+                    | "our"
+                    | "a"
+                    | "an"
+                    | "new"
+                    | "draft"
+                    | "following"
+                    | "design"
+                    | "architecture"
+                    | "architectural"
+                    | "technical"
+                    | "decision"
             )
         })
         .collect();
-    matches!(object.first(), Some(&("proposal" | "proposals" | "adr" | "rfc")))
-        && object.get(1).is_none_or(|w| {
-            matches!(*w, "for" | "and" | "before" | "so" | "to" | "against" | "below" | "above" | "here")
-        })
+    matches!(
+        object.first(),
+        Some(&("proposal" | "proposals" | "adr" | "rfc"))
+    ) && object.get(1).is_none_or(|w| {
+        matches!(
+            *w,
+            "for" | "and" | "before" | "so" | "to" | "against" | "below" | "above" | "here"
+        )
+    })
 }
 
 /// Recognize one leading, positive request to shorten or reword named prose: an editing verb, then
@@ -1357,7 +1482,10 @@ fn reconcile_request(keywords: &str, leading: &str) -> bool {
     match rest {
         ["reconcile", _, ..] => return true,
         ["explain", tail @ ..]
-            if tail.iter().take(3).any(|w| matches!(*w, "discrepancy" | "mismatch")) =>
+            if tail
+                .iter()
+                .take(3)
+                .any(|w| matches!(*w, "discrepancy" | "mismatch")) =>
         {
             return true;
         }
@@ -1376,9 +1504,17 @@ fn reconcile_request(keywords: &str, leading: &str) -> bool {
         start = at + c.len_utf8();
         if c == '?'
             && !clause.contains("airk-opaque-request-text")
-            && ["come from", "comes from", "differ", "disagree", "which figure", "which number", "which value"]
-                .iter()
-                .any(|ask| clause.contains(ask))
+            && [
+                "come from",
+                "comes from",
+                "differ",
+                "disagree",
+                "which figure",
+                "which number",
+                "which value",
+            ]
+            .iter()
+            .any(|ask| clause.contains(ask))
         {
             return true;
         }
@@ -1427,24 +1563,51 @@ fn data_handling_request(lower: &str) -> bool {
     let Some((verb, object)) = rest.split_first() else {
         return false;
     };
-    matches!(*verb, "review" | "check" | "verify" | "audit" | "trace" | "confirm" | "assess")
-        && object.iter().any(|w| {
-            matches!(
-                *w,
-                "redact" | "redacted" | "redaction" | "redactions" | "masked" | "masking"
-                    | "retention" | "retained" | "retains" | "erasure" | "erased" | "purge"
-                    | "purged" | "privacy" | "pii" | "logged" | "logging" | "leak" | "leaks"
-                    | "leaked" | "stored" | "persisted" | "sink" | "sinks" | "data-handling"
-                    | "handled" | "handling"
-            )
-        })
+    matches!(
+        *verb,
+        "review" | "check" | "verify" | "audit" | "trace" | "confirm" | "assess"
+    ) && object.iter().any(|w| {
+        matches!(
+            *w,
+            "redact"
+                | "redacted"
+                | "redaction"
+                | "redactions"
+                | "masked"
+                | "masking"
+                | "retention"
+                | "retained"
+                | "retains"
+                | "erasure"
+                | "erased"
+                | "purge"
+                | "purged"
+                | "privacy"
+                | "pii"
+                | "logged"
+                | "logging"
+                | "leak"
+                | "leaks"
+                | "leaked"
+                | "stored"
+                | "persisted"
+                | "sink"
+                | "sinks"
+                | "data-handling"
+                | "handled"
+                | "handling"
+        )
+    })
 }
 
 /// The one field a data-handling review names: the single `Type.field`, else the single bare
 /// snake_case field. A bare name may repeat the qualified field; any second distinct field, or
 /// two qualified names, selects nothing (A37).
 fn data_handling_selector(identifiers: &[String]) -> Option<String> {
-    let qualified: Vec<&String> = identifiers.iter().filter(|name| qualified_field(name)).collect();
+    let qualified: Vec<&String> = identifiers
+        .iter()
+        .filter(|name| qualified_field(name))
+        .collect();
     let bare: Vec<&String> = identifiers.iter().filter(|name| field_name(name)).collect();
     let fields: std::collections::BTreeSet<&str> = qualified
         .iter()
@@ -1491,8 +1654,18 @@ fn field_word(name: &str) -> bool {
 /// duration, not minutes. A68 excludes negated, reported and quoted clauses.
 fn decision_summary_request(keywords: &str) -> bool {
     const VERBS: &[&str] = &[
-        "summarize", "summarise", "list", "draft", "compile", "record", "capture",
-        "prepare", "extract", "write", "pull", "sum",
+        "summarize",
+        "summarise",
+        "list",
+        "draft",
+        "compile",
+        "record",
+        "capture",
+        "prepare",
+        "extract",
+        "write",
+        "pull",
+        "sum",
     ];
     cue::has_request_cue_matching(keywords, VERBS, |verb, words| {
         let object = match (verb, words) {
@@ -1501,10 +1674,23 @@ fn decision_summary_request(keywords: &str) -> bool {
             _ => words,
         };
         object.iter().enumerate().any(|(at, word)| {
-            let duration = at.checked_sub(1).map(|before| object[before]).is_some_and(|w| {
-                w.bytes().all(|byte| byte.is_ascii_digit())
-                    || matches!(w, "few" | "several" | "many" | "some" | "ten" | "five" | "twenty" | "thirty")
-            });
+            let duration = at
+                .checked_sub(1)
+                .map(|before| object[before])
+                .is_some_and(|w| {
+                    w.bytes().all(|byte| byte.is_ascii_digit())
+                        || matches!(
+                            w,
+                            "few"
+                                | "several"
+                                | "many"
+                                | "some"
+                                | "ten"
+                                | "five"
+                                | "twenty"
+                                | "thirty"
+                        )
+                });
             matches!(*word, "decisions" | "follow-ups" | "followups")
                 || (*word == "minutes" && !duration)
                 || (matches!(*word, "action" | "actions")
@@ -1642,7 +1828,9 @@ fn measure_term(value: &str) -> bool {
 fn measure_row(value: &str) -> bool {
     (1..=48).contains(&value.len())
         && value.starts_with(|c: char| c.is_ascii_alphabetic())
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
         && !secret_marker(value)
 }
 
@@ -1651,17 +1839,19 @@ const MEASURE_UNITS: [&str; 8] = ["ns", "us", "ms", "s", "pct", "b", "kb", "mb"]
 
 /// A unit word after a prompt number, as its closed code.
 fn measure_unit(word: &str) -> Option<&'static str> {
-    Some(match word.trim_end_matches([',', '.', ';', ')', '?', '!']) {
-        "ns" | "nanoseconds" => "ns",
-        "\u{b5}s" | "\u{3bc}s" | "us" | "microseconds" => "us",
-        "ms" | "milliseconds" => "ms",
-        "s" | "sec" | "seconds" => "s",
-        "%" => "pct",
-        "b" | "bytes" => "b",
-        "kb" | "kib" => "kb",
-        "mb" | "mib" => "mb",
-        _ => return None,
-    })
+    Some(
+        match word.trim_end_matches([',', '.', ';', ')', '?', '!']) {
+            "ns" | "nanoseconds" => "ns",
+            "\u{b5}s" | "\u{3bc}s" | "us" | "microseconds" => "us",
+            "ms" | "milliseconds" => "ms",
+            "s" | "sec" | "seconds" => "s",
+            "%" => "pct",
+            "b" | "bytes" => "b",
+            "kb" | "kib" => "kb",
+            "mb" | "mib" => "mb",
+            _ => return None,
+        },
+    )
 }
 
 /// `row:<number><unit>:<number><unit>`.
@@ -1707,7 +1897,10 @@ fn benchmark_question(lower: &str) -> bool {
             .filter(|w| !w.is_empty())
             .collect();
         let rest = words.strip_prefix(&["please"]).unwrap_or(&words);
-        if rest.iter().any(|word| matches!(*word, "not" | "no" | "without" | "instead" | "dont")) {
+        if rest
+            .iter()
+            .any(|word| matches!(*word, "not" | "no" | "without" | "instead" | "dont"))
+        {
             sentence.clear();
             continue;
         }
@@ -1716,7 +1909,10 @@ fn benchmark_question(lower: &str) -> bool {
                 matches!(*w, "did" | "does" | "is" | "has" | "how" | "why" | "what")
             });
         let directive = rest.first().is_some_and(|w| {
-            matches!(*w, "explain" | "compare" | "check" | "assess" | "review" | "quantify")
+            matches!(
+                *w,
+                "explain" | "compare" | "check" | "assess" | "review" | "quantify"
+            )
         });
         let cue = rest.iter().any(|w| {
             w.starts_with("regress")
@@ -1769,7 +1965,10 @@ fn benchmark_request(selectors: &str, lower: &str) -> Option<Vec<String>> {
             terms.push(number.to_owned());
         }
     }
-    if pending.is_empty() || !pending.len().is_multiple_of(2) || pending.len() > 2 * MAX_MEASURE_PAIRS {
+    if pending.is_empty()
+        || !pending.len().is_multiple_of(2)
+        || pending.len() > 2 * MAX_MEASURE_PAIRS
+    {
         return None;
     }
     let mut pairs = Vec::new();
@@ -1777,7 +1976,10 @@ fn benchmark_request(selectors: &str, lower: &str) -> Option<Vec<String>> {
         if pair[0].0 != pair[1].0 {
             return None;
         }
-        pairs.push(format!("{}:{}{}:{}{}", pair[0].0, pair[0].1, pair[0].2, pair[1].1, pair[1].2));
+        pairs.push(format!(
+            "{}:{}{}:{}{}",
+            pair[0].0, pair[0].1, pair[0].2, pair[1].1, pair[1].2
+        ));
     }
     let values: Vec<&String> = pending.iter().map(|(_, number, _)| number).collect();
     terms.retain(|t| !values.contains(&t));
@@ -1830,7 +2032,12 @@ fn research_request(lower: &str) -> bool {
             .split_whitespace()
             .map(|word| word.trim_end_matches([',', ':']))
             .collect();
-        if words.iter().any(|word| matches!(*word, "not" | "dont" | "never" | "without" | "instead" | "no")) {
+        if words.iter().any(|word| {
+            matches!(
+                *word,
+                "not" | "dont" | "never" | "without" | "instead" | "no"
+            )
+        }) {
             return false;
         }
         let mut words = words.as_slice();
@@ -1841,8 +2048,11 @@ fn research_request(lower: &str) -> bool {
         }
         match words {
             ["how", "strong", rest @ ..] => rest.iter().take(4).any(noun),
-            ["synthesize" | "synthesise" | "summarize" | "summarise" | "reconcile" | "compare"
-                | "evaluate" | "assess" | "weigh", rest @ ..] => rest.iter().take(6).any(noun),
+            [
+                "synthesize" | "synthesise" | "summarize" | "summarise" | "reconcile" | "compare"
+                | "evaluate" | "assess" | "weigh",
+                rest @ ..,
+            ] => rest.iter().take(6).any(noun),
             _ => false,
         }
     })
@@ -1873,16 +2083,34 @@ fn timeline_request(lower: &str) -> bool {
         let verb = rest.first().is_some_and(|verb| {
             matches!(
                 *verb,
-                "build" | "construct" | "reconstruct" | "create" | "draft" | "produce" | "write"
+                "build"
+                    | "construct"
+                    | "reconstruct"
+                    | "create"
+                    | "draft"
+                    | "produce"
+                    | "write"
                     | "make"
             )
         });
-        let named = rest.iter().any(|w| matches!(*w, "timeline" | "timelines" | "chronology"));
+        let named = rest
+            .iter()
+            .any(|w| matches!(*w, "timeline" | "timelines" | "chronology"));
         let evidence = rest.iter().any(|w| {
             matches!(
                 *w,
-                "incident" | "incidents" | "outage" | "outages" | "failure" | "failures"
-                    | "postmortem" | "post-mortem" | "logs" | "log" | "events" | "happened"
+                "incident"
+                    | "incidents"
+                    | "outage"
+                    | "outages"
+                    | "failure"
+                    | "failures"
+                    | "postmortem"
+                    | "post-mortem"
+                    | "logs"
+                    | "log"
+                    | "events"
+                    | "happened"
             )
         });
         let interface = rest.iter().any(|w| {
@@ -1891,46 +2119,81 @@ fn timeline_request(lower: &str) -> bool {
                 "widget" | "component" | "ui" | "view" | "page" | "react" | "chart" | "css"
             )
         });
-        verb && named && evidence && !interface
-            && !rest.iter().any(|word| matches!(*word, "not" | "no" | "without" | "instead" | "dont"))
+        verb && named
+            && evidence
+            && !interface
+            && !rest
+                .iter()
+                .any(|word| matches!(*word, "not" | "no" | "without" | "instead" | "dont"))
     })
 }
 
 fn prose_edit_request(clause: &str) -> bool {
     const OBJECTS: &[&str] = &[
-        "wording", "paragraph", "paragraphs", "section", "clause", "sentence",
-        "sentences", "prose", "text", "passage", "docs", "documentation", "readme", "it",
+        "wording",
+        "paragraph",
+        "paragraphs",
+        "section",
+        "clause",
+        "sentence",
+        "sentences",
+        "prose",
+        "text",
+        "passage",
+        "docs",
+        "documentation",
+        "readme",
+        "it",
     ];
     const EDIT: &[&str] = &[
-        "tighten", "shorten", "condense", "simplify", "reword", "rephrase", "trim", "streamline",
+        "tighten",
+        "shorten",
+        "condense",
+        "simplify",
+        "reword",
+        "rephrase",
+        "trim",
+        "streamline",
     ];
     const GOALS: &[&str] = &["shorter", "clearer", "simpler", "tighter", "concise"];
     let has = |verbs, objects| cue::has_request_cue(clause, verbs, objects);
     let has_object = |verbs: &[&str]| {
-        cue::has_request_cue(clause, verbs, OBJECTS) || clause.split_ascii_whitespace().any(|token| {
-            let operand = token.trim_end_matches(['.', ',', '!', '?']);
-            let path = operand.strip_prefix('\x60').and_then(|name| name.strip_suffix('\x60'))
-                .unwrap_or(operand);
-            if !(path.ends_with(".md") || path.ends_with(".markdown")) || !valid_history_path(path) {
-                return false;
-            }
-            let start = token.as_ptr().addr() - clause.as_ptr().addr();
-            let prefix = &clause[..start];
-            prefix.split_ascii_whitespace().next_back().is_some_and(|last| {
-                verbs.iter().any(|verb| last.eq_ignore_ascii_case(verb))
-            }) && cue::has_request_cue_matching(prefix, verbs, |_, object| object.is_empty())
-                && cue::has_request_cue_matching(clause, verbs, |_, _| true)
-        })
+        cue::has_request_cue(clause, verbs, OBJECTS)
+            || clause.split_ascii_whitespace().any(|token| {
+                let operand = token.trim_end_matches(['.', ',', '!', '?']);
+                let path = operand
+                    .strip_prefix('\x60')
+                    .and_then(|name| name.strip_suffix('\x60'))
+                    .unwrap_or(operand);
+                if !(path.ends_with(".md") || path.ends_with(".markdown"))
+                    || !valid_history_path(path)
+                {
+                    return false;
+                }
+                let start = token.as_ptr().addr() - clause.as_ptr().addr();
+                let prefix = &clause[..start];
+                prefix
+                    .split_ascii_whitespace()
+                    .next_back()
+                    .is_some_and(|last| verbs.iter().any(|verb| last.eq_ignore_ascii_case(verb)))
+                    && cue::has_request_cue_matching(prefix, verbs, |_, object| object.is_empty())
+                    && cue::has_request_cue_matching(clause, verbs, |_, _| true)
+            })
     };
     let rewrite_goal = || {
-        let Some(view) = request::RequestView::new(clause) else { return false };
+        let Some(view) = request::RequestView::new(clause) else {
+            return false;
+        };
         let lower = view.keywords().to_ascii_lowercase();
         let first = lower.split([',', ';', ':', '—', '–']).next().unwrap_or("");
-        let words: Vec<_> = first.split_ascii_whitespace()
+        let words: Vec<_> = first
+            .split_ascii_whitespace()
             .map(|word| word.trim_end_matches(['.', '?', '!']))
             .take_while(|word| !matches!(*word, "and" | "or" | "but" | "then" | "before" | "after"))
             .collect();
-        words.windows(3).any(|part| part[0] == "to" && part[1] == "be" && GOALS.contains(&part[2]))
+        words
+            .windows(3)
+            .any(|part| part[0] == "to" && part[1] == "be" && GOALS.contains(&part[2]))
     };
     has_object(EDIT)
         || has_object(&["rewrite"]) && (has(&["rewrite"], &["wording"]) || rewrite_goal())
@@ -1977,60 +2240,102 @@ fn requirement_audit_request(lower: &str) -> bool {
     };
     let has = |set: &[&str]| object.iter().any(|w| set.contains(w));
     has(&[
-        "inventory", "obligation", "obligations", "requirement", "requirements", "compliance",
-        "conformance", "conforms", "complies", "exceptions",
+        "inventory",
+        "obligation",
+        "obligations",
+        "requirement",
+        "requirements",
+        "compliance",
+        "conformance",
+        "conforms",
+        "complies",
+        "exceptions",
     ]) || (has(&["against"])
-        && has(&["policy", "policies", "licence", "licences", "license", "licenses", "standard"]))
+        && has(&[
+            "policy", "policies", "licence", "licences", "license", "licenses", "standard",
+        ]))
 }
 
 /// The object cues of an audit request for the shared same-clause cue check. "against" stands
 /// for an "against <policy>" object, whose noun can follow a coordination.
 const AUDIT_OBJECT_CUES: &[&str] = &[
-    "inventory", "obligation", "obligations", "requirement", "requirements", "compliance",
-    "conformance", "conforms", "complies", "exceptions", "against",
+    "inventory",
+    "obligation",
+    "obligations",
+    "requirement",
+    "requirements",
+    "compliance",
+    "conformance",
+    "conforms",
+    "complies",
+    "exceptions",
+    "against",
 ];
 
 /// A sentence that opens with "plan" and names a plan object, with no negation. Unlike the other
 /// requests it may follow a sentence of context, because a plan request states its situation first.
 fn plan_implementation_request(lower: &str) -> bool {
-    lower.split(['.', '?', '!', '\n', ':', ';']).any(|sentence| {
-        let sentence = sentence.trim();
-        if sentence.contains("n't") || sentence.contains("n\u{2019}t") {
-            return false;
-        }
-        if sentence.starts_with(['"', '\'', '`', '\u{201c}', '\u{2018}']) {
-            return false;
-        }
-        let words: Vec<&str> = sentence
-            .split_whitespace()
-            .map(|w| w.trim_matches(|c: char| ",;()".contains(c)))
-            .filter(|w| !w.is_empty())
-            .collect();
-        if words.iter().any(|w| {
-            matches!(
-                *w,
-                "not" | "don't" | "dont" | "never" | "without" | "no" | "avoid" | "skip" | "instead"
-            )
-        }) {
-            return false;
-        }
-        let mut rest: &[&str] = &words;
-        for polite in [&["please"][..], &["can", "you"], &["could", "you"], &["i", "need", "you", "to"]] {
-            if let Some(tail) = rest.strip_prefix(polite) {
-                rest = tail;
+    lower
+        .split(['.', '?', '!', '\n', ':', ';'])
+        .any(|sentence| {
+            let sentence = sentence.trim();
+            if sentence.contains("n't") || sentence.contains("n\u{2019}t") {
+                return false;
             }
-        }
-        let Some((&"plan", object)) = rest.split_first() else {
-            return false;
-        };
-        object.iter().take(8).any(|w| {
-            matches!(
-                *w,
-                "step" | "steps" | "implementation" | "rollout" | "transfer" | "migration" | "roadmap"
-                    | "work" | "milestone" | "phase"
-            )
+            if sentence.starts_with(['"', '\'', '`', '\u{201c}', '\u{2018}']) {
+                return false;
+            }
+            let words: Vec<&str> = sentence
+                .split_whitespace()
+                .map(|w| w.trim_matches(|c: char| ",;()".contains(c)))
+                .filter(|w| !w.is_empty())
+                .collect();
+            if words.iter().any(|w| {
+                matches!(
+                    *w,
+                    "not"
+                        | "don't"
+                        | "dont"
+                        | "never"
+                        | "without"
+                        | "no"
+                        | "avoid"
+                        | "skip"
+                        | "instead"
+                )
+            }) {
+                return false;
+            }
+            let mut rest: &[&str] = &words;
+            for polite in [
+                &["please"][..],
+                &["can", "you"],
+                &["could", "you"],
+                &["i", "need", "you", "to"],
+            ] {
+                if let Some(tail) = rest.strip_prefix(polite) {
+                    rest = tail;
+                }
+            }
+            let Some((&"plan", object)) = rest.split_first() else {
+                return false;
+            };
+            object.iter().take(8).any(|w| {
+                matches!(
+                    *w,
+                    "step"
+                        | "steps"
+                        | "implementation"
+                        | "rollout"
+                        | "transfer"
+                        | "migration"
+                        | "roadmap"
+                        | "work"
+                        | "milestone"
+                        | "phase"
+                )
+            })
         })
-    })
 }
 
 /// An opening "review/check/verify ... against <requirement>" request, with no negation. The
@@ -2039,16 +2344,33 @@ fn plan_implementation_request(lower: &str) -> bool {
 /// A dotted product version with two or three numeric parts of at most four digits.
 fn rollout_version(text: &str) -> bool {
     let parts: Vec<&str> = text.split('.').collect();
-    (2..=3).contains(&parts.len()) && parts.iter().all(|p| (1..=4).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+    (2..=3).contains(&parts.len())
+        && parts
+            .iter()
+            .all(|p| (1..=4).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Words before a dotted number that make it a section, figure or other operand, not a version.
-const OPERAND_BEFORE: [&str; 13] =
-    ["section", "sections", "chapter", "step", "page", "figure", "fig", "table", "item", "clause", "appendix", "paragraph", "line"];
+const OPERAND_BEFORE: [&str; 13] = [
+    "section",
+    "sections",
+    "chapter",
+    "step",
+    "page",
+    "figure",
+    "fig",
+    "table",
+    "item",
+    "clause",
+    "appendix",
+    "paragraph",
+    "line",
+];
 /// Units after a dotted number that make it a quantity, not a version.
 const OPERAND_AFTER: [&str; 28] = [
-    "hours", "hour", "hrs", "h", "minutes", "minute", "min", "mins", "seconds", "second", "s", "ms", "days", "day", "weeks",
-    "week", "months", "gb", "mb", "kb", "gib", "mib", "percent", "%", "x", "times", "points", "cores",
+    "hours", "hour", "hrs", "h", "minutes", "minute", "min", "mins", "seconds", "second", "s",
+    "ms", "days", "day", "weeks", "week", "months", "gb", "mb", "kb", "gib", "mib", "percent", "%",
+    "x", "times", "points", "cores",
 ];
 
 /// The distinct product versions a request names, in order. A dotted number next to a section
@@ -2094,19 +2416,43 @@ fn rollout_request(lower: &str) -> Option<[String; 2]> {
         .any(|sentence| {
             let words: Vec<&str> = sentence
                 .split_whitespace()
-                .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '\''))
+                .map(|w| {
+                    w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '\'')
+                })
                 .filter(|w| !w.is_empty())
                 .collect();
-            if words.iter().any(|w| matches!(*w, "not" | "don't" | "dont" | "never" | "without" | "no" | "skip" | "avoid")) {
+            if words.iter().any(|w| {
+                matches!(
+                    *w,
+                    "not" | "don't" | "dont" | "never" | "without" | "no" | "skip" | "avoid"
+                )
+            }) {
                 return false;
             }
             let words = words.strip_prefix(&["please"]).unwrap_or(&words);
             let words = words.strip_prefix(&["can", "you"]).unwrap_or(words);
             let words = words.strip_prefix(&["could", "you"]).unwrap_or(words);
-            let verb = words.first().is_some_and(|w| matches!(*w, "review" | "check" | "assess" | "audit" | "evaluate"));
+            let verb = words.first().is_some_and(|w| {
+                matches!(*w, "review" | "check" | "assess" | "audit" | "evaluate")
+            });
             let cue = words.iter().any(|w| {
-                matches!(*w, "rollout" | "roll-out" | "rolling" | "compatibility" | "compatible" | "mixed-version" | "rollback" | "downgrade")
-            }) || words.windows(2).any(|pair| matches!(pair, ["roll", "out"] | ["roll", "back"] | ["upgrade", "order"]));
+                matches!(
+                    *w,
+                    "rollout"
+                        | "roll-out"
+                        | "rolling"
+                        | "compatibility"
+                        | "compatible"
+                        | "mixed-version"
+                        | "rollback"
+                        | "downgrade"
+                )
+            }) || words.windows(2).any(|pair| {
+                matches!(
+                    pair,
+                    ["roll", "out"] | ["roll", "back"] | ["upgrade", "order"]
+                )
+            });
             verb && cue
         });
     requested.then(|| [format!("v{first}"), format!("v{second}")])
@@ -2155,8 +2501,15 @@ fn acceptance_review_request(lower: &str) -> bool {
     after.iter().take(4).any(|w| {
         matches!(
             *w,
-            "requirement" | "requirements" | "criteria" | "criterion" | "acceptance" | "ticket"
-                | "spec" | "specification" | "story"
+            "requirement"
+                | "requirements"
+                | "criteria"
+                | "criterion"
+                | "acceptance"
+                | "ticket"
+                | "spec"
+                | "specification"
+                | "story"
         )
     })
 }
@@ -2166,11 +2519,27 @@ fn acceptance_review_request(lower: &str) -> bool {
 /// with no negation in it. A quoted opening and any other shape are not requests (decision A35).
 fn expectation_update_request(lower: &str) -> bool {
     const FAILURE: &[&str] = &[
-        "assertion", "failed", "fails", "failing", "expected", "expectation", "snapshot", "golden",
+        "assertion",
+        "failed",
+        "fails",
+        "failing",
+        "expected",
+        "expectation",
+        "snapshot",
+        "golden",
     ];
     const TARGETS: &[&str] = &[
-        "it", "expectation", "expectations", "expected", "assertion", "snapshot", "golden",
-        "test", "row", "table", "value",
+        "it",
+        "expectation",
+        "expectations",
+        "expected",
+        "assertion",
+        "snapshot",
+        "golden",
+        "test",
+        "row",
+        "table",
+        "value",
     ];
     if !FAILURE.iter().any(|word| cue::has_identifier(lower, word)) {
         return false;
@@ -2182,13 +2551,30 @@ fn expectation_update_request(lower: &str) -> bool {
     lower.split(';').flat_map(sentences).any(|sentence| {
         let sentence = sentence.trim();
         [
-            "should i ", "can i ", "could i ", "may i ", "do i need to ", "do i have to ",
+            "should i ",
+            "can i ",
+            "could i ",
+            "may i ",
+            "do i need to ",
+            "do i have to ",
         ]
         .iter()
         .filter_map(|prefix| sentence.strip_prefix(prefix))
-        .any(|request| cue::has_request_cue(
-            request, &["update", "change", "rewrite", "fix", "edit", "adjust", "regenerate"], TARGETS,
-        ))
+        .any(|request| {
+            cue::has_request_cue(
+                request,
+                &[
+                    "update",
+                    "change",
+                    "rewrite",
+                    "fix",
+                    "edit",
+                    "adjust",
+                    "regenerate",
+                ],
+                TARGETS,
+            )
+        })
     })
 }
 
@@ -2241,7 +2627,9 @@ fn quoted_spans(sentence: &str) -> Vec<(usize, usize, &str)> {
                     && chars[i..].iter().take_while(|(_, ch)| *ch == mark).count() == width;
             }
             (!matches!(close, '\'' | '’')
-                || chars.get(i + 1).is_none_or(|(_, next)| !next.is_alphanumeric()))
+                || chars
+                    .get(i + 1)
+                    .is_none_or(|(_, next)| !next.is_alphanumeric()))
                 && chars[..i]
                     .iter()
                     .rev()
@@ -2266,7 +2654,10 @@ fn sentences(prompt: &str) -> Vec<&str> {
     let chars: Vec<(usize, char)> = prompt.char_indices().collect();
     for (n, (at, c)) in chars.iter().enumerate() {
         let boundary = *c == '\n'
-            || (".?!".contains(*c) && chars.get(n + 1).is_none_or(|(_, next)| next.is_whitespace()));
+            || (".?!".contains(*c)
+                && chars
+                    .get(n + 1)
+                    .is_none_or(|(_, next)| next.is_whitespace()));
         if boundary {
             found.push(&prompt[from..*at]);
             from = at + c.len_utf8();
@@ -2287,7 +2678,10 @@ fn encoding_request(prompt: &str) -> bool {
     request.push_str(&prompt[from..]);
     let lower = request.to_ascii_lowercase();
     sentences(&lower).into_iter().any(|sentence| {
-        if sentence.trim_start().starts_with(['"', '\'', '`', '“', '‘']) {
+        if sentence
+            .trim_start()
+            .starts_with(['"', '\'', '`', '“', '‘'])
+        {
             return false;
         }
         let words: Vec<_> = sentence
@@ -2304,10 +2698,12 @@ fn encoding_request(prompt: &str) -> bool {
         else {
             return false;
         };
-        if rest
-            .iter()
-            .any(|word| matches!(*word, "not" | "never" | "avoid" | "whether" | "how" | "retired" | "obsolete"))
-        {
+        if rest.iter().any(|word| {
+            matches!(
+                *word,
+                "not" | "never" | "avoid" | "whether" | "how" | "retired" | "obsolete"
+            )
+        }) {
             return false;
         }
         let names_encoding = rest
@@ -2317,7 +2713,10 @@ fn encoding_request(prompt: &str) -> bool {
             .iter()
             .any(|word| matches!(*word, "format" | "representation"));
         let encodes_data = rest.iter().any(|word| {
-            matches!(*word, "wire" | "binary" | "persisted" | "serialized" | "serialised")
+            matches!(
+                *word,
+                "wire" | "binary" | "persisted" | "serialized" | "serialised"
+            )
         }) || rest.windows(2).any(|pair| pair == ["on", "disk"]);
         names_encoding || names_format && encodes_data
     })
@@ -2339,18 +2738,27 @@ fn defined_in(sentence: &str) -> Option<String> {
             .join(" ")
     };
     let (before, after) = (tidy(&sentence[..*start]), tidy(&sentence[*end..]));
-    if before
-        .split(' ')
-        .chain(after.split(' '))
-        .any(|w| matches!(w, "not" | "don't" | "dont" | "never" | "no" | "without" | "avoid" | "skip" | "instead"))
-    {
+    if before.split(' ').chain(after.split(' ')).any(|w| {
+        matches!(
+            w,
+            "not" | "don't" | "dont" | "never" | "no" | "without" | "avoid" | "skip" | "instead"
+        )
+    }) {
         return None;
     }
     let mut before = before.as_str();
     'trim: loop {
         for polite in [
-            "please ", "can you tell me ", "could you tell me ", "tell me ", "i need to know ",
-            "i want to know ", "i need to ", "i want to ", "can you ", "could you ",
+            "please ",
+            "can you tell me ",
+            "could you tell me ",
+            "tell me ",
+            "i need to know ",
+            "i want to know ",
+            "i need to ",
+            "i want to ",
+            "can you ",
+            "could you ",
         ] {
             if let Some(rest) = before.strip_prefix(polite) {
                 before = rest;
@@ -2365,9 +2773,11 @@ fn defined_in(sentence: &str) -> Option<String> {
         | "define the word"
         | "write a glossary definition of"
         | "write a one-paragraph glossary definition of" => true,
-        "what does" | "what do" | "what exactly does" | "what exactly do" | "what precisely does" => {
-            after.split(' ').next() == Some("mean")
-        }
+        "what does"
+        | "what do"
+        | "what exactly does"
+        | "what exactly do"
+        | "what precisely does" => after.split(' ').next() == Some("mean"),
         "what is meant by"
         | "what exactly is meant by"
         | "what is the definition of"
@@ -2403,17 +2813,20 @@ fn direct_test_request(view: &RequestView, identifiers: &[String]) -> bool {
     }
     verb.is_some_and(|verb| verb.eq_ignore_ascii_case("test"))
         && qualified_test(identifiers).is_none_or(|target| {
-            words.any(|word| {
-                word.trim_matches(|c: char| "`'\"()[]{}<>,;!?.".contains(c)) == target
-            })
+            words.any(|word| word.trim_matches(|c: char| "`'\"()[]{}<>,;!?.".contains(c)) == target)
         })
 }
 
 fn asks_about_test_execution(prompt: &str) -> bool {
-    let words: Vec<_> = prompt.trim_end_matches(['.', '?', '!']).split_whitespace().collect();
+    let words: Vec<_> = prompt
+        .trim_end_matches(['.', '?', '!'])
+        .split_whitespace()
+        .collect();
     let words = words.strip_prefix(&["please"]).unwrap_or(&words);
     let (verb, tail) = match words.split_first() {
-        Some((&verb, tail)) if matches!(verb, "check" | "confirm" | "verify" | "did") => (verb, tail),
+        Some((&verb, tail)) if matches!(verb, "check" | "confirm" | "verify" | "did") => {
+            (verb, tail)
+        }
         _ => return false,
     };
     if verb == "confirm" && !matches!(tail, ["the", "test", ..] | ["test", ..]) {
@@ -2437,7 +2850,9 @@ fn asks_about_test_execution(prompt: &str) -> bool {
 fn version_token(text: &str) -> bool {
     let parts: Vec<&str> = text.split('.').collect();
     (2..=3).contains(&parts.len())
-        && parts.iter().all(|p| (1..=4).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+        && parts
+            .iter()
+            .all(|p| (1..=4).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The one product version a direct request names (`1.4.0`, `v1.4`), when it names exactly one.
@@ -2460,25 +2875,40 @@ fn prompt_version(lower: &str) -> Option<String> {
 /// request that names exactly one product version. Negated and how-to sentences are not requests;
 /// quoted and reported words never reach this detector (A64).
 fn support_answer_request(lower: &str) -> Option<String> {
-    let requested = lower.split(['?', '!', '\n']).flat_map(|s| s.split(". ")).any(|sentence| {
-        let words: Vec<&str> = sentence
-            .split_whitespace()
-            .map(|w| w.trim_matches(|c: char| ",;:()[]".contains(c)))
-            .filter(|w| !w.is_empty())
-            .collect();
-        if words.iter().any(|w| matches!(*w, "not" | "don't" | "dont" | "never" | "without" | "explain"))
-            || words.windows(2).any(|pair| pair[0] == "how" && matches!(pair[1], "to" | "do" | "would" | "should"))
-        {
-            return false;
-        }
-        let Some(verb) = words.iter().position(|w| matches!(*w, "draft" | "write" | "prepare" | "compose")) else {
-            return false;
-        };
-        words[verb + 1..].windows(2).any(|pair| {
-            matches!(pair[0], "support" | "customer" | "faq")
-                && matches!(pair[1], "answer" | "reply" | "response" | "entry" | "article")
-        })
-    });
+    let requested = lower
+        .split(['?', '!', '\n'])
+        .flat_map(|s| s.split(". "))
+        .any(|sentence| {
+            let words: Vec<&str> = sentence
+                .split_whitespace()
+                .map(|w| w.trim_matches(|c: char| ",;:()[]".contains(c)))
+                .filter(|w| !w.is_empty())
+                .collect();
+            if words.iter().any(|w| {
+                matches!(
+                    *w,
+                    "not" | "don't" | "dont" | "never" | "without" | "explain"
+                )
+            }) || words
+                .windows(2)
+                .any(|pair| pair[0] == "how" && matches!(pair[1], "to" | "do" | "would" | "should"))
+            {
+                return false;
+            }
+            let Some(verb) = words
+                .iter()
+                .position(|w| matches!(*w, "draft" | "write" | "prepare" | "compose"))
+            else {
+                return false;
+            };
+            words[verb + 1..].windows(2).any(|pair| {
+                matches!(pair[0], "support" | "customer" | "faq")
+                    && matches!(
+                        pair[1],
+                        "answer" | "reply" | "response" | "entry" | "article"
+                    )
+            })
+        });
     const VERBS: &[&str] = &["draft", "write", "prepare", "compose"];
     const CUES: &[&str] = &[
         "support answer",
@@ -2512,18 +2942,40 @@ fn support_answer_request(lower: &str) -> Option<String> {
 fn measure_caption_request(lower: &str) -> bool {
     const VERBS: &[&str] = &["draft", "write", "prepare", "compose", "create"];
     const CUES: &[&str] = &[
-        "brief", "briefing", "summary", "announcement", "newsletter", "slides", "deck", "presentation",
+        "brief",
+        "briefing",
+        "summary",
+        "announcement",
+        "newsletter",
+        "slides",
+        "deck",
+        "presentation",
     ];
     if !cue::has_request_cue(lower, VERBS, CUES) {
         return false;
     }
     const AUDIENCES: [&str; 14] = [
-        "customer", "customers", "stakeholder", "stakeholders", "executive", "executives", "board",
-        "investor", "investors", "partner", "partners", "leadership", "management", "users",
+        "customer",
+        "customers",
+        "stakeholder",
+        "stakeholders",
+        "executive",
+        "executives",
+        "board",
+        "investor",
+        "investors",
+        "partner",
+        "partners",
+        "leadership",
+        "management",
+        "users",
     ];
     let words = |text: &str| -> Vec<String> {
         text.split_whitespace()
-            .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-').to_owned())
+            .map(|w| {
+                w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                    .to_owned()
+            })
             .filter(|w| !w.is_empty())
             .collect()
     };
@@ -2535,18 +2987,35 @@ fn measure_caption_request(lower: &str) -> bool {
         if !words.iter().any(|w| AUDIENCES.contains(&w.as_str())) {
             return false;
         }
-        if words.iter().any(|w| matches!(w.as_str(), "not" | "don't" | "dont" | "never" | "without" | "explain"))
-            || words.windows(2).any(|pair| pair[0] == "how" && matches!(pair[1].as_str(), "to" | "do" | "would" | "should"))
-        {
+        if words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "not" | "don't" | "dont" | "never" | "without" | "explain"
+            )
+        }) || words.windows(2).any(|pair| {
+            pair[0] == "how" && matches!(pair[1].as_str(), "to" | "do" | "would" | "should")
+        }) {
             return false;
         }
-        let Some(verb) = words.iter().position(|w| matches!(w.as_str(), "draft" | "write" | "prepare" | "compose" | "create")) else {
+        let Some(verb) = words.iter().position(|w| {
+            matches!(
+                w.as_str(),
+                "draft" | "write" | "prepare" | "compose" | "create"
+            )
+        }) else {
             return false;
         };
         words[verb + 1..].iter().any(|w| {
             matches!(
                 w.as_str(),
-                "brief" | "briefing" | "summary" | "announcement" | "newsletter" | "slides" | "deck" | "presentation"
+                "brief"
+                    | "briefing"
+                    | "summary"
+                    | "announcement"
+                    | "newsletter"
+                    | "slides"
+                    | "deck"
+                    | "presentation"
             )
         })
     })
@@ -2556,11 +3025,27 @@ fn measure_caption_request(lower: &str) -> bool {
 /// that names accessibility (A54). Negated and how-to sentences are not requests; quoted and
 /// reported words never reach this detector (A64).
 fn accessibility_request(lower: &str) -> bool {
-    const VERBS: &[&str] = &["review", "check", "audit", "verify", "assess", "evaluate", "test"];
-    const CUES: &[&str] = &[
-        "accessibility", "accessible", "screen-reader", "screen reader", "a11y", "alt text", "aria-label",
+    const VERBS: &[&str] = &[
+        "review", "check", "audit", "verify", "assess", "evaluate", "test",
     ];
-    const PAGE: &[&str] = &["page", "chart", "figure", "guide", "docs", "documentation", "image"];
+    const CUES: &[&str] = &[
+        "accessibility",
+        "accessible",
+        "screen-reader",
+        "screen reader",
+        "a11y",
+        "alt text",
+        "aria-label",
+    ];
+    const PAGE: &[&str] = &[
+        "page",
+        "chart",
+        "figure",
+        "guide",
+        "docs",
+        "documentation",
+        "image",
+    ];
     let names_accessibility = |object: &str| {
         CUES.iter().any(|cue| {
             object.trim_start().strip_prefix(cue).is_some_and(|rest| {
@@ -2582,18 +3067,35 @@ fn accessibility_request(lower: &str) -> bool {
         {
             return true;
         }
-        let Some((_, question)) = clause.split_once(", and tell ") else { return false };
+        let Some((_, question)) = clause.split_once(", and tell ") else {
+            return false;
+        };
         ["us whether ", "me whether ", "us how ", "me how "]
             .iter()
-            .any(|prefix| question.strip_prefix(prefix).is_some_and(names_accessibility))
+            .any(|prefix| {
+                question
+                    .strip_prefix(prefix)
+                    .is_some_and(names_accessibility)
+            })
     })
 }
 
 fn unit_fix_request(lower: &str) -> bool {
     const ACTIONS: &[&str] = &["fix", "correct", "repair"];
     const QUANTITIES: &[&str] = &[
-        "size", "sizes", "timeout", "timeouts", "limit", "limits", "deadline",
-        "deadlines", "budget", "interval", "duration", "cap", "quota",
+        "size",
+        "sizes",
+        "timeout",
+        "timeouts",
+        "limit",
+        "limits",
+        "deadline",
+        "deadlines",
+        "budget",
+        "interval",
+        "duration",
+        "cap",
+        "quota",
     ];
     lower.split(';').flat_map(sentences).any(|sentence| {
         if cue::has_request_cue(sentence, ACTIONS, QUANTITIES)
@@ -2757,11 +3259,14 @@ fn contention_request(direct: &str) -> bool {
         .filter(|clause| !clause.trim().is_empty())
         .collect();
     clauses.iter().any(|clause| contention_clause(clause))
-        || clauses.windows(2).any(|pair| contention_clause(&pair.join(" ")))
+        || clauses
+            .windows(2)
+            .any(|pair| contention_clause(&pair.join(" ")))
 }
 
 fn contention_clause(text: &str) -> bool {
-    let normalized = text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+    let normalized = text
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
@@ -2958,10 +3463,21 @@ fn behavior_request(prompt: &str, lower: &str) -> Option<Vec<String>> {
     let question = view.keywords().replace(request::OPAQUE, " operand ");
     if !cue::has_request_cue(
         &question,
-        &["does", "how", "is", "what", "which", "when", "why", "explain"],
         &[
-            "run", "runs", "behave", "behavior", "behaviour", "happen", "happens",
-            "work", "works", "mode", "profile",
+            "does", "how", "is", "what", "which", "when", "why", "explain",
+        ],
+        &[
+            "run",
+            "runs",
+            "behave",
+            "behavior",
+            "behaviour",
+            "happen",
+            "happens",
+            "work",
+            "works",
+            "mode",
+            "profile",
         ],
     ) {
         return None;
@@ -3175,7 +3691,11 @@ impl PromptDetector {
     ];
 
     pub fn configured(settings: &super::settings::AssistSettings) -> Vec<Self> {
-        Self::ALL.iter().copied().filter(|detector| detector.enabled(settings)).collect()
+        Self::ALL
+            .iter()
+            .copied()
+            .filter(|detector| detector.enabled(settings))
+            .collect()
     }
 
     fn enabled(self, settings: &super::settings::AssistSettings) -> bool {
@@ -3309,7 +3829,8 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
             .map(|args| exclusive(REVIEW_CHANGE_INTENT, args))
     }),
     (PromptDetector::Reproduction, |in_| {
-        in_.view.reproduction()
+        in_.view
+            .reproduction()
             .map(|selector| exclusive(WRITE_REPRO_INTENT, vec![selector.to_owned()]))
     }),
     (PromptDetector::Contention, |in_| {
@@ -3333,13 +3854,19 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
         let launch = configuration_request(&in_.selector_lower, false)?;
         let label = configuration_label(&launch)?;
         // A new launch name is a literal selector, not a product or type name.
-        in_.view.selectors().split_whitespace().any(|word| {
-            let word = code_literal(word.trim_end_matches(['.', '!']));
-            word == label || word.rsplit('/').next() == Some(launch.as_str())
-        }).then(|| supplemental(
-            CONFIGURATION_INTENT,
-            vec![CONFIGURATION_KEY.to_owned(), launch],
-        ))
+        in_.view
+            .selectors()
+            .split_whitespace()
+            .any(|word| {
+                let word = code_literal(word.trim_end_matches(['.', '!']));
+                word == label || word.rsplit('/').next() == Some(launch.as_str())
+            })
+            .then(|| {
+                supplemental(
+                    CONFIGURATION_INTENT,
+                    vec![CONFIGURATION_KEY.to_owned(), launch],
+                )
+            })
     }),
     (PromptDetector::Diagnose, |in_| {
         flag(DIAGNOSE_INTENT, diagnose_request(in_.view.keywords()))
@@ -3439,7 +3966,10 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
         demo_request(in_.view.keywords()).map(|codes| {
             supplemental(
                 PREPARE_DEMO_INTENT,
-                codes.into_iter().map(|code| format!("{DEMO_AUDIENCE}{code}")).collect(),
+                codes
+                    .into_iter()
+                    .map(|code| format!("{DEMO_AUDIENCE}{code}"))
+                    .collect(),
             )
         })
     }),
@@ -3469,7 +3999,8 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
         )
     }),
     (PromptDetector::Rollout, |in_| {
-        rollout_request(&in_.lower).map(|versions| exclusive(ROLLOUT_INTENT, versions.into_iter().collect()))
+        rollout_request(&in_.lower)
+            .map(|versions| exclusive(ROLLOUT_INTENT, versions.into_iter().collect()))
     }),
     (PromptDetector::Benchmark, |in_| {
         if !matches!(in_.ordinary, None | Some("explain" | "investigate")) {
@@ -3628,7 +4159,9 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
     if verb == Some("please") {
         verb = first.next();
     }
-    clues.intent = verb.filter(|v| LEGACY_INTENTS.contains(v)).map(str::to_owned);
+    clues.intent = verb
+        .filter(|v| LEGACY_INTENTS.contains(v))
+        .map(str::to_owned);
     if let Some(launch) = configuration_request(&lower, true) {
         clues.intent = Some(CONFIGURATION_INTENT.to_owned());
         add(&mut clues.identifiers, CONFIGURATION_KEY, MAX_CLUES);
@@ -3728,7 +4261,10 @@ mod tests {
                 ("V2.0.0", "V2.2.0-Preview"),
             ),
         ] {
-            let (_, clues) = super::extract_prompt_with_detectors(prompt, &[super::PromptDetector::UpgradeGuide]);
+            let (_, clues) = super::extract_prompt_with_detectors(
+                prompt,
+                &[super::PromptDetector::UpgradeGuide],
+            );
             assert_eq!(clues.upgrade_guide(), Some(tags), "{prompt}");
             assert!(clues.valid(), "{prompt}");
         }
@@ -3741,7 +4277,13 @@ mod tests {
             "Write an upgrade guide from v2.0.0 to 2.0.0.",
         ] {
             assert!(
-                super::extract_prompt_with_detectors(prompt, &[super::PromptDetector::UpgradeGuide]).1.upgrade_guide().is_none(),
+                super::extract_prompt_with_detectors(
+                    prompt,
+                    &[super::PromptDetector::UpgradeGuide]
+                )
+                .1
+                .upgrade_guide()
+                .is_none(),
                 "{prompt}"
             );
         }
@@ -3776,7 +4318,10 @@ mod tests {
                 "Review whether `IngestFileRequest.content_base64` is redacted before it is stored.",
                 "IngestFileRequest.content_base64",
             ),
-            ("Please check where `user_email` is logged and whether it is masked.", "user_email"),
+            (
+                "Please check where `user_email` is logged and whether it is masked.",
+                "user_email",
+            ),
             (
                 "Can you trace the retention of Upload.raw_body through the audit sink?",
                 "Upload.raw_body",
@@ -3788,7 +4333,11 @@ mod tests {
         ] {
             let (_, clues) = extract_prompt(prompt);
             assert!(clues.valid(), "{prompt}");
-            assert_eq!(clues.intent.as_deref(), Some("review_data_handling"), "{prompt}");
+            assert_eq!(
+                clues.intent.as_deref(),
+                Some("review_data_handling"),
+                "{prompt}"
+            );
             assert_eq!(clues.data_handling_field(), Some(field), "{prompt}");
         }
         for prompt in [
@@ -3804,7 +4353,11 @@ mod tests {
         ] {
             let (_, clues) = extract_prompt(prompt);
             assert_eq!(clues.data_handling_field(), None, "{prompt}");
-            assert_ne!(clues.intent.as_deref(), Some("review_data_handling"), "{prompt}");
+            assert_ne!(
+                clues.intent.as_deref(),
+                Some("review_data_handling"),
+                "{prompt}"
+            );
         }
         // With the detector off, the same request keeps the ordinary clues.
         let (_, off) = extract_prompt_with_detectors(
@@ -3825,13 +4378,23 @@ mod tests {
             row: row.into(),
             values: [(a.into(), "us".into()), (b.into(), "us".into())],
         };
-        assert_eq!(scope.pairs, [pair("AlphaCall", "11.25", "19.5"), pair("BetaCall", "30.5", "41.75")]);
+        assert_eq!(
+            scope.pairs,
+            [
+                pair("AlphaCall", "11.25", "19.5"),
+                pair("BetaCall", "30.5", "41.75")
+            ]
+        );
         assert_eq!(scope.terms, ["9", "2025", "3.1.4"]);
-        let (_, clues) = extract_prompt("Compare the `GammaOpen` 210 ms and 260 ms benchmark results.");
-        assert_eq!(clues.measure_scope().unwrap().pairs, [MeasurePair {
-            row: "GammaOpen".into(),
-            values: [("210".into(), "ms".into()), ("260".into(), "ms".into())],
-        }]);
+        let (_, clues) =
+            extract_prompt("Compare the `GammaOpen` 210 ms and 260 ms benchmark results.");
+        assert_eq!(
+            clues.measure_scope().unwrap().pairs,
+            [MeasurePair {
+                row: "GammaOpen".into(),
+                values: [("210".into(), "ms".into()), ("260".into(), "ms".into())],
+            }]
+        );
         for prompt in [
             "Don't compare the `GammaOpen` 210 ms and 260 ms benchmark results.",
             "Compare the `GammaOpen` 210 ms and 260 ms results, but not the benchmark.",
@@ -3846,7 +4409,11 @@ mod tests {
         ] {
             let (_, clues) = extract_prompt(prompt);
             assert_eq!(clues.measure_scope(), None, "{prompt}");
-            assert_ne!(clues.intent.as_deref(), Some("explain_benchmark"), "{prompt}");
+            assert_ne!(
+                clues.intent.as_deref(),
+                Some("explain_benchmark"),
+                "{prompt}"
+            );
         }
         let mut clues = PromptClues {
             intent: Some("explain_benchmark".into()),
@@ -3858,7 +4425,10 @@ mod tests {
         assert!(!clues.valid());
         clues.identifiers = vec!["measure_pairs.ApiSecret:1us:2us".into()];
         assert!(!clues.valid());
-        clues.identifiers = vec!["measure_pairs.RowA:1us:2us".into(), "measure_pairs.RowB:1us:2us".into()];
+        clues.identifiers = vec![
+            "measure_pairs.RowA:1us:2us".into(),
+            "measure_pairs.RowB:1us:2us".into(),
+        ];
         assert!(!clues.valid());
         // With the detector off, the request keeps the ordinary clues.
         assert_eq!(extract_prompt_with_detectors(request, &[]).1.intent, None);
@@ -3920,9 +4490,12 @@ mod tests {
             assert!(!clues.build_timeline(), "{prompt}");
         }
         assert!(
-            !extract_prompt_with_detectors("Please build a timeline of the outage from these logs.", &[])
-                .1
-                .build_timeline()
+            !extract_prompt_with_detectors(
+                "Please build a timeline of the outage from these logs.",
+                &[]
+            )
+            .1
+            .build_timeline()
         );
     }
 
@@ -3959,10 +4532,20 @@ mod tests {
             "We think Paper Archive 2.5.0 is ready to ship. Is the current candidate ready to release, and if a deployment fails, can we get back to 2.4.0?",
         );
         assert!(clues.valid());
-        assert_eq!(clues.release_readiness(), Some(("version=2.5.0", Some("version=2.4.0"))));
-        assert_eq!(clues.terms().collect::<Vec<_>>(), ["assess_release_readiness"]);
-        let (_, clues) = extract_prompt("Assess release readiness for tag Stage/Trial and rollback to v2.4.0.");
-        assert_eq!(clues.release_readiness(), Some(("tag=Stage/Trial", Some("version=2.4.0"))));
+        assert_eq!(
+            clues.release_readiness(),
+            Some(("version=2.5.0", Some("version=2.4.0")))
+        );
+        assert_eq!(
+            clues.terms().collect::<Vec<_>>(),
+            ["assess_release_readiness"]
+        );
+        let (_, clues) =
+            extract_prompt("Assess release readiness for tag Stage/Trial and rollback to v2.4.0.");
+        assert_eq!(
+            clues.release_readiness(),
+            Some(("tag=Stage/Trial", Some("version=2.4.0")))
+        );
         for prompt in [
             "We think Paper Archive 2.5.0 is ready to ship.",
             "The note says 'Is 2.5.0 ready to ship?' Summarize it.",
@@ -3971,20 +4554,31 @@ mod tests {
             "Assess release readiness for tag ../outside.",
             "Is the current candidate ready to release?",
         ] {
-            assert!(extract_prompt(prompt).1.release_readiness().is_none(), "{prompt}");
+            assert!(
+                extract_prompt(prompt).1.release_readiness().is_none(),
+                "{prompt}"
+            );
         }
     }
 
     #[test]
     fn release_notes_clues_require_an_explicit_positive_request_and_order_tags() {
-        let (_, clues) = extract_prompt("Draft release notes for Paper Archive v3.1.0, covering what changed since v3.0.0. Cite the repository.");
+        let (_, clues) = extract_prompt(
+            "Draft release notes for Paper Archive v3.1.0, covering what changed since v3.0.0. Cite the repository.",
+        );
         assert_eq!(clues.release_notes(), Some(("v3.1.0", Some("v3.0.0"))));
         assert!(clues.valid());
         assert_eq!(clues.terms().collect::<Vec<_>>(), ["draft_release_notes"]);
-        let (_, clues) = extract_prompt("Please write the release notes for tag milestones/preview.");
+        let (_, clues) =
+            extract_prompt("Please write the release notes for tag milestones/preview.");
         assert_eq!(clues.release_notes(), Some(("milestones/preview", None)));
-        let (_, clues) = extract_prompt("Draft release notes for refs/tags/v3.1.0 since refs/tags/milestones/preview.");
-        assert_eq!(clues.release_notes(), Some(("v3.1.0", Some("milestones/preview"))));
+        let (_, clues) = extract_prompt(
+            "Draft release notes for refs/tags/v3.1.0 since refs/tags/milestones/preview.",
+        );
+        assert_eq!(
+            clues.release_notes(),
+            Some(("v3.1.0", Some("milestones/preview")))
+        );
         for prompt in [
             "Do not draft release notes for v3.1.0.",
             "Is this a request to draft release notes for v3.1.0?",
@@ -4008,16 +4602,32 @@ mod tests {
         ));
         assert_eq!(names, ["docs/handoff.md", "docs/run.json"]);
         assert!(clues.valid());
-        assert_eq!(clues.change_handoff(), Some((a,b, Some("docs/handoff.md"), &["docs/run.json".to_owned(), "docs/report.md#L7".to_owned()][..])));
-        assert_eq!(clues.terms().collect::<Vec<_>>(), ["prepare_change_handoff"]);
+        assert_eq!(
+            clues.change_handoff(),
+            Some((
+                a,
+                b,
+                Some("docs/handoff.md"),
+                &["docs/run.json".to_owned(), "docs/report.md#L7".to_owned()][..]
+            ))
+        );
+        assert_eq!(
+            clues.terms().collect::<Vec<_>>(),
+            ["prepare_change_handoff"]
+        );
         for prompt in [
             format!("Do not prepare a change handoff from {a} to {b}"),
             format!("Prepare a change handoff from {a}"),
             format!("Prepare a change handoff from {a} to {b} using receipts ../unsafe.json"),
             format!("Prepare a change handoff from {a} to {b} using receipts token=/private.json"),
-            format!("Prepare a change handoff from {a} to {b} using receipts docs/a.json docs/b.json docs/c.json docs/d.json docs/e.json"),
+            format!(
+                "Prepare a change handoff from {a} to {b} using receipts docs/a.json docs/b.json docs/c.json docs/d.json docs/e.json"
+            ),
         ] {
-            assert!(extract_prompt(&prompt).1.change_handoff().is_none(), "{prompt}");
+            assert!(
+                extract_prompt(&prompt).1.change_handoff().is_none(),
+                "{prompt}"
+            );
         }
     }
 
@@ -4034,7 +4644,10 @@ mod tests {
                 "independent",
             ),
             ("Define `quorum` for the retention rules.", "quorum"),
-            ("Please define the term \"verifier independence\".", "verifier independence"),
+            (
+                "Please define the term \"verifier independence\".",
+                "verifier independence",
+            ),
             ("What is the definition of “Tombstone”?", "Tombstone"),
             (
                 "Write a one-paragraph glossary definition of \"replica lease\" for this repository.",
@@ -4095,7 +4708,10 @@ mod tests {
             let (_, clues) = extract_prompt(prompt);
             assert!(!clues.review_proposal(), "{prompt}");
         }
-        let mut clues = PromptClues { intent: Some("review_proposal".into()), ..PromptClues::default() };
+        let mut clues = PromptClues {
+            intent: Some("review_proposal".into()),
+            ..PromptClues::default()
+        };
         assert!(clues.valid());
         clues.intent = Some("review_proposals".into());
         assert!(!clues.valid());
@@ -4122,7 +4738,10 @@ mod tests {
             let (_, clues) = extract_prompt(prompt);
             assert!(!clues.update_expectation(), "{prompt}");
         }
-        let mut clues = PromptClues { intent: Some("update_expectation".into()), ..PromptClues::default() };
+        let mut clues = PromptClues {
+            intent: Some("update_expectation".into()),
+            ..PromptClues::default()
+        };
         assert!(clues.valid());
         clues.intent = Some("update_expectations".into());
         assert!(!clues.valid());
@@ -4157,7 +4776,10 @@ mod tests {
             let (_, clues) = extract_prompt(prompt);
             assert!(!clues.edit_prose(), "{prompt}");
         }
-        let mut clues = PromptClues { intent: Some("edit_prose".into()), ..PromptClues::default() };
+        let mut clues = PromptClues {
+            intent: Some("edit_prose".into()),
+            ..PromptClues::default()
+        };
         assert!(clues.valid());
         clues.intent = Some("edit_proses".into());
         assert!(!clues.valid());
@@ -4186,7 +4808,10 @@ mod tests {
             let (_, clues) = extract_prompt(prompt);
             assert!(!clues.audit_requirement(), "{prompt}");
         }
-        let mut clues = PromptClues { intent: Some("audit_requirement".into()), ..PromptClues::default() };
+        let mut clues = PromptClues {
+            intent: Some("audit_requirement".into()),
+            ..PromptClues::default()
+        };
         assert!(clues.valid());
         clues.intent = Some("audit_requirements".into());
         assert!(!clues.valid());
@@ -4215,7 +4840,10 @@ mod tests {
             let (_, clues) = extract_prompt(prompt);
             assert!(!clues.review_acceptance(), "{prompt}");
         }
-        let mut clues = PromptClues { intent: Some("review_acceptance".into()), ..PromptClues::default() };
+        let mut clues = PromptClues {
+            intent: Some("review_acceptance".into()),
+            ..PromptClues::default()
+        };
         assert!(clues.valid());
         clues.intent = Some("review_acceptances".into());
         assert!(!clues.valid());
@@ -4225,26 +4853,43 @@ mod tests {
     fn tutorial_request_treats_the_selected_tag_as_an_operand() {
         let selectors = super::tutorial_request("Write a tutorial for tag no.");
         assert_eq!(selectors.as_deref(), Some("no"));
-        assert!(super::tutorial_request("Write a tutorial for tag current, no examples.").is_none());
+        assert!(
+            super::tutorial_request("Write a tutorial for tag current, no examples.").is_none()
+        );
     }
 
     #[test]
     fn caller_review_treats_revision_names_as_operands() {
         let selectors = super::change_review_request("Review the change from no to HEAD.");
         assert_eq!(selectors, Some(vec!["no".into(), "HEAD".into()]));
-        assert!(super::change_review_request("Do not review the change from v1 to HEAD.").is_none());
+        assert!(
+            super::change_review_request("Do not review the change from v1 to HEAD.").is_none()
+        );
     }
 
     #[test]
     fn support_answer_intent_requires_one_direct_request_and_one_version() {
         for (prompt, version) in [
-            ("Draft a support answer for a customer on Server 1.4.0: a job stays `running`.", "1.4.0"),
-            ("Please write a customer reply for v1.4 about the stuck job.", "1.4"),
-            ("We run 2.1. Can you prepare a support response for them?", "2.1"),
+            (
+                "Draft a support answer for a customer on Server 1.4.0: a job stays `running`.",
+                "1.4.0",
+            ),
+            (
+                "Please write a customer reply for v1.4 about the stuck job.",
+                "1.4",
+            ),
+            (
+                "We run 2.1. Can you prepare a support response for them?",
+                "2.1",
+            ),
         ] {
             let (_, clues) = extract_prompt(prompt);
             assert!(clues.valid(), "{prompt}");
-            assert_eq!(clues.support_answer().map(|(v, _)| v), Some(version), "{prompt}");
+            assert_eq!(
+                clues.support_answer().map(|(v, _)| v),
+                Some(version),
+                "{prompt}"
+            );
         }
         for prompt in [
             "Draft a support answer for the stuck job.",
@@ -4292,7 +4937,10 @@ mod tests {
             let (_, clues) = extract_prompt(prompt);
             assert!(!clues.measure_caption(), "{prompt}");
         }
-        let (_, clues) = super::extract_prompt_with_detectors("Write an executive summary for stakeholders.", &[]);
+        let (_, clues) = super::extract_prompt_with_detectors(
+            "Write an executive summary for stakeholders.",
+            &[],
+        );
         assert!(!clues.measure_caption());
     }
 
@@ -4323,7 +4971,8 @@ mod tests {
             let (_, clues) = extract_prompt(prompt);
             assert!(!clues.accessibility_check(), "{prompt}");
         }
-        let (_, clues) = super::extract_prompt_with_detectors("Please audit this page for a11y.", &[]);
+        let (_, clues) =
+            super::extract_prompt_with_detectors("Please audit this page for a11y.", &[]);
         assert!(!clues.accessibility_check());
     }
 
@@ -4350,7 +4999,10 @@ mod tests {
             let (_, clues) = extract_prompt(prompt);
             assert!(!clues.plan_implementation(), "{prompt}");
         }
-        let mut clues = PromptClues { intent: Some("plan_implementation".into()), ..PromptClues::default() };
+        let mut clues = PromptClues {
+            intent: Some("plan_implementation".into()),
+            ..PromptClues::default()
+        };
         assert!(clues.valid());
         clues.intent = Some("plan_implementations".into());
         assert!(!clues.valid());
@@ -4361,9 +5013,18 @@ mod tests {
         use super::{PromptDetector, extract_prompt_with_detectors};
         let on = [PromptDetector::Rollout];
         for (prompt, versions) in [
-            ("We're moving from 3.2 to 4.0 across the fleet. Review the protocol change for rollout safety.", ["3.2", "4.0"]),
-            ("Please check compatibility of the 2.1.0 reader with the 2.2.0 writer.", ["2.1.0", "2.2.0"]),
-            ("Could you assess whether a rollback from 5.0 to 4.9 is safe?", ["5.0", "4.9"]),
+            (
+                "We're moving from 3.2 to 4.0 across the fleet. Review the protocol change for rollout safety.",
+                ["3.2", "4.0"],
+            ),
+            (
+                "Please check compatibility of the 2.1.0 reader with the 2.2.0 writer.",
+                ["2.1.0", "2.2.0"],
+            ),
+            (
+                "Could you assess whether a rollback from 5.0 to 4.9 is safe?",
+                ["5.0", "4.9"],
+            ),
         ] {
             let (_, clues) = extract_prompt_with_detectors(prompt, &on);
             assert!(clues.valid(), "{prompt}");
@@ -4456,7 +5117,8 @@ mod tests {
                 "compose.sandbox.yaml",
             ),
         ] {
-            let (_, clues) = extract_prompt_with_detectors(prompt, &[PromptDetector::Configuration]);
+            let (_, clues) =
+                extract_prompt_with_detectors(prompt, &[PromptDetector::Configuration]);
             assert!(clues.valid());
             assert_eq!(clues.intent.as_deref(), Some("change_configuration"));
             assert_eq!(clues.configuration_launch(), Some(launch));
@@ -4516,7 +5178,10 @@ mod tests {
         let prompt = "`cargo build -p reader` fails in `handler.rs`: no method named `body_parts` found for `wire::Response`. Fix the compile error.";
         let clues = extract_prompt_with_detectors(prompt, &enabled).1;
         assert!(clues.valid());
-        assert_eq!(clues.dependency_fix(), Some(("wire", Some("reader"), Some("handler.rs"))));
+        assert_eq!(
+            clues.dependency_fix(),
+            Some(("wire", Some("reader"), Some("handler.rs")))
+        );
         for prompt in [
             "The note says fix the compile error in `wire::Response`.",
             "Do not fix the compile error in `wire::Response`.",
@@ -4524,7 +5189,13 @@ mod tests {
             "Fix the compile error in `wire::Response` and `client::Body`.",
             "Fix issue E0431 for crate `reader`.",
         ] {
-            assert!(extract_prompt_with_detectors(prompt, &enabled).1.dependency_fix().is_none(), "{prompt}");
+            assert!(
+                extract_prompt_with_detectors(prompt, &enabled)
+                    .1
+                    .dependency_fix()
+                    .is_none(),
+                "{prompt}"
+            );
         }
     }
 
@@ -4538,8 +5209,20 @@ mod tests {
         let repair = "Fix HTTP503 in retry_gate. Compare the trace logs and include lines containing \"connection reset\" and \"request refused\".";
         let ordinary = extract_prompt(repair);
         assert_eq!(ordinary.1.intent.as_deref(), Some("fix"));
-        assert!(ordinary.1.errors.iter().any(|clue| clue == "connection reset"));
-        assert!(ordinary.1.identifiers.iter().any(|clue| clue == "retry_gate"));
+        assert!(
+            ordinary
+                .1
+                .errors
+                .iter()
+                .any(|clue| clue == "connection reset")
+        );
+        assert!(
+            ordinary
+                .1
+                .identifiers
+                .iter()
+                .any(|clue| clue == "retry_gate")
+        );
         assert_eq!(extract_prompt_with_detectors(repair, &[]), ordinary);
         assert_eq!(extract_prompt_with_detectors(repair, &enabled), ordinary);
         for text in [
@@ -4549,7 +5232,13 @@ mod tests {
             "Compare `Granite` and `granite`.",
             "Compare Granite and Willow.",
         ] {
-            assert!(extract_prompt_with_detectors(text, &enabled).1.option_evidence().is_none(), "{text}");
+            assert!(
+                extract_prompt_with_detectors(text, &enabled)
+                    .1
+                    .option_evidence()
+                    .is_none(),
+                "{text}"
+            );
         }
     }
 

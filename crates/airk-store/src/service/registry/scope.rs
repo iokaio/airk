@@ -464,7 +464,11 @@ mod tests {
     fn locked_registry(
         namespace: Incarnation,
         hold: Duration,
-    ) -> Result<(tempfile::TempDir, std::sync::mpsc::Sender<()>, std::thread::JoinHandle<Result<()>>)> {
+    ) -> Result<(
+        tempfile::TempDir,
+        std::sync::mpsc::Sender<()>,
+        std::thread::JoinHandle<Result<()>>,
+    )> {
         let directory = tempfile::tempdir()?;
         drop(ServiceRegistry::open(directory.path(), namespace)?);
         let writer = Connection::open(directory.path().join("service-1.4.sqlite3"))?;
@@ -483,7 +487,8 @@ mod tests {
     #[test]
     fn a_saved_open_waits_for_a_writer_until_its_deadline() -> Result<()> {
         let namespace = Incarnation::from_bytes([32; 16]);
-        let (directory, _release, holder) = locked_registry(namespace, Duration::from_millis(4_500))?;
+        let (directory, _release, holder) =
+            locked_registry(namespace, Duration::from_millis(4_500))?;
         let opened = ServiceRegistry::saved_namespace_before(
             directory.path(),
             Some(std::time::Instant::now() + Duration::from_secs(20)),
@@ -509,7 +514,10 @@ mod tests {
         release.send(())?;
         holder.join().expect("lock holder panicked")?;
         assert!(opened.is_err(), "the open outlived a held lock");
-        assert!(waited < Duration::from_secs(10), "the wait ignored its deadline: {waited:?}");
+        assert!(
+            waited < Duration::from_secs(10),
+            "the wait ignored its deadline: {waited:?}"
+        );
         Ok(())
     }
 
@@ -529,7 +537,10 @@ mod tests {
         release.send(())?;
         holder.join().expect("lock holder panicked")?;
         assert!(opened.is_err(), "a cancelled open waited for the writer");
-        assert!(waited < Duration::from_secs(10), "cancellation was not observed: {waited:?}");
+        assert!(
+            waited < Duration::from_secs(10),
+            "cancellation was not observed: {waited:?}"
+        );
         Ok(())
     }
 

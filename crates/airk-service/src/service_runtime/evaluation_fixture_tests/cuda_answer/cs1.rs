@@ -132,7 +132,10 @@ fn emit_private_cuda_provisional_read_variants() -> Result<()> {
     let raw = bounded(&mut raw)?;
     ensure!(sha(&raw) == expected, "CUDA base roster hash differs");
     let roster: Vec<super::super::Input> = serde_json::from_slice(&raw)?;
-    ensure!(!roster.is_empty() && roster.len() <= 2, "one or two CUDA bases");
+    ensure!(
+        !roster.is_empty() && roster.len() <= 2,
+        "one or two CUDA bases"
+    );
     std::fs::create_dir(&output)?;
     let mut receipt = Vec::new();
     for entry in &roster {
@@ -144,7 +147,10 @@ fn emit_private_cuda_provisional_read_variants() -> Result<()> {
             .context("CUDA base calibration asset missing")?;
         let (_, mut file) = source_file(&entry.assets.join(&asset.name), &artifacts)?;
         let frozen_bytes = bounded(&mut file)?;
-        ensure!(sha(&frozen_bytes) == asset.sha256, "CUDA base calibration bytes differ");
+        ensure!(
+            sha(&frozen_bytes) == asset.sha256,
+            "CUDA base calibration bytes differ"
+        );
         let policy = *base
             .task_policies
             .get(&Task::ContextAction)
@@ -157,12 +163,18 @@ fn emit_private_cuda_provisional_read_variants() -> Result<()> {
             )?;
         let calibration = pretty(&change_set::provisional_calibration(&frozen)?)?;
         let model = format!("{:?}", base.model).to_lowercase();
-        let (calibration_path, calibration_sha) =
-            write_new(&output, &format!("cuda-{model}-provisional-read-calibration.json"), &calibration)?;
+        let (calibration_path, calibration_sha) = write_new(
+            &output,
+            &format!("cuda-{model}-provisional-read-calibration.json"),
+            &calibration,
+        )?;
         let variant = cuda_variant(&base, entry.profile_sha256, &calibration)?;
         require_variant_of(&base, &variant)?;
-        let (profile_path, profile_sha) =
-            write_new(&output, &format!("{}.json", variant.profile_id), &pretty(&variant)?)?;
+        let (profile_path, profile_sha) = write_new(
+            &output,
+            &format!("{}.json", variant.profile_id),
+            &pretty(&variant)?,
+        )?;
         let inputs = serde_json::json!([{
             "profile": profile_path,
             "assets": entry.assets,
@@ -170,8 +182,11 @@ fn emit_private_cuda_provisional_read_variants() -> Result<()> {
             "profile_sha256": profile_sha,
             "overrides": {asset.name.clone(): {"path": calibration_path, "sha256": calibration_sha}},
         }]);
-        let (inputs_path, inputs_sha) =
-            write_new(&output, &format!("cuda-{model}-provisional-read-inputs.json"), &pretty(&inputs)?)?;
+        let (inputs_path, inputs_sha) = write_new(
+            &output,
+            &format!("cuda-{model}-provisional-read-inputs.json"),
+            &pretty(&inputs)?,
+        )?;
         receipt.push(serde_json::json!({
             "model": base.model, "base_profile": entry.profile, "base_profile_sha256": entry.profile_sha256,
             "base_manifest": base.manifest, "variant_profile": profile_path, "variant_profile_sha256": profile_sha,
@@ -184,7 +199,11 @@ fn emit_private_cuda_provisional_read_variants() -> Result<()> {
         "evaluation": true, "release_qualified": false,
         "bases": input, "bases_sha256": expected, "variants": receipt,
     });
-    write_new(&output, "cuda-change-set-1-profiles.json", &pretty(&report)?)?;
+    write_new(
+        &output,
+        "cuda-change-set-1-profiles.json",
+        &pretty(&report)?,
+    )?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }
@@ -213,18 +232,23 @@ async fn actual_private_arbiter_fixture_change_set_1_cuda() -> Result<()> {
         "the CUDA change-set input names exactly one variant and no Focus candidate"
     );
     let variant = variants.remove(0);
-    let base_path = PathBuf::from(std::env::var_os(BASE_PROFILE).context("CUDA base profile missing")?);
+    let base_path =
+        PathBuf::from(std::env::var_os(BASE_PROFILE).context("CUDA base profile missing")?);
     let base_expected: Sha256Digest = std::env::var(format!("{BASE_PROFILE}_SHA256"))?.parse()?;
     let (_, base) = pinned_profile(&base_path, base_expected)?;
     require_variant_of(&base, &variant.profile)?;
     let base_manifest = base.manifest;
-    let mut graph = Input::read_matching(&artifacts, started + Duration::from_secs(seconds), |manifest| {
-        ensure!(
-            manifest == base_manifest,
-            "reviewed CUDA graph result does not name the variant's base"
-        );
-        Ok(())
-    })?;
+    let mut graph = Input::read_matching(
+        &artifacts,
+        started + Duration::from_secs(seconds),
+        |manifest| {
+            ensure!(
+                manifest == base_manifest,
+                "reviewed CUDA graph result does not name the variant's base"
+            );
+            Ok(())
+        },
+    )?;
     graph.graph = graph.graph.with_calibration_base(base.clone());
     let manifest = variant.profile.manifest;
     let record = serde_json::json!({
@@ -284,11 +308,26 @@ fn cuda_variant_relation_requires_the_same_device_binding_and_a_new_identity() -
     variant.profile_id = format!("private-cuda-base-{TAG}");
     require_variant_of(&base, &variant)?;
     for refused in [
-        Profile { manifest: base.manifest, ..variant.clone() },
-        Profile { calibration: base.calibration, ..variant.clone() },
-        Profile { profile_id: "private-other".into(), ..variant.clone() },
-        Profile { model: ModelChoice::FocusQwenReranker06B, ..variant.clone() },
-        Profile { qualification: Some(Sha256Digest::from_bytes([5; 32])), ..variant.clone() },
+        Profile {
+            manifest: base.manifest,
+            ..variant.clone()
+        },
+        Profile {
+            calibration: base.calibration,
+            ..variant.clone()
+        },
+        Profile {
+            profile_id: "private-other".into(),
+            ..variant.clone()
+        },
+        Profile {
+            model: ModelChoice::FocusQwenReranker06B,
+            ..variant.clone()
+        },
+        Profile {
+            qualification: Some(Sha256Digest::from_bytes([5; 32])),
+            ..variant.clone()
+        },
     ] {
         assert!(require_variant_of(&base, &refused).is_err());
     }

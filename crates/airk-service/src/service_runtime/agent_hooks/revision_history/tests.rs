@@ -210,11 +210,17 @@ fn packed_commit_deltas_match_git() {
             repo.root(),
             &cancel,
             Instant::now() + Duration::from_secs(30),
-        ).unwrap();
+        )
+        .unwrap();
         let a = store.resolve(&baseline).unwrap();
         let b = store.resolve(&head).unwrap();
         let actual = store.range(&a, &b).unwrap();
-        assert!(actual.commits.iter().all(|&id| store.commit_proof(id).is_some()));
+        assert!(
+            actual
+                .commits
+                .iter()
+                .all(|&id| store.commit_proof(id).is_some())
+        );
         assert_eq!(
             actual
                 .commits
@@ -265,10 +271,7 @@ fn verified_handoff_fences_dirty_scope_and_keeps_receipt_values_private() {
             "same.json",
             format!("{{\"source_commit\":\"{head}\",\"clean\":true}}"),
         ),
-        (
-            "old.md",
-            format!("Built from:\n\x60{base}\x60\n"),
-        ),
+        ("old.md", format!("Built from:\n\x60{base}\x60\n")),
         (
             "dirty.json",
             format!("{{\"source_commit\":\"{head}\",\"clean\":false}}"),
@@ -304,7 +307,11 @@ fn verified_handoff_fences_dirty_scope_and_keeps_receipt_values_private() {
     let deadline = Instant::now() + Duration::from_secs(30);
     let prepare = |anchor: &Observation, cutoff: Instant, max_bytes: usize| {
         let scan = ScanBudget::new(StopToken::new(&cancel, Some(cutoff)), handoff::SCAN_LIMITS);
-        let wording = Wording { wiki: false, max_bytes, ..Wording::default() };
+        let wording = Wording {
+            wiki: false,
+            max_bytes,
+            ..Wording::default()
+        };
         handoff::prepare(repo.root(), &request, anchor, &scan, cutoff, wording)
     };
     let fact = prepare(&anchor, deadline, 4096).unwrap();

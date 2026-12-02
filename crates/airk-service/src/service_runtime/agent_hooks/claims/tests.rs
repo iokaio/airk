@@ -11,7 +11,8 @@ const MANIFEST: &str = "server/Cargo.toml";
 const README: &str = "# Server\n\nThe source version is **1.4.0 (unreleased)**. It requires Rust 1.70.\n\n## Configuration\n\nAll `ACME_`-prefixed. The contract is stable; unset-but-required vars fail closed at startup:\n\n| Var | Default | Purpose |\n|---|---|---|\n| `ACME_ADDR` | `0.0.0.0:8080` | listener |\n| `ACME_STORE` | `postgres` | `postgres` \\| `memory` |\n| `ACME_PDF_MEMORY_MIB` / `_CPU_SECS` / `_TIMEOUT_SECS` | 512 / 10 / 30 | `isolated` only, **provisional**: Linux enforces; Windows does not |\n";
 const CONFIG_SOURCE: &str = "fn env_or(key: &str, default: &str) -> String {\n    std::env::var(key).unwrap_or_else(|_| default.to_string())\n}\n\nfn number(key: &str, default: u64) -> Result<u64, String> {\n    std::env::var(key).ok().map_or(Ok(default), |v| v.parse().map_err(|_| key.to_string()))\n}\n\nfn mebibytes(key: &str, default: u64) -> Result<u64, String> {\n    Ok(number(key, default / (1024 * 1024))? * 1024 * 1024)\n}\n\npub fn from_env() -> Result<(), String> {\n    let store = match env_or(\"ACME_STORE\", \"memory\").as_str() {\n        \"postgres\" | \"memory\" => 1,\n        _ => return Err(\"bad\".into()),\n    };\n    let url = std::env::var(\"ACME_DATABASE_URL\").ok();\n    if store == 1 && url.is_none() {\n        return Err(\"ACME_STORE=postgres requires ACME_DATABASE_URL\".into());\n    }\n    let addr = env_or(\"ACME_ADDR\", \"0.0.0.0:8080\");\n    Ok(())\n}\n\nfn limits() {\n    const MIB: u64 = 1024 * 1024;\n    let d = acme_extract::Limits::DEFAULT_PROFILE;\n    let a = mebibytes(\"ACME_PDF_MEMORY_MIB\", d.memory_bytes)?;\n    let b = number(\"ACME_PDF_CPU_SECS\", d.cpu_seconds)?;\n    let c = number(\n        \"ACME_PDF_TIMEOUT_SECS\",\n        d.wall_clock.as_secs(),\n    )?;\n}\n\n#[cfg(test)]\nmod tests {\n    fn t() {\n        std::env::set_var(\"ACME_STORE\", \"postgres\");\n    }\n}\n";
 const PROFILE_SOURCE: &str = "const MIB: u64 = 1024 * 1024;\n\nimpl Limits {\n    /// Default profile frozen after measurements.\n    pub const DEFAULT_PROFILE: Self = Self {\n        memory_bytes: 512 * MIB,\n        cpu_seconds: 30,\n        wall_clock: Duration::from_secs(60),\n    };\n}\n";
-const CARGO: &str = "[workspace]\n[workspace.package]\nversion = \"1.5.0\"\nrust-version = \"1.85\"\n";
+const CARGO: &str =
+    "[workspace]\n[workspace.package]\nversion = \"1.5.0\"\nrust-version = \"1.85\"\n";
 
 fn put(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
@@ -45,11 +46,12 @@ fn observed(path: &str, text: &str, first: u32, last: u32) -> Observation {
 }
 
 fn run(root: &Path, returned: &[Observation], stop: &AtomicBool) -> Option<String> {
-    let shown = Shown { style: CitationStyle::Code, prefix: true, limit: 8192 };
-    let budget = ScanBudget::new(
-        StopToken::new(stop, None),
-        limits(),
-    );
+    let shown = Shown {
+        style: CitationStyle::Code,
+        prefix: true,
+        limit: 8192,
+    };
+    let budget = ScanBudget::new(StopToken::new(stop, None), limits());
     prepare(root, &shown, returned, &budget).map(VerifiedFact::into_text)
 }
 
@@ -133,12 +135,16 @@ fn claims_a_stale_version_and_toolchain_requirement_from_the_manifest() {
     let tree = worktree();
     let got = check(tree.path(), &[observed(DOC, README, 3, 3)]).unwrap();
     assert!(
-        got.contains(&format!("source version: documented `1.4.0`, source `1.5.0` at `{MANIFEST}:3`")),
+        got.contains(&format!(
+            "source version: documented `1.4.0`, source `1.5.0` at `{MANIFEST}:3`"
+        )),
         "{got}"
     );
     assert!(got.contains("documented as unreleased"), "{got}");
     assert!(
-        got.contains(&format!("required Rust: documented `1.70`, source `1.85` at `{MANIFEST}:4`")),
+        got.contains(&format!(
+            "required Rust: documented `1.70`, source `1.85` at `{MANIFEST}:4`"
+        )),
         "{got}"
     );
 }
@@ -160,7 +166,13 @@ fn a_true_historical_statement_for_a_named_release_is_silent() {
     let tree = worktree();
     let changelog = "# Changelog\n\n## 1.5.0 — unreleased\n\nNothing yet.\n\n## 1.0.0 — 2024-01-01\n\n| `ACME_STORE` | `postgres` | `postgres` \\| `memory` |\n";
     put(tree.path(), "server/CHANGELOG.md", changelog);
-    assert!(check(tree.path(), &[observed("server/CHANGELOG.md", changelog, 1, 9)]).is_none());
+    assert!(
+        check(
+            tree.path(),
+            &[observed("server/CHANGELOG.md", changelog, 1, 9)]
+        )
+        .is_none()
+    );
     let scoped = "| `ACME_STORE` | `postgres` | since 0.9 `postgres` |\n";
     put(tree.path(), DOC, scoped);
     assert!(check(tree.path(), &[observed(DOC, scoped, 1, 1)]).is_none());
@@ -169,7 +181,9 @@ fn a_true_historical_statement_for_a_named_release_is_silent() {
 #[test]
 fn ambiguous_names_deliver_nothing() {
     let tree = worktree();
-    let twice = format!("{CONFIG_SOURCE}\nfn again() {{ let s = env_or(\"ACME_STORE\", \"postgres\"); }}\n");
+    let twice = format!(
+        "{CONFIG_SOURCE}\nfn again() {{ let s = env_or(\"ACME_STORE\", \"postgres\"); }}\n"
+    );
     put(tree.path(), CONFIG, &twice);
     assert!(check(tree.path(), &[observed(DOC, README, 11, 12)]).is_none());
 }
@@ -201,7 +215,11 @@ fn unusable_evidence_falls_through_to_the_ordinary_path() {
 fn over_bound_trees_and_documents_deliver_nothing() {
     let tree = worktree();
     for n in 0..=MAX_FILES {
-        put(tree.path(), &format!("server/src/bulk/f{n}.rs"), "fn x() {}\n");
+        put(
+            tree.path(),
+            &format!("server/src/bulk/f{n}.rs"),
+            "fn x() {}\n",
+        );
     }
     assert!(check(tree.path(), &[observed(DOC, README, 11, 12)]).is_none());
 
@@ -211,7 +229,9 @@ fn over_bound_trees_and_documents_deliver_nothing() {
     assert!(check(tree.path(), &[observed(DOC, &huge, 11, 12)]).is_none());
 
     let tree = worktree();
-    let rows: String = (0..40).map(|n| format!("| `ACME_X{n}_LIMIT` | `1` | n |\n")).collect();
+    let rows: String = (0..40)
+        .map(|n| format!("| `ACME_X{n}_LIMIT` | `1` | n |\n"))
+        .collect();
     let source: String = std::iter::once(
         "fn env_or(k: &str, d: &str) -> String {\n    std::env::var(k).unwrap_or_else(|_| d.to_string())\n}\n".to_owned(),
     )
@@ -220,7 +240,10 @@ fn over_bound_trees_and_documents_deliver_nothing() {
     put(tree.path(), DOC, &rows);
     put(tree.path(), CONFIG, &source);
     let got = check(tree.path(), &[observed(DOC, &rows, 1, 40)]).unwrap();
-    assert!(got.matches("documented `1`").count() <= MAX_MISMATCHES, "{got}");
+    assert!(
+        got.matches("documented `1`").count() <= MAX_MISMATCHES,
+        "{got}"
+    );
 }
 
 #[test]
@@ -238,7 +261,8 @@ fn credential_looking_names_and_values_never_appear() {
     }
 
     let tree = worktree();
-    let readme = format!("| `ACME_STORE` | `postgres` | `postgres` \\| `{canary}` \\| `memory` |\n");
+    let readme =
+        format!("| `ACME_STORE` | `postgres` | `postgres` \\| `{canary}` \\| `memory` |\n");
     put(tree.path(), DOC, &readme);
     if let Some(got) = check(tree.path(), &[observed(DOC, &readme, 1, 1)]) {
         assert!(!got.contains("CANARY") && !got.contains("sk-"), "{got}");
@@ -270,7 +294,11 @@ fn row_doc(name: &str, claimed: &str, prose: &str) -> String {
 
 fn verdict(source: &str, doc: &str) -> Option<String> {
     let tree = worktree();
-    put(tree.path(), CONFIG, &format!("{HELPERS}\nfn f() {{\n{LIMITS}{source}\n}}\n"));
+    put(
+        tree.path(),
+        CONFIG,
+        &format!("{HELPERS}\nfn f() {{\n{LIMITS}{source}\n}}\n"),
+    );
     put(tree.path(), DOC, doc);
     check(tree.path(), &[whole(doc)])
 }
@@ -281,34 +309,133 @@ fn claims(source: &str, name: &str, claimed: &str) -> Option<String> {
 
 #[test]
 fn contradiction_needs_the_exact_environment_read_shape() {
-    let ok = claims("let a = number(\"ACME_WAIT_SECS\", 30);", "ACME_WAIT_SECS", "10").unwrap();
+    let ok = claims(
+        "let a = number(\"ACME_WAIT_SECS\", 30);",
+        "ACME_WAIT_SECS",
+        "10",
+    )
+    .unwrap();
     assert!(ok.contains("documented `10`, source `30`"), "{ok}");
     // The callee does not read the environment.
-    assert!(claims("let a = label(\"ACME_WAIT_SECS\", 30);", "ACME_WAIT_SECS", "10").is_none());
+    assert!(
+        claims(
+            "let a = label(\"ACME_WAIT_SECS\", 30);",
+            "ACME_WAIT_SECS",
+            "10"
+        )
+        .is_none()
+    );
     // The same names inside comments never count, alone or beside the real site.
-    assert!(claims("// number(\"ACME_WAIT_SECS\", 30)\n/* number(\"ACME_WAIT_SECS\", 30) */", "ACME_WAIT_SECS", "10").is_none());
-    let beside = claims("// number(\"ACME_WAIT_SECS\", 99)\nlet a = number(\"ACME_WAIT_SECS\", 30);", "ACME_WAIT_SECS", "10").unwrap();
-    assert!(beside.contains("source `30`") && !beside.contains("99"), "{beside}");
+    assert!(
+        claims(
+            "// number(\"ACME_WAIT_SECS\", 30)\n/* number(\"ACME_WAIT_SECS\", 30) */",
+            "ACME_WAIT_SECS",
+            "10"
+        )
+        .is_none()
+    );
+    let beside = claims(
+        "// number(\"ACME_WAIT_SECS\", 99)\nlet a = number(\"ACME_WAIT_SECS\", 30);",
+        "ACME_WAIT_SECS",
+        "10",
+    )
+    .unwrap();
+    assert!(
+        beside.contains("source `30`") && !beside.contains("99"),
+        "{beside}"
+    );
     // A comma form on `env::var`, and an unwrap on a local `var`, are not environment defaults.
-    assert!(claims("let a = std::env::var(\"ACME_STORE\", \"memory\");", "ACME_STORE", "postgres").is_none());
-    assert!(claims("let a = var(\"ACME_STORE\").unwrap_or(\"memory\");", "ACME_STORE", "postgres").is_none());
-    let real = claims("let a = std::env::var(\"ACME_STORE\").as_deref().unwrap_or(\"memory\");", "ACME_STORE", "postgres").unwrap();
+    assert!(
+        claims(
+            "let a = std::env::var(\"ACME_STORE\", \"memory\");",
+            "ACME_STORE",
+            "postgres"
+        )
+        .is_none()
+    );
+    assert!(
+        claims(
+            "let a = var(\"ACME_STORE\").unwrap_or(\"memory\");",
+            "ACME_STORE",
+            "postgres"
+        )
+        .is_none()
+    );
+    let real = claims(
+        "let a = std::env::var(\"ACME_STORE\").as_deref().unwrap_or(\"memory\");",
+        "ACME_STORE",
+        "postgres",
+    )
+    .unwrap();
     assert!(real.contains("source `memory`"), "{real}");
 }
 
 #[test]
 fn contradiction_needs_the_unit_and_value_form_to_match() {
-    let seconds = claims("let a = number(\"ACME_X_SECS\", d.cpu_seconds);", "ACME_X_SECS", "10").unwrap();
+    let seconds = claims(
+        "let a = number(\"ACME_X_SECS\", d.cpu_seconds);",
+        "ACME_X_SECS",
+        "10",
+    )
+    .unwrap();
     assert!(seconds.contains("source `30`"), "{seconds}");
-    assert!(claims("let a = number(\"ACME_X_MS\", d.cpu_seconds);", "ACME_X_MS", "10").is_none());
-    assert!(claims("let a = number(\"ACME_X_SECS\", d.memory_bytes);", "ACME_X_SECS", "10").is_none());
-    assert!(claims("let a = number(\"ACME_X_MIB\", d.memory_bytes);", "ACME_X_MIB", "10").is_none());
-    assert!(claims("let a = mebibytes(\"ACME_X_SECS\", d.memory_bytes);", "ACME_X_SECS", "10").is_none());
-    assert!(claims("let a = number(\"ACME_X_SECS\", d.wall_clock);", "ACME_X_SECS", "10").is_none());
-    let mib = claims("let a = mebibytes(\"ACME_X_MIB\", d.memory_bytes);", "ACME_X_MIB", "256").unwrap();
+    assert!(
+        claims(
+            "let a = number(\"ACME_X_MS\", d.cpu_seconds);",
+            "ACME_X_MS",
+            "10"
+        )
+        .is_none()
+    );
+    assert!(
+        claims(
+            "let a = number(\"ACME_X_SECS\", d.memory_bytes);",
+            "ACME_X_SECS",
+            "10"
+        )
+        .is_none()
+    );
+    assert!(
+        claims(
+            "let a = number(\"ACME_X_MIB\", d.memory_bytes);",
+            "ACME_X_MIB",
+            "10"
+        )
+        .is_none()
+    );
+    assert!(
+        claims(
+            "let a = mebibytes(\"ACME_X_SECS\", d.memory_bytes);",
+            "ACME_X_SECS",
+            "10"
+        )
+        .is_none()
+    );
+    assert!(
+        claims(
+            "let a = number(\"ACME_X_SECS\", d.wall_clock);",
+            "ACME_X_SECS",
+            "10"
+        )
+        .is_none()
+    );
+    let mib = claims(
+        "let a = mebibytes(\"ACME_X_MIB\", d.memory_bytes);",
+        "ACME_X_MIB",
+        "256",
+    )
+    .unwrap();
     assert!(mib.contains("source `512`"), "{mib}");
     for claimed in ["010", "+10", "1_0", "10 s", "10.0"] {
-        assert!(claims("let a = number(\"ACME_WAIT_SECS\", 30);", "ACME_WAIT_SECS", claimed).is_none(), "{claimed}");
+        assert!(
+            claims(
+                "let a = number(\"ACME_WAIT_SECS\", 30);",
+                "ACME_WAIT_SECS",
+                claimed
+            )
+            .is_none(),
+            "{claimed}"
+        );
     }
 }
 
@@ -320,8 +447,16 @@ fn profile_resolution_must_be_unique() {
     assert!(claims(&twice, "ACME_X_SECS", "10").is_none());
 
     let tree = worktree();
-    put(tree.path(), CONFIG, &format!("{HELPERS}\nfn f() {{\n{LIMITS}{source}\n}}\n"));
-    put(tree.path(), "server/src/other/src/lib.rs", &PROFILE_SOURCE.replace("cpu_seconds: 30", "cpu_seconds: 31"));
+    put(
+        tree.path(),
+        CONFIG,
+        &format!("{HELPERS}\nfn f() {{\n{LIMITS}{source}\n}}\n"),
+    );
+    put(
+        tree.path(),
+        "server/src/other/src/lib.rs",
+        &PROFILE_SOURCE.replace("cpu_seconds: 30", "cpu_seconds: 31"),
+    );
     let doc = row_doc("ACME_X_SECS", "10", "n");
     put(tree.path(), DOC, &doc);
     assert!(check(tree.path(), &[whole(&doc)]).is_none());
@@ -340,7 +475,11 @@ fn historical_hidden_and_negated_prose_is_not_a_current_claim() {
 
     let with = |prose: &str| verdict(source, &row_doc("ACME_STORE", "`postgres`", prose)).unwrap();
     assert!(with("provisional").contains("documented as provisional"));
-    for negated in ["not provisional", "no longer provisional", "non-provisional"] {
+    for negated in [
+        "not provisional",
+        "no longer provisional",
+        "non-provisional",
+    ] {
         assert!(!with(negated).contains("provisional"), "{negated}");
     }
     assert!(!with("was off by default").contains("off by default"));
@@ -351,13 +490,28 @@ fn manifest_binds_to_the_nearest_declaration_without_guessing() {
     let tree = worktree();
     let doc = "# App\n\nThe source version is 1.4.0.\n";
     put(tree.path(), "server/app/README.md", doc);
-    put(tree.path(), "server/app/Cargo.toml", "[package]\nname = \"app\"\n");
+    put(
+        tree.path(),
+        "server/app/Cargo.toml",
+        "[package]\nname = \"app\"\n",
+    );
     let at = [observed("server/app/README.md", doc, 3, 3)];
     assert!(check(tree.path(), &at).is_none());
-    put(tree.path(), "server/app/Cargo.toml", "[package]\nname = \"app\"\nversion.workspace = true\n");
+    put(
+        tree.path(),
+        "server/app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion.workspace = true\n",
+    );
     let got = check(tree.path(), &at).unwrap();
-    assert!(got.contains(&format!("source `1.5.0` at `{MANIFEST}:3`")), "{got}");
-    put(tree.path(), "server/app/Cargo.toml", "[package]\nname = \"app\"\nversion = \"1.4.0\"\n");
+    assert!(
+        got.contains(&format!("source `1.5.0` at `{MANIFEST}:3`")),
+        "{got}"
+    );
+    put(
+        tree.path(),
+        "server/app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"1.4.0\"\n",
+    );
     assert!(check(tree.path(), &at).is_none());
 }
 
@@ -367,19 +521,34 @@ fn an_unreadable_eligible_source_leaves_the_claim_unresolved() {
     let doc = row_doc("ACME_WAIT_SECS", "10", "n");
     assert!(verdict(source, &doc).is_some());
     let tree = worktree();
-    put(tree.path(), CONFIG, &format!("{HELPERS}\nfn f() {{\n{source}\n}}\n"));
+    put(
+        tree.path(),
+        CONFIG,
+        &format!("{HELPERS}\nfn f() {{\n{source}\n}}\n"),
+    );
     put(tree.path(), DOC, &doc);
-    put(tree.path(), "server/src/big.rs", &"//\n".repeat(MAX_FILE_BYTES as usize));
+    put(
+        tree.path(),
+        "server/src/big.rs",
+        &"//\n".repeat(MAX_FILE_BYTES as usize),
+    );
     assert!(check(tree.path(), &[whole(&doc)]).is_none());
 }
 
 #[test]
 fn credential_shaped_paths_names_and_values_never_render() {
     let source = "let a = std::env::var(\"ACME_STORE\").unwrap_or(\"sk_live_CANARY123\");\nlet b = std::env::var(\"ACME_MODE\").unwrap_or(\"fast\");";
-    let doc = format!("{}{}", row_doc("ACME_STORE", "`postgres`", "n"), row_doc("ACME_MODE", "`slow`", "n"));
+    let doc = format!(
+        "{}{}",
+        row_doc("ACME_STORE", "`postgres`", "n"),
+        row_doc("ACME_MODE", "`slow`", "n")
+    );
     let got = verdict(source, &doc).unwrap();
     assert!(got.contains("ACME_MODE"), "{got}");
-    assert!(!got.contains("CANARY") && !got.contains("ACME_STORE"), "{got}");
+    assert!(
+        !got.contains("CANARY") && !got.contains("ACME_STORE"),
+        "{got}"
+    );
 
     let tree = worktree();
     let named = "server/ghp_CANARY0123456789/README.md";
@@ -403,14 +572,44 @@ fn a_value_outside_the_guarded_token_shape_delivers_nothing() {
 
 #[test]
 fn a_cancelled_row_check_proves_nothing() {
-    let sources = vec![(CONFIG.to_owned(), "fn f() { number(\"ACME_WAIT_SECS\", 30); }".to_owned()), (
-        "x.rs".to_owned(),
-        HELPERS.to_owned(),
-    )];
+    let sources = vec![
+        (
+            CONFIG.to_owned(),
+            "fn f() { number(\"ACME_WAIT_SECS\", 30); }".to_owned(),
+        ),
+        ("x.rs".to_owned(), HELPERS.to_owned()),
+    ];
     let row = row("| `ACME_WAIT_SECS` | 10 | n |", 1).unwrap();
     let (idle, stopped) = (AtomicBool::new(false), AtomicBool::new(true));
-    assert_eq!(check_row(&row, &sources, &ScanBudget::new(StopToken::new(&idle, None), ScanLimits { matches: MAX_LOOKUP_WORK, bytes: 1 })).len(), 1);
-    assert!(check_row(&row, &sources, &ScanBudget::new(StopToken::new(&stopped, None), ScanLimits { matches: MAX_LOOKUP_WORK, bytes: 1 })).is_empty());
+    assert_eq!(
+        check_row(
+            &row,
+            &sources,
+            &ScanBudget::new(
+                StopToken::new(&idle, None),
+                ScanLimits {
+                    matches: MAX_LOOKUP_WORK,
+                    bytes: 1
+                }
+            )
+        )
+        .len(),
+        1
+    );
+    assert!(
+        check_row(
+            &row,
+            &sources,
+            &ScanBudget::new(
+                StopToken::new(&stopped, None),
+                ScanLimits {
+                    matches: MAX_LOOKUP_WORK,
+                    bytes: 1
+                }
+            )
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -424,7 +623,10 @@ fn comments_are_masked_without_moving_offsets() {
 }
 
 fn limits() -> ScanLimits {
-    ScanLimits { matches: MAX_ENTRIES * 2 + MAX_FILES + 64 + MAX_LOOKUP_WORK, bytes: MAX_TOTAL_BYTES as usize }
+    ScanLimits {
+        matches: MAX_ENTRIES * 2 + MAX_FILES + 64 + MAX_LOOKUP_WORK,
+        bytes: MAX_TOTAL_BYTES as usize,
+    }
 }
 
 #[test]
@@ -432,7 +634,8 @@ fn a_helper_must_read_the_same_key_and_use_its_fallback() {
     let finding = |config: &str| {
         let tree = worktree();
         put(tree.path(), CONFIG, config);
-        check(tree.path(), &[whole(README)]).is_some_and(|got| got.contains("ACME_STORE: documented"))
+        check(tree.path(), &[whole(README)])
+            .is_some_and(|got| got.contains("ACME_STORE: documented"))
     };
     assert!(finding(CONFIG_SOURCE));
     // A helper that reads another variable and returns a fixed value does not bind the key.
@@ -470,9 +673,13 @@ fn fences_close_only_on_a_matching_marker_and_hide_their_headings() {
     };
     assert!(finds(&format!("# Server\n\n## Configuration\n\n{table}")));
     // A shorter inner fence does not close a four-backtick example.
-    assert!(!finds(&format!("# Server\n\n## Configuration\n\n````md\n```\n{table}````\n")));
+    assert!(!finds(&format!(
+        "# Server\n\n## Configuration\n\n````md\n```\n{table}````\n"
+    )));
     // A heading inside an earlier fence does not hide the released-version heading above it.
-    assert!(!finds(&format!("# Server\n\n## 1.2.0\n\n```\n## Notes\n```\n\n{table}")));
+    assert!(!finds(&format!(
+        "# Server\n\n## 1.2.0\n\n```\n## Notes\n```\n\n{table}"
+    )));
 }
 
 #[test]
@@ -481,7 +688,8 @@ fn a_negated_or_unbound_qualifier_refuses_the_row() {
         let tree = worktree();
         put(tree.path(), DOC, readme);
         put(tree.path(), CONFIG, config);
-        check(tree.path(), &[whole(readme)]).is_some_and(|got| got.contains("ACME_STORE: documented"))
+        check(tree.path(), &[whole(readme)])
+            .is_some_and(|got| got.contains("ACME_STORE: documented"))
     };
     assert!(finds(README, CONFIG_SOURCE));
     let negated = README.replace(
@@ -505,21 +713,38 @@ fn a_listing_that_changes_after_the_scan_is_not_the_evidence() {
     let mut files = Evidence::open(
         tree.path(),
         budget.token(),
-        ReadLimits { files: MAX_FILES, file_bytes: MAX_FILE_BYTES, total_bytes: MAX_TOTAL_BYTES },
+        ReadLimits {
+            files: MAX_FILES,
+            file_bytes: MAX_FILE_BYTES,
+            total_bytes: MAX_TOTAL_BYTES,
+        },
     )
     .unwrap();
     let (found, listing) = sources(&mut files, &budget, "server").unwrap();
     assert!(found.iter().any(|(path, _)| path == CONFIG));
     assert!(unchanged(files.root(), &listing, &budget));
-    put(tree.path(), "server/src/app/src/second.rs", "fn env_or(key: &str, default: &str) {}\n");
+    put(
+        tree.path(),
+        "server/src/app/src/second.rs",
+        "fn env_or(key: &str, default: &str) {}\n",
+    );
     assert!(!unchanged(files.root(), &listing, &budget));
 }
 
 #[test]
 fn source_rescans_are_charged_and_stop_with_the_budget() {
-    let sources = vec![(CONFIG.to_owned(), format!("{HELPERS}\nfn f() {{ number(\"ACME_X_SECS\", 30); }}\n"))];
+    let sources = vec![(
+        CONFIG.to_owned(),
+        format!("{HELPERS}\nfn f() {{ number(\"ACME_X_SECS\", 30); }}\n"),
+    )];
     let stop = AtomicBool::new(false);
-    let starved = ScanBudget::new(StopToken::new(&stop, None), ScanLimits { matches: 1, bytes: 1 });
+    let starved = ScanBudget::new(
+        StopToken::new(&stop, None),
+        ScanLimits {
+            matches: 1,
+            bytes: 1,
+        },
+    );
     assert!(lookup(&sources, "ACME_X_SECS", &starved).is_none());
     let stopped = AtomicBool::new(true);
     let cancelled = ScanBudget::new(StopToken::new(&stopped, None), limits());

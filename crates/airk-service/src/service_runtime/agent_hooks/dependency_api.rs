@@ -194,7 +194,8 @@ fn resolve_entry(
     }
     let mut inferred = None;
     for entry in candidates.into_iter().flatten() {
-        let Some(sites) = rust_uses::uses(rust.0, rust.1, &entry.alias.replace('-', "_"), scan) else {
+        let Some(sites) = rust_uses::uses(rust.0, rust.1, &entry.alias.replace('-', "_"), scan)
+        else {
             scan.charge_matches(0).ok()?;
             continue;
         };
@@ -325,7 +326,10 @@ struct Site {
     derived: bool,
 }
 
-fn unconditional_tokens<'a>(source: &'a str, scan: &ScanBudget<'_>) -> Option<Vec<syntax::Token<'a>>> {
+fn unconditional_tokens<'a>(
+    source: &'a str,
+    scan: &ScanBudget<'_>,
+) -> Option<Vec<syntax::Token<'a>>> {
     // The consumer path can be resolved from a diagnostic without a use site.
     // Do not let that fallback deliver a fact for a conditional read.
     if !syntax::rust_conditional_ranges(source, scan)?.is_empty() {

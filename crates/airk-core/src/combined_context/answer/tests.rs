@@ -169,20 +169,17 @@ fn unused_v3_work_is_handed_back_by_count() -> Result<()> {
     returned.validate()?;
     // Returned bytes below the question plus a minimal reply admit no member.
     assert!(
-        returned_allowance(attempt(), selection(), ids(1)[0], &budget, &unused, 111_073)?
-            .is_none()
+        returned_allowance(attempt(), selection(), ids(1)[0], &budget, &unused, 111_073)?.is_none()
     );
     assert!(
-        returned_allowance(attempt(), selection(), ids(1)[0], &budget, &unused, 111_072)?
-            .is_some()
+        returned_allowance(attempt(), selection(), ids(1)[0], &budget, &unused, 111_072)?.is_some()
     );
     let reads_only = LoopUse {
         input_tokens: 0,
         ..unused.clone()
     };
-    let returned =
-        returned_allowance(attempt(), selection(), ids(1)[0], &budget, &reads_only, 0)?
-            .expect("reads alone");
+    let returned = returned_allowance(attempt(), selection(), ids(1)[0], &budget, &reads_only, 0)?
+        .expect("reads alone");
     assert!(returned.card_ordinals.is_empty() && returned.focus_ordinals.is_empty());
     assert_eq!(returned.resources.focus_pairs, 0);
     returned.validate()?;

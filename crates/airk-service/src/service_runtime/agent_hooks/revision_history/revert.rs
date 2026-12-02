@@ -400,7 +400,12 @@ fn identifier_present(
     };
     let spans = structural_spans(source.as_bytes(), format, scan).ok()?;
     for span in scan.iter(spans.live) {
-        if mentions(span.ok()?.text, token, matches!(format, TextFormat::Rust), scan)? {
+        if mentions(
+            span.ok()?.text,
+            token,
+            matches!(format, TextFormat::Rust),
+            scan,
+        )? {
             return Some(true);
         }
     }

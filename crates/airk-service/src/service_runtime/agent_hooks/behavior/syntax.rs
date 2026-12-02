@@ -294,7 +294,12 @@ pub(in crate::service_runtime::agent_hooks) fn declaration_conditional_ranges(
     scan: &ScanBudget<'_>,
     allowed_outer_attribute: impl FnMut(usize) -> bool,
 ) -> Option<Vec<Range<usize>>> {
-    liveness::ranges_with(tokens, scan.token().flag(), Some(scan), allowed_outer_attribute)
+    liveness::ranges_with(
+        tokens,
+        scan.token().flag(),
+        Some(scan),
+        allowed_outer_attribute,
+    )
 }
 
 fn lex_checked<'a>(

@@ -730,9 +730,15 @@ pub fn prepare_protected_mha_profile(
         .assets
         .retain(|a| !matches!(a.role, AssetRole::Model | AssetRole::ExternalWeights));
     preview.assets.extend(assets.iter().cloned());
-    let model = assets.iter().find(|a| a.role == AssetRole::Model).context("graph")?;
+    let model = assets
+        .iter()
+        .find(|a| a.role == AssetRole::Model)
+        .context("graph")?;
     let graph = super::super::bytes(source, model, 64 << 20)?;
-    for weight in assets.iter().filter(|a| a.role == AssetRole::ExternalWeights) {
+    for weight in assets
+        .iter()
+        .filter(|a| a.role == AssetRole::ExternalWeights)
+    {
         super::super::bytes(source, weight, 16u64 << 30)?;
     }
     let calibrations = cpu
@@ -742,11 +748,12 @@ pub fn prepare_protected_mha_profile(
         .collect::<Vec<_>>();
     ensure!(calibrations.len() == 1, "native calibration missing");
     let raw = super::super::bytes(source, calibrations[0], 64 << 10)?;
-    let mut c = airk_core::arbiter::context_action::calibration::JointCalibration::parse_and_validate(
-        &raw,
-        cpu,
-        crate::arbiter::context_action::policy_digest()?,
-    )?;
+    let mut c =
+        airk_core::arbiter::context_action::calibration::JointCalibration::parse_and_validate(
+            &raw,
+            cpu,
+            crate::arbiter::context_action::policy_digest()?,
+        )?;
     c.schema = airk_core::arbiter::context_action::calibration::CALIBRATION_SCHEMA_V2.into();
     c.rules.clear();
     c.class_support = Some(unavailable_classes());
@@ -821,7 +828,10 @@ pub fn prepare_protected_mha_profile(
         &profile,
         crate::arbiter::context_action::policy_digest()?,
     )?;
-    ensure!(super::evaluation_bounded(&profile)?, "emitted profile is outside the evaluation admission");
+    ensure!(
+        super::evaluation_bounded(&profile)?,
+        "emitted profile is outside the evaluation admission"
+    );
     Ok(PreparedProtectedMhaProfile {
         profile,
         calibration_name,
@@ -854,13 +864,12 @@ fn verify_measurement_receipt(
             && !rows.is_empty(),
         "measurement receipt is not a complete strict scorer-path run"
     );
-    let mut used = before.saturating_sub(
-        free(&receipt["adapter_after_open"]).context("receipt post-load adapter")?,
-    );
+    let mut used = before
+        .saturating_sub(free(&receipt["adapter_after_open"]).context("receipt post-load adapter")?);
     for row in rows {
-        used = used.max(before.saturating_sub(
-            free(&row["adapter_after"]).context("receipt width adapter")?,
-        ));
+        used = used.max(
+            before.saturating_sub(free(&row["adapter_after"]).context("receipt width adapter")?),
+        );
     }
     let committed = receipt["host_final"]["peak_pagefile_bytes"]
         .as_u64()

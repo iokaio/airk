@@ -1353,7 +1353,14 @@ fn fields(tool: &str) -> &'static [&'static str] {
             "limit",
             "max_bytes",
         ],
-        "help" => &["question", "topic", "command", "tool", "start_line", "max_bytes"],
+        "help" => &[
+            "question",
+            "topic",
+            "command",
+            "tool",
+            "start_line",
+            "max_bytes",
+        ],
         "relationships" => &[
             "symbol",
             "direction",
@@ -1416,12 +1423,9 @@ fn argument_schema(key: &str) -> Value {
             json!({"type":"integer","minimum":1,"maximum":numeric_max(key)})
         }
         "compact" | "full_chunks" => json!({"type":["boolean","null"]}),
-        "include_count"
-        | "include_files"
-        | "semantic"
-        | "follow_moves"
-        | "rich"
-        | "minimal" => json!({"type":"boolean"}),
+        "include_count" | "include_files" | "semantic" | "follow_moves" | "rich" | "minimal" => {
+            json!({"type":"boolean"})
+        }
         "mode" => json!({"type":"string","enum":["lexical","vector","hybrid"]}),
         "direction" => json!({"type":"string","enum":["incoming","outgoing"]}),
         "name_match" => json!({"type":"string","enum":["exact","suffix","contains"]}),
@@ -2405,7 +2409,41 @@ impl Kernel {
             }
         }
         plan.digest = digest(&plan)?;
-        let mut result = ResultEnvelope {query_scope:None,scope_identity:None,member_verification:None,scope_observation:self.scope_observation().cloned(),source_verification:None,schema: RESULT_SCHEMA.into(), reply_detail:request.reply_detail, collection:self.collection().into(),publication:plan.publication.clone(), status:if needs.is_empty(){"prepared"}else{"needs_input"}.into(),executed:false, plan:plan.clone(),requires_input:needs.into_iter().map(|reason|RequiredInput{field:"text".into(),step:None,reason,choices:vec![]}).collect(),steps:vec![],evidence:vec![],warnings:vec![],truncated:false,completeness:vec![],calls,payload_bytes:resolution_bytes};
+        let mut result = ResultEnvelope {
+            query_scope: None,
+            scope_identity: None,
+            member_verification: None,
+            scope_observation: self.scope_observation().cloned(),
+            source_verification: None,
+            schema: RESULT_SCHEMA.into(),
+            reply_detail: request.reply_detail,
+            collection: self.collection().into(),
+            publication: plan.publication.clone(),
+            status: if needs.is_empty() {
+                "prepared"
+            } else {
+                "needs_input"
+            }
+            .into(),
+            executed: false,
+            plan: plan.clone(),
+            requires_input: needs
+                .into_iter()
+                .map(|reason| RequiredInput {
+                    field: "text".into(),
+                    step: None,
+                    reason,
+                    choices: vec![],
+                })
+                .collect(),
+            steps: vec![],
+            evidence: vec![],
+            warnings: vec![],
+            truncated: false,
+            completeness: vec![],
+            calls,
+            payload_bytes: resolution_bytes,
+        };
         result.requires_input.extend(choices);
         if unfenced_literal_symbols {
             result.status = "needs_input".into();
@@ -3828,10 +3866,10 @@ mod tests {
             let unsupported = matches!(intent, "unsupported" | "changes");
             let replace = |s: &str| {
                 s.replace("{s}", "QueueClient")
-                .replace("{p}", "src/client.rs")
-                .replace("{scope}", "src/")
-                .replace("{token}", &token)
-                .replace("{baseline}", &token)
+                    .replace("{p}", "src/client.rs")
+                    .replace("{scope}", "src/")
+                    .replace("{token}", &token)
+                    .replace("{baseline}", &token)
             };
             let text = replace(case["text"].as_str().unwrap());
             let expected = case["expected_tools"].as_array().unwrap();

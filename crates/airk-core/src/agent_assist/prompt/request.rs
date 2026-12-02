@@ -135,10 +135,10 @@ pub(super) fn finding_operands(args: &[String]) -> Option<super::FindingReview<'
         && super::valid_history_ref(head)
         && !base.eq_ignore_ascii_case(head)
         && super::valid_history_path(witness)
-        && witness.rsplit_once('.').is_some_and(|(_, ext)| {
-            matches!(ext, "rs" | "cs" | "py" | "go" | "js" | "ts")
-        }))
-        .then_some((base.as_str(), head.as_str(), witness.as_str(), receipt))
+        && witness
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| matches!(ext, "rs" | "cs" | "py" | "go" | "js" | "ts")))
+    .then_some((base.as_str(), head.as_str(), witness.as_str(), receipt))
 }
 
 pub(super) fn finding_review_request(prompt: &str) -> Option<Vec<String>> {
@@ -147,7 +147,8 @@ pub(super) fn finding_review_request(prompt: &str) -> Option<Vec<String>> {
         .trim_end_matches(['.', '?', '!'])
         .split_ascii_whitespace()
         .peekable();
-    let optional = |word: Option<&&str>, text: &str| word.is_some_and(|word| word.eq_ignore_ascii_case(text));
+    let optional =
+        |word: Option<&&str>, text: &str| word.is_some_and(|word| word.eq_ignore_ascii_case(text));
     if optional(words.peek(), "please") {
         words.next();
     }
@@ -157,7 +158,8 @@ pub(super) fn finding_review_request(prompt: &str) -> Option<Vec<String>> {
     if optional(words.peek(), "the") {
         words.next();
     }
-    if !words.next()?.eq_ignore_ascii_case("finding") || !words.next()?.eq_ignore_ascii_case("from") {
+    if !words.next()?.eq_ignore_ascii_case("finding") || !words.next()?.eq_ignore_ascii_case("from")
+    {
         return None;
     }
     let base = super::code_literal(words.next()?);
@@ -166,7 +168,8 @@ pub(super) fn finding_review_request(prompt: &str) -> Option<Vec<String>> {
         return None;
     }
     let head = super::code_literal(words.next()?);
-    if !words.next()?.eq_ignore_ascii_case("with") || !words.next()?.eq_ignore_ascii_case("witness") {
+    if !words.next()?.eq_ignore_ascii_case("with") || !words.next()?.eq_ignore_ascii_case("witness")
+    {
         return None;
     }
     let witness = super::code_literal(words.next()?);
@@ -269,14 +272,21 @@ fn quote_opener(prompt: &str, at: usize, ch: char) -> bool {
 pub(super) fn valid_repro_selector(word: &str) -> bool {
     (3..=64).contains(&word.len())
         && word.starts_with(|ch: char| ch.is_ascii_alphabetic())
-        && word.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:[]".contains(&b))
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:[]".contains(&b))
         && !super::secret_marker(word)
-        && !(word.len() >= 24 && word.bytes().all(|b| b.is_ascii_alphanumeric())
+        && !(word.len() >= 24
+            && word.bytes().all(|b| b.is_ascii_alphanumeric())
             && word.bytes().any(|b| b.is_ascii_digit()))
 }
 
 fn explicit_repro_selector(text: &str) -> Option<String> {
-    let words: Vec<_> = text.trim_end_matches(['.', '!', '?']).split_whitespace().take(3).collect();
+    let words: Vec<_> = text
+        .trim_end_matches(['.', '!', '?'])
+        .split_whitespace()
+        .take(3)
+        .collect();
     let issue = match words.as_slice() {
         [number] if number.starts_with('#') => Some(*number),
         [kind, number] if kind.eq_ignore_ascii_case("issue") => Some(*number),
@@ -289,43 +299,74 @@ fn explicit_repro_selector(text: &str) -> Option<String> {
     }
     let (code, named) = match words.as_slice() {
         [code] => (*code, false),
-        [noun, code] if noun.eq_ignore_ascii_case("test") || noun.eq_ignore_ascii_case("symptom") => (*code, true),
+        [noun, code]
+            if noun.eq_ignore_ascii_case("test") || noun.eq_ignore_ascii_case("symptom") =>
+        {
+            (*code, true)
+        }
         _ => return None,
     };
-    let value = code.strip_prefix('\x60').and_then(|x| x.strip_suffix('\x60')).unwrap_or(code);
+    let value = code
+        .strip_prefix('\x60')
+        .and_then(|x| x.strip_suffix('\x60'))
+        .unwrap_or(code);
     (valid_repro_selector(value)
-        && (named || value != code || value.contains(['_', '.', ':', '['])
+        && (named
+            || value != code
+            || value.contains(['_', '.', ':', '['])
             || value.starts_with("Issue") && value[5..].starts_with(|c: char| c.is_ascii_digit())))
-        .then(|| value.to_owned())
+    .then(|| value.to_owned())
 }
 
 fn reproduction_request(clauses: &[&str]) -> Option<String> {
-    let parts: Vec<_> = clauses.iter().map(|part| part.trim()).filter(|part| !part.is_empty()).take(3).collect();
+    let parts: Vec<_> = clauses
+        .iter()
+        .map(|part| part.trim())
+        .filter(|part| !part.is_empty())
+        .take(3)
+        .collect();
     match parts.as_slice() {
         [request] if !reported(request) => {
             let lower = request.to_ascii_lowercase();
             let direct = lower.strip_prefix("please ").unwrap_or(&lower);
-            for prefix in ["write reproduction steps for ", "write steps to reproduce ", "draft reproduction steps for "] {
+            for prefix in [
+                "write reproduction steps for ",
+                "write steps to reproduce ",
+                "draft reproduction steps for ",
+            ] {
                 if direct.starts_with(prefix) {
-                    return explicit_repro_selector(&request[lower.len() - direct.len() + prefix.len()..]);
+                    return explicit_repro_selector(
+                        &request[lower.len() - direct.len() + prefix.len()..],
+                    );
                 }
             }
             None
         }
         [context, action] => {
-            let action = action.trim_end_matches(['.', '!', '?']).to_ascii_lowercase();
-            if !matches!(action.as_str(), "write steps to reproduce it" | "write steps someone else can follow to reproduce it" | "write reproduction steps")
-            {
+            let action = action
+                .trim_end_matches(['.', '!', '?'])
+                .to_ascii_lowercase();
+            if !matches!(
+                action.as_str(),
+                "write steps to reproduce it"
+                    | "write steps someone else can follow to reproduce it"
+                    | "write reproduction steps"
+            ) {
                 return None;
             }
             let lower = context.to_ascii_lowercase();
-            if !["users report ", "the report says ", "the symptom is "].iter().any(|prefix| lower.starts_with(prefix)) {
+            if !["users report ", "the report says ", "the symptom is "]
+                .iter()
+                .any(|prefix| lower.starts_with(prefix))
+            {
                 return None;
             }
             // The direct closing clause owns the purpose. The earlier report
             // can supply one typed literal operand and no request words.
             let spans = quoted_spans(context);
-            let [(open, _, literal)] = spans.as_slice() else { return None };
+            let [(open, _, literal)] = spans.as_slice() else {
+                return None;
+            };
             (context.as_bytes()[*open] == b'\x60' && valid_repro_selector(literal))
                 .then(|| (*literal).to_owned())
         }

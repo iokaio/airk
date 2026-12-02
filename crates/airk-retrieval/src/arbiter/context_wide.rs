@@ -269,7 +269,12 @@ pub fn prompt(request: &NativeContextActionRequest) -> Result<Prompt> {
         serde_json::to_value(rebuilt)? == serde_json::to_value(roster)?,
         "joint roster differs from actual native question/menu constructor"
     );
-    render(&request.question, &request.records, &request.choices, roster)
+    render(
+        &request.question,
+        &request.records,
+        &request.choices,
+        roster,
+    )
 }
 
 /// First-use ordered table of distinct file paths.
@@ -450,11 +455,13 @@ pub fn selected_action(
     let reads: Vec<usize> = (0..roster.cards.len())
         .filter(|index| matches!(roster.cards[*index].action, ContextAction::Read { .. }))
         .collect();
-    let Some(best) = reads
-        .iter()
-        .copied()
-        .reduce(|left, right| if scores[right] > scores[left] { right } else { left })
-    else {
+    let Some(best) = reads.iter().copied().reduce(|left, right| {
+        if scores[right] > scores[left] {
+            right
+        } else {
+            left
+        }
+    }) else {
         return Ok(None);
     };
     let runner = reads
@@ -467,6 +474,8 @@ pub fn selected_action(
         Some(runner) => scores[best] - runner,
         None => 0.0,
     };
-    Ok((margin.is_finite() && calibration.accepts(&roster.cards[best], margin))
-        .then_some(roster.cards[best].id))
+    Ok(
+        (margin.is_finite() && calibration.accepts(&roster.cards[best], margin))
+            .then_some(roster.cards[best].id),
+    )
 }

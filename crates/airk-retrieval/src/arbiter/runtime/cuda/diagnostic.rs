@@ -313,12 +313,17 @@ pub(crate) fn require_graph_diagnostic_profile(
 ) -> Result<()> {
     use airk_core::arbiter::ModelChoice;
     #[cfg(all(windows, target_arch = "x86_64"))]
-    if profile.description.device_execution.as_ref().is_some_and(|device| {
-        matches!(
-            device.placement,
-            airk_core::arbiter::device::PlacementPolicy::BoundedHybrid { .. }
-        )
-    }) {
+    if profile
+        .description
+        .device_execution
+        .as_ref()
+        .is_some_and(|device| {
+            matches!(
+                device.placement,
+                airk_core::arbiter::device::PlacementPolicy::BoundedHybrid { .. }
+            )
+        })
+    {
         // ProtectedMha pass 1 (design L5 1.3 B): observe rows and placement of an
         // unqualified protected profile under the probe binding; no policy is verified.
         crate::native_inference::require_service_compute()?;

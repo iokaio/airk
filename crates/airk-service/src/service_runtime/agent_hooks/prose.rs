@@ -21,7 +21,8 @@ use super::definitions::{block_text, has_term, heading, is_site};
 use super::evidence::{Evidence, ReadLimits};
 use super::proposals::find;
 use super::render::{
-    CitationStyle, FactText, Guarded, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
+    CitationStyle, FactText, Guarded, LineAnchor, TokenKind, VerifiedFact, render_citation,
+    render_token,
 };
 use super::search::{SearchCompleteness, classify, decode_reply};
 use super::text::{OperandKind, TextFormat, span_range, structural_spans};
@@ -66,7 +67,9 @@ const EXCEPTION_CUES: [&str; 16] = [
     "only after",
     "whatever",
 ];
-const HTML_TAGS: [&str; 14] = ["br", "p", "a", "b", "i", "em", "strong", "code", "pre", "ul", "ol", "li", "div", "span"];
+const HTML_TAGS: [&str; 14] = [
+    "br", "p", "a", "b", "i", "em", "strong", "code", "pre", "ul", "ol", "li", "div", "span",
+];
 const FLAGS: [&str; 6] = ["[TODO]", "[TBD]", "[FIXME]", "[XXX]", "TBD", "TBA"];
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -94,7 +97,9 @@ struct Item {
 fn token_chars(name: &str) -> bool {
     (1..=32).contains(&name.len())
         && !secret_marker(name)
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
 fn add(found: &mut Vec<Placeholder>, item: Placeholder) -> Option<()> {
@@ -144,15 +149,21 @@ fn angled(
         budget.charge_matches(1).ok()?;
         let start = at + open;
         at = start + 1;
-        let Some(len) = segment[start + 1..].find('>') else { break };
+        let Some(len) = segment[start + 1..].find('>') else {
+            break;
+        };
         let name = &segment[start + 1..start + 1 + len];
         let upper = (2..=32).contains(&name.len())
             && name.as_bytes()[0].is_ascii_uppercase()
-            && name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
         let lower = code
             && (1..=24).contains(&name.len())
             && name.as_bytes()[0].is_ascii_lowercase()
-            && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
             && !HTML_TAGS.contains(&name)
             && (start == 0 || !bytes[start - 1].is_ascii_alphanumeric());
         if (upper || lower) && !secret_marker(name) {
@@ -207,7 +218,10 @@ fn normative(plain: &str, budget: &ScanBudget<'_>) -> Option<Vec<&'static str>> 
         let Some(&next) = words.peek() else { break };
         let start = word.as_ptr().addr() - plain.as_ptr().addr() + word.len();
         let end = next.as_ptr().addr() - plain.as_ptr().addr();
-        if !plain[start..end].bytes().all(|b| b.is_ascii_whitespace() || matches!(b, b'*' | b'_')) {
+        if !plain[start..end]
+            .bytes()
+            .all(|b| b.is_ascii_whitespace() || matches!(b, b'*' | b'_'))
+        {
             continue;
         }
         let negated = next.eq_ignore_ascii_case("NOT");
@@ -243,7 +257,9 @@ fn term_token(token: &str) -> bool {
     let lower = token.to_ascii_lowercase();
     (3..=40).contains(&token.len())
         && token.as_bytes()[0].is_ascii_alphabetic()
-        && token.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
         && !token.ends_with(['.', '-'])
         && token.bytes().filter(u8::is_ascii_digit).count() <= 4
         && !(token.len() >= 16 && token.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -253,7 +269,9 @@ fn term_token(token: &str) -> bool {
 
 fn separator(line: &str) -> bool {
     let line = line.trim();
-    line.starts_with('|') && line.contains('-') && line.bytes().all(|b| matches!(b, b'|' | b'-' | b':' | b' '))
+    line.starts_with('|')
+        && line.contains('-')
+        && line.bytes().all(|b| matches!(b, b'|' | b'-' | b':' | b' '))
 }
 
 #[derive(Default)]
@@ -292,7 +310,10 @@ fn inline_span(source: &str, body: Range<usize>, budget: &ScanBudget<'_>) -> Opt
             return None;
         }
     }
-    Some(Inline { envelope: body.start - width..end, body })
+    Some(Inline {
+        envelope: body.start - width..end,
+        body,
+    })
 }
 
 /// Recognize a definition only on a structurally complete line. An inline term
@@ -385,7 +406,9 @@ fn doc_sites(doc: &Doc, term: &str, budget: &ScanBudget<'_>) -> Option<Vec<u32>>
     let mut found = Vec::new();
     for item in budget.iter(0..doc.lines.len()) {
         let index = item.ok()?;
-        let Some(raw) = doc.complete(index) else { continue };
+        let Some(raw) = doc.complete(index) else {
+            continue;
+        };
         let line = raw.trim();
         let header = doc.complete(index + 1).is_some_and(separator);
         let mut table_value = false;
@@ -436,7 +459,10 @@ fn scan(doc: &Doc, numbers: &BTreeSet<u32>, budget: &ScanBudget<'_>) -> Option<S
         let line = doc.lines.get(index)?;
         let mut line_cue = None;
         let mut found = Vec::new();
-        let mut statement = line.complete.as_ref().map(|line| String::with_capacity(line.len()));
+        let mut statement = line
+            .complete
+            .as_ref()
+            .map(|line| String::with_capacity(line.len()));
         for item in budget.iter(&line.prose) {
             let prose = &doc.text[item.ok()?.clone()];
             placeholders(prose, false, &mut found, budget)?;
@@ -461,7 +487,10 @@ fn scan(doc: &Doc, numbers: &BTreeSet<u32>, budget: &ScanBudget<'_>) -> Option<S
         if line_cue.is_none()
             && numbers.contains(&number.checked_add(1)?)
             && line.code.is_empty()
-            && doc.lines.get(index + 1).is_some_and(|next| next.code.is_empty())
+            && doc
+                .lines
+                .get(index + 1)
+                .is_some_and(|next| next.code.is_empty())
             && let Some(current) = doc.complete(index)
             && !current.trim_end().ends_with(['.', '!', '?', ':', ';'])
             && let Some(next) = doc.complete(index + 1)
@@ -523,10 +552,19 @@ fn ensure(
     Some(())
 }
 
-fn cite(path: &str, first: u32, through: Option<u32>, style: CitationStyle) -> Option<Guarded<String>> {
+fn cite(
+    path: &str,
+    first: u32,
+    through: Option<u32>,
+    style: CitationStyle,
+) -> Option<Guarded<String>> {
     render_citation(
         path,
-        Some(LineAnchor { first: u64::from(first), through: through.map(u64::from), outside: false }),
+        Some(LineAnchor {
+            first: u64::from(first),
+            through: through.map(u64::from),
+            outside: false,
+        }),
         style,
     )
 }
@@ -587,11 +625,19 @@ fn write_item(out: &mut FactText, shared: &Shared, item: &Item) -> Option<()> {
 
 /// Resolves the span against the working folder. Every read goes through one evidence set that is
 /// verified again before the fact is returned.
-fn resolve(shared: &Shared, found: &[(String, Vec<String>)], budget: &ScanBudget<'_>) -> Option<Resolved> {
+fn resolve(
+    shared: &Shared,
+    found: &[(String, Vec<String>)],
+    budget: &ScanBudget<'_>,
+) -> Option<Resolved> {
     let mut files = Evidence::open(
         &shared.root,
         budget.token(),
-        ReadLimits { files: MAX_FILES, file_bytes: MAX_DOC_BYTES, total_bytes: 24 * MAX_DOC_BYTES },
+        ReadLimits {
+            files: MAX_FILES,
+            file_bytes: MAX_DOC_BYTES,
+            total_bytes: 24 * MAX_DOC_BYTES,
+        },
     )
     .ok()?;
     let doc = Doc::new(files.load(&shared.doc).ok()??, budget)?;
@@ -646,7 +692,15 @@ fn resolve(shared: &Shared, found: &[(String, Vec<String>)], budget: &ScanBudget
             _ => None,
         };
         if let Some(site) = site {
-            push(&mut items, budget, *line, Kind::Term { name: term.clone(), site })?;
+            push(
+                &mut items,
+                budget,
+                *line,
+                Kind::Term {
+                    name: term.clone(),
+                    site,
+                },
+            )?;
         }
     }
     items.sort();
@@ -661,7 +715,12 @@ fn resolve(shared: &Shared, found: &[(String, Vec<String>)], budget: &ScanBudget
     if kept.is_empty() {
         return Some(Resolved { needs, fact: None });
     }
-    let range = cite(&shared.doc, first, (last > first).then_some(last), shared.style)?;
+    let range = cite(
+        &shared.doc,
+        first,
+        (last > first).then_some(last),
+        shared.style,
+    )?;
     let mut out = FactText::new(shared.limit);
     out.literal("Meaning inside the span ")?;
     out.push(&range)?;
@@ -680,12 +739,20 @@ fn resolve(shared: &Shared, found: &[(String, Vec<String>)], budget: &ScanBudget
     }
     out.literal("\nKeep these when rewriting the span.")?;
     let fact = out.finish(files.verify_cited(&shared.root)?)?;
-    Some(Resolved { needs, fact: Some(fact) })
+    Some(Resolved {
+        needs,
+        fact: Some(fact),
+    })
 }
 
 /// The other Markdown documents a text search returned. A full page or more than `MAX_DOCS`
 /// documents may hide a competing definition, so the term is left unresolved.
-fn markdown_hits(reply: Value, term: &str, doc: &str, budget: &ScanBudget<'_>) -> Option<Vec<String>> {
+fn markdown_hits(
+    reply: Value,
+    term: &str,
+    doc: &str,
+    budget: &ScanBudget<'_>,
+) -> Option<Vec<String>> {
     let reply = decode_reply(reply)?;
     let SearchCompleteness::Complete(complete) = classify(&reply, SEARCH_LIMIT) else {
         return None;
@@ -763,28 +830,45 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let ticket = cx.ticket.as_ref()?;
     let (doc, slot_id) = {
         let hooks = cx.state.agent_hooks.lock().ok()?;
-        let slot = hooks.sessions.task_slot(cx.key, TaskKind::ProseEdit, root)?;
-        let TaskPayload::ProseEdit(doc) = slot.payload else { return None };
-        if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) || !admitted(cx.s, doc, returned) {
+        let slot = hooks
+            .sessions
+            .task_slot(cx.key, TaskKind::ProseEdit, root)?;
+        let TaskPayload::ProseEdit(doc) = slot.payload else {
+            return None;
+        };
+        if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) || !admitted(cx.s, doc, returned)
+        {
             return None;
         }
         (doc.clone(), slot.id)
     };
     let gate = generated::gate_of(&cx.state.agent_hooks)?;
     let nothing = || Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
-    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, Duration::from_millis(100)) else {
+    let Ok(mut job) = Resolution::begin(
+        &gate,
+        format!("{:?}", cx.key),
+        deadline,
+        Duration::from_millis(100),
+    ) else {
         return nothing();
     };
     let cutoff = job.deadline();
     let shared = Shared {
         root: Path::new(root).to_owned(),
         doc,
-        style: if cx.wording.wiki { CitationStyle::Wiki } else { CitationStyle::Code },
+        style: if cx.wording.wiki {
+            CitationStyle::Wiki
+        } else {
+            CitationStyle::Code
+        },
         prefix: cx.wording.prefix,
         limit: cx.wording.max_bytes,
         returned: returned.to_vec(),
     };
-    let limits = ScanLimits { matches: SCAN_MATCHES, bytes: SCAN_BYTES };
+    let limits = ScanLimits {
+        matches: SCAN_MATCHES,
+        bytes: SCAN_BYTES,
+    };
     let Some((first, remaining)) = pass(&mut job, &shared, Vec::new(), limits).await else {
         return nothing();
     };
@@ -794,24 +878,47 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         // A search that fails or runs out of time is not the same as one that finds nothing.
         let mut found = Vec::new();
         for term in &first.needs {
-            let Ok(Some(Some(reply))) = job.search(Box::pin(find(cx, index, term, "text", SEARCH_LIMIT, cutoff))).await
+            let Ok(Some(Some(reply))) = job
+                .search(Box::pin(find(
+                    cx,
+                    index,
+                    term,
+                    "text",
+                    SEARCH_LIMIT,
+                    cutoff,
+                )))
+                .await
             else {
                 return nothing();
             };
             found.push((term.clone(), reply));
         }
-        pass(&mut job, &shared, found, remaining).await.and_then(|(second, _)| second.fact)
+        pass(&mut job, &shared, found, remaining)
+            .await
+            .and_then(|(second, _)| second.fact)
     };
-    let Some(prepared) = prepared else { return nothing() };
+    let Some(prepared) = prepared else {
+        return nothing();
+    };
     let digest = framed_digest(
         b"prose-invariants/2",
-        &[index.as_bytes(), prepared.root().as_os_str().as_encoded_bytes(), prepared.text().as_bytes()],
+        &[
+            index.as_bytes(),
+            prepared.root().as_os_str().as_encoded_bytes(),
+            prepared.text().as_bytes(),
+        ],
     );
     let fact = format!("prose:{digest}");
     let reply = admit_after_read(cx, &fact, prepared, cutoff, |sessions| {
-        sessions.task_slot(cx.key, TaskKind::ProseEdit, root).is_some_and(|slot| slot.id == slot_id)
+        sessions
+            .task_slot(cx.key, TaskKind::ProseEdit, root)
+            .is_some_and(|slot| slot.id == slot_id)
     });
-    Some(Ok(if reply.reason == HookReason::Late { HookReply::nothing(HookReason::NothingToAdd) } else { reply }))
+    Some(Ok(if reply.reason == HookReason::Late {
+        HookReply::nothing(HookReason::NothingToAdd)
+    } else {
+        reply
+    }))
 }
 
 #[cfg(test)]

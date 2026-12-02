@@ -626,7 +626,11 @@ mod tests {
         // A 16,384-byte question needs 20,480 bytes: only one member fits,
         // with the whole payload; the others are not admitted.
         let mut allowances = fresh()?;
-        frame_shares(&mut allowances, 40_000, member_minimum_bytes(&"q".repeat(16_384)));
+        frame_shares(
+            &mut allowances,
+            40_000,
+            member_minimum_bytes(&"q".repeat(16_384)),
+        );
         let bytes: Vec<_> = allowances
             .iter()
             .map(|allowance| allowance.as_ref().map(|a| a.resources.bytes))

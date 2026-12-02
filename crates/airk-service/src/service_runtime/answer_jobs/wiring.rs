@@ -11,7 +11,6 @@ use super::{
 use airk_core::arbiter::{answer_loop::ContextResponseV3, device::SelectedModel};
 use airk_mcp::answer_jobs::{AnswerAdmission, AnswerCall, AnswerDelivery, AnswerJobs, AnswerWork};
 use anyhow::{Result, anyhow};
-use tokio_util::sync::CancellationToken;
 use std::{
     future::Future,
     path::{Path, PathBuf},
@@ -19,6 +18,7 @@ use std::{
     sync::{Arc, Mutex, Weak},
     time::Instant,
 };
+use tokio_util::sync::CancellationToken;
 
 /// The time a caller must still have for a job that did not run to be
 /// submitted again for it.
@@ -130,33 +130,37 @@ impl AnswerJobs for ServiceAnswerJobs {
                     )
                     .await?;
                 let waited_ms = u64::try_from(arrived.elapsed().as_millis()).unwrap_or(u64::MAX);
-                return Ok(match reply::deliver(reply, &call.request, &call.scope, waited_ms)? {
-                    Delivered::Reply { response, record } => {
-                        AnswerDelivery::Reply { response, record }
-                    }
-                    Delivered::Failed(message) => AnswerDelivery::Failed(message),
-                    Delivered::Busy { retry_after_ms } => AnswerDelivery::Busy { retry_after_ms },
-                    Delivered::KeyConflict => AnswerDelivery::KeyConflict,
-                    // The job this call waited for never ran (its owner
-                    // stopped, or it expired unattended). With time left,
-                    // this call makes its own job once; without, it is told
-                    // to come back.
-                    Delivered::Dropped { not_run: true, .. } => {
-                        let left = deadline
-                            .saturating_duration_since(tokio::time::Instant::now())
-                            .as_millis();
-                        if !resubmitted
-                            && call.request.continuation.is_none()
-                            && left >= u128::from(RESUBMIT_MIN_MS)
-                        {
-                            resubmitted = true;
-                            request.continuation = None;
-                            continue;
+                return Ok(
+                    match reply::deliver(reply, &call.request, &call.scope, waited_ms)? {
+                        Delivered::Reply { response, record } => {
+                            AnswerDelivery::Reply { response, record }
                         }
-                        AnswerDelivery::Busy { retry_after_ms: 1 }
-                    }
-                    Delivered::Dropped { message, .. } => AnswerDelivery::Failed(message),
-                });
+                        Delivered::Failed(message) => AnswerDelivery::Failed(message),
+                        Delivered::Busy { retry_after_ms } => {
+                            AnswerDelivery::Busy { retry_after_ms }
+                        }
+                        Delivered::KeyConflict => AnswerDelivery::KeyConflict,
+                        // The job this call waited for never ran (its owner
+                        // stopped, or it expired unattended). With time left,
+                        // this call makes its own job once; without, it is told
+                        // to come back.
+                        Delivered::Dropped { not_run: true, .. } => {
+                            let left = deadline
+                                .saturating_duration_since(tokio::time::Instant::now())
+                                .as_millis();
+                            if !resubmitted
+                                && call.request.continuation.is_none()
+                                && left >= u128::from(RESUBMIT_MIN_MS)
+                            {
+                                resubmitted = true;
+                                request.continuation = None;
+                                continue;
+                            }
+                            AnswerDelivery::Busy { retry_after_ms: 1 }
+                        }
+                        Delivered::Dropped { message, .. } => AnswerDelivery::Failed(message),
+                    },
+                );
             }
         })
     }

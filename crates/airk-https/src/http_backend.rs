@@ -38,7 +38,10 @@ pub async fn validate_open(
         ServiceRegistry::with_saved_before(&control, Some(deadline), Some(flag), |registry| {
             let state = registry.catalog_state()?.ok_or(ScopeReadRefused)?;
             ensure!(state.namespace == namespace, ScopeReadRefused);
-            ensure!(registry.catalog_pending_fence()?.is_none(), ScopeReadRefused);
+            ensure!(
+                registry.catalog_pending_fence()?.is_none(),
+                ScopeReadRefused
+            );
             Ok(())
         })
     })

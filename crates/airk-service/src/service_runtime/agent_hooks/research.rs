@@ -32,26 +32,39 @@ const MAX_SOURCE_LINES: usize = 8_192;
 const MAX_FILE_BYTES: u64 = 256 * 1024;
 const MAX_TOTAL_BYTES: u64 = 1024 * 1024;
 const MAX_COLUMNS: usize = 16;
-const SCAN: ScanLimits = ScanLimits { matches: 100_000, bytes: MAX_TOTAL_BYTES as usize };
-const READS: ReadLimits =
-    ReadLimits { files: MAX_SOURCES + MAX_ARTIFACTS, file_bytes: MAX_FILE_BYTES, total_bytes: MAX_TOTAL_BYTES };
+const SCAN: ScanLimits = ScanLimits {
+    matches: 100_000,
+    bytes: MAX_TOTAL_BYTES as usize,
+};
+const READS: ReadLimits = ReadLimits {
+    files: MAX_SOURCES + MAX_ARTIFACTS,
+    file_bytes: MAX_FILE_BYTES,
+    total_bytes: MAX_TOTAL_BYTES,
+};
 
 type Observed = BTreeMap<String, BTreeMap<u32, String>>;
 type Citations = BTreeMap<String, BTreeMap<String, u32>>;
 
 fn safe_path(path: &str) -> bool {
     path.len() <= 512
-        && path.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+        && path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
         && path.split('/').all(|part| {
             !part.is_empty()
                 && !part.starts_with('.')
-                && !["temp", "target"].iter().any(|name| part.eq_ignore_ascii_case(name))
+                && !["temp", "target"]
+                    .iter()
+                    .any(|name| part.eq_ignore_ascii_case(name))
         })
         && !secret_marker(path)
 }
 
 fn source_file(path: &str) -> bool {
-    safe_path(path) && [".md", ".markdown", ".txt"].iter().any(|ext| path.to_ascii_lowercase().ends_with(ext))
+    safe_path(path)
+        && [".md", ".markdown", ".txt"]
+            .iter()
+            .any(|ext| path.to_ascii_lowercase().ends_with(ext))
 }
 
 fn eligible(settings: &AssistSettings, returned: &[Observation]) -> bool {
@@ -125,7 +138,13 @@ fn add_source(
     if lines.is_empty() {
         return None;
     }
-    let spans = live_spans(text.as_bytes(), 1..=lines.len(), TextFormat::Markdown, budget).ok()?;
+    let spans = live_spans(
+        text.as_bytes(),
+        1..=lines.len(),
+        TextFormat::Markdown,
+        budget,
+    )
+    .ok()?;
     let mut live: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
     for span in budget.iter(spans) {
         let span = span.ok()?;
@@ -170,7 +189,11 @@ fn add_source(
             && let Some(target) = result_link(path, line)
         {
             budget.charge_matches(1).ok()?;
-            citations.entry(target).or_default().entry(path.to_owned()).or_insert(number);
+            citations
+                .entry(target)
+                .or_default()
+                .entry(path.to_owned())
+                .or_insert(number);
             if citations.len() > MAX_ARTIFACTS {
                 return None;
             }
@@ -191,7 +214,10 @@ fn measurement(value: &str) -> bool {
 }
 
 fn simple_field(value: &str) -> bool {
-    (1..=64).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_alphanumeric() || b".+_-".contains(&b))
+    (1..=64).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".+_-".contains(&b))
 }
 
 /// A narrow, unquoted CSV/TSV subset. Every row must name the same run in exactly one
@@ -204,11 +230,17 @@ fn single_run(text: &str, separator: char, budget: &ScanBudget<'_>) -> Option<()
     }
     let names: Vec<_> = header.split(separator).take(MAX_COLUMNS + 1).collect();
     if !(2..=MAX_COLUMNS).contains(&names.len())
-        || names.iter().enumerate().any(|(i, name)| !simple_field(name) || names[..i].contains(name))
+        || names
+            .iter()
+            .enumerate()
+            .any(|(i, name)| !simple_field(name) || names[..i].contains(name))
     {
         return None;
     }
-    let mut ids = names.iter().enumerate().filter(|(_, name)| matches!(**name, "experiment_id" | "run_id"));
+    let mut ids = names
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| matches!(**name, "experiment_id" | "run_id"));
     let (column, _) = ids.next()?;
     if ids.next().is_some() {
         return None;
@@ -278,7 +310,11 @@ fn build_fact(
             if index > 0 {
                 fact.literal(", ")?;
             }
-            let anchor = LineAnchor { first: u64::from(line), through: None, outside: false };
+            let anchor = LineAnchor {
+                first: u64::from(line),
+                through: None,
+                outside: false,
+            };
             fact.push(&render_citation(&source, Some(anchor), style)?)?;
         }
         fact.literal(".\n")?;
@@ -309,28 +345,59 @@ pub(super) async fn after_read(
         if !matches!(slot.payload, TaskPayload::Research) {
             return None;
         }
-        let observed =
-            hooks.sessions.research_reads(cx.key, root, slot.turn, source_file, MAX_SOURCES + 1, MAX_LINES + 1)?;
+        let observed = hooks.sessions.research_reads(
+            cx.key,
+            root,
+            slot.turn,
+            source_file,
+            MAX_SOURCES + 1,
+            MAX_LINES + 1,
+        )?;
         (observed.lines, slot.id, slot.turn, observed.generation)
     };
     let nothing = || Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
     let gate = generated::gate_of(&cx.state.agent_hooks)?;
-    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, FALLBACK_RESERVE) else {
+    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, FALLBACK_RESERVE)
+    else {
         return nothing();
     };
     let cutoff = job.deadline();
     let (root_path, wording) = (Path::new(root).to_owned(), cx.wording);
-    let style = if wording.wiki { CitationStyle::Wiki } else { CitationStyle::Code };
-    let Ok(Some(fact)) =
-        job.blocking(SCAN, move |budget| build_fact(&root_path, &observed, budget, wording.max_bytes, style)).await
+    let style = if wording.wiki {
+        CitationStyle::Wiki
+    } else {
+        CitationStyle::Code
+    };
+    let Ok(Some(fact)) = job
+        .blocking(SCAN, move |budget| {
+            build_fact(&root_path, &observed, budget, wording.max_bytes, style)
+        })
+        .await
     else {
         return nothing();
     };
-    let digest =
-        framed_digest(b"research-sources/2", &[fact.root().as_os_str().as_encoded_bytes(), fact.text().as_bytes()]);
-    let reply = admit_after_read(cx, &format!("research:{digest}"), fact, cutoff, |sessions| {
-        sessions.task_slot(cx.key, TaskKind::Research, root).is_some_and(|slot| slot.id == slot_id)
-            && sessions.research_reads_current(cx.key, turn, generation)
-    });
-    Some(Ok(if reply.reason == HookReason::Late { HookReply::nothing(HookReason::NothingToAdd) } else { reply }))
+    let digest = framed_digest(
+        b"research-sources/2",
+        &[
+            fact.root().as_os_str().as_encoded_bytes(),
+            fact.text().as_bytes(),
+        ],
+    );
+    let reply = admit_after_read(
+        cx,
+        &format!("research:{digest}"),
+        fact,
+        cutoff,
+        |sessions| {
+            sessions
+                .task_slot(cx.key, TaskKind::Research, root)
+                .is_some_and(|slot| slot.id == slot_id)
+                && sessions.research_reads_current(cx.key, turn, generation)
+        },
+    );
+    Some(Ok(if reply.reason == HookReason::Late {
+        HookReply::nothing(HookReason::NothingToAdd)
+    } else {
+        reply
+    }))
 }

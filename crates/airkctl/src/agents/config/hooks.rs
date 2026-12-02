@@ -331,7 +331,11 @@ fn airk_entries(
 }
 
 fn hooks_value(source: &str) -> Result<Value, String> {
-    Ok(jsonc::parse(source)?.value().get("hooks").cloned().unwrap_or(Value::Null))
+    Ok(jsonc::parse(source)?
+        .value()
+        .get("hooks")
+        .cloned()
+        .unwrap_or(Value::Null))
 }
 
 /// Install or repair AIRK's Claude Code groups with the compiled limits.
@@ -348,7 +352,11 @@ pub(crate) fn install_with(
     airkctl: &str,
     wanted: &Wanted<'_>,
 ) -> Result<String, String> {
-    let mut text = if source.trim().is_empty() { "{}\n".to_owned() } else { source.to_owned() };
+    let mut text = if source.trim().is_empty() {
+        "{}\n".to_owned()
+    } else {
+        source.to_owned()
+    };
     if !matches!(hooks_value(&text)?, Value::Object(_)) {
         if !hooks_value(&text)?.is_null() {
             return Err("hooks must be an object; existing configuration preserved.".into());
@@ -438,7 +446,11 @@ pub(crate) fn status(
     airkctl: &str,
     wanted: &Wanted<'_>,
 ) -> Result<Vec<EventStatus>, String> {
-    let hooks = if source.trim().is_empty() { Value::Null } else { hooks_value(source)? };
+    let hooks = if source.trim().is_empty() {
+        Value::Null
+    } else {
+        hooks_value(source)?
+    };
     Ok(flavor
         .events()
         .iter()

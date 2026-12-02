@@ -91,7 +91,10 @@ fn equal_generation_foreign_and_forked_revisions_are_rejected() -> Result<()> {
     call(root.path(), second_state.path(), &["index"])?;
     let first = call(root.path(), first_state.path(), &["info", "identity.txt"])?;
     let second = call(root.path(), second_state.path(), &["info", "identity.txt"])?;
-    let (first, second) = (&first["read"]["publication"], &second["read"]["publication"]);
+    let (first, second) = (
+        &first["read"]["publication"],
+        &second["read"]["publication"],
+    );
     assert_eq!(first["generation"], second["generation"]);
     assert_ne!(first["incarnation"], second["incarnation"]);
     let token = first["token"].as_str().context("token")?;

@@ -56,7 +56,12 @@ fn code_search(scope: &ScopeBinding) -> Value {
     reply(
         scope,
         vec![
-            hit("src/queue.rs", 10, 40, "pub fn lease(&mut self) -> Option<Job> {}\n"),
+            hit(
+                "src/queue.rs",
+                10,
+                40,
+                "pub fn lease(&mut self) -> Option<Job> {}\n",
+            ),
             hit("src/retry.rs", 5, 20, "fn retry_after(job: &Job) {}\n"),
         ],
     )
@@ -64,7 +69,8 @@ fn code_search(scope: &ScopeBinding) -> Value {
 /// Gathering after the initial search, with every queued dispatch rendered.
 fn gathered(layers: Layers, now: Instant) -> Result<(Gathering, Value)> {
     let scope = scope();
-    let mut gather = Gathering::with_layers(request(), scope.clone(), application(&scope), now, layers)?;
+    let mut gather =
+        Gathering::with_layers(request(), scope.clone(), application(&scope), now, layers)?;
     gather.next(now)?.context("initial search")?;
     gather.observe(Ok(code_search(&scope)), now)?;
     let queue: Vec<Value> = gather
@@ -85,9 +91,17 @@ fn change_set_3_tokens_parse_and_name_back() -> Result<()> {
     assert_eq!(layers.keyword_searches, Some(3));
     assert!(layers.deadline_strict);
     assert_eq!(Layers::parse(&layers.names().join(","))?, layers);
-    assert_eq!(Layers::parse("all,keyword_searches=0")?.keyword_searches, None);
+    assert_eq!(
+        Layers::parse("all,keyword_searches=0")?.keyword_searches,
+        None
+    );
     assert!(!Layers::parse("all,deadline=strict,deadline=lenient")?.deadline_strict);
-    for refused in ["pool=49", "pool_full=49", "keyword_searches=7", "deadline=fast"] {
+    for refused in [
+        "pool=49",
+        "pool_full=49",
+        "keyword_searches=7",
+        "deadline=fast",
+    ] {
         assert!(Layers::parse(refused).is_err(), "{refused}");
     }
     Ok(())
@@ -132,10 +146,16 @@ fn wide_pool_requests_shorter_snippets_and_is_bounded_by_the_candidates_budget()
     assert_eq!(search["max_bytes"], 48 * WIDE_POOL_SNIPPET_BYTES);
     assert_eq!(search["full_chunks"], false);
     // The request's candidates budget (default 32) still bounds the pool.
-    assert_eq!(initial_search_for("question", &Budget::default(), layers)["limit"], 32);
+    assert_eq!(
+        initial_search_for("question", &Budget::default(), layers)["limit"],
+        32
+    );
     // At or below POOL the change set 1 formula is unchanged.
     let sixteen = initial_search_for("question", &wide, Layers::parse("all,pool=16").unwrap());
-    assert_eq!(sixteen, initial_search_for("question", &wide, Layers::all()));
+    assert_eq!(
+        sixteen,
+        initial_search_for("question", &wide, Layers::all())
+    );
 }
 
 #[test]
@@ -173,7 +193,11 @@ fn keyword_searches_join_the_spread_lanes_as_follow_up_searches() -> Result<()> 
     assert_eq!(searches[1].arguments["query"], "honour priority");
     assert!(searches.iter().all(|d| d.tool == "search" && d.round == 2));
     // Spread: the first keyword search runs within the first cycle of kinds.
-    let first = gather.queue.iter().position(|d| d.kind == FollowUp::Keyword).unwrap();
+    let first = gather
+        .queue
+        .iter()
+        .position(|d| d.kind == FollowUp::Keyword)
+        .unwrap();
     assert!(first < 8, "{first}");
     Ok(())
 }
@@ -206,7 +230,10 @@ fn strict_deadline_drops_late_searches_then_stops_before_the_deadline() -> Resul
         .context("a non-search read still runs")?;
     assert_ne!(next.tool, "search");
     assert!(gather.queue.iter().all(|d| d.tool != "search"));
-    gather.observe(Ok(reply(&scope(), vec![hit("src/queue.rs", 10, 50, "whole")])), now)?;
+    gather.observe(
+        Ok(reply(&scope(), vec![hit("src/queue.rs", 10, 50, "whole")])),
+        now,
+    )?;
     // 3 s left: nothing starts, and the stop says why.
     assert!(gather.next(now + Duration::from_secs(117))?.is_none());
     assert_eq!(gather.output.stop, StopReason::Deadline);
@@ -218,11 +245,19 @@ fn wide_pool_presentation_trims_snippets_and_lists_further_locations() -> Result
     let now = Instant::now();
     let scope = scope();
     let layers = Layers::parse("all,pool=48")?;
-    let mut gather = Gathering::with_layers(request(), scope.clone(), application(&scope), now, layers)?;
+    let mut gather =
+        Gathering::with_layers(request(), scope.clone(), application(&scope), now, layers)?;
     gather.next(now)?;
     let text = "x".repeat(700);
     let hits: Vec<Value> = (0..40)
-        .map(|n| hit(&format!("src/file{}.rs", n % 30), 10 + 50 * (n / 30), 20 + 50 * (n / 30), &text))
+        .map(|n| {
+            hit(
+                &format!("src/file{}.rs", n % 30),
+                10 + 50 * (n / 30),
+                20 + 50 * (n / 30),
+                &text,
+            )
+        })
         .collect();
     gather.observe(Ok(reply(&scope, hits)), now)?;
     let answer = gather.finish(now)?;

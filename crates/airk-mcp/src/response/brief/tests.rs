@@ -367,7 +367,9 @@ fn eight_needs_and_forty_records_fit_a_small_map_with_whole_passages() {
     // The one allowed assurance, verbatim (27 November 2026).
     assert_eq!(
         brief.assurance.as_deref(),
-        Some("These passages are exact text taken from the files referenced. There is no need to read these ranges again.")
+        Some(
+            "These passages are exact text taken from the files referenced. There is no need to read these ranges again."
+        )
     );
     assert!(text.contains("\"use\":\"These passages are exact text taken from the files referenced. There is no need to read these ranges again.\""));
     // Every cited location without its text here is listed as omitted.
@@ -392,7 +394,10 @@ fn eight_needs_and_forty_records_fit_a_small_map_with_whole_passages() {
     assert_eq!(brief.next.names, vec!["references deliver".to_owned()]);
     assert_eq!(brief.next.paths, vec!["src/ledger.rs".to_owned()]);
     assert_eq!(brief.next.gaps, vec!["a test".to_owned()]);
-    assert!(brief.next.ask.is_empty(), "no editorial ask without a ticket");
+    assert!(
+        brief.next.ask.is_empty(),
+        "no editorial ask without a ticket"
+    );
     assert_eq!(
         brief.gathering,
         vec!["retrieve: 37 reads, 35 delivered, 8100 ms".to_owned()]
@@ -613,6 +618,8 @@ fn transport_fields_are_carried_and_verification_is_one_line() {
     let (matched, _) = self::brief(&value);
     assert_eq!(
         matched.assurance.as_deref(),
-        Some("These passages are exact text taken from the files referenced. There is no need to read these ranges again.")
+        Some(
+            "These passages are exact text taken from the files referenced. There is no need to read these ranges again."
+        )
     );
 }

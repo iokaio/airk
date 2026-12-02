@@ -52,10 +52,16 @@ fn option_b_calibration(frozen: &JointCalibration) -> Result<JointCalibration> {
 }
 
 /// The option-B variant: new task policy and Calibration asset, new manifest.
-fn option_b_profile(source: &Profile, source_sha256: Sha256Digest, calibration: &[u8]) -> Result<Profile> {
+fn option_b_profile(
+    source: &Profile,
+    source_sha256: Sha256Digest,
+    calibration: &[u8],
+) -> Result<Profile> {
     ensure!(
-        matches!(source.model, ModelChoice::ContextQwenCompact | ModelChoice::ContextQwenLarge)
-            && source.qualification.is_none()
+        matches!(
+            source.model,
+            ModelChoice::ContextQwenCompact | ModelChoice::ContextQwenLarge
+        ) && source.qualification.is_none()
             && source.device_execution.is_none(),
         "option B requires a private CPU Context roster profile"
     );
@@ -133,10 +139,16 @@ fn emit_private_change_set_2_context_b_profiles() -> Result<()> {
     for entry in &roster {
         let (_, mut file) = source_file(&entry.profile, &artifacts)?;
         let bytes = bounded(&mut file)?;
-        ensure!(sha(&bytes) == entry.profile_sha256, "roster profile bytes differ");
+        ensure!(
+            sha(&bytes) == entry.profile_sha256,
+            "roster profile bytes differ"
+        );
         let source: Profile = serde_json::from_slice(&bytes)?;
         source.validate()?;
-        if !matches!(source.model, ModelChoice::ContextQwenCompact | ModelChoice::ContextQwenLarge) {
+        if !matches!(
+            source.model,
+            ModelChoice::ContextQwenCompact | ModelChoice::ContextQwenLarge
+        ) {
             continue;
         }
         let asset = source
@@ -146,7 +158,10 @@ fn emit_private_change_set_2_context_b_profiles() -> Result<()> {
             .context("roster calibration asset missing")?;
         let (_, mut file) = source_file(&entry.assets.join(&asset.name), &artifacts)?;
         let frozen_bytes = bounded(&mut file)?;
-        ensure!(sha(&frozen_bytes) == asset.sha256, "roster calibration bytes differ");
+        ensure!(
+            sha(&frozen_bytes) == asset.sha256,
+            "roster calibration bytes differ"
+        );
         let frozen = JointCalibration::parse_and_validate(
             &frozen_bytes,
             &source,
@@ -159,7 +174,11 @@ fn emit_private_change_set_2_context_b_profiles() -> Result<()> {
         let name = format!("{:?}-{TAG}-calibration.json", source.model).to_lowercase();
         let (calibration_path, calibration_sha256) = write_new(&output, &name, &calibration)?;
         let profile = option_b_profile(&source, entry.profile_sha256, &calibration)?;
-        let (path, digest) = write_new(&output, &format!("{}.json", profile.profile_id), &pretty(&profile)?)?;
+        let (path, digest) = write_new(
+            &output,
+            &format!("{}.json", profile.profile_id),
+            &pretty(&profile)?,
+        )?;
         let overrides = serde_json::json!({ asset.name.clone(): {"path": calibration_path, "sha256": calibration_sha256} });
         receipt.push(serde_json::json!({
             "variant": TAG, "model": profile.model, "profile": path, "profile_sha256": digest,
@@ -174,8 +193,11 @@ fn emit_private_change_set_2_context_b_profiles() -> Result<()> {
         }));
     }
     ensure!(!extras.is_empty(), "CPU roster has no Context profile");
-    let (inputs_path, inputs_sha256) =
-        write_new(&output, "change-set-2-context-b-inputs.json", &pretty(&extras)?)?;
+    let (inputs_path, inputs_sha256) = write_new(
+        &output,
+        "change-set-2-context-b-inputs.json",
+        &pretty(&extras)?,
+    )?;
     let report = serde_json::json!({
         "schema": "airk.private.answer-change-set-2-profiles/1",
         "evaluation": true, "release_qualified": false,
@@ -214,10 +236,22 @@ fn option_b_calibration_binds_its_own_policy_and_admits_only_read() -> Result<()
     assert_eq!(option_b.compiler, frozen.compiler);
     assert_eq!(option_b.rules.len(), 1);
     assert_eq!(option_b.rules[0].action, ContextActionClass::Read);
-    assert!(option_b.class_support.as_ref().unwrap().iter().all(|class| match class.action {
-        ContextActionClass::Read => matches!(class.support, ClassSupport::Supported { qualification: None }),
-        _ => matches!(class.support, ClassSupport::Unsupported { .. }),
-    }));
+    assert!(
+        option_b
+            .class_support
+            .as_ref()
+            .unwrap()
+            .iter()
+            .all(|class| match class.action {
+                ContextActionClass::Read => matches!(
+                    class.support,
+                    ClassSupport::Supported {
+                        qualification: None
+                    }
+                ),
+                _ => matches!(class.support, ClassSupport::Unsupported { .. }),
+            })
+    );
     Ok(())
 }
 
@@ -230,7 +264,10 @@ fn option_b_manifests_are_new_identities() -> Result<()> {
     let source = Sha256Digest::from_bytes([3; 32]);
     let first = manifest(source, &profile)?;
     assert_eq!(first, manifest(source, &profile)?);
-    assert_ne!(first, manifest(Sha256Digest::from_bytes([4; 32]), &profile)?);
+    assert_ne!(
+        first,
+        manifest(Sha256Digest::from_bytes([4; 32]), &profile)?
+    );
     assert_ne!(first, profile.manifest);
     Ok(())
 }

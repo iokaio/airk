@@ -191,10 +191,7 @@ fn an_account_or_device_the_audience_lacks_conflicts_by_the_closed_table() {
         !text.contains("`no GPU`") && !text.contains("constraint `Linux`"),
         "{text}"
     );
-    assert!(
-        !text.contains("learner-visible outcome"),
-        "{text}"
-    );
+    assert!(!text.contains("learner-visible outcome"), "{text}");
     let text = delivered(GUIDE, GUIDE_TEXT, &["linux", "no-gpu"]).unwrap();
     for line in [
         format!(

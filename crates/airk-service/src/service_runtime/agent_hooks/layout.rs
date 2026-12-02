@@ -70,8 +70,11 @@ pub(super) struct Rules {
 
 fn bullet(line: &str) -> bool {
     let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
-    let marked = line.starts_with(['-', '*', '+']) && (line.len() == 1 || line[1..].starts_with(' '));
-    marked || line.starts_with('|') || (rest.len() < line.len() && (rest.starts_with(". ") || rest.starts_with(") ")))
+    let marked =
+        line.starts_with(['-', '*', '+']) && (line.len() == 1 || line[1..].starts_with(' '));
+    marked
+        || line.starts_with('|')
+        || (rest.len() < line.len() && (rest.starts_with(". ") || rest.starts_with(") ")))
 }
 
 /// The live text of every physical line of `text`, each as long as its line. A live span is copied
@@ -83,7 +86,9 @@ fn live_lines(text: &str, budget: &ScanBudget<'_>) -> Option<Vec<String>> {
     let mut lines: Vec<(usize, &str)> = Vec::new();
     for each in budget.iter(text.split_inclusive('\n')) {
         let raw = each.ok()?;
-        let line = raw.strip_suffix('\n').map_or(raw, |line| line.strip_suffix('\r').unwrap_or(line));
+        let line = raw
+            .strip_suffix('\n')
+            .map_or(raw, |line| line.strip_suffix('\r').unwrap_or(line));
         lines.push((line.as_ptr() as usize - base, line));
     }
     let mut out: Vec<Vec<u8>> = Vec::with_capacity(lines.len());
@@ -95,7 +100,9 @@ fn live_lines(text: &str, budget: &ScanBudget<'_>) -> Option<Vec<String>> {
         let at = line.checked_sub(1)?;
         let (start, whole) = *lines.get(at)?;
         let mut from = (span.as_ptr() as usize).checked_sub(base + start)?;
-        let mut to = from.checked_add(span.len()).filter(|to| *to <= whole.len())?;
+        let mut to = from
+            .checked_add(span.len())
+            .filter(|to| *to <= whole.len())?;
         if backticks {
             let bytes = whole.as_bytes();
             while from > 0 && bytes[from - 1] == b'`' {
@@ -107,7 +114,10 @@ fn live_lines(text: &str, budget: &ScanBudget<'_>) -> Option<Vec<String>> {
         }
         Some((at, from, to))
     };
-    let inline = spans.operands.iter().filter(|operand| operand.kind == OperandKind::InlineCode);
+    let inline = spans
+        .operands
+        .iter()
+        .filter(|operand| operand.kind == OperandKind::InlineCode);
     let kept = spans
         .live
         .iter()
@@ -139,7 +149,11 @@ pub(super) fn layout(
             return None;
         }
     }
-    let lines = if count == 0 { Vec::new() } else { live_lines(text, budget)? };
+    let lines = if count == 0 {
+        Vec::new()
+    } else {
+        live_lines(text, budget)?
+    };
     if lines.len() != count {
         return None;
     }
@@ -172,9 +186,17 @@ pub(super) fn layout(
             usable = true;
         }
         hidden_run = hidden;
-        meta.push(Meta { usable, section, block });
+        meta.push(Meta {
+            usable,
+            section,
+            block,
+        });
     }
-    Some(Layout { lines, meta, titles })
+    Some(Layout {
+        lines,
+        meta,
+        titles,
+    })
 }
 
 struct Pending {
@@ -199,7 +221,10 @@ pub(super) fn collect(
     let mut pending: Vec<Pending> = Vec::new();
     for each in budget.iter(span.iter()) {
         let number = *each.ok()?;
-        let Some(at) = (number as usize).checked_sub(1).filter(|at| *at < lay.lines.len()) else {
+        let Some(at) = (number as usize)
+            .checked_sub(1)
+            .filter(|at| *at < lay.lines.len())
+        else {
             continue;
         };
         if !lay.meta[at].usable {
@@ -214,16 +239,31 @@ pub(super) fn collect(
                 return None;
             }
             let id = (rules.id)(line).or_else(|| (rules.id)(title));
-            found.push(Item { line: number, id, section, block, exceptions: Vec::new() });
+            found.push(Item {
+                line: number,
+                id,
+                section,
+                block,
+                exceptions: Vec::new(),
+            });
             if (rules.exception)(&sight) {
                 let last = found.len() - 1;
-                found[last].exceptions.push(Note { line: number, expiry: (rules.expiry)(line) });
+                found[last].exceptions.push(Note {
+                    line: number,
+                    expiry: (rules.expiry)(line),
+                });
             }
         } else if (rules.exception)(&sight) {
             if pending.len() > max_items * max_exceptions {
                 return None;
             }
-            pending.push(Pending { line: number, section, block, named: (rules.named)(line), expiry: (rules.expiry)(line) });
+            pending.push(Pending {
+                line: number,
+                section,
+                block,
+                named: (rules.named)(line),
+                expiry: (rules.expiry)(line),
+            });
         }
     }
     if found.is_empty() {
@@ -244,7 +284,11 @@ pub(super) fn collect(
         };
         let owners: Vec<usize> = if note.named.is_empty() {
             let paragraph = same(&|o| o.block == note.block)?;
-            if paragraph.is_empty() { same(&|o| o.section == note.section)? } else { paragraph }
+            if paragraph.is_empty() {
+                same(&|o| o.section == note.section)?
+            } else {
+                paragraph
+            }
         } else {
             same(&|o| o.id.as_ref().is_some_and(|id| note.named.contains(id)))?
         };
@@ -255,7 +299,10 @@ pub(super) fn collect(
             if found[at].exceptions.len() >= max_exceptions {
                 return None;
             }
-            found[at].exceptions.push(Note { line: note.line, expiry: note.expiry });
+            found[at].exceptions.push(Note {
+                line: note.line,
+                expiry: note.expiry,
+            });
         }
     }
     for item in found.iter_mut() {
@@ -272,7 +319,8 @@ mod tests {
 
     #[test]
     fn live_lines_blank_inert_markup_and_keep_visible_content_in_place() {
-        let source = "# Real\n<del>\n# Retired\nRead `old`.\n</del>\n<details>\nRead `new`.\n</details>";
+        let source =
+            "# Real\n<del>\n# Retired\nRead `old`.\n</del>\n<details>\nRead `new`.\n</details>";
         let cancelled = AtomicBool::new(false);
         let budget = ScanBudget::new(
             StopToken::new(&cancelled, None),

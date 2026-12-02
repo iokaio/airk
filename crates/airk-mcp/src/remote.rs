@@ -691,10 +691,14 @@ impl ServerHandler for Bridge {
                 .backend
                 .catalog()
                 .into_iter()
-                .filter(|tool| airk_core::tool_names::on_mcp(airk_core::tool_names::mcp_name(&tool.name)))
+                .filter(|tool| {
+                    airk_core::tool_names::on_mcp(airk_core::tool_names::mcp_name(&tool.name))
+                })
                 .map(|tool| {
                     let mut tool = crate::tool_catalog::agent_view(tool);
-                    tool.name = airk_core::tool_names::mcp_name(&tool.name).to_owned().into();
+                    tool.name = airk_core::tool_names::mcp_name(&tool.name)
+                        .to_owned()
+                        .into();
                     tool
                 })
                 .collect(),
@@ -717,7 +721,9 @@ impl ServerHandler for Bridge {
         }
         // `airk_help` on MCP is the catalog's `help` (question 29).
         let mut request = request;
-        request.name = airk_core::tool_names::catalog_name(&request.name).to_owned().into();
+        request.name = airk_core::tool_names::catalog_name(&request.name)
+            .to_owned()
+            .into();
         let client = self.client.unwrap_or_else(|| {
             context
                 .client_info()
@@ -2042,9 +2048,7 @@ mod tests {
             backend.limit.store(limit, Ordering::SeqCst);
             if !airk_core::tool_names::on_mcp(tool) {
                 // MCP offers only the core retrieval tools (27 November 2026).
-                let refused = client
-                    .call_tool(CallToolRequestParams::new(tool))
-                    .await?;
+                let refused = client.call_tool(CallToolRequestParams::new(tool)).await?;
                 assert_eq!(
                     refused.structured_content.as_ref().unwrap()["error"]["code"],
                     "UNKNOWN_TOOL",
@@ -2066,7 +2070,11 @@ mod tests {
             let body = reply.structured_content.as_ref().unwrap();
             if matches!(tool, "parse" | "airk_parse") {
                 assert_eq!(body["steps"][0]["result"]["query_concurrency"], limit);
-                assert_eq!(backend.reads.load(Ordering::SeqCst), before + 1, "{request}");
+                assert_eq!(
+                    backend.reads.load(Ordering::SeqCst),
+                    before + 1,
+                    "{request}"
+                );
                 continue;
             }
             assert_eq!(
@@ -2083,7 +2091,11 @@ mod tests {
                 )?,
                 *body
             );
-            assert_eq!(backend.reads.load(Ordering::SeqCst), before + 1, "{request}");
+            assert_eq!(
+                backend.reads.load(Ordering::SeqCst),
+                before + 1,
+                "{request}"
+            );
         }
         // status is not an MCP tool (27 November 2026): refused without a read.
         let before = backend.reads.load(Ordering::SeqCst);

@@ -1169,10 +1169,11 @@ impl AdminPlane {
     ) -> Result<HttpResponse, AdminCode> {
         let check = self.scope_check.as_ref().ok_or(AdminCode::NotYetServed)?;
         let cookie = cookie.ok_or(AdminCode::AdminSessionInvalid)?;
-        let (scope_identity, catalog_revision) = match check(selection.clone(), self.read_parent.clone()).await {
-            Ok(checked) => checked,
-            Err(code) => return Ok(native(operation, ControlResponse::Failure { code })),
-        };
+        let (scope_identity, catalog_revision) =
+            match check(selection.clone(), self.read_parent.clone()).await {
+                Ok(checked) => checked,
+                Err(code) => return Ok(native(operation, ControlResponse::Failure { code })),
+            };
         self.require_native_admission()?;
         // A fresh nonce per stored grant (§3.1); a re-selection gets a new one.
         let selection_ref = match &self.selection {

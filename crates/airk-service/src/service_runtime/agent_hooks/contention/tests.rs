@@ -759,14 +759,23 @@ impl QuotaStore {
 fn sweep_writer(source: &str, witness: &str) -> Option<String> {
     let tree = tempfile::tempdir().unwrap();
     put(tree.path(), TEST, witness);
-    resolve(tree.path(), source, "INSERT INTO credit_reservations", &[TEST])
+    resolve(
+        tree.path(),
+        source,
+        "INSERT INTO credit_reservations",
+        &[TEST],
+    )
 }
 
 #[test]
 fn sweep_cfg_dead_lock_is_silent() {
     let witness = WITNESS.replace("PRIVATE_TEST_CANARY", "org");
     let lock = "        sqlx::query(\"SELECT pg_advisory_xact_lock";
-    assert!(sweep_writer(SWEEP_WRITERS, &witness).unwrap().contains("Same-key sibling `adjust`"));
+    assert!(
+        sweep_writer(SWEEP_WRITERS, &witness)
+            .unwrap()
+            .contains("Same-key sibling `adjust`")
+    );
     let inactive = SWEEP_WRITERS.replace(lock, &format!("        #[cfg(any())]\n{lock}"));
     assert!(sweep_writer(&inactive, &witness).is_none());
 
@@ -792,13 +801,24 @@ fn sweep_destructure_transaction_is_silent() {
 
 #[test]
 fn sweep_refuses_shadowed_query_or_witness_roots() {
-    for prefix in ["mod r#sqlx {}\n", "use alternate as sqlx;\n", "use alternate::*;\n"] {
+    for prefix in [
+        "mod r#sqlx {}\n",
+        "use alternate as sqlx;\n",
+        "use alternate::*;\n",
+    ] {
         assert!(sweep_writer(&format!("{prefix}{SWEEP_WRITERS}"), WITNESS).is_none());
     }
-    for prefix in ["mod tokio {}\n", "use alternate as tokio;\n", "use alternate::*;\n"] {
+    for prefix in [
+        "mod tokio {}\n",
+        "use alternate as tokio;\n",
+        "use alternate::*;\n",
+    ] {
         assert!(sweep_writer(SWEEP_WRITERS, &format!("{prefix}{WITNESS}")).is_none());
     }
-    let nested = WITNESS.replace("    let mut tasks", "    use another_runtime as tokio;\n    let mut tasks");
+    let nested = WITNESS.replace(
+        "    let mut tasks",
+        "    use another_runtime as tokio;\n    let mut tasks",
+    );
     assert!(sweep_writer(SWEEP_WRITERS, &nested).is_none());
     let join_set = r#"
 #[test]

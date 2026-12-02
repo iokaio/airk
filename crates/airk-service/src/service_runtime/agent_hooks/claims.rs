@@ -21,11 +21,14 @@
 //! Output holds paths, lines, short names and values, never source or prose excerpts or a commit.
 //! A path, name or value that looks like a credential drops the claim.
 
-use super::budget::{Resolution, ScanBudget, ScanLimits};
 #[cfg(test)]
 use super::budget::StopToken;
+use super::budget::{Resolution, ScanBudget, ScanLimits};
 use super::evidence::{Evidence, ReadLimits};
-use super::render::{CitationStyle, FactText, Guarded, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token};
+use super::render::{
+    CitationStyle, FactText, Guarded, LineAnchor, TokenKind, VerifiedFact, render_citation,
+    render_token,
+};
 use super::{Context, HookReason, HookReply, admit_after_read, generated};
 use airk_core::agent_assist::session::TaskKind;
 use airk_core::agent_assist::{hook::Observation, secret_marker, settings::AssistSettings};
@@ -95,8 +98,20 @@ fn safe_value(value: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
         && ![
-            "sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "akia", "eyj", "xox",
-            "secret", "passw", "token", "bearer",
+            "sk-",
+            "ghp_",
+            "gho_",
+            "ghu_",
+            "ghs_",
+            "ghr_",
+            "github_pat_",
+            "akia",
+            "eyj",
+            "xox",
+            "secret",
+            "passw",
+            "token",
+            "bearer",
         ]
         .iter()
         .any(|marker| lower.contains(marker))
@@ -173,9 +188,16 @@ fn sources(
     while let Some((relative, depth)) = pending.pop() {
         let entries = list(&root, &relative, budget)?;
         for (name, is_dir) in &entries {
-            let child = if relative.is_empty() { name.clone() } else { format!("{relative}/{name}") };
+            let child = if relative.is_empty() {
+                name.clone()
+            } else {
+                format!("{relative}/{name}")
+            };
             if *is_dir {
-                if depth < MAX_DEPTH && !name.starts_with('.') && !SKIPPED_DIRECTORIES.contains(&name.as_str()) {
+                if depth < MAX_DEPTH
+                    && !name.starts_with('.')
+                    && !SKIPPED_DIRECTORIES.contains(&name.as_str())
+                {
                     pending.push((child, depth + 1));
                 }
             } else if name.ends_with(".rs")
@@ -207,12 +229,16 @@ fn in_raw_string(text: &str, at: usize) -> bool {
     let mut i = 0;
     while i < b.len() && i < at {
         let starts = b[i] == b'r'
-            && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_') || b[i - 1] == b'b' && (i < 2 || !b[i - 2].is_ascii_alphanumeric()));
+            && (i == 0
+                || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_')
+                || b[i - 1] == b'b' && (i < 2 || !b[i - 2].is_ascii_alphanumeric()));
         if starts {
             let hashes = b[i + 1..].iter().take_while(|c| **c == b'#').count();
             if b.get(i + 1 + hashes) == Some(&b'"') {
                 let open = i + 2 + hashes;
-                let close: Vec<u8> = std::iter::once(b'"').chain(std::iter::repeat_n(b'#', hashes)).collect();
+                let close: Vec<u8> = std::iter::once(b'"')
+                    .chain(std::iter::repeat_n(b'#', hashes))
+                    .collect();
                 let end = b[open..]
                     .windows(close.len())
                     .position(|w| w == close.as_slice())
@@ -265,7 +291,10 @@ fn mask_comments(text: &str) -> String {
             out.push(c);
             i += 1;
         } else if c == b'\'' && (next == Some(b'\\') || b.get(i + 2) == Some(&b'\'')) {
-            let end = b[i + 2..].iter().position(|x| *x == b'\'').map_or(b.len(), |p| i + 3 + p);
+            let end = b[i + 2..]
+                .iter()
+                .position(|x| *x == b'\'')
+                .map_or(b.len(), |p| i + 3 + p);
             out.extend_from_slice(&b[i..end.min(b.len())]);
             i = end.min(b.len());
         } else if c == b'/' && next == Some(b'*') {
@@ -274,7 +303,10 @@ fn mask_comments(text: &str) -> String {
             i += 2;
         } else if c == b'/' && next == Some(b'/') {
             let doc = b.get(i + 2) == Some(&b'/') && b.get(i + 3) != Some(&b'/');
-            let end = b[i..].iter().position(|x| *x == b'\n').map_or(b.len(), |p| i + p);
+            let end = b[i..]
+                .iter()
+                .position(|x| *x == b'\n')
+                .map_or(b.len(), |p| i + p);
             if doc {
                 out.extend_from_slice(&b[i..end]);
             } else {
@@ -402,7 +434,11 @@ fn evaluate(expr: &str, file: &str) -> Option<(u64, bool)> {
 /// Whether `callee` is defined once in non-test code as `fn callee(key, fallback, ..)` whose body
 /// reads the process environment only for its first parameter and uses its second as a value,
 /// with no raw string literal. Scanning charges the budget and checks cancellation per file.
-fn reads_environment(sources: &[(String, String)], callee: &str, budget: &ScanBudget<'_>) -> Option<bool> {
+fn reads_environment(
+    sources: &[(String, String)],
+    callee: &str,
+    budget: &ScanBudget<'_>,
+) -> Option<bool> {
     let definition = format!("fn {callee}");
     let mut defined: Vec<&str> = Vec::new();
     for entry in budget.iter(sources) {
@@ -411,7 +447,9 @@ fn reads_environment(sources: &[(String, String)], callee: &str, budget: &ScanBu
         for (at, _) in text.match_indices(&definition) {
             let after = text[at + definition.len()..].chars().next();
             let before = text[..at].chars().next_back();
-            if matches!(after, Some('(' | '<')) && before.is_none_or(|c| !(c.is_alphanumeric() || c == '_')) {
+            if matches!(after, Some('(' | '<'))
+                && before.is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+            {
                 defined.push(&text[at..]);
             }
         }
@@ -565,9 +603,9 @@ fn lookup(sources: &[(String, String)], name: &str, budget: &ScanBudget<'_>) -> 
             budget
                 .charge_matches(sources.iter().map(|(_, t)| 1 + t.len() / 4096).sum())
                 .ok()?;
-            let mut owners = sources.iter().flat_map(|(p, t)| {
-                t.match_indices(&header).map(move |(at, _)| (p, t, at))
-            });
+            let mut owners = sources
+                .iter()
+                .flat_map(|(p, t)| t.match_indices(&header).map(move |(at, _)| (p, t, at)));
             let ((def_path, def_text, impl_at), None) = (owners.next()?, owners.next()) else {
                 return None;
             };
@@ -581,15 +619,21 @@ fn lookup(sources: &[(String, String)], name: &str, budget: &ScanBudget<'_>) -> 
             let body = &def_text[def_at..];
             let body = &body[..body.find("\n    };")?];
             let prefix = format!("{field}:");
-            let expr = body
-                .lines()
-                .find_map(|l| l.trim().strip_prefix(&prefix))?;
+            let expr = body.lines().find_map(|l| l.trim().strip_prefix(&prefix))?;
             let (value, is_seconds) = evaluate(expr, def_text)?;
             let field_line = def_text[..def_at].lines().count() as u32
                 + body.lines().position(|l| l.trim().starts_with(&prefix))? as u32;
             // The unit in the name, the helper and the constant must agree exactly.
-            site.actual = if name.ends_with("_MIB") && function.contains("mebibytes") && !is_seconds && !seconds {
-                Actual::Number(value.checked_div(1024 * 1024).filter(|_| value % (1024 * 1024) == 0)?)
+            site.actual = if name.ends_with("_MIB")
+                && function.contains("mebibytes")
+                && !is_seconds
+                && !seconds
+            {
+                Actual::Number(
+                    value
+                        .checked_div(1024 * 1024)
+                        .filter(|_| value % (1024 * 1024) == 0)?,
+                )
             } else if (name.ends_with("_SECS") || name.ends_with("_SECONDS"))
                 && !function.contains("mebibytes")
                 && is_seconds == seconds
@@ -638,7 +682,9 @@ fn lookup(sources: &[(String, String)], name: &str, budget: &ScanBudget<'_>) -> 
 /// as a plain decimal in the same form as the source.
 fn same_default(claimed: &str, actual: &Actual) -> Option<bool> {
     let claimed_number = claimed.parse::<u64>().ok();
-    if claimed_number.is_some() && (claimed.len() > 1 && claimed.starts_with('0') || claimed.starts_with('+')) {
+    if claimed_number.is_some()
+        && (claimed.len() > 1 && claimed.starts_with('0') || claimed.starts_with('+'))
+    {
         return None;
     }
     let actual_number = match actual {
@@ -664,8 +710,15 @@ struct Row {
 
 enum Claim {
     Row(Row),
-    Version { line: u32, claimed: String, unreleased: bool },
-    Rust { line: u32, claimed: String },
+    Version {
+        line: u32,
+        claimed: String,
+        unreleased: bool,
+    },
+    Rust {
+        line: u32,
+        claimed: String,
+    },
 }
 
 fn backticks(cell: &str) -> Vec<&str> {
@@ -692,7 +745,8 @@ fn only_spans(cell: &str) -> bool {
         rest = &rest[start + len + 2..];
     }
     bare.push_str(rest);
-    bare.chars().all(|c| c.is_whitespace() || "/|\\".contains(c))
+    bare.chars()
+        .all(|c| c.is_whitespace() || "/|\\".contains(c))
 }
 
 fn cells(line: &str) -> Option<Vec<String>> {
@@ -743,7 +797,13 @@ fn release_scoped(lines: &[&str], hidden: &[bool], index: usize) -> bool {
             continue;
         }
         let depth = line.bytes().take_while(|b| *b == b'#').count();
-        if depth == 0 || !line.as_bytes().get(depth).is_some_and(u8::is_ascii_whitespace) || depth >= level {
+        if depth == 0
+            || !line
+                .as_bytes()
+                .get(depth)
+                .is_some_and(u8::is_ascii_whitespace)
+            || depth >= level
+        {
             continue;
         }
         level = depth;
@@ -828,13 +888,26 @@ fn recognize(doc: &str, seen: &BTreeSet<u32>) -> Vec<Claim> {
             && let Some(claimed) = version_in(&line[at..])
         {
             let tail = &lower[lower.find(&claimed).map_or(at, |i| i + claimed.len())..];
-            let unreleased = tail.chars().take(24).collect::<String>().contains("unreleased");
-            claims.push(Claim::Version { line: number, claimed, unreleased });
+            let unreleased = tail
+                .chars()
+                .take(24)
+                .collect::<String>()
+                .contains("unreleased");
+            claims.push(Claim::Version {
+                line: number,
+                claimed,
+                unreleased,
+            });
         }
-        if let Some(at) = lower.find("requires rust").map(|i| i + "requires rust".len())
+        if let Some(at) = lower
+            .find("requires rust")
+            .map(|i| i + "requires rust".len())
             && let Some(claimed) = version_in(&line[at..])
         {
-            claims.push(Claim::Rust { line: number, claimed });
+            claims.push(Claim::Rust {
+                line: number,
+                claimed,
+            });
         }
     }
     claims
@@ -859,7 +932,11 @@ fn row(line: &str, number: u32) -> Option<Row> {
         .split(" / ")
         .map(|entry| entry.replace(['`', '*'], "").trim().to_owned())
         .collect();
-    if claimed.len() != spans.len() || claimed.iter().any(|c| c.is_empty() || "—-–".contains(c.as_str())) {
+    if claimed.len() != spans.len()
+        || claimed
+            .iter()
+            .any(|c| c.is_empty() || "—-–".contains(c.as_str()))
+    {
         return None;
     }
     let prose = cells[2..].join(" ");
@@ -895,16 +972,20 @@ fn check_row(row: &Row, sources: &[(String, String)], budget: &ScanBudget<'_>) -
         budget
             .charge_matches(sources.iter().map(|(_, t)| 1 + t.len() / 4096).sum())
             .is_ok()
-            && sources.iter().any(|(_, t)| t.contains(&format!("\"{name}\"")))
+            && sources
+                .iter()
+                .any(|(_, t)| t.contains(&format!("\"{name}\"")))
     };
     let names: Vec<String> = if row.names.len() == 1 {
         row.names.clone()
     } else {
         let first = &row.names[0];
         let segments: Vec<&str> = first.split('_').collect();
-        let Some(prefix) = (1..segments.len()).rev().map(|k| segments[..k].join("_")).find(|p| {
-            row.names[1..].iter().all(|s| named(&format!("{p}{s}")))
-        }) else {
+        let Some(prefix) = (1..segments.len())
+            .rev()
+            .map(|k| segments[..k].join("_"))
+            .find(|p| row.names[1..].iter().all(|s| named(&format!("{p}{s}"))))
+        else {
             return Vec::new();
         };
         std::iter::once(first.clone())
@@ -925,7 +1006,12 @@ fn check_row(row: &Row, sources: &[(String, String)], budget: &ScanBudget<'_>) -
             && shown_path(&site.path)
             && site.via.as_ref().is_none_or(|(p, _)| shown_path(p))
         {
-            found.push(Mismatch { name: name.clone(), claimed: claimed.clone(), actual, site });
+            found.push(Mismatch {
+                name: name.clone(),
+                claimed: claimed.clone(),
+                actual,
+                site,
+            });
         }
     }
     found
@@ -939,9 +1025,22 @@ enum Keep {
     OffByDefault,
     Floor(u64),
     Platforms(Vec<&'static str>),
-    FailClosed { stable: bool, line: u32 },
-    Requires { name: String, value: String, target: String, path: String, first: u32, last: u32 },
-    Frozen { path: String, line: u32 },
+    FailClosed {
+        stable: bool,
+        line: u32,
+    },
+    Requires {
+        name: String,
+        value: String,
+        target: String,
+        path: String,
+        first: u32,
+        last: u32,
+    },
+    Frozen {
+        path: String,
+        line: u32,
+    },
     Unreleased,
     ToolchainPin,
 }
@@ -979,7 +1078,9 @@ fn row_qualifiers(
         lower.match_indices(word).any(|(at, _)| {
             let before = lower[..at].trim_end();
             !(lower[..at].ends_with("non-")
-                || ["not", "no longer", "isn't", "was", "never"].iter().any(|n| before.ends_with(n)))
+                || ["not", "no longer", "isn't", "was", "never"]
+                    .iter()
+                    .any(|n| before.ends_with(n)))
         })
     };
     if affirmed("provisional") {
@@ -989,7 +1090,12 @@ fn row_qualifiers(
         kept.add(Keep::OffByDefault);
     }
     if let Some(at) = lower.find("floor ")
-        && let Some(n) = integer(lower[at + 6..].split(|c: char| !c.is_ascii_digit()).next().unwrap_or(""))
+        && let Some(n) = integer(
+            lower[at + 6..]
+                .split(|c: char| !c.is_ascii_digit())
+                .next()
+                .unwrap_or(""),
+        )
     {
         kept.add(Keep::Floor(n));
     }
@@ -1014,16 +1120,26 @@ fn row_qualifiers(
     }) {
         let lower = format!(" {} ", text.to_ascii_lowercase());
         // A negated or unstable statement reverses the qualifier: refuse rather than keep it.
-        if [" not ", "n't ", " never ", " no longer ", "unstable", " no "]
-            .iter()
-            .any(|word| lower.contains(word))
+        if [
+            " not ",
+            "n't ",
+            " never ",
+            " no longer ",
+            "unstable",
+            " no ",
+        ]
+        .iter()
+        .any(|word| lower.contains(word))
         {
             return None;
         }
         let stable = lower
             .split(|c: char| !c.is_ascii_alphanumeric())
             .any(|word| word == "stable");
-        kept.add(Keep::FailClosed { stable, line: *at as u32 + 1 });
+        kept.add(Keep::FailClosed {
+            stable,
+            line: *at as u32 + 1,
+        });
     }
     for item in found {
         let (_, text) = match sources.iter().find(|(p, _)| *p == item.site.path) {
@@ -1033,9 +1149,18 @@ fn row_qualifiers(
         let source_lines: Vec<&str> = text.lines().collect();
         let from = item.site.line as usize;
         let marker = format!("{}=", item.name);
-        for (offset, line) in source_lines.iter().enumerate().skip(from.saturating_sub(1)).take(16) {
-            let Some(at) = line.find(&marker) else { continue };
-            let Some(req) = line[at..].find(" requires ") else { continue };
+        for (offset, line) in source_lines
+            .iter()
+            .enumerate()
+            .skip(from.saturating_sub(1))
+            .take(16)
+        {
+            let Some(at) = line.find(&marker) else {
+                continue;
+            };
+            let Some(req) = line[at..].find(" requires ") else {
+                continue;
+            };
             // Only an error returned under a guard states a requirement; a message elsewhere
             // (an example or an unused diagnostic) refuses the row.
             let returned = ["return Err(", "bail!(", "Err(", "anyhow!("]
@@ -1054,11 +1179,12 @@ fn row_qualifiers(
                 .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
                 .collect();
             if safe_value(&value) && env_name(&target) {
-                let first = if offset > 0 && source_lines[offset - 1].trim_start().starts_with("if ") {
-                    offset
-                } else {
-                    offset + 1
-                };
+                let first =
+                    if offset > 0 && source_lines[offset - 1].trim_start().starts_with("if ") {
+                        offset
+                    } else {
+                        offset + 1
+                    };
                 kept.add(Keep::Requires {
                     name: item.name.clone(),
                     value,
@@ -1073,7 +1199,10 @@ fn row_qualifiers(
         if let (Some(line), Some((path, _))) = (item.site.frozen, &item.site.via)
             && affirmed("provisional")
         {
-            kept.add(Keep::Frozen { path: path.clone(), line });
+            kept.add(Keep::Frozen {
+                path: path.clone(),
+                line,
+            });
         }
     }
     Some(kept.0)
@@ -1098,7 +1227,11 @@ fn manifest(files: &mut Evidence<'_>, directory: &str, key: &str) -> Option<(Str
     let mut dir = directory.to_owned();
     let mut inheriting = false;
     loop {
-        let path = if dir.is_empty() { "Cargo.toml".to_owned() } else { format!("{dir}/Cargo.toml") };
+        let path = if dir.is_empty() {
+            "Cargo.toml".to_owned()
+        } else {
+            format!("{dir}/Cargo.toml")
+        };
         let loaded = files.load(&path).ok()?;
         if let Some(text) = loaded {
             let mut section = String::new();
@@ -1116,11 +1249,14 @@ fn manifest(files: &mut Evidence<'_>, directory: &str, key: &str) -> Option<(Str
                     let (k, v) = (k.trim(), v.trim());
                     let value = literal(v.split('#').next().unwrap_or("").trim());
                     if section == "package" {
-                        if k == key && let Some(value) = value {
+                        if k == key
+                            && let Some(value) = value
+                        {
                             package_value = Some((index as u32 + 1, value));
                         }
                         inherits |= k == format!("{key}.workspace") && v == "true";
-                    } else if section == "workspace.package" && k == key
+                    } else if section == "workspace.package"
+                        && k == key
                         && let Some(value) = value
                     {
                         workspace_value = Some((index as u32 + 1, value));
@@ -1142,7 +1278,9 @@ fn manifest(files: &mut Evidence<'_>, directory: &str, key: &str) -> Option<(Str
         if dir.is_empty() {
             return None;
         }
-        dir = dir.rsplit_once('/').map_or(String::new(), |(parent, _)| parent.to_owned());
+        dir = dir
+            .rsplit_once('/')
+            .map_or(String::new(), |(parent, _)| parent.to_owned());
     }
 }
 
@@ -1172,18 +1310,35 @@ struct Group {
     kept: Vec<Keep>,
 }
 
-fn prepare(root: &Path, shown: &Shown, returned: &[Observation], budget: &ScanBudget<'_>) -> Option<VerifiedFact> {
+fn prepare(
+    root: &Path,
+    shown: &Shown,
+    returned: &[Observation],
+    budget: &ScanBudget<'_>,
+) -> Option<VerifiedFact> {
     let token = budget.token();
     let mut files = Evidence::open(
         root,
         token,
-        ReadLimits { files: MAX_FILES, file_bytes: MAX_FILE_BYTES, total_bytes: MAX_TOTAL_BYTES },
+        ReadLimits {
+            files: MAX_FILES,
+            file_bytes: MAX_FILE_BYTES,
+            total_bytes: MAX_TOTAL_BYTES,
+        },
     )
     .ok()?;
     let mut groups: Vec<Group> = Vec::new();
     let mut count = 0;
-    let doc_path = returned.iter().find(|o| is_prose(&o.path) && shown_path(&o.path))?.path.clone();
-    let observed: Vec<Observation> = returned.iter().filter(|o| o.path == doc_path).cloned().collect();
+    let doc_path = returned
+        .iter()
+        .find(|o| is_prose(&o.path) && shown_path(&o.path))?
+        .path
+        .clone();
+    let observed: Vec<Observation> = returned
+        .iter()
+        .filter(|o| o.path == doc_path)
+        .cloned()
+        .collect();
     let doc = files.load(&doc_path).ok()??;
     if doc.len() as u64 > MAX_DOC_BYTES {
         return None;
@@ -1231,10 +1386,23 @@ fn prepare(root: &Path, shown: &Shown, returned: &[Observation], budget: &ScanBu
                 }
                 groups.push(Group { findings, kept });
             }
-            Claim::Version { line, claimed, unreleased } => {
-                let Some((path, at, actual)) = manifest(&mut files, &doc_dir, "version") else { continue };
-                if numbers(claimed).zip(numbers(&actual)).is_some_and(|(a, b)| a != b) {
-                    let kept = if *unreleased { vec![Keep::Unreleased] } else { Vec::new() };
+            Claim::Version {
+                line,
+                claimed,
+                unreleased,
+            } => {
+                let Some((path, at, actual)) = manifest(&mut files, &doc_dir, "version") else {
+                    continue;
+                };
+                if numbers(claimed)
+                    .zip(numbers(&actual))
+                    .is_some_and(|(a, b)| a != b)
+                {
+                    let kept = if *unreleased {
+                        vec![Keep::Unreleased]
+                    } else {
+                        Vec::new()
+                    };
                     groups.push(Group {
                         findings: vec![Finding {
                             doc_line: *line,
@@ -1250,8 +1418,14 @@ fn prepare(root: &Path, shown: &Shown, returned: &[Observation], budget: &ScanBu
                 }
             }
             Claim::Rust { line, claimed } => {
-                let Some((path, at, actual)) = manifest(&mut files, &doc_dir, "rust-version") else { continue };
-                if numbers(claimed).zip(numbers(&actual)).is_some_and(|(a, b)| a != b) {
+                let Some((path, at, actual)) = manifest(&mut files, &doc_dir, "rust-version")
+                else {
+                    continue;
+                };
+                if numbers(claimed)
+                    .zip(numbers(&actual))
+                    .is_some_and(|(a, b)| a != b)
+                {
                     groups.push(Group {
                         findings: vec![Finding {
                             doc_line: *line,
@@ -1280,7 +1454,11 @@ fn prepare(root: &Path, shown: &Shown, returned: &[Observation], budget: &ScanBu
     for group in &groups {
         // A group whose text cannot be rendered safely is dropped whole.
         let mut probe = FactText::new(shown.limit);
-        if !group.findings.iter().all(|f| write_finding(&mut probe, f, &doc_path, shown.style).is_some()) {
+        if !group
+            .findings
+            .iter()
+            .all(|f| write_finding(&mut probe, f, &doc_path, shown.style).is_some())
+        {
             continue;
         }
         for finding in &group.findings {
@@ -1289,7 +1467,15 @@ fn prepare(root: &Path, shown: &Shown, returned: &[Observation], budget: &ScanBu
         let kept: Vec<&Keep> = group
             .kept
             .iter()
-            .filter(|keep| write_keep(&mut FactText::new(shown.limit), keep, &doc_path, shown.style).is_some())
+            .filter(|keep| {
+                write_keep(
+                    &mut FactText::new(shown.limit),
+                    keep,
+                    &doc_path,
+                    shown.style,
+                )
+                .is_some()
+            })
             .collect();
         if !kept.is_empty() {
             text.literal("\n  Keep: ")?;
@@ -1316,14 +1502,31 @@ fn prepare(root: &Path, shown: &Shown, returned: &[Observation], budget: &ScanBu
 }
 
 fn cite(path: &str, line: u32, style: CitationStyle) -> Option<Guarded<String>> {
-    render_citation(path, Some(LineAnchor { first: u64::from(line), through: None, outside: false }), style)
+    render_citation(
+        path,
+        Some(LineAnchor {
+            first: u64::from(line),
+            through: None,
+            outside: false,
+        }),
+        style,
+    )
 }
 
-fn write_finding(out: &mut FactText, finding: &Finding, doc_path: &str, style: CitationStyle) -> Option<()> {
+fn write_finding(
+    out: &mut FactText,
+    finding: &Finding,
+    doc_path: &str,
+    style: CitationStyle,
+) -> Option<()> {
     out.literal("\n- ")?;
     out.push(&render_citation(
         doc_path,
-        Some(LineAnchor { first: u64::from(finding.doc_line), through: None, outside: true }),
+        Some(LineAnchor {
+            first: u64::from(finding.doc_line),
+            through: None,
+            outside: true,
+        }),
         style,
     )?)?;
     out.literal(" ")?;
@@ -1387,14 +1590,25 @@ fn write_keep(out: &mut FactText, keep: &Keep, doc_path: &str, style: CitationSt
             out.push(&cite(doc_path, *line, style)?)?;
             out.literal(")")
         }
-        Keep::Requires { name, value, target, path, first, last } => {
+        Keep::Requires {
+            name,
+            value,
+            target,
+            path,
+            first,
+            last,
+        } => {
             out.push(&render_token(TokenKind::Identifier, name)?)?;
             out.literal("=")?;
             out.push(&render_token(TokenKind::Value, value)?)?;
             out.literal(" requires ")?;
             out.push(&render_token(TokenKind::Identifier, target)?)?;
             out.literal(" (")?;
-            let anchor = LineAnchor { first: u64::from(*first), through: (last > first).then_some(u64::from(*last)), outside: false };
+            let anchor = LineAnchor {
+                first: u64::from(*first),
+                through: (last > first).then_some(u64::from(*last)),
+                outside: false,
+            };
             out.push(&render_citation(path, Some(anchor), style)?)?;
             out.literal(")")
         }
@@ -1413,14 +1627,20 @@ fn write_keep(out: &mut FactText, keep: &Keep, doc_path: &str, style: CitationSt
 fn source_base(files: &mut Evidence<'_>, doc_dir: &str) -> Option<String> {
     let mut dir = doc_dir.to_owned();
     loop {
-        let manifest = if dir.is_empty() { "Cargo.toml".to_owned() } else { format!("{dir}/Cargo.toml") };
+        let manifest = if dir.is_empty() {
+            "Cargo.toml".to_owned()
+        } else {
+            format!("{dir}/Cargo.toml")
+        };
         if files.load(&manifest).ok()?.is_some() {
             return Some(dir);
         }
         if dir.is_empty() {
             return Some(doc_dir.to_owned());
         }
-        dir = dir.rsplit_once('/').map_or(String::new(), |(parent, _)| parent.to_owned());
+        dir = dir
+            .rsplit_once('/')
+            .map_or(String::new(), |(parent, _)| parent.to_owned());
     }
 }
 
@@ -1431,7 +1651,10 @@ pub(super) fn is_prose(path: &str) -> bool {
 /// Whether this event may start a fact check: the switch and a prose read. The open request is
 /// the installed `ClaimCheck` slot.
 fn admitted(settings: &AssistSettings, returned: &[Observation]) -> bool {
-    settings.fact_claim_sources && returned.iter().any(|o| is_prose(&o.path) && shown_path(&o.path))
+    settings.fact_claim_sources
+        && returned
+            .iter()
+            .any(|o| is_prose(&o.path) && shown_path(&o.path))
 }
 
 pub(in crate::service_runtime::agent_hooks) async fn after_read(
@@ -1444,7 +1667,9 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let ticket = cx.ticket.as_ref()?;
     let slot_id = {
         let hooks = cx.state.agent_hooks.lock().ok()?;
-        let slot = hooks.sessions.task_slot(cx.key, TaskKind::ClaimCheck, root)?;
+        let slot = hooks
+            .sessions
+            .task_slot(cx.key, TaskKind::ClaimCheck, root)?;
         if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) || !admitted(cx.s, returned) {
             return None;
         }
@@ -1452,20 +1677,32 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     };
     let gate = generated::gate_of(&cx.state.agent_hooks)?;
     let nothing = || Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
-    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, Duration::from_millis(100)) else {
+    let Ok(mut job) = Resolution::begin(
+        &gate,
+        format!("{:?}", cx.key),
+        deadline,
+        Duration::from_millis(100),
+    ) else {
         return nothing();
     };
     let cutoff = job.deadline();
     let root_path = Path::new(root).to_owned();
     let returned = returned.to_vec();
     let shown = Shown {
-        style: if cx.wording.wiki { CitationStyle::Wiki } else { CitationStyle::Code },
+        style: if cx.wording.wiki {
+            CitationStyle::Wiki
+        } else {
+            CitationStyle::Code
+        },
         prefix: cx.wording.prefix,
         limit: cx.wording.max_bytes,
     };
     let Ok(Some(prepared)) = job
         .blocking(
-            ScanLimits { matches: MAX_ENTRIES * 2 + MAX_FILES + 64 + MAX_LOOKUP_WORK, bytes: MAX_TOTAL_BYTES as usize },
+            ScanLimits {
+                matches: MAX_ENTRIES * 2 + MAX_FILES + 64 + MAX_LOOKUP_WORK,
+                bytes: MAX_TOTAL_BYTES as usize,
+            },
             move |budget| prepare(&root_path, &shown, &returned, budget),
         )
         .await

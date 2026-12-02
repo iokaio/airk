@@ -575,13 +575,12 @@ fn heading_section(line: &str, section: &mut bool) -> bool {
 /// A leading `---` or `+++` line opens front matter, which is not demo prose.
 fn first_line_is_front_matter(text: &str) -> bool {
     let head = &text.as_bytes()[..text.len().min(MAX_LINE_BYTES)];
-    let end = head.iter().position(|byte| *byte == b'\n').unwrap_or(head.len());
-    str::from_utf8(&head[..end]).is_ok_and(|line| {
-        matches!(
-            line.trim_start_matches('\u{feff}').trim(),
-            "---" | "+++"
-        )
-    })
+    let end = head
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .unwrap_or(head.len());
+    str::from_utf8(&head[..end])
+        .is_ok_and(|line| matches!(line.trim_start_matches('\u{feff}').trim(), "---" | "+++"))
 }
 
 // ---------------------------------------------------------------------------------------------

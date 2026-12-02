@@ -87,7 +87,6 @@ fn single_index_body(reply: &Value, index: IndexId, label: &str) -> Result<Value
     Ok(value)
 }
 
-
 /// The complete family report of one file result, with its bounded rows,
 /// file identity and saved-source basis.
 fn assert_family_report(result: &Value, label: &str) -> Result<()> {
@@ -277,7 +276,11 @@ async fn opted_file_family_report_keeps_full_native_cli_console_mcp_and_input_ca
     let _refused = conditional_mcp.call(3, "file_info", open.clone())?;
     // FileInfo is CLI-only (27 November 2026): the open pipe is the
     // service path MCP used to reach.
-    let wire = single_index_body(&open_pipe(&f, "file_info", &open).await?, f.indexes[0], "conditional MCP")?;
+    let wire = single_index_body(
+        &open_pipe(&f, "file_info", &open).await?,
+        f.indexes[0],
+        "conditional MCP",
+    )?;
     assert_parity("opt-in conditional CLI representation", &native, &cli)?;
     assert_parity(
         "opt-in conditional MCP representation",
@@ -320,7 +323,11 @@ async fn opted_file_family_report_keeps_full_native_cli_console_mcp_and_input_ca
     let _refused = conditional_mcp.call(4, "file_info", open.clone())?;
     // FileInfo is CLI-only (27 November 2026): the open pipe is the
     // service path MCP used to reach.
-    let wire = single_index_body(&open_pipe(&f, "file_info", &open).await?, f.indexes[0], "conditional MCP")?;
+    let wire = single_index_body(
+        &open_pipe(&f, "file_info", &open).await?,
+        f.indexes[0],
+        "conditional MCP",
+    )?;
     assert_parity("unchanged conditional CLI representation", &native, &cli)?;
     assert_parity(
         "unchanged conditional MCP representation",
@@ -365,7 +372,11 @@ async fn opted_file_family_report_keeps_full_native_cli_console_mcp_and_input_ca
     let _refused = mcp.call(3, "file_info", open.clone())?;
     // FileInfo is CLI-only (27 November 2026): the open pipe is the
     // service path MCP used to reach.
-    let wire = single_index_body(&open_pipe(&f, "file_info", &open).await?, f.indexes[2], "known policy MCP")?;
+    let wire = single_index_body(
+        &open_pipe(&f, "file_info", &open).await?,
+        f.indexes[2],
+        "known policy MCP",
+    )?;
     assert_parity("known collection policy CLI FileInfo", &native, &cli)?;
     assert_parity(
         "known collection policy MCP FileInfo",

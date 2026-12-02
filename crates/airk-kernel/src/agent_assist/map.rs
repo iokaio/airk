@@ -83,7 +83,13 @@ impl Kernel {
     ) -> Result<SessionMap> {
         let settings = assist();
         let wiki = settings.wording_path_style == "wikiLink";
-        let show = |path: &str| if wiki { format!("[[{path}]]") } else { path.to_owned() };
+        let show = |path: &str| {
+            if wiki {
+                format!("[[{path}]]")
+            } else {
+                path.to_owned()
+            }
+        };
         let catalog = test_catalog::catalog();
         let mut files: BTreeMap<String, String> = BTreeMap::new();
         for language in catalog.languages() {
@@ -247,7 +253,11 @@ impl Kernel {
             && files.len() >= usize_of(settings.map_center_min_files);
         let prefix = format!("{folder}/");
         let own: Vec<&String> = if centered {
-            sources.iter().copied().filter(|p| p.starts_with(&prefix)).collect()
+            sources
+                .iter()
+                .copied()
+                .filter(|p| p.starts_with(&prefix))
+                .collect()
         } else {
             sources.clone()
         };
@@ -279,7 +289,11 @@ impl Kernel {
             };
             lines.push(format!(
                 "- {}/ ({} files, {main}){entry_text}",
-                if dir.is_empty() { ".".to_owned() } else { show(dir) },
+                if dir.is_empty() {
+                    ".".to_owned()
+                } else {
+                    show(dir)
+                },
                 members.len()
             ));
         }
@@ -289,8 +303,14 @@ impl Kernel {
                 *rest.entry(folder_of(path, 1)).or_default() += 1;
             }
             for (dir, count) in rest {
-                let name = if dir.is_empty() { ".".to_owned() } else { show(&dir) };
-                lines.push(format!("- {name}/ ({count} files, outside the working folder)"));
+                let name = if dir.is_empty() {
+                    ".".to_owned()
+                } else {
+                    show(&dir)
+                };
+                lines.push(format!(
+                    "- {name}/ ({count} files, outside the working folder)"
+                ));
             }
         }
         parts.push(("Main components".into(), lines));

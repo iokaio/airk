@@ -36,7 +36,8 @@ pub(super) fn negated(word: &str) -> bool {
 /// Verbs are individual words and object cues may be contiguous phrases. The first coordination,
 /// modifier or opaque span ends the object phrase. Negation anywhere in the clause refuses it.
 pub(super) fn has_request_cue(prompt: &str, verbs: &[&str], cues: &[&str]) -> bool {
-    RequestView::new(prompt).is_some_and(|view| has_request_cue_in_view(view.keywords(), verbs, cues))
+    RequestView::new(prompt)
+        .is_some_and(|view| has_request_cue_in_view(view.keywords(), verbs, cues))
 }
 
 /// Check an already classified request view without starting another detector pass.

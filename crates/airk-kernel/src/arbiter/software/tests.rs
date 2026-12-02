@@ -28,9 +28,18 @@ fn identifiers_keep_code_names_in_first_seen_order_and_drop_english() {
     );
     assert_eq!(
         found,
-        vec!["Gathering", "observe", "FollowUp", "plan_followups", "Budget"]
+        vec![
+            "Gathering",
+            "observe",
+            "FollowUp",
+            "plan_followups",
+            "Budget"
+        ]
     );
-    assert_eq!(identifiers("Rename `x` and `do it`", 4), Vec::<String>::new());
+    assert_eq!(
+        identifiers("Rename `x` and `do it`", 4),
+        Vec::<String>::new()
+    );
     assert_eq!(identifiers("snake_case CamelCase other_name", 2).len(), 2);
     assert!(identifiers("Where is the constraint defined?", 4).is_empty());
 }
@@ -68,7 +77,9 @@ fn test_and_document_paths_cover_rust_typescript_csharp_and_python() {
         assert!(!is_test_path(code), "{code}");
     }
     assert!(is_document_path("docs/arbiter/final-plan.md"));
-    assert!(is_document_path("crates/airk-kernel/src/arbiter/CONTRACT.md"));
+    assert!(is_document_path(
+        "crates/airk-kernel/src/arbiter/CONTRACT.md"
+    ));
     assert!(!is_document_path("crates/airk-kernel/src/arbiter.rs"));
     assert!(is_governing_path("crates/x/CONTRACT.md"));
     assert!(!is_governing_path("crates/x/notes.md"));
@@ -145,7 +156,11 @@ fn initial_search_uses_the_pool_with_focused_snippets() {
 
 #[test]
 fn focus_window_is_bounded_char_aligned_and_starts_at_a_named_line() {
-    let text = format!("{}fn plan_followups() {{}}\n{}", "x\n".repeat(900), "é".repeat(900));
+    let text = format!(
+        "{}fn plan_followups() {{}}\n{}",
+        "x\n".repeat(900),
+        "é".repeat(900)
+    );
     let (start, end) = focus_window(&text, "Change plan_followups", 512);
     assert!(text.is_char_boundary(start) && text.is_char_boundary(end));
     assert!(end - start <= 1024 - 42 - 320 && end > start);
@@ -161,11 +176,23 @@ fn focus_window_is_bounded_char_aligned_and_starts_at_a_named_line() {
 fn follow_up_choice_ids_depend_on_kind_revision_tool_and_arguments() -> Result<()> {
     let arguments = json!({"name":"Gathering"}).as_object().unwrap().clone();
     let base = choice_id(FollowUp::Definition, "r1", "symbols", &arguments)?;
-    assert_eq!(base, choice_id(FollowUp::Definition, "r1", "symbols", &arguments)?);
-    assert_ne!(base, choice_id(FollowUp::References, "r1", "symbols", &arguments)?);
-    assert_ne!(base, choice_id(FollowUp::Definition, "r2", "symbols", &arguments)?);
+    assert_eq!(
+        base,
+        choice_id(FollowUp::Definition, "r1", "symbols", &arguments)?
+    );
+    assert_ne!(
+        base,
+        choice_id(FollowUp::References, "r1", "symbols", &arguments)?
+    );
+    assert_ne!(
+        base,
+        choice_id(FollowUp::Definition, "r2", "symbols", &arguments)?
+    );
     let other = json!({"name":"Other"}).as_object().unwrap().clone();
-    assert_ne!(base, choice_id(FollowUp::Definition, "r1", "symbols", &other)?);
+    assert_ne!(
+        base,
+        choice_id(FollowUp::Definition, "r1", "symbols", &other)?
+    );
     assert!(FollowUp::Literal.keep_rank() < FollowUp::Governing.keep_rank());
     assert!(FollowUp::Outline.keep_rank() < FollowUp::WholeChunk.keep_rank());
     Ok(())
@@ -199,7 +226,8 @@ fn change_set_2_switches_off_leave_change_set_1_layers_byte_identical() -> Resul
     }
     let id = |byte| Sha256Digest::from_bytes([byte; 32]);
     let order: Vec<_> = (1..=6).map(id).collect();
-    let scores = std::collections::BTreeMap::from([(id(1), 0.05), (id(2), 0.5), (id(3), 0.2), (id(4), 0.1)]);
+    let scores =
+        std::collections::BTreeMap::from([(id(1), 0.05), (id(2), 0.5), (id(3), 0.2), (id(4), 0.1)]);
     assert_eq!(
         plan::select_kept_with(&order, &scores, KEPT, FOCUS_KEEP),
         plan::select_kept(&order, &scores)
@@ -215,25 +243,50 @@ fn change_set_2_switches_parse_name_and_tune_without_rebuilds() -> Result<()> {
     assert_eq!(layers.keep_threshold(), 0.25);
     assert_eq!(
         layers.names(),
-        ["followups", "spread", "pool", "focus", "present", "device", "context_b", "focus_keep=6", "focus_threshold=0.250"]
+        [
+            "followups",
+            "spread",
+            "pool",
+            "focus",
+            "present",
+            "device",
+            "context_b",
+            "focus_keep=6",
+            "focus_threshold=0.250"
+        ]
     );
     let json = serde_json::to_value(layers)?;
     assert_eq!(json["context_b"], true);
     assert_eq!(json["focus_keep"], 6);
     assert_eq!(json["focus_threshold_milli"], 250);
     assert_eq!(serde_json::from_value::<Layers>(json)?, layers);
-    assert_eq!(Layers::parse("focus_threshold=0")?.names(), ["focus_threshold=0.000"]);
+    assert_eq!(
+        Layers::parse("focus_threshold=0")?.names(),
+        ["focus_threshold=0.000"]
+    );
     assert_eq!(Layers::parse("focus_threshold=1")?.keep_threshold(), 1.0);
     // `none` and `all` reset change set 2 values too; later tokens set them.
-    assert_eq!(Layers::parse("context_b,focus_keep=3,none")?, Layers::default());
+    assert_eq!(
+        Layers::parse("context_b,focus_keep=3,none")?,
+        Layers::default()
+    );
     assert_eq!(Layers::parse("focus_keep=3,all")?, Layers::all());
     assert_eq!(Layers::parse("all,focus_keep=3")?.kept(), 3);
     for refused in [
-        "focus_keep=0", "focus_keep=17", "focus_keep=x", "focus_keep=",
-        "focus_threshold=1.5", "focus_threshold=-0.1", "focus_threshold=0.1234",
-        "focus_threshold=nan", "-focus_keep=3", "context_b,context_b",
+        "focus_keep=0",
+        "focus_keep=17",
+        "focus_keep=x",
+        "focus_keep=",
+        "focus_threshold=1.5",
+        "focus_threshold=-0.1",
+        "focus_threshold=0.1234",
+        "focus_threshold=nan",
+        "-focus_keep=3",
+        "context_b,context_b",
         // A tuned value is given once (`kept=` is the same value).
-        "focus_keep=3,focus_keep=4", "focus_keep=3,kept=4", "kept=3,none,focus_keep=4",
+        "focus_keep=3,focus_keep=4",
+        "focus_keep=3,kept=4",
+        "kept=3,none,focus_keep=4",
         "focus_threshold=0.1,focus_threshold=0.2",
     ] {
         assert!(Layers::parse(refused).is_err(), "{refused:?}");
@@ -241,9 +294,13 @@ fn change_set_2_switches_parse_name_and_tune_without_rebuilds() -> Result<()> {
     // The tuned values drive kept selection and the per-read split.
     let id = |byte| Sha256Digest::from_bytes([byte; 32]);
     let order: Vec<_> = (1..=6).map(id).collect();
-    let scores = std::collections::BTreeMap::from([(id(1), 0.05), (id(2), 0.5), (id(3), 0.2), (id(4), 0.3)]);
+    let scores =
+        std::collections::BTreeMap::from([(id(1), 0.05), (id(2), 0.5), (id(3), 0.2), (id(4), 0.3)]);
     assert_eq!(plan::select_kept_with(&order, &scores, 2, 0.25), vec![1, 3]);
-    assert_eq!(plan::select_kept_with(&order, &scores, 6, 0.0), vec![0, 1, 2, 3, 4, 5]);
+    assert_eq!(
+        plan::select_kept_with(&order, &scores, 6, 0.0),
+        vec![0, 1, 2, 3, 4, 5]
+    );
     assert!(per_read_bytes_for(0, 8) < per_read_bytes_for(0, KEPT));
     Ok(())
 }
@@ -251,15 +308,26 @@ fn change_set_2_switches_parse_name_and_tune_without_rebuilds() -> Result<()> {
 /// byte-identical to change set 1's `change-set.json` layers and behaviour.
 #[test]
 fn tuning_token_defaults_leave_change_set_1_byte_identical() -> Result<()> {
-    let cs1 = r#"{"followups":true,"spread":true,"pool":true,"focus":true,"present":true,"device":true}"#;
-    for text in ["all", "all,subjects=loose,governing=any", "subjects=strict,governing=project,all"] {
+    let cs1 =
+        r#"{"followups":true,"spread":true,"pool":true,"focus":true,"present":true,"device":true}"#;
+    for text in [
+        "all",
+        "all,subjects=loose,governing=any",
+        "subjects=strict,governing=project,all",
+    ] {
         let layers = Layers::parse(text)?;
         assert_eq!(layers, Layers::all(), "{text}");
         assert_eq!(serde_json::to_string(&layers)?, cs1, "{text}");
         assert_eq!(layers.names(), Layers::NAMES.to_vec());
         assert_eq!(layers.pool_size(), POOL);
         assert_eq!(layers.read_floor(), READ_FLOOR);
-        for budget in [Budget::default(), Budget { candidates: 6, ..Budget::default() }] {
+        for budget in [
+            Budget::default(),
+            Budget {
+                candidates: 6,
+                ..Budget::default()
+            },
+        ] {
             assert_eq!(
                 initial_search_for("q", &budget, layers),
                 initial_search_for("q", &budget, Layers::all())
@@ -267,13 +335,19 @@ fn tuning_token_defaults_leave_change_set_1_byte_identical() -> Result<()> {
         }
     }
     // The constants change set 1 shipped, and its pool arguments.
-    assert_eq!((POOL, KEPT, READ_FLOOR, WHOLE_CHUNK_LINES), (16, 4, 1536, 40));
+    assert_eq!(
+        (POOL, KEPT, READ_FLOOR, WHOLE_CHUNK_LINES),
+        (16, 4, 1536, 40)
+    );
     assert_eq!(
         initial_search_for("q", &Budget::default(), Layers::all()),
         json!({"query":"q","limit":16,"max_bytes":12_288,"full_chunks":false})
     );
     for initial in [0, 4096, 12_288, 26_000, 60_000] {
-        assert_eq!(per_read_bytes_with(initial, KEPT, READ_FLOOR), per_read_bytes(initial));
+        assert_eq!(
+            per_read_bytes_with(initial, KEPT, READ_FLOOR),
+            per_read_bytes(initial)
+        );
     }
     let read_back: Layers = serde_json::from_str(cs1)?;
     assert_eq!(read_back, Layers::all());
@@ -285,7 +359,12 @@ fn tuning_tokens_parse_name_round_trip_and_refuse_out_of_range() -> Result<()> {
     let text = "all,pool=8,pool_full=8,read_floor=3072,kept=3,subjects=strict,governing=project";
     let layers = Layers::parse(text)?;
     assert_eq!(
-        (layers.pool_size, layers.pool_full, layers.read_floor, layers.focus_keep),
+        (
+            layers.pool_size,
+            layers.pool_full,
+            layers.read_floor,
+            layers.focus_keep
+        ),
         (Some(8), Some(8), Some(3072), Some(3))
     );
     assert!(layers.subjects_strict && layers.governing_project && layers.followups);
@@ -293,8 +372,18 @@ fn tuning_tokens_parse_name_round_trip_and_refuse_out_of_range() -> Result<()> {
     assert_eq!(
         layers.names(),
         [
-            "followups", "spread", "pool", "focus", "present", "device", "focus_keep=3",
-            "pool=8", "pool_full=8", "read_floor=3072", "subjects=strict", "governing=project",
+            "followups",
+            "spread",
+            "pool",
+            "focus",
+            "present",
+            "device",
+            "focus_keep=3",
+            "pool=8",
+            "pool_full=8",
+            "read_floor=3072",
+            "subjects=strict",
+            "governing=project",
         ]
     );
     let json = serde_json::to_value(layers)?;
@@ -312,9 +401,22 @@ fn tuning_tokens_parse_name_round_trip_and_refuse_out_of_range() -> Result<()> {
     assert!(!Layers::parse("governing=project,governing=any")?.governing_project);
     for refused in [
         // Change set 3 raised the pool cap from 16 to MAX_POOL (48).
-        "pool=0", "pool=49", "pool=", "pool=x", "pool_full=49", "pool_full=-1",
-        "read_floor=511", "read_floor=8193", "read_floor=", "kept=0", "kept=17",
-        "subjects=", "subjects=other", "governing=root", "-pool=8", "pool=8,pool=8",
+        "pool=0",
+        "pool=49",
+        "pool=",
+        "pool=x",
+        "pool_full=49",
+        "pool_full=-1",
+        "read_floor=511",
+        "read_floor=8193",
+        "read_floor=",
+        "kept=0",
+        "kept=17",
+        "subjects=",
+        "subjects=other",
+        "governing=root",
+        "-pool=8",
+        "pool=8,pool=8",
     ] {
         assert!(Layers::parse(refused).is_err(), "{refused:?}");
     }
@@ -336,7 +438,10 @@ fn pool_and_pool_full_shape_the_first_search() {
     assert_eq!(search("all,pool_full=8")["full_chunks"], false);
     assert_eq!(search("all,pool_full=16")["full_chunks"], true);
     assert_eq!(search("all,pool=12")["limit"], 12);
-    let small = Budget { candidates: 6, ..Budget::default() };
+    let small = Budget {
+        candidates: 6,
+        ..Budget::default()
+    };
     let layers = Layers::parse("all,pool=12,pool_full=6").unwrap();
     assert_eq!(initial_search_for("q", &small, layers)["limit"], 6);
     assert_eq!(initial_search_for("q", &small, layers)["full_chunks"], true);
@@ -353,26 +458,42 @@ fn read_floor_raises_only_the_lower_clamp() {
 
 #[test]
 fn strict_subjects_are_snake_case_or_multi_word_camel_case() {
-    for name in ["ChapterService", "IChapterService", "HTTPClient", "plan_followups", "FRAME_PLAN", "Utf8Reader"] {
+    for name in [
+        "ChapterService",
+        "IChapterService",
+        "HTTPClient",
+        "plan_followups",
+        "FRAME_PLAN",
+        "Utf8Reader",
+    ] {
         assert!(strict_subject(name), "{name}");
     }
     for name in ["Gathering", "Arbiter", "WRITING", "self_", "_x", "Answer"] {
         assert!(!strict_subject(name), "{name}");
     }
     assert!(names_identifier("fn plan_followups(x)", "plan_followups"));
-    assert!(!names_identifier("fn plan_followups_more()", "plan_followups"));
+    assert!(!names_identifier(
+        "fn plan_followups_more()",
+        "plan_followups"
+    ));
     assert!(!names_identifier("MyChapterService", "ChapterService"));
     assert!(names_identifier("ChapterService", "ChapterService"));
 }
 
 #[test]
 fn project_folders_follow_the_first_project_container() {
-    assert_eq!(project_folder("crates/airk-kernel/src/arbiter.rs").as_deref(), Some("crates/airk-kernel"));
+    assert_eq!(
+        project_folder("crates/airk-kernel/src/arbiter.rs").as_deref(),
+        Some("crates/airk-kernel")
+    );
     assert_eq!(
         project_folder("pro/src/WritingForgePro.Services/Chapters/ChapterService.cs").as_deref(),
         Some("pro/src/WritingForgePro.Services")
     );
-    assert_eq!(project_folder("docs/arbiter/plan.md").as_deref(), Some("docs"));
+    assert_eq!(
+        project_folder("docs/arbiter/plan.md").as_deref(),
+        Some("docs")
+    );
     assert_eq!(project_folder("src/lib.rs").as_deref(), Some("src"));
     assert_eq!(project_folder("README.md"), None);
     let path = "crates/airk-kernel/src/arbiter.rs";

@@ -725,8 +725,15 @@ fn behavior_requires_an_unshadowed_error_macro() {
             "{binding}"
         );
     }
-    let fact = explain(tree.path(), source, &request, (1, 7), IndexEvidence::empty(), &ReadLines::new())
-        .unwrap();
+    let fact = explain(
+        tree.path(),
+        source,
+        &request,
+        (1, 7),
+        IndexEvidence::empty(),
+        &ReadLines::new(),
+    )
+    .unwrap();
     assert!(fact.contains("Unknown value => error at src/modes.rs:5."));
 }
 

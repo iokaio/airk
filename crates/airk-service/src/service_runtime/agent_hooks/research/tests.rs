@@ -33,7 +33,13 @@ fn whole(files: &[(&str, &str)]) -> Observed {
     files
         .iter()
         .map(|(path, text)| {
-            (path.to_string(), text.lines().enumerate().map(|(i, line)| (i as u32 + 1, line_sha256(line))).collect())
+            (
+                path.to_string(),
+                text.lines()
+                    .enumerate()
+                    .map(|(i, line)| (i as u32 + 1, line_sha256(line)))
+                    .collect(),
+            )
         })
         .collect()
 }
@@ -76,14 +82,25 @@ fn reports_unverified_fragments_and_publication_or_bare_ids_cannot_group() {
         "`[results](../runs/result.csv)`\n",
         "\"[results](../runs/result.csv)\"\n",
     ] {
-        assert!(synthesize(reference, reference, Some(TABLE)).is_none(), "{reference}");
+        assert!(
+            synthesize(reference, reference, Some(TABLE)).is_none(),
+            "{reference}"
+        );
     }
     let folder = tempfile::tempdir().unwrap();
     let report = "[background](../runs/performance.md)\n";
     put(folder.path(), A, report);
     put(folder.path(), B, report);
     put(folder.path(), "runs/performance.md", "# Run 1\n\n# Run 2\n");
-    assert!(fact(folder.path(), &whole(&[(A, report), (B, report)]), &AtomicBool::new(false), SCAN).is_none());
+    assert!(
+        fact(
+            folder.path(),
+            &whole(&[(A, report), (B, report)]),
+            &AtomicBool::new(false),
+            SCAN
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -122,7 +139,10 @@ fn inert_or_uncertain_markup_does_not_nominate_a_result() {
 fn only_a_whole_line_live_span_cites_and_inert_code_is_skipped() {
     let a = format!("{LINK}\n    {LINK}");
     let got = synthesize(&a, LINK, Some(TABLE)).unwrap();
-    assert!(got.contains("Citations: `notes/a.md:1`, `notes/b.md:1`."), "{got}");
+    assert!(
+        got.contains("Citations: `notes/a.md:1`, `notes/b.md:1`."),
+        "{got}"
+    );
     let coded = "Results: [measurements](../runs/result.csv) `run-23`\n";
     assert!(synthesize(coded, coded, Some(TABLE)).is_none());
 }
@@ -131,7 +151,10 @@ fn only_a_whole_line_live_span_cites_and_inert_code_is_skipped() {
 fn markup_inside_a_closed_fence_does_not_veto_a_later_citation() {
     let fenced = format!("~~~text\nvector<int> {{{{ x }}}}\n~~~\n{LINK}");
     let got = synthesize(&fenced, LINK, Some(TABLE)).unwrap();
-    assert!(got.contains("Citations: `notes/a.md:4`, `notes/b.md:1`."), "{got}");
+    assert!(
+        got.contains("Citations: `notes/a.md:4`, `notes/b.md:1`."),
+        "{got}"
+    );
     let live = format!("vector<int>\n\n{LINK}");
     assert!(synthesize(&live, LINK, Some(TABLE)).is_none());
 }
@@ -141,15 +164,28 @@ fn an_indented_opening_example_is_not_front_matter() {
     // Codex4 6C-N35 r2: an indented first line is an inert code block, not metadata.
     let indented = format!("    {{sample}}\n\n{LINK}");
     let got = synthesize(&indented, LINK, Some(TABLE)).unwrap();
-    assert!(got.contains("Citations: `notes/a.md:3`, `notes/b.md:1`."), "{got}");
+    assert!(
+        got.contains("Citations: `notes/a.md:3`, `notes/b.md:1`."),
+        "{got}"
+    );
     for opening in [format!("{{sample}}\n\n{LINK}"), format!("---\n{LINK}---\n")] {
-        assert!(synthesize(&opening, LINK, Some(TABLE)).is_none(), "{opening}");
+        assert!(
+            synthesize(&opening, LINK, Some(TABLE)).is_none(),
+            "{opening}"
+        );
     }
 }
 
 #[test]
 fn measurements_are_finite_decimals_read_by_the_checked_parsers() {
-    for value in ["40", "32.1", "-4", "+0.5", "0.99999999999999999999", "18446744073709551615.5"] {
+    for value in [
+        "40",
+        "32.1",
+        "-4",
+        "+0.5",
+        "0.99999999999999999999",
+        "18446744073709551615.5",
+    ] {
         assert!(measurement(value), "{value}");
     }
     for value in [
@@ -172,7 +208,11 @@ fn measurements_are_finite_decimals_read_by_the_checked_parsers() {
 fn a_new_turn_retains_only_its_disjoint_returned_read_ranges() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().to_str().unwrap();
-    let key = SessionKey { client: HookClient::ClaudeCode, session: "scope".into(), agent: None };
+    let key = SessionKey {
+        client: HookClient::ClaudeCode,
+        session: "scope".into(),
+        agent: None,
+    };
     let mut sessions = Sessions::default();
     let policy = Policy::default();
     sessions.observe(&policy, &key, path, 1);
@@ -182,31 +222,60 @@ fn a_new_turn_retains_only_its_disjoint_returned_read_ranges() {
     sessions.note_research_read(&policy, &key, path, &observation(A, 1, LINK));
     sessions.prompt(&key);
     let turn = sessions.get(&key).unwrap().turn;
-    sessions.note_research_read(&policy, &key, path, &observation(A, 2, "An unrelated note.\n"));
+    sessions.note_research_read(
+        &policy,
+        &key,
+        path,
+        &observation(A, 2, "An unrelated note.\n"),
+    );
     sessions.note_research_read(&policy, &key, path, &observation(B, 1, LINK));
     // The ordinary ledger can contain search observations; those cannot supply research lines.
     sessions.note_observation(&policy, &key, path, observation(A, 1, LINK));
-    let snapshot = sessions.research_reads(&key, path, turn, source_file, 7, 1001).unwrap();
+    let snapshot = sessions
+        .research_reads(&key, path, turn, source_file, 7, 1001)
+        .unwrap();
     assert_eq!(snapshot.lines[A].keys().copied().collect::<Vec<_>>(), [2]);
     assert!(fact(root.path(), &snapshot.lines, &AtomicBool::new(false), SCAN).is_none());
 
     sessions.note_research_read(&policy, &key, path, &observation(A, 1, LINK));
     assert!(!sessions.research_reads_current(&key, turn, snapshot.generation));
-    let snapshot = sessions.research_reads(&key, path, turn, source_file, 7, 1001).unwrap();
+    let snapshot = sessions
+        .research_reads(&key, path, turn, source_file, 7, 1001)
+        .unwrap();
     assert!(fact(root.path(), &snapshot.lines, &AtomicBool::new(false), SCAN).is_some());
     sessions.note_research_read(&policy, &key, path, &observation(A, 1, "changed\n"));
-    assert!(sessions.research_reads(&key, path, turn, source_file, 7, 1001).is_none());
+    assert!(
+        sessions
+            .research_reads(&key, path, turn, source_file, 7, 1001)
+            .is_none()
+    );
 }
 
 #[test]
 fn a_truncated_research_read_refuses_the_snapshot() {
-    let key = SessionKey { client: HookClient::ClaudeCode, session: "bounded".into(), agent: None };
+    let key = SessionKey {
+        client: HookClient::ClaudeCode,
+        session: "bounded".into(),
+        agent: None,
+    };
     let mut sessions = Sessions::default();
-    let policy = Policy { max_paths: 1, ..Policy::default() };
+    let policy = Policy {
+        max_paths: 1,
+        ..Policy::default()
+    };
     sessions.observe(&policy, &key, "/work", 1);
     let turn = sessions.get(&key).unwrap().turn;
-    sessions.note_research_read(&policy, &key, "/work", &observation(A, 1, "first\nsecond\n"));
-    assert!(sessions.research_reads(&key, "/work", turn, source_file, 7, 1001).is_none());
+    sessions.note_research_read(
+        &policy,
+        &key,
+        "/work",
+        &observation(A, 1, "first\nsecond\n"),
+    );
+    assert!(
+        sessions
+            .research_reads(&key, "/work", turn, source_file, 7, 1001)
+            .is_none()
+    );
 }
 
 #[test]
@@ -229,10 +298,22 @@ fn stale_cancelled_and_over_bound_reads_deliver_nothing() {
 
 #[test]
 fn private_or_credential_paths_and_disabled_switch_are_ineligible() {
-    for path in ["notes/api_key.md", ".airk/observation.md", "temp/x.md", "other.rs"] {
+    for path in [
+        "notes/api_key.md",
+        ".airk/observation.md",
+        "temp/x.md",
+        "other.rs",
+    ] {
         assert!(!source_file(path), "{path}");
     }
-    assert!(synthesize("[results](../runs/api_key.csv)\n", "[results](../runs/api_key.csv)\n", Some(TABLE)).is_none());
+    assert!(
+        synthesize(
+            "[results](../runs/api_key.csv)\n",
+            "[results](../runs/api_key.csv)\n",
+            Some(TABLE)
+        )
+        .is_none()
+    );
     let mut settings = AssistSettings::default();
     let seen = observation(A, 1, LINK);
     assert!(!eligible(&settings, std::slice::from_ref(&seen)));

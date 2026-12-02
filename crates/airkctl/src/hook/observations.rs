@@ -155,11 +155,7 @@ fn copilot(input: &Value, out: &mut Vec<Observation>) {
     }
 }
 
-fn returned(
-    client: HookClient,
-    event: &HookEventKind,
-    input: &Value,
-) -> Vec<Observation> {
+fn returned(client: HookClient, event: &HookEventKind, input: &Value) -> Vec<Observation> {
     let mut out = Vec::new();
     if input.get("is_error") == Some(&Value::Bool(true))
         || input.get("error").is_some()
@@ -189,12 +185,21 @@ fn returned(
     out
 }
 
-pub(super) fn capture(client: HookClient, event: &HookEventKind, input: &Value) -> (Vec<Observation>, Option<ToolEvidence>) {
+pub(super) fn capture(
+    client: HookClient,
+    event: &HookEventKind,
+    input: &Value,
+) -> (Vec<Observation>, Option<ToolEvidence>) {
     let native = returned(client, event, input);
     if native.is_empty() {
         return (native, indexed::capture(client, event, input));
     }
-    let source = match (client, input["tool_name"].as_str().or_else(|| input["toolName"].as_str())) {
+    let source = match (
+        client,
+        input["tool_name"]
+            .as_str()
+            .or_else(|| input["toolName"].as_str()),
+    ) {
         (HookClient::ClaudeCode, Some("Read")) => Some(EvidenceSource::ClaudeRead),
         (_, Some("Grep" | "grep" | "rg")) => Some(if native[0].first_line.is_some() {
             EvidenceSource::GrepLines
@@ -204,5 +209,11 @@ pub(super) fn capture(client: HookClient, event: &HookEventKind, input: &Value) 
         (_, Some("Glob" | "glob")) => Some(EvidenceSource::Glob),
         _ => None,
     };
-    (native, source.map(|source| ToolEvidence { source, indexed: Vec::new() }))
+    (
+        native,
+        source.map(|source| ToolEvidence {
+            source,
+            indexed: Vec::new(),
+        }),
+    )
 }

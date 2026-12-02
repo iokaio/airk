@@ -322,20 +322,26 @@ impl crate::Kernel {
 
     /// Only authenticated source windows already verified by the hook lookup enter here.
     pub(crate) fn focus_verified_hooks(
-        &self, query: &SearchQuery, response: SearchResponse,
+        &self,
+        query: &SearchQuery,
+        response: SearchResponse,
     ) -> Result<SearchResponse> {
         self.focus_candidates(query, response, 0, true)
     }
 
     fn focus_candidates(
-        &self, query: &SearchQuery, mut response: SearchResponse, metadata_bytes: usize,
+        &self,
+        query: &SearchQuery,
+        mut response: SearchResponse,
+        metadata_bytes: usize,
         resident_only: bool,
     ) -> Result<SearchResponse> {
         if response.focus.is_some()
-            || !resident_only && response
-                .execution
-                .as_ref()
-                .is_none_or(|execution| execution.served_mode == ServedMode::Lexical)
+            || !resident_only
+                && response
+                    .execution
+                    .as_ref()
+                    .is_none_or(|execution| execution.served_mode == ServedMode::Lexical)
         {
             return Ok(response);
         }

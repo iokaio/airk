@@ -448,7 +448,10 @@ impl Kernel {
         read: Arc<CurrentRead>,
         presentation: SearchPresentation,
     ) -> Result<(super::SearchWithDefinitionsResponse, Vec<airk_core::Hit>)> {
-        let started = self.lexical_nomination_checkpoint.as_ref().map(|_| std::time::Instant::now());
+        let started = self
+            .lexical_nomination_checkpoint
+            .as_ref()
+            .map(|_| std::time::Instant::now());
         let disclose_readiness = !read.selected_scope_restricts_paths();
         if matches!(
             mode,

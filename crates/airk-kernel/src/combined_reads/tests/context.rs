@@ -151,10 +151,7 @@ fn combined_answer_preserves_both_complete_packets_publications_and_nested_ranki
         }));
     }
     assert_eq!(v1(&result).known_used.calls, 2);
-    assert_eq!(
-        v1(&result).known_used.input_tokens,
-        200
-    );
+    assert_eq!(v1(&result).known_used.input_tokens, 200);
     assert!(result.read_retry.is_none());
     assert!(!result.partial);
     Ok(())
@@ -317,10 +314,7 @@ fn combined_answer_counts_materialized_multi_hit_envelopes_without_changing_nati
         let expected_summary = serde_json::to_value(&summary)?;
         let result = compose_context(&request, inputs, summary)?;
         assert_eq!(result.ranking.len(), 4, "{representation}");
-        assert_eq!(
-            serde_json::to_value(v1(&result))?,
-            expected_summary
-        );
+        assert_eq!(serde_json::to_value(v1(&result))?, expected_summary);
         assert_eq!(request.budgets, original_budget);
         for (offset, original) in originals.iter().enumerate() {
             let retained = member_result(&result, index(u8::try_from(offset + 1)?))?;

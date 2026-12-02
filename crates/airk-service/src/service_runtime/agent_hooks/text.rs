@@ -9,9 +9,12 @@ mod source;
 mod statement;
 mod xml;
 
-pub(super) use statement::{StatementKind, StatementLine};
-#[allow(unused_imports, reason = "Phase 6C installs the strict Markdown consumers separately")]
+#[allow(
+    unused_imports,
+    reason = "Phase 6C installs the strict Markdown consumers separately"
+)]
 pub(super) use statement::strict_markdown_statements;
+pub(super) use statement::{StatementKind, StatementLine};
 mod yaml_sequences;
 
 #[allow(
@@ -237,14 +240,20 @@ impl CodeProjection {
         let Some(range) = span_range(&self.text, token) else {
             return false;
         };
-        let index = self.operands.partition_point(|operand| operand.end <= range.start);
-        self.operands.get(index).is_none_or(|operand| range.end <= operand.start)
+        let index = self
+            .operands
+            .partition_point(|operand| operand.end <= range.start);
+        self.operands
+            .get(index)
+            .is_none_or(|operand| range.end <= operand.start)
     }
 }
 
 pub(super) fn span_range(source: &str, span: &str) -> Option<std::ops::Range<usize>> {
     let start = span.as_ptr().addr().checked_sub(source.as_ptr().addr())?;
-    let end = start.checked_add(span.len()).filter(|&end| end <= source.len())?;
+    let end = start
+        .checked_add(span.len())
+        .filter(|&end| end <= source.len())?;
     Some(start..end)
 }
 
@@ -277,9 +286,18 @@ pub(super) fn code_projection(
         let span = item.ok()?;
         let body = span_range(source, span.text)?;
         let range = match span.kind {
-            OperandKind::RustString | OperandKind::RustChar | OperandKind::CSharpChar => body.clone(),
-            OperandKind::CSharpString { verbatim, interpolated: false } => {
-                let lead = if verbatim { b"@\"".as_slice() } else { b"\"".as_slice() };
+            OperandKind::RustString | OperandKind::RustChar | OperandKind::CSharpChar => {
+                body.clone()
+            }
+            OperandKind::CSharpString {
+                verbatim,
+                interpolated: false,
+            } => {
+                let lead = if verbatim {
+                    b"@\"".as_slice()
+                } else {
+                    b"\"".as_slice()
+                };
                 let start = body.start.checked_sub(lead.len())?;
                 code.get_mut(start..body.start)?.copy_from_slice(lead);
                 *code.get_mut(body.end)? = b'"';
@@ -290,7 +308,10 @@ pub(super) fn code_projection(
         code.get_mut(body)?.copy_from_slice(span.text.as_bytes());
         operands.push(range);
     }
-    Some(CodeProjection { text: String::from_utf8(code).ok()?, operands })
+    Some(CodeProjection {
+        text: String::from_utf8(code).ok()?,
+        operands,
+    })
 }
 
 fn scan_spans<'s>(
@@ -300,7 +321,11 @@ fn scan_spans<'s>(
     budget: &ScanBudget<'_>,
     capture_markup: bool,
 ) -> Result<StructuralSpans<'s>> {
-    let view = if capture_markup { View::Markup } else { View::Regular };
+    let view = if capture_markup {
+        View::Markup
+    } else {
+        View::Regular
+    };
     Ok(scan_reader(bytes, range, format, budget, view)?.spans)
 }
 

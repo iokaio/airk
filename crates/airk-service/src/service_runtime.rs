@@ -452,7 +452,12 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
     };
     if request.protocol == PROTOCOL_VERSION
         && instance_matches
-        && !matches!(request.method, ControlMethod::Health | ControlMethod::AgentHookCapabilities {} | ControlMethod::AgentHookPromptContext { .. })
+        && !matches!(
+            request.method,
+            ControlMethod::Health
+                | ControlMethod::AgentHookCapabilities {}
+                | ControlMethod::AgentHookPromptContext { .. }
+        )
         && let Ok(mut activity) = state.last_client_activity.lock()
     {
         *activity = Instant::now();
@@ -554,7 +559,7 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
                     }
                 } else if !cfg!(windows)
                     || event.client != airk_core::agent_assist::hook::HookClient::ClaudeCode
-                        || (event.command_result.is_none() && event.failure_link.is_none())
+                    || (event.command_result.is_none() && event.failure_link.is_none())
                 {
                     ControlResponse::Failure {
                         code: "agent_hook_receipt_unsupported".into(),
@@ -1328,12 +1333,15 @@ fn canonical_control(
                 instance: state.instance,
                 command_result: agent_hooks::command_receipts_enabled(),
             },
-            ControlMethod::AgentHookPromptContext { cwd, profile, budget_ms } => {
-                ControlResponse::AgentHookPromptContext {
-                    instance: state.instance,
-                    detectors: agent_hooks::prompt_context(&state, &cwd, profile.as_deref(), budget_ms).await,
-                }
-            }
+            ControlMethod::AgentHookPromptContext {
+                cwd,
+                profile,
+                budget_ms,
+            } => ControlResponse::AgentHookPromptContext {
+                instance: state.instance,
+                detectors: agent_hooks::prompt_context(&state, &cwd, profile.as_deref(), budget_ms)
+                    .await,
+            },
             // Client hook events (agent_assist decision A4): answered in the service, never failed.
             ControlMethod::AgentHook { event } => ControlResponse::AgentHook {
                 reply: agent_hooks::event(&state, event).await,
@@ -1350,11 +1358,20 @@ fn canonical_control(
                     (false, _, _) => None,
                     (true, Some(client), Some(session)) => Some(Some((client, session))),
                     (true, None, None) => Some(None),
-                    _ => return Ok((ControlResponse::Failure { code: "agent_sessions_invalid".into() }, false)),
+                    _ => {
+                        return Ok((
+                            ControlResponse::Failure {
+                                code: "agent_sessions_invalid".into(),
+                            },
+                            false,
+                        ));
+                    }
                 };
                 match agent_hooks::sessions(&state, which) {
                     Ok((sessions, cleared)) => ControlResponse::AgentSessions { sessions, cleared },
-                    Err(_) => ControlResponse::Failure { code: "agent_sessions_unavailable".into() },
+                    Err(_) => ControlResponse::Failure {
+                        code: "agent_sessions_unavailable".into(),
+                    },
                 }
             }
             ControlMethod::AgentSettings { section } => agent_hooks::settings_read(&section),

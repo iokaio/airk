@@ -12,8 +12,8 @@
 //! small state file). Both end at once when the client reports the session
 //! ended. Caps apply as well as time; the oldest sessions go first.
 use super::hook::{
-    EvidenceCandidate, EvidenceSource, HookClient, MAX_EVENT_PATHS, MAX_OBSERVED_LINES, Observation,
-    PromptClues, intent::RequestIntents,
+    EvidenceCandidate, EvidenceSource, HookClient, MAX_EVENT_PATHS, MAX_OBSERVED_LINES,
+    Observation, PromptClues, intent::RequestIntents,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -292,15 +292,25 @@ pub enum TaskPayload {
     ProposalCheck,
     /// The one Markdown file the prompt names for the rewrite.
     ProseEdit(String),
-    UpgradeGuide { from: String, to: String },
+    UpgradeGuide {
+        from: String,
+        to: String,
+    },
     TestMatrix,
-    DependencyTarget { selector: String, package: Option<String>, file: Option<String> },
+    DependencyTarget {
+        selector: String,
+        package: Option<String>,
+        file: Option<String>,
+    },
     Reproduction(String),
     /// The closed audience codes of the request, such as `no-cloud-account`.
     DemoCheckpoints(Vec<String>),
     ReleaseNotes(ReleaseNotesRequest),
     ReleaseReadiness(ReadinessRequest),
-    ReviewChange { base: String, head: String },
+    ReviewChange {
+        base: String,
+        head: String,
+    },
     ReportReconciliation(Option<HeldReport>),
     TestReceipt(String),
     OptionEvidence(Vec<String>),
@@ -316,10 +326,16 @@ pub enum TaskPayload {
     RolloutReview([String; 2]),
     PersistedEncoding(Vec<String>),
     /// The requested product version and the first search term.
-    SupportAnswer { version: String, term: Option<String> },
+    SupportAnswer {
+        version: String,
+        term: Option<String>,
+    },
     ContributorOnboarding(Option<String>),
     SpeakerAttribution,
-    ApiDeclaration { field: String, tag: Option<String> },
+    ApiDeclaration {
+        field: String,
+        tag: Option<String>,
+    },
     MeasureCaption,
     Accessibility,
     Timeline,
@@ -337,7 +353,6 @@ pub struct ReleaseNotesRequest {
     pub release: String,
     pub previous: Option<String>,
 }
-
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FindingReviewRequest {
@@ -568,10 +583,9 @@ impl Sessions {
             .expect("matched pending prompt");
         let same = match pending.ticket {
             Some(ticket) => self.ticket(key).as_ref() == Some(&ticket),
-            None => self
-                .records
-                .get(key)
-                .is_none_or(|record| record.turn == 0 && same_session_path(&record.cwd, &pending.cwd)),
+            None => self.records.get(key).is_none_or(|record| {
+                record.turn == 0 && same_session_path(&record.cwd, &pending.cwd)
+            }),
         };
         if !same || update.now.saturating_sub(pending.received) >= update.policy.working_seconds {
             return PromptFinish::Stale;
@@ -680,7 +694,13 @@ impl Sessions {
         script: Option<&Observation>,
         guide: Option<&Observation>,
     ) -> Option<()> {
-        let slot = self.records.get_mut(key)?.working.as_mut()?.tasks.get_mut(&TaskKind::Tutorial)?;
+        let slot = self
+            .records
+            .get_mut(key)?
+            .working
+            .as_mut()?
+            .tasks
+            .get_mut(&TaskKind::Tutorial)?;
         if slot.root != root {
             return None;
         }
@@ -856,9 +876,9 @@ impl Sessions {
         (first..=last).all(|line| {
             source.next().is_some_and(|text| {
                 let expected = super::hook::line_sha256(text);
-                observations.iter().any(|lines| {
-                    lines.get(&line).is_some_and(|item| item.digest == expected)
-                })
+                observations
+                    .iter()
+                    .any(|lines| lines.get(&line).is_some_and(|item| item.digest == expected))
             })
         })
     }
@@ -914,7 +934,10 @@ impl Sessions {
         max_lines: usize,
     ) -> Option<BTreeMap<String, BTreeMap<u32, String>>> {
         let working = self.records.get(key)?.working.as_ref()?;
-        if working.observation_limit_turn.is_some_and(|turn| turn >= since) {
+        if working
+            .observation_limit_turn
+            .is_some_and(|turn| turn >= since)
+        {
             return None;
         }
         Some(
@@ -923,7 +946,10 @@ impl Sessions {
                 .iter()
                 .filter(|((folder, path), _)| folder == root && matches(path))
                 .filter_map(|((_, path), lines)| {
-                    let mut current = lines.iter().filter(|(_, item)| item.turn >= since).peekable();
+                    let mut current = lines
+                        .iter()
+                        .filter(|(_, item)| item.turn >= since)
+                        .peekable();
                     current.peek()?;
                     Some((
                         path.clone(),
@@ -940,14 +966,25 @@ impl Sessions {
 
     /// Keep fingerprints returned by actual reads in this request. A conflict or truncated
     /// observation makes the synthesis ineligible.
-    pub fn note_research_read(&mut self, policy: &Policy, key: &SessionKey, root: &str, new: &Observation) {
-        let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) else { return };
+    pub fn note_research_read(
+        &mut self,
+        policy: &Policy,
+        key: &SessionKey,
+        root: &str,
+        new: &Observation,
+    ) {
+        let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) else {
+            return;
+        };
         let reads = &mut working.research_reads;
         reads.generation = reads.generation.wrapping_add(1);
         if reads.incomplete {
             return;
         }
-        let Some(first) = new.first_line.filter(|_| new.valid() && !new.line_sha256.is_empty()) else {
+        let Some(first) = new
+            .first_line
+            .filter(|_| new.valid() && !new.line_sha256.is_empty())
+        else {
             reads.incomplete = true;
             return;
         };
@@ -989,21 +1026,36 @@ impl Sessions {
         if reads.incomplete {
             return None;
         }
-        let lines = reads.paths.iter()
+        let lines = reads
+            .paths
+            .iter()
             .filter(|((folder, path), _)| folder == root && matches(path))
             .take(max_paths)
             .map(|((_, path), lines)| {
-                (path.clone(), lines.iter().take(max_lines).map(|(line, hash)| (*line, hash.clone())).collect())
+                (
+                    path.clone(),
+                    lines
+                        .iter()
+                        .take(max_lines)
+                        .map(|(line, hash)| (*line, hash.clone()))
+                        .collect(),
+                )
             })
             .collect();
-        Some(ResearchReadSnapshot { lines, generation: reads.generation })
+        Some(ResearchReadSnapshot {
+            lines,
+            generation: reads.generation,
+        })
     }
 
     pub fn research_reads_current(&self, key: &SessionKey, turn: u64, generation: u64) -> bool {
-        self.records.get(key).filter(|record| record.turn == turn)
+        self.records
+            .get(key)
+            .filter(|record| record.turn == turn)
             .and_then(|record| record.working.as_ref())
             .is_some_and(|working| {
-                !working.research_reads.incomplete && working.research_reads.generation == generation
+                !working.research_reads.incomplete
+                    && working.research_reads.generation == generation
             })
     }
 
@@ -1082,7 +1134,10 @@ impl Sessions {
 
     fn working_at(&self, key: &SessionKey, ticket: &Ticket) -> Option<&Working> {
         let current = self.records.get(key)?;
-        if current.generation != ticket.generation || current.turn != ticket.turn || current.cwd != ticket.cwd {
+        if current.generation != ticket.generation
+            || current.turn != ticket.turn
+            || current.cwd != ticket.cwd
+        {
             return None;
         }
         current.working.as_ref()
@@ -1189,7 +1244,8 @@ impl Sessions {
         now: u64,
         record: bool,
     ) -> Admission {
-        let admission = self.check_admission(policy, key, ticket, Some(fact), bytes, max_prompt_bytes);
+        let admission =
+            self.check_admission(policy, key, ticket, Some(fact), bytes, max_prompt_bytes);
         if admission == Admission::Admitted && record {
             self.supplied(policy, key, fact, now);
             self.add_bytes(key, bytes);
@@ -1209,7 +1265,8 @@ impl Sessions {
         record: bool,
     ) -> Admission {
         let admission = self.check_admission(policy, key, ticket, None, bytes, max_prompt_bytes);
-        if admission == Admission::Admitted && record
+        if admission == Admission::Admitted
+            && record
             && let Some(session) = self.records.get_mut(key)
         {
             session.request_additions += 1;
@@ -1239,11 +1296,15 @@ impl Sessions {
             return Admission::Stale;
         }
         if fact.is_some_and(|fact| {
-            current.supplied.iter().any(|item| item.fact == fact && !item.possibly_forgotten)
+            current
+                .supplied
+                .iter()
+                .any(|item| item.fact == fact && !item.possibly_forgotten)
         }) {
             return Admission::AlreadySupplied;
         }
-        let new_persistent = fact.is_some_and(|fact| !current.supplied.iter().any(|s| s.fact == fact));
+        let new_persistent =
+            fact.is_some_and(|fact| !current.supplied.iter().any(|s| s.fact == fact));
         if current.request_additions >= policy.request_budget
             || current.session_additions >= policy.session_budget
             || current.request_bytes.saturating_add(bytes) > max_prompt_bytes
@@ -1530,25 +1591,43 @@ mod admission_tests {
 
     #[test]
     fn receipt_transient_admission_shares_budgets_without_persisting_fact_keys() {
-        let policy = Policy { request_budget: 1, ..Policy::default() };
+        let policy = Policy {
+            request_budget: 1,
+            ..Policy::default()
+        };
         let mut sessions = Sessions::default();
         let k = key("receipt");
         let start_task = |sessions: &mut Sessions, actor: &SessionKey| {
-            let permit = sessions.begin_hook_prompt(actor, "/work", &policy, 100).unwrap();
+            let permit = sessions
+                .begin_hook_prompt(actor, "/work", &policy, 100)
+                .unwrap();
             assert_eq!(
-                sessions.finish_hook_prompt(actor, permit, PromptUpdate {
-                    policy: &policy, now: 100, ordinary_enabled: true,
-                    tasks: vec![TaskInstall {
-                        root: "/work", payload: TaskPayload::TestReceipt("tests::example".into()),
-                    }],
-                }),
+                sessions.finish_hook_prompt(
+                    actor,
+                    permit,
+                    PromptUpdate {
+                        policy: &policy,
+                        now: 100,
+                        ordinary_enabled: true,
+                        tasks: vec![TaskInstall {
+                            root: "/work",
+                            payload: TaskPayload::TestReceipt("tests::example".into()),
+                        }],
+                    }
+                ),
                 PromptFinish::Tasks
             );
         };
         start_task(&mut sessions, &k);
-        let slot = sessions.task_slot(&k, TaskKind::TestReceipt, "/work").unwrap();
+        let slot = sessions
+            .task_slot(&k, TaskKind::TestReceipt, "/work")
+            .unwrap();
         assert!(matches!(slot.payload, TaskPayload::TestReceipt(name) if name == "tests::example"));
-        assert!(sessions.task_slot(&k, TaskKind::TestReceipt, "/other").is_none());
+        assert!(
+            sessions
+                .task_slot(&k, TaskKind::TestReceipt, "/other")
+                .is_none()
+        );
         let ticket = sessions.ticket(&k).unwrap();
         let saved = sessions.persisted();
         assert_eq!(
@@ -1566,14 +1645,29 @@ mod admission_tests {
             sessions.admit_transient(&policy, &k, &ticket, 1, 500, true),
             Admission::BudgetSpent
         );
-        let child = SessionKey { agent: Some("child".into()), ..k.clone() };
+        let child = SessionKey {
+            agent: Some("child".into()),
+            ..k.clone()
+        };
         start_task(&mut sessions, &child);
         sessions.task_boundary(&k, TaskBoundary::Clear);
-        assert!(sessions.task_slot(&k, TaskKind::TestReceipt, "/work").is_none());
-        assert!(sessions.task_slot(&child, TaskKind::TestReceipt, "/work").is_none());
+        assert!(
+            sessions
+                .task_slot(&k, TaskKind::TestReceipt, "/work")
+                .is_none()
+        );
+        assert!(
+            sessions
+                .task_slot(&child, TaskKind::TestReceipt, "/work")
+                .is_none()
+        );
         start_task(&mut sessions, &k);
         sessions.new_turn(&k);
-        assert!(sessions.task_slot(&k, TaskKind::TestReceipt, "/work").is_none());
+        assert!(
+            sessions
+                .task_slot(&k, TaskKind::TestReceipt, "/work")
+                .is_none()
+        );
         assert_eq!(
             sessions.admit_transient(&policy, &k, &ticket, 1, 500, true),
             Admission::Stale
@@ -1875,21 +1969,56 @@ mod admission_tests {
                 payload: TaskPayload::change_handoff(&clues).unwrap(),
             }],
         };
-        let permit = sessions.begin_hook_prompt(&key, "/repo", &policy, 1).unwrap();
-        assert_eq!(sessions.finish_hook_prompt(&key, permit, update(1)), PromptFinish::Tasks);
-        assert!(sessions.task_slot(&key, TaskKind::ChangeHandoff, "/repo").is_some());
-        assert!(sessions.task_slot(&key, TaskKind::ChangeHandoff, "/other").is_none());
+        let permit = sessions
+            .begin_hook_prompt(&key, "/repo", &policy, 1)
+            .unwrap();
+        assert_eq!(
+            sessions.finish_hook_prompt(&key, permit, update(1)),
+            PromptFinish::Tasks
+        );
+        assert!(
+            sessions
+                .task_slot(&key, TaskKind::ChangeHandoff, "/repo")
+                .is_some()
+        );
+        assert!(
+            sessions
+                .task_slot(&key, TaskKind::ChangeHandoff, "/other")
+                .is_none()
+        );
         let ticket = sessions.ticket(&key).unwrap();
-        assert_eq!(sessions.admit(&policy, &key, &ticket, "n32:fact", 120, 200, 1, true), Admission::Admitted);
-        assert_eq!(sessions.admit(&policy, &key, &ticket, "n32:fact", 120, 200, 1, true), Admission::AlreadySupplied);
+        assert_eq!(
+            sessions.admit(&policy, &key, &ticket, "n32:fact", 120, 200, 1, true),
+            Admission::Admitted
+        );
+        assert_eq!(
+            sessions.admit(&policy, &key, &ticket, "n32:fact", 120, 200, 1, true),
+            Admission::AlreadySupplied
+        );
         sessions.new_turn(&key);
-        assert!(sessions.task_slot(&key, TaskKind::ChangeHandoff, "/repo").is_none());
-        assert_eq!(sessions.admit(&policy, &key, &ticket, "n32:old-turn", 20, 200, 2, true), Admission::Stale);
+        assert!(
+            sessions
+                .task_slot(&key, TaskKind::ChangeHandoff, "/repo")
+                .is_none()
+        );
+        assert_eq!(
+            sessions.admit(&policy, &key, &ticket, "n32:old-turn", 20, 200, 2, true),
+            Admission::Stale
+        );
         assert!(!sessions.was_supplied(&key, "n32:old-turn"));
 
-        let permit = sessions.begin_hook_prompt(&key, "/repo", &policy, 3).unwrap();
+        let permit = sessions
+            .begin_hook_prompt(&key, "/repo", &policy, 3)
+            .unwrap();
         sessions.task_boundary(&key, TaskBoundary::Edit);
-        assert_eq!(sessions.finish_hook_prompt(&key, permit, update(3)), PromptFinish::Ordinary);
-        assert!(sessions.task_slot(&key, TaskKind::ChangeHandoff, "/repo").is_none());
+        assert_eq!(
+            sessions.finish_hook_prompt(&key, permit, update(3)),
+            PromptFinish::Ordinary
+        );
+        assert!(
+            sessions
+                .task_slot(&key, TaskKind::ChangeHandoff, "/repo")
+                .is_none()
+        );
     }
 }

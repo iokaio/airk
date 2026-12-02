@@ -340,8 +340,14 @@ fn incomplete_or_ambiguous_clock_evidence_cannot_order_two_streams() {
     let short = format!("a clock offset +{} min\nb clock offset +0 s\n", i64::MAX);
     assert!(
         timeline(&[
-            ("logs/a.log", "2026-03-02T10:00:00Z INFO job_id=job-7 started\n"),
-            ("logs/b.log", "2026-03-02T10:20:00Z INFO job_id=job-7 finished\n"),
+            (
+                "logs/a.log",
+                "2026-03-02T10:00:00Z INFO job_id=job-7 started\n"
+            ),
+            (
+                "logs/b.log",
+                "2026-03-02T10:20:00Z INFO job_id=job-7 finished\n"
+            ),
             ("notes/clocks.txt", short.as_str()),
         ])
         .is_none()

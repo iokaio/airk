@@ -296,7 +296,10 @@ pub(crate) fn fixture_with<T: NativeController + 'static>(
     fixture_with_sources(
         controller,
         owner,
-        &[("public/guard.md", "# guard\nThe restart guard replays nothing.\n")],
+        &[(
+            "public/guard.md",
+            "# guard\nThe restart guard replays nothing.\n",
+        )],
     )
 }
 

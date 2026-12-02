@@ -376,7 +376,15 @@ async fn paths_for(
 ) -> Option<Vec<String>> {
     let mut paths = BTreeSet::new();
     for name in &plan.unmeasured {
-        let result = Box::pin(proposals::find(cx, index, name, "text", LOOKUP_LIMIT, deadline)).await??;
+        let result = Box::pin(proposals::find(
+            cx,
+            index,
+            name,
+            "text",
+            LOOKUP_LIMIT,
+            deadline,
+        ))
+        .await??;
         let reply: FindReply = serde_json::from_value(result).ok()?;
         if reply.query != *name || !lookup_is_complete(&reply) {
             return None;

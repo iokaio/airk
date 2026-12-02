@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Syntactic xUnit and libtest entry points and their local setup sites.
 
+use super::super::{
+    projection,
+    text::{OperandKind, TextFormat, structural_spans},
+};
 use super::ScanBudget;
-use super::super::{projection, text::{OperandKind, TextFormat, structural_spans}};
 use crate::service_runtime::agent_hooks::behavior::syntax::{
     Kind, Token, declaration_conditional_ranges, lex_budgeted, lex_rust_declarations, name_shadowed,
 };
@@ -360,7 +363,12 @@ fn entry<'a>(
     })
 }
 
-fn setup_label(tokens: &[Token<'_>], index: usize, rust: bool, scan: &ScanBudget<'_>) -> Option<String> {
+fn setup_label(
+    tokens: &[Token<'_>],
+    index: usize,
+    rust: bool,
+    scan: &ScanBudget<'_>,
+) -> Option<String> {
     let token = tokens.get(index)?;
     let paren = token.parent.is_some_and(|p| is(&tokens[p], "("));
     if paren && literal(token).is_some_and(|value| value.len() <= 32 && !secret_marker(value)) {
@@ -374,7 +382,9 @@ fn setup_label(tokens: &[Token<'_>], index: usize, rust: bool, scan: &ScanBudget
     {
         for prev in scan.iter(tokens[..index].iter().rev().take(4)) {
             let prev = prev.ok()?;
-            if prev.line == token.line && (secret_marker(prev.text) || prev.text.eq_ignore_ascii_case("pin")) {
+            if prev.line == token.line
+                && (secret_marker(prev.text) || prev.text.eq_ignore_ascii_case("pin"))
+            {
                 return None;
             }
         }

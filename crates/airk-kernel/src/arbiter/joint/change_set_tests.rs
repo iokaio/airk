@@ -80,11 +80,13 @@ fn an_accepted_read_of_a_change_set_choice_runs_next_and_terminals_stay_unaccept
     {
         assert!(!calibration.accepts(terminal, 10.0));
     }
-    assert!(roster
-        .cards
-        .iter()
-        .filter(|card| matches!(card.action, ContextAction::Read { .. }))
-        .all(|card| calibration.accepts(card, 0.0)));
+    assert!(
+        roster
+            .cards
+            .iter()
+            .filter(|card| matches!(card.action, ContextAction::Read { .. }))
+            .all(|card| calibration.accepts(card, 0.0))
+    );
     let mut joint = Joint {
         history: vec![],
         coverage: PartitionCoverage::Unassessed {
@@ -133,7 +135,12 @@ fn an_accepted_read_of_a_change_set_choice_runs_next_and_terminals_stay_unaccept
     let next = gather.next(Instant::now())?.context("chosen read")?;
     assert_eq!(next.choice.id, second);
     // Read targets state the read in words and end with an exact range.
-    assert!(choices.iter().all(|choice| choice.target.contains(" at ")
-        && choice.target.rsplit_once(':').is_some_and(|(_, range)| range.contains('-'))));
+    assert!(choices.iter().all(|choice| {
+        choice.target.contains(" at ")
+            && choice
+                .target
+                .rsplit_once(':')
+                .is_some_and(|(_, range)| range.contains('-'))
+    }));
     Ok(())
 }

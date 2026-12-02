@@ -10,7 +10,8 @@ use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
 use super::definitions::{Status, block_text, has_term, heading, word_byte};
 use super::evidence::{Evidence, ReadLimits};
 use super::render::{
-    CitationStyle, FactText, Guarded, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
+    CitationStyle, FactText, Guarded, LineAnchor, TokenKind, VerifiedFact, render_citation,
+    render_token,
 };
 use super::{Context, HookReason, HookReply, admit_after_read, generated, read_within, tool_reply};
 use airk_core::agent_assist::session::TaskKind;
@@ -33,15 +34,37 @@ const MAX_LINE_BYTES: usize = 4_096;
 const SCAN_MATCHES: usize = 400_000;
 const SCAN_BYTES: usize = 8 * MAX_DOC_BYTES as usize;
 // The proposal discovery reads one file. The second job leaves room to verify every input.
-const DISCOVERY_LIMITS: ScanLimits = ScanLimits { matches: 32_768, bytes: MAX_DOC_BYTES as usize };
-const RESOLUTION_LIMITS: ScanLimits =
-    ScanLimits { matches: SCAN_MATCHES - DISCOVERY_LIMITS.matches, bytes: (SCAN_BYTES - DISCOVERY_LIMITS.bytes) / 2 };
-const DISCOVERY_READS: ReadLimits = ReadLimits { files: 1, file_bytes: MAX_DOC_BYTES, total_bytes: MAX_DOC_BYTES };
-const RESOLUTION_READS: ReadLimits =
-    ReadLimits { files: 39, file_bytes: MAX_DOC_BYTES, total_bytes: RESOLUTION_LIMITS.bytes as u64 };
+const DISCOVERY_LIMITS: ScanLimits = ScanLimits {
+    matches: 32_768,
+    bytes: MAX_DOC_BYTES as usize,
+};
+const RESOLUTION_LIMITS: ScanLimits = ScanLimits {
+    matches: SCAN_MATCHES - DISCOVERY_LIMITS.matches,
+    bytes: (SCAN_BYTES - DISCOVERY_LIMITS.bytes) / 2,
+};
+const DISCOVERY_READS: ReadLimits = ReadLimits {
+    files: 1,
+    file_bytes: MAX_DOC_BYTES,
+    total_bytes: MAX_DOC_BYTES,
+};
+const RESOLUTION_READS: ReadLimits = ReadLimits {
+    files: 39,
+    file_bytes: MAX_DOC_BYTES,
+    total_bytes: RESOLUTION_LIMITS.bytes as u64,
+};
 
-const SECRET_MARKERS: [&str; 10] =
-    ["secret", "passw", "token", "credential", "apikey", "api_key", "private_key", "bearer", "sk-", "akia"];
+const SECRET_MARKERS: [&str; 10] = [
+    "secret",
+    "passw",
+    "token",
+    "credential",
+    "apikey",
+    "api_key",
+    "private_key",
+    "bearer",
+    "sk-",
+    "akia",
+];
 
 /// The decision identifiers in a line, as `(byte offset, canonical form)`: `ADR 0028` or
 /// `Decision A14`, never a longer word or number.
@@ -54,7 +77,9 @@ fn cites(line: &str) -> Vec<(usize, String)> {
         while let Some(at) = lower[from..].find(word) {
             let (start, end) = (from + at, from + at + word.len());
             from = end;
-            if (start > 0 && word_byte(bytes[start - 1])) || !matches!(bytes.get(end), Some(b' ' | b'-')) {
+            if (start > 0 && word_byte(bytes[start - 1]))
+                || !matches!(bytes.get(end), Some(b' ' | b'-'))
+            {
                 continue;
             }
             let mut at = end + 1;
@@ -66,13 +91,27 @@ fn cites(line: &str) -> Vec<(usize, String)> {
                 letter.push(bytes[at].to_ascii_uppercase() as char);
                 at += 1;
             }
-            let digits = bytes[at..].iter().take_while(|b| b.is_ascii_digit()).count();
-            let sized = if adr { (2..=5).contains(&digits) } else { (1..=3).contains(&digits) };
+            let digits = bytes[at..]
+                .iter()
+                .take_while(|b| b.is_ascii_digit())
+                .count();
+            let sized = if adr {
+                (2..=5).contains(&digits)
+            } else {
+                (1..=3).contains(&digits)
+            };
             if !sized || bytes.get(at + digits).is_some_and(|b| word_byte(*b)) {
                 continue;
             }
             let number = &lower[at..at + digits];
-            found.push((start, if adr { format!("ADR {number}") } else { format!("Decision {letter}{number}") }));
+            found.push((
+                start,
+                if adr {
+                    format!("ADR {number}")
+                } else {
+                    format!("Decision {letter}{number}")
+                },
+            ));
         }
     }
     found.sort();
@@ -90,10 +129,18 @@ fn links(line: &str, dir: &str) -> Vec<(String, Option<String>)> {
             Some((target, fragment)) => (target, Some(fragment.to_ascii_lowercase())),
             None => (&rest[..end], None),
         };
-        if target.is_empty() || target.contains("://") || target.starts_with(['/', '#']) || !is_prose(target) {
+        if target.is_empty()
+            || target.contains("://")
+            || target.starts_with(['/', '#'])
+            || !is_prose(target)
+        {
             continue;
         }
-        let mut parts: Vec<&str> = if dir.is_empty() { Vec::new() } else { dir.split('/').collect() };
+        let mut parts: Vec<&str> = if dir.is_empty() {
+            Vec::new()
+        } else {
+            dir.split('/').collect()
+        };
         for part in target.split('/') {
             match part {
                 "." => {}
@@ -134,7 +181,10 @@ fn exception_kind(line: &str) -> Option<Exception> {
     let (kind, body) = if let Some(body) = line.strip_prefix("accepted exception: ") {
         (Exception::Granted, body)
     } else {
-        (Exception::Proposed, line.strip_prefix("proposed exception: ")?)
+        (
+            Exception::Proposed,
+            line.strip_prefix("proposed exception: ")?,
+        )
     };
     let uncertain = [
         "awaiting",
@@ -158,8 +208,10 @@ fn exception_kind(line: &str) -> Option<Exception> {
         "not",
         "never",
     ];
-    (!body.trim().is_empty() && !body.contains('?') && !uncertain.iter().any(|word| has_term(body, word)))
-        .then_some(kind)
+    (!body.trim().is_empty()
+        && !body.contains('?')
+        && !uncertain.iter().any(|word| has_term(body, word)))
+    .then_some(kind)
 }
 
 /// A heading title as a link fragment: lowercase words joined by hyphens.
@@ -183,10 +235,15 @@ fn visible_lines<'a>(text: &'a str, budget: &ScanBudget<'_>) -> Option<Vec<Optio
             return None;
         }
         let line = raw.trim_start_matches('\u{feff}').trim();
-        let fence = line.as_bytes().first().copied().filter(|b| matches!(b, b'`' | b'~')).and_then(|mark| {
-            let len = line.bytes().take_while(|b| *b == mark).count();
-            (len >= 3).then_some((mark, len))
-        });
+        let fence = line
+            .as_bytes()
+            .first()
+            .copied()
+            .filter(|b| matches!(b, b'`' | b'~'))
+            .and_then(|mark| {
+                let len = line.bytes().take_while(|b| *b == mark).count();
+                (len >= 3).then_some((mark, len))
+            });
         if let Some((mark, len)) = fenced {
             if raw.len() - raw.trim_start_matches(' ').len() <= 3
                 && !raw.trim_start_matches(' ').starts_with('\t')
@@ -252,7 +309,16 @@ fn status_marker(line: &str) -> Option<Option<(Status, Option<String>)>> {
         // A date, qualifier or question is not an exact marker. Never let a later
         // bare "Accepted" silently select a record with such a marker.
         _ if possible_marker.starts_with("status")
-            || ["accepted", "decided", "superseded", "proposed", "draft", "deprecated"].iter().any(|word| {
+            || [
+                "accepted",
+                "decided",
+                "superseded",
+                "proposed",
+                "draft",
+                "deprecated",
+            ]
+            .iter()
+            .any(|word| {
                 possible_marker
                     .strip_prefix(word)
                     .is_some_and(|tail| !tail.as_bytes().first().is_some_and(|b| word_byte(*b)))
@@ -307,7 +373,12 @@ impl Parsed {
             } else {
                 None
             };
-            headings.push(Heading { line, slug: slug(title), owner, open: open.map(|(_, line)| line) });
+            headings.push(Heading {
+                line,
+                slug: slug(title),
+                owner,
+                open: open.map(|(_, line)| line),
+            });
         }
         Some(Self { lines, headings })
     }
@@ -329,10 +400,19 @@ struct Row {
 }
 
 /// A decision can bind status and exceptions only from the direct body of its own heading.
-fn row_of(parsed: &Parsed, path: &str, label: Label, section: usize, budget: &ScanBudget<'_>) -> Option<Row> {
+fn row_of(
+    parsed: &Parsed,
+    path: &str,
+    label: Label,
+    section: usize,
+    budget: &ScanBudget<'_>,
+) -> Option<Row> {
     let head = &parsed.headings[section];
     let start = head.line as usize;
-    let end = parsed.headings.get(section + 1).map_or(parsed.lines.len(), |next| next.line as usize - 1);
+    let end = parsed
+        .headings
+        .get(section + 1)
+        .map_or(parsed.lines.len(), |next| next.line as usize - 1);
     let mut row = Row {
         label,
         path: path.to_owned(),
@@ -349,7 +429,10 @@ fn row_of(parsed: &Parsed, path: &str, label: Label, section: usize, budget: &Sc
         };
         let number = (start + offset + 1) as u32;
         let lower = line.to_ascii_lowercase();
-        if ["accepted exception:", "proposed exception:"].iter().any(|prefix| lower.starts_with(prefix)) {
+        if ["accepted exception:", "proposed exception:"]
+            .iter()
+            .any(|prefix| lower.starts_with(prefix))
+        {
             if row.exceptions.len() < MAX_EXCEPTIONS
                 && let Some(kind) = exception_kind(&lower)
             {
@@ -417,7 +500,12 @@ fn extract(doc: &str, text: &str, seen: &BTreeSet<u32>, budget: &ScanBudget<'_>)
             }
         }
     }
-    (!ids.is_empty() || !linked.is_empty()).then_some(Cited { doc: doc.to_owned(), ids, links: linked, more })
+    (!ids.is_empty() || !linked.is_empty()).then_some(Cited {
+        doc: doc.to_owned(),
+        ids,
+        links: linked,
+        more,
+    })
 }
 
 /// The proposal document, its text and the lines the agent observed of it.
@@ -426,7 +514,11 @@ fn proposal(
     budget: &ScanBudget<'_>,
     returned: &[Observation],
 ) -> Option<(String, String, BTreeSet<u32>)> {
-    let doc = returned.iter().find(|o| is_prose(&o.path) && safe_path(&o.path))?.path.clone();
+    let doc = returned
+        .iter()
+        .find(|o| is_prose(&o.path) && safe_path(&o.path))?
+        .path
+        .clone();
     let observed: Vec<Observation> = returned.iter().filter(|o| o.path == doc).cloned().collect();
     let text = files.load(&doc).ok()??;
     budget.charge_bytes(text.len()).ok()?;
@@ -470,7 +562,15 @@ fn ensure(
 }
 
 fn cite(path: &str, line: u32, style: CitationStyle) -> Option<Guarded<String>> {
-    render_citation(path, Some(LineAnchor { first: u64::from(line), through: None, outside: false }), style)
+    render_citation(
+        path,
+        Some(LineAnchor {
+            first: u64::from(line),
+            through: None,
+            outside: false,
+        }),
+        style,
+    )
 }
 
 /// A canonical decision identifier (`ADR 0028`, `Decision A14`): the fixed kind word, then its
@@ -568,7 +668,13 @@ fn resolve(shared: &Shared, budget: &ScanBudget<'_>) -> Option<VerifiedFact> {
         if let Some((path, section)) = owner
             && !duplicate
         {
-            rows.push(row_of(docs.get(path)?, path, Label::Decision(id.clone()), section, budget)?);
+            rows.push(row_of(
+                docs.get(path)?,
+                path,
+                Label::Decision(id.clone()),
+                section,
+                budget,
+            )?);
         } else {
             unresolved.push((false, id.clone()));
         }
@@ -598,8 +704,10 @@ fn resolve(shared: &Shared, budget: &ScanBudget<'_>) -> Option<VerifiedFact> {
         return None;
     }
     let style = shared.style;
-    let kept: Vec<&Row> =
-        rows.iter().filter(|row| write_row(&mut FactText::new(shared.limit), row, style).is_some()).collect();
+    let kept: Vec<&Row> = rows
+        .iter()
+        .filter(|row| write_row(&mut FactText::new(shared.limit), row, style).is_some())
+        .collect();
     if kept.is_empty() {
         return None;
     }
@@ -649,7 +757,11 @@ fn resolve(shared: &Shared, budget: &ScanBudget<'_>) -> Option<VerifiedFact> {
 /// Refuse partial replies before extracting paths; a full page is not a completeness witness.
 fn decision_candidates(reply: Value, id: &str) -> Option<Vec<String>> {
     let reply: FindReply = serde_json::from_value(reply).ok()?;
-    let expected = if reply.results.is_empty() { Outcome::NothingFound } else { Outcome::Found };
+    let expected = if reply.results.is_empty() {
+        Outcome::NothingFound
+    } else {
+        Outcome::Found
+    };
     if reply.query != id
         || reply.kind != Some(FindKind::Text)
         || reply.outcome != expected
@@ -663,7 +775,11 @@ fn decision_candidates(reply: Value, id: &str) -> Option<Vec<String>> {
     }
     let mut paths = BTreeSet::new();
     for hit in reply.results {
-        if !safe_path(&hit.path) || hit.kind != FindKind::Text || hit.line == 0 || hit.live != Live::Current {
+        if !safe_path(&hit.path)
+            || hit.kind != FindKind::Text
+            || hit.line == 0
+            || hit.live != Live::Current
+        {
             return None;
         }
         if is_prose(&hit.path) && paths.insert(hit.path) && paths.len() > MAX_CANDIDATES {
@@ -676,7 +792,10 @@ fn decision_candidates(reply: Value, id: &str) -> Option<Vec<String>> {
 /// Whether this event may start a proposal review: the switch and a prose read. The open request
 /// is the installed `ProposalCheck` slot.
 fn admitted(settings: &AssistSettings, returned: &[Observation]) -> bool {
-    settings.fact_proposal_decisions && returned.iter().any(|o| is_prose(&o.path) && safe_path(&o.path))
+    settings.fact_proposal_decisions
+        && returned
+            .iter()
+            .any(|o| is_prose(&o.path) && safe_path(&o.path))
 }
 
 /// One bounded index search. `None` means the window closed or the read failed.
@@ -714,7 +833,9 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let ticket = cx.ticket.as_ref()?;
     let slot_id = {
         let hooks = cx.state.agent_hooks.lock().ok()?;
-        let slot = hooks.sessions.task_slot(cx.key, TaskKind::ProposalCheck, root)?;
+        let slot = hooks
+            .sessions
+            .task_slot(cx.key, TaskKind::ProposalCheck, root)?;
         if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) || !admitted(cx.s, returned) {
             return None;
         }
@@ -722,7 +843,8 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     };
     let gate = generated::gate_of(&cx.state.agent_hooks)?;
     let nothing = || Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
-    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, FALLBACK_RESERVE) else {
+    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, FALLBACK_RESERVE)
+    else {
         return nothing();
     };
     let cutoff = job.deadline();
@@ -730,7 +852,10 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let observed = returned.to_vec();
     let found = {
         let (root_path, observed) = (root_path.clone(), observed.clone());
-        job.blocking(DISCOVERY_LIMITS, move |budget| cited(&root_path, &observed, budget)).await
+        job.blocking(DISCOVERY_LIMITS, move |budget| {
+            cited(&root_path, &observed, budget)
+        })
+        .await
     };
     let Ok(Some(cited)) = found else {
         return nothing();
@@ -751,25 +876,42 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     }
     let shared = Shared {
         root: root_path,
-        style: if cx.wording.wiki { CitationStyle::Wiki } else { CitationStyle::Code },
+        style: if cx.wording.wiki {
+            CitationStyle::Wiki
+        } else {
+            CitationStyle::Code
+        },
         prefix: cx.wording.prefix,
         limit: cx.wording.max_bytes,
         returned: observed,
         cited,
         candidates,
     };
-    let Ok(Some(prepared)) = job.blocking(RESOLUTION_LIMITS, move |budget| resolve(&shared, budget)).await else {
+    let Ok(Some(prepared)) = job
+        .blocking(RESOLUTION_LIMITS, move |budget| resolve(&shared, budget))
+        .await
+    else {
         return nothing();
     };
     let digest = framed_digest(
         b"proposal-decisions/2",
-        &[index.as_bytes(), prepared.root().as_os_str().as_encoded_bytes(), prepared.text().as_bytes()],
+        &[
+            index.as_bytes(),
+            prepared.root().as_os_str().as_encoded_bytes(),
+            prepared.text().as_bytes(),
+        ],
     );
     let fact = format!("proposals:{digest}");
     let reply = admit_after_read(cx, &fact, prepared, cutoff, |sessions| {
-        sessions.task_slot(cx.key, TaskKind::ProposalCheck, root).is_some_and(|slot| slot.id == slot_id)
+        sessions
+            .task_slot(cx.key, TaskKind::ProposalCheck, root)
+            .is_some_and(|slot| slot.id == slot_id)
     });
-    Some(Ok(if reply.reason == HookReason::Late { HookReply::nothing(HookReason::NothingToAdd) } else { reply }))
+    Some(Ok(if reply.reason == HookReason::Late {
+        HookReply::nothing(HookReason::NothingToAdd)
+    } else {
+        reply
+    }))
 }
 
 #[cfg(test)]

@@ -153,17 +153,36 @@ mod hook_session_locate {
         assert_eq!(sessions.ticket(&key).unwrap(), first);
 
         for (path, line, text) in [("src/Example.rs", 2, "b"), ("SRC/example.RS", 3, "c")] {
-            sessions.note_observation(&policy, &key, r"C:\Checkout", crate::agent_assist::hook::Observation {
-                path: path.into(),
-                first_line: Some(line),
-                last_line: Some(line),
-                line_sha256: vec![crate::agent_assist::hook::line_sha256(text)],
-            });
+            sessions.note_observation(
+                &policy,
+                &key,
+                r"C:\Checkout",
+                crate::agent_assist::hook::Observation {
+                    path: path.into(),
+                    first_line: Some(line),
+                    last_line: Some(line),
+                    line_sha256: vec![crate::agent_assist::hook::line_sha256(text)],
+                },
+            );
         }
-        assert!(sessions.observed_live_range(&key, "c:/checkout", "src/example.rs", 2, 3, "a\nb\nc"));
+        assert!(sessions.observed_live_range(
+            &key,
+            "c:/checkout",
+            "src/example.rs",
+            2,
+            3,
+            "a\nb\nc"
+        ));
         assert!(!sessions.observed_live_range(&key, "c:/other", "src/example.rs", 2, 3, "a\nb\nc"));
         sessions.forget_edited_ranges("C:/checkout", &["Src/example.rs".into()]);
-        assert!(!sessions.observed_live_range(&key, "c:/checkout", "src/example.rs", 2, 3, "a\nb\nc"));
+        assert!(!sessions.observed_live_range(
+            &key,
+            "c:/checkout",
+            "src/example.rs",
+            2,
+            3,
+            "a\nb\nc"
+        ));
     }
 
     #[test]
@@ -371,7 +390,10 @@ mod hook_session_locate {
         );
         assert_eq!(main_checkout("gitdir: D:/code/app/.git\n"), None);
         assert!(silenced(&["D:/private".into()], "D:/private/notes", true));
-        assert_eq!(locate(&roots, r"\\?\D:\code\app\x", true).unwrap().relative, "x");
+        assert_eq!(
+            locate(&roots, r"\\?\D:\code\app\x", true).unwrap().relative,
+            "x"
+        );
         assert_eq!(normalize(r"\\?\UNC\server\share", false), "//server/share");
         assert!(!silenced(&["D:/private".into()], "D:/privateer", true));
     }

@@ -45,8 +45,16 @@ fn whole(text: &str) -> Observation {
 
 fn markers_of(text: &str) -> Markers {
     let flag = AtomicBool::new(false);
-    let budget = ScanBudget::new(StopToken::new(&flag, None), ScanLimits { matches: SCAN_MATCHES, bytes: MAX_DOC_BYTES as usize });
-    statuses_within(text, &budget).expect("a complete status scan").0
+    let budget = ScanBudget::new(
+        StopToken::new(&flag, None),
+        ScanLimits {
+            matches: SCAN_MATCHES,
+            bytes: MAX_DOC_BYTES as usize,
+        },
+    );
+    statuses_within(text, &budget)
+        .expect("a complete status scan")
+        .0
 }
 
 fn run(root: &Path, returned: &[Observation], extra: &[String], cancelled: bool) -> Option<String> {

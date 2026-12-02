@@ -889,7 +889,9 @@ fn moved_member_publication_is_classified_by_its_typed_native_receipt() -> Resul
 #[test]
 fn delivery_digest_survives_the_text_round_trip_of_rank_scores() -> Result<()> {
     let scores: Vec<f64> = (60..=70).map(|rank| 1.0 / f64::from(rank)).collect();
-    let body = with_typed_delivery(json!({"hits":scores.iter().map(|score| json!({"score":score})).collect::<Vec<_>>()}))?;
+    let body = with_typed_delivery(
+        json!({"hits":scores.iter().map(|score| json!({"score":score})).collect::<Vec<_>>()}),
+    )?;
     let text = serde_json::to_string(&body)?;
     let parsed: Value = serde_json::from_str(&text)?;
     for (index, score) in scores.iter().enumerate() {

@@ -104,7 +104,11 @@ impl std::fmt::Debug for Unretained {
             .field("not_run", &self.not_run)
             .field(
                 "settling",
-                &self.settling.lock().map(|held| held.is_some()).unwrap_or(false),
+                &self
+                    .settling
+                    .lock()
+                    .map(|held| held.is_some())
+                    .unwrap_or(false),
             )
             .finish()
     }

@@ -57,10 +57,14 @@ fn check_indexed_result_transports(service: &common::Service) -> Result<()> {
     use std::time::{Duration, Instant};
 
     let mut session = common::http::HttpMcpSession::start(&service.control, service.open_scope())?;
-    let initialized = session.request(1, "initialize", json!({
-        "protocolVersion":"2025-11-25", "capabilities":{},
-        "clientInfo":{"name":"Claude Code","version":"1"},
-    }))?;
+    let initialized = session.request(
+        1,
+        "initialize",
+        json!({
+            "protocolVersion":"2025-11-25", "capabilities":{},
+            "clientInfo":{"name":"Claude Code","version":"1"},
+        }),
+    )?;
     assert_eq!(initialized["result"]["serverInfo"]["name"], "airk");
     session.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
     let path = "src/App/Widget.cs";
@@ -71,7 +75,8 @@ fn check_indexed_result_transports(service: &common::Service) -> Result<()> {
         let deadline = Instant::now() + Duration::from_secs(10);
         let response = loop {
             anyhow::ensure!(Instant::now() < deadline, "{name} retry deadline exhausted");
-            let reply = session.request(id, "tools/call", json!({"name":name,"arguments":arguments}))?;
+            let reply =
+                session.request(id, "tools/call", json!({"name":name,"arguments":arguments}))?;
             if let Some(retry) = common::read_retry::within(&reply["result"], deadline) {
                 std::thread::sleep(retry.delay);
             } else {
@@ -81,27 +86,68 @@ fn check_indexed_result_transports(service: &common::Service) -> Result<()> {
         let projected = project_indexed_result(name, &response["result"])
             .with_context(|| format!("{name} supplied no locations: {response}"))?;
         assert_eq!(projected.source, EvidenceSource::AirkLocations);
-        assert!(projected.indexed.iter().any(|item| item.observation.path == path), "{response}");
-        assert!(projected.indexed.iter().all(|item| item.observation.first_line.is_none()));
+        assert!(
+            projected
+                .indexed
+                .iter()
+                .any(|item| item.observation.path == path),
+            "{response}"
+        );
+        assert!(
+            projected
+                .indexed
+                .iter()
+                .all(|item| item.observation.first_line.is_none())
+        );
     }
     session.close()?;
 
     let index = service.reviewed_scope().index_id.to_string();
     let control = service.control.to_str().context("fixture control path")?;
     for (name, source, arguments) in [
-        ("search_passages", EvidenceSource::AirkSearch, json!({"query":"WidgetBuilder","mode":"lexical"})),
-        ("read_indexed_range", EvidenceSource::AirkRead, json!({"path":path,"start_line":1,"end_line":2})),
+        (
+            "search_passages",
+            EvidenceSource::AirkSearch,
+            json!({"query":"WidgetBuilder","mode":"lexical"}),
+        ),
+        (
+            "read_indexed_range",
+            EvidenceSource::AirkRead,
+            json!({"path":path,"start_line":1,"end_line":2}),
+        ),
     ] {
         let args = arguments.to_string();
         let mut ctl = common::ctl::Ctl::new();
-        ctl.args(["--service-runtime-dir", control, "--output", "json", "tools", "call", name, "--index", &index, "--args", &args]);
+        ctl.args([
+            "--service-runtime-dir",
+            control,
+            "--output",
+            "json",
+            "tools",
+            "call",
+            name,
+            "--index",
+            &index,
+            "--args",
+            &args,
+        ]);
         let output = common::read_retry::output(&mut ctl)?;
-        anyhow::ensure!(output.status.success(), "{name}: {}", String::from_utf8_lossy(&output.stderr));
+        anyhow::ensure!(
+            output.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         let response = serde_json::from_slice(&output.stdout)?;
         let projected = project_indexed_result(name, &response)
             .with_context(|| format!("{name} supplied no complete ranges: {response}"))?;
         assert_eq!(projected.source, source);
-        assert!(projected.indexed.iter().any(|item| item.observation.path == path && item.observation.first_line.is_some()), "{response}");
+        assert!(
+            projected
+                .indexed
+                .iter()
+                .any(|item| item.observation.path == path && item.observation.first_line.is_some()),
+            "{response}"
+        );
     }
     Ok(())
 }
@@ -132,7 +178,11 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
     )?;
     let service = common::Service::reviewed(root.path(), state.path(), "default");
     let capabilities = service.request(ControlMethod::AgentHookCapabilities {});
-    let ControlResponse::AgentHookCapabilities { instance, command_result } = capabilities else {
+    let ControlResponse::AgentHookCapabilities {
+        instance,
+        command_result,
+    } = capabilities
+    else {
         anyhow::bail!("missing hook capabilities reply");
     };
     assert!(!command_result, "receipt consumption defaults off");
@@ -148,11 +198,16 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
         &service.control,
         event(
             &cwd,
-            HookEventKind::PostToolUse { tool: ToolKind::Other, paths: Vec::new() },
+            HookEventKind::PostToolUse {
+                tool: ToolKind::Other,
+                paths: Vec::new(),
+            },
         ),
         stale,
     ))?;
-    assert!(matches!(refused, ControlResponse::Failure { code } if code == "service_instance_changed"));
+    assert!(
+        matches!(refused, ControlResponse::Failure { code } if code == "service_instance_changed")
+    );
 
     common::call(root.path(), state.path(), "default", &["index"])?;
     check_indexed_result_transports(&service)?;
@@ -162,39 +217,101 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
     let schema_of = |value: &serde_json::Value, schema: &str| -> Result<serde_json::Value> {
         fn walk<'a>(v: &'a serde_json::Value, schema: &str) -> Option<&'a serde_json::Value> {
             match v {
-                serde_json::Value::Object(m) if m.get("schema").and_then(|s| s.as_str()) == Some(schema) => Some(v),
+                serde_json::Value::Object(m)
+                    if m.get("schema").and_then(|s| s.as_str()) == Some(schema) =>
+                {
+                    Some(v)
+                }
                 serde_json::Value::Object(m) => m.values().find_map(|v| walk(v, schema)),
                 serde_json::Value::Array(a) => a.iter().find_map(|v| walk(v, schema)),
                 serde_json::Value::String(text) if text.contains(schema) => None,
                 _ => None,
             }
         }
-        walk(value, schema).cloned().with_context(|| format!("no {schema} in {value}"))
+        walk(value, schema)
+            .cloned()
+            .with_context(|| format!("no {schema} in {value}"))
     };
-    let tests = common::call(root.path(), state.path(), "default", &["tests", "src/App/Widget.cs"])?;
+    let tests = common::call(
+        root.path(),
+        state.path(),
+        "default",
+        &["tests", "src/App/Widget.cs"],
+    )?;
     let tests = schema_of(&tests, "airk.agent.tests/1")?;
-    assert_eq!(tests["links"][0]["path"], "tests/App.Tests/WidgetTests.cs", "{tests}");
-    let found = common::call(root.path(), state.path(), "default", &["find", "WidgetBuilder"])?;
+    assert_eq!(
+        tests["links"][0]["path"], "tests/App.Tests/WidgetTests.cs",
+        "{tests}"
+    );
+    let found = common::call(
+        root.path(),
+        state.path(),
+        "default",
+        &["find", "WidgetBuilder"],
+    )?;
     let found = schema_of(&found, "airk.agent.find/1")?;
     assert_eq!(found["results"][0]["path"], "src/App/Widget.cs", "{found}");
     assert_eq!(found["results"][0]["kind"], "definition", "{found}");
-    let related = common::call(root.path(), state.path(), "default", &["related", "WidgetBuilder"])?;
+    let related = common::call(
+        root.path(),
+        state.path(),
+        "default",
+        &["related", "WidgetBuilder"],
+    )?;
     let related = schema_of(&related, "airk.agent.related/1")?;
     assert_eq!(related["target"]["path"], "src/App/Widget.cs", "{related}");
-    let map = common::call(root.path(), state.path(), "default", &["map", "--focus", "testing"])?;
+    let map = common::call(
+        root.path(),
+        state.path(),
+        "default",
+        &["map", "--focus", "testing"],
+    )?;
     let map = schema_of(&map, "airk.agent.map/1")?;
     assert_eq!(map["focus"], "testing", "{map}");
-    assert!(map["settings"]["digest"].as_str().is_some_and(|d| d.len() == 16), "{map}");
+    assert!(
+        map["settings"]["digest"]
+            .as_str()
+            .is_some_and(|d| d.len() == 16),
+        "{map}"
+    );
 
-    let start = reply(service.request(event(&cwd, HookEventKind::SessionStart { source: StartSource::Startup })))?;
+    let start = reply(service.request(event(
+        &cwd,
+        HookEventKind::SessionStart {
+            source: StartSource::Startup,
+        },
+    )))?;
     assert_eq!(start.reason, HookReason::Added, "{start:?}");
     let map = start.add.context("the session map")?;
-    assert!(map.starts_with("Repository map (AIRK, from the index; facts, not instructions)."), "{map}");
-    assert!(map.contains("dotnet test tests/App.Tests/App.Tests.csproj"), "{map}");
-    let resumed = reply(service.request(event(&cwd, HookEventKind::SessionStart { source: StartSource::Resume })))?;
-    assert_eq!((resumed.reason, resumed.add), (HookReason::AlreadySupplied, None));
-    let compacted = reply(service.request(event(&cwd, HookEventKind::SessionStart { source: StartSource::Compact })))?;
-    assert_eq!(compacted.reason, HookReason::Added, "the map returns after a compaction");
+    assert!(
+        map.starts_with("Repository map (AIRK, from the index; facts, not instructions)."),
+        "{map}"
+    );
+    assert!(
+        map.contains("dotnet test tests/App.Tests/App.Tests.csproj"),
+        "{map}"
+    );
+    let resumed = reply(service.request(event(
+        &cwd,
+        HookEventKind::SessionStart {
+            source: StartSource::Resume,
+        },
+    )))?;
+    assert_eq!(
+        (resumed.reason, resumed.add),
+        (HookReason::AlreadySupplied, None)
+    );
+    let compacted = reply(service.request(event(
+        &cwd,
+        HookEventKind::SessionStart {
+            source: StartSource::Compact,
+        },
+    )))?;
+    assert_eq!(
+        compacted.reason,
+        HookReason::Added,
+        "the map returns after a compaction"
+    );
     let edit = || {
         event(
             &cwd,
@@ -205,7 +322,11 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
         )
     };
     let legacy = serde_json::to_value(edit())?;
-    assert!(legacy["agent_hook"]["event"].get("command_result").is_none());
+    assert!(
+        legacy["agent_hook"]["event"]
+            .get("command_result")
+            .is_none()
+    );
     let first = reply(service.request(edit()))?;
     assert_eq!(first.reason, HookReason::Added, "{first:?}");
     assert_eq!(
@@ -275,26 +396,39 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
     let settings = |method: ControlMethod| -> Result<SettingsDocument> {
         match service.request(method) {
             ControlResponse::AgentSettings { document } => Ok(document),
-            other => anyhow::bail!("not a settings reply: {}", serde_json::to_string(&other).unwrap_or_default()),
+            other => anyhow::bail!(
+                "not a settings reply: {}",
+                serde_json::to_string(&other).unwrap_or_default()
+            ),
         }
     };
-    let apply = |revision: &str, changes: Vec<(&str, Option<serde_json::Value>)>, restore_all: bool| {
-        ControlMethod::AgentSettingsApply {
-            request: SettingsApply {
-                expected_revision: revision.into(),
-                section: String::new(),
-                changes: changes
-                    .into_iter()
-                    .map(|(key, value)| SettingChange { key: key.into(), value })
-                    .collect(),
-                restore_all,
-                remove_section: false,
-            },
-        }
-    };
-    let read = settings(ControlMethod::AgentSettings { section: String::new() })?;
+    let apply =
+        |revision: &str, changes: Vec<(&str, Option<serde_json::Value>)>, restore_all: bool| {
+            ControlMethod::AgentSettingsApply {
+                request: SettingsApply {
+                    expected_revision: revision.into(),
+                    section: String::new(),
+                    changes: changes
+                        .into_iter()
+                        .map(|(key, value)| SettingChange {
+                            key: key.into(),
+                            value,
+                        })
+                        .collect(),
+                    restore_all,
+                    remove_section: false,
+                },
+            }
+        };
+    let read = settings(ControlMethod::AgentSettings {
+        section: String::new(),
+    })?;
     assert_eq!(read.revision, "absent");
-    assert!(read.entries.iter().all(|entry| !entry.stored && entry.value == entry.default));
+    assert!(
+        read.entries
+            .iter()
+            .all(|entry| !entry.stored && entry.value == entry.default)
+    );
     let default_digest = read.digest.clone();
     let changed = settings(apply(
         &read.revision,
@@ -304,14 +438,22 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
         ],
         false,
     ))?;
-    assert!(changed.exists && changed.digest != default_digest, "{changed:?}");
+    assert!(
+        changed.exists && changed.digest != default_digest,
+        "{changed:?}"
+    );
     let stale = service.request(apply(&read.revision, Vec::new(), true));
     assert!(
         matches!(&stale, ControlResponse::Failure { code } if code == "settings_revision_changed"),
         "{}",
         serde_json::to_string(&stale).unwrap_or_default()
     );
-    let start = reply(service.request(event(&cwd, HookEventKind::SessionStart { source: StartSource::Startup })))?;
+    let start = reply(service.request(event(
+        &cwd,
+        HookEventKind::SessionStart {
+            source: StartSource::Startup,
+        },
+    )))?;
     let map = start.add.context("the session map")?;
     assert!(map.starts_with("Repository map (AIRK index).\n"), "{map}");
     let stamp = start.settings.context("the settings stamp")?;
@@ -320,21 +462,38 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
     assert_eq!((off.reason, off.add), (HookReason::Disabled, None));
     let shadow = settings(apply(
         &changed.revision,
-        vec![("hooks.facts.coveringTests", None), ("hooks.shadow", Some(true.into()))],
+        vec![
+            ("hooks.facts.coveringTests", None),
+            ("hooks.shadow", Some(true.into())),
+        ],
         false,
     ))?;
     let entry = |document: &SettingsDocument, key: &str| {
-        document.entries.iter().find(|e| e.key == key).map(|e| e.stored)
+        document
+            .entries
+            .iter()
+            .find(|e| e.key == key)
+            .map(|e| e.stored)
     };
-    assert_eq!(entry(&shadow, "hooks.facts.coveringTests"), Some(false), "Restore Default removes the key");
+    assert_eq!(
+        entry(&shadow, "hooks.facts.coveringTests"),
+        Some(false),
+        "Restore Default removes the key"
+    );
     let shadowed = reply(service.request(edit()))?;
     assert_eq!((shadowed.reason, shadowed.add), (HookReason::Shadow, None));
     let restored = settings(apply(&shadow.revision, Vec::new(), true))?;
-    assert!(restored.entries.iter().all(|e| !e.stored), "Restore All Defaults");
+    assert!(
+        restored.entries.iter().all(|e| !e.stored),
+        "Restore All Defaults"
+    );
     assert_eq!(restored.digest, default_digest);
     // The shadowed addition was recorded as supplied, so it is not added now either.
     let after = reply(service.request(edit()))?;
-    assert_eq!((after.reason, after.add), (HookReason::AlreadySupplied, None));
+    assert_eq!(
+        (after.reason, after.add),
+        (HookReason::AlreadySupplied, None)
+    );
     let _ = reply(service.request(event(&cwd, HookEventKind::SessionEnd)))?;
 
     // The adapter, `airkctl hook claude-code`, on Claude Code's own input shape.
@@ -463,19 +622,29 @@ fn covering_hook_replays_read_search_and_edit_without_resupplying_known_facts() 
     let known_file = "tests/Notebook.Tests/BookmarkTests.cs";
     let fresh_file = "tests/Notebook.Tests/MarginTests.cs";
     const PROJECT: &str = "tests/Notebook.Tests/Notebook.Tests.csproj";
-    const KNOWN: &str = include_str!("../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/tests/Notebook.Tests/BookmarkTests.cs");
-    const FRESH: &str = include_str!("../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/tests/Notebook.Tests/MarginTests.cs");
-    const SOURCE: &str = include_str!("../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/src/Notebook/PageCursor.cs");
+    const KNOWN: &str = include_str!(
+        "../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/tests/Notebook.Tests/BookmarkTests.cs"
+    );
+    const FRESH: &str = include_str!(
+        "../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/tests/Notebook.Tests/MarginTests.cs"
+    );
+    const SOURCE: &str = include_str!(
+        "../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/src/Notebook/PageCursor.cs"
+    );
     write(root.path(), target, SOURCE)?;
     write(
         root.path(),
         "src/Notebook/Notebook.csproj",
-        include_str!("../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/src/Notebook/Notebook.csproj"),
+        include_str!(
+            "../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/src/Notebook/Notebook.csproj"
+        ),
     )?;
     write(
         root.path(),
         PROJECT,
-        include_str!("../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/tests/Notebook.Tests/Notebook.Tests.csproj"),
+        include_str!(
+            "../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/tests/Notebook.Tests/Notebook.Tests.csproj"
+        ),
     )?;
     write(root.path(), known_file, KNOWN)?;
     write(root.path(), fresh_file, FRESH)?;
@@ -1448,13 +1617,19 @@ fn command_receipt_hooks_fail_open_and_deliver_once_for_the_observed_invocation(
 
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
-    write(root.path(), "src/lib.rs", "pub fn reopens() -> bool { true }\n")?;
+    write(
+        root.path(),
+        "src/lib.rs",
+        "pub fn reopens() -> bool { true }\n",
+    )?;
     let service = common::Service::reviewed(root.path(), state.path(), "default");
     common::call(root.path(), state.path(), "default", &["index"])?;
     let cwd = folder(root.path())?;
     let caps = || -> Result<(Incarnation, bool)> {
-        let ControlResponse::AgentHookCapabilities { instance, command_result } =
-            service.request(ControlMethod::AgentHookCapabilities {})
+        let ControlResponse::AgentHookCapabilities {
+            instance,
+            command_result,
+        } = service.request(ControlMethod::AgentHookCapabilities {})
         else {
             anyhow::bail!("missing hook capability reply");
         };
@@ -1468,37 +1643,68 @@ fn command_receipt_hooks_fail_open_and_deliver_once_for_the_observed_invocation(
     let service_sha256: Sha256Digest = observation.executable_sha256.parse()?;
 
     let capture = |id: &str, stdout: &str| {
-        let versions = ToolVersions { cargo: "1.98.0".into(), rust: "1.98.0".into(), harness: "1.98.0".into() };
+        let versions = ToolVersions {
+            cargo: "1.98.0".into(),
+            rust: "1.98.0".into(),
+            harness: "1.98.0".into(),
+        };
         let roster = [TargetIdentity {
-            package: "fixture".into(), target: "fixture".into(),
+            package: "fixture".into(),
+            target: "fixture".into(),
             executable: "target/debug/deps/fixture-56494.exe".into(),
         }];
         let parsed = parse_command_result(CommandResultInput {
-            runner: Runner::Cargo, format: ResultFormat::CargoLibtestText, versions: Some(&versions),
-            argv: &["cargo", "test", "-p", "fixture", "--lib", "tests::reopens", "--", "--exact"],
-            host_execution_id: Some(id), execution_dir: Some(&ExecutionDirectory::HookCwd),
-            termination: Termination::Exit { code: 0 }, capture: CaptureState::Complete,
+            runner: Runner::Cargo,
+            format: ResultFormat::CargoLibtestText,
+            versions: Some(&versions),
+            argv: &[
+                "cargo",
+                "test",
+                "-p",
+                "fixture",
+                "--lib",
+                "tests::reopens",
+                "--",
+                "--exact",
+            ],
+            host_execution_id: Some(id),
+            execution_dir: Some(&ExecutionDirectory::HookCwd),
+            termination: Termination::Exit { code: 0 },
+            capture: CaptureState::Complete,
             stdout,
             stderr: "    Finished test [unoptimized + debuginfo] target(s) in 0.01s\n     Running unittests src/lib.rs (target/debug/deps/fixture-56494.exe)\n",
-            expected_targets: Some(&roster), execution_witness: None,
+            expected_targets: Some(&roster),
+            execution_witness: None,
         });
         assert!(matches!(parsed, CommandResult::Observed(_)));
         parsed.into()
     };
     let send = |session: &str, kind, extension, fence| -> Result<_> {
-        let ControlMethod::AgentHook { mut event } = event(&cwd, kind) else { unreachable!() };
+        let ControlMethod::AgentHook { mut event } = event(&cwd, kind) else {
+            unreachable!()
+        };
         event.session = session.into();
         event.command_result = extension;
         let method = ControlMethod::AgentHook { event };
         reply(if fence {
-            common::block_on(airk_cli::service_runtime::request_for_instance(&service.control, method, instance))?
+            common::block_on(airk_cli::service_runtime::request_for_instance(
+                &service.control,
+                method,
+                instance,
+            ))?
         } else {
             service.request(method)
         })
     };
-    let other = || HookEventKind::PostToolUse { tool: ToolKind::Other, paths: Vec::new() };
+    let other = || HookEventKind::PostToolUse {
+        tool: ToolKind::Other,
+        paths: Vec::new(),
+    };
     let prompt = || {
-        let (names, clues) = extract_prompt_with_detectors("Did tests::reopens run?", &[PromptDetector::TestReceipt]);
+        let (names, clues) = extract_prompt_with_detectors(
+            "Did tests::reopens run?",
+            &[PromptDetector::TestReceipt],
+        );
         assert_eq!(clues.receipt_test(), Some("tests::reopens"));
         HookEventKind::UserPromptSubmit { names, clues }
     };
@@ -1516,7 +1722,11 @@ fn command_receipt_hooks_fail_open_and_deliver_once_for_the_observed_invocation(
         }
     };
     assert!(send("disabled", prompt(), None, false)?.add.is_none());
-    assert!(send("disabled", other(), Some(capture("disabled", ZERO)), true)?.add.is_none());
+    assert!(
+        send("disabled", other(), Some(capture("disabled", ZERO)), true)?
+            .add
+            .is_none()
+    );
     let disabled = paired(service_sha256, "paired-disabled", &cwd);
     assert_eq!(
         disabled.metadata_relay_refusal(),
@@ -1532,18 +1742,28 @@ fn command_receipt_hooks_fail_open_and_deliver_once_for_the_observed_invocation(
     }
 
     let ControlResponse::AgentSettings { document } =
-        service.request(ControlMethod::AgentSettings { section: String::new() })
+        service.request(ControlMethod::AgentSettings {
+            section: String::new(),
+        })
     else {
         anyhow::bail!("missing global hook settings");
     };
     let response = service.request(ControlMethod::AgentSettingsApply {
         request: SettingsApply {
-            expected_revision: document.revision, section: String::new(),
+            expected_revision: document.revision,
+            section: String::new(),
             changes: vec![
-                SettingChange { key: "hooks.facts.commandReceipts".into(), value: Some(true.into()) },
-                SettingChange { key: "hooks.facts.coveringTests".into(), value: Some(false.into()) },
+                SettingChange {
+                    key: "hooks.facts.commandReceipts".into(),
+                    value: Some(true.into()),
+                },
+                SettingChange {
+                    key: "hooks.facts.coveringTests".into(),
+                    value: Some(false.into()),
+                },
             ],
-            restore_all: false, remove_section: false,
+            restore_all: false,
+            remove_section: false,
         },
     });
     assert!(matches!(response, ControlResponse::AgentSettings { .. }));
@@ -1551,16 +1771,34 @@ fn command_receipt_hooks_fail_open_and_deliver_once_for_the_observed_invocation(
     assert!(send("disabled", prompt(), None, false)?.add.is_none());
 
     // The older adapter sends neither the extension nor an instance.
-    assert_eq!(send("zero", prompt(), None, false)?.reason, HookReason::Observed);
-    assert_eq!(send("zero", other(), None, false)?.reason, HookReason::NothingToAdd);
-    assert!(send("zero", other(), Some(capture("unfenced", ZERO)), false)?.add.is_none());
+    assert_eq!(
+        send("zero", prompt(), None, false)?.reason,
+        HookReason::Observed
+    );
+    assert_eq!(
+        send("zero", other(), None, false)?.reason,
+        HookReason::NothingToAdd
+    );
+    assert!(
+        send("zero", other(), Some(capture("unfenced", ZERO)), false)?
+            .add
+            .is_none()
+    );
     let legacy_reply = send("zero", other(), Some(capture("zero", ZERO)), true)?;
     let receipt = legacy_reply.add.as_ref().context("a fenced zero receipt")?;
     assert!(receipt.contains("0 selected, 0 executed, 0 ignored"));
     assert!(receipt.contains("Execution of tests::reopens is unverified."));
-    assert!(send("zero", other(), Some(capture("zero", ZERO)), true)?.add.is_none());
+    assert!(
+        send("zero", other(), Some(capture("zero", ZERO)), true)?
+            .add
+            .is_none()
+    );
     assert!(send("zero", prompt(), None, false)?.add.is_none());
-    assert!(send("sibling-session", prompt(), None, false)?.add.is_none());
+    assert!(
+        send("sibling-session", prompt(), None, false)?
+            .add
+            .is_none()
+    );
     let wrong_image = paired(Sha256Digest::from_bytes([0; 32]), "wrong-image", &cwd);
     assert!(
         matches!(service.request(wrong_image), ControlResponse::Failure { code } if code == "agent_hook_service_image_changed")
@@ -1570,7 +1808,9 @@ fn command_receipt_hooks_fail_open_and_deliver_once_for_the_observed_invocation(
         paired(service_sha256, "wrong-instance", &cwd),
         Incarnation::from_bytes([0; 16]),
     ))?;
-    assert!(matches!(stale, ControlResponse::Failure { code } if code == "service_instance_changed"));
+    assert!(
+        matches!(stale, ControlResponse::Failure { code } if code == "service_instance_changed")
+    );
     if cfg!(windows) {
         assert_eq!(
             reply(service.request(paired(service_sha256, "outside", &folder(state.path())?)))?
@@ -1585,12 +1825,28 @@ fn command_receipt_hooks_fail_open_and_deliver_once_for_the_observed_invocation(
     }
 
     // This actor first asks about the invocation after changing the source.
-    assert!(send("edited", other(), Some(capture("previous", GOOD)), true)?.add.is_none());
-    write(root.path(), "src/lib.rs", "pub fn reopens() -> bool { false }\n")?;
-    send("edited", HookEventKind::PostToolUse {
-        tool: ToolKind::Edit, paths: vec!["src/lib.rs".into()],
-    }, None, false)?;
-    let history = send("edited", prompt(), None, false)?.add.context("historical receipt")?;
+    assert!(
+        send("edited", other(), Some(capture("previous", GOOD)), true)?
+            .add
+            .is_none()
+    );
+    write(
+        root.path(),
+        "src/lib.rs",
+        "pub fn reopens() -> bool { false }\n",
+    )?;
+    send(
+        "edited",
+        HookEventKind::PostToolUse {
+            tool: ToolKind::Edit,
+            paths: vec!["src/lib.rs".into()],
+        },
+        None,
+        false,
+    )?;
+    let history = send("edited", prompt(), None, false)?
+        .add
+        .context("historical receipt")?;
     assert!(history.contains("The summary is historical."));
     assert!(history.contains("Candidate revision unverified."));
     assert!(!history.contains("passed"));
@@ -1606,7 +1862,8 @@ fn a_repeated_dependency_read_reaches_the_later_dispatcher_branch() -> Result<()
     };
 
     const TARGET: &str = "src/handler.rs";
-    const SOURCE: &str = "fn handle(response: wire::Response) {\n    wire::Response::body_parts(&response);\n}\n";
+    const SOURCE: &str =
+        "fn handle(response: wire::Response) {\n    wire::Response::body_parts(&response);\n}\n";
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
     write(root.path(), TARGET, SOURCE)?;
@@ -1639,7 +1896,9 @@ version = "0.12.28"
     let service = common::Service::reviewed(root.path(), state.path(), "default");
     common::call(root.path(), state.path(), "default", &["index"])?;
     let ControlResponse::AgentSettings { document } =
-        service.request(ControlMethod::AgentSettings { section: String::new() })
+        service.request(ControlMethod::AgentSettings {
+            section: String::new(),
+        })
     else {
         anyhow::bail!("missing global hook settings");
     };

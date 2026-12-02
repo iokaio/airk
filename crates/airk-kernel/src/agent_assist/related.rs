@@ -16,8 +16,8 @@ use airk_core::{
         FileRole, TestsTarget,
         tools::{
             AgentToolError, EdgeBasis, LimitReached, LineRange, MAX_CHANGE_BYTES, Order, Outcome,
-            Purpose, RELATED_SCHEMA, RelatedLocation,
-            RelatedReply, RelatedRequest, RelatedRole, RelatedTarget, RelatedTest, query_name,
+            Purpose, RELATED_SCHEMA, RelatedLocation, RelatedReply, RelatedRequest, RelatedRole,
+            RelatedTarget, RelatedTest, query_name,
         },
     },
     code::terminal_call_name,
@@ -89,7 +89,9 @@ impl Kernel {
     /// `related_code` within its time limit: 15 s, or the caller's deadline up to 30 s.
     pub fn related_code(&self, request: &RelatedRequest) -> Result<RelatedReply> {
         let settings = assist();
-        let ms = request.deadline_ms.unwrap_or(settings.related_time_limit_ms);
+        let ms = request
+            .deadline_ms
+            .unwrap_or(settings.related_time_limit_ms);
         let max_deadline = settings.related_max_deadline_ms;
         if !(1..=max_deadline).contains(&ms) {
             return Err(AgentToolError::invalid(format!(
@@ -210,7 +212,10 @@ impl Kernel {
         if purpose == Purpose::Change {
             let text = match settings.model_query_source.as_str() {
                 "name" => first.name.clone(),
-                "definition" => first.first_line.clone().unwrap_or_else(|| first.name.clone()),
+                "definition" => first
+                    .first_line
+                    .clone()
+                    .unwrap_or_else(|| first.name.clone()),
                 _ => change.map_or_else(|| first.name.clone(), str::to_owned),
             };
             if self.model_order(&text, &mut candidates, deadline) {
@@ -820,7 +825,10 @@ impl Kernel {
         }
         let phrased = format!("{}{text}", settings.instruction_prefix());
         let query = SearchQuery {
-            text: phrased.chars().take(usize_of(settings.model_query_chars)).collect(),
+            text: phrased
+                .chars()
+                .take(usize_of(settings.model_query_chars))
+                .collect(),
             path_prefix: None,
             limit: usize_of(settings.model_max_candidates),
             max_bytes: usize_of(settings.model_total_bytes),
@@ -865,13 +873,21 @@ impl Kernel {
             .drain(..)
             .enumerate()
             .map(|(rule, c)| {
-                let model = rank.get(c.location.path.as_str()).copied().unwrap_or(usize::MAX / 2) as f64;
+                let model = rank
+                    .get(c.location.path.as_str())
+                    .copied()
+                    .unwrap_or(usize::MAX / 2) as f64;
                 let score = if blend {
                     weight * model + (1.0 - weight) * rule as f64
                 } else {
                     model
                 };
-                (first && c.location.role != RelatedRole::Definition, score, rule, c)
+                (
+                    first && c.location.role != RelatedRole::Definition,
+                    score,
+                    rule,
+                    c,
+                )
             })
             .collect();
         keyed.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));

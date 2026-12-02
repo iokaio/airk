@@ -483,9 +483,8 @@ impl IndexWriter {
                 "invalid index meta value"
             );
         }
-        let publishes = !batch.files.is_empty()
-            || !batch.resources.is_empty()
-            || !batch.meta.is_empty();
+        let publishes =
+            !batch.files.is_empty() || !batch.resources.is_empty() || !batch.meta.is_empty();
         let transaction = self.connection.transaction()?;
         let next = sequence(&transaction)?
             .checked_add(u64::from(publishes))

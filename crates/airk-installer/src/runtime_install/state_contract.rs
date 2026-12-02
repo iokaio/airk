@@ -78,7 +78,9 @@ fn read_before(
     cancel: Cancel,
 ) -> Result<Option<Marker>> {
     read_with_namespace(root, control, || {
-        airk_store::service::registry::ServiceRegistry::saved_namespace_before(control, deadline, cancel)
+        airk_store::service::registry::ServiceRegistry::saved_namespace_before(
+            control, deadline, cancel,
+        )
     })
 }
 
@@ -137,10 +139,8 @@ fn required_with(
         Some((path, initialized)) if path.canonicalize()? == control.canonicalize()? => initialized,
         _ => read_before(root, &control, deadline, cancel)?.is_some(),
     };
-    Ok(
-        requires_reset_for_version(&approval.version, initialized)?
-            || !runtime_pair::single_executable(&main)?,
-    )
+    Ok(requires_reset_for_version(&approval.version, initialized)?
+        || !runtime_pair::single_executable(&main)?)
 }
 
 fn require_managed_selection(root: &Path, approval: &Approval) -> Result<()> {
@@ -224,7 +224,11 @@ pub(super) fn require_initialized(root: &Path, control: &Path) -> Result<()> {
 /// The baseline check before an ordinary control request. It opens the saved registry once,
 /// waiting for a writer until `deadline`, the request's own deadline, or until `cancel`. The
 /// marker it reports was rechecked after that wait.
-pub(super) fn require_control(control: &Path, deadline: Option<std::time::Instant>, cancel: Cancel) -> Result<()> {
+pub(super) fn require_control(
+    control: &Path,
+    deadline: Option<std::time::Instant>,
+    cancel: Cancel,
+) -> Result<()> {
     if let Some(root) = airk_host::install_layout::installation_for_control(control)? {
         ensure!(
             read_before(&root, control, deadline, cancel.clone())?.is_some(),

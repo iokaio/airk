@@ -44,7 +44,10 @@ pub(crate) fn agent_view(mut tool: Tool) -> Tool {
     if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
         required.retain(|field| !CONNECTION_SCOPE_FIELDS.iter().any(|scope| field == scope));
     }
-    if let Some(dependent) = schema.get_mut("dependentRequired").and_then(Value::as_object_mut) {
+    if let Some(dependent) = schema
+        .get_mut("dependentRequired")
+        .and_then(Value::as_object_mut)
+    {
         dependent.retain(|field, _| !CONNECTION_SCOPE_FIELDS.contains(&field.as_str()));
         if dependent.is_empty() {
             schema.remove("dependentRequired");

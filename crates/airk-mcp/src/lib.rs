@@ -14,12 +14,12 @@ use serde::{Deserialize, Serialize};
 
 pub mod answer_jobs;
 mod execution;
-mod search_repair;
+pub mod hook_rank_permit;
 mod lifecycle;
 pub mod read_attempt;
-pub mod hook_rank_permit;
 mod readiness;
 pub mod response;
+mod search_repair;
 mod tool_catalog;
 mod workbench;
 use response::ResponseArgs;
@@ -88,7 +88,8 @@ fn answer_progress(item: airk_kernel::arbiter::AnswerProgress) -> progress::Answ
         sub_needs_covered: count(item.covered),
         sub_needs: count(item.sub_needs),
     }
-}pub mod explorer_offline;
+}
+pub mod explorer_offline;
 pub mod help;
 pub mod local;
 pub mod open;
@@ -431,7 +432,10 @@ fn assist_scope(
     kernel: &airk_kernel::Kernel,
     profile: Option<&str>,
     hook: Option<bool>,
-) -> (airk_core::agent_assist::settings::Resolved, airk_kernel::AssistCaller) {
+) -> (
+    airk_core::agent_assist::settings::Resolved,
+    airk_kernel::AssistCaller,
+) {
     let root = kernel.root().to_string_lossy().into_owned();
     let resolved = airk_core::agent_assist::settings::resolve(profile, Some(&root));
     let caller = hook.map_or(airk_kernel::AssistCaller::Tool, |model| {
@@ -973,7 +977,8 @@ impl AirkServer {
         reader.plan_read = true;
         reader.answer_read = true;
         let handle = tokio::runtime::Handle::current();
-        let reporter = progress::ProgressReporter::from_request(&context.meta, context.peer.clone());
+        let reporter =
+            progress::ProgressReporter::from_request(&context.meta, context.peer.clone());
         let sink = reporter
             .as_ref()
             .map_or_else(progress::no_progress, |reporter| reporter.sink());
@@ -1437,13 +1442,17 @@ impl AirkServer {
         )
     )]
     async fn session_map(&self, Parameters(args): Parameters<SessionMapArgs>) -> CallToolResult {
-        let focus = args.focus.unwrap_or(airk_core::agent_assist::map::MapFocus::Full);
+        let focus = args
+            .focus
+            .unwrap_or(airk_core::agent_assist::map::MapFocus::Full);
         let (profile, hook) = (args.assist_profile, args.assist_hook);
         let (cap, folder) = (args.max_tokens, args.folder.unwrap_or_default());
         self.execute_response(UsageOperation::SessionMap, args.response, move |kernel| {
             let (resolved, caller) = assist_scope(&kernel, profile.as_deref(), hook);
             airk_kernel::with_assist(resolved, caller, || {
-                kernel.session_map_for(focus, cap, &folder).map(|map| (*map).clone())
+                kernel
+                    .session_map_for(focus, cap, &folder)
+                    .map(|map| (*map).clone())
             })
         })
         .await
@@ -1458,22 +1467,33 @@ impl AirkServer {
             open_world_hint = false
         )
     )]
-    async fn covering_tests(&self, Parameters(args): Parameters<CoveringTestsArgs>) -> CallToolResult {
+    async fn covering_tests(
+        &self,
+        Parameters(args): Parameters<CoveringTestsArgs>,
+    ) -> CallToolResult {
         let target = airk_core::agent_assist::TestsTarget {
             path: args.path,
             symbol: args.symbol,
         };
         let (profile, hook) = (args.assist_profile, args.assist_hook);
-        self.execute_response(UsageOperation::CoveringTests, args.response, move |kernel| {
-            let (resolved, caller) = assist_scope(&kernel, profile.as_deref(), hook);
-            airk_kernel::with_assist(resolved, caller, || {
-                let mut reply = kernel.covering_tests(&target)?;
-                if let Some(query) = args.assist_rank_permit.as_deref().and_then(|permit| hook_rank_permit::consume(permit, &reply)) {
-                    kernel.rank_hook_tests(&mut reply, &query);
-                }
-                Ok(reply)
-            })
-        })
+        self.execute_response(
+            UsageOperation::CoveringTests,
+            args.response,
+            move |kernel| {
+                let (resolved, caller) = assist_scope(&kernel, profile.as_deref(), hook);
+                airk_kernel::with_assist(resolved, caller, || {
+                    let mut reply = kernel.covering_tests(&target)?;
+                    if let Some(query) = args
+                        .assist_rank_permit
+                        .as_deref()
+                        .and_then(|permit| hook_rank_permit::consume(permit, &reply))
+                    {
+                        kernel.rank_hook_tests(&mut reply, &query);
+                    }
+                    Ok(reply)
+                })
+            },
+        )
         .await
     }
 
@@ -1913,7 +1933,9 @@ fn render<T: Serialize>(
                             serde_json::to_value(semantic).unwrap_or(serde_json::Value::Null)
                         });
                     }
-                    Err(error) if airk_kernel::retrieval_retry::read_retry_hint(&error).is_some() => {
+                    Err(error)
+                        if airk_kernel::retrieval_retry::read_retry_hint(&error).is_some() =>
+                    {
                         readiness_error = Some(error);
                     }
                     _ => {

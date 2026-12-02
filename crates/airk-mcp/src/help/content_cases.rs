@@ -103,25 +103,86 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
     // documents on 28 November 2026; `list_scopes` left with the MCP surface, question 22).
     for (topic, required) in [
         ("install-airk", vec!["Windows", "exit 11"]),
-        ("install-silent", vec!["--silent", "Windows", "Linux", "macOS", "--acknowledge-reset"]),
+        (
+            "install-silent",
+            vec![
+                "--silent",
+                "Windows",
+                "Linux",
+                "macOS",
+                "--acknowledge-reset",
+            ],
+        ),
         (
             "portable-setup",
-            vec!["service setup --portable --program", "--data", "--state", "--cache", "--logs", "without adding PATH"],
+            vec![
+                "service setup --portable --program",
+                "--data",
+                "--state",
+                "--cache",
+                "--logs",
+                "without adding PATH",
+            ],
         ),
         ("admin-what", vec!["single-use"]),
-        ("mcp", vec!["HTTP", "127.0.0.1", "no certificate to trust", "no token", "scope_required"]),
+        (
+            "mcp",
+            vec![
+                "HTTP",
+                "127.0.0.1",
+                "no certificate to trust",
+                "no token",
+                "scope_required",
+            ],
+        ),
         ("scope-default", vec!["airkctl scope default --workspace"]),
         ("connect-repair", vec!["agents repair"]),
         ("scope-which-index", vec!["scope_required", "MCP roots"]),
-        ("request-recovery", vec!["unknown outcome", "original", "identity"]),
+        (
+            "request-recovery",
+            vec!["unknown outcome", "original", "identity"],
+        ),
         (
             "model-stages",
-            vec!["MiniLM", "Focus", "Arbiter", "separate switches", "retired", "Qwen3-Reranker-0.6B", "Qwen3-1.7B"],
+            vec![
+                "MiniLM",
+                "Focus",
+                "Arbiter",
+                "separate switches",
+                "retired",
+                "Qwen3-Reranker-0.6B",
+                "Qwen3-1.7B",
+            ],
         ),
-        ("model-enrollment", vec!["off by default", "immutable-index", "excluded indexes", "gaps"]),
-        ("model-limits", vec!["selected versus active", "offline import", "no universal RAM minimum"]),
-        ("usage-report", vec!["1..30 days", "31-day request refuses", "decimal strings"]),
-        ("index-health", vec!["not readable: no index set", "memberships", "Publication identity"]),
+        (
+            "model-enrollment",
+            vec![
+                "off by default",
+                "immutable-index",
+                "excluded indexes",
+                "gaps",
+            ],
+        ),
+        (
+            "model-limits",
+            vec![
+                "selected versus active",
+                "offline import",
+                "no universal RAM minimum",
+            ],
+        ),
+        (
+            "usage-report",
+            vec!["1..30 days", "31-day request refuses", "decimal strings"],
+        ),
+        (
+            "index-health",
+            vec![
+                "not readable: no index set",
+                "memberships",
+                "Publication identity",
+            ],
+        ),
     ] {
         let every = all_topics();
         let guide = every
