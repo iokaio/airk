@@ -4,11 +4,15 @@ use clap::Subcommand;
 use std::io::Write;
 
 #[cfg(windows)]
+mod acp;
+#[cfg(windows)]
 mod claims;
 #[cfg(windows)]
 mod claude;
 #[cfg(windows)]
 mod host;
+#[cfg(windows)]
+mod preview;
 #[cfg(windows)]
 mod protocol;
 #[cfg(all(windows, feature = "test-support"))]
@@ -18,6 +22,8 @@ mod standalone_canary;
 pub(crate) enum Command {
     /// Serve the private, framed channel for one authenticated Workbench view.
     Open,
+    /// List adapter destinations and available edit modes without starting a client.
+    Clients,
     /// Control children under the live coordinating agent.
     Agent {
         #[command(subcommand)]
@@ -164,6 +170,7 @@ impl Command {
         matches!(
             self,
             Self::Open
+                | Self::Clients
                 | Self::Agent { .. }
                 | Self::Chat { .. }
                 | Self::Send { .. }
@@ -238,6 +245,20 @@ pub(crate) fn run(command: Command, output: &mut dyn Write) -> u8 {
         unreachable!("coordinator fixture must use an Agent command");
     };
     agent(action, output)
+}
+
+pub(crate) fn clients(output: &mut dyn Write) -> u8 {
+    use serde_json::json;
+    #[cfg(windows)]
+    let clients = acp::picker_clients();
+    #[cfg(not(windows))]
+    let clients: Vec<serde_json::Value> = Vec::new();
+    let reply = json!({"schema":"airk.workbench.clients/1","clients":clients});
+    if serde_json::to_writer(&mut *output, &reply).is_err() || writeln!(output).is_err() {
+        8
+    } else {
+        0
+    }
 }
 
 #[cfg(windows)]

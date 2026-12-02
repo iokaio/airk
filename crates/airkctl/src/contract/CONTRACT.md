@@ -190,6 +190,9 @@ a JSON null when no value is known.
 | --- | --- |
 | `hello {protocol,owner_kind}` | First frame only. Version 1 accepts `browser_page` and `vscode_panel`. After native and owner authentication it returns `hello {protocol,owner_id,lease_ms}` with `lease_ms` of 30,000. The [Decision 18 proposal](#terminal-owner-and-preview) adds `terminal_console` to this same protocol. |
 | `renew_owner {}` | `owner_renewed {lease_ms}` for the original live panel owner before expiry. Browser page renewal uses the versioned I3 page route. Invalid native or per-view binding, expiry and explicit closure have separate refusals below. |
+| `capabilities {}` | `capabilities {clients}`. Read the native client picker roster with current route availability, edit modes and billing disclosure. This read starts no adapter. |
+| `prepare_turn {conversation_id,draft,viewed_revision,captured_scope,adapter_id,working_directory,history,turn_kind,edit_mode}` | `turn_prepared {result,binding,billing}`. Run Core preparation for the native captured scope and resolve the approved adapter binding. This operation starts no adapter and grants no Send authority. |
+| `workbench_admission_claim {prepared:{conversation_id,click_id,packet_id,current_scope}}` | `workbench_admission_held {}`. Confirm the exact retained ready preview and the current selection on this owner channel. The host uses the same one-use admission ledger as native transfer. |
 | `workbench_admission_claim {transfer:{claim,expires_at_ms}}` | The authenticated native launcher supplies `airk.workbench.admission-claim/1` for this owner. Reply `workbench_admission_held {}`. This private method is outside `SessionMethod`. |
 | `workbench_admission_claim {scope_changed:{owner_generation,conversation_id}}` | The native issuer revokes pending claims for the conversation. Reply `workbench_admission_revoked {}`. |
 | `send {conversation_id,click_id,packet,adapter_id,history,turn_kind,edit_mode,allow_subagents}` | `turn {turn}`. `packet` is the complete frozen 1B request. `history` is `{kind:"fresh"}` or `{kind:"resume",vendor_session_id}`. `turn_kind` is `work` or `read_only`. `edit_mode` is `automatic`, `ask_before_editing`, or `read_only`. Propose Options and Help use `read_only` with child admission off. |
@@ -251,6 +254,78 @@ comparison does not establish in-root write authority. The private host
 retains vendor request IDs and the mapping from presentation option IDs to
 offered vendor responses.
 
+### Prepare, claim and send
+
+Use the generated `WorkbenchOwnerRequestFrame` and
+`WorkbenchOwnerOutputFrame` roots for the private `workbench open` stream.
+The outer frame ID correlates one request and reply. The I2 request
+bound is 192 KiB of JSON, including the draft and frame fields. Active output and
+permission events are available through `read`. Retain the last non-null
+cursor and reuse it when a read is empty. After Stop, read until the
+snapshot reports `stopped` or `stop_unconfirmed`. Renew on the bound panel
+channel before its lease ends. Treat EOF or replacement as a distinct
+owner and never replay an earlier Send. The terminal client uses this
+same sequence once its native `terminal_console` binding is available.
+
+On `capabilities`, preserve the client rows returned by the native picker.
+A row carries `adapter_id`, `adapter_version`, `destination`, nullable
+`executable`, `available`, `edit_modes`, nullable `status_label`,
+`write_root_enforced`, `children_available` and `billing`. Both this read
+and the standalone client picker use the same roster. Billing is
+`unknown` until there is a trustworthy account observation. The
+configured vendor destination identifies the route, not the billing
+terms of the current account. Discovery does not start an account probe.
+
+For `prepare_turn`, send an immutable 1B `TurnDraft`, its visible
+`viewed_revision` and the complete window-owned
+`SelectedScopeObservation` captured by the native W4 scope owner. Use the
+observation emitted by the scoped native read. A scope digest alone cannot
+stand in for the complete observation. Supply qualified origins from
+the admitted native reads in the draft. The draft's `read_scope_id` must
+equal the captured selection's `scope_identity`. The native owner checks
+the chosen adapter and mode, canonicalizes its configured executable and
+requested working directory, and requires the draft destination to match
+that configured route. It assigns a fresh packet ID and calls Core
+`freeze_turn`. Its reply carries the complete Core `TurnResult`, the
+native `WorkbenchAdmissionBinding` and `billing`. The binding provides
+the resolved executable, working directory, intended write folder and the
+route shown before confirmation. Read-only has an explicit null intended
+write folder. Core's blocked outcome has no packet. Prepare neither
+opens a vendor session nor creates a native job.
+
+The host retains at most one ready preview per conversation, up to 32
+conversations per owner. A `turn_prepared` reply supersedes the previous
+preview for that conversation, including a blocked result.
+Scope invalidation, owner close, lease expiry or owner loss discards the
+retained preview. Only the live native launcher can assert the captured
+and current W4 observations. The observations carry no authority outside
+that channel. The authenticated launcher holds the native
+selection fence while sampling the current observation and confirming
+the preview. On selection replacement, it sends `scope_changed` before
+claiming or sending under the new selection. The existing
+`scope_changed` operation invalidates both previews and held claims.
+
+After the person confirms the displayed binding and preview, send
+`workbench_admission_claim.prepared` with its `packet_id`, the new human
+`click_id` and the current window scope. The host requires the exact
+ready preview for that conversation and the exact captured scope. It
+constructs the private 1C claim from the retained packet and binding,
+reserves that click for this owner and consumes the preview on success.
+The resulting claim is covered by the same admission guard, including
+the earlier of five seconds and the owner lease, one-use consumption
+and no replacement-host replay. An absent or superseded preview, or
+changed scope, yields `workbench_packet_binding_mismatch`. Direct native
+claim transfer continues to use the existing 1C protocol.
+
+Use the exact `TurnResult.outcome.request` from the ready preview in
+`send` with the disclosed adapter, history, turn kind and edit mode.
+Set `allow_subagents:false` while child admission is unavailable. Do not
+re-run preparation or rebuild the attachment at Send. The host compares
+the complete request and binding against the held claim and releases
+only the original frozen content. The packet's attachment length,
+digest, omissions and included item IDs come from Core.
+[Core packet contract](../../../airk-core/src/workbench_packet/CONTRACT.md)
+
 ### Scoped trail read and I3 parity
 
 This additive `workbench-lifecycle/1` amendment uses the existing
@@ -299,6 +374,19 @@ requires the same native turn receipt and observation. Reconnect and
 owner's turn buffer.
 [Native observation owner](../../../airk-core/src/service_events/CONTRACT.md) ·
 [I3 delivery](../../../airk-https/src/admin_plane/CONTRACT.md#workbench-events-draft-for-wb-1e)
+
+### Client picker read
+
+`airkctl workbench clients` returns
+`{schema:"airk.workbench.clients/1",clients:[...]}` as one JSON line.
+Each row has `adapter_id`, `adapter_version`, `destination`, nullable
+`executable`, `available`, `edit_modes`, nullable `status_label`,
+`write_root_enforced`, `children_available` and `billing`. The mode values use the
+existing edit-mode enum. The read launches no adapter. Availability refers
+to the installed route and qualifying modes. Send still verifies the
+participant and effective mode. Unavailable clients have an empty edit mode
+list and their status label gives the reason or an alternative. An intended
+write folder stays advisory when enforcement is unverified.
 
 ### Coordinator command frames
 

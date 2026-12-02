@@ -83,6 +83,8 @@ fn prepare(root: &Path, scenario: &str) -> Prepared {
             environment,
             content: Vec::new(),
             require_subscription: false,
+            acp: None,
+            profile: None,
             fixture_args: Some(FIXTURE_ARGS.iter().map(|arg| (*arg).to_owned()).collect()),
             canary: None,
         },
@@ -572,6 +574,10 @@ fn claude_fixture_subprocess() {
     let role = std::env::var(FIXTURE_ROLE).expect("fixture role");
     let mut output = std::io::stderr().lock();
     let mut input = std::io::stdin().lock();
+    if role == "owner-loss-fixture" {
+        owner_loss_fixture(&mut output);
+        return;
+    }
     if role == "leaf" || role == "parent" {
         let _descendant = (role == "parent").then(|| start_fixture_descendant("leaf"));
         writeln!(output, "ready").unwrap();
@@ -584,6 +590,10 @@ fn claude_fixture_subprocess() {
         writeln!(output, "{frame}").unwrap();
         output.flush().unwrap();
     };
+    if role == "acp-approval" {
+        acp_fixture(&mut input, send);
+        return;
+    }
     let init = fixture_frame(&mut input).unwrap();
     assert_eq!(init["request"]["subtype"], "initialize");
     send(json!({"type":"control_response","response":{
@@ -644,15 +654,19 @@ fn claude_fixture_subprocess() {
             "type":"content_block_delta","delta":{"type":"text_delta","text":text},
         }})
     };
-    let _descendant = if role == "children" {
+    let _descendant = if matches!(role.as_str(), "children" | "children-approval") {
         let child = start_fixture_descendant("parent");
         send(delta("children ready"));
         Some(child)
     } else {
-        send(delta("streaming"));
+        send(delta(if role == "preview-echo" {
+            attachment
+        } else {
+            "streaming"
+        }));
         None
     };
-    if role == "approval" {
+    if matches!(role.as_str(), "approval" | "children-approval") {
         send(
             json!({"type":"control_request","request_id":"fake-write","session_id":session,"request":{
                 "subtype":"can_use_tool","tool_name":"Write","input":{
@@ -788,6 +802,8 @@ fn paid_haiku_canary_through_framed_host() {
                 environment: environment.clone(),
                 content: Vec::new(),
                 require_subscription: true,
+                acp: None,
+                profile: None,
                 fixture_args: None,
                 canary: Some(audit.clone()),
             },
@@ -938,4 +954,407 @@ fn start_fixture_descendant(role: &str) -> FixtureDescendant {
         .unwrap();
     assert_eq!(ready.trim_end(), "ready");
     FixtureDescendant(child)
+}
+
+#[test]
+fn acp_transfer_preserves_frozen_attachment_and_denies_only_on_human_answer() {
+    let temp = tempfile::tempdir().unwrap();
+    let policy = |_: TurnKey| {
+        let mut prepared = prepare(temp.path(), "acp-approval");
+        prepared.launch.acp = Some(acp::Client::Copilot);
+        Ok(prepared)
+    };
+    let mut host = Host::new(OwnerKind::VscodePanel, &policy).unwrap();
+    hello(&mut host, "vscode_panel");
+    let mut body = start_body(2);
+    body["send"]["adapter_id"] = json!("copilot");
+    assert_eq!(
+        request(&mut host, 9, body).unwrap()["turn"]["phase"],
+        "admitted"
+    );
+    wait_for_event(&mut host, |host| turn(host, 2).approval.is_some());
+    let permission = turn(&host, 2).approval.as_ref().unwrap().id;
+    assert_ne!(turn(&host, 2).snapshot.vendor_session_id.as_deref(), None);
+    assert_eq!(turn(&host, 2).snapshot.phase, Phase::WaitingForApproval);
+    assert!(!text_seen(&host, 2, "denial observed"));
+    assert!(
+        request(
+            &mut host,
+            10,
+            json!({"decide_permission":{
+                "conversation_id":identity(1),"click_id":identity(2),
+                "permission_id":permission,"choice_id":"deny",
+            }})
+        )
+        .is_none()
+    );
+    wait_for_event(&mut host, |host| {
+        host.settled() && text_seen(host, 2, "denial observed")
+    });
+    assert_eq!(turn(&host, 2).snapshot.stop_status, StopStatus::Stopped);
+    assert_eq!(
+        host.outcomes.last().unwrap()["outcome"]["status"],
+        "permission_relayed"
+    );
+}
+
+fn acp_fixture(input: &mut impl BufRead, mut send: impl FnMut(Value)) {
+    let init = fixture_frame(input).unwrap();
+    assert_eq!(init["method"], "initialize");
+    assert_eq!(init["params"]["clientCapabilities"], json!({}));
+    let reply = |id: &Value, result: Value| json!({"jsonrpc":"2.0","id":id,"result":result});
+    send(reply(&init["id"], json!({"protocolVersion":1})));
+    let new = fixture_frame(input).unwrap();
+    assert_eq!(new["method"], "session/new");
+    assert_eq!(new["params"]["mcpServers"], json!([]));
+    let root = PathBuf::from(new["params"]["cwd"].as_str().unwrap());
+    let session = "fixture-copilot-session";
+    send(reply(
+        &new["id"],
+        json!({
+            "sessionId":session,
+            "modes":{"currentModeId":"https://agentclientprotocol.com/protocol/session-modes#agent"},
+            "models":{"currentModelId":"mai-code-2"},
+            "configOptions":[{"id":"allow_all","currentValue":"off"}]
+        }),
+    ));
+    let prompt = fixture_frame(input).unwrap();
+    assert_eq!(prompt["method"], "session/prompt");
+    assert_eq!(prompt["params"]["sessionId"], session);
+    assert_eq!(prompt["params"]["prompt"][0]["text"], "fixture prompt");
+    assert_eq!(
+        prompt["params"]["prompt"][1]["text"]
+            .as_str()
+            .unwrap()
+            .as_bytes(),
+        snapshot("fixture prompt", FIXTURE_ROUTE)
+            .2
+            .attachment_bytes()
+    );
+    send(
+        json!({"jsonrpc":"2.0","id":37,"method":"session/request_permission","params":{
+            "sessionId":session,
+            "toolCall":{"kind":"edit","locations":[{"path":root.join("fixture.txt")}]},
+            "options":[{"kind":"allow_once","optionId":"fixtureAllow"},{"kind":"reject_once","optionId":"fixtureDeny"}],
+        }}),
+    );
+    let answer = fixture_frame(input).unwrap();
+    assert_eq!(
+        answer,
+        reply(
+            &json!(37),
+            json!({"outcome":{"outcome":"selected","optionId":"fixtureDeny"}})
+        )
+    );
+    send(
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":session,
+            "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"denial observed"}},
+        }}),
+    );
+    send(reply(&prompt["id"], json!({"stopReason":"end_turn"})));
+}
+
+#[test]
+fn twenty_windows_native_process_tree_cleanup_trials() {
+    // Take process handles while the fixture tree is live. PID enumeration
+    // after Stop cannot tell whether the original process actually settled.
+    for trial in 0..7 {
+        stop_trial(trial, false);
+    }
+    for trial in 7..14 {
+        killed_host_trial(trial);
+    }
+    for trial in 14..20 {
+        stop_trial(trial, true);
+    }
+}
+
+fn native_handles(pids: BTreeSet<u32>) -> Vec<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
+
+    assert!(
+        pids.len() >= 3,
+        "fixture must be a CLI, child and grandchild"
+    );
+    pids.into_iter()
+        .map(|pid| {
+            // SAFETY: this only takes a wait handle for a witnessed fixture
+            // member. It does not grant termination rights or signal a PID.
+            let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+            assert!(!handle.is_null(), "open fixture member {pid}");
+            unsafe { OwnedHandle::from_raw_handle(handle) }
+        })
+        .collect()
+}
+
+fn require_handles_signalled(handles: &[std::os::windows::io::OwnedHandle], trial: u8) {
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::WaitForSingleObject;
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    for handle in handles {
+        let remaining = deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis() as u32;
+        // SAFETY: an owned wait handle remains live throughout this call.
+        assert_eq!(
+            unsafe { WaitForSingleObject(handle.as_raw_handle(), remaining) },
+            WAIT_OBJECT_0,
+            "fixture process survived trial {trial}",
+        );
+    }
+}
+
+fn stop_trial(trial: u8, deny: bool) {
+    let temp = tempfile::tempdir().unwrap();
+    let role = if deny {
+        "children-approval"
+    } else {
+        "children"
+    };
+    let policy = |_: TurnKey| Ok(prepare(temp.path(), role));
+    let mut host = Host::new(OwnerKind::VscodePanel, &policy).unwrap();
+    hello(&mut host, "vscode_panel");
+    assert_eq!(
+        request(&mut host, 9, start_body(2)).unwrap()["status"],
+        "turn"
+    );
+    wait_for_event(&mut host, |host| text_seen(host, 2, "children ready"));
+    let handles = native_handles(native_members(&host, 2));
+    if deny {
+        wait_for_event(&mut host, |host| turn(host, 2).approval.is_some());
+        let id = turn(&host, 2).approval.as_ref().unwrap().id;
+        assert!(
+            request(
+                &mut host,
+                10,
+                json!({"decide_permission":{
+                    "conversation_id":identity(1),"click_id":identity(2),
+                    "permission_id":id,"choice_id":"deny"
+                }})
+            )
+            .is_none()
+        );
+        wait_for_event(&mut host, |host| text_seen(host, 2, "denied"));
+        assert!(!temp.path().join("denied-canary.txt").exists());
+    }
+    request(&mut host, 11, stop_body(2)).unwrap();
+    wait_for_event(&mut host, |host| host.settled());
+    assert_eq!(turn(&host, 2).snapshot.stop_status, StopStatus::Stopped);
+    require_handles_signalled(&handles, trial);
+}
+
+fn owner_loss_fixture(output: &mut impl Write) {
+    let root = std::env::current_dir().unwrap();
+    let policy = |_: TurnKey| Ok(prepare(&root, "children"));
+    let mut host = Host::new(OwnerKind::VscodePanel, &policy).unwrap();
+    hello(&mut host, "vscode_panel");
+    request(&mut host, 9, start_body(2)).unwrap();
+    wait_for_event(&mut host, |host| text_seen(host, 2, "children ready"));
+    writeln!(output, "{}", json!(native_members(&host, 2))).unwrap();
+    output.flush().unwrap();
+    // The test ends this host without running its Rust destructors.
+    loop {
+        thread::park();
+    }
+}
+
+fn composed_draft(root: &Path) -> Value {
+    let (scope, origin, _) = snapshot("fixture prompt", FIXTURE_ROUTE);
+    json!({"prepare_turn":{
+        "conversation_id":identity(1),
+        "draft":{
+            "revision":identity(89),"read_scope_id":scope.selection.scope_identity,
+            "destination":FIXTURE_ROUTE,"prompt":"fixture prompt","history":[],"skill":null,
+            "context_enabled":true,"attachment_budget_bytes":null,"evidence":[{
+                "id":identity(88),"origin":origin,"lines":null,"original_text":"fixture packet\r\nRésumé 🔎",
+                "edit":"original","removed":false,"pinned":true,
+            }],
+        },
+        "viewed_revision":identity(89),"captured_scope":scope,"adapter_id":"claude",
+        "working_directory":root,"history":{"kind":"fresh"},"turn_kind":"work",
+        "edit_mode":"ask_before_editing",
+    }})
+}
+
+fn prepared_claim(preview: &Value, scope: &Value) -> Value {
+    json!({"workbench_admission_claim":{"prepared":{
+        "conversation_id":identity(1),"click_id":identity(2),
+        "packet_id":preview["result"]["outcome"]["request"]["packet_id"],
+        "current_scope":scope,
+    }}})
+}
+
+fn fixture_preview_binding(
+    input: &WorkbenchPrepareTurn,
+) -> Result<WorkbenchAdmissionBinding, Refusal> {
+    let root = Path::new(&input.working_directory)
+        .canonicalize()
+        .map_err(|_| "workbench_route_unavailable")?;
+    let root = root
+        .to_str()
+        .ok_or("workbench_route_unavailable")?
+        .to_owned();
+    Ok(WorkbenchAdmissionBinding {
+        adapter_id: "claude".into(),
+        adapter_version: "fixture/1".into(),
+        executable: std::env::current_exe().unwrap().display().to_string(),
+        destination: FIXTURE_ROUTE.into(),
+        working_directory: root.clone(),
+        intended_write_folder: Some(root),
+        history: History::Fresh,
+        turn_kind: TurnKind::Work,
+        effective_edit_mode: EditMode::AskBeforeEditing,
+    })
+}
+
+#[test]
+fn preview_claim_and_send_keeps_the_exact_cli_attachment() {
+    use crate::contract::workbench_owner::WorkbenchOwnerReply;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut host = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();
+    host.preview_adapter = PreviewAdapter {
+        binding: fixture_preview_binding,
+        launch: |binding| Ok(prepare(Path::new(&binding.working_directory), "preview-echo").launch),
+    };
+    hello(&mut host, "vscode_panel");
+    let draft = composed_draft(root.path());
+    let scope = &draft["prepare_turn"]["captured_scope"];
+    let preview = request(&mut host, 9, draft.clone()).unwrap();
+    assert_eq!(preview["status"], "turn_prepared");
+    let _: WorkbenchOwnerReply =
+        serde_json::from_value(reply(identity(9), preview.clone())).unwrap();
+    assert_eq!(preview["billing"], "unknown");
+    let packet = &preview["result"]["outcome"]["request"];
+    let attachment = packet["attachment_utf8"].as_str().unwrap();
+    assert_eq!(
+        attachment.as_bytes(),
+        snapshot("fixture prompt", FIXTURE_ROUTE)
+            .2
+            .attachment_bytes()
+    );
+    assert_eq!(
+        preview["result"]["outcome"]["receipt"]["attachment_bytes"],
+        attachment.len()
+    );
+    host.tick(Instant::now());
+    assert!(host.turns.is_empty(), "Prepare admitted a vendor turn");
+
+    let mut send = start_body(2);
+    send["send"]["packet"] = packet.clone();
+    assert_eq!(
+        request(&mut host, 10, send.clone()).unwrap()["code"],
+        BINDING_MISMATCH
+    );
+    let claim = prepared_claim(&preview, scope);
+    assert_eq!(
+        request(&mut host, 11, claim.clone()).unwrap()["status"],
+        "workbench_admission_held"
+    );
+    assert_eq!(
+        request(&mut host, 12, claim).unwrap()["code"],
+        BINDING_MISMATCH
+    );
+    assert!(host.turns.is_empty(), "claim started a vendor turn");
+    let sent = request(&mut host, 13, send).unwrap();
+    assert_eq!(
+        sent["turn"]["receipt"]["packet_sha256"],
+        packet["packet_sha256"]
+    );
+    assert_eq!(sent["turn"]["receipt"]["packet_id"], packet["packet_id"]);
+    wait_for_event(&mut host, |host| text_seen(host, 2, attachment));
+    let read = request(
+        &mut host,
+        14,
+        json!({"read":{
+            "conversation_id":identity(1),"click_id":identity(2)
+        }}),
+    )
+    .unwrap();
+    let _: WorkbenchOwnerReply = serde_json::from_value(reply(identity(14), read)).unwrap();
+    request(&mut host, 15, stop_body(2)).unwrap();
+    wait_for_event(&mut host, |host| host.settled());
+}
+
+#[test]
+fn blocked_prepare_and_scope_change_discard_old_previews_without_a_launch() {
+    let root = tempfile::tempdir().unwrap();
+    let mut host = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();
+    host.preview_adapter = PreviewAdapter {
+        binding: fixture_preview_binding,
+        launch: |_| panic!("a preparation invoked the adapter launcher"),
+    };
+    hello(&mut host, "vscode_panel");
+    let draft = composed_draft(root.path());
+    let scope = &draft["prepare_turn"]["captured_scope"];
+    let first = request(&mut host, 9, draft.clone()).unwrap();
+    let mut changed_scope = scope.clone();
+    changed_scope["selection"]["catalog_revision"] = json!(2);
+    assert_eq!(
+        request(&mut host, 10, prepared_claim(&first, &changed_scope)).unwrap()["code"],
+        BINDING_MISMATCH
+    );
+    let mut stale = draft.clone();
+    stale["prepare_turn"]["viewed_revision"] = json!(identity(92));
+    let blocked = request(&mut host, 11, stale).unwrap();
+    assert_eq!(blocked["result"]["outcome"]["reason"], "stale_preview");
+    assert_eq!(
+        request(&mut host, 12, prepared_claim(&first, scope)).unwrap()["code"],
+        BINDING_MISMATCH
+    );
+    let current = request(&mut host, 13, draft.clone()).unwrap();
+    let owner = host.owner_id;
+    assert_eq!(
+        request(
+            &mut host,
+            14,
+            json!({"workbench_admission_claim":{"scope_changed":{
+                "owner_generation":owner,"conversation_id":identity(1)
+            }}})
+        )
+        .unwrap()["status"],
+        "workbench_admission_revoked"
+    );
+    assert_eq!(
+        request(&mut host, 15, prepared_claim(&current, scope)).unwrap()["code"],
+        BINDING_MISMATCH
+    );
+
+    let fresh = request(&mut host, 16, draft.clone()).unwrap();
+    let mut replacement = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();
+    hello(&mut replacement, "vscode_panel");
+    assert_eq!(
+        request(&mut replacement, 17, prepared_claim(&fresh, scope)).unwrap()["code"],
+        BINDING_MISMATCH
+    );
+    assert!(host.turns.is_empty() && replacement.turns.is_empty());
+}
+
+fn killed_host_trial(trial: u8) {
+    let temp = tempfile::tempdir().unwrap();
+    let mut owner = FixtureDescendant(
+        Command::new(std::env::current_exe().unwrap())
+            .args(FIXTURE_ARGS)
+            .env(FIXTURE_ROLE, "owner-loss-fixture")
+            .current_dir(temp.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let diagnostics = owner.0.stderr.take().unwrap();
+    let (sender, receiver) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        let mut line = String::new();
+        let _ = BufReader::new(diagnostics).read_line(&mut line);
+        let _ = sender.send(line);
+    });
+    let pids = receiver.recv_timeout(Duration::from_secs(8)).unwrap();
+    let handles = native_handles(serde_json::from_str(&pids).unwrap());
+    owner.0.kill().unwrap();
+    owner.0.wait().unwrap();
+    require_handles_signalled(&handles, trial);
 }

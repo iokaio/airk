@@ -132,6 +132,38 @@ of teardown. Until the real handshake succeeds, Codex is unavailable in
 Workbench and can offer Open in terminal or Copy verified prompt and attachment.
 [Phase 0 probe matrix](../../../../docs/Workbench-v2/phase0/client-matrix.md)
 
+### ACP clients
+
+The Windows host uses a private JSON-RPC 2.0 stream inside the same guarded
+job. Negotiate ACP version 1, open a fresh session at the approved working
+directory with no MCP servers, and send the approved prompt and frozen
+attachment as ordered text blocks. Keep the exact attachment text. ACP
+filesystem and terminal delegation are disabled on the host side. Check
+model and edit mode before dispatch. A new mode needs both the method reply
+and an attributable effective-mode observation. Refuse resume until the
+adapter verifies its vendor session and history binding.
+
+Copilot uses MAI Code 2, an isolated sign-in state directory with the
+existing GitHub CLI credential route, and a fixed file-tool allowlist.
+Ask before editing requires Agent mode and manual permissions. Read-only
+uses the read tool subset. Automatic, assisted and allow-all policies are
+unavailable. Grok does not report an effective edit mode in its observed
+ACP session. Antigravity returned the effective mode through its mode configuration
+reply. A guarded Windows tool set and the sub-agent-off boundary still need
+qualification. The two adapters stay unavailable to Send. Codex
+remains disabled. The retained failed startup databases show a Codex
+rollout backfill in progress. Isolated configuration probes initialized
+with or without AIRK MCP. A dedicated Codex home can have its own thread
+history while preserving the user's existing profile.
+
+Process only output and permission messages for the confirmed session.
+Keep the vendor request ID and exact offered option IDs in host memory.
+For an in-root edit, a matching human answer may choose the offered
+allow-once option. Denial uses the offered reject-once option or the ACP
+cancelled outcome. Read-only, unidentified or foreign-session requests
+gain no write authority. Keep the user's answer pending until the
+original adapter writer confirms delivery. Close the exact job on Stop.
+
 ## Private data boundary
 
 Prompts, frozen packet bytes, streamed output text and permission decisions

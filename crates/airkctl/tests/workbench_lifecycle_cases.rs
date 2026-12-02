@@ -897,8 +897,12 @@ struct AdmissionClient {
 #[cfg(windows)]
 impl AdmissionClient {
     fn open() -> Self {
-        use std::{process::Stdio, sync::mpsc};
-        let mut process = launch_workbench(Stdio::piped(), Stdio::piped());
+        use std::process::Stdio;
+        Self::bind(launch_workbench(Stdio::piped(), Stdio::piped()))
+    }
+
+    fn bind(mut process: FixtureChild) -> Self {
+        use std::sync::mpsc;
         let input = process.0.stdin.take().unwrap();
         let mut output = process.0.stdout.take().unwrap();
         let (replies, receiver) = mpsc::sync_channel(1);
@@ -929,6 +933,8 @@ impl AdmissionClient {
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
         assert_eq!(frame["id"], id);
+        let _: airkctl::contract::workbench_owner::WorkbenchOwnerOutputFrame =
+            serde_json::from_value(frame.clone()).expect("generated owner frame matches runtime");
         frame["outcome"].clone()
     }
 
@@ -950,6 +956,68 @@ fn fixture_claim(owner: airk_core::identity::Incarnation) -> Value {
     let mut claim = vectors["transfers"][0]["claim"].clone();
     claim["owner_generation"] = json!(owner);
     claim
+}
+
+#[cfg(windows)]
+#[test]
+fn standalone_owner_prepares_and_holds_without_starting_an_agent() {
+    use std::{
+        os::windows::process::CommandExt,
+        process::{Command, Stdio},
+    };
+
+    let scratch = tempfile::tempdir().unwrap();
+    let executable = scratch
+        .path()
+        .join("npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+    std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
+    std::fs::write(&executable, b"provider executable path fixture").unwrap();
+    let process = FixtureChild(
+        Command::new(env!("CARGO_BIN_EXE_airkctl"))
+            .args(["workbench", "open"])
+            .env("APPDATA", scratch.path())
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let mut host = AdmissionClient::bind(process);
+    let capabilities = host.exchange(json!({"capabilities":{}}));
+    let claude = &capabilities["clients"][0];
+    assert_eq!(claude["adapter_id"], "claude");
+    assert_eq!(claude["available"], true);
+    assert_eq!(claude["billing"], "unknown");
+    let selected = fixture_claim(host.owner);
+    let scope = &selected["captured_scope"];
+    let reply = host.exchange(json!({"prepare_turn":{
+        "conversation_id":selected["conversation_id"],"viewed_revision":selected["click_id"],
+        "draft":{
+            "revision":selected["click_id"],"read_scope_id":scope["selection"]["scope_identity"],
+            "destination":claude["destination"],"prompt":"synthetic preview","history":[],
+            "skill":null,"context_enabled":false,"attachment_budget_bytes":null,"evidence":[],
+        },
+        "captured_scope":scope,"adapter_id":"claude","working_directory":scratch.path(),
+        "history":{"kind":"fresh"},"turn_kind":"read_only","edit_mode":"read_only",
+    }}));
+    assert_eq!(reply["status"], "turn_prepared");
+    assert_eq!(reply["binding"]["executable"], claude["executable"]);
+    assert!(reply["binding"]["intended_write_folder"].is_null());
+    assert_eq!(reply["result"]["outcome"]["request"]["attachment_utf8"], "");
+    assert_eq!(reply["result"]["outcome"]["receipt"]["attachment_bytes"], 0);
+    let claim = json!({"workbench_admission_claim":{"prepared":{
+        "conversation_id":selected["conversation_id"],"click_id":selected["click_id"],
+        "packet_id":reply["result"]["outcome"]["request"]["packet_id"],"current_scope":scope,
+    }}});
+    assert_eq!(host.exchange(claim)["status"], "workbench_admission_held");
+    assert_eq!(
+        host.exchange(json!({"read":{
+            "conversation_id":selected["conversation_id"],"click_id":selected["click_id"],
+        }}))["code"],
+        "workbench_turn_not_found"
+    );
+    host.close();
 }
 
 #[cfg(windows)]

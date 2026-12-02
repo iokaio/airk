@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Claude Code's bounded, private NDJSON stream and its exact Windows job.
-use super::protocol::{EditMode, History};
+use super::{
+    acp,
+    protocol::{EditMode, History},
+};
 use crate::contract::workbench_admission::WorkbenchAdmissionBinding;
 use airk_process::child_job::{AtomicJobChild, ChildJob};
 use serde_json::{Value, json};
@@ -32,6 +35,8 @@ pub(super) struct Launch {
     pub environment: BTreeMap<String, String>,
     pub content: Vec<String>,
     pub require_subscription: bool,
+    pub acp: Option<acp::Client>,
+    pub profile: Option<std::sync::Arc<tempfile::TempDir>>,
     #[cfg(test)]
     pub fixture_args: Option<Vec<String>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -41,27 +46,42 @@ pub(super) struct Launch {
 pub(super) const NATIVE_DESTINATION: &str = "Claude Code first-party subscription";
 pub(super) const ADAPTER_VERSION: &str = "claude-stream/1";
 
+pub(super) fn configured_executable(id: &str) -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA").map(PathBuf::from)?;
+    if !appdata.is_absolute() {
+        return None;
+    }
+    let relative = match id {
+        "claude" => "npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+        "copilot" => {
+            "npm/node_modules/@github/copilot/node_modules/@github/copilot-win32-x64/copilot.exe"
+        }
+        _ => return None,
+    };
+    let path = appdata.join(relative).canonicalize().ok()?;
+    path.is_file().then_some(path)
+}
+
+pub(super) fn configured_route(adapter: &str) -> Option<(&'static str, &'static str)> {
+    match adapter {
+        "claude" => Some((ADAPTER_VERSION, NATIVE_DESTINATION)),
+        "copilot" => Some((acp::ADAPTER_VERSION, acp::Client::Copilot.destination())),
+        _ => None,
+    }
+}
+
 pub(super) fn native_launch(
     binding: &WorkbenchAdmissionBinding,
 ) -> Result<Launch, super::claims::Refusal> {
     let unavailable = "workbench_route_unavailable";
-    if binding.adapter_id != "claude"
-        || binding.adapter_version != ADAPTER_VERSION
-        || binding.destination != NATIVE_DESTINATION
-    {
+    let acp = acp::Client::from_id(&binding.adapter_id);
+    let (implementation, destination) = configured_route(&binding.adapter_id).ok_or(unavailable)?;
+    if binding.adapter_version != implementation || binding.destination != destination {
         return Err(unavailable);
     }
-    let expected = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .ok_or(unavailable)?
-        .join("npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe");
-    let executable = expected.canonicalize().map_err(|_| unavailable)?;
+    let executable = configured_executable(&binding.adapter_id).ok_or(unavailable)?;
     let requested = Path::new(&binding.executable);
-    if !expected.is_absolute()
-        || !executable.is_file()
-        || !requested.is_absolute()
-        || requested.canonicalize().ok().as_ref() != Some(&executable)
-    {
+    if !requested.is_absolute() || requested.canonicalize().ok().as_ref() != Some(&executable) {
         return Err(unavailable);
     }
     let cwd = Path::new(&binding.working_directory)
@@ -70,7 +90,7 @@ pub(super) fn native_launch(
     if !cwd.is_dir() {
         return Err(unavailable);
     }
-    let environment = std::env::vars_os()
+    let mut environment: BTreeMap<String, String> = std::env::vars_os()
         .filter_map(|(key, value)| {
             let key = key.into_string().ok()?;
             if !matches!(
@@ -94,6 +114,20 @@ pub(super) fn native_launch(
             value.into_string().ok().map(|value| (key, value))
         })
         .collect();
+    let profile = if acp.is_some() {
+        let profile = tempfile::Builder::new()
+            .prefix("airk-workbench-copilot-")
+            .tempdir()
+            .map_err(|_| unavailable)?;
+        environment.insert(
+            "COPILOT_HOME".into(),
+            profile.path().to_str().ok_or(unavailable)?.into(),
+        );
+        environment.insert("COPILOT_ENABLE_TGREP".into(), "0".into());
+        Some(std::sync::Arc::new(profile))
+    } else {
+        None
+    };
     #[cfg(feature = "test-support")]
     let canary = super::standalone_canary::for_launch(&cwd).map_err(|_| unavailable)?;
     Ok(Launch {
@@ -102,6 +136,8 @@ pub(super) fn native_launch(
         environment,
         content: Vec::new(),
         require_subscription: true,
+        acp,
+        profile,
         #[cfg(test)]
         fixture_args: None,
         #[cfg(feature = "test-support")]
@@ -124,6 +160,9 @@ impl Launch {
         #[cfg(test)]
         if let Some(args) = &self.fixture_args {
             return args.clone();
+        }
+        if self.acp == Some(acp::Client::Copilot) {
+            return acp::copilot_arguments(mode);
         }
         let (mode, tools) = match mode {
             EditMode::Automatic => ("acceptEdits", "Read,Glob,Grep,Edit,Write"),
@@ -194,6 +233,7 @@ pub(super) struct Link {
     job: ChildJob,
     tx: SyncSender<PendingWrite>,
     rx: Receiver<Event>,
+    _profile: Option<std::sync::Arc<tempfile::TempDir>>,
 }
 
 impl Link {
@@ -259,6 +299,7 @@ impl Link {
             job,
             tx: writer,
             rx: reader,
+            _profile: launch.profile.clone(),
         })
     }
 

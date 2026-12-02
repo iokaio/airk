@@ -54,13 +54,15 @@ pub struct HistoryEntry {
     pub text: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum HistoryChoice {
     Keep,
     Exclude,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct HistoryDraft {
     pub entry: HistoryEntry,
     pub choice: HistoryChoice,
@@ -73,24 +75,28 @@ pub struct VisibleSkill {
     pub text: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExcerptLines {
     pub first: u32,
     pub last: u32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum EvidenceEdit {
     Original,
     Trim { start: usize, end: usize },
     Replace(String),
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct EvidenceDraft {
     pub id: Incarnation,
     pub origin: QualifiedOrigin,
+    #[serde(deserialize_with = "nullable")]
+    #[schemars(required, schema_with = "nullable_schema::<ExcerptLines>")]
     pub lines: Option<ExcerptLines>,
     pub original_text: String,
     pub edit: EvidenceEdit,
@@ -98,15 +104,20 @@ pub struct EvidenceDraft {
     pub pinned: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TurnDraft {
     pub revision: Incarnation,
     pub read_scope_id: Sha256Digest,
     pub destination: String,
     pub prompt: String,
     pub history: Vec<HistoryDraft>,
+    #[serde(deserialize_with = "nullable")]
+    #[schemars(required, schema_with = "nullable_schema::<VisibleSkill>")]
     pub skill: Option<VisibleSkill>,
     pub context_enabled: bool,
+    #[serde(deserialize_with = "nullable")]
+    #[schemars(required, schema_with = "nullable_schema::<u32>")]
     pub attachment_budget_bytes: Option<u32>,
     pub evidence: Vec<EvidenceDraft>,
 }

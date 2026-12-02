@@ -19,6 +19,7 @@ pub(crate) use agent_entry::{Agent, Class, Entry, Scope, Transport};
 
 mod schema;
 pub mod workbench_admission;
+pub mod workbench_owner;
 pub use airk_core::service_events::workbench::WorkbenchTrailReadRequest;
 pub use schema::document as schema_document;
 

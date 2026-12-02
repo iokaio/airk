@@ -75,6 +75,8 @@ export type AgentMemberEvidence = {
 
 export type AgentSourceState = "current" | "moved" | "unchecked" | "indexed_only";
 
+export type BlockReason = "stale_preview" | "invalid_draft" | "oversized_pins" | "request_too_large";
+
 /**
  * The §6.4 classes, plus `unreadable` for a present file that could not be
  * read or parsed (it could hide a broken entry).
@@ -137,6 +139,30 @@ export type ErrorLine = {
 
 export type EventTopic = "status" | "jobs" | "assistance";
 
+export type EvidenceDraft = {
+    edit: EvidenceEdit;
+    id: Incarnation;
+    lines: ExcerptLines | null;
+    origin: QualifiedOrigin;
+    original_text: string;
+    pinned: boolean;
+    removed: boolean;
+};
+
+export type EvidenceEdit = "original" | {
+    trim: {
+        end: number;
+        start: number;
+    };
+} | {
+    replace: string;
+};
+
+export type ExcerptLines = {
+    first: number;
+    last: number;
+};
+
 /**
  * Process exit classes. The numeric codes are part of the contract.
  */
@@ -147,6 +173,13 @@ export type History = {
 } | {
     kind: "resume";
     vendor_session_id: string;
+};
+
+export type HistoryChoice = "keep" | "exclude";
+
+export type HistoryDraft = {
+    choice: HistoryChoice;
+    entry: HistoryEntry;
 };
 
 export type HistoryEntry = {
@@ -190,6 +223,26 @@ export type NativeAdminChunk = {
     total_bytes: number;
 };
 
+export type Omission = {
+    item_id: Incarnation;
+    reason: OmissionReason;
+    secret_rule: SecretRule | null;
+};
+
+export type OmissionReason = "user_removed" | "secret_redaction" | "budget";
+
+export type PacketReceipt = {
+    attachment_budget_bytes: number;
+    attachment_bytes: number;
+    context_enabled: boolean;
+    destination: string;
+    draft_revision: Incarnation;
+    included_item_ids: Array<Incarnation>;
+    omissions: Array<Omission>;
+    packet_id: Incarnation;
+    packet_sha256: Sha256Digest;
+};
+
 export type PairState = "exact" | "mismatch";
 
 export type PublicationMemberRef = {
@@ -214,6 +267,8 @@ export type RankedOrigin = {
 
 export type RequestSchema = "airk.workbench.turn-request/1";
 
+export type ResultSchema = "airk.workbench.turn-result/1";
+
 export type ResyncReason = "overflow" | "native_gap" | "service_restarted";
 
 export type RevisionEnvelope = {
@@ -236,6 +291,8 @@ export type ScopeSelectionObservation = {
     owner: SelectionOwnerKind;
     scope_identity: Sha256Digest;
 };
+
+export type SecretRule = "sensitive_path" | "private_key_marker" | "credential_key" | "credential_prefix";
 
 /**
  * Canonical public selection observation. The native owner retains the full
@@ -514,7 +571,32 @@ export type SharedBudgets = {
 
 export type Transport = "stdio" | "https";
 
+export type TurnDraft = {
+    attachment_budget_bytes: number | null;
+    context_enabled: boolean;
+    destination: string;
+    evidence: Array<EvidenceDraft>;
+    history: Array<HistoryDraft>;
+    prompt: string;
+    read_scope_id: Sha256Digest;
+    revision: Incarnation;
+    skill: VisibleSkill | null;
+};
+
 export type TurnKind = "work" | "read_only";
+
+export type TurnOutcome = {
+    receipt: PacketReceipt;
+    request: TurnRequest;
+    status: "ready";
+} | {
+    attachment_budget_bytes: number | null;
+    omissions: Array<Omission>;
+    pin_ids: Array<Incarnation>;
+    reason: BlockReason;
+    required_bytes: number | null;
+    status: "blocked";
+};
 
 /**
  * This exact value is supplied to the private host. The digest is over the
@@ -532,6 +614,11 @@ export type TurnRequest = {
     read_scope_id: Sha256Digest;
     schema: RequestSchema;
     skill: VisibleSkill | null;
+};
+
+export type TurnResult = {
+    outcome: TurnOutcome;
+    schema: ResultSchema;
 };
 
 /**
@@ -606,6 +693,13 @@ export type WorkbenchAdmissionControl = {
         expires_at_ms: number;
     };
 } | {
+    prepared: {
+        click_id: Incarnation;
+        conversation_id: Incarnation;
+        current_scope: SelectedScopeObservation;
+        packet_id: Incarnation;
+    };
+} | {
     scope_changed: {
         conversation_id: Incarnation;
         owner_generation: Incarnation;
@@ -618,6 +712,8 @@ export type WorkbenchAdmissionControl = {
 export type WorkbenchAdmissionRequest = {
     workbench_admission_claim: WorkbenchAdmissionControl;
 };
+
+export type WorkbenchBilling = "unknown";
 
 export type WorkbenchChildSnapshot = {
     adapter_id: string;
@@ -632,6 +728,19 @@ export type WorkbenchChildSnapshot = {
     uncertain_reason: WorkbenchUncertainReason | null;
     vendor_session_id: string | null;
     vendor_turn_id: string | null;
+};
+
+export type WorkbenchClientCapability = {
+    adapter_id: string;
+    adapter_version: string;
+    available: boolean;
+    billing: WorkbenchBilling;
+    children_available: boolean;
+    destination: string;
+    edit_modes: Array<EditMode>;
+    executable: string | null;
+    status_label: string | null;
+    write_root_enforced: boolean;
 };
 
 export type WorkbenchEditMode = "automatic" | "ask_before_editing" | "read_only";
@@ -665,12 +774,137 @@ export type WorkbenchOwnerEvent = {
     kind: "child";
 };
 
+export type WorkbenchOwnerEventFrame = {
+    event: WorkbenchOwnerEvent;
+};
+
+export type WorkbenchOwnerKind = "browser_page" | "vscode_panel";
+
+export type WorkbenchOwnerOutcome = {
+    lease_ms: number;
+    owner_id: Incarnation;
+    protocol: number;
+    status: "hello";
+} | {
+    lease_ms: number;
+    status: "owner_renewed";
+} | {
+    clients: Array<WorkbenchClientCapability>;
+    status: "capabilities";
+} | {
+    billing: WorkbenchBilling;
+    binding: WorkbenchAdmissionBinding;
+    result: TurnResult;
+    status: "turn_prepared";
+} | {
+    status: "workbench_admission_held";
+} | {
+    status: "workbench_admission_revoked";
+} | {
+    status: "turn";
+    turn: WorkbenchTurnSnapshot;
+} | {
+    events: Array<WorkbenchOwnerEvent>;
+    gap: boolean;
+    next_cursor: WorkbenchTurnCursor | null;
+    status: "turn_read";
+    turn: WorkbenchTurnSnapshot;
+} | {
+    permission_id: Incarnation;
+    status: "permission_relayed";
+} | {
+    child: WorkbenchChildSnapshot;
+    status: "child";
+} | {
+    status: "owner_closed";
+} | {
+    code: string;
+    retryable: boolean;
+    status: "refused";
+};
+
+export type WorkbenchOwnerOutputFrame = WorkbenchOwnerReply | WorkbenchOwnerEventFrame;
+
+export type WorkbenchOwnerReply = {
+    id: Incarnation;
+    outcome: WorkbenchOwnerOutcome;
+};
+
+export type WorkbenchOwnerRequest = {
+    hello: {
+        owner_kind: WorkbenchOwnerKind;
+        protocol: number;
+    };
+} | {
+    renew_owner: {
+    };
+} | {
+    capabilities: {
+    };
+} | {
+    prepare_turn: WorkbenchPrepareTurn;
+} | {
+    workbench_admission_claim: WorkbenchAdmissionControl;
+} | {
+    send: WorkbenchSendTurn;
+} | {
+    read: {
+        click_id: Incarnation;
+        conversation_id: Incarnation;
+        cursor?: WorkbenchTurnCursor | null;
+    };
+} | {
+    decide_permission: {
+        choice_id: string;
+        click_id: Incarnation;
+        conversation_id: Incarnation;
+        permission_id: Incarnation;
+    };
+} | {
+    stop: {
+        child_id?: Incarnation | null;
+        click_id: Incarnation;
+        conversation_id: Incarnation;
+    };
+} | {
+    close_owner: {
+    };
+};
+
+export type WorkbenchOwnerRequestFrame = {
+    id: Incarnation;
+    request: WorkbenchOwnerRequest;
+};
+
 export type WorkbenchPermissionOption = {
     choice_id: string;
     label: string;
 };
 
 export type WorkbenchPermissionResolution = "answered" | "expired" | "unresolved";
+
+export type WorkbenchPrepareTurn = {
+    adapter_id: string;
+    captured_scope: SelectedScopeObservation;
+    conversation_id: Incarnation;
+    draft: TurnDraft;
+    edit_mode: EditMode;
+    history: History;
+    turn_kind: TurnKind;
+    viewed_revision: Incarnation;
+    working_directory: string;
+};
+
+export type WorkbenchSendTurn = {
+    adapter_id: string;
+    allow_subagents: boolean;
+    click_id: Incarnation;
+    conversation_id: Incarnation;
+    edit_mode: EditMode;
+    history: History;
+    packet: TurnRequest;
+    turn_kind: TurnKind;
+};
 
 export type WorkbenchStopStatus = "not_started" | "running" | "stopping" | "stopped" | "stop_unconfirmed";
 

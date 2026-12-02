@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
+    acp,
     claims::{BINDING_MISMATCH, Claims, Refusal, TurnKey},
     claude::{self, Event, Launch, Link},
+    preview::{self, Previews},
     protocol::{
         Cursor, EditMode, History, OWNER_LEASE_MS, OWNER_PROTOCOL, OwnerKind, Phase, Receipt,
         Request, RequestFrame, SendTurn, StopStatus, Terminal, TurnKind, TurnSnapshot, Uncertain,
@@ -10,7 +12,12 @@ use super::{
 };
 use crate::contract::{
     MAX_BUFFERED_EVENT_BYTES, MAX_BUFFERED_EVENTS, MAX_REQUEST_FRAME_BYTES,
-    MAX_RESPONSE_FRAME_BYTES, workbench_admission::WorkbenchAdmissionControl,
+    MAX_RESPONSE_FRAME_BYTES,
+    workbench_admission::{
+        MAX_CLAIM_TTL_MS, WorkbenchAdmissionBinding, WorkbenchAdmissionControl,
+        native_claim_clock_ms,
+    },
+    workbench_owner::{WorkbenchBilling, WorkbenchOwnerOutcome, WorkbenchPrepareTurn},
 };
 use airk_core::{
     combined_reads::{QualifiedOrigin, SelectedScopeObservation},
@@ -49,6 +56,11 @@ struct Prepared {
 }
 
 type NativeAdmission<'a> = dyn Fn(TurnKey) -> Result<Prepared, Refusal> + 'a;
+
+struct PreviewAdapter {
+    binding: fn(&WorkbenchPrepareTurn) -> Result<WorkbenchAdmissionBinding, Refusal>,
+    launch: fn(&WorkbenchAdmissionBinding) -> Result<Launch, Refusal>,
+}
 
 fn pending_packet_owner(_: TurnKey) -> Result<Prepared, Refusal> {
     Err(BINDING_MISMATCH)
@@ -197,6 +209,8 @@ struct Host<'a> {
     expired: bool,
     admission: &'a NativeAdmission<'a>,
     claims: Claims,
+    previews: Previews,
+    preview_adapter: PreviewAdapter,
     turns: BTreeMap<TurnKey, Turn>,
     outcomes: Vec<Value>,
 }
@@ -215,6 +229,11 @@ impl<'a> Host<'a> {
             expired: false,
             admission,
             claims: Claims::default(),
+            previews: Previews::default(),
+            preview_adapter: PreviewAdapter {
+                binding: preview::binding,
+                launch: claude::native_launch,
+            },
             turns: BTreeMap::new(),
             outcomes: Vec::new(),
         })
@@ -238,6 +257,7 @@ impl<'a> Host<'a> {
     fn close(&mut self, now: Instant, owner_lost: bool) {
         self.closed = true;
         self.claims.close();
+        self.previews.clear();
         for turn in self.turns.values_mut().filter(|turn| turn.active()) {
             turn.stop(now, owner_lost, &mut self.outcomes);
         }
@@ -288,6 +308,10 @@ impl<'a> Host<'a> {
                 self.lease = now + Duration::from_millis(OWNER_LEASE_MS);
                 Ok(json!({"status":"owner_renewed","lease_ms":OWNER_LEASE_MS}))
             }
+            Request::Capabilities {} => outcome(WorkbenchOwnerOutcome::Capabilities {
+                clients: acp::picker_clients(),
+            }),
+            Request::PrepareTurn(input) => self.preview(*input),
             Request::WorkbenchAdmissionClaim(control) => self.admission_claim(*control, now),
             Request::Send(send) => self.send(*send, now),
             Request::Read {
@@ -339,6 +363,25 @@ impl<'a> Host<'a> {
         Some(result.unwrap_or_else(refusal))
     }
 
+    fn preview(&mut self, input: WorkbenchPrepareTurn) -> Result<Value, Refusal> {
+        if self.authenticated_kind != OwnerKind::VscodePanel {
+            return Err("workbench_owner_unverified");
+        }
+        check_route(
+            &input.adapter_id,
+            &input.history,
+            input.turn_kind,
+            input.edit_mode,
+        )?;
+        let binding = (self.preview_adapter.binding)(&input)?;
+        let result = self.previews.prepare(input, &binding)?;
+        outcome(WorkbenchOwnerOutcome::TurnPrepared {
+            result: Box::new(result),
+            binding: Box::new(binding),
+            billing: WorkbenchBilling::Unknown,
+        })
+    }
+
     fn admission_claim(
         &mut self,
         control: WorkbenchAdmissionControl,
@@ -356,6 +399,29 @@ impl<'a> Host<'a> {
                     .hold(*claim, self.owner_id, expires_at_ms, self.lease, now)?;
                 Ok(json!({"status":"workbench_admission_held"}))
             }
+            WorkbenchAdmissionControl::Prepared {
+                conversation_id,
+                click_id,
+                packet_id,
+                current_scope,
+            } => {
+                let claim = self.previews.claim(
+                    self.owner_id,
+                    conversation_id,
+                    click_id,
+                    packet_id,
+                    *current_scope,
+                )?;
+                self.claims.hold(
+                    claim,
+                    self.owner_id,
+                    native_claim_clock_ms().saturating_add(MAX_CLAIM_TTL_MS),
+                    self.lease,
+                    now,
+                )?;
+                self.previews.remove(conversation_id);
+                Ok(json!({"status":"workbench_admission_held"}))
+            }
             WorkbenchAdmissionControl::ScopeChanged {
                 owner_generation,
                 conversation_id,
@@ -364,6 +430,7 @@ impl<'a> Host<'a> {
                     return Err("workbench_owner_unverified");
                 }
                 self.claims.scope_changed(conversation_id);
+                self.previews.remove(conversation_id);
                 Ok(json!({"status":"workbench_admission_revoked"}))
             }
         }
@@ -388,19 +455,14 @@ impl<'a> Host<'a> {
         if self.turns.len() >= MAX_TURNS {
             return Err("workbench_admission_capacity");
         }
-        if input.adapter_id != "claude" {
-            return Err("workbench_route_unavailable");
-        }
-        if (input.turn_kind == TurnKind::ReadOnly) != (input.edit_mode == EditMode::ReadOnly) {
-            return Err("workbench_edit_mode_unavailable");
-        }
+        check_route(
+            &input.adapter_id,
+            &input.history,
+            input.turn_kind,
+            input.edit_mode,
+        )?;
         if input.allow_subagents {
             return Err("workbench_subagents_off");
-        }
-        if let History::Resume { vendor_session_id } = &input.history
-            && !valid_id(vendor_session_id)
-        {
-            return Err("workbench_history_binding_mismatch");
         }
         let prepared = self.prepare(&input, now)?;
         let turn = Turn::admit(self.owner_id, input, prepared, now)?;
@@ -432,7 +494,7 @@ impl<'a> Host<'a> {
                 ConversationScope::capture(claim.captured_scope, binding.working_directory.clone())
                     .map_err(|_| mismatch)?;
             Prepared {
-                launch: claude::native_launch(&binding)?,
+                launch: (self.preview_adapter.launch)(&binding)?,
                 confirmed: claim.packet,
                 conversation,
                 current_scope: claim.current_scope,
@@ -469,11 +531,17 @@ impl<'a> Host<'a> {
     }
 }
 
+enum PermissionReply {
+    Claude(Value),
+    Acp(acp::Permission),
+}
+
 struct Approval {
     id: Incarnation,
     vendor_id: String,
-    input: Value,
+    path: Option<String>,
     can_allow: bool,
+    reply: PermissionReply,
 }
 
 struct PendingAnswer {
@@ -487,6 +555,7 @@ struct Turn {
     snapshot: TurnSnapshot,
     prepared: Option<Launch>,
     link: Option<Link>,
+    acp: Option<acp::Session>,
     cwd: PathBuf,
     approval: Option<Approval>,
     answer: Option<PendingAnswer>,
@@ -539,6 +608,7 @@ impl Turn {
                 stop_status: StopStatus::NotStarted,
             },
             cwd: prepared.launch.cwd.clone(),
+            acp: prepared.launch.acp.map(acp::Session::new),
             prepared: Some(prepared.launch),
             link: None,
             approval: None,
@@ -639,7 +709,12 @@ impl Turn {
         {
             match Link::spawn(launch, self.input.edit_mode, &self.input.history) {
                 Ok(link) => {
-                    let initialized = link.enqueue(claude::initialize(&self.init_id()), None);
+                    let initialize = if self.acp.is_some() {
+                        acp::initialize()
+                    } else {
+                        claude::initialize(&self.init_id())
+                    };
+                    let initialized = link.enqueue(initialize, None);
                     self.link = Some(link);
                     self.snapshot.stop_status = StopStatus::Running;
                     self.changed();
@@ -658,6 +733,9 @@ impl Turn {
                 .unwrap_or_default();
             for event in events {
                 match event {
+                    Event::Frame(frame) if self.acp.is_some() => {
+                        self.vendor_acp(&frame, now, outcomes)
+                    }
                     Event::Frame(frame) => self.vendor(frame, now, outcomes),
                     Event::Written { response_id } => {
                         if self
@@ -820,6 +898,74 @@ impl Turn {
         }
     }
 
+    fn vendor_acp(&mut self, frame: &Value, now: Instant, outcomes: &mut Vec<Value>) {
+        let update =
+            self.acp
+                .as_mut()
+                .expect("ACP session")
+                .update(frame, self.input.edit_mode, &self.cwd);
+        match update {
+            acp::Update::Ignore => {}
+            acp::Update::Send(frame) => self.send_vendor(frame, now, outcomes),
+            acp::Update::Ready(session) if !self.fenced => {
+                let Some(launch) = self.prepared.take() else {
+                    self.lost(now, outcomes);
+                    return;
+                };
+                self.snapshot.vendor_session_id = Some(session.clone());
+                self.fenced = true;
+                self.send_vendor(acp::prompt(&session, launch.content), now, outcomes);
+            }
+            acp::Update::Text(text) if self.fenced => {
+                self.acknowledge();
+                if self.snapshot.phase != Phase::WaitingForApproval {
+                    self.snapshot.phase = Phase::Streaming;
+                }
+                self.event(json!({"kind":"output","text":text}));
+            }
+            acp::Update::Permission(permission) if self.fenced => {
+                let vendor_id = permission.rpc_id.to_string();
+                let path = permission.path.clone();
+                let action = if permission.edit {
+                    "Edit"
+                } else {
+                    "Other tool"
+                };
+                let allow = permission.approve_once.is_some() && permission.edit;
+                self.present_permission(
+                    vendor_id,
+                    path,
+                    action,
+                    allow,
+                    PermissionReply::Acp(permission),
+                    now,
+                    outcomes,
+                );
+            }
+            acp::Update::Finished { failed } if self.fenced => {
+                self.acknowledge();
+                self.snapshot.phase = Phase::Terminal;
+                self.snapshot.terminal_kind = Some(if failed {
+                    Terminal::Failed
+                } else {
+                    Terminal::Completed
+                });
+                self.begin_drain(now, outcomes);
+            }
+            _ => self.lost(now, outcomes),
+        }
+    }
+
+    fn send_vendor(&mut self, frame: Value, now: Instant, outcomes: &mut Vec<Value>) {
+        if !self
+            .link
+            .as_ref()
+            .is_some_and(|link| link.enqueue(frame, None))
+        {
+            self.lost(now, outcomes);
+        }
+    }
+
     fn acknowledge(&mut self) {
         if !self.acknowledged {
             self.acknowledged = true;
@@ -829,6 +975,42 @@ impl Turn {
     }
 
     fn permission(&mut self, frame: &Value, now: Instant, outcomes: &mut Vec<Value>) {
+        let Some(vendor_id) = frame["request_id"].as_str().filter(|value| valid_id(value)) else {
+            self.lost(now, outcomes);
+            return;
+        };
+        let request = &frame["request"];
+        let path = request["input"]["file_path"]
+            .as_str()
+            .filter(|value| valid_id(value))
+            .map(str::to_owned);
+        let action = match request["tool_name"].as_str() {
+            Some("Write") => "Write",
+            Some("Edit") => "Edit",
+            _ => "Other tool",
+        };
+        self.present_permission(
+            vendor_id.into(),
+            path,
+            action,
+            matches!(action, "Write" | "Edit"),
+            PermissionReply::Claude(request["input"].clone()),
+            now,
+            outcomes,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn present_permission(
+        &mut self,
+        vendor_id: String,
+        path: Option<String>,
+        action: &str,
+        offers_allow: bool,
+        reply: PermissionReply,
+        now: Instant,
+        outcomes: &mut Vec<Value>,
+    ) {
         if self.approval.is_some()
             || self.answer.is_some()
             || self.input.edit_mode != EditMode::AskBeforeEditing
@@ -836,35 +1018,25 @@ impl Turn {
             self.lost(now, outcomes);
             return;
         }
-        let Some(vendor_id) = frame["request_id"].as_str().filter(|value| valid_id(value)) else {
-            self.lost(now, outcomes);
-            return;
-        };
         let Ok(id) = new_id() else {
             self.lost(now, outcomes);
             return;
         };
         self.acknowledge();
-        let request = &frame["request"];
-        let path = request["input"]["file_path"]
-            .as_str()
-            .filter(|value| valid_id(value));
-        let action = match request["tool_name"].as_str() {
-            Some("Write") => "Write",
-            Some("Edit") => "Edit",
-            _ => "Other tool",
-        };
-        let outside = path.and_then(|value| outside_root(Path::new(value), &self.cwd));
-        let can_allow = outside == Some(false) && matches!(action, "Write" | "Edit");
+        let outside = path
+            .as_deref()
+            .and_then(|value| outside_root(Path::new(value), &self.cwd));
+        let can_allow = outside == Some(false) && offers_allow;
         let mut options = vec![json!({"choice_id":"deny","label":"Deny"})];
         if can_allow {
             options.push(json!({"choice_id":"allow","label":"Allow once"}));
         }
         self.approval = Some(Approval {
             id,
-            vendor_id: vendor_id.into(),
-            input: request["input"].clone(),
+            vendor_id,
+            path: path.clone(),
             can_allow,
+            reply,
         });
         self.snapshot.phase = Phase::WaitingForApproval;
         self.changed();
@@ -892,8 +1064,9 @@ impl Turn {
             "deny" => false,
             "allow"
                 if current.can_allow
-                    && current.input["file_path"]
-                        .as_str()
+                    && current
+                        .path
+                        .as_deref()
                         .and_then(|path| outside_root(Path::new(path), &self.cwd))
                         == Some(false) =>
             {
@@ -902,7 +1075,12 @@ impl Turn {
             _ => return Err("workbench_permission_choice_refused"),
         };
         let current = self.approval.take().ok_or("workbench_permission_stale")?;
-        let answer = claude::permission_reply(&current.vendor_id, &current.input, allow);
+        let answer = match &current.reply {
+            PermissionReply::Claude(input) => {
+                claude::permission_reply(&current.vendor_id, input, allow)
+            }
+            PermissionReply::Acp(permission) => permission.reply(allow),
+        };
         if !self
             .link
             .as_ref()
@@ -979,6 +1157,36 @@ impl Turn {
         }
         self.changed();
     }
+}
+
+fn check_route(
+    adapter_id: &str,
+    history: &History,
+    turn_kind: TurnKind,
+    edit_mode: EditMode,
+) -> Result<(), Refusal> {
+    if adapter_id != "claude" {
+        let client = acp::Client::from_id(adapter_id).ok_or("workbench_route_unavailable")?;
+        if !client.supported(edit_mode) {
+            return Err("workbench_edit_mode_unavailable");
+        }
+        if history != &History::Fresh {
+            return Err("workbench_history_binding_mismatch");
+        }
+    }
+    if (turn_kind == TurnKind::ReadOnly) != (edit_mode == EditMode::ReadOnly) {
+        return Err("workbench_edit_mode_unavailable");
+    }
+    if let History::Resume { vendor_session_id } = history
+        && !valid_id(vendor_session_id)
+    {
+        return Err("workbench_history_binding_mismatch");
+    }
+    Ok(())
+}
+
+fn outcome(value: WorkbenchOwnerOutcome) -> Result<Value, Refusal> {
+    serde_json::to_value(value).map_err(|_| "workbench_admission_unavailable")
 }
 
 fn valid_id(value: &str) -> bool {

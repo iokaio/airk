@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::contract::workbench_admission::WorkbenchAdmissionControl;
-pub(super) use crate::contract::workbench_admission::{EditMode, History, TurnKind};
+pub(super) use crate::contract::{
+    workbench_admission::{EditMode, History, TurnKind},
+    workbench_owner::{
+        WorkbenchOwnerKind as OwnerKind, WorkbenchOwnerRequest as Request,
+        WorkbenchOwnerRequestFrame as RequestFrame, WorkbenchSendTurn as SendTurn,
+    },
+};
 use airk_core::identity::{Incarnation, Sha256Digest};
-use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
+pub(super) use airk_core::service_events::workbench_lifecycle::WorkbenchTurnCursor as Cursor;
+use serde::Serialize;
 
 pub(super) const OWNER_PROTOCOL: u32 = 1;
 pub(super) const OWNER_LEASE_MS: u64 = 30_000;
@@ -12,82 +17,6 @@ pub(super) fn new_id() -> Result<Incarnation, &'static str> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).map_err(|_| "workbench_admission_unavailable")?;
     Ok(Incarnation::from_bytes(bytes))
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum OwnerKind {
-    BrowserPage,
-    VscodePanel,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct RequestFrame {
-    pub id: Incarnation,
-    pub request: Box<RawValue>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub(super) enum Request {
-    Hello {
-        protocol: u32,
-        owner_kind: OwnerKind,
-    },
-    RenewOwner {},
-    WorkbenchAdmissionClaim(Box<WorkbenchAdmissionControl>),
-    Send(Box<SendTurn>),
-    Read {
-        conversation_id: Incarnation,
-        click_id: Incarnation,
-        cursor: Option<Cursor>,
-    },
-    DecidePermission {
-        conversation_id: Incarnation,
-        click_id: Incarnation,
-        permission_id: Incarnation,
-        choice_id: String,
-    },
-    Stop {
-        conversation_id: Incarnation,
-        click_id: Incarnation,
-        child_id: Option<Incarnation>,
-    },
-    CloseOwner {},
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct SendTurn {
-    pub conversation_id: Incarnation,
-    pub click_id: Incarnation,
-    pub packet: Box<RawValue>,
-    pub adapter_id: String,
-    pub history: History,
-    pub turn_kind: TurnKind,
-    pub edit_mode: EditMode,
-    pub allow_subagents: bool,
-}
-
-impl SendTurn {
-    pub fn same_binding(&self, other: &Self) -> bool {
-        self.packet.get() == other.packet.get()
-            && self.adapter_id == other.adapter_id
-            && self.history == other.history
-            && self.turn_kind == other.turn_kind
-            && self.edit_mode == other.edit_mode
-            && self.allow_subagents == other.allow_subagents
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Cursor {
-    pub owner_id: Incarnation,
-    pub conversation_id: Incarnation,
-    pub click_id: Incarnation,
-    pub sequence: u32,
 }
 
 #[derive(Clone, Serialize)]

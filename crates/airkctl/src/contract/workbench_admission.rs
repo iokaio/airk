@@ -88,6 +88,12 @@ pub enum WorkbenchAdmissionControl {
         claim: Box<WorkbenchAdmissionClaim>,
         expires_at_ms: u64,
     },
+    Prepared {
+        conversation_id: Incarnation,
+        click_id: Incarnation,
+        packet_id: Incarnation,
+        current_scope: Box<SelectedScopeObservation>,
+    },
     ScopeChanged {
         owner_generation: Incarnation,
         conversation_id: Incarnation,

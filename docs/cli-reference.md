@@ -145,6 +145,7 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl workbench agent stop`](#airkctl-workbench-agent-stop)
 - [`airkctl workbench agent wait`](#airkctl-workbench-agent-wait)
 - [`airkctl workbench chat`](#airkctl-workbench-chat)
+- [`airkctl workbench clients`](#airkctl-workbench-clients)
 - [`airkctl workbench find`](#airkctl-workbench-find)
 - [`airkctl workbench help`](#airkctl-workbench-help)
 - [`airkctl workbench index`](#airkctl-workbench-index)
@@ -6331,6 +6332,7 @@ Usage: airkctl workbench [OPTIONS] <COMMAND>
 
 Commands:
   open       Serve the private, framed channel for one authenticated Workbench view
+  clients    List adapter destinations and available edit modes without starting a client
   agent      Control children under the live coordinating agent
   search     Search indexed passages with the native selection read
   find       Find definitions, uses or text with the combined code read
@@ -6702,6 +6704,44 @@ Options:
 
       --destination <DESTINATION>
           Proposed route to show in the draft preview. The host verifies the route before Send
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench clients
+
+```text
+List adapter destinations and available edit modes without starting a client
+
+Usage: airkctl workbench clients [OPTIONS]
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
           A registered project binding

@@ -19,6 +19,7 @@ mod tests;
 pub(super) fn run(cx: &mut Context, selection: Selection, action: WorkbenchCommand) -> u8 {
     match action {
         WorkbenchCommand::Open => crate::workbench::open(),
+        WorkbenchCommand::Clients => crate::workbench::clients(cx.io.stdout),
         WorkbenchCommand::Agent { action } => crate::workbench::agent(action, cx.io.stdout),
         WorkbenchCommand::Search { query, input } => {
             native_read(cx, selection, "airk_search", input, "query", query)
