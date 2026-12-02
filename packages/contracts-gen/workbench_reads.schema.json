@@ -1,0 +1,1661 @@
+{
+  "$defs": {
+    "Action": {
+      "enum": [
+        "read",
+        "edit",
+        "search"
+      ],
+      "type": "string"
+    },
+    "AssertionOutcome": {
+      "enum": [
+        "passed",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "Authority": {
+      "enum": [
+        "unverified"
+      ],
+      "type": "string"
+    },
+    "Capture": {
+      "enum": [
+        "outline",
+        "full_text"
+      ],
+      "type": "string"
+    },
+    "CaptureState": {
+      "enum": [
+        "complete",
+        "missing",
+        "truncated",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "CitationRelation": {
+      "enum": [
+        "reference",
+        "correction"
+      ],
+      "type": "string"
+    },
+    "Client": {
+      "enum": [
+        "claude_code",
+        "codex",
+        "copilot",
+        "grok",
+        "antigravity"
+      ],
+      "type": "string"
+    },
+    "ClientCoverage": {
+      "enum": [
+        "supported",
+        "unsupported",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "Completion": {
+      "enum": [
+        "finished_tests",
+        "build_failed",
+        "build_only",
+        "discovery_only",
+        "interrupted",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "CurrentSession": {
+      "enum": [
+        "current"
+      ],
+      "type": "string"
+    },
+    "Disposition": {
+      "enum": [
+        "request_owner_approval",
+        "offer_patch",
+        "hold_sign_off",
+        "accept_wording"
+      ],
+      "type": "string"
+    },
+    "EventKind": {
+      "enum": [
+        "command_launch",
+        "command_exit",
+        "agent_statement",
+        "output_assertion",
+        "file_action",
+        "test_receipt",
+        "gap"
+      ],
+      "type": "string"
+    },
+    "ExcerptState": {
+      "enum": [
+        "location_only",
+        "source_excerpt",
+        "edited_excerpt"
+      ],
+      "type": "string"
+    },
+    "ExecutionComparison": {
+      "additionalProperties": false,
+      "properties": {
+        "execution_id": {
+          "$ref": "#/$defs/WorkbenchId"
+        },
+        "output_check_event_ids": {
+          "items": {
+            "$ref": "#/$defs/WorkbenchId"
+          },
+          "type": "array"
+        },
+        "termination": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Termination"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "execution_id",
+        "termination",
+        "output_check_event_ids"
+      ],
+      "type": "object"
+    },
+    "Gap": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/GapKind"
+        }
+      },
+      "required": [
+        "kind",
+        "count"
+      ],
+      "type": "object"
+    },
+    "GapKind": {
+      "enum": [
+        "unsupported",
+        "completion_unknown",
+        "stream_interrupted",
+        "capture_truncated",
+        "out_of_root",
+        "revision_unavailable"
+      ],
+      "type": "string"
+    },
+    "IndexId": {
+      "pattern": "^idx_[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "LeadBasis": {
+      "enum": [
+        "related_open_not_witnessed"
+      ],
+      "type": "string"
+    },
+    "LeadCoverage": {
+      "enum": [
+        "complete",
+        "partial",
+        "unavailable"
+      ],
+      "type": "string"
+    },
+    "LineRange": {
+      "additionalProperties": false,
+      "properties": {
+        "first": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "first",
+        "last"
+      ],
+      "type": "object"
+    },
+    "Observation": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command_text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "execution_id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "kind": {
+              "const": "command_launch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "execution_id",
+            "command_text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "execution_id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "kind": {
+              "const": "command_exit",
+              "type": "string"
+            },
+            "termination": {
+              "$ref": "#/$defs/Termination"
+            }
+          },
+          "required": [
+            "kind",
+            "execution_id",
+            "termination"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "agent_statement",
+              "type": "string"
+            },
+            "statement_text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "statement_text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "check_id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "execution_id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "kind": {
+              "const": "output_assertion",
+              "type": "string"
+            },
+            "outcome": {
+              "$ref": "#/$defs/AssertionOutcome"
+            },
+            "output": {
+              "$ref": "#/$defs/SourceLocator"
+            }
+          },
+          "required": [
+            "kind",
+            "execution_id",
+            "check_id",
+            "output",
+            "outcome"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "$ref": "#/$defs/Action"
+            },
+            "kind": {
+              "const": "file_action",
+              "type": "string"
+            },
+            "source": {
+              "$ref": "#/$defs/SourceLocator"
+            }
+          },
+          "required": [
+            "kind",
+            "action",
+            "source"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "capture_state": {
+              "$ref": "#/$defs/CaptureState"
+            },
+            "completion": {
+              "$ref": "#/$defs/Completion"
+            },
+            "counts": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TestCounts"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "execution_id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "failing_names": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "test_receipt",
+              "type": "string"
+            },
+            "runner": {
+              "$ref": "#/$defs/Runner"
+            }
+          },
+          "required": [
+            "kind",
+            "execution_id",
+            "runner",
+            "completion",
+            "capture_state",
+            "counts",
+            "failing_names"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "gap",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ProjectedEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "disclosed_capture": {
+          "$ref": "#/$defs/Capture"
+        },
+        "row": {
+          "$ref": "#/$defs/TrailEvent"
+        },
+        "withheld_text": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "row",
+        "disclosed_capture",
+        "withheld_text"
+      ],
+      "type": "object"
+    },
+    "ReadGapKind": {
+      "enum": [
+        "undisclosed_text",
+        "source_scope_omitted",
+        "scan_limited"
+      ],
+      "type": "string"
+    },
+    "ReadOutcome": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TrailPage"
+        },
+        {
+          "$ref": "#/$defs/ReadRefusal"
+        }
+      ]
+    },
+    "ReadOutcome2": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WorkPage"
+        },
+        {
+          "$ref": "#/$defs/ReadRefusal"
+        }
+      ]
+    },
+    "ReadPath": {
+      "additionalProperties": false,
+      "properties": {
+        "source_relative_path": {
+          "type": "string"
+        },
+        "source_root_id": {
+          "$ref": "#/$defs/SourceRootId"
+        }
+      },
+      "required": [
+        "source_root_id",
+        "source_relative_path"
+      ],
+      "type": "object"
+    },
+    "ReadRefusal": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "const": "byte_limit",
+              "type": "string"
+            },
+            "required_bytes": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "reason",
+            "required_bytes"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "const": "cursor_expired",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ReadWork": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_bytes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "ref": {
+          "$ref": "#/$defs/WorkReadRef"
+        },
+        "view": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "ref"
+      ],
+      "type": "object"
+    },
+    "ReadWorkResult": {
+      "additionalProperties": false,
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/ReadOutcome2"
+        },
+        "schema": {
+          "$ref": "#/$defs/ReadWorkVersion"
+        }
+      },
+      "required": [
+        "schema",
+        "result"
+      ],
+      "type": "object"
+    },
+    "ReadWorkVersion": {
+      "enum": [
+        "airk.workbench.read-work/1"
+      ],
+      "type": "string"
+    },
+    "RecordClass": {
+      "enum": [
+        "conversation",
+        "brief",
+        "decision",
+        "selected_evidence",
+        "change_report",
+        "review_note",
+        "activity"
+      ],
+      "type": "string"
+    },
+    "RecordReference": {
+      "additionalProperties": false,
+      "properties": {
+        "class": {
+          "$ref": "#/$defs/RecordClass"
+        },
+        "id": {
+          "$ref": "#/$defs/WorkbenchId"
+        },
+        "locator": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceLocator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "class",
+        "id",
+        "locator"
+      ],
+      "type": "object"
+    },
+    "Recording": {
+      "enum": [
+        "on",
+        "off",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "RelatedLead": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "$ref": "#/$defs/LeadBasis"
+        },
+        "locator": {
+          "$ref": "#/$defs/SourceLocator"
+        }
+      },
+      "required": [
+        "locator",
+        "basis"
+      ],
+      "type": "object"
+    },
+    "Retention": {
+      "additionalProperties": false,
+      "properties": {
+        "expires_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/RetentionMode"
+        }
+      },
+      "required": [
+        "mode",
+        "expires_at_ms"
+      ],
+      "type": "object"
+    },
+    "RetentionMode": {
+      "enum": [
+        "days_90",
+        "until_removed"
+      ],
+      "type": "string"
+    },
+    "RevisionToken": {
+      "pattern": "^airk-r1:[0-9a-f]{32}:(0|[1-9][0-9]{0,19}):[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "Runner": {
+      "enum": [
+        "cargo",
+        "dotnet_test",
+        "pytest",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "SavedWorkBody": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "authority": {
+              "$ref": "#/$defs/Authority"
+            },
+            "class": {
+              "const": "decision",
+              "type": "string"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "class",
+            "text",
+            "authority",
+            "scope"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "const": "brief",
+              "type": "string"
+            },
+            "purpose": {
+              "type": "string"
+            },
+            "recipient": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "class",
+            "version",
+            "purpose",
+            "recipient",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "class": {
+              "const": "review_note",
+              "type": "string"
+            },
+            "disposition": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Disposition"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "class",
+            "text",
+            "author",
+            "disposition"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "const": "selected_evidence",
+              "type": "string"
+            },
+            "excerpt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "excerpt_state": {
+              "$ref": "#/$defs/ExcerptState"
+            },
+            "witnesses": {
+              "items": {
+                "$ref": "#/$defs/WitnessReference"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "class",
+            "excerpt",
+            "excerpt_state",
+            "witnesses"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SavedWorkRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "citations": {
+          "items": {
+            "$ref": "#/$defs/WorkCitation"
+          },
+          "type": "array"
+        },
+        "decision_owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "full_text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SavedWorkText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locator": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceLocator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "decision_owner",
+        "citations",
+        "locator",
+        "full_text"
+      ],
+      "type": "object"
+    },
+    "SavedWorkText": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "$ref": "#/$defs/SavedWorkBody"
+        },
+        "retention": {
+          "$ref": "#/$defs/Retention"
+        },
+        "saved_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "saved_at_ms",
+        "retention",
+        "body"
+      ],
+      "type": "object"
+    },
+    "SessionSelector": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CurrentSession"
+        },
+        {
+          "$ref": "#/$defs/WorkbenchId"
+        }
+      ]
+    },
+    "Sha256Digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "SourceLocator": {
+      "additionalProperties": false,
+      "properties": {
+        "content_sha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256Digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "index_id": {
+          "$ref": "#/$defs/IndexId"
+        },
+        "lines": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LineRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "publication": {
+          "$ref": "#/$defs/RevisionToken"
+        },
+        "source_relative_path": {
+          "type": "string"
+        },
+        "source_root_id": {
+          "$ref": "#/$defs/SourceRootId"
+        }
+      },
+      "required": [
+        "index_id",
+        "source_root_id",
+        "publication",
+        "source_relative_path",
+        "content_sha256",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "SourceRootId": {
+      "pattern": "^src_[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "Status": {
+      "enum": [
+        "observed",
+        "asserted"
+      ],
+      "type": "string"
+    },
+    "Termination": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "kind": {
+              "const": "exit",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "code"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "signal",
+              "type": "string"
+            },
+            "number": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "number"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "cancellation",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "timeout",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "TestCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "failed": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ignored": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "passed": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "passed",
+        "failed",
+        "ignored"
+      ],
+      "type": "object"
+    },
+    "TrailEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "capture": {
+          "$ref": "#/$defs/Capture"
+        },
+        "event": {
+          "$ref": "#/$defs/Observation"
+        },
+        "gaps": {
+          "items": {
+            "$ref": "#/$defs/Gap"
+          },
+          "type": "array"
+        },
+        "id": {
+          "$ref": "#/$defs/WorkbenchId"
+        },
+        "index_id": {
+          "$ref": "#/$defs/IndexId"
+        },
+        "observed_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "publication": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RevisionToken"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "retention": {
+          "$ref": "#/$defs/Retention"
+        },
+        "saved_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema": {
+          "$ref": "#/$defs/TrailVersion"
+        },
+        "sequence": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session_id": {
+          "$ref": "#/$defs/WorkbenchId"
+        },
+        "status": {
+          "$ref": "#/$defs/Status"
+        },
+        "turn_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "witness": {
+          "$ref": "#/$defs/Witness"
+        }
+      },
+      "required": [
+        "schema",
+        "id",
+        "index_id",
+        "session_id",
+        "turn_id",
+        "sequence",
+        "observed_at_ms",
+        "saved_at_ms",
+        "witness",
+        "status",
+        "capture",
+        "publication",
+        "gaps",
+        "retention",
+        "event"
+      ],
+      "type": "object"
+    },
+    "TrailPage": {
+      "additionalProperties": false,
+      "properties": {
+        "client_coverage": {
+          "$ref": "#/$defs/ClientCoverage"
+        },
+        "comparisons": {
+          "items": {
+            "$ref": "#/$defs/TurnComparison"
+          },
+          "type": "array"
+        },
+        "disclosed_capture": {
+          "$ref": "#/$defs/Capture"
+        },
+        "events": {
+          "items": {
+            "$ref": "#/$defs/ProjectedEvent"
+          },
+          "type": "array"
+        },
+        "gaps": {
+          "items": {
+            "$ref": "#/$defs/TrailReadGap"
+          },
+          "type": "array"
+        },
+        "index_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IndexId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lead_coverage": {
+          "$ref": "#/$defs/LeadCoverage"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recording": {
+          "$ref": "#/$defs/Recording"
+        },
+        "related_leads": {
+          "items": {
+            "$ref": "#/$defs/RelatedLead"
+          },
+          "type": "array"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/TrailStatus"
+        },
+        "summary": {
+          "$ref": "#/$defs/TrailSummary"
+        },
+        "supported_capture": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Capture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "status",
+        "index_id",
+        "session_id",
+        "recording",
+        "client_coverage",
+        "supported_capture",
+        "disclosed_capture",
+        "events",
+        "gaps",
+        "summary",
+        "comparisons",
+        "related_leads",
+        "lead_coverage",
+        "next_cursor"
+      ],
+      "type": "object"
+    },
+    "TrailQuery": {
+      "additionalProperties": false,
+      "properties": {
+        "capture": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Capture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kinds": {
+          "items": {
+            "$ref": "#/$defs/EventKind"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "limit": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_bytes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReadPath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionSelector"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "since": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "since_seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "until": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "TrailQueryResult": {
+      "additionalProperties": false,
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/ReadOutcome"
+        },
+        "schema": {
+          "$ref": "#/$defs/TrailQueryVersion"
+        }
+      },
+      "required": [
+        "schema",
+        "result"
+      ],
+      "type": "object"
+    },
+    "TrailQueryVersion": {
+      "enum": [
+        "airk.workbench.trail-query/1"
+      ],
+      "type": "string"
+    },
+    "TrailReadGap": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/TrailReadGapKind"
+        }
+      },
+      "required": [
+        "kind",
+        "count"
+      ],
+      "type": "object"
+    },
+    "TrailReadGapKind": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GapKind"
+        },
+        {
+          "$ref": "#/$defs/ReadGapKind"
+        }
+      ]
+    },
+    "TrailStatus": {
+      "enum": [
+        "found",
+        "empty",
+        "recording_off",
+        "unsupported_client",
+        "not_indexed",
+        "no_session"
+      ],
+      "type": "string"
+    },
+    "TrailSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "edited_locations": {
+          "items": {
+            "$ref": "#/$defs/SourceLocator"
+          },
+          "type": "array"
+        },
+        "test_receipt_event_ids": {
+          "items": {
+            "$ref": "#/$defs/WorkbenchId"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "edited_locations",
+        "test_receipt_event_ids"
+      ],
+      "type": "object"
+    },
+    "TrailVersion": {
+      "enum": [
+        "airk.workbench.trail-event/1"
+      ],
+      "type": "string"
+    },
+    "TurnComparison": {
+      "additionalProperties": false,
+      "properties": {
+        "asserted_event_ids": {
+          "items": {
+            "$ref": "#/$defs/WorkbenchId"
+          },
+          "type": "array"
+        },
+        "executions": {
+          "items": {
+            "$ref": "#/$defs/ExecutionComparison"
+          },
+          "type": "array"
+        },
+        "observed_event_ids": {
+          "items": {
+            "$ref": "#/$defs/WorkbenchId"
+          },
+          "type": "array"
+        },
+        "turn_id": {
+          "$ref": "#/$defs/WorkbenchId"
+        }
+      },
+      "required": [
+        "turn_id",
+        "asserted_event_ids",
+        "observed_event_ids",
+        "executions"
+      ],
+      "type": "object"
+    },
+    "Witness": {
+      "additionalProperties": false,
+      "properties": {
+        "client": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Client"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/WitnessKind"
+        },
+        "observation_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "client",
+        "observation_id"
+      ],
+      "type": "object"
+    },
+    "WitnessKind": {
+      "enum": [
+        "workbench_host",
+        "client_hook",
+        "client_stream",
+        "typed_receipt",
+        "agent"
+      ],
+      "type": "string"
+    },
+    "WitnessReference": {
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "$ref": "#/$defs/WorkbenchId"
+        }
+      },
+      "required": [
+        "event_id"
+      ],
+      "type": "object"
+    },
+    "WorkCitation": {
+      "additionalProperties": false,
+      "properties": {
+        "reference": {
+          "$ref": "#/$defs/RecordReference"
+        },
+        "relation": {
+          "$ref": "#/$defs/CitationRelation"
+        }
+      },
+      "required": [
+        "relation",
+        "reference"
+      ],
+      "type": "object"
+    },
+    "WorkDisclosureLevel": {
+      "enum": [
+        "titles_only",
+        "full_text"
+      ],
+      "type": "string"
+    },
+    "WorkPage": {
+      "additionalProperties": false,
+      "properties": {
+        "disclosure": {
+          "$ref": "#/$defs/WorkDisclosureLevel"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "record": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SavedWorkRecord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ref": {
+          "$ref": "#/$defs/WorkReadRef"
+        },
+        "references": {
+          "items": {
+            "$ref": "#/$defs/WorkTraceEntry"
+          },
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/$defs/WorkStatus"
+        },
+        "view": {
+          "$ref": "#/$defs/WorkView"
+        }
+      },
+      "required": [
+        "status",
+        "view",
+        "ref",
+        "disclosure",
+        "record",
+        "references",
+        "next_cursor"
+      ],
+      "type": "object"
+    },
+    "WorkReadClass": {
+      "enum": [
+        "decision",
+        "brief",
+        "review_note",
+        "selected_evidence"
+      ],
+      "type": "string"
+    },
+    "WorkReadRef": {
+      "additionalProperties": false,
+      "properties": {
+        "class": {
+          "$ref": "#/$defs/WorkReadClass"
+        },
+        "id": {
+          "$ref": "#/$defs/WorkbenchId"
+        }
+      },
+      "required": [
+        "class",
+        "id"
+      ],
+      "type": "object"
+    },
+    "WorkStatus": {
+      "enum": [
+        "found",
+        "expired",
+        "not_found"
+      ],
+      "type": "string"
+    },
+    "WorkTraceEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "reference": {
+          "$ref": "#/$defs/RecordReference"
+        },
+        "retained_locator": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceLocator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/WorkTraceStatus"
+        }
+      },
+      "required": [
+        "reference",
+        "retained_locator",
+        "status"
+      ],
+      "type": "object"
+    },
+    "WorkTraceStatus": {
+      "enum": [
+        "resolved",
+        "expired",
+        "missing",
+        "unresolved"
+      ],
+      "type": "string"
+    },
+    "WorkView": {
+      "enum": [
+        "detail",
+        "trace"
+      ],
+      "type": "string"
+    },
+    "WorkbenchId": {
+      "pattern": "^(?!0{32}$)[0-9a-f]{32}$",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "roots": [
+    "TrailQuery",
+    "ReadWork",
+    "TrailQueryResult",
+    "ReadWorkResult"
+  ],
+  "title": "AIRK Workbench read contract draft",
+  "workbench_reads_contract": 1
+}

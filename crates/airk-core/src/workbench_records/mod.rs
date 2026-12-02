@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native types for local Workbench payloads. The service admits callers and Store owns disk I/O.
 
+pub mod reads;
 mod record;
 mod strict_json;
 mod trail;
@@ -12,6 +13,7 @@ use crate::{
     identity::{Incarnation, RevisionToken, Sha256Digest, framed_digest},
     index_catalog::{IndexId, SourceRootId, relative_path},
 };
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 
 pub const MAX_EVENT_BYTES: usize = 65_536;
@@ -57,6 +59,10 @@ fn require(value: bool) -> Checked<()> {
     value.then_some(()).ok_or(FormatRefusal::InvalidPayload)
 }
 
+fn nullable_schema<T: JsonSchema>(generator: &mut SchemaGenerator) -> Schema {
+    generator.subschema_for::<Option<T>>()
+}
+
 fn nullable<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
@@ -89,6 +95,16 @@ pub fn payload_digest(schema: &str, bytes: &[u8]) -> Sha256Digest {
 #[serde(try_from = "Incarnation", into = "Incarnation")]
 pub struct WorkbenchId(Incarnation);
 
+impl JsonSchema for WorkbenchId {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "WorkbenchId".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({"type": "string", "pattern": "^(?!0{32}$)[0-9a-f]{32}$"})
+    }
+}
+
 impl TryFrom<Incarnation> for WorkbenchId {
     type Error = FormatRefusal;
 
@@ -120,7 +136,7 @@ impl std::fmt::Display for WorkbenchId {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Capture {
     Outline,
@@ -144,7 +160,7 @@ impl Capture {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RetentionMode {
     #[serde(rename = "days_90")]
@@ -177,11 +193,12 @@ impl RetentionMode {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Retention {
     pub mode: RetentionMode,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(required, schema_with = "nullable_schema::<u64>")]
     pub expires_at_ms: Option<u64>,
 }
 
@@ -195,14 +212,14 @@ impl Retention {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LineRange {
     pub first: u32,
     pub last: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SourceLocator {
     pub index_id: IndexId,
@@ -210,8 +227,10 @@ pub struct SourceLocator {
     pub publication: RevisionToken,
     pub source_relative_path: String,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(required, schema_with = "nullable_schema::<Sha256Digest>")]
     pub content_sha256: Option<Sha256Digest>,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(required, schema_with = "nullable_schema::<LineRange>")]
     pub lines: Option<LineRange>,
 }
 
@@ -223,5 +242,15 @@ impl SourceLocator {
                 && !self.source_relative_path.chars().any(char::is_control)
                 && self.lines.is_none_or(|r| r.first > 0 && r.last >= r.first),
         )
+    }
+}
+
+impl JsonSchema for SourceRootId {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "SourceRootId".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({"type": "string", "pattern": "^src_[0-9a-f]{32}$"})
     }
 }

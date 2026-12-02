@@ -1,0 +1,524 @@
+{
+  "schema": "airk.workbench.read-semantic-cases/1",
+  "roster": [
+    "find_code",
+    "related_code",
+    "airk_help",
+    "trail_query",
+    "read_work"
+  ],
+  "availability": [
+    {
+      "binding": {
+        "kind": "not_indexed"
+      },
+      "has_rows": false,
+      "expected": "not_indexed"
+    },
+    {
+      "binding": {
+        "kind": "no_session"
+      },
+      "has_rows": false,
+      "expected": "no_session"
+    },
+    {
+      "binding": {
+        "kind": "session",
+        "recording": "off",
+        "client": "supported"
+      },
+      "has_rows": false,
+      "expected": "recording_off"
+    },
+    {
+      "binding": {
+        "kind": "session",
+        "recording": "on",
+        "client": "unsupported"
+      },
+      "has_rows": false,
+      "expected": "unsupported_client"
+    },
+    {
+      "binding": {
+        "kind": "session",
+        "recording": "on",
+        "client": "supported"
+      },
+      "has_rows": false,
+      "expected": "empty"
+    },
+    {
+      "binding": {
+        "kind": "session",
+        "recording": "unknown",
+        "client": "unknown"
+      },
+      "has_rows": false,
+      "expected": "empty"
+    },
+    {
+      "binding": {
+        "kind": "session",
+        "recording": "off",
+        "client": "unsupported"
+      },
+      "has_rows": true,
+      "expected": "found"
+    }
+  ],
+  "queries": [
+    {
+      "args": {},
+      "expected": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "args": {
+        "session": "current",
+        "since": 1796150000002,
+        "until": 1796150000004
+      },
+      "expected": [
+        2,
+        3
+      ]
+    },
+    {
+      "args": {
+        "session": "0000000000000000000000000000000d",
+        "since_seq": 2,
+        "kinds": [
+          "agent_statement",
+          "output_assertion"
+        ]
+      },
+      "expected": [
+        3,
+        4
+      ]
+    },
+    {
+      "args": {
+        "path": {
+          "source_root_id": "src_0000000000000000000000000000000c",
+          "source_relative_path": "tests/fixtures/report.docx"
+        }
+      },
+      "expected": [
+        4
+      ]
+    },
+    {
+      "args": {
+        "path": {
+          "source_root_id": "src_00000000000000000000000000000063",
+          "source_relative_path": "tests/fixtures/report.docx"
+        }
+      },
+      "expected": []
+    },
+    {
+      "args": {
+        "since_seq": 2,
+        "since": 1796150000001
+      },
+      "expected": null
+    },
+    {
+      "args": {
+        "since": 5,
+        "until": 5
+      },
+      "expected": null
+    },
+    {
+      "args": {
+        "since_seq": 9007199254740992
+      },
+      "expected": null
+    },
+    {
+      "args": {
+        "kinds": [
+          "file_action",
+          "file_action"
+        ]
+      },
+      "expected": null
+    },
+    {
+      "args": {
+        "kinds": []
+      },
+      "expected": null
+    },
+    {
+      "args": {
+        "path": {
+          "source_root_id": "src_0000000000000000000000000000000c",
+          "source_relative_path": "../private"
+        }
+      },
+      "expected": null
+    },
+    {
+      "args": {
+        "path": {
+          "source_root_id": "src_0000000000000000000000000000000c",
+          "source_relative_path": "D:/private"
+        }
+      },
+      "expected": null
+    },
+    {
+      "args": {
+        "limit": 0
+      },
+      "expected": null
+    },
+    {
+      "args": {
+        "limit": 101
+      },
+      "expected": null
+    },
+    {
+      "args": {
+        "max_bytes": 4095
+      },
+      "expected": null
+    },
+    {
+      "args": {
+        "max_bytes": 65537
+      },
+      "expected": null
+    },
+    {
+      "args": {
+        "cursor": ""
+      },
+      "expected": null
+    }
+  ],
+  "cursor": [
+    {
+      "left": {},
+      "right": {
+        "session": "current",
+        "capture": "outline",
+        "limit": 50,
+        "max_bytes": 32768,
+        "cursor": "sealed-test-token"
+      },
+      "same": true
+    },
+    {
+      "left": {
+        "kinds": [
+          "command_exit",
+          "command_launch"
+        ]
+      },
+      "right": {
+        "kinds": [
+          "command_launch",
+          "command_exit"
+        ]
+      },
+      "same": true
+    },
+    {
+      "left": {
+        "since_seq": 4
+      },
+      "right": {
+        "since_seq": 5
+      },
+      "same": false
+    },
+    {
+      "left": {},
+      "right": {
+        "max_bytes": 4096
+      },
+      "same": false
+    },
+    {
+      "left": {
+        "session": "current"
+      },
+      "right": {
+        "session": "0000000000000000000000000000000d"
+      },
+      "same": false
+    }
+  ],
+  "window_bytes": {
+    "limit": 50,
+    "max_bytes": 4096,
+    "fits_text_bytes": 4094,
+    "rejects_text_bytes": 4095
+  },
+  "execution": [
+    {
+      "prefix": 1,
+      "expected": {
+        "termination": null,
+        "output_checked": false
+      }
+    },
+    {
+      "prefix": 2,
+      "expected": {
+        "termination": {
+          "kind": "exit",
+          "code": 0
+        },
+        "output_checked": false
+      }
+    },
+    {
+      "prefix": 3,
+      "expected": {
+        "termination": {
+          "kind": "exit",
+          "code": 0
+        },
+        "output_checked": false
+      }
+    },
+    {
+      "prefix": 4,
+      "expected": {
+        "termination": {
+          "kind": "exit",
+          "code": 0
+        },
+        "output_checked": true
+      }
+    }
+  ],
+  "turn": {
+    "asserted_event_ids": [
+      "00000000000000000000000000000003"
+    ],
+    "observed_event_ids": [
+      "00000000000000000000000000000001",
+      "00000000000000000000000000000002",
+      "00000000000000000000000000000004"
+    ]
+  },
+  "privacy": [
+    {
+      "name": "open_loopback_outline",
+      "requested": "full_text",
+      "admitted": "outline",
+      "safe": true,
+      "expected": {
+        "capture": "outline",
+        "withheld": true,
+        "text": null
+      }
+    },
+    {
+      "name": "private_full_text",
+      "requested": "full_text",
+      "admitted": "full_text",
+      "safe": true,
+      "expected": {
+        "capture": "full_text",
+        "withheld": false,
+        "text": "synthetic agent claim"
+      }
+    },
+    {
+      "name": "out_of_root_text_safety_unknown",
+      "requested": "full_text",
+      "admitted": "full_text",
+      "safe": false,
+      "expected": {
+        "capture": "outline",
+        "withheld": true,
+        "text": null
+      }
+    }
+  ],
+  "leads": [
+    {
+      "change": "none",
+      "open_witnessed": true
+    },
+    {
+      "change": "different_root_same_relative_name",
+      "open_witnessed": false
+    },
+    {
+      "change": "different_publication",
+      "open_witnessed": false
+    },
+    {
+      "change": "different_action",
+      "open_witnessed": false
+    }
+  ],
+  "work": [
+    {
+      "request": {
+        "ref": {
+          "class": "review_note",
+          "id": "00000000000000000000000000000014"
+        }
+      },
+      "record": 0,
+      "disclosed": true,
+      "roots": true,
+      "now_ms": 1810000000000,
+      "expected": "found"
+    },
+    {
+      "request": {
+        "ref": {
+          "class": "selected_evidence",
+          "id": "00000000000000000000000000000015"
+        },
+        "view": "trace"
+      },
+      "record": 1,
+      "disclosed": true,
+      "roots": true,
+      "now_ms": 1803925999999,
+      "expected": "found"
+    },
+    {
+      "request": {
+        "ref": {
+          "class": "selected_evidence",
+          "id": "00000000000000000000000000000015"
+        }
+      },
+      "record": 1,
+      "disclosed": true,
+      "roots": true,
+      "now_ms": 1803926000000,
+      "expected": "expired"
+    },
+    {
+      "request": {
+        "ref": {
+          "class": "selected_evidence",
+          "id": "00000000000000000000000000000015"
+        }
+      },
+      "record": 1,
+      "disclosed": false,
+      "roots": true,
+      "now_ms": 1803926000000,
+      "expected": "not_found"
+    },
+    {
+      "request": {
+        "ref": {
+          "class": "review_note",
+          "id": "00000000000000000000000000000014"
+        }
+      },
+      "record": 0,
+      "disclosed": true,
+      "roots": false,
+      "now_ms": 1810000000000,
+      "expected": "not_found"
+    },
+    {
+      "request": {
+        "ref": {
+          "class": "decision",
+          "id": "00000000000000000000000000000015"
+        }
+      },
+      "record": 1,
+      "disclosed": true,
+      "roots": true,
+      "now_ms": 1803925999999,
+      "expected": "not_found"
+    },
+    {
+      "request": {
+        "ref": {
+          "class": "selected_evidence",
+          "id": "00000000000000000000000000000015"
+        }
+      },
+      "record": null,
+      "disclosed": true,
+      "roots": true,
+      "now_ms": 1810000000000,
+      "expected": "not_found"
+    }
+  ],
+  "invalid_work": [
+    {
+      "ref": {
+        "class": "conversation",
+        "id": "00000000000000000000000000000015"
+      }
+    },
+    {
+      "ref": {
+        "class": "selected_evidence",
+        "id": "00000000000000000000000000000015"
+      },
+      "view": "detail",
+      "cursor": "opaque"
+    },
+    {
+      "ref": {
+        "class": "selected_evidence",
+        "id": "00000000000000000000000000000015"
+      },
+      "disclosure": "owner"
+    },
+    {
+      "ref": {
+        "class": "selected_evidence",
+        "id": "00000000000000000000000000000015"
+      },
+      "limit": 0
+    }
+  ],
+  "native_names": {
+    "trail_query": "airk_trail_query",
+    "read_work": "airk_read_work"
+  },
+  "outside_root_location_released": false,
+  "strict_trail": [
+    "{\"max_bytes\":4096,\"max_bytes\":4096}",
+    "{\"scope\":\"different_index\"}",
+    "{\"capture\":\"everything\"}",
+    "{\"kinds\":[\"shell\"]}"
+  ],
+  "strict_work": [
+    "{\"ref\":{\"class\":\"brief\",\"class\":\"brief\",\"id\":\"00000000000000000000000000000014\"}}",
+    "{\"ref\":{\"class\":\"brief\",\"id\":\"00000000000000000000000000000014\"},\"view\":\"all\"}"
+  ],
+  "default_bounds": {
+    "limit": 50,
+    "max_bytes": 32768
+  },
+  "out_of_root_receipt": {
+    "capture": "outline",
+    "withheld": true,
+    "counts": {
+      "passed": 2,
+      "failed": 1,
+      "ignored": 0
+    },
+    "failing_names": []
+  }
+}

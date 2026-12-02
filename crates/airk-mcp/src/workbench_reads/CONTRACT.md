@@ -1,0 +1,36 @@
+# Workbench read tools · Decision 8 draft
+
+The public loopback catalog has five planned advertised operations:
+find_code, related_code, airk_help, trail_query and read_work.
+The two new catalog names map to airk_trail_query and airk_read_work
+at the existing native tool owner. Alternate spellings route to the
+same operations. Human-facing native operations retain their own
+CLI and management discovery.
+
+| Name | Description and schema owner |
+| --- | --- |
+| trail_query | Read a bounded structural slice of the admitted Workbench trail. Includes capture, gaps, witnesses and exact source revision. Core TrailQuery owns the arguments. |
+| read_work | Reopen an admitted saved decision, brief, review note or selected evidence reference. Includes retained provenance and bounded reference trace. Core ReadWork owns the arguments. |
+
+Both entries have readOnlyHint and idempotentHint true, destructiveHint
+and openWorldHint false. Discovery and Help use the actual native
+catalog entries. Use the existing agent allowlist and scope projection,
+which leaves list_scopes outside public agent discovery. Help remains
+the bundled-content reader. MCP arguments carry no install path,
+private disclosure selector or authority field. Existing open scope
+and roots are resolved by native admission.
+
+Any local process can ask the tokenless loopback endpoint for the
+admitted structural trail. Under the 2 December 2026 user decision,
+read_work defaults to titles-only on tokenless loopback. It returns
+record existence, class, title, status, decision owner, citations and
+locators with revisions. Bodies and excerpts require the user's
+full-text setting, which defaults off and warns that local programs
+running as the user can read saved records. The setting applies only to
+admitted indexes and roots. Disabling it revokes full text immediately
+and invalidates prior loopback cursors. Verified same-human private
+CLI/I2 sessions, Admin and Workbench use owner-private disclosure. All
+modes enforce retention and exclude conversations. Wire advertisement
+follows reviewed callable native handlers. Compare the five names,
+alias refusals, request and result schemas, and complete results over
+real MCP, CLI/session, Workbench and Admin for equivalent admission. [Core read contract](../../../airk-core/src/workbench_records/READ_CONTRACT.md)

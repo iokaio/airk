@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Read projections over native observations, with no additional authority.
+
+use super::super::{
+    Action, Capture, GapKind, Observation, RecordBody, RecordReference, SourceLocator, Status,
+    TrailEvent, WorkRecord, WorkbenchId,
+};
+use super::{
+    CitationRelation, ReadWork, SavedWorkBody, SavedWorkRecord, SavedWorkText, WorkAccess,
+    WorkCitation, WorkDisclosureLevel,
+};
+use crate::index_catalog::{IndexId, SourceRootId};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Recording {
+    On,
+    Off,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ClientCoverage {
+    Supported,
+    Unsupported,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TrailBinding {
+    NotIndexed,
+    NoSession,
+    Session {
+        recording: Recording,
+        client: ClientCoverage,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TrailStatus {
+    Found,
+    Empty,
+    RecordingOff,
+    UnsupportedClient,
+    NotIndexed,
+    NoSession,
+}
+
+pub fn trail_status(binding: TrailBinding, has_rows: bool) -> TrailStatus {
+    match binding {
+        TrailBinding::NotIndexed => TrailStatus::NotIndexed,
+        TrailBinding::NoSession => TrailStatus::NoSession,
+        TrailBinding::Session { .. } if has_rows => TrailStatus::Found,
+        TrailBinding::Session {
+            recording: Recording::Off,
+            ..
+        } => TrailStatus::RecordingOff,
+        TrailBinding::Session {
+            client: ClientCoverage::Unsupported,
+            ..
+        } => TrailStatus::UnsupportedClient,
+        TrailBinding::Session { .. } => TrailStatus::Empty,
+    }
+}
+
+/// Trusted observations supplied by the native read owner, outside tool input.
+pub struct TrailDisclosure<'a> {
+    pub index: IndexId,
+    pub session: WorkbenchId,
+    pub roots: &'a [SourceRootId],
+    pub requested: Capture,
+    pub admitted: Capture,
+    pub full_text_safe: bool,
+    pub test_labels_safe: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectedEvent {
+    pub row: TrailEvent,
+    pub disclosed_capture: Capture,
+    pub withheld_text: bool,
+}
+
+/// Scope checks precede release. Preserve accepted metadata and redact
+/// free text without pretending the projected row is the stored byte image.
+pub fn project_event(
+    row: &TrailEvent,
+    disclosure: &TrailDisclosure<'_>,
+    now_ms: u64,
+) -> Option<ProjectedEvent> {
+    if row.retention.expired_at(now_ms)
+        || row.index_id != disclosure.index
+        || row.session_id != disclosure.session
+        || row
+            .event
+            .locator()
+            .is_some_and(|locator| !locator_in_scope(locator, disclosure.index, disclosure.roots))
+    {
+        return None;
+    }
+    let scoped = row
+        .capture
+        .narrower(disclosure.requested)
+        .narrower(disclosure.admitted);
+    let path_safe = !row.gaps.iter().any(|gap| gap.kind == GapKind::OutOfRoot);
+    let capture = if disclosure.full_text_safe && path_safe {
+        scoped
+    } else {
+        Capture::Outline
+    };
+    let mut projected = row.clone();
+    let withheld_text = match &mut projected.event {
+        Observation::AgentStatement { statement_text } if capture == Capture::Outline => {
+            statement_text.take().is_some()
+        }
+        Observation::CommandLaunch { command_text, .. } if capture == Capture::Outline => {
+            command_text.take().is_some()
+        }
+        Observation::TestReceipt { failing_names, .. }
+            if !disclosure.test_labels_safe
+                || !path_safe
+                || !failing_names.iter().all(|label| safe_test_label(label)) =>
+        {
+            let withheld = !failing_names.is_empty();
+            failing_names.clear();
+            withheld
+        }
+        _ => false,
+    };
+    Some(ProjectedEvent {
+        row: projected,
+        disclosed_capture: capture,
+        withheld_text,
+    })
+}
+
+fn safe_test_label(label: &str) -> bool {
+    label.len() <= 256
+        && label.split("::").all(|component| {
+            !component.is_empty()
+                && component
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub struct TurnWitnesses {
+    pub asserted_event_ids: Vec<WorkbenchId>,
+    pub observed_event_ids: Vec<WorkbenchId>,
+}
+
+pub fn turn_witnesses(
+    rows: &[TrailEvent],
+    index: IndexId,
+    session: WorkbenchId,
+    turn: WorkbenchId,
+) -> TurnWitnesses {
+    let mut result = TurnWitnesses::default();
+    for row in rows.iter().filter(|row| {
+        row.index_id == index && row.session_id == session && row.turn_id == Some(turn)
+    }) {
+        match row.status {
+            Status::Observed => result.observed_event_ids.push(row.id),
+            Status::Asserted => result.asserted_event_ids.push(row.id),
+        }
+    }
+    result
+}
+
+/// The caller supplies one admitted bounded comparison slice. A lead without
+/// an open witness says nothing about unrecorded reads.
+pub fn has_witnessed_open(locator: &SourceLocator, rows: &[TrailEvent]) -> bool {
+    rows.iter().any(|row| {
+        matches!(&row.event,
+            Observation::FileAction { action: Action::Read, source }
+                if row.status == Status::Observed
+                    && source.index_id == locator.index_id
+                    && source.source_root_id == locator.source_root_id
+                    && source.publication == locator.publication
+                    && source.source_relative_path == locator.source_relative_path
+        )
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkStatus {
+    Found,
+    Expired,
+    NotFound,
+}
+
+/// Native admission selects the effective mode. Missing admission is
+/// indistinguishable from a missing record.
+pub struct WorkDisclosure<'a> {
+    pub index: IndexId,
+    pub roots: &'a [SourceRootId],
+    pub access: Option<WorkAccess>,
+}
+
+pub fn project_saved_work(
+    request: &ReadWork,
+    disclosure: &WorkDisclosure<'_>,
+    retained: Option<&WorkRecord>,
+    now_ms: u64,
+) -> (WorkStatus, Option<SavedWorkRecord>) {
+    let Some(access) = disclosure.access else {
+        return (WorkStatus::NotFound, None);
+    };
+    let Some(row) = retained.filter(|row| {
+        row.index_id == disclosure.index
+            && row.id == request.reference.id
+            && row.body.class() == request.reference.class.into()
+            && record_in_scope(row, disclosure)
+    }) else {
+        return (WorkStatus::NotFound, None);
+    };
+    if row.retention.expired_at(now_ms) {
+        return (WorkStatus::Expired, None);
+    }
+    let full = access.level() == WorkDisclosureLevel::FullText;
+    let (title, decision_owner, references, corrects, locator, body) = match &row.body {
+        RecordBody::Decision {
+            text,
+            decided_by,
+            authority,
+            scope,
+            corrects,
+            references,
+        } => (
+            "Decision".into(),
+            Some(decided_by.clone()),
+            references.as_slice(),
+            corrects.as_ref(),
+            None,
+            full.then(|| SavedWorkBody::Decision {
+                text: text.clone(),
+                authority: *authority,
+                scope: scope.clone(),
+            }),
+        ),
+        RecordBody::Brief {
+            version,
+            purpose,
+            recipient,
+            text,
+            references,
+        } => (
+            format!("Brief v{version}"),
+            None,
+            references.as_slice(),
+            None,
+            None,
+            full.then(|| SavedWorkBody::Brief {
+                version: *version,
+                purpose: purpose.clone(),
+                recipient: recipient.clone(),
+                text: text.clone(),
+            }),
+        ),
+        RecordBody::ReviewNote {
+            text,
+            author,
+            disposition,
+            references,
+        } => (
+            "Review note".into(),
+            None,
+            references.as_slice(),
+            None,
+            None,
+            full.then(|| SavedWorkBody::ReviewNote {
+                text: text.clone(),
+                author: author.clone(),
+                disposition: *disposition,
+            }),
+        ),
+        RecordBody::SelectedEvidence {
+            source,
+            excerpt,
+            excerpt_state,
+            witnesses,
+        } => (
+            "Selected evidence".into(),
+            None,
+            &[][..],
+            None,
+            Some(source.clone()),
+            full.then(|| SavedWorkBody::SelectedEvidence {
+                excerpt: excerpt.clone(),
+                excerpt_state: *excerpt_state,
+                witnesses: witnesses.clone(),
+            }),
+        ),
+        _ => return (WorkStatus::NotFound, None),
+    };
+    let citations = corrects
+        .into_iter()
+        .map(|reference| (CitationRelation::Correction, reference))
+        .chain(
+            references
+                .iter()
+                .map(|reference| (CitationRelation::Reference, reference)),
+        )
+        .map(|(relation, reference)| WorkCitation {
+            relation,
+            reference: reference.clone(),
+        })
+        .collect();
+    let full_text = body.map(|body| SavedWorkText {
+        saved_at_ms: row.saved_at_ms,
+        retention: row.retention,
+        body,
+    });
+    (
+        WorkStatus::Found,
+        Some(SavedWorkRecord {
+            title,
+            decision_owner,
+            citations,
+            locator,
+            full_text,
+        }),
+    )
+}
+
+fn locator_in_scope(locator: &SourceLocator, index: IndexId, roots: &[SourceRootId]) -> bool {
+    locator.validate(index).is_ok() && roots.contains(&locator.source_root_id)
+}
+
+fn record_in_scope(row: &WorkRecord, disclosure: &WorkDisclosure<'_>) -> bool {
+    let locator_allowed =
+        |locator: &SourceLocator| locator_in_scope(locator, disclosure.index, disclosure.roots);
+    let reference_allowed =
+        |reference: &RecordReference| reference.locator.as_ref().is_none_or(locator_allowed);
+    match &row.body {
+        RecordBody::SelectedEvidence { source, .. } => locator_allowed(source),
+        RecordBody::Brief { references, .. } | RecordBody::ReviewNote { references, .. } => {
+            references.iter().all(reference_allowed)
+        }
+        RecordBody::Decision {
+            references,
+            corrects,
+            ..
+        } => {
+            corrects.as_ref().is_none_or(reference_allowed)
+                && references.iter().all(reference_allowed)
+        }
+        _ => false,
+    }
+}

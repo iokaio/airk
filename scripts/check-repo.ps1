@@ -45,6 +45,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Generated I3 TypeScript differs from its schema' }
     & python (Join-Path $PSScriptRoot 'dev/contract_types.py') workbench_packet --check
     if ($LASTEXITCODE -ne 0) { throw 'Generated Workbench packet TypeScript differs from its schema' }
+    & python (Join-Path $PSScriptRoot 'dev/contract_types.py') workbench_reads --check
+    if ($LASTEXITCODE -ne 0) { throw 'Generated Workbench reads TypeScript differs from its schema' }
     git check-ignore temp/README.md | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'temp/ is not ignored' }
     Write-Output "Repository checks passed for $($airkFiles.Count) public files."

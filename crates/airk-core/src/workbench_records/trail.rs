@@ -6,13 +6,13 @@ use crate::agent_assist::receipt::{CaptureState, Completion, Runner, Termination
 
 pub const TRAIL_SCHEMA: &str = "airk.workbench.trail-event/1";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 enum TrailVersion {
     #[serde(rename = "airk.workbench.trail-event/1")]
     V1,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WitnessKind {
     WorkbenchHost,
@@ -22,7 +22,7 @@ pub enum WitnessKind {
     Agent,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Client {
     ClaudeCode,
@@ -32,24 +32,26 @@ pub enum Client {
     Antigravity,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Witness {
     pub kind: WitnessKind,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(required, schema_with = "nullable_schema::<Client>")]
     pub client: Option<Client>,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(required, schema_with = "nullable_schema::<WorkbenchId>")]
     pub observation_id: Option<WorkbenchId>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     Observed,
     Asserted,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum GapKind {
     Unsupported,
@@ -60,22 +62,23 @@ pub enum GapKind {
     RevisionUnavailable,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Gap {
     pub kind: GapKind,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(required, schema_with = "nullable_schema::<u32>")]
     pub count: Option<u32>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AssertionOutcome {
     Passed,
     Failed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     Read,
@@ -83,7 +86,7 @@ pub enum Action {
     Search,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TestCounts {
     pub passed: u32,
@@ -91,12 +94,13 @@ pub struct TestCounts {
     pub ignored: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Observation {
     CommandLaunch {
         execution_id: WorkbenchId,
         #[serde(deserialize_with = "nullable")]
+        #[schemars(required, schema_with = "nullable_schema::<String>")]
         command_text: Option<String>,
     },
     CommandExit {
@@ -105,6 +109,7 @@ pub enum Observation {
     },
     AgentStatement {
         #[serde(deserialize_with = "nullable")]
+        #[schemars(required, schema_with = "nullable_schema::<String>")]
         statement_text: Option<String>,
     },
     OutputAssertion {
@@ -123,6 +128,7 @@ pub enum Observation {
         completion: Completion,
         capture_state: CaptureState,
         #[serde(deserialize_with = "nullable")]
+        #[schemars(required, schema_with = "nullable_schema::<TestCounts>")]
         counts: Option<TestCounts>,
         failing_names: Vec<String>,
     },
@@ -241,7 +247,7 @@ impl TrailDraft {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TrailEvent {
     schema: TrailVersion,
@@ -249,6 +255,7 @@ pub struct TrailEvent {
     pub index_id: IndexId,
     pub session_id: WorkbenchId,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(required, schema_with = "nullable_schema::<WorkbenchId>")]
     pub turn_id: Option<WorkbenchId>,
     pub sequence: u64,
     pub observed_at_ms: u64,
@@ -257,6 +264,7 @@ pub struct TrailEvent {
     pub status: Status,
     pub capture: Capture,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(required, schema_with = "nullable_schema::<RevisionToken>")]
     pub publication: Option<RevisionToken>,
     pub gaps: Vec<Gap>,
     pub retention: Retention,
