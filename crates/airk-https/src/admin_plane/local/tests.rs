@@ -47,6 +47,118 @@ fn post(path: String, origin: &str, body: Value) -> Request<Full<Bytes>> {
 }
 
 #[tokio::test]
+async fn cookieless_scoring_status_is_read_only_and_matches_native() {
+    use airk_core::workbench_scoring::Request as ScoringRequest;
+    use airk_endpoint::admin_contract::{Authorization, Effect};
+    use hyper::header::{HOST, ORIGIN, SET_COOKIE};
+
+    const PATH: &str = "/admin/api/v1/call/workbench.scoring_status";
+    const SAME_ORIGIN: &str = "http://localhost:9332";
+    let expected = json!({
+        "status": "workbench_scoring",
+        "scoring": {
+            "schema": "airk.workbench.scoring-status/1",
+            "configuration_revision": "fixture-revision",
+            "search_enabled": true,
+            "screen_context_enabled": false,
+            "target": "x86_64-pc-windows-msvc",
+            "routes": [{"vendor":"radeon","backend":"d3d12","availability":"unverified"}],
+            "offer": null,
+            "ordinary_retrieval": true
+        }
+    });
+    let scoring: airk_core::workbench_scoring::Status =
+        serde_json::from_value(expected["scoring"].clone()).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = calls.clone();
+    let plane = AdminPlane::new(
+        Arc::new(move |method| {
+            assert!(matches!(
+                method,
+                ControlMethod::WorkbenchScoring {
+                    request: ScoringRequest::Status
+                }
+            ));
+            observed.fetch_add(1, Ordering::SeqCst);
+            let result = ControlResponse::WorkbenchScoring {
+                scoring: scoring.clone(),
+            };
+            Box::pin(async move { Ok(result) })
+        }),
+        Incarnation::from_bytes([9; 16]),
+    );
+    let same_user = || Some(ConnectionPeer::proven(PeerProof::SameUser));
+    let status_request = || post(PATH.into(), SAME_ORIGIN, json!({}));
+    let response = plane
+        .handle(status_request(), same_user(), PORT, false)
+        .await;
+    assert_eq!(response.status(), 200);
+    assert!(!response.headers().contains_key(SET_COOKIE));
+    let response: Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(response["operation"], "workbench.scoring_status");
+    assert_eq!(response["result"], expected);
+
+    let table = operations::table().unwrap();
+    let row = table.admin_row("workbench.scoring_status").unwrap();
+    assert_eq!(row.effect, Effect::Read);
+    assert!(row.authorization.contains(&Authorization::AdminLocalRead));
+    assert!(row.request_key.is_none());
+
+    let mut wrong_host = status_request();
+    wrong_host
+        .headers_mut()
+        .insert(HOST, "localhost:9333".parse().unwrap());
+    let mut missing_origin = status_request();
+    missing_origin.headers_mut().remove(ORIGIN);
+    let mut get = status_request();
+    *get.method_mut() = hyper::Method::GET;
+    for (request, peer, expected_status) in [
+        (wrong_host, same_user(), 403),
+        (missing_origin, same_user(), 403),
+        (
+            post(PATH.into(), "http://127.0.0.1:9332", json!({})),
+            same_user(),
+            403,
+        ),
+        (
+            status_request(),
+            Some(ConnectionPeer::proven(PeerProof::Unavailable)),
+            403,
+        ),
+        (get, same_user(), 405),
+    ] {
+        let response = plane.handle(request, peer, PORT, false).await;
+        assert_eq!(response.status(), expected_status);
+    }
+
+    let mut writes = vec![
+        json!({"workbench.scoring.search": false}),
+        json!({"workbench.scoring.screenContext": true}),
+        json!({"phase": "prepare"}),
+        json!([]),
+    ];
+    for operation in ["provision", "import", "cancel", "recover", "remove"] {
+        let body = json!({"workbench_scoring":{"request":{"operation":operation}}});
+        assert!(table.never_over_http(&body));
+        assert!(!operations::names("WorkbenchScoring.Status", &body));
+        writes.push(body);
+    }
+    for body in writes {
+        let response = plane
+            .handle(
+                post(PATH.into(), SAME_ORIGIN, body),
+                same_user(),
+                PORT,
+                false,
+            )
+            .await;
+        assert_eq!(response.status(), 400);
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn project_scope_describes_the_selected_bookmark_without_cookie() {
     let plane = plane();
     for (project, state) in [(PROJECT, "unindexed"), (OTHER, "not_found")] {

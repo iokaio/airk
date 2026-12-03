@@ -348,7 +348,12 @@
         },
         {
           "const": "admin_local",
-          "description": "Session cookie, anti-forgery token and same-user peer proof.",
+          "description": "Local Admin admission with Host, Origin and same-account peer checks.",
+          "type": "string"
+        },
+        {
+          "const": "admin_local_read",
+          "description": "Service management read admitted by loopback Host, Origin and peer proof.",
           "type": "string"
         }
       ]
@@ -1641,6 +1646,11 @@
       "pattern": "^airk-r1:[0-9a-f]{32}:(0|[1-9][0-9]{0,19}):[0-9a-f]{64}$",
       "type": "string"
     },
+    "ScoringStatusRequest": {
+      "additionalProperties": false,
+      "description": "The service management scoring read takes an empty object.",
+      "type": "object"
+    },
     "SecretRule": {
       "enum": [
         "sensitive_path",
@@ -2678,6 +2688,115 @@
       ],
       "type": "string"
     },
+    "WorkbenchScoringAvailability": {
+      "enum": [
+        "unavailable",
+        "unverified"
+      ],
+      "type": "string"
+    },
+    "WorkbenchScoringBackend": {
+      "enum": [
+        "cuda",
+        "d3d12",
+        "vulkan",
+        "metal"
+      ],
+      "type": "string"
+    },
+    "WorkbenchScoringRouteStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "availability": {
+          "$ref": "#/$defs/WorkbenchScoringAvailability"
+        },
+        "backend": {
+          "$ref": "#/$defs/WorkbenchScoringBackend"
+        },
+        "vendor": {
+          "$ref": "#/$defs/WorkbenchScoringVendor"
+        }
+      },
+      "required": [
+        "vendor",
+        "backend",
+        "availability"
+      ],
+      "type": "object"
+    },
+    "WorkbenchScoringStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "configuration_revision": {
+          "type": "string"
+        },
+        "offer": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ordinary_retrieval": {
+          "type": "boolean"
+        },
+        "routes": {
+          "items": {
+            "$ref": "#/$defs/WorkbenchScoringRouteStatus"
+          },
+          "type": "array"
+        },
+        "schema": {
+          "type": "string"
+        },
+        "screen_context_enabled": {
+          "type": "boolean"
+        },
+        "search_enabled": {
+          "type": "boolean"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkbenchScoringTarget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "schema",
+        "configuration_revision",
+        "search_enabled",
+        "screen_context_enabled",
+        "target",
+        "routes",
+        "offer",
+        "ordinary_retrieval"
+      ],
+      "type": "object"
+    },
+    "WorkbenchScoringTarget": {
+      "enum": [
+        "x86_64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
+      ],
+      "type": "string"
+    },
+    "WorkbenchScoringVendor": {
+      "enum": [
+        "nvidia",
+        "radeon",
+        "intel",
+        "apple",
+        "other"
+      ],
+      "type": "string"
+    },
     "WorkbenchStopStatus": {
       "enum": [
         "not_started",
@@ -3084,6 +3203,8 @@
     "StreamLine",
     "EventStreamRequest",
     "RecordDetailsRequest",
+    "ScoringStatusRequest",
+    "WorkbenchScoringStatus",
     "BrowserPrepareTurn",
     "BrowserConfirmTurn",
     "BrowserTurnAddress",

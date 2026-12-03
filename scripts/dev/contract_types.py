@@ -62,7 +62,7 @@ def scalar(kind, schema):
     raise Unsupported(f"type {kind!r}")
 
 
-def render(schema, indent=""):
+def render(schema, indent="", *, named=False):
     if schema is True or schema == {} or set(schema) <= {"description"}:
         return "unknown"
     unknown = set(schema) - KNOWN
@@ -85,6 +85,8 @@ def render(schema, indent=""):
         item = render(schema["items"], indent)
         return f"Array<{item}>"
     if kind == "object":
+        if named and schema.get("additionalProperties") is False and not schema.get("properties"):
+            return "Record<string, never>"
         return object_type(schema, indent)
     if kind is None and "const" in schema:
         return json.dumps(schema["const"])
@@ -124,7 +126,7 @@ def generate(contract):
         if not IDENTIFIER.fullmatch(name):
             raise Unsupported(f"definition {name!r}")
         output.append("\n" + comment(schema.get("description", ""), ""))
-        output.append(f"export type {name} = {render(schema)};\n")
+        output.append(f"export type {name} = {render(schema, named=True)};\n")
     return "".join(output)
 
 

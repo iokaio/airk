@@ -2,6 +2,7 @@
 
 use super::{Backend, Target, Vendor};
 use crate::identity::Sha256Digest;
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
 pub const SEARCH_KEY: &str = "workbench.scoring.search";
@@ -63,14 +64,16 @@ impl Request {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "WorkbenchScoringAvailability")]
 #[serde(rename_all = "snake_case")]
 pub enum Availability {
     Unavailable,
     Unverified,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "WorkbenchScoringRouteStatus")]
 #[serde(deny_unknown_fields)]
 pub struct RouteStatus {
     pub vendor: Vendor,
@@ -78,15 +81,26 @@ pub struct RouteStatus {
     pub availability: Availability,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "WorkbenchScoringStatus")]
 #[serde(deny_unknown_fields)]
 pub struct Status {
     pub schema: String,
     pub configuration_revision: String,
     pub search_enabled: bool,
     pub screen_context_enabled: bool,
+    #[schemars(required, schema_with = "nullable_target")]
     pub target: Option<Target>,
     pub routes: Vec<RouteStatus>,
+    #[schemars(required, schema_with = "nullable_offer")]
     pub offer: Option<Sha256Digest>,
     pub ordinary_retrieval: bool,
+}
+
+fn nullable_target(generator: &mut SchemaGenerator) -> Schema {
+    generator.subschema_for::<Option<Target>>()
+}
+
+fn nullable_offer(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"})
 }

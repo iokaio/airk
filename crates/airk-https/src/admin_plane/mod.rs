@@ -442,6 +442,12 @@ impl AdminPlane {
                 response
             }
             Route::Asset { name } => static_asset(&name, ResponseKind::Asset),
+            Route::Call { operation } if operation == contract::local::SCORING_STATUS_OPERATION => {
+                match read_body(request.into_body(), MAX_REQUEST_BODY_BYTES).await {
+                    Ok(body) => self.scoring_status(&body).await.unwrap_or_else(refusal),
+                    Err(code) => refusal(code),
+                }
+            }
             Route::Call { operation } => {
                 let cookie = Some(secrets::SERVICE_SPACE);
                 match self

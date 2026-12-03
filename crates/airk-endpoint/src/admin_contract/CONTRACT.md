@@ -9,6 +9,18 @@ the browser adapter (split plan §7; [contracts](../../../../docs/split/contract
 C5: types, pure decisions and fixtures only. Its one consumer is the Phase 5
 handler [`admin_plane`](../../../airk-https/src/admin_plane/CONTRACT.md).
 
+## Service scoring status
+
+`POST /admin/api/v1/call/workbench.scoring_status` accepts the empty
+`ScoringStatusRequest` object after the loopback Host, exact Origin,
+same-account peer and standard JSON admission checks. This
+installation-wide management read uses no session cookie or CSRF token
+and does not renew a session. A successful I3 envelope retains the native
+`WorkbenchScoring` result with its `WorkbenchScoringStatus` payload.
+The operation row uses `admin_local_read` authorization. Scoring settings
+and acquisition writes require the authenticated private owner channel
+under [decision 21](../../../../docs/Workbench-v2/decisions.md).
+
 ## Local trust under decision 20
 
 These routes use cookieless admission. Project turn subscriptions observe
@@ -29,7 +41,7 @@ remains unavailable until its record provider is admitted.
   foreign, null, joined or repeated Origin. Refuse OPTIONS and upgrades.
   Fetch Metadata, credentials and user-agent strings grant no authority.
 - Require verified same-account native peer proof for every served
-  route. Require the retained process proof on Workbench shells,
+  route. Require the retained process proof on scoped Workbench shells,
   operations and subscriptions. Refuse unavailable or mismatched proof
   with `admin_peer_refused` before a launcher or provider lookup.
   Preserve `admin_host_refused` and `admin_origin_refused`.

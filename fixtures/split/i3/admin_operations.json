@@ -17,7 +17,8 @@
   "authorization": [
    "owner_pipe",
    "window_lease",
-   "admin_local"
+   "admin_local",
+   "admin_local_read"
   ],
   "effect": [
    "read",
@@ -1167,6 +1168,26 @@
    ]
   },
   {
+   "operation": "workbench.scoring_status",
+   "method": "WorkbenchScoring.Status",
+   "plane": "management",
+   "surfaces": [
+    "pipe",
+    "admin"
+   ],
+   "authorization": [
+    "owner_pipe",
+    "admin_local_read"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P8"
+   ]
+  },
+  {
    "operation": "search.select_scope",
    "method": "AdminScopeGrant",
    "plane": "evidence",
@@ -2207,6 +2228,17 @@
  ],
  "never_over_http": [
   {
+   "item": "workbench_scoring_owner",
+   "methods": [
+    "WorkbenchScoring.Provision",
+    "WorkbenchScoring.Import",
+    "WorkbenchScoring.Cancel",
+    "WorkbenchScoring.Recover",
+    "WorkbenchScoring.Remove"
+   ],
+   "reason": "Workbench scoring acquisition and cache changes require the private owner channel."
+  },
+  {
    "item": "native_arbiter_scope",
    "methods": [
     "ArbiterDeviceRead",
@@ -2608,6 +2640,69 @@
       "caller": "caller",
       "key": "key"
      }
+    }
+   ]
+  },
+  {
+   "name": "local_read_on_mutation",
+   "reason": "authorization_admin_local_read",
+   "rows": [
+    {
+     "operation": "service.stop",
+     "method": "Lifecycle.Stop",
+     "plane": "management",
+     "surfaces": [
+      "pipe",
+      "airkctl",
+      "admin"
+     ],
+     "authorization": [
+      "owner_pipe",
+      "admin_local_read"
+     ],
+     "effect": "mutation",
+     "idempotency": "request_key",
+     "conformance": [
+      "P1",
+      "P2",
+      "P3",
+      "P5",
+      "P9"
+     ],
+     "request_key": {
+      "mode": "generate",
+      "caller": "caller",
+      "key": "key"
+     }
+    }
+   ]
+  },
+  {
+   "name": "two_local_authorization_rules",
+   "reason": "authorization_admin",
+   "rows": [
+    {
+     "operation": "service.health",
+     "method": "Health",
+     "plane": "management",
+     "surfaces": [
+      "pipe",
+      "airkctl",
+      "session",
+      "admin"
+     ],
+     "authorization": [
+      "owner_pipe",
+      "admin_local_read",
+      "admin_local"
+     ],
+     "effect": "read",
+     "idempotency": "read",
+     "conformance": [
+      "P3",
+      "P5",
+      "P8"
+     ]
     }
    ]
   },

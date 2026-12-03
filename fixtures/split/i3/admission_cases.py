@@ -90,6 +90,8 @@ def path_cases():
     yield path("/admin/api/v1/session", gone)
     yield path("/admin/api/v1/session/logout", gone)
     yield path("/admin/api/v1/call/storage.purge", route({"kind": "call", "operation": "storage.purge"}))
+    yield path("/admin/api/v1/call/workbench.scoring_status",
+               route({"kind": "call", "operation": "workbench.scoring_status"}))
     yield path("/admin/api/v1/call/catalog.index_setup_draft",
                route({"kind": "call", "operation": "catalog.index_setup_draft"}))
     yield path("/admin/api/v1/call/" + "a" * 30 + "." + "b" * 33, route({"kind": "call",
@@ -413,12 +415,12 @@ MGMT = ["pipe", "airkctl", "admin"]
 LOCAL = ["pipe", "airkctl"]
 
 
-def row(operation, method, plane, surfaces, effect, idempotency, conformance):
+def row(operation, method, plane, surfaces, effect, idempotency, conformance, *, local_read=False):
     authorization = []
     if set(surfaces) & {"pipe", "airkctl", "session"}:
         authorization.append("owner_pipe")
     if "admin" in surfaces:
-        authorization.append("admin_local")
+        authorization.append("admin_local_read" if local_read else "admin_local")
     value = {"operation": operation, "method": method, "plane": plane, "surfaces": surfaces,
              "authorization": authorization, "effect": effect, "idempotency": idempotency,
              "conformance": conformance}
@@ -521,6 +523,8 @@ def operations():
                                         ("evidence.native_read_scoped", "NativeReadScoped",
                                          ["pipe", "airkctl", "session"])):
         yield row(operation, method, "evidence", surfaces, "read", "read", read_e)
+    yield row("workbench.scoring_status", "WorkbenchScoring.Status", "management", ["pipe", "admin"],
+              "read", "read", read_m, local_read=True)
     yield row("search.select_scope", "AdminScopeGrant", "evidence", ["admin"], "mutation", "natural", natural)
     mutations = [
         ("arbiter.migrate", "Arbiter.MigrateDevice", MGMT, "mutation", "natural", natural),
@@ -571,6 +575,9 @@ def operations():
 
 
 NEVER = [
+    {"item": "workbench_scoring_owner", "methods": [
+        f"WorkbenchScoring.{action}" for action in ("Provision", "Import", "Cancel", "Recover", "Remove")],
+     "reason": "Workbench scoring acquisition and cache changes require the private owner channel."},
     {"item": "native_arbiter_scope", "methods": ["ArbiterDeviceRead", "ArbiterApplication", "ArbiterNextRead", "ArbiterContextAction", "ArbiterFocusApplication", "ArbiterFocusRank", "ArbiterResidentFocusRank", "ArbiterImport", "ArbiterImportDevice"],
      "reason": "Actual native worker and redeemed source authority are owner-pipe internal only."},
     {"item": "bearer_credentials", "methods": [],
@@ -607,6 +614,10 @@ def invalid_tables():
               {**good, "authorization": ["owner_pipe", "owner_pipe", "admin_local"]})
     yield bad("admin_without_csrf_rule", "authorization_admin", {**good, "authorization": ["owner_pipe"]})
     yield bad("csrf_rule_without_admin", "authorization_admin", {**good, "surfaces": ["pipe", "airkctl"]})
+    yield bad("local_read_on_mutation", "authorization_admin_local_read",
+              {**good, "authorization": ["owner_pipe", "admin_local_read"]})
+    yield bad("two_local_authorization_rules", "authorization_admin",
+              {**read, "authorization": ["owner_pipe", "admin_local_read", "admin_local"]})
     yield bad("pipe_without_owner_rule", "authorization_owner_pipe", {**good, "authorization": ["admin_local"]})
     yield bad("read_with_request_key", "effect_idempotency", {**read, "idempotency": "request_key"})
     yield bad("mutation_with_read_idempotency", "effect_idempotency", {**good, "idempotency": "read"})
@@ -645,7 +656,7 @@ def operations_document():
         "generator": GENERATOR,
         "status": "Reviewed table (C5, amended by U98 on 12 November 2026). admin_plane/CONTRACT.md lists the rows the service serves and the rows it refuses.",
         "enumerations": {"plane": ["management", "evidence"], "surface": ["pipe", "airkctl", "session", "admin"],
-                         "authorization": ["owner_pipe", "window_lease", "admin_local"],
+                         "authorization": ["owner_pipe", "window_lease", "admin_local", "admin_local_read"],
                          "effect": ["read", "mutation", "destructive"],
                          "idempotency": ["read", "request_key", "operation_digest", "natural"],
                          "conformance": ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9"],

@@ -104,7 +104,7 @@ pub(super) fn names(method: &str, encoded: &Value) -> bool {
         Value::Object(object) if object.len() == 1 => match (object.get(&variant), action) {
             (Some(_), None) => true,
             (Some(inner), Some(action)) => {
-                if variant == "arbiter" {
+                if matches!(variant.as_str(), "arbiter" | "workbench_scoring") {
                     inner
                         .get("request")
                         .and_then(|request| request.get("operation"))

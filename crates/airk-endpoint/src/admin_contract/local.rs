@@ -18,6 +18,21 @@ pub mod workbench;
 
 pub const PROJECT_PICKER: &str = "/admin/spaces/service/manage/index-library";
 pub const RECORD_DETAILS_OPERATION: &str = "workbench.record.details";
+pub const SCORING_STATUS_OPERATION: &str = "workbench.scoring_status";
+
+/// The service management scoring read takes an empty object.
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ScoringStatusRequest {}
+
+pub fn decode_scoring_status(body: &[u8]) -> Result<(), AdminCode> {
+    if body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(AdminCode::AdminMalformedRequest);
+    }
+    serde_json::from_slice::<ScoringStatusRequest>(body)
+        .map(|_| ())
+        .map_err(|_| AdminCode::AdminMalformedRequest)
+}
 
 /// URL identity. A project ID is validated again against the native catalog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,12 +126,12 @@ pub fn route(target: &str) -> Option<LocalRoute<'_>> {
         return is_asset_name(name).then_some(LocalRoute::Asset(name));
     }
     if let Some(operation) = target.strip_prefix("/admin/api/v1/call/") {
-        return (is_operation_id(operation) && !operation.starts_with("workbench.")).then_some(
-            LocalRoute::Call {
-                space: Space::Service,
-                operation,
-            },
-        );
+        return (is_operation_id(operation)
+            && (operation == SCORING_STATUS_OPERATION || !operation.starts_with("workbench.")))
+        .then_some(LocalRoute::Call {
+            space: Space::Service,
+            operation,
+        });
     }
     if let Some(rest) = target.strip_prefix("/admin/api/v1/spaces/") {
         let (project, rest) = rest.split_once('/')?;

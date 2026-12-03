@@ -86,7 +86,7 @@ export type AgentMemberEvidence = {
 
 export type AgentSourceState = "current" | "moved" | "unchecked" | "indexed_only";
 
-export type Authorization = "owner_pipe" | "window_lease" | "admin_local";
+export type Authorization = "owner_pipe" | "window_lease" | "admin_local" | "admin_local_read";
 
 export type BlockReason = "stale_preview" | "invalid_draft" | "oversized_pins" | "request_too_large";
 
@@ -465,6 +465,11 @@ export type RevisionEnvelope = {
 
 export type RevisionToken = string;
 
+/**
+ * The service management scoring read takes an empty object.
+ */
+export type ScoringStatusRequest = Record<string, never>;
+
 export type SecretRule = "sensitive_path" | "private_key_marker" | "credential_key" | "credential_prefix";
 
 /**
@@ -784,6 +789,31 @@ export type WorkbenchPermissionOption = {
 export type WorkbenchPermissionResolution = "answered" | "expired" | "unresolved";
 
 export type WorkbenchReplayStart = "retained" | "current";
+
+export type WorkbenchScoringAvailability = "unavailable" | "unverified";
+
+export type WorkbenchScoringBackend = "cuda" | "d3d12" | "vulkan" | "metal";
+
+export type WorkbenchScoringRouteStatus = {
+    availability: WorkbenchScoringAvailability;
+    backend: WorkbenchScoringBackend;
+    vendor: WorkbenchScoringVendor;
+};
+
+export type WorkbenchScoringStatus = {
+    configuration_revision: string;
+    offer: string | null;
+    ordinary_retrieval: boolean;
+    routes: Array<WorkbenchScoringRouteStatus>;
+    schema: string;
+    screen_context_enabled: boolean;
+    search_enabled: boolean;
+    target: WorkbenchScoringTarget | null;
+};
+
+export type WorkbenchScoringTarget = "x86_64-pc-windows-msvc" | "x86_64-unknown-linux-gnu" | "aarch64-apple-darwin" | "x86_64-apple-darwin";
+
+export type WorkbenchScoringVendor = "nvidia" | "radeon" | "intel" | "apple" | "other";
 
 export type WorkbenchStopStatus = "not_started" | "running" | "stopping" | "stopped" | "stop_unconfirmed";
 

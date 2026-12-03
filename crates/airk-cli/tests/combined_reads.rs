@@ -347,6 +347,68 @@ impl Drop for AgentParitySession {
     }
 }
 
+#[tokio::test]
+async fn cookieless_scoring_status_matches_the_owner_channel() -> Result<()> {
+    use airk_core::workbench_scoring::Request;
+    use bytes::Bytes;
+    use http_body_util::{BodyExt, Full};
+    use hyper::client::conn::http1;
+    use hyper_util::rt::TokioIo;
+
+    let fixture = Fixture::new(false)?;
+    let _service = fixture.start().await?;
+    let native = airk_cli::service_runtime::request(
+        &fixture.control,
+        ControlMethod::WorkbenchScoring {
+            request: Request::Status,
+        },
+    )
+    .await?;
+    let ControlResponse::WorkbenchScoring { scoring } = &native else {
+        anyhow::bail!(
+            "owner scoring status missing: {}",
+            serde_json::to_string(&native)?
+        );
+    };
+    assert!(!scoring.search_enabled && !scoring.screen_context_enabled);
+    assert!(scoring.ordinary_retrieval);
+
+    let listener = http::HttpMcpSession::start(&fixture.control, http::Scope::none())?;
+    let port = listener.endpoint.url.port();
+    let address = (std::net::Ipv4Addr::LOCALHOST, port);
+    let host = format!("127.0.0.1:{port}");
+    let origin = format!("http://{host}");
+    let (mut client, connection) =
+        http1::handshake(TokioIo::new(tokio::net::TcpStream::connect(address).await?)).await?;
+    let connection = tokio::spawn(connection);
+    for (body, expected_status) in [
+        ("{}", 200),
+        (r#"{"workbench.scoring.search":true}"#, 400),
+        (
+            r#"{"workbench_scoring":{"request":{"operation":"remove"}}}"#,
+            400,
+        ),
+    ] {
+        let request = hyper::Request::post("/admin/api/v1/call/workbench.scoring_status")
+            .header("host", &host)
+            .header("origin", &origin)
+            .header("content-type", "application/json")
+            .body(Full::new(Bytes::from_static(body.as_bytes())))?;
+        let response = client.send_request(request).await?;
+        assert_eq!(response.status(), expected_status);
+        assert!(!response.headers().contains_key("set-cookie"));
+        let value: Value =
+            serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+        if expected_status == 200 {
+            assert_eq!(value["operation"], "workbench.scoring_status");
+            assert_eq!(value["result"], serde_json::to_value(&native)?);
+        }
+    }
+    drop(client);
+    connection.await??;
+    Ok(())
+}
+
 /// Run the search step of each role with the committed fictional inputs.
 /// Dispositions, claims, and saved-record reads have separate owners.
 #[tokio::test]

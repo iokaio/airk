@@ -758,8 +758,10 @@ pub enum Surface {
 pub enum Authorization {
     OwnerPipe,
     WindowLease,
-    /// Session cookie, anti-forgery token and same-user peer proof.
+    /// Local Admin admission with Host, Origin and same-account peer checks.
     AdminLocal,
+    /// Service management read admitted by loopback Host, Origin and peer proof.
+    AdminLocalRead,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -801,7 +803,12 @@ impl Surface {
     pub const ALL: [Self; 4] = [Self::Pipe, Self::Airkctl, Self::Session, Self::Admin];
 }
 impl Authorization {
-    pub const ALL: [Self; 3] = [Self::OwnerPipe, Self::WindowLease, Self::AdminLocal];
+    pub const ALL: [Self; 4] = [
+        Self::OwnerPipe,
+        Self::WindowLease,
+        Self::AdminLocal,
+        Self::AdminLocalRead,
+    ];
 }
 impl Effect {
     pub const ALL: [Self; 3] = [Self::Read, Self::Mutation, Self::Destructive];
@@ -957,8 +964,17 @@ pub fn validate_table(rows: &[OperationRow], never: &[NeverOverHttp]) -> Result<
         if !distinct(&row.authorization) || !distinct(&row.conformance) {
             return Err("duplicate_entry");
         }
-        if surface(Surface::Admin) != authorized(Authorization::AdminLocal) {
+        let local = authorized(Authorization::AdminLocal);
+        let local_read = authorized(Authorization::AdminLocalRead);
+        if surface(Surface::Admin) != (local || local_read) || (local && local_read) {
             return Err("authorization_admin");
+        }
+        if local_read
+            && (row.effect != Effect::Read
+                || row.plane != Plane::Management
+                || row.request_key.is_some())
+        {
+            return Err("authorization_admin_local_read");
         }
         if (surface(Surface::Pipe) || surface(Surface::Airkctl) || surface(Surface::Session))
             && !authorized(Authorization::OwnerPipe)

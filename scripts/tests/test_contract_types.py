@@ -52,6 +52,11 @@ class Render(unittest.TestCase):
         self.assertIn(json.dumps(hostile) + '?: string;', escaped)
         TYPES.declaration_only('export const I3_CONTRACT = 1; export type Keys = ' + escaped + ';', "i3")
 
+    def test_closed_empty_request_rejects_properties_in_the_generated_type(self):
+        rendered = TYPES.render({"type": "object", "additionalProperties": False}, named=True)
+        self.assertEqual(rendered, "Record<string, never>")
+        TYPES.declaration_only("export const I3_CONTRACT = 1; export type Request = " + rendered + ";", "i3")
+
     def test_native_typed_map_preserves_value_contract_and_refuses_unsupported_values(self):
         self.assertEqual(TYPES.render({"type": "object", "additionalProperties": {"$ref": "#/$defs/JointAssetBinding"}}),
                          "Record<string, JointAssetBinding>")

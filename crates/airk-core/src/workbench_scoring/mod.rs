@@ -6,6 +6,7 @@ use crate::{
     identity::{Sha256Digest, framed_digest},
 };
 use anyhow::{Result, ensure};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fmt};
@@ -28,7 +29,10 @@ pub const READOUT: &str = "qwen_no_yes_logits/1";
 pub const PUBLISHER: &str = "Qwen/Qwen3-Reranker-4B";
 pub const SOURCE_REVISION: &str = "22e683669bc0f0bd69640a1354a6d0aebcfeede5";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[schemars(rename = "WorkbenchScoringTarget")]
 pub enum Target {
     #[serde(rename = "x86_64-pc-windows-msvc")]
     WindowsX64,
@@ -74,7 +78,10 @@ impl fmt::Display for Target {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[schemars(rename = "WorkbenchScoringVendor")]
 #[serde(rename_all = "snake_case")]
 pub enum Vendor {
     Nvidia,
@@ -84,7 +91,10 @@ pub enum Vendor {
     Other,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[schemars(rename = "WorkbenchScoringBackend")]
 #[serde(rename_all = "snake_case")]
 pub enum Backend {
     Cuda,
