@@ -1438,7 +1438,8 @@ The browser shows status and availability.
 
 When the service offers a profile, pass the reported revision and digest as
 `--expected-revision` and `--profile-sha256`. Use `scoring provision` for an
-explicit download or `scoring import <directory>` for local files. Use
+explicit download. For local files, run `scoring import` followed by the
+directory path. Use
 `scoring cancel`, `scoring recover` and `scoring remove` to manage that
 profile from the same owner terminal. An absent offer leaves ordinary
 retrieval available.
