@@ -10,6 +10,10 @@ use std::io::Write;
 #[cfg(windows)]
 mod acp;
 #[cfg(windows)]
+mod antigravity;
+#[cfg(windows)]
+mod auth;
+#[cfg(windows)]
 pub(crate) mod broker;
 #[cfg(windows)]
 mod children;
@@ -18,6 +22,10 @@ mod claims;
 #[cfg(windows)]
 mod claude;
 #[cfg(windows)]
+mod codex;
+#[cfg(windows)]
+mod grok;
+#[cfg(windows)]
 mod host;
 #[cfg(windows)]
 mod preview;
@@ -25,6 +33,22 @@ mod preview;
 mod protocol;
 #[cfg(windows)]
 mod recording;
+
+#[cfg(windows)]
+pub(crate) fn owner_refusal_message(code: &str) -> &str {
+    match code {
+        codex::IMPORT_TIMEOUT => codex::IMPORT_MESSAGE,
+        "workbench_codex_startup_unavailable" => {
+            "Codex did not finish starting. Check the CLI before sending again."
+        }
+        auth::NOT_SIGNED_IN => {
+            "The selected client is not signed in. Use its login command in the client list."
+        }
+        auth::AUTH_UNAVAILABLE => "Could not verify sign-in for the selected client.",
+        _ => code,
+    }
+}
+
 #[cfg(all(windows, feature = "test-support"))]
 mod standalone_canary;
 
@@ -36,7 +60,7 @@ pub(crate) enum Command {
         #[arg(long)]
         project: Option<airk_core::index_catalog::QueryProjectId>,
     },
-    /// List adapter destinations and available edit modes without starting a client.
+    /// List adapter destinations, sign-in status and available edit modes.
     Clients,
     /// Control children under the live coordinating agent.
     Agent {
@@ -609,10 +633,15 @@ pub(crate) fn run(command: Command, output: &mut dyn Write) -> u8 {
     agent(action, &mut std::io::empty(), output)
 }
 
+#[cfg(windows)]
+pub(crate) fn client_routes() -> Vec<airk_core::workbench_owner::WorkbenchClientCapability> {
+    acp::picker_clients(None)
+}
+
 pub(crate) fn clients(output: &mut dyn Write) -> u8 {
     use serde_json::json;
     #[cfg(windows)]
-    let clients = acp::picker_clients();
+    let clients = acp::picker_clients(Some(auth::check));
     #[cfg(not(windows))]
     let clients: Vec<serde_json::Value> = Vec::new();
     let reply = json!({"schema":"airk.workbench.clients/1","clients":clients});

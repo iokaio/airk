@@ -1370,7 +1370,7 @@ words: manage agents, check which agent clients are available
 
 ### Check the client list
 
-Inspect the selector or run `{{client}} workbench clients`. Check the adapter, version and edit mode. Sign in using the agent CLI's normal profile when its status requires it.
+Select **Choose or refresh clients** in the Workbench composer, or run `{{client}} workbench clients`. Check the adapter, version and edit mode. Sign in using the agent CLI's normal profile when its status requires it.
 
 The selected version and verified capability or refusal are visible.
 

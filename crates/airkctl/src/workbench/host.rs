@@ -3,6 +3,7 @@ use super::{
     acp,
     claims::{BINDING_MISMATCH, Claims, Refusal, TurnKey},
     claude::{self, Event, Launch, Link},
+    codex,
     preview::{self, Previews},
     protocol::{
         Cursor, EditMode, History, OWNER_LEASE_MS, OWNER_PROTOCOL, OwnerKind, Phase, Receipt,
@@ -297,6 +298,7 @@ struct Host<'a> {
     claims: Claims,
     previews: Previews,
     preview_adapter: PreviewAdapter,
+    picker: fn() -> Vec<crate::contract::workbench_owner::WorkbenchClientCapability>,
     recording: Result<Option<Recorder>, RecordingRefusal>,
     recording_claims: BTreeMap<TurnKey, airk_ipc::workbench_recording::Claim>,
     turns: BTreeMap<TurnKey, Turn>,
@@ -335,6 +337,7 @@ impl<'a> Host<'a> {
                 binding: preview::binding,
                 launch: claude::native_launch,
             },
+            picker: || acp::picker_clients(Some(super::auth::check)),
             turns: BTreeMap::new(),
             outcomes: Vec::new(),
             feedback: None,
@@ -449,7 +452,7 @@ impl<'a> Host<'a> {
                 Ok(json!({"status":"owner_renewed","lease_ms":OWNER_LEASE_MS}))
             }
             Request::Capabilities {} => {
-                let mut clients = acp::picker_clients();
+                let mut clients = (self.picker)();
                 if self.recorder().is_none() {
                     for client in &mut clients {
                         client.children_available = false;
@@ -749,7 +752,7 @@ impl<'a> Host<'a> {
         let key = (input.conversation_id, input.click_id);
         if let Some(prior) = self.turns.get(&key) {
             return if prior.input.same_binding(&input) {
-                Ok(prior.reply())
+                prior.startup_refusal.map_or_else(|| Ok(prior.reply()), Err)
             } else {
                 Err("workbench_click_conflict")
             };
@@ -878,6 +881,7 @@ impl<'a> Host<'a> {
 enum PermissionReply {
     Claude(Value),
     Acp(acp::Permission),
+    Codex(codex::Permission),
 }
 
 struct Approval {
@@ -908,6 +912,10 @@ struct Turn {
     prompt_id: Incarnation,
     waiting_for_replay: bool,
     acp: Option<acp::Session>,
+    codex: Option<codex::Session>,
+    codex_stdout_closed: bool,
+    startup_refusal: Option<Refusal>,
+    interrupt_deadline: Option<Instant>,
     cwd: PathBuf,
     approval: Option<Approval>,
     answer: Option<PendingAnswer>,
@@ -948,6 +956,12 @@ impl Turn {
             allow_subagents: input.allow_subagents,
             child_limit: 0,
         };
+        let codex = prepared.launch.codex.then(codex::Session::new);
+        let startup_limit = if codex.is_some() {
+            codex::STARTUP_LIMIT
+        } else {
+            ACK_LIMIT
+        };
         let turn = Self {
             prompt_id: input.click_id,
             waiting_for_replay: false,
@@ -963,6 +977,10 @@ impl Turn {
             },
             cwd: prepared.launch.cwd.clone(),
             acp: prepared.launch.acp.map(acp::Session::new),
+            codex,
+            codex_stdout_closed: false,
+            startup_refusal: None,
+            interrupt_deadline: None,
             prepared: Some(prepared.launch),
             recorded: Ok(None),
             link: None,
@@ -972,7 +990,7 @@ impl Turn {
             answer: None,
             fenced: false,
             acknowledged: false,
-            ack_deadline: now + ACK_LIMIT,
+            ack_deadline: now + startup_limit,
             drain_deadline: None,
             events: VecDeque::new(),
             event_bytes: 0,
@@ -1006,6 +1024,7 @@ impl Turn {
     }
 
     fn read(&self, cursor: Option<Cursor>) -> Result<Value, Refusal> {
+        let is_status_read = cursor.is_none();
         let after = if let Some(cursor) = cursor {
             let current = self.cursor();
             if cursor.owner_id != current.owner_id
@@ -1020,6 +1039,9 @@ impl Turn {
         } else {
             0
         };
+        if is_status_read && let Some(code) = self.startup_refusal {
+            return Err(code);
+        }
         let gap = self.sequence > after
             && self.events.front().is_none_or(|(_, first)| {
                 first["cursor"]["sequence"].as_u64().unwrap_or(0) > u64::from(after) + 1
@@ -1132,6 +1154,8 @@ impl Turn {
                 Ok(link) => {
                     let initialize = if self.acp.is_some() {
                         acp::initialize()
+                    } else if self.codex.is_some() {
+                        codex::initialize()
                     } else {
                         claude::initialize(&self.init_id())
                     };
@@ -1157,6 +1181,8 @@ impl Turn {
                     Event::Frame(frame) if self.accepts_vendor_frames() => {
                         if self.acp.is_some() {
                             self.vendor_acp(&frame, now, outcomes);
+                        } else if self.codex.is_some() {
+                            self.vendor_codex(&frame, now, outcomes);
                         } else {
                             self.vendor(frame, now, outcomes);
                         }
@@ -1177,24 +1203,43 @@ impl Turn {
                             })));
                         }
                     }
+                    Event::Closed if self.codex_starting() => self.codex_stdout_closed = true,
                     Event::Closed => self.lost(now, outcomes),
                 }
                 if self.drain_deadline.is_some() {
                     break;
                 }
             }
-            if !self.acknowledged {
-                if self
+            if self.drain_deadline.is_none()
+                && !self.acknowledged
+                && self
                     .children
                     .as_ref()
                     .is_some_and(|children| children.busy())
-                {
-                    // The attested coordinator can start a child before its
-                    // vendor emits any text. Preserve the separate vendor ACK.
-                    self.ack_deadline = now + ACK_LIMIT;
-                } else if now >= self.ack_deadline && self.link.is_some() {
-                    self.lost(now, outcomes);
-                }
+            {
+                // The attested coordinator can start a child before its
+                // vendor emits any text. Preserve the separate vendor ACK.
+                self.ack_deadline = now + ACK_LIMIT;
+            }
+            if self.drain_deadline.is_none()
+                && self.codex_starting()
+                && (now >= self.ack_deadline
+                    || (self.codex_stdout_closed
+                        && self.link.as_ref().is_some_and(Link::diagnostics_closed)))
+            {
+                let code = if self.link.as_ref().is_some_and(Link::import_wait) {
+                    codex::IMPORT_TIMEOUT
+                } else {
+                    "workbench_codex_startup_unavailable"
+                };
+                self.refuse_startup(code, now, outcomes);
+            } else if self.drain_deadline.is_none()
+                && (self
+                    .interrupt_deadline
+                    .is_some_and(|deadline| now >= deadline)
+                    || (!self.acknowledged && now >= self.ack_deadline && self.link.is_some()))
+            {
+                self.lost(now, outcomes);
             }
         }
         self.poll_drain(now, Link::drain);
@@ -1273,12 +1318,12 @@ impl Turn {
                     self.lost(now, outcomes);
                     return;
                 }
-                if self
+                if let Some(code) = self
                     .prepared
                     .as_ref()
-                    .is_some_and(|launch| !launch.verify_account(&response["response"]["account"]))
+                    .and_then(|launch| launch.account_refusal(&response["response"]["account"]))
                 {
-                    self.lost(now, outcomes);
+                    self.refuse_startup(code, now, outcomes);
                     return;
                 }
                 if let Some(launch) = self.prepared.take() {
@@ -1400,6 +1445,10 @@ impl Turn {
                     outcomes,
                 );
             }
+            acp::Update::SignInRequired(hint) if !self.fenced => {
+                self.event(json!({"kind":"output","text":hint}));
+                self.lost(now, outcomes);
+            }
             acp::Update::Finished { failed } if self.fenced => {
                 self.acknowledge();
                 self.complete(failed, now, outcomes);
@@ -1468,6 +1517,103 @@ impl Turn {
             self.send_vendor(frame, now, outcomes);
         } else {
             self.lost(now, outcomes);
+        }
+    }
+
+    fn codex_starting(&self) -> bool {
+        self.codex
+            .as_ref()
+            .is_some_and(codex::Session::waiting_for_initialize)
+    }
+
+    fn refuse_startup(&mut self, code: Refusal, now: Instant, outcomes: &mut Vec<Value>) {
+        self.startup_refusal = Some(code);
+        self.snapshot.phase = Phase::Terminal;
+        self.snapshot.terminal_kind = Some(Terminal::Refused);
+        self.event(json!({"kind":"output","text":format!("{}\n",crate::workbench::owner_refusal_message(code))}));
+        self.begin_drain(now, outcomes);
+    }
+
+    fn vendor_codex(&mut self, frame: &Value, now: Instant, outcomes: &mut Vec<Value>) {
+        let update = self.codex.as_mut().expect("Codex session").update(
+            frame,
+            self.input.edit_mode,
+            &self.cwd,
+        );
+        if self.interrupt_deadline.is_some()
+            && !matches!(update, codex::Update::Finished(_) | codex::Update::Lost)
+        {
+            return;
+        }
+        match update {
+            codex::Update::Ignore => {}
+            codex::Update::Initialized => {
+                self.ack_deadline = now + ACK_LIMIT;
+                for message in codex::Session::initialized() {
+                    self.send_vendor(message, now, outcomes);
+                    if self.drain_deadline.is_some() {
+                        break;
+                    }
+                }
+            }
+            codex::Update::Send(frame) => self.send_vendor(frame, now, outcomes),
+            codex::Update::Ready(thread) if !self.fenced => {
+                let Some(launch) = self.prepared.take() else {
+                    self.lost(now, outcomes);
+                    return;
+                };
+                self.snapshot.vendor_session_id = Some(thread.clone());
+                self.fenced = true;
+                let frame =
+                    codex::turn_start(&thread, self.input.edit_mode, &self.cwd, launch.content);
+                self.send_vendor(frame, now, outcomes);
+            }
+            codex::Update::Acknowledged(turn) if self.fenced => {
+                self.snapshot.vendor_turn_id = Some(turn);
+                self.acknowledge();
+            }
+            codex::Update::Text(text) if self.fenced && self.acknowledged => {
+                if self.snapshot.phase != Phase::WaitingForApproval {
+                    self.snapshot.phase = Phase::Streaming;
+                }
+                self.event(json!({"kind":"output","text":text}));
+            }
+            codex::Update::Permission(permission) if self.fenced && self.acknowledged => {
+                let path = permission
+                    .path
+                    .as_deref()
+                    .and_then(|path| self.cwd.join(path).into_os_string().into_string().ok());
+                self.present_permission(
+                    permission.id.to_string(),
+                    path,
+                    permission.action,
+                    permission.edit,
+                    PermissionReply::Codex(permission),
+                    now,
+                    outcomes,
+                );
+            }
+            codex::Update::PermissionCleared(id) => {
+                if self
+                    .approval
+                    .as_ref()
+                    .is_some_and(|approval| approval.vendor_id == id)
+                {
+                    let expired = self.approval.take().expect("matched permission");
+                    self.snapshot.phase = Phase::Streaming;
+                    self.changed();
+                    self.event(json!({"kind":"permission_resolved","permission_id":expired.id,"resolution":"expired"}));
+                }
+            }
+            codex::Update::Finished(terminal) if self.fenced && self.acknowledged => {
+                self.snapshot.phase = Phase::Terminal;
+                self.snapshot.terminal_kind = Some(terminal);
+                self.begin_drain(now, outcomes);
+            }
+            codex::Update::Refused(code) if !self.fenced => {
+                self.refuse_startup(code, now, outcomes)
+            }
+            _ => self.lost(now, outcomes),
         }
     }
 
@@ -1613,6 +1759,7 @@ impl Turn {
                 claude::permission_reply(&current.vendor_id, input, allow)
             }
             PermissionReply::Acp(permission) => permission.reply(allow),
+            PermissionReply::Codex(permission) => permission.reply(allow),
         };
         if !self
             .link
@@ -1658,6 +1805,27 @@ impl Turn {
         if let Some(children) = &mut self.children {
             children.stop_all(now, owner_lost, outcomes);
         }
+        if self.drain_deadline.is_some() || (self.interrupt_deadline.is_some() && !owner_lost) {
+            return;
+        }
+        if !owner_lost
+            && !matches!(self.snapshot.phase, Phase::Uncertain | Phase::Terminal)
+            && let Some(interrupt) = self.codex.as_ref().and_then(codex::Session::interrupt)
+        {
+            if !self
+                .link
+                .as_ref()
+                .is_some_and(|link| link.enqueue(interrupt, None))
+            {
+                self.lost(now, outcomes);
+                return;
+            }
+            self.retire_permissions(outcomes);
+            self.interrupt_deadline = Some(now + codex::INTERRUPT_LIMIT);
+            self.snapshot.stop_status = StopStatus::Stopping;
+            self.changed();
+            return;
+        }
         if !matches!(self.snapshot.phase, Phase::Uncertain | Phase::Terminal) {
             if self.fenced && (owner_lost || !self.acknowledged) {
                 self.snapshot.phase = Phase::Uncertain;
@@ -1689,6 +1857,7 @@ impl Turn {
 
     fn begin_drain(&mut self, now: Instant, outcomes: &mut Vec<Value>) {
         self.retire_permissions(outcomes);
+        self.interrupt_deadline = None;
         self.prepared = None;
         if self.link.is_some() || self.children.is_some() || self.child_job.is_some() {
             if self.drain_deadline.is_none() {
@@ -1708,13 +1877,18 @@ fn check_route(
     turn_kind: TurnKind,
     edit_mode: EditMode,
 ) -> Result<(), Refusal> {
-    if adapter_id != "claude" {
-        let client = acp::Client::from_id(adapter_id).ok_or("workbench_route_unavailable")?;
-        if !client.supported(edit_mode) {
-            return Err("workbench_edit_mode_unavailable");
-        }
-        if history != &History::Fresh {
-            return Err("workbench_history_binding_mismatch");
+    match adapter_id {
+        "claude" => {}
+        "codex" if history == &History::Fresh => {}
+        "codex" => return Err("workbench_history_binding_mismatch"),
+        other => {
+            let client = acp::Client::from_id(other).ok_or("workbench_route_unavailable")?;
+            if !client.supported(edit_mode) {
+                return Err("workbench_edit_mode_unavailable");
+            }
+            if history != &History::Fresh {
+                return Err("workbench_history_binding_mismatch");
+            }
         }
     }
     if (turn_kind == TurnKind::ReadOnly) != (edit_mode == EditMode::ReadOnly) {

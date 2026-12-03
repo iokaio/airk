@@ -56,6 +56,11 @@ provider's terminal result. Use small frames and inert fixtures. Receipts can
 contain exact arguments, model output and provider session identifiers. Keep
 them under ignored `temp/`.
 
+The `fake_client.py --codex-fixture` mode covers the Codex app-server
+handshake, account check, thread and turn exchange, approval, interruption and
+startup import failure. It prints protocol frames on stdout and fixture startup
+diagnostics on stderr. It reuses the descendant fixture for the guarded Stop case.
+
 One user click per test prompt and a recorded paid-batch ceiling apply to any
 model-backed rerun. Use the
 [probe matrix](../../../docs/Workbench-v2/phase0/client-matrix.md) for the
@@ -72,6 +77,18 @@ after scoped Clippy in the checked PowerShell shell.
 
 ~~~powershell
 cargo nextest run --profile ci -p airkctl --lib --test workbench_lifecycle_cases --locked --offline --timings -E 'test(workbench::host::tests::) | binary(workbench_lifecycle_cases)'
+~~~
+
+For the Grok and Antigravity candidate transports, set
+`AIRK_WORKBENCH_PROBE_PYTHON` to the audited absolute Python executable.
+Run the ignored deterministic ACP cases explicitly. These cases launch
+`fake_client.py` in the production job and exercise signed-out startup,
+ordered packet text, owner-only approval, repeated vendor request IDs and
+Stop with active descendants. The fake keeps the production admission
+gate closed. It does not use either installed vendor CLI or profile.
+
+~~~powershell
+cargo nextest run --profile ci -p airkctl --lib --locked --offline --timings --run-ignored only -E 'test(workbench::host::tests::adapters::vendor_)'
 ~~~
 
 The ignored paid Haiku canary uses the framed Rust host with an injected
@@ -114,8 +131,12 @@ acknowledged initialization in both contexts.
 | Default | Timeout at 20.050 s, three observed members exited | Timeout at 20.054 s, three observed members exited |
 | Isolated | Acknowledged in 0.335 s, five observed members exited | Acknowledged in 0.356 s, five observed members exited |
 
-The same stdio transport and containment passed with a fresh profile. The
-remaining qualification is to provision a dedicated profile with a verified
-billing route and validate the turn and permission exchange. Until a Codex
-adapter is qualified, offer **Open in terminal** and **Copy verified prompt
-and attachment**.
+This historical probe isolated the import delay. The Workbench adapter uses
+the normal profile. Deterministic fixtures cover the account handshake using
+both ChatGPT and API key accounts, permission relay and interruption.
+Live qualification remains a separate task.
+
+The explicit picker status fixture checks that the native Windows job closes
+stdin before collecting status. Use `--status-fixture` through the Rust test
+`workbench_picker_status_job_supplies_eof_on_stdin`. The fixed-argument test
+also asserts that Copilot, Grok and Antigravity start no status command.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Claude Code's bounded, private NDJSON stream and its exact Windows job.
 use super::{
-    acp,
+    acp, antigravity, auth, codex, grok,
     protocol::{EditMode, History},
 };
 use crate::contract::workbench_admission::WorkbenchAdmissionBinding;
@@ -11,7 +11,10 @@ use std::{
     collections::BTreeMap,
     io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, SyncSender, TrySendError},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, SyncSender, TrySendError},
+    },
     thread,
     time::Duration,
 };
@@ -34,39 +37,48 @@ pub(super) struct Launch {
     pub cwd: PathBuf,
     pub environment: BTreeMap<String, String>,
     pub content: Vec<String>,
-    pub require_subscription: bool,
+    pub require_account: bool,
     pub acp: Option<acp::Client>,
-    pub profile: Option<std::sync::Arc<tempfile::TempDir>>,
+    pub codex: bool,
     #[cfg(test)]
     pub fixture_args: Option<Vec<String>>,
     #[cfg(any(test, feature = "test-support"))]
     pub canary: Option<Canary>,
 }
 
-pub(super) const NATIVE_DESTINATION: &str = "Claude Code first-party subscription";
+pub(super) const NATIVE_DESTINATION: &str = "Claude Code configured account";
 pub(super) const ADAPTER_VERSION: &str = "claude-stream/1";
 
 pub(super) fn configured_executable(id: &str) -> Option<PathBuf> {
-    let appdata = std::env::var_os("APPDATA").map(PathBuf::from)?;
-    if !appdata.is_absolute() {
-        return None;
-    }
-    let relative = match id {
-        "claude" => "npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
-        "copilot" => {
-            "npm/node_modules/@github/copilot/node_modules/@github/copilot-win32-x64/copilot.exe"
-        }
+    let (base, relative) = match id {
+        "claude" => (
+            "APPDATA",
+            "npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+        ),
+        "copilot" => (
+            "APPDATA",
+            "npm/node_modules/@github/copilot/node_modules/@github/copilot-win32-x64/copilot.exe",
+        ),
+        "codex" => ("LOCALAPPDATA", "Programs/OpenAI/Codex/bin/codex.exe"),
+        "grok" => return grok::executable(),
+        "agy" => return antigravity::executable(),
         _ => return None,
     };
-    let path = appdata.join(relative).canonicalize().ok()?;
+    let base = std::env::var_os(base).map(PathBuf::from)?;
+    if !base.is_absolute() {
+        return None;
+    }
+    let path = base.join(relative).canonicalize().ok()?;
     path.is_file().then_some(path)
 }
 
 pub(super) fn configured_route(adapter: &str) -> Option<(&'static str, &'static str)> {
     match adapter {
         "claude" => Some((ADAPTER_VERSION, NATIVE_DESTINATION)),
-        "copilot" => Some((acp::ADAPTER_VERSION, acp::Client::Copilot.destination())),
-        _ => None,
+        "codex" => Some((codex::ADAPTER_VERSION, codex::DESTINATION)),
+        _ => {
+            acp::Client::from_id(adapter).map(|client| (acp::ADAPTER_VERSION, client.destination()))
+        }
     }
 }
 
@@ -76,6 +88,9 @@ pub(super) fn native_launch(
     let unavailable = "workbench_route_unavailable";
     let acp = acp::Client::from_id(&binding.adapter_id);
     let (implementation, destination) = configured_route(&binding.adapter_id).ok_or(unavailable)?;
+    if acp.is_some_and(|client| !client.supported(binding.effective_edit_mode)) {
+        return Err("workbench_edit_mode_unavailable");
+    }
     if binding.adapter_version != implementation || binding.destination != destination {
         return Err(unavailable);
     }
@@ -90,44 +105,7 @@ pub(super) fn native_launch(
     if !cwd.is_dir() {
         return Err(unavailable);
     }
-    let mut environment: BTreeMap<String, String> = std::env::vars_os()
-        .filter_map(|(key, value)| {
-            let key = key.into_string().ok()?;
-            if !matches!(
-                key.to_ascii_uppercase().as_str(),
-                "APPDATA"
-                    | "LOCALAPPDATA"
-                    | "USERPROFILE"
-                    | "HOMEDRIVE"
-                    | "HOMEPATH"
-                    | "SYSTEMROOT"
-                    | "WINDIR"
-                    | "COMSPEC"
-                    | "PATH"
-                    | "TEMP"
-                    | "TMP"
-                    | "CLAUDE_CONFIG_DIR"
-                    | "GIT_CEILING_DIRECTORIES"
-            ) {
-                return None;
-            }
-            value.into_string().ok().map(|value| (key, value))
-        })
-        .collect();
-    let profile = if acp.is_some() {
-        let profile = tempfile::Builder::new()
-            .prefix("airk-workbench-copilot-")
-            .tempdir()
-            .map_err(|_| unavailable)?;
-        environment.insert(
-            "COPILOT_HOME".into(),
-            profile.path().to_str().ok_or(unavailable)?.into(),
-        );
-        environment.insert("COPILOT_ENABLE_TGREP".into(), "0".into());
-        Some(std::sync::Arc::new(profile))
-    } else {
-        None
-    };
+    let environment = client_environment(&binding.adapter_id);
     #[cfg(feature = "test-support")]
     let canary = super::standalone_canary::for_launch(&cwd).map_err(|_| unavailable)?;
     Ok(Launch {
@@ -135,9 +113,9 @@ pub(super) fn native_launch(
         cwd,
         environment,
         content: Vec::new(),
-        require_subscription: true,
+        require_account: true,
         acp,
-        profile,
+        codex: binding.adapter_id == "codex",
         #[cfg(test)]
         fixture_args: None,
         #[cfg(feature = "test-support")]
@@ -147,13 +125,103 @@ pub(super) fn native_launch(
     })
 }
 
+pub(super) fn client_environment(adapter: &str) -> BTreeMap<String, String> {
+    let mut environment: BTreeMap<String, String> = std::env::vars_os()
+        .filter_map(|(key, value)| {
+            let key = key.into_string().ok()?;
+            let upper = key.to_ascii_uppercase();
+            let credential = matches!(
+                (adapter, upper.as_str()),
+                (
+                    "claude",
+                    "ANTHROPIC_API_KEY" | "ANTHROPIC_AUTH_TOKEN" | "CLAUDE_CODE_OAUTH_TOKEN"
+                ) | ("codex", "OPENAI_API_KEY" | "CODEX_API_KEY")
+                    | (
+                        "copilot",
+                        "COPILOT_GITHUB_TOKEN" | "GH_TOKEN" | "GITHUB_TOKEN"
+                    )
+            );
+            if !credential
+                && !matches!(
+                    upper.as_str(),
+                    "APPDATA"
+                        | "LOCALAPPDATA"
+                        | "USERPROFILE"
+                        | "HOMEDRIVE"
+                        | "HOMEPATH"
+                        | "SYSTEMROOT"
+                        | "WINDIR"
+                        | "COMSPEC"
+                        | "PATH"
+                        | "TEMP"
+                        | "TMP"
+                        | "GIT_CEILING_DIRECTORIES"
+                )
+            {
+                return None;
+            }
+            value.into_string().ok().map(|value| (key, value))
+        })
+        .collect();
+    if adapter == "copilot" {
+        environment.insert("COPILOT_ENABLE_TGREP".into(), "0".into());
+    }
+    environment
+}
+
+fn account_refusal(account: &Value) -> Option<super::claims::Refusal> {
+    if !account.is_object() {
+        return Some(auth::AUTH_UNAVAILABLE);
+    }
+    let reported = |field: &str| {
+        account[field]
+            .as_str()
+            .is_some_and(|value| !value.trim().is_empty() && !matches!(value, "none" | "unknown"))
+    };
+    if account["loggedIn"] == false {
+        return Some(auth::NOT_SIGNED_IN);
+    }
+    if account["loggedIn"] == true
+        || ["subscriptionType", "tokenSource", "apiKeySource"]
+            .into_iter()
+            .any(reported)
+        || matches!(
+            account["apiProvider"].as_str(),
+            Some("bedrock" | "vertex" | "foundry")
+        )
+    {
+        return None;
+    }
+    if account["apiProvider"] == "firstParty" {
+        Some(auth::NOT_SIGNED_IN)
+    } else {
+        Some(auth::AUTH_UNAVAILABLE)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn workbench_claude_send_accepts_non_subscription_authentication() {
+    for account in [
+        json!({"apiProvider":"firstParty","subscriptionType":"max"}),
+        json!({"apiProvider":"firstParty","apiKeySource":"ANTHROPIC_API_KEY"}),
+        json!({"apiProvider":"firstParty","tokenSource":"oauth"}),
+        json!({"apiProvider":"bedrock"}),
+    ] {
+        assert_eq!(account_refusal(&account), None);
+    }
+    assert_eq!(
+        account_refusal(&json!({"apiProvider":"firstParty","apiKeySource":"none"})),
+        Some(auth::NOT_SIGNED_IN)
+    );
+    assert_eq!(account_refusal(&Value::Null), Some(auth::AUTH_UNAVAILABLE));
+}
+
 impl Launch {
-    pub fn verify_account(&self, account: &Value) -> bool {
-        !self.require_subscription
-            || account["apiProvider"] == "firstParty"
-                && account["subscriptionType"]
-                    .as_str()
-                    .is_some_and(|kind| !kind.is_empty())
+    pub fn account_refusal(&self, account: &Value) -> Option<super::claims::Refusal> {
+        self.require_account
+            .then(|| account_refusal(account))
+            .flatten()
     }
 
     fn arguments(&self, mode: EditMode, history: &History) -> Vec<String> {
@@ -161,8 +229,11 @@ impl Launch {
         if let Some(args) = &self.fixture_args {
             return args.clone();
         }
-        if self.acp == Some(acp::Client::Copilot) {
-            return acp::copilot_arguments(mode);
+        if self.codex {
+            return codex::arguments();
+        }
+        if let Some(client) = self.acp {
+            return client.arguments(mode);
         }
         let (mode, tools) = match mode {
             EditMode::Automatic => ("acceptEdits", "Read,Glob,Grep,Edit,Write"),
@@ -275,7 +346,8 @@ pub(super) struct Link {
     job: std::sync::Arc<ChildJob>,
     tx: SyncSender<PendingWrite>,
     rx: Receiver<Event>,
-    _profile: Option<std::sync::Arc<tempfile::TempDir>>,
+    import_wait: std::sync::Arc<AtomicBool>,
+    diagnostics_closed: std::sync::Arc<AtomicBool>,
 }
 
 impl Link {
@@ -327,7 +399,12 @@ impl Link {
         // The libtest fixture reserves stderr for protocol frames and leaves
         // its test runner's stdout on the discarded diagnostics pipe.
         #[cfg(test)]
-        let (stdout, stderr) = if launch.fixture_args.is_some() {
+        let (stdout, stderr) = if launch
+            .fixture_args
+            .as_ref()
+            .and_then(|args| args.first())
+            .is_some_and(|arg| arg == "--ignored")
+        {
             (stderr, stdout)
         } else {
             (stdout, stderr)
@@ -358,18 +435,37 @@ impl Link {
                     output_audit,
                 )
             })?;
+        let import_wait = std::sync::Arc::new(AtomicBool::new(false));
+        let diagnostics_closed = std::sync::Arc::new(AtomicBool::new(false));
+        let import_observer = import_wait.clone();
+        let diagnostics_observer = diagnostics_closed.clone();
+        let is_codex = launch.codex;
         thread::Builder::new()
             .name("workbench-agent-stderr".into())
             .spawn(move || {
-                let _ = io::copy(&mut &stderr, &mut io::sink());
+                if is_codex {
+                    observe_codex_stderr(stderr, &import_observer);
+                } else {
+                    let _ = io::copy(&mut &stderr, &mut io::sink());
+                }
+                diagnostics_observer.store(true, Ordering::Release);
             })?;
         Ok(Self {
             child,
             job,
             tx: writer,
             rx: reader,
-            _profile: launch.profile.clone(),
+            import_wait,
+            diagnostics_closed,
         })
+    }
+
+    pub fn import_wait(&self) -> bool {
+        self.import_wait.load(Ordering::Acquire)
+    }
+
+    pub fn diagnostics_closed(&self) -> bool {
+        self.diagnostics_closed.load(Ordering::Acquire)
     }
 
     pub fn job_observer(&self) -> std::sync::Weak<ChildJob> {
@@ -397,6 +493,29 @@ impl Link {
     #[cfg(test)]
     pub fn members(&self) -> Vec<u32> {
         self.job.member_pids().unwrap()
+    }
+}
+
+fn observe_codex_stderr(stderr: impl Read, import_wait: &AtomicBool) {
+    let mut reader = BufReader::new(stderr);
+    loop {
+        let mut bytes = Vec::new();
+        match reader
+            .by_ref()
+            .take((MAX_LINE + 1) as u64)
+            .read_until(b'\n', &mut bytes)
+        {
+            Ok(0) | Err(_) => break,
+            Ok(_) if bytes.len() > MAX_LINE => {
+                let _ = io::copy(&mut reader, &mut io::sink());
+                break;
+            }
+            Ok(_) => {
+                if codex::state_import_wait(&String::from_utf8_lossy(&bytes)) {
+                    import_wait.store(true, Ordering::Release);
+                }
+            }
+        }
     }
 }
 
@@ -531,9 +650,9 @@ mod tests {
             cwd: std::env::current_dir().unwrap(),
             environment: BTreeMap::new(),
             content: Vec::new(),
-            require_subscription: false,
+            require_account: false,
             acp,
-            profile: None,
+            codex: false,
             fixture_args: None,
             canary: None,
         }

@@ -6544,7 +6544,7 @@ Usage: airkctl workbench [OPTIONS] <COMMAND>
 
 Commands:
   open       Open the Workbench browser, or serve an authenticated editor owner channel
-  clients    List adapter destinations and available edit modes without starting a client
+  clients    List adapter destinations, sign-in status and available edit modes
   agent      Control children under the live coordinating agent
   search     Search indexed passages with the native selection read
   find       Find definitions, uses or text with the combined code read
@@ -7063,7 +7063,7 @@ Options:
 ## airkctl workbench clients
 
 ```text
-List adapter destinations and available edit modes without starting a client
+List adapter destinations, sign-in status and available edit modes
 
 Usage: airkctl workbench clients [OPTIONS]
 

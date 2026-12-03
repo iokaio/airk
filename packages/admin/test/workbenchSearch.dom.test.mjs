@@ -320,6 +320,10 @@ test('direct project bookmarks show approved metadata and fetch one record only 
   assert.match(await browser.evaluate('document.body.textContent'), /Change this in the CLI or VS Code/);
   assert.equal(await browser.evaluate('[...document.querySelectorAll("button")].some(button=>button.textContent.includes("Apply"))'), false);
   await go(projectBase + '/workbench/compose');
+  const choose = '[...document.querySelectorAll("button")].find(node=>node.textContent.trim()==="Choose or refresh clients")';
+  await browser.observed(choose);
+  assert.equal(calls.filter(call => call.operation === 'workbench.capabilities').length, 0);
+  await browser.evaluate(choose + '.click()');
   await browser.observed('document.body.textContent.includes("airkctl workbench open --project")');
   assert.equal(calls.at(-1).operation, 'workbench.capabilities');
 
@@ -465,6 +469,9 @@ test('browser composer starts on Send, answers a permission on click and stops i
     await press('Close viewer');
   }
   await browser.evaluate('document.querySelector(' + JSON.stringify('a[href="' + composePath + '"]') + ').click()');
+  await browser.observed(button('Choose or refresh clients'));
+  assert.equal(calls.filter(call => call.operation === 'workbench.capabilities').length, 0);
+  await press('Choose or refresh clients');
   await browser.observed('document.querySelector(".wb-compose select")?.value==="fixture-client"');
   assert.equal(await browser.evaluate('location.pathname'), composePath);
   assert.ok(await browser.evaluate('document.querySelector(".wb-compose [data-help-action=include-context]").checked'));
@@ -547,7 +554,7 @@ test('browser composer starts on Send, answers a permission on click and stops i
   assert.match(await browser.evaluate(approval + '.textContent'), /src\/csv\.rs/);
   const decisions = () => calls.filter(call => call.operation === 'workbench.permission.decide');
   advertisedGeneration = 'b5'.repeat(16);
-  await press('Check helper');
+  await press('Choose or refresh clients');
   await browser.observed('document.querySelector(".wb-compose-controls select").textContent.includes("2.0")');
   await browser.evaluate('window.dispatchEvent(new Event("pagehide"))');
   assert.equal(calls.filter(call => call.operation === 'workbench.turn.stop').length, 0);
@@ -560,7 +567,7 @@ test('browser composer starts on Send, answers a permission on click and stops i
   assert.ok(calls.every(call => call.cookie === 'airk_local=fixture-only' && call.csrf === undefined && call.origin === origin && call.requestHeader === '1' && call.authorization === undefined));
   try {
     await browser.evaluate('{const allow=' + button('Allow once') + ';allow.click();allow.click()}');
-    await browser.observed(button('Check helper') + '.disabled');
+    await browser.observed(button('Choose or refresh clients') + '.disabled');
     assert.equal(await browser.evaluate(button('Stop') + '.disabled'), false);
     await press('Stop');
     await browser.observed('document.querySelector(\'[aria-label="Current turn"]\').textContent.includes("terminal")');

@@ -57,6 +57,7 @@ pub(super) enum Terminal {
     Completed,
     Failed,
     Cancelled,
+    Refused,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]

@@ -1,0 +1,451 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Codex app-server v2 on the guarded Workbench stdio channel.
+
+use super::protocol::EditMode;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    time::Duration,
+};
+
+pub(super) const ADAPTER_VERSION: &str = "codex-app-server/1";
+pub(super) const DESTINATION: &str = "OpenAI Codex configured account";
+pub(super) const STARTUP_LIMIT: Duration = Duration::from_secs(35);
+pub(super) const INTERRUPT_LIMIT: Duration = Duration::from_secs(1);
+pub(super) const IMPORT_TIMEOUT: &str = "workbench_codex_import_timeout";
+pub(super) const IMPORT_MESSAGE: &str = "Codex is still waiting for its local session import. Wait for the import to finish before sending again.";
+const INITIALIZE: u64 = 1;
+const ACCOUNT: u64 = 2;
+const THREAD: u64 = 3;
+const TURN: u64 = 4;
+const INTERRUPT: u64 = 5;
+const MAX_ITEMS: usize = 128;
+
+pub(super) fn arguments() -> Vec<String> {
+    [
+        "-c",
+        "features.multi_agent=false",
+        "-c",
+        "features.multi_agent_v2=false",
+        "-c",
+        "mcp_servers={}",
+        "-c",
+        "sandbox_workspace_write.writable_roots=[]",
+        "-c",
+        "sandbox_workspace_write.network_access=false",
+        "-c",
+        "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+        "-c",
+        "sandbox_workspace_write.exclude_slash_tmp=true",
+        "app-server",
+        "--listen",
+        "stdio://",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
+}
+
+pub(super) fn initialize() -> Value {
+    request(
+        INITIALIZE,
+        "initialize",
+        json!({"clientInfo":{"name":"airk_workbench","version":env!("CARGO_PKG_VERSION")},
+               "capabilities":{"experimentalApi":false}}),
+    )
+}
+
+pub(super) fn state_import_wait(message: &str) -> bool {
+    (message.contains("state db backfill is running") && message.contains("waiting up to"))
+        || (message.contains("timed out waiting for state db backfill")
+            && message.contains("(status: running)"))
+}
+
+fn request(id: u64, method: &str, params: Value) -> Value {
+    json!({"id":id,"method":method,"params":params})
+}
+
+fn approval_policy(mode: EditMode) -> &'static str {
+    if mode == EditMode::AskBeforeEditing {
+        "on-request"
+    } else {
+        "never"
+    }
+}
+
+fn workspace_write(mode: EditMode) -> bool {
+    mode == EditMode::Automatic
+}
+
+fn thread_start(mode: EditMode, cwd: &Path) -> Value {
+    let sandbox = if workspace_write(mode) {
+        "workspace-write"
+    } else {
+        "read-only"
+    };
+    request(
+        THREAD,
+        "thread/start",
+        json!({
+            "cwd":cwd,"modelProvider":"openai","approvalPolicy":approval_policy(mode),
+            "approvalsReviewer":"user","sandbox":sandbox,"ephemeral":true
+        }),
+    )
+}
+
+pub(super) fn turn_start(thread: &str, mode: EditMode, cwd: &Path, content: Vec<String>) -> Value {
+    let input: Vec<_> = content
+        .into_iter()
+        .map(|text| json!({"type":"text","text":text,"text_elements":[]}))
+        .collect();
+    let sandbox = if workspace_write(mode) {
+        json!({"type":"workspaceWrite","writableRoots":[cwd],"networkAccess":false,
+               "excludeTmpdirEnvVar":true,"excludeSlashTmp":true})
+    } else {
+        json!({"type":"readOnly","networkAccess":false})
+    };
+    request(
+        TURN,
+        "turn/start",
+        json!({
+            "threadId":thread,"cwd":cwd,"input":input,"approvalPolicy":approval_policy(mode),
+            "approvalsReviewer":"user","sandboxPolicy":sandbox
+        }),
+    )
+}
+
+fn sandbox_confirmed(result: &Value, mode: EditMode, cwd: &Path) -> bool {
+    let sandbox = &result["sandbox"];
+    let roots_inside = || {
+        sandbox["writableRoots"].as_array().is_some_and(|roots| {
+            roots.iter().all(|root| {
+                root.as_str()
+                    .and_then(|p| Path::new(p).canonicalize().ok())
+                    .is_some_and(|p| p == cwd)
+            })
+        })
+    };
+    sandbox
+        .get("networkAccess")
+        .is_none_or(|enabled| enabled == false)
+        && if workspace_write(mode) {
+            sandbox["type"] == "workspaceWrite"
+                && sandbox["excludeTmpdirEnvVar"] == true
+                && sandbox["excludeSlashTmp"] == true
+                && roots_inside()
+        } else {
+            sandbox["type"] == "readOnly"
+        }
+}
+
+fn checked_id(value: &Value) -> Option<&str> {
+    value
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 4096 && !id.chars().any(char::is_control))
+}
+
+fn rpc_id(value: &Value) -> Option<&Value> {
+    (value.as_i64().is_some() || checked_id(value).is_some()).then_some(value)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Initialize,
+    Account,
+    Thread,
+    Turn,
+}
+
+pub(super) struct Session {
+    stage: Stage,
+    thread: Option<String>,
+    turn: Option<String>,
+    file_changes: BTreeMap<String, Option<(String, &'static str)>>,
+    permissions: BTreeSet<String>,
+    streamed_items: BTreeSet<String>,
+}
+
+pub(super) enum Update {
+    Ignore,
+    Send(Value),
+    Initialized,
+    Ready(String),
+    Acknowledged(String),
+    Text(String),
+    Permission(Permission),
+    PermissionCleared(String),
+    Finished(super::protocol::Terminal),
+    Refused(super::claims::Refusal),
+    Lost,
+}
+
+impl Session {
+    pub fn new() -> Self {
+        Self {
+            stage: Stage::Initialize,
+            thread: None,
+            turn: None,
+            file_changes: BTreeMap::new(),
+            permissions: BTreeSet::new(),
+            streamed_items: BTreeSet::new(),
+        }
+    }
+
+    pub fn initialized() -> [Value; 2] {
+        [
+            json!({"method":"initialized"}),
+            request(ACCOUNT, "account/read", json!({"refreshToken":false})),
+        ]
+    }
+
+    pub fn waiting_for_initialize(&self) -> bool {
+        self.stage == Stage::Initialize
+    }
+
+    pub fn interrupt(&self) -> Option<Value> {
+        Some(request(
+            INTERRUPT,
+            "turn/interrupt",
+            json!({
+                "threadId":self.thread.as_ref()?,"turnId":self.turn.as_ref()?
+            }),
+        ))
+    }
+
+    pub fn update(&mut self, frame: &Value, mode: EditMode, cwd: &Path) -> Update {
+        if frame.get("jsonrpc").is_some_and(|version| version != "2.0") {
+            return Update::Lost;
+        }
+        if let Some(method) = frame["method"].as_str() {
+            let params = &frame["params"];
+            return if let Some(id) = frame.get("id") {
+                self.permission(method, params, id)
+            } else {
+                self.notification(method, params)
+            };
+        }
+        let id = match self.stage {
+            Stage::Initialize => INITIALIZE,
+            Stage::Account => ACCOUNT,
+            Stage::Thread => THREAD,
+            Stage::Turn => TURN,
+        };
+        if frame["id"] != id {
+            return Update::Ignore;
+        }
+        let result = &frame["result"];
+        if frame.get("error").is_some() || !result.is_object() {
+            return Update::Lost;
+        }
+        match self.stage {
+            Stage::Initialize if result["userAgent"].as_str().is_some_and(|v| !v.is_empty()) => {
+                self.stage = Stage::Account;
+                Update::Initialized
+            }
+            Stage::Account
+                if result["account"]["type"]
+                    .as_str()
+                    .is_some_and(|kind| !kind.is_empty()) =>
+            {
+                self.stage = Stage::Thread;
+                Update::Send(thread_start(mode, cwd))
+            }
+            Stage::Account if result.get("account").is_some_and(Value::is_null) => {
+                Update::Refused(super::auth::NOT_SIGNED_IN)
+            }
+            Stage::Account => Update::Refused(super::auth::AUTH_UNAVAILABLE),
+            Stage::Thread => {
+                let thread = &result["thread"];
+                let Some(id) = checked_id(&thread["id"]) else {
+                    return Update::Lost;
+                };
+                if result["modelProvider"] != "openai"
+                    || result["approvalPolicy"] != approval_policy(mode)
+                    || result["approvalsReviewer"] != "user"
+                    || result["cwd"]
+                        .as_str()
+                        .and_then(|p| Path::new(p).canonicalize().ok())
+                        .as_deref()
+                        != Some(cwd)
+                    || !sandbox_confirmed(result, mode, cwd)
+                {
+                    return Update::Lost;
+                }
+                self.thread = Some(id.to_owned());
+                self.stage = Stage::Turn;
+                Update::Ready(id.to_owned())
+            }
+            Stage::Turn => self.started(&result["turn"]),
+            _ => Update::Lost,
+        }
+    }
+
+    fn started(&mut self, turn: &Value) -> Update {
+        let Some(id) = checked_id(&turn["id"]) else {
+            return Update::Lost;
+        };
+        if self.turn.as_deref().is_some_and(|current| current != id) {
+            return Update::Lost;
+        }
+        if turn["status"] != "inProgress" {
+            return Update::Lost;
+        }
+        if self.turn.is_some() {
+            return Update::Ignore;
+        }
+        self.turn = Some(id.to_owned());
+        Update::Acknowledged(id.to_owned())
+    }
+
+    fn notification(&mut self, method: &str, params: &Value) -> Update {
+        if self.stage != Stage::Turn || self.thread.as_deref() != checked_id(&params["threadId"]) {
+            return Update::Ignore;
+        }
+        if method == "turn/started" {
+            return self.started(&params["turn"]);
+        }
+        if method == "serverRequest/resolved" {
+            return rpc_id(&params["requestId"])
+                .map(|id| Update::PermissionCleared(id.to_string()))
+                .unwrap_or(Update::Ignore);
+        }
+        let turn_id = if method == "turn/completed" {
+            checked_id(&params["turn"]["id"])
+        } else {
+            checked_id(&params["turnId"])
+        };
+        if self.turn.is_none() || self.turn.as_deref() != turn_id {
+            return Update::Ignore;
+        }
+        match method {
+            "item/agentMessage/delta" => {
+                let Some(id) = checked_id(&params["itemId"]) else {
+                    return Update::Lost;
+                };
+                let Some(delta) = params["delta"].as_str() else {
+                    return Update::Lost;
+                };
+                self.streamed_items.insert(id.to_owned());
+                if self.streamed_items.len() > MAX_ITEMS {
+                    return Update::Lost;
+                }
+                Update::Text(delta.to_owned())
+            }
+            "item/started" if params["item"]["type"] == "fileChange" => {
+                let item = &params["item"];
+                let Some(id) = checked_id(&item["id"]) else {
+                    return Update::Lost;
+                };
+                if self.file_changes.len() >= MAX_ITEMS || self.file_changes.contains_key(id) {
+                    return Update::Lost;
+                }
+                self.file_changes
+                    .insert(id.to_owned(), single_path(&item["changes"]));
+                Update::Ignore
+            }
+            "item/completed" => {
+                let item = &params["item"];
+                let Some(id) = checked_id(&item["id"]) else {
+                    return Update::Lost;
+                };
+                self.file_changes.remove(id);
+                if item["type"] == "agentMessage"
+                    && !self.streamed_items.contains(id)
+                    && let Some(text) = item["text"].as_str()
+                {
+                    return Update::Text(text.to_owned());
+                }
+                Update::Ignore
+            }
+            "turn/completed" => {
+                use super::protocol::Terminal;
+                let terminal = match params["turn"]["status"].as_str() {
+                    Some("completed") => Terminal::Completed,
+                    Some("failed") => Terminal::Failed,
+                    Some("interrupted") => Terminal::Cancelled,
+                    _ => return Update::Lost,
+                };
+                Update::Finished(terminal)
+            }
+            _ => Update::Ignore,
+        }
+    }
+
+    fn permission(&mut self, method: &str, params: &Value, id: &Value) -> Update {
+        let Some(id) = rpc_id(id) else {
+            return Update::Lost;
+        };
+        if self.stage != Stage::Turn
+            || self.thread.as_deref() != checked_id(&params["threadId"])
+            || self.turn.is_none()
+            || self.turn.as_deref() != checked_id(&params["turnId"])
+            || self.permissions.len() >= MAX_ITEMS
+            || !self.permissions.insert(id.to_string())
+        {
+            return Update::Lost;
+        }
+        let target = match method {
+            "item/fileChange/requestApproval" => {
+                // A session grant or multi-path change cannot be represented by
+                // the existing one-target allow-once permission.
+                if params["grantRoot"].is_null() {
+                    checked_id(&params["itemId"])
+                        .and_then(|item| self.file_changes.remove(item))
+                        .flatten()
+                } else {
+                    None
+                }
+            }
+            "item/commandExecution/requestApproval" => None,
+            _ => return Update::Lost,
+        };
+        let edit = method == "item/fileChange/requestApproval";
+        let (path, action) = match target {
+            Some((path, action)) => (Some(path), action),
+            None if edit => (None, "File change"),
+            None => (None, "Other tool"),
+        };
+        Update::Permission(Permission {
+            id: id.clone(),
+            path,
+            action,
+            edit,
+        })
+    }
+}
+
+fn single_path(changes: &Value) -> Option<(String, &'static str)> {
+    let [change] = changes.as_array()?.as_slice() else {
+        return None;
+    };
+    let kind = &change["kind"];
+    if !kind["move_path"].is_null() {
+        return None;
+    }
+    let action = match kind["type"].as_str()? {
+        "add" => "Create file",
+        "update" => "Edit file",
+        "delete" => "Delete file",
+        _ => return None,
+    };
+    Some((checked_id(&change["path"])?.to_owned(), action))
+}
+
+pub(super) struct Permission {
+    pub id: Value,
+    pub path: Option<String>,
+    pub action: &'static str,
+    pub edit: bool,
+}
+
+impl Permission {
+    pub fn reply(&self, allow: bool) -> Value {
+        let decision = if allow && self.edit && self.path.is_some() {
+            "accept"
+        } else {
+            "decline"
+        };
+        json!({"id":self.id,"result":{"decision":decision}})
+    }
+}

@@ -111,10 +111,8 @@ impl Chat {
             })?;
         let scope = Scope::open(control, project, options.index.clone())?;
         let observed = scope.observe()?;
-        let mut owner = Owner::open()?;
-        let Outcome::Capabilities { clients } = owner.exchange(Request::Capabilities {})? else {
-            return Err(owner_lost());
-        };
+        let owner = Owner::open()?;
+        let clients = crate::workbench::client_routes();
         let mode = options.edit_mode.into();
         let client = clients
             .into_iter()

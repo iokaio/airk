@@ -11,6 +11,76 @@ struct Case {
 
 const CASES: &[Case] = &[
     Case {
+        name: "picker observes billing only on explicit requests",
+        steps: &[
+            r#"{"open_host":true,"hello":true,"renew":true}"#,
+            r#"{"open_picker":true}"#,
+            r#"{"preview":true}"#,
+            r#"{"refresh_picker":true}"#,
+        ],
+        expect: &[
+            r#"{"vendor_status_processes":0}"#,
+            r#"{"claude":["--safe-mode","auth","status","--json"],"codex":["login","status"],"copilot":null,"grok":null,"agy":null,"stdin":"closed"}"#,
+            r#"{"additional_status_processes":0,"model_prompts":0}"#,
+            r#"{"uses_current_observation":true,"billing_label":"OpenAI API key"}"#,
+        ],
+    },
+    Case {
+        name: "Codex confirms mode and streams the frozen input after the account and thread witness",
+        steps: &[
+            r#"{"adapter":"codex","rpc":"initialize","profile":"normal"}"#,
+            r#"{"rpc":"initialized"}"#,
+            r#"{"rpc":"account/read","refreshToken":false,"account_type":"chatgpt"}"#,
+            r#"{"rpc":"thread/start","sandbox":"read-only","approvalPolicy":"on-request","approvalsReviewer":"user"}"#,
+            r#"{"rpc":"turn/start","input":["prompt","exact_frozen_attachment"]}"#,
+            r#"{"observe":"turn/started","threadId":"thread-a","turnId":"turn-a"}"#,
+            r#"{"observe":"item/agentMessage/delta","turnId":"turn-a"}"#,
+        ],
+        expect: &[
+            r#"{"vendor_send_count":1,"thread_identity":"thread-a","turn_identity":"turn-a","frozen_attachment_unchanged":true}"#,
+        ],
+    },
+    Case {
+        name: "Codex denies an outside target and interrupts before draining",
+        steps: &[
+            r#"{"observe":"item/started","item":"outside-edit","type":"fileChange"}"#,
+            r#"{"observe":"item/fileChange/requestApproval","request_id":27,"item":"outside-edit","turnId":"turn-a"}"#,
+            r#"{"answer":"allow","owner":"page_a"}"#,
+            r#"{"answer":"deny","owner":"page_a"}"#,
+            r#"{"stop":"click_a","owner":"page_a"}"#,
+            r#"{"rpc":"turn/interrupt","threadId":"thread-a","turnId":"turn-a"}"#,
+            r#"{"observe":"turn/completed","status":"interrupted"}"#,
+            r#"{"observe":"job_drained","click":"click_a"}"#,
+        ],
+        expect: &[
+            r#"{"refused":"workbench_permission_choice_refused","retryable":false}"#,
+            r#"{"vendor_reply":{"id":27,"result":{"decision":"decline"}},"vendor_reply_count":1}"#,
+            r#"{"terminal_kind":"cancelled","stop_status":"stopped","descendants_remaining":0}"#,
+        ],
+    },
+    Case {
+        name: "Codex stale import lease refuses before turn dispatch",
+        steps: &[
+            r#"{"adapter":"codex","rpc":"initialize","profile":"normal"}"#,
+            r#"{"observe":"local_import_wait","status":"running","profile_mutated_by_host":false}"#,
+            r#"{"observe":"startup_deadline_or_app_server_exit"}"#,
+        ],
+        expect: &[
+            r#"{"refused":"workbench_codex_import_timeout","retryable":false,"vendor_send_count":0}"#,
+        ],
+    },
+    Case {
+        name: "signed-out adapter stays unavailable and cannot Send",
+        steps: &[
+            r#"{"observe":"account_status","adapter":"codex","signed_in":false}"#,
+            r#"{"send":"click_a","adapter":"codex"}"#,
+        ],
+        expect: &[
+            r#"{"available":false,"edit_modes":[],"status_label":"Not signed in. Run `codex login`."}"#,
+            r#"{"refused":"workbench_client_not_signed_in","retryable":false,"vendor_send_count":0}"#,
+        ],
+    },
+    Case {
         name: "one click with separate vendor identities",
         steps: &[
             r#"{"send":"click_a","owner":"page_a","conversation":"conv_a","packet":"frozen_a"}"#,
@@ -226,6 +296,40 @@ const CASES: &[Case] = &[
         ],
     },
     Case {
+        name: "unqualified Grok and Antigravity modes refuse before launch",
+        steps: &[
+            r#"{"select":"grok","mode":"ask_before_editing","verified_effective_mode":false}"#,
+            r#"{"select":"agy","mode":"automatic","verified_child_off":false}"#,
+        ],
+        expect: &[
+            r#"{"adapter":"grok","refused":"workbench_edit_mode_unavailable","vendor_sends":0,"starts":0}"#,
+            r#"{"adapter":"agy","refused":"workbench_edit_mode_unavailable","vendor_sends":0,"starts":0}"#,
+        ],
+    },
+    Case {
+        name: "ACP sign-in refusal is private and precedes prompt",
+        steps: &[
+            r#"{"observe":"session_new_error","request_id":2,"error_code":-32000,"message":"Authentication required","private_details":"private-vendor-error-sentinel"}"#,
+        ],
+        expect: &[
+            r#"{"adapter":"grok","hint":"Sign in with grok login in a terminal.","prompt_submissions":0,"authentication_requests":0}"#,
+            r#"{"adapter":"agy","hint":"Sign in with agy acp --login in a terminal.","prompt_submissions":0,"authentication_requests":0}"#,
+        ],
+    },
+    Case {
+        name: "ACP one-shot permission IDs and native job settlement",
+        steps: &[
+            r#"{"observe":"request_permission","vendor_request":37,"options":["fixtureAllow","fixtureDeny"]}"#,
+            r#"{"decide":"deny","owner":"bound_window"}"#,
+            r#"{"observe":"request_permission_replay","vendor_request":37}"#,
+            r#"{"stop":"original_job","processes":["cli","child","grandchild"]}"#,
+        ],
+        expect: &[
+            r#"{"vendor_request":37,"relays":1,"allow_replies":0,"replay":"refused"}"#,
+            r#"{"stop":"stopped","process_handles_signalled":3}"#,
+        ],
+    },
+    Case {
         name: "private data never enters public projections or logs",
         steps: &[
             r#"{"send":"click_a","owner":"page_a","prompt":"prompt-sentinel-1C","packet":"packet-sentinel-1C"}"#,
@@ -399,6 +503,10 @@ const REFUSALS: &[&str] = &[
     "workbench_history_binding_mismatch",
     "workbench_edit_mode_unavailable",
     "workbench_route_unavailable",
+    "workbench_client_not_signed_in",
+    "workbench_client_auth_unavailable",
+    "workbench_codex_import_timeout",
+    "workbench_codex_startup_unavailable",
     "workbench_cursor_scope_mismatch",
     "workbench_permission_stale",
     "workbench_permission_choice_refused",
@@ -1156,6 +1264,8 @@ fn standalone_owner_prepares_and_holds_without_starting_an_agent() {
         Command::new(env!("CARGO_BIN_EXE_airkctl"))
             .args(["workbench", "open"])
             .env("APPDATA", scratch.path())
+            .env("LOCALAPPDATA", scratch.path())
+            .env("USERPROFILE", scratch.path())
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1168,6 +1278,10 @@ fn standalone_owner_prepares_and_holds_without_starting_an_agent() {
     let claude = &capabilities["clients"][0];
     assert_eq!(claude["adapter_id"], "claude");
     assert_eq!(claude["available"], true);
+    assert_eq!(
+        claude["status_label"],
+        "Sign-in and billing route unverified"
+    );
     assert_eq!(claude["billing"], "unknown");
     let selected = fixture_claim(host.owner);
     let scope = &selected["captured_scope"];
@@ -1420,7 +1534,7 @@ fn paid_haiku_canary_through_standalone_claim() {
         .unwrap();
     let mut host = AdmissionClient::open();
     let mut claim = fixture_claim(host.owner);
-    let route = "Claude Code first-party subscription";
+    let route = "Claude Code configured account";
     claim["packet"]["prompt"] = json!("Reply exactly WB1C_ADMIT_OK. Use no tools.");
     claim["packet"]["destination"] = json!(route);
     claim["binding"]["destination"] = json!(route);

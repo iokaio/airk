@@ -11,9 +11,187 @@ def launch(mode, stdout=None):
     return subprocess.Popen([sys.executable, "-B", __file__, mode], stdout=stdout)
 
 
+def run_acp(scenario):
+    """Deterministic ACP v1 exchanges on stdout, matching the installed CLI."""
+    wire = sys.stdout
+
+    def receive(method):
+        request = json.loads(sys.stdin.buffer.readline())
+        assert request["jsonrpc"] == "2.0" and request["method"] == method
+        return request
+
+    def emit(frame):
+        print(json.dumps({"jsonrpc": "2.0", **frame}, ensure_ascii=False),
+              file=wire, flush=True)
+
+    def reply(request, result):
+        emit({"id": request["id"], "result": result})
+
+    initialize = receive("initialize")
+    assert initialize["params"]["clientCapabilities"] == {}
+    reply(initialize, {"protocolVersion": 1})
+    start = receive("session/new")
+    assert start["params"]["mcpServers"] == []
+    root = start["params"]["cwd"]
+    assert os.path.samefile(root, os.getcwd())
+    if scenario == "auth-required":
+        emit({"id": start["id"], "error": {"code": -32000, "message": "Authentication required",
+                                           "data": "private-vendor-error-sentinel"}})
+        assert not sys.stdin.buffer.readline(), "prompt reached a signed-out client"
+        return
+    session = "fixture-vendor-session"
+    if scenario == "grok-unverified":
+        reply(start, {"sessionId": session})
+        assert not sys.stdin.buffer.readline(), "prompt reached an unverified mode"
+        return
+    reply(start, {"sessionId": session, "modes": {"currentModeId": "default"},
+                  "_meta": {"antigravity": {"tier": {"id": "fixture-tier"}}}})
+    prompt = receive("session/prompt")
+    assert prompt["params"]["sessionId"] == session
+    blocks = prompt["params"]["prompt"]
+    assert len(blocks) == 2 and all(block["type"] == "text" for block in blocks)
+    assert blocks[0]["text"] == "fixture prompt"
+    assert "Résumé 🔎" in blocks[1]["text"]
+
+    def chunk(text):
+        emit({"method": "session/update", "params": {"sessionId": session, "update": {
+            "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
+
+    chunk(blocks[1]["text"])
+    request = {"method": "session/request_permission", "id": 37, "params": {
+        "sessionId": session, "toolCall": {"kind": "edit", "locations": [
+            {"path": os.path.join(root, "fixture.txt")}]},
+        "options": [{"kind": "allow_once", "optionId": "fixtureAllow"},
+                    {"kind": "reject_once", "optionId": "fixtureDeny"}]}}
+    emit(request)
+    if scenario == "agy-stop":
+        child = launch("--parent", subprocess.PIPE)
+        leaf = int(child.stdout.readline())
+        chunk("fixture-tree:" + ",".join(map(str, [os.getpid(), child.pid, leaf])))
+        threading.Event().wait()
+        return
+    answer = json.loads(sys.stdin.buffer.readline())
+    assert answer == {"jsonrpc": "2.0", "id": 37, "result": {"outcome": {
+        "outcome": "selected", "optionId": "fixtureDeny"}}}
+    chunk("denial observed")
+    if scenario == "agy-repeat":
+        emit(request)
+        assert not sys.stdin.buffer.readline(), "permission response was replayed"
+        return
+    assert scenario == "agy-approval"
+    reply(prompt, {"stopReason": "end_turn"})
+
+
+def fake_codex(scenario):
+    """Speak the installed v2 protocol without a profile, network, or model."""
+    def receive(method):
+        raw = sys.stdin.buffer.readline()
+        assert raw, f"expected {method}, got EOF"
+        frame = json.loads(raw)
+        assert frame["method"] == method, frame
+        return frame
+
+    def send(frame):
+        print(json.dumps(frame, ensure_ascii=False), flush=True)
+
+    def reply(frame, result):
+        send({"id": frame["id"], "result": result})
+
+    thread, turn = "fixture-codex-thread", "fixture-codex-turn"
+
+    def notify(method, **params):
+        send({"method": method, "params": {"threadId": thread, **params}})
+
+    init = receive("initialize")
+    if scenario in {"import-timeout", "import-retained"}:
+        print("state db backfill is running at fixture; waiting up to 30s before retrying startup initialization",
+              file=sys.stderr, flush=True)
+        if scenario == "import-retained":
+            threading.Event().wait()
+        return
+    assert init["params"]["capabilities"]["experimentalApi"] is False
+    reply(init, {"userAgent": "codex-fixture/0.171.0"})
+    receive("initialized")
+    account = receive("account/read")
+    assert account["params"] == {"refreshToken": False}
+    if scenario == "signed-out":
+        reply(account, {"account": None, "requiresOpenaiAuth": True})
+        return
+    account_type = "apiKey" if scenario == "approve" else "chatgpt"
+    reply(account, {"account": {"type": account_type}, "requiresOpenaiAuth": True})
+    start = receive("thread/start")
+    cwd = os.getcwd()
+    policy = "never" if scenario in {"automatic", "stop", "read-only"} else "on-request"
+    mode = "workspace-write" if scenario in {"automatic", "stop"} else "read-only"
+    assert start["params"]["modelProvider"] == "openai"
+    assert start["params"]["approvalsReviewer"] == "user"
+    assert start["params"]["approvalPolicy"] == policy
+    assert start["params"]["sandbox"] == mode
+    sandbox = {"type": "readOnly", "networkAccess": False}
+    if mode == "workspace-write":
+        sandbox = {"type": "workspaceWrite", "networkAccess": False, "writableRoots": [],
+                   "excludeTmpdirEnvVar": True, "excludeSlashTmp": True}
+    if scenario == "wrong-sandbox":
+        sandbox["networkAccess"] = True
+    reply(start, {"thread": {"id": thread}, "approvalPolicy": policy,
+                  "approvalsReviewer": "user", "sandbox": sandbox,
+                  "modelProvider": "openai", "cwd": cwd})
+    if scenario == "wrong-sandbox":
+        assert not sys.stdin.buffer.readline()
+        return
+    message = receive("turn/start")
+    assert message["params"]["threadId"] == thread
+    assert message["params"]["approvalPolicy"] == policy
+    assert message["params"]["approvalsReviewer"] == "user"
+    assert message["params"]["sandboxPolicy"]["type"] == sandbox["type"]
+    assert message["params"]["sandboxPolicy"]["networkAccess"] is False
+    items = message["params"]["input"]
+    assert items[0] == {"type": "text", "text": "fixture prompt", "text_elements": []}
+    assert items[1]["type"] == "text"
+    assert items[1]["text_elements"] == []
+    # Echo only the synthetic canary so the Rust host test can compare exact bytes.
+    started = {"id": turn, "status": "inProgress"}
+    notify("turn/started", turn=started)
+    reply(message, {"turn": started})
+
+    if scenario == "stop":
+        child = launch("--parent", subprocess.PIPE)
+        leaf = int(child.stdout.readline())
+        assert leaf > 0
+        pids = json.dumps([os.getpid(), child.pid, leaf])
+        notify("item/agentMessage/delta", turnId=turn, itemId="ready", delta="fixture pids " + pids)
+        interrupt = receive("turn/interrupt")
+        assert interrupt["params"] == {"threadId": thread, "turnId": turn}
+        reply(interrupt, {})
+        notify("turn/completed", turn={"id": turn, "status": "interrupted"})
+        threading.Event().wait()
+    if scenario in {"approve", "deny", "outside"}:
+        path = os.path.join(cwd, "write.txt")
+        if scenario == "outside":
+            path = os.path.join(os.path.dirname(cwd), "outside.txt")
+        notify("item/started", turnId=turn, item={"type": "fileChange", "id": "edit",
+               "changes": [{"path": path, "kind": {"type": "add"}, "diff": "fixture"}]})
+        send({"id": 27, "method": "item/fileChange/requestApproval", "params": {
+            "threadId": thread, "turnId": turn, "itemId": "edit", "grantRoot": None}})
+        outcome = json.loads(sys.stdin.buffer.readline())
+        assert outcome == {"id": 27, "result": {"decision": "accept" if scenario == "approve" else "decline"}}
+        notify("serverRequest/resolved", requestId=27)
+    notify("item/agentMessage/delta", turnId=turn, itemId="message", delta=items[1]["text"])
+    notify("item/completed", turnId=turn, item={"type": "agentMessage", "id": "message",
+           "text": items[1]["text"]})
+    notify("turn/completed", turn={"id": turn, "status": "completed"})
+
+
 def main():
     mode = sys.argv[1:2]
-    if mode == ["--leaf"]:
+    if mode == ["--fixture-acp"]:
+        run_acp(sys.argv[2])
+    elif mode == ["--codex-fixture"]:
+        fake_codex(sys.argv[2])
+    elif mode == ["--status-fixture"]:
+        assert not sys.stdin.buffer.read()
+        print("Logged in using an API key", file=sys.stderr)
+    elif mode == ["--leaf"]:
         print(os.getpid(), flush=True)
         threading.Event().wait()
     elif mode == ["--parent"]:

@@ -75,6 +75,7 @@
     {"kind":"vscode_action","id":"composer.skill","topic":"workbench-instructions","section":"choose-an-activity-skill"},
     {"kind":"vscode_action","id":"composer.ask","topic":"workbench-client-and-permission","section":"check-the-selected-client-s-capability"},
     {"kind":"vscode_action","id":"composer.client","topic":"workbench-client-and-permission","section":"check-the-selected-client-s-capability"},
+    {"kind":"vscode_action","id":"composer.clients","topic":"workbench-manage-agents","section":"check-the-client-list"},
     {"kind":"vscode_action","id":"composer.history","topic":"workbench-curate-history","section":"check-the-outgoing-history"},
     {"kind":"vscode_action","id":"composer.propose","topic":"workbench-conversation","section":"authorize-one-turn"},
     {"kind":"vscode_action","id":"composer.useDraft","topic":"workbench-conversation","section":"authorize-one-turn"},

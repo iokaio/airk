@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: Apache-2.0
+use super::*;
+
+fn fake_python() -> PathBuf {
+    std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+        .filter(|path| path.is_absolute())
+        .find_map(|path| {
+            path.join("python.exe")
+                .canonicalize()
+                .ok()
+                .filter(|exe| exe.is_file())
+        })
+        .expect("the Windows Workbench probe fixture requires Python")
+}
+
+fn fake_script() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/dev/workbench-probes/fake_client.py")
+        .canonicalize()
+        .unwrap()
+}
+
+fn prepare_codex(root: &Path, scenario: &str) -> Prepared {
+    let script = fake_script();
+    let mut prepared = prepare(root, scenario);
+    prepared.launch.environment.remove(FIXTURE_ROLE);
+    prepared
+        .launch
+        .environment
+        .insert("PYTHONIOENCODING".into(), "utf-8".into());
+    prepared.launch.executable = fake_python();
+    prepared.launch.codex = true;
+    prepared.launch.fixture_args = Some(vec![
+        "-B".into(),
+        script.to_str().unwrap().into(),
+        "--codex-fixture".into(),
+        scenario.into(),
+    ]);
+    prepared.adapter_version = crate::workbench::codex::ADAPTER_VERSION.into();
+    prepared
+}
+
+fn start(mode: &str) -> Value {
+    let mut frame = start_body(2);
+    frame["send"]["adapter_id"] = json!("codex");
+    frame["send"]["edit_mode"] = json!(mode);
+    if mode == "read_only" {
+        frame["send"]["turn_kind"] = json!("read_only");
+    }
+    frame
+}
+
+fn wait_settled(host: &mut Host<'_>) {
+    wait_for_event(host, |host| !turn(host, 2).active());
+}
+
+#[test]
+fn workbench_codex_launch_leaves_profile_and_credential_selection_to_the_cli() {
+    let args = crate::workbench::codex::arguments();
+    assert!(args.ends_with(&["app-server".into(), "--listen".into(), "stdio://".into()]));
+    assert!(
+        args.iter()
+            .all(|arg| !arg.contains("sqlite_home") && !arg.contains("credentials_store"))
+    );
+    let environment = claude::client_environment("codex");
+    assert!(environment.keys().all(|key| !matches!(
+        key.to_ascii_uppercase().as_str(),
+        "CODEX_HOME"
+            | "CODEX_SQLITE_HOME"
+            | "CODEX_ACCESS_TOKEN"
+            | "ANTHROPIC_API_KEY"
+            | "OPENAI_BASE_URL"
+    )));
+}
+
+#[test]
+fn workbench_codex_streams_the_frozen_packet_and_relays_one_current_choice() {
+    let expected = snapshot("fixture prompt", FIXTURE_ROUTE).2;
+    for scenario in ["automatic", "read-only", "approve", "deny", "outside"] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("workspace");
+        std::fs::create_dir(&root).unwrap();
+        let admission = |_: TurnKey| Ok(prepare_codex(&root, scenario));
+        let mut host = Host::new(OwnerKind::VscodePanel, &admission).unwrap();
+        hello(&mut host, "vscode_panel");
+        let mode = match scenario {
+            "automatic" => "automatic",
+            "read-only" => "read_only",
+            _ => "ask_before_editing",
+        };
+        assert_eq!(
+            request(&mut host, 9, start(mode)).unwrap()["status"],
+            "turn"
+        );
+        if mode == "ask_before_editing" {
+            wait_for_event(&mut host, |host| turn(host, 2).approval.is_some());
+            let active = turn(&host, 2);
+            let permission = active.approval.as_ref().unwrap();
+            assert_eq!(permission.can_allow, scenario != "outside");
+            let permission = permission.id;
+            let decide = |choice| {
+                json!({"decide_permission":{
+                    "conversation_id":identity(1), "click_id":identity(2), "permission_id":permission,
+                    "choice_id":choice,
+                }})
+            };
+            if scenario == "outside" {
+                assert_eq!(
+                    request(&mut host, 10, decide("allow")).unwrap()["code"],
+                    "workbench_permission_choice_refused"
+                );
+            }
+            assert!(
+                request(
+                    &mut host,
+                    11,
+                    decide(if scenario == "approve" {
+                        "allow"
+                    } else {
+                        "deny"
+                    })
+                )
+                .is_none()
+            );
+            assert_eq!(
+                request(&mut host, 12, decide("deny")).unwrap()["code"],
+                "workbench_permission_stale"
+            );
+        }
+        wait_settled(&mut host);
+        let active = turn(&host, 2);
+        assert!(
+            matches!(active.snapshot.terminal_kind, Some(Terminal::Completed)),
+            "scenario {scenario}"
+        );
+        assert!(active.snapshot.stop_status == StopStatus::Stopped);
+        assert_eq!(
+            active.snapshot.vendor_session_id.as_deref(),
+            Some("fixture-codex-thread")
+        );
+        assert_eq!(
+            active.snapshot.vendor_turn_id.as_deref(),
+            Some("fixture-codex-turn")
+        );
+        let outputs: Vec<_> = active
+            .events
+            .iter()
+            .filter(|(_, event)| event["kind"] == "output")
+            .map(|(_, event)| event["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            outputs,
+            [std::str::from_utf8(expected.attachment_bytes()).unwrap()]
+        );
+    }
+}
+
+#[test]
+fn workbench_codex_interrupts_before_draining_its_exact_job() {
+    let root = tempfile::tempdir().unwrap();
+    let admission = |_: TurnKey| Ok(prepare_codex(root.path(), "stop"));
+    let mut host = Host::new(OwnerKind::VscodePanel, &admission).unwrap();
+    hello(&mut host, "vscode_panel");
+    assert_eq!(
+        request(&mut host, 9, start("automatic")).unwrap()["status"],
+        "turn"
+    );
+    let announced = |host: &Host<'_>| {
+        turn(host, 2).events.iter().find_map(|(_, event)| {
+            event["text"]
+                .as_str()?
+                .strip_prefix("fixture pids ")
+                .map(|pids| serde_json::from_str::<[u32; 3]>(pids).unwrap())
+        })
+    };
+    wait_for_event(&mut host, |host| announced(host).is_some());
+    let announced: BTreeSet<_> = announced(&host).unwrap().into_iter().collect();
+    assert_eq!(announced.len(), 3);
+    let members = native_members(&host, 2);
+    assert!(
+        announced.is_subset(&members),
+        "announced={announced:?} members={members:?}"
+    );
+    let job = turn(&host, 2)
+        .link
+        .as_ref()
+        .unwrap()
+        .job_observer()
+        .upgrade()
+        .unwrap();
+    assert_eq!(
+        request(&mut host, 10, stop_body(2)).unwrap()["turn"]["stop_status"],
+        "stopping"
+    );
+    wait_settled(&mut host);
+    let active = turn(&host, 2);
+    assert!(matches!(
+        active.snapshot.terminal_kind,
+        Some(Terminal::Cancelled)
+    ));
+    assert!(active.snapshot.stop_status == StopStatus::Stopped);
+    assert!(job.member_pids().unwrap().is_empty());
+}
+
+#[test]
+fn workbench_codex_startup_refuses_stuck_import_and_missing_login_before_the_fence() {
+    for (scenario, code) in [
+        ("import-timeout", crate::workbench::codex::IMPORT_TIMEOUT),
+        ("import-retained", crate::workbench::codex::IMPORT_TIMEOUT),
+        ("signed-out", crate::workbench::auth::NOT_SIGNED_IN),
+        ("wrong-sandbox", "workbench_codex_startup_unavailable"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let admission = |_: TurnKey| Ok(prepare_codex(root.path(), scenario));
+        let mut host = Host::new(OwnerKind::VscodePanel, &admission).unwrap();
+        hello(&mut host, "vscode_panel");
+        assert_eq!(
+            request(&mut host, 9, start("ask_before_editing")).unwrap()["status"],
+            "turn"
+        );
+        let cursor = turn(&host, 2).cursor();
+        if scenario == "import-retained" {
+            wait_for_event(&mut host, |host| {
+                turn(host, 2).link.as_ref().is_some_and(Link::import_wait)
+            });
+            host.turns
+                .get_mut(&(identity(1), identity(2)))
+                .unwrap()
+                .ack_deadline = Instant::now();
+        }
+        wait_settled(&mut host);
+        let active = turn(&host, 2);
+        assert!(!active.fenced);
+        assert!(active.snapshot.vendor_turn_id.is_none());
+        if scenario == "wrong-sandbox" {
+            assert!(matches!(
+                active.snapshot.terminal_kind,
+                Some(Terminal::Failed)
+            ));
+            continue;
+        }
+        assert_eq!(active.startup_refusal, Some(code));
+        assert!(matches!(
+            active.snapshot.terminal_kind,
+            Some(Terminal::Refused)
+        ));
+        assert_eq!(
+            request(
+                &mut host,
+                10,
+                json!({"read":{
+                    "conversation_id":identity(1),"click_id":identity(2),"cursor":null
+                }})
+            )
+            .unwrap()["code"],
+            code
+        );
+        let replay = turn(&host, 2).read(Some(cursor)).unwrap();
+        assert!(replay["events"].as_array().unwrap().iter().any(|event| {
+            event["kind"] == "output"
+                && event["text"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with(crate::workbench::owner_refusal_message(code))
+        }));
+    }
+}

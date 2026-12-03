@@ -335,6 +335,214 @@
     {
       "expect": [
         {
+          "vendor_status_processes": 0
+        },
+        {
+          "agy": null,
+          "claude": [
+            "--safe-mode",
+            "auth",
+            "status",
+            "--json"
+          ],
+          "codex": [
+            "login",
+            "status"
+          ],
+          "copilot": null,
+          "grok": null,
+          "stdin": "closed"
+        },
+        {
+          "additional_status_processes": 0,
+          "model_prompts": 0
+        },
+        {
+          "billing_label": "OpenAI API key",
+          "uses_current_observation": true
+        }
+      ],
+      "name": "picker observes billing only on explicit requests",
+      "steps": [
+        {
+          "hello": true,
+          "open_host": true,
+          "renew": true
+        },
+        {
+          "open_picker": true
+        },
+        {
+          "preview": true
+        },
+        {
+          "refresh_picker": true
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "frozen_attachment_unchanged": true,
+          "thread_identity": "thread-a",
+          "turn_identity": "turn-a",
+          "vendor_send_count": 1
+        }
+      ],
+      "name": "Codex confirms mode and streams the frozen input after the account and thread witness",
+      "steps": [
+        {
+          "adapter": "codex",
+          "profile": "normal",
+          "rpc": "initialize"
+        },
+        {
+          "rpc": "initialized"
+        },
+        {
+          "account_type": "chatgpt",
+          "refreshToken": false,
+          "rpc": "account/read"
+        },
+        {
+          "approvalPolicy": "on-request",
+          "approvalsReviewer": "user",
+          "rpc": "thread/start",
+          "sandbox": "read-only"
+        },
+        {
+          "input": [
+            "prompt",
+            "exact_frozen_attachment"
+          ],
+          "rpc": "turn/start"
+        },
+        {
+          "observe": "turn/started",
+          "threadId": "thread-a",
+          "turnId": "turn-a"
+        },
+        {
+          "observe": "item/agentMessage/delta",
+          "turnId": "turn-a"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "refused": "workbench_permission_choice_refused",
+          "retryable": false
+        },
+        {
+          "vendor_reply": {
+            "id": 27,
+            "result": {
+              "decision": "decline"
+            }
+          },
+          "vendor_reply_count": 1
+        },
+        {
+          "descendants_remaining": 0,
+          "stop_status": "stopped",
+          "terminal_kind": "cancelled"
+        }
+      ],
+      "name": "Codex denies an outside target and interrupts before draining",
+      "steps": [
+        {
+          "item": "outside-edit",
+          "observe": "item/started",
+          "type": "fileChange"
+        },
+        {
+          "item": "outside-edit",
+          "observe": "item/fileChange/requestApproval",
+          "request_id": 27,
+          "turnId": "turn-a"
+        },
+        {
+          "answer": "allow",
+          "owner": "page_a"
+        },
+        {
+          "answer": "deny",
+          "owner": "page_a"
+        },
+        {
+          "owner": "page_a",
+          "stop": "click_a"
+        },
+        {
+          "rpc": "turn/interrupt",
+          "threadId": "thread-a",
+          "turnId": "turn-a"
+        },
+        {
+          "observe": "turn/completed",
+          "status": "interrupted"
+        },
+        {
+          "click": "click_a",
+          "observe": "job_drained"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "refused": "workbench_codex_import_timeout",
+          "retryable": false,
+          "vendor_send_count": 0
+        }
+      ],
+      "name": "Codex stale import lease refuses before turn dispatch",
+      "steps": [
+        {
+          "adapter": "codex",
+          "profile": "normal",
+          "rpc": "initialize"
+        },
+        {
+          "observe": "local_import_wait",
+          "profile_mutated_by_host": false,
+          "status": "running"
+        },
+        {
+          "observe": "startup_deadline_or_app_server_exit"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "available": false,
+          "edit_modes": [],
+          "status_label": "Not signed in. Run `codex login`."
+        },
+        {
+          "refused": "workbench_client_not_signed_in",
+          "retryable": false,
+          "vendor_send_count": 0
+        }
+      ],
+      "name": "signed-out adapter stays unavailable and cannot Send",
+      "steps": [
+        {
+          "adapter": "codex",
+          "observe": "account_status",
+          "signed_in": false
+        },
+        {
+          "adapter": "codex",
+          "send": "click_a"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
           "phase_path": [
             "admitted",
             "acknowledged",
@@ -1033,6 +1241,102 @@
     {
       "expect": [
         {
+          "adapter": "grok",
+          "refused": "workbench_edit_mode_unavailable",
+          "starts": 0,
+          "vendor_sends": 0
+        },
+        {
+          "adapter": "agy",
+          "refused": "workbench_edit_mode_unavailable",
+          "starts": 0,
+          "vendor_sends": 0
+        }
+      ],
+      "name": "unqualified Grok and Antigravity modes refuse before launch",
+      "steps": [
+        {
+          "mode": "ask_before_editing",
+          "select": "grok",
+          "verified_effective_mode": false
+        },
+        {
+          "mode": "automatic",
+          "select": "agy",
+          "verified_child_off": false
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "adapter": "grok",
+          "authentication_requests": 0,
+          "hint": "Sign in with grok login in a terminal.",
+          "prompt_submissions": 0
+        },
+        {
+          "adapter": "agy",
+          "authentication_requests": 0,
+          "hint": "Sign in with agy acp --login in a terminal.",
+          "prompt_submissions": 0
+        }
+      ],
+      "name": "ACP sign-in refusal is private and precedes prompt",
+      "steps": [
+        {
+          "error_code": -32000,
+          "message": "Authentication required",
+          "observe": "session_new_error",
+          "private_details": "private-vendor-error-sentinel",
+          "request_id": 2
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "allow_replies": 0,
+          "relays": 1,
+          "replay": "refused",
+          "vendor_request": 37
+        },
+        {
+          "process_handles_signalled": 3,
+          "stop": "stopped"
+        }
+      ],
+      "name": "ACP one-shot permission IDs and native job settlement",
+      "steps": [
+        {
+          "observe": "request_permission",
+          "options": [
+            "fixtureAllow",
+            "fixtureDeny"
+          ],
+          "vendor_request": 37
+        },
+        {
+          "decide": "deny",
+          "owner": "bound_window"
+        },
+        {
+          "observe": "request_permission_replay",
+          "vendor_request": 37
+        },
+        {
+          "processes": [
+            "cli",
+            "child",
+            "grandchild"
+          ],
+          "stop": "original_job"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
           "private_witnesses": [
             "prompt-sentinel-1C",
             "packet-sentinel-1C",
@@ -1657,6 +1961,22 @@
     },
     {
       "code": "workbench_route_unavailable",
+      "retryable": false
+    },
+    {
+      "code": "workbench_client_not_signed_in",
+      "retryable": false
+    },
+    {
+      "code": "workbench_client_auth_unavailable",
+      "retryable": false
+    },
+    {
+      "code": "workbench_codex_import_timeout",
+      "retryable": false
+    },
+    {
+      "code": "workbench_codex_startup_unavailable",
       "retryable": false
     },
     {

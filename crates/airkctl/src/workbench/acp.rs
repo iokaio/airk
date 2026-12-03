@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Agent Client Protocol v1 over the Workbench owner's private stdio link.
-use super::claude;
-use super::protocol::EditMode;
+use super::{antigravity, auth, claude, codex, grok, protocol::EditMode};
 use crate::contract::workbench_owner::{WorkbenchBilling, WorkbenchClientCapability};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path, thread};
 
 pub(super) const ADAPTER_VERSION: &str = "acp/1";
 
@@ -54,29 +53,45 @@ impl Client {
     pub fn destination(self) -> &'static str {
         match self {
             Self::Copilot => "GitHub Copilot subscription",
-            Self::Grok => "Grok subscription",
-            Self::Antigravity => "Google Antigravity subscription",
+            Self::Grok => grok::DESTINATION,
+            Self::Antigravity => antigravity::DESTINATION,
         }
     }
 
     /// Only modes with a tested tool restriction and observable effective settings
     /// may receive workspace context. Provider mode names alone are insufficient.
     pub fn supported(self, mode: EditMode) -> bool {
-        matches!(
-            (self, mode),
-            (
-                Self::Copilot,
-                EditMode::AskBeforeEditing | EditMode::ReadOnly
-            )
-        )
+        self.edit_modes().contains(&mode)
+    }
+
+    fn edit_modes(self) -> &'static [EditMode] {
+        match self {
+            Self::Copilot => &[EditMode::AskBeforeEditing, EditMode::ReadOnly],
+            Self::Grok => grok::EDIT_MODES,
+            Self::Antigravity => antigravity::EDIT_MODES,
+        }
+    }
+
+    pub fn arguments(self, mode: EditMode) -> Vec<String> {
+        match self {
+            Self::Copilot => copilot_arguments(mode),
+            Self::Grok => grok::arguments(),
+            Self::Antigravity => antigravity::arguments(),
+        }
+    }
+
+    fn sign_in_hint(self) -> Option<&'static str> {
+        match self {
+            Self::Copilot => None,
+            Self::Grok => Some(grok::SIGN_IN),
+            Self::Antigravity => Some(antigravity::SIGN_IN),
+        }
     }
 
     fn expected_mode(self, mode: EditMode) -> Option<&'static str> {
         match (self, mode) {
             (Self::Copilot, EditMode::AskBeforeEditing | EditMode::ReadOnly) => Some(COPILOT_AGENT),
-            (Self::Antigravity, EditMode::Automatic) => Some("accept-edits"),
-            (Self::Antigravity, EditMode::AskBeforeEditing) => Some("default"),
-            (Self::Antigravity, EditMode::ReadOnly) => Some("plan"),
+            (Self::Antigravity, mode) => Some(antigravity::expected_mode(mode)),
             _ => None,
         }
     }
@@ -88,9 +103,7 @@ impl Client {
                     && config_value(session, "allow_all") == Some("off")
             }
             Self::Grok => false,
-            Self::Antigravity => session["_meta"]["antigravity"]["tier"]["id"]
-                .as_str()
-                .is_some_and(|id| !id.is_empty()),
+            Self::Antigravity => antigravity::signed_in_session(session),
         }
     }
 }
@@ -99,6 +112,7 @@ const INITIALIZE: u64 = 1;
 const NEW_SESSION: u64 = 2;
 const SET_MODE: u64 = 3;
 const PROMPT: u64 = 4;
+const MAX_PERMISSION_REQUESTS: usize = 128;
 
 fn request(id: u64, method: &str, params: Value) -> Value {
     json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
@@ -128,6 +142,7 @@ pub(super) struct Session {
     stage: Stage,
     vendor_id: Option<String>,
     prompt_id: u64,
+    permission_requests: BTreeSet<String>,
 }
 
 pub(super) enum Update {
@@ -137,6 +152,7 @@ pub(super) enum Update {
     Text(String),
     Permission(Permission),
     Finished { failed: bool },
+    SignInRequired(&'static str),
     Lost,
 }
 
@@ -147,6 +163,7 @@ impl Session {
             stage: Stage::Initialize,
             vendor_id: None,
             prompt_id: PROMPT - 1,
+            permission_requests: BTreeSet::new(),
         }
     }
 
@@ -167,6 +184,14 @@ impl Session {
         };
         if frame["id"] != id {
             return Update::Ignore;
+        }
+        if matches!(self.stage, Stage::Initialize | Stage::Session)
+            && frame.get("result").is_none()
+            && frame["error"]["code"] == -32000
+            && frame["error"]["message"] == "Authentication required"
+            && let Some(hint) = self.client.sign_in_hint()
+        {
+            return Update::SignInRequired(hint);
         }
         if frame.get("error").is_some() || !frame["result"].is_object() {
             return if self.stage == Stage::Prompt && frame["error"].is_object() {
@@ -338,7 +363,17 @@ impl Session {
                 }
             }
             "session/request_permission" if own_session && self.stage == Stage::Prompt => {
-                Permission::parse(frame).map_or(Update::Lost, Update::Permission)
+                let Some(permission) = Permission::parse(frame) else {
+                    return Update::Lost;
+                };
+                if self.permission_requests.len() == MAX_PERMISSION_REQUESTS
+                    || !self
+                        .permission_requests
+                        .insert(permission.rpc_id.to_string())
+                {
+                    return Update::Lost;
+                }
+                Update::Permission(permission)
             }
             // Never service unknown calls or permission requests for other sessions.
             _ if frame.get("id").is_some() => Update::Lost,
@@ -392,12 +427,18 @@ impl Permission {
         let params = &frame["params"];
         let call = &params["toolCall"];
         let options = params["options"].as_array()?;
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut once = BTreeSet::new();
         for option in options {
             let id = option["optionId"]
                 .as_str()
                 .filter(|value| valid_id(value))?;
             if !seen.insert(id) {
+                return None;
+            }
+            if let Some(kind @ ("allow_once" | "reject_once")) = option["kind"].as_str()
+                && !once.insert(kind)
+            {
                 return None;
             }
         }
@@ -438,75 +479,111 @@ impl Permission {
     }
 }
 
-pub(super) fn picker_clients() -> Vec<WorkbenchClientCapability> {
-    let build = |id: &str,
-                 adapter_version: &str,
-                 destination: &str,
-                 modes: &[EditMode],
-                 reason: Option<&str>| {
-        let executable = claude::configured_executable(id)
-            .and_then(|path| path.into_os_string().into_string().ok());
-        let available = executable.is_some() && !modes.is_empty();
-        let label = if modes.is_empty() || available {
-            reason
-        } else {
-            Some("Client executable unavailable")
-        };
-        WorkbenchClientCapability {
-            adapter_id: id.into(),
-            adapter_version: adapter_version.into(),
-            destination: destination.into(),
-            executable,
-            available,
-            edit_modes: if available {
-                modes.to_vec()
-            } else {
-                Vec::new()
-            },
-            status_label: label.map(str::to_owned),
-            write_root_enforced: false,
-            children_available: available && matches!(id, "claude" | "copilot"),
-            billing: WorkbenchBilling::Unknown,
-        }
-    };
+type Probe = fn(&str, &Path) -> auth::Status;
+
+pub(super) fn picker_clients(probe: Option<Probe>) -> Vec<WorkbenchClientCapability> {
+    thread::scope(|scope| {
+        let probes: Vec<_> = ["claude", "copilot", "grok", "agy", "codex"]
+            .into_iter()
+            .map(|id| {
+                (
+                    id,
+                    scope.spawn(move || {
+                        let executable = claude::configured_executable(id);
+                        let status = executable
+                            .as_deref()
+                            .zip(probe)
+                            .map(|(path, check)| check(id, path));
+                        (
+                            executable.and_then(|path| path.into_os_string().into_string().ok()),
+                            status,
+                        )
+                    }),
+                )
+            })
+            .collect();
+        probes
+            .into_iter()
+            .map(|(id, probe)| {
+                let (executable, status) = probe.join().unwrap_or_default();
+                picker_client(id, executable, status)
+            })
+            .collect()
+    })
+}
+
+fn picker_client(
+    id: &str,
+    executable: Option<String>,
+    status: Option<auth::Status>,
+) -> WorkbenchClientCapability {
     use EditMode::{AskBeforeEditing, Automatic, ReadOnly};
-    vec![
-        build(
-            "claude",
+    let (version, destination, modes, reason): (_, _, &[_], _) = match id {
+        "claude" => (
             claude::ADAPTER_VERSION,
             claude::NATIVE_DESTINATION,
             &[Automatic, AskBeforeEditing, ReadOnly],
             None,
         ),
-        build(
-            "copilot",
+        "copilot" => (
             ADAPTER_VERSION,
             Client::Copilot.destination(),
-            &[AskBeforeEditing, ReadOnly],
+            Client::Copilot.edit_modes(),
             Some("Ask before editing"),
         ),
-        build(
-            "grok",
+        "grok" => (
             ADAPTER_VERSION,
             Client::Grok.destination(),
-            &[],
-            Some("Edit mode unverified"),
+            Client::Grok.edit_modes(),
+            Some(grok::UNAVAILABLE),
         ),
-        build(
-            "agy",
+        "agy" => (
             ADAPTER_VERSION,
             Client::Antigravity.destination(),
-            &[],
-            Some("Edit mode unverified. Windows tool limits unavailable."),
+            Client::Antigravity.edit_modes(),
+            Some(antigravity::UNAVAILABLE),
         ),
-        build(
-            "codex",
-            "app-server",
-            "Codex",
-            &[],
-            Some("Open in terminal or copy verified prompt and attachment"),
+        "codex" => (
+            codex::ADAPTER_VERSION,
+            codex::DESTINATION,
+            &[Automatic, AskBeforeEditing, ReadOnly],
+            None,
         ),
-    ]
+        _ => unreachable!("picker identity has a fixed owner"),
+    };
+    let available =
+        executable.is_some() && status != Some(auth::Status::SignedOut) && !modes.is_empty();
+    let status_label = match status {
+        Some(auth::Status::SignedOut) => {
+            Some(format!("Not signed in. Run `{}`.", auth::login_command(id)))
+        }
+        Some(auth::Status::SignedIn(route)) => Some(match reason {
+            Some(reason) => format!("{route}. {reason}"),
+            None => route.into(),
+        }),
+        Some(auth::Status::Unavailable) => Some(match reason {
+            Some(reason) => format!("Sign-in unverified. {reason}"),
+            None => "Sign-in and billing route unverified".into(),
+        }),
+        None if executable.is_none() => Some("Client executable unavailable".into()),
+        None => reason.map(str::to_owned),
+    };
+    WorkbenchClientCapability {
+        adapter_id: id.into(),
+        adapter_version: version.into(),
+        destination: destination.into(),
+        executable,
+        available,
+        edit_modes: if available {
+            modes.to_vec()
+        } else {
+            Vec::new()
+        },
+        status_label,
+        write_root_enforced: false,
+        children_available: available && matches!(id, "claude" | "copilot"),
+        billing: WorkbenchBilling::Unknown,
+    }
 }
 
 #[cfg(test)]
@@ -514,39 +591,65 @@ mod tests {
     use super::*;
 
     #[test]
-    fn picker_reports_unverified_modes_and_never_claims_root_enforcement() {
-        let entries = serde_json::to_value(picker_clients()).unwrap();
-        let entries = entries.as_array().unwrap();
-        assert_eq!(entries.len(), 5);
-        let get = |id: &str| {
-            entries
-                .iter()
-                .find(|entry| entry["adapter_id"] == id)
-                .unwrap()
-        };
-        for id in ["grok", "agy", "codex"] {
-            let entry = get(id);
-            assert_eq!(entry["available"], false);
-            assert_eq!(entry["edit_modes"], json!([]));
-        }
-        assert_eq!(get("grok")["status_label"], "Edit mode unverified");
-        let copilot = get("copilot");
-        if copilot["available"] == true {
+    fn workbench_picker_preserves_signed_out_and_unsupported_states() {
+        let executable = Some("C:/fixture/client.exe".to_owned());
+        for id in ["claude", "copilot", "grok", "agy", "codex"] {
+            let entry = picker_client(id, executable.clone(), Some(auth::Status::SignedOut));
+            assert!(!entry.available);
+            assert!(entry.edit_modes.is_empty());
             assert_eq!(
-                copilot["edit_modes"],
-                json!(["ask_before_editing", "read_only"])
+                entry.status_label.unwrap(),
+                format!("Not signed in. Run `{}`.", auth::login_command(id))
             );
         }
-        assert!(
-            entries
-                .iter()
-                .all(|entry| entry["write_root_enforced"] == false)
+        let entry = picker_client(
+            "codex",
+            executable.clone(),
+            Some(auth::Status::SignedIn("OpenAI API key")),
         );
-        for id in ["claude", "copilot"] {
-            assert_eq!(get(id)["children_available"], get(id)["available"]);
-        }
-        for id in ["grok", "agy", "codex"] {
-            assert_eq!(get(id)["children_available"], false);
+        assert!(entry.available);
+        assert_eq!(
+            entry.edit_modes,
+            [
+                EditMode::Automatic,
+                EditMode::AskBeforeEditing,
+                EditMode::ReadOnly
+            ]
+        );
+        assert!(!entry.write_root_enforced && !entry.children_available);
+        assert!(
+            !picker_client(
+                "agy",
+                executable,
+                Some(auth::Status::SignedIn("OpenAI API key"))
+            )
+            .available
+        );
+    }
+
+    #[test]
+    fn picker_reports_unverified_modes_and_never_claims_root_enforcement() {
+        let executable = Some("C:/fixture/client.exe".to_owned());
+        for id in ["claude", "copilot", "grok", "agy", "codex"] {
+            let entry = picker_client(id, executable.clone(), None);
+            assert!(!entry.write_root_enforced);
+            assert_eq!(
+                entry.children_available,
+                entry.available && matches!(id, "claude" | "copilot")
+            );
+            match id {
+                "grok" | "agy" => {
+                    assert!(!entry.available);
+                    assert!(entry.edit_modes.is_empty());
+                }
+                "copilot" => {
+                    assert_eq!(
+                        entry.edit_modes,
+                        [EditMode::AskBeforeEditing, EditMode::ReadOnly]
+                    );
+                }
+                _ => {}
+            }
         }
     }
 

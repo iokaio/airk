@@ -1043,6 +1043,10 @@ fn refused(outcome: &WorkbenchOwnerOutcome) -> Rejected {
         WorkbenchOwnerOutcome::Refused { code, .. } => match code.as_str() {
             "workbench_packet_binding_mismatch" => SHIFTED,
             "workbench_route_unavailable" => "workbench_route_unavailable",
+            "workbench_client_not_signed_in" => "workbench_client_not_signed_in",
+            "workbench_client_auth_unavailable" => "workbench_client_auth_unavailable",
+            "workbench_codex_import_timeout" => "workbench_codex_import_timeout",
+            "workbench_codex_startup_unavailable" => "workbench_codex_startup_unavailable",
             "workbench_admission_capacity" => "workbench_admission_capacity",
             "workbench_active_turn_conflict" => "workbench_active_turn_conflict",
             "workbench_turn_not_found" => "workbench_turn_not_found",

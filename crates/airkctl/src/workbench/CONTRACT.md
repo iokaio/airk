@@ -127,8 +127,66 @@ exchange. Require the matching session witness on a resumed turn before
 forwarding permissions or accepting a result. Bind `can_use_tool` and replay
 acknowledgments to the live request. Treat unexpected and late frames as diagnostics or refusal according
 to the active binding. A bare print result or EOF is insufficient confirmation
-of teardown. Until the real handshake succeeds, Codex is unavailable in
-Workbench and can offer Open in terminal or Copy verified prompt and attachment.
+of teardown.
+
+### Client account and profile
+
+The explicit Windows client picker actions and `airkctl workbench clients`
+invoke two fixed status commands: `claude --safe-mode auth status --json`
+and `codex login status`. Each runs in its own atomically assigned Windows
+job with closed stdin, capped private output and a three-second deadline.
+A picker keeps one observation until the user refreshes it. Host opening,
+lease renewal, terminal chat startup, preview and Send run no status subprocess.
+Send starts the admitted adapter only and may use its startup handshake to
+verify sign-in before sending the frozen input.
+
+Grok, Antigravity and Copilot have no documented equivalent standalone
+status command in the versions inspected. Show their status as unverified.
+For an installed adapter, an unverified status leaves qualified edit modes
+available. An explicit signed-out result shows the vendor login command in
+the picker. Sign-in by subscription or API key is accepted. The picker shows
+the billing route reported by the status command, or says it is unreported.
+It discards raw output, account identifiers and credential values.
+
+Under decision 22, the host uses the CLI's normal profile and the relevant
+vendor credential environment when provided. It does not launch a login
+flow, copy or persist credentials, or direct clients to a replacement
+profile, account store or endpoint.
+[Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
+
+### Codex app-server
+
+The host launches `codex app-server --listen stdio://` in the existing guarded
+Windows job with a bounded NDJSON reader and writer. It negotiates
+`initialize` and `initialized`, checks the configured OpenAI account using `account/read`
+without requesting a token refresh, and starts a fresh ephemeral thread. It
+confirms the returned provider, cwd, approval reviewer, and sandbox policy
+before fencing `turn/start`. The input carries the same ordered prompt and
+exact frozen attachment text used by Claude. Thread and turn IDs bind
+streaming, recording, cancellation, and the terminal witness to the live job.
+Resume remains unavailable for this adapter.
+
+Automatic requests the workspace-write sandbox with network access disabled
+and approval policy `never`. Ask before editing requests the read-only sandbox
+with `on-request` approval and the user as reviewer. Read-only requests the
+read-only sandbox with approval policy `never`. These are vendor policy
+observations. The picker makes no Windows write-root enforcement claim.
+
+In Ask mode, a file approval must match the active thread, turn and proposed
+item. The host exposes Allow once only for a single in-root file change
+without a move destination or a root grant. Other file changes and command
+approvals expose Deny. The host rechecks the target when answering and relays
+the original numeric or string RPC ID once. On Stop, the host closes the
+approval path, sends `turn/interrupt` when the turn ID is known, and waits up
+to one second for the matching completion before draining the exact job.
+An interrupt acknowledgment alone supplies no terminal witness.
+
+The host bounds the initial handshake at 35 seconds. A known state-store
+import wait, followed by startup exit or the deadline, refuses before any turn
+input with `workbench_codex_import_timeout`. Fresh status reads return the typed
+refusal. Cursor replay retains the terminal snapshot and a plain-language
+message. Vendor diagnostics and local profile paths stay off the wire.
+[Codex app-server](https://learn.chatgpt.com/docs/app-server) ·
 [Phase 0 probe matrix](../../../../docs/Workbench-v2/phase0/client-matrix.md)
 
 ### ACP clients
@@ -142,18 +200,35 @@ model and edit mode before dispatch. A new mode needs both the method reply
 and an attributable effective-mode observation. Refuse resume until the
 adapter verifies its vendor session and history binding.
 
-Copilot uses MAI Code 2, an isolated sign-in state directory with the
-existing GitHub CLI credential route, and a fixed file-tool allowlist.
+Copilot uses MAI Code 2, the normal user profile, and a fixed file-tool allowlist.
 Ask before editing requires Agent mode and manual permissions. Read-only
 uses the read tool subset. Automatic, assisted and allow-all policies are
-unavailable. Grok does not report an effective edit mode in its observed
-ACP session. Antigravity returned the effective mode through its mode configuration
-reply. A guarded Windows tool set and the sub-agent-off boundary still need
-qualification. The two adapters stay unavailable to Send. Codex
-remains disabled. The retained failed startup databases show a Codex
-rollout backfill in progress. Isolated configuration probes initialized
-with or without AIRK MCP. A dedicated Codex home can have its own thread
-history while preserving the user's existing profile.
+unavailable.
+
+The Grok and Antigravity ACP adapters resolve the user's installed executable
+and pass the normal Windows profile environment through the bounded launch
+allowlist. They supply no alternate vendor home, account key or endpoint,
+and never start authentication. Grok starts private stdio with leader sharing
+and automatic updates disabled. Antigravity starts its ACP session worker
+inside the same native job, with terminal sandboxing requested. The job
+covers local process lifetime. File tools, vendor permissions and logical
+sub-agents need their own effective-policy witnesses.
+
+Grok has no witnessed ACP edit mode. Antigravity can confirm the effective
+`accept-edits`, `default` or `plan` mode, but its normal-profile Windows tool
+and sub-agent limits still need qualification. Neither picker advertises an
+edit mode or children. Unsupported Send and Preview return
+`workbench_edit_mode_unavailable` before a vendor launch. The ordinary
+automatic mode and an interactive Ask relay each need their own qualification.
+Vendor resume is withheld until the approved history and vendor identity can
+be verified. No mode is substituted for a refused mode.
+
+A correlated ACP authentication-required response from initialization or
+session creation ends the attempted transport before prompt submission. The
+owner view receives a fixed sign-in instruction for that client. Grok uses
+`grok login` and Antigravity uses `agy acp --login`, both run by the person in
+a terminal. This transport does not forward the provider's error details or
+start a login.
 
 Process only output and permission messages for the confirmed session.
 Keep the vendor request ID and exact offered option IDs in host memory.
@@ -161,7 +236,8 @@ For an in-root edit, a matching human answer may choose the offered
 allow-once option. Denial uses the offered reject-once option or the ACP
 cancelled outcome. Read-only, unidentified or foreign-session requests
 gain no write authority. Keep the user's answer pending until the
-original adapter writer confirms delivery. Close the exact job on Stop.
+original adapter writer confirms delivery. Duplicate ACP request IDs and
+ambiguous one-time options fail the relay. Close the exact job on Stop.
 
 ## Private data boundary
 

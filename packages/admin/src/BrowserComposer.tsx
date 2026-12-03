@@ -18,6 +18,16 @@ const MODE_LABELS: Record<EditMode, string> = {
 };
 const message = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
+function workbenchRefusal(code: string): string {
+  switch (code) {
+    case 'workbench_codex_import_timeout': return 'Codex is waiting for its local session import. Wait for it to finish before sending again.';
+    case 'workbench_codex_startup_unavailable': return 'Codex did not finish starting. Check the CLI before sending again.';
+    case 'workbench_client_not_signed_in': return 'The selected client is not signed in. Use its login command in the client list.';
+    case 'workbench_client_auth_unavailable': return 'Could not verify sign-in for the selected client.';
+    default: return 'The helper refused the request · ' + code;
+  }
+}
+
 function Preview(props: { value: BrowserPreview; client: ComposerClient; items: ContextItem[]; prompt: string; instruction: VisibleSkill | null }): JSX.Element {
   const { outcome, binding } = props.value;
   const names = new Map(props.items.map(item => [item.evidence.id, item.title]));
@@ -75,7 +85,7 @@ export function BrowserComposer(props: {
   const [preview, setPreview] = useState<BrowserPreview>();
   const [address, setAddress] = useState<BrowserTurnAddress>();
   const [transcript, setTranscript] = useState(emptyTranscript);
-  const [reload, setReload] = useState(0);
+  const [checkingClients, setCheckingClients] = useState(false);
   const [observe, setObserve] = useState(0);
   const [busy, setBusy] = useState(false);
   const locked = useRef(false), revision = useRef(0), mounted = useRef(true);
@@ -98,23 +108,29 @@ export function BrowserComposer(props: {
   function choose(next?: ComposerClient) {
     invalidate();
     setClientId(next?.id ?? '');
-    setEdit(next?.modes.includes('ask_before_editing') ? 'ask_before_editing' : 'read_only');
+    setEdit(next?.modes.includes('automatic') ? 'automatic'
+      : next?.modes.includes('ask_before_editing') ? 'ask_before_editing' : 'read_only');
   }
 
-  useEffect(() => {
-    let current = true;
+  async function checkClients() {
+    setCheckingClients(true);
     setProblem('');
-    setHelper(undefined);
     invalidate();
-    void api.capabilities().then(value => {
-      if (!current) return;
+    try {
+      const value = await api.capabilities();
+      if (!mounted.current) return;
       setHelper(value);
-      choose(value?.clients[0]);
-    }, error => {
-      if (current) setProblem(message(error, 'The project helper could not be checked.'));
-    });
-    return () => { current = false; };
-  }, [api, reload]);
+      choose(value?.clients.find(candidate => candidate.id === clientId && candidate.modes.length > 0)
+        ?? value?.clients.find(candidate => candidate.modes.length > 0));
+    } catch (error) {
+      if (mounted.current) {
+        setHelper(undefined);
+        setProblem(message(error, 'The project helper could not be checked.'));
+      }
+    } finally {
+      if (mounted.current) setCheckingClients(false);
+    }
+  }
 
   useEffect(() => {
     if (!address || !props.visible) return;
@@ -138,7 +154,15 @@ export function BrowserComposer(props: {
         return turn.phase !== 'terminal';
       });
     })().catch(error => {
-      if (!stop.signal.aborted) setHint(message(error, 'Live replies are unavailable. Check the current turn status.'));
+      if (stop.signal.aborted) return;
+      if (error instanceof Error && ['workbench_codex_import_timeout', 'workbench_codex_startup_unavailable',
+          'workbench_client_not_signed_in', 'workbench_client_auth_unavailable'].includes(error.message)) {
+        currentTurn.current = undefined;
+        setAddress(undefined);
+        setHint(workbenchRefusal(error.message));
+      } else {
+        setHint(message(error, 'Live replies are unavailable. Check the current turn status.'));
+      }
     });
     return () => { stop.abort(); window.removeEventListener('pagehide', hide); };
   }, [address, api, observe, project.id, props.visible]);
@@ -181,7 +205,7 @@ export function BrowserComposer(props: {
       let sent;
       try { sent = await api.send(exact); } catch { sent = { status: 'unknown' as const }; }
       if (!mounted.current) return;
-      if (sent.status === 'refused') { setProblem('Send was refused · ' + sent.code); return; }
+      if (sent.status === 'refused') { setProblem(workbenchRefusal(sent.code)); return; }
       setTranscript(emptyTranscript);
       submittedPermissions.current.clear();
       currentTurn.current = exact;
@@ -216,16 +240,18 @@ export function BrowserComposer(props: {
 
   return <section class="wb-compose" aria-labelledby="project-chat">
     <h1 id="project-chat">Agent chat</h1>
-    {helper === undefined && !problem ? <p role="status">Checking for a project helper…</p> : null}
+    {checkingClients ? <p role="status">Checking client sign-in…</p> : null}
     {helper === null ? <p role="status">Start the Workbench helper for this project with <code>{'airkctl workbench open --project ' + project.id}</code>.</p> : null}
-    {helper && !helper.clients.length ? <p role="status">No configured client is available from this helper.</p> : null}
-    <div class="wb-actions"><button type="button" class="secondary" disabled={busy}
-      data-help-action="check-helper" onClick={() => setReload(value => value + 1)}>Check helper</button></div>
+    {helper && !helper.clients.some(candidate => candidate.modes.length) ? <p role="status">No configured client is available from this helper.</p> : null}
+    <div class="wb-actions"><button type="button" class="secondary" disabled={busy || checkingClients}
+      data-help-action="check-helper" onClick={checkClients}>Choose or refresh clients</button></div>
     <div class="wb-compose-controls">
       <label>Client<select data-help-action="client" value={clientId} disabled={busy || inFlight || !helper?.clients.length}
         onChange={event => choose(helper?.clients.find(candidate => candidate.id === event.currentTarget.value))}>
         <option value="">Choose a client</option>
-        {helper?.clients.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.id} · {candidate.version}</option>)}
+        {helper?.clients.map(candidate => <option key={candidate.id} value={candidate.id} disabled={!candidate.modes.length}>
+          {candidate.id} · {candidate.statusLabel || candidate.version}
+        </option>)}
       </select></label>
       <label>Editing<select data-help-action="edit-mode" value={edit} disabled={busy || inFlight || !client}
         onChange={event => { const mode = client?.modes.find(value => value === event.currentTarget.value); if (mode) { setEdit(mode); invalidate(); } }}>
@@ -256,8 +282,8 @@ export function BrowserComposer(props: {
       onEnabled={value => { setContext(value); invalidate(); }}
       onChange={item => { props.onContext(item); invalidate(); }} />
     <div class="wb-actions">
-      <button type="button" class="secondary" disabled={!ready || busy || inFlight} data-help-action="prepare-turn" onClick={prepare}>Preview outgoing turn</button>
-      <button type="button" disabled={preview?.outcome.status !== 'ready' || !ready || busy || inFlight} data-help-action="send-turn" onClick={send}>Send</button>
+      <button type="button" class="secondary" disabled={!ready || busy || checkingClients || inFlight} data-help-action="prepare-turn" onClick={prepare}>Preview outgoing turn</button>
+      <button type="button" disabled={preview?.outcome.status !== 'ready' || !ready || busy || checkingClients || inFlight} data-help-action="send-turn" onClick={send}>Send</button>
     </div>
     {preview && client ? <Preview value={preview} client={client} items={items} prompt={prompt} instruction={instruction} /> : null}
     {problem ? <p role="alert">{problem}</p> : null}

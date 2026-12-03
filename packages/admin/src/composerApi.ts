@@ -15,7 +15,7 @@ type Request = Record<string, never> | WindowScopeSelection | BrowserPrepareTurn
 export type ComposerCall = (project: string, operation: ComposerOperation, request: Request) => Promise<CallResult>;
 export type ComposerClient = {
   id: string; version: string; destination: string; executable: string | null; modes: EditMode[];
-  writeRootEnforced: boolean;
+  writeRootEnforced: boolean; statusLabel: string;
 };
 export type TurnObservation = { turn: WorkbenchTurnSnapshot; events: WorkbenchOwnerEvent[]; gap: boolean };
 const modes = ['ask_before_editing', 'read_only', 'automatic'] as const;
@@ -33,10 +33,10 @@ const invalid = () => Error('The service returned a different or invalid compose
 function capability(value: unknown): ComposerClient | undefined {
   const row = fields(value);
   const id = label(row.adapter_id), version = label(row.adapter_version), destination = label(row.destination);
-  const allowed = modes.filter(mode => array(row.edit_modes).includes(mode));
-  if (row.available !== true || !id || !version || !destination || !allowed.length) return undefined;
+  const allowed = row.available === true ? modes.filter(mode => array(row.edit_modes).includes(mode)) : [];
+  if (typeof row.available !== 'boolean' || !id || !version || !destination || (row.available && !allowed.length)) return undefined;
   return { id, version, destination, executable: label(row.executable) || null, modes: allowed,
-    writeRootEnforced: row.write_root_enforced === true };
+    writeRootEnforced: row.write_root_enforced === true, statusLabel: label(row.status_label) };
 }
 
 function preview(value: unknown, input: BrowserPrepareTurn, client: ComposerClient, owner: string): BrowserPreview {

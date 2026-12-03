@@ -228,6 +228,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.state = { ...this.state, context: items.filter(item => !item.removed).map(item => item.id), pinned: items.filter(item => item.pinned).map(item => item.id) };
             this.composer({ items }); return;
         }
+        if (message.type === 'composer.clients') { await this.refreshClients(); return; }
         if (message.type === 'composer.preview') { await this.preparePreview(); return; }
         if (message.type === 'composer.propose') {
             if (!includedContextItems(this.state.composer).length) { this.composer({ previewError: 'Preview and include context before proposing options.' }); return; }
@@ -318,20 +319,32 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             return { text: String(row.text), truncated: row.truncated === true };
         } finally { transport.close(); }
     }
+    private async refreshClients(): Promise<void> {
+        const captured = ++this.previewGeneration;
+        this.state = { ...this.state, composer: { ...this.state.composer, preview: undefined, previewError: undefined } };
+        this.send();
+        try {
+            this.workingDirectory();
+            const clients = await this.nativePort().clients();
+            if (captured !== this.previewGeneration) return;
+            const current = this.state.composer.selectedClient;
+            this.composer({ clients, selectedClient: clients.find(client => client.id === current && client.capabilitiesVerified)?.id
+                ?? clients.find(client => client.capabilitiesVerified)?.id ?? clients[0]?.id ?? '' });
+        } catch (error) {
+            if (captured !== this.previewGeneration || this.disposed) return;
+            this.state = { ...this.state, composer: { ...this.state.composer, clients: [], selectedClient: '',
+                previewError: error instanceof Error ? error.message : String(error) } };
+            this.send();
+        }
+    }
     private async preparePreview(): Promise<void> {
         const captured = ++this.previewGeneration;
         this.state = { ...this.state, composer: { ...this.state.composer, preview: undefined, previewError: undefined } };
         this.send();
         try {
             this.workingDirectory();
-            let composer = this.state.composer;
-            if (!composer.clients.length) {
-                const clients = await this.nativePort().clients();
-                composer = { ...composer, clients: [...clients], selectedClient: clients.some(client => client.id === composer.selectedClient) ? composer.selectedClient : clients.find(client => client.capabilitiesVerified)?.id ?? clients[0]?.id ?? '' };
-                if (captured !== this.previewGeneration) return;
-                this.state = { ...this.state, composer };
-                this.send();
-            }
+            const composer = this.state.composer;
+            if (!composer.clients.length) throw new Error('Choose or refresh clients before Preview.');
             const revision = composer.revision, scope = this.selectedScope();
             if (!scope) throw new Error('The native selected-scope observation is unavailable. Search the current scope again before Preview.');
             const draft = draftFor(composer, scope);

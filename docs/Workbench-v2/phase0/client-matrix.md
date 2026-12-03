@@ -13,8 +13,47 @@ were inspected and remain qualification cases.
 Use the supported interactive protocol for approvals. Offer connected chat
 only for capabilities the adapter has verified. The starting decisions are
 automatic edits when available, Ask before editing as an option, and sub-agents
-off with a default limit of four when enabled. Only a user-authorized turn can start the selected vendor CLI. A continuing
-session can reuse that CLI. [Decisions](../decisions.md)
+off with a default limit of four when enabled. Only a user-authorized turn
+can start a model session. A continuing session can reuse that CLI.
+[Decisions](../decisions.md)
+
+
+## Workbench host candidate adapters
+
+WB-2-GROK-AGY-ADAPTERS inspected the same installed Grok 1.0.98
+(`11c359439e88`) and Antigravity 1.5.21 on Windows. This batch used only
+version and help. Earlier live observations in this matrix remain their
+own evidence. No startup, sign-in, model turn or profile mutation ran
+against either installed client in this batch.
+
+| Client | Installed interface and sign-in | Host decision |
+| --- | --- | --- |
+| Grok | `--help` exposes JSON and stream JSON print modes, `--resume` and `--continue`. `agent stdio --help` confirms local ACP. Fixed launch flags, including `--no-auto-update`, `--no-subagents` and `agent --no-leader stdio`, parse on this build. `grok login --help` confirms the manual sign-in command. | The prior ACP probe had no effective edit-mode observation. Print mode also reported a different mode from the requested one. Keep Workbench Send and Ask unavailable. ACP resume and live cancellation require qualification. The fixture verifies missing authentication and mode refuse before prompt, and the route never joins the normal shared leader. [Vendor CLI reference](https://docs.grok.com/build/cli/reference) · [Headless and ACP](https://docs.grok.com/build/cli/headless-scripting) |
+| Antigravity | `--help` exposes `stream-json`, streamed input and `--conversation`. `acp --help` confirms stdio, per-session worker, terminal sandbox and `agy acp --login`. The vendor describes matching request/response permission prompts and ACP cancel, load and resume. | Prior ACP mode observation supports checking the actual mode. It did not establish an effective Windows native tool restriction or sub-agent-off policy with the normal profile. Keep Workbench Send and Ask unavailable pending that proof. Separate fake-client cases exercise streamed output, an owner denial, repeated permission refusal and the real Windows job drain. [Vendor ACP](https://antigravity.google/docs/ide/extensions/acp/) · [Headless and resume](https://antigravity.google/docs/cli/headless/) |
+
+The fixture exercises shared Workbench transport behavior. It does not
+qualify provider authentication, outbound route, tools or vendor process
+lifetime. Version and help do not establish current sign-in. A correlated
+ACP authentication error gets a fixed vendor-specific instruction in the
+private owner view. The launch forwards neither sign-in commands nor
+credentials. [ACP authentication](https://agentclientprotocol.com/protocol/v1/authentication)
+
+## Current Workbench adapter status
+
+These rows describe the Workbench implementation. The later Phase 0 rows
+retain their original observations.
+
+| Client | Explicit picker sign-in check | Workbench Send |
+| --- | --- | --- |
+| Claude Code | `claude --safe-mode auth status --json`. Shows Claude subscription, API key, Console or another reported route when identifiable. [CLI reference](https://code.claude.com/docs/en/cli-reference) | Existing stream-JSON initialization verifies the configured account before the prompt. |
+| Codex | `codex login status`. Shows ChatGPT or OpenAI API key when reported. [CLI reference](https://learn.chatgpt.com/docs/cli-reference) | App-server `account/read` is part of the actual guarded Send handshake. Fresh threads, streamed items, approvals and interrupt have deterministic fixtures. Live turns need separate qualification. |
+| Copilot | No standalone Copilot status command found. GitHub documents `gh auth status` for GitHub CLI credentials, one of several providers of Copilot credentials. [Authentication troubleshooting](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/troubleshoot-copilot-cli-auth) | Existing MAI Code 2 Ask and read-only modes use the normal Copilot profile. |
+| Grok | No standalone sign-in status command found. `grok models` lists models. [CLI reference](https://docs.grok.com/build/cli/reference) | Send still requires effective edit-mode qualification. |
+| Antigravity | No standalone sign-in status command found. `agy acp --login` initiates login. [CLI reference](https://antigravity.google/docs/cli-reference) | Send still requires effective edit-mode and Windows tool-limit qualification. |
+
+The picker keeps its last observation until an explicit refresh. Status checks
+send no model prompt. See the [Workbench host contract](../../../crates/airkctl/src/workbench/CONTRACT.md)
+and [Codex startup evidence](codex-hang.md).
 
 ## Clients and transport
 

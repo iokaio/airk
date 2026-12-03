@@ -16,6 +16,19 @@ const request = {
 };
 const relayed = permission_id => ({ kind: 'ok', envelope: { result: { status: 'permission_relayed', permission_id } } });
 
+test('a signed-out client keeps its login guidance in the browser picker', async () => {
+  const api = composerApi(project, async () => ({ kind: 'ok', envelope: { result: {
+    status: 'capabilities', owner_generation: request.owner_generation,
+    clients: [{ adapter_id: 'codex', adapter_version: 'codex-app-server/1', destination: 'Codex ChatGPT subscription',
+      executable: 'C:/fixture/codex.exe', available: false, edit_modes: [],
+      status_label: 'Not signed in. Run `codex login`.', write_root_enforced: false }],
+  } } }));
+  const result = await api.capabilities();
+  assert.equal(result.clients.length, 1);
+  assert.deepEqual(result.clients[0].modes, []);
+  assert.equal(result.clients[0].statusLabel, 'Not signed in. Run `codex login`.');
+});
+
 test('the browser API sends a Deny choice to the project exactly once', async () => {
   const calls = [];
   const api = composerApi(project, async (...args) => { calls.push(args); return relayed(request.permission_id); });

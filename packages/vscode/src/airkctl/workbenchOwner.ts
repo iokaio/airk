@@ -31,6 +31,16 @@ export class WorkbenchOwnerError extends Error {
     constructor(readonly code: string, message: string, readonly retryable = false) { super(message); this.name = 'WorkbenchOwnerError'; }
 }
 
+function refusalMessage(code: string): string {
+    switch (code) {
+        case 'workbench_client_not_signed_in': return 'The selected client is not signed in. Use its login command in the client list.';
+        case 'workbench_client_auth_unavailable': return 'Could not verify sign-in for the selected client.';
+        case 'workbench_codex_import_timeout': return 'Codex is waiting for its local session import. Wait for it to finish before sending again.';
+        case 'workbench_codex_startup_unavailable': return 'Codex did not finish starting. Check the CLI before sending again.';
+        default: return `Workbench owner refused the request: ${code}`;
+    }
+}
+
 /** One private, framed `airkctl workbench open` owner for one VS Code panel. */
 export class WorkbenchOwnerClient implements WorkbenchNativePort {
     private child?: ChildProcess;
@@ -190,7 +200,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
     private async request(request: WorkbenchOwnerRequest, timeoutMs = this.requestTimeoutMs): Promise<Exclude<WorkbenchOwnerOutcome, { status: 'refused' }>> {
         await this.ensure();
         const outcome = await this.requestRaw(request, undefined, undefined, timeoutMs);
-        if (outcome.status === 'refused') throw new WorkbenchOwnerError(outcome.code, `Workbench owner refused the request: ${outcome.code}`, outcome.retryable);
+        if (outcome.status === 'refused') throw new WorkbenchOwnerError(outcome.code, refusalMessage(outcome.code), outcome.retryable);
         return outcome;
     }
     private requestRaw(request: WorkbenchOwnerRequest, child = this.child, generation = this.generation, timeoutMs = this.requestTimeoutMs): Promise<WorkbenchOwnerOutcome> {
@@ -276,8 +286,9 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
 }
 
 function capability(value: WorkbenchClientCapability, workingDirectory: string): ComposerClient {
-    return { id: value.adapter_id, label: value.status_label ?? value.adapter_id, version: value.adapter_version,
+    const label = value.status_label ? value.adapter_id + ' · ' + value.status_label : value.adapter_id;
+    return { id: value.adapter_id, label, version: value.adapter_version,
         executable: value.executable ?? 'Unknown', workingDirectory, destination: value.destination, billingMode: value.billing,
-        editModes: value.edit_modes, supportsResume: true, capabilitiesVerified: value.available,
+        editModes: value.edit_modes, supportsResume: value.adapter_id === 'claude', capabilitiesVerified: value.available,
         permissionRelay: value.edit_modes.includes('ask_before_editing'), ...(value.available ? {} : { unavailableReason: value.status_label ?? 'Client unavailable' }) };
 }

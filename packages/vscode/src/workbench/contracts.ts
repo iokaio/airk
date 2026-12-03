@@ -139,6 +139,7 @@ export type WebviewMessage =
     | { readonly type: 'composer.ask'; readonly enabled: boolean }
     | { readonly type: 'composer.history'; readonly index: number; readonly kept: boolean }
     | { readonly type: 'composer.item'; readonly id: string; readonly action: 'remove' | 'restore' | 'trim' | 'edit' | 'pin'; readonly text?: string; readonly start?: number; readonly end?: number }
+    | { readonly type: 'composer.clients' }
     | { readonly type: 'composer.preview' }
     | { readonly type: 'composer.propose' }
     | { readonly type: 'composer.useDraft' }
@@ -183,7 +184,7 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
             if (row.start !== undefined && (!Number.isSafeInteger(row.start) || Number(row.start) < 0) || row.end !== undefined && (!Number.isSafeInteger(row.end) || Number(row.end) < 0)) return undefined;
             return { type: row.type, id: row.id, action: row.action, ...(typeof row.text === 'string' ? { text: row.text } : {}), ...(row.start !== undefined ? { start: Number(row.start) } : {}), ...(row.end !== undefined ? { end: Number(row.end) } : {}) } as WebviewMessage;
         }
-        case 'composer.preview': case 'composer.propose': case 'composer.useDraft': case 'composer.send': case 'composer.stop':
+        case 'composer.clients': case 'composer.preview': case 'composer.propose': case 'composer.useDraft': case 'composer.send': case 'composer.stop':
             return keys.length === 1 ? { type: row.type } as WebviewMessage : undefined;
         case 'feedback.open': case 'feedback.close':
             return keys.length === 1 ? { type: row.type } : undefined;

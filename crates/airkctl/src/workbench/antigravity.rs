@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Antigravity ACP uses a private session worker and the user's normal CLI profile.
+use super::protocol::EditMode;
+use serde_json::Value;
+use std::path::PathBuf;
+
+pub(super) const DESTINATION: &str = "Google Antigravity subscription";
+pub(super) const SIGN_IN: &str = "Sign in with agy acp --login in a terminal.";
+pub(super) const UNAVAILABLE: &str = "Antigravity's Windows tool and child limits are unverified. Sign in with agy acp --login in a terminal.";
+pub(super) const EDIT_MODES: &[EditMode] = &[];
+
+pub(super) fn executable() -> Option<PathBuf> {
+    let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+    if !local.is_absolute() {
+        return None;
+    }
+    let path = local.join("agy/bin/agy.exe").canonicalize().ok()?;
+    path.is_file().then_some(path)
+}
+
+pub(super) fn arguments() -> Vec<String> {
+    [
+        "acp",
+        "--stdio",
+        "--process-per-session",
+        "--sandbox",
+        "--disable-telemetry",
+        "--include-default-customizations=false",
+    ]
+    .map(str::to_owned)
+    .into()
+}
+
+pub(super) fn expected_mode(mode: EditMode) -> &'static str {
+    match mode {
+        EditMode::Automatic => "accept-edits",
+        EditMode::AskBeforeEditing => "default",
+        EditMode::ReadOnly => "plan",
+    }
+}
+
+pub(super) fn signed_in_session(session: &Value) -> bool {
+    session["_meta"]["antigravity"]["tier"]["id"]
+        .as_str()
+        .is_some_and(|id| !id.is_empty())
+}

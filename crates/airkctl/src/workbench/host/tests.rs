@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+
+mod adapters;
 use airk_core::{
     identity::Sha256Digest,
     workbench_packet::{EvidenceDraft, EvidenceEdit, TurnDraft, TurnOutcome, freeze_turn},
@@ -10,6 +12,8 @@ use std::{
     io::{BufRead, BufReader},
     process::{Command, Stdio},
 };
+
+mod codex;
 
 const FIXTURE_ROLE: &str = "AIRK_TEST_WORKBENCH_FIXTURE";
 const FIXTURE_TEST: &str = "workbench::host::tests::claude_fixture_subprocess";
@@ -82,9 +86,9 @@ fn prepare(root: &Path, scenario: &str) -> Prepared {
             cwd: root.canonicalize().unwrap(),
             environment,
             content: Vec::new(),
-            require_subscription: false,
+            require_account: false,
             acp: None,
-            profile: None,
+            codex: false,
             fixture_args: Some(FIXTURE_ARGS.iter().map(|arg| (*arg).to_owned()).collect()),
             canary: None,
         },
@@ -429,6 +433,25 @@ fn feedback_custody_survives_owner_reload_cli_and_close_during_delivery() {
     }
 }
 
+#[test]
+fn workbench_host_open_hello_renew_and_tick_start_no_client_process() {
+    let mut host = Host::new(OwnerKind::VscodePanel, &|_| panic!("unexpected launch")).unwrap();
+    host.picker = || panic!("status would launch a client process");
+    hello(&mut host, "vscode_panel");
+    let now = Instant::now();
+    host.tick(now);
+    assert_eq!(
+        request_at(&mut host, 9, json!({"renew_owner":{}}), now).unwrap()["status"],
+        "owner_renewed"
+    );
+    host.tick(now + Duration::from_secs(1));
+    assert!(host.turns.is_empty());
+    host.picker = Vec::new;
+    assert_eq!(
+        request(&mut host, 10, json!({"capabilities":{}})).unwrap()["status"],
+        "capabilities"
+    );
+}
 fn start_body(click: u8) -> Value {
     json!({"send":{
         "conversation_id":identity(1),"click_id":identity(click),
@@ -1146,7 +1169,7 @@ fn paid_haiku_canary_through_framed_host() {
         std::env::var("AIRK_WORKBENCH_CANARY_PROFILE").expect("verified Claude profile"),
     );
     let audit = claude::Canary::default();
-    let route = "Claude Code first-party subscription";
+    let route = claude::NATIVE_DESTINATION;
     let (scope, origin, frozen) = snapshot("Reply exactly WB1C_BIND_OK. Use no tools.", route);
     let policy = |key: TurnKey| {
         if key != (identity(1), identity(2)) {
@@ -1158,9 +1181,9 @@ fn paid_haiku_canary_through_framed_host() {
                 cwd: root.clone(),
                 environment: environment.clone(),
                 content: Vec::new(),
-                require_subscription: true,
+                require_account: true,
                 acp: None,
-                profile: None,
+                codex: false,
                 fixture_args: None,
                 canary: Some(audit.clone()),
             },

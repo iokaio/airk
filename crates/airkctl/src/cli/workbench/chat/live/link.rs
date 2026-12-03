@@ -117,7 +117,10 @@ impl Owner {
                     Ok(WorkbenchOwnerOutputFrame::Reply(reply)) if reply.id == id => {
                         return match reply.outcome {
                             Outcome::Refused { code, retryable } => {
-                                let mut error = owner_error(&code, &code);
+                                let mut error = owner_error(
+                                    &code,
+                                    crate::workbench::owner_refusal_message(&code),
+                                );
                                 error.retryable = retryable;
                                 Err(error)
                             }

@@ -240,8 +240,8 @@ test('composer preview and Send use only native frozen bytes; non-Send actions s
     const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
     const client = { id: 'claude', label: 'Claude Code', version: 'fixture-1', executable: 'C:/fixture/fake-claude.exe', workingDirectory: '/workspace',
         destination: 'fixture-provider', billingMode: 'subscription', editModes: ['automatic', 'ask_before_editing', 'read_only'], supportsResume: true, capabilitiesVerified: true, permissionRelay: true };
-    let starts = 0, prepared: any;
-    const native = { clients: async () => [client], prepare: async (draft: any) => { prepared = structuredClone(draft); return frozenPreview(0, panelId(88), draft); },
+    let starts = 0, statusChecks = 0, prepared: any;
+    const native = { clients: async () => { statusChecks++; return [client]; }, prepare: async (draft: any) => { prepared = structuredClone(draft); return frozenPreview(0, panelId(88), draft); },
         send: async (preview: any) => { starts++; return { receipt: { adapter_id: 'claude', adapter_version: 'fixture-1', allow_subagents: false, child_limit: 0, click_id: panelId(91),
             conversation_id: panelId(92), destination: client.destination, effective_edit_mode: 'automatic', executable: client.executable, history: { kind: 'fresh' },
             intended_write_folder: '/workspace', owner_id: panelId(93), packet_id: preview.request.packet_id, packet_sha256: preview.request.packet_sha256, process_owner_id: panelId(94),
@@ -256,7 +256,8 @@ test('composer preview and Send use only native frozen bytes; non-Send actions s
     f.send({ type: 'composer.context', enabled: true });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(starts, 0, 'composer, client, propose, use and mode actions start no agent');
-    f.send({ type: 'composer.preview' }); await new Promise(resolve => setImmediate(resolve));
+    assert.equal(statusChecks, 0, 'opening and editing the panel do not check sign-in');
+    f.send({ type: 'composer.clients' }); await until(() => panel.snapshot().composer.clients.length > 0, 'client picker did not settle'); f.send({ type: 'composer.preview' }); await new Promise(resolve => setImmediate(resolve));
     const preview = panel.snapshot().composer.preview!;
     assert.equal(preview.request?.attachment_utf8, packets.cases[0].expected.attachment);
     assert.equal(new TextEncoder().encode(preview.request!.attachment_utf8).length, (preview.receipt as any).attachment_bytes);
@@ -264,6 +265,7 @@ test('composer preview and Send use only native frozen bytes; non-Send actions s
     f.send({ type: 'composer.send' }); await new Promise(resolve => setImmediate(resolve));
     assert.equal(starts, 1, `only Send starts the fake client once: ${panel.snapshot().error ?? panel.snapshot().composer.previewError}`);
     assert.equal(panel.snapshot().composer.turn?.terminal_kind, 'completed');
+    assert.equal(statusChecks, 1, 'Preview and Send reuse the explicit picker observation');
     panel.dispose();
 });
 
@@ -454,7 +456,7 @@ test('removed evidence contributes zero bytes and an oversized explicit pin bloc
     assert.deepEqual(args.index_ids, [first.indexId]);
     assert.deepEqual(args.project_ids, first.origin.project_ids);
     assert.equal(args.origin_publication, first.origin.publication.token);
-    f.send({ type: 'composer.item', id: first.id, action: 'remove' }); f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.preview || !!panel.snapshot().composer.previewError, 'removed preview did not complete');
+    f.send({ type: 'composer.item', id: first.id, action: 'remove' }); f.send({ type: 'composer.clients' }); await until(() => panel.snapshot().composer.clients.length > 0, 'client picker did not settle'); f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.preview || !!panel.snapshot().composer.previewError, 'removed preview did not complete');
     assert.equal(panel.snapshot().composer.previewError, undefined);
     assert.equal(draft.items[0].removed, true); assert.equal(panel.snapshot().composer.preview?.request?.attachment_utf8, ''); assert.equal(starts, 0);
     f.send({ type: 'composer.item', id: first.id, action: 'restore' }); f.send({ type: 'composer.item', id: first.id, action: 'pin' }); f.send({ type: 'composer.preview' });
@@ -485,7 +487,7 @@ test('completed, refused, crossed and failed Sends consume the preview before na
                 terminal_kind: null, uncertain_reason: null, vendor_session_id: null, vendor_turn_id: null };
         }, stop: async (turn: any) => turn };
         const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, native });
-        await panel.open('settlement date'); f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.preview?.request, 'preview did not settle');
+        await panel.open('settlement date'); f.send({ type: 'composer.clients' }); await until(() => panel.snapshot().composer.clients.length > 0, 'client picker did not settle'); f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.preview?.request, 'preview did not settle');
         await panel.sendTurn();
         assert.equal(sends, 1); assert.equal(panel.snapshot().composer.preview, undefined, `${mode} preview is consumed`);
         assert.equal(panel.snapshot().composer.consumedPacketId, panelId(90)); assert.ok(panel.snapshot().composer.submission);
@@ -531,7 +533,7 @@ test('same-length packet mismatch and Ask without relay are refused before Send'
     }, send: async () => { starts++; throw new Error('unexpected'); }, stop: async (turn: any) => turn };
     const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, native });
     await panel.open('settlement date'); await new Promise(resolve => setImmediate(resolve));
-    f.send({ type: 'composer.prompt', text: 'Preview this evidence.' }); f.send({ type: 'composer.preview' }); await new Promise(resolve => setImmediate(resolve));
+    f.send({ type: 'composer.prompt', text: 'Preview this evidence.' }); f.send({ type: 'composer.clients' }); await until(() => panel.snapshot().composer.clients.length > 0, 'client picker did not settle'); f.send({ type: 'composer.preview' }); await new Promise(resolve => setImmediate(resolve));
     mismatch = true; f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.preview?.request, 'mismatched preview did not settle');
     f.send({ type: 'composer.send' }); await new Promise(resolve => setImmediate(resolve));
     assert.match(panel.snapshot().composer.previewError ?? panel.snapshot().error ?? '', /digest|bytes/); assert.equal(starts, 0);
@@ -555,7 +557,7 @@ test('Ask before editing requires an actual ask-mode admission receipt', async (
             terminal_kind: null, uncertain_reason: null, vendor_session_id: null, vendor_turn_id: null }; }, stop: async (turn: any) => turn };
     const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, native });
     await panel.open('settlement date'); f.send({ type: 'composer.ask', enabled: true }); f.send({ type: 'composer.prompt', text: 'Ask permission.' });
-    f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.preview?.request, 'Ask preview did not settle');
+    f.send({ type: 'composer.clients' }); await until(() => panel.snapshot().composer.clients.length > 0, 'client picker did not settle'); f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.preview?.request, 'Ask preview did not settle');
     f.send({ type: 'composer.send' }); await until(() => !!panel.snapshot().composer.previewError, 'Ask admission mismatch was not refused');
     assert.match(panel.snapshot().composer.previewError ?? '', /effective edit mode|admission receipt differs/);
     assert.equal(starts, 1, 'the fake adapter was invoked, but its unrelated automatic receipt is refused');
@@ -579,7 +581,7 @@ test('two Send callbacks cannot both cross the same-preview handoff', async () =
         }, stop: async (turn: any) => turn };
     const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, native });
     await panel.open('settlement date');
-    f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.preview?.request, 'preview did not settle');
+    f.send({ type: 'composer.clients' }); await until(() => panel.snapshot().composer.clients.length > 0, 'client picker did not settle'); f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.preview?.request, 'preview did not settle');
     const first = panel.sendTurn(); await until(() => starts === 1, 'first Send did not cross the port');
     await assert.rejects(panel.sendTurn(), /already claiming/);
     assert.equal(starts, 1); release!(); await first;
@@ -597,7 +599,7 @@ test('a late preview cannot restore stale bytes after draft, client or mode chan
     const native = { clients: async () => clients, prepare: async (draft: any) => new Promise(resolve => { release = resolve; }),
         send: async () => { throw new Error('not reached'); }, stop: async (turn: any) => turn };
     const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, native });
-    await panel.open('settlement date'); f.send({ type: 'composer.prompt', text: 'old draft' }); f.send({ type: 'composer.preview' });
+    await panel.open('settlement date'); f.send({ type: 'composer.prompt', text: 'old draft' }); f.send({ type: 'composer.clients' }); await until(() => panel.snapshot().composer.clients.length > 0, 'client picker did not settle'); f.send({ type: 'composer.preview' });
     await until(() => !!release, 'preview was not started');
     f.send({ type: 'composer.prompt', text: 'new draft' });
     f.send({ type: 'composer.client', id: 'b' });
@@ -627,7 +629,7 @@ test('Use in draft and Propose Options expose no context-off or natively omitted
     assert.equal(panel.snapshot().composer.prompt, '');
     assert.ok(!panel.snapshot().composer.items.some((item: { removed: boolean }) => !item.removed) || !panel.snapshot().composer.contextEnabled);
     assert.ok(!panel.snapshot().composer.prompt.includes(result.relative));
-    f.send({ type: 'composer.context', enabled: true }); omit = true; f.send({ type: 'composer.preview' });
+    f.send({ type: 'composer.context', enabled: true }); omit = true; f.send({ type: 'composer.clients' }); await until(() => panel.snapshot().composer.clients.length > 0, 'client picker did not settle'); f.send({ type: 'composer.preview' });
     await until(() => !!panel.snapshot().composer.preview?.request, 'native omission preview did not complete');
     f.send({ type: 'composer.useDraft' }); await new Promise(resolve => setImmediate(resolve));
     assert.equal(panel.snapshot().composer.prompt, '');
