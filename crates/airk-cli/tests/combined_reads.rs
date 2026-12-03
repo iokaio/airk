@@ -6079,10 +6079,29 @@ fn observed_answer_reply(
 
 #[test]
 fn answer_reply_comparison_normalizes_only_transport_identities_custody_and_timing() -> Result<()> {
-    let (budget, raw) = observed_answer_reply(1, None)?;
-    let (_, later) = observed_answer_reply(2, None)?;
+    let (budget, mut raw) = observed_answer_reply(1, None)?;
+    let (_, mut later) = observed_answer_reply(2, None)?;
+    raw["gathering"] = json!({
+        "rules": [],
+        "stages": [{
+            "stage": "retrieve",
+            "reads": [{"operation": "search", "count": raw["work"]["calls"]}],
+            "lookups": 0,
+            "passages_fetched": 2,
+            "passages_offered": 2,
+            "passages_delivered": 1,
+            "model_judgments": 0,
+            "elapsed_ms": 11
+        }]
+    });
+    later["gathering"] = raw["gathering"].clone();
+    later["gathering"]["stages"][0]["elapsed_ms"] = json!(123);
     let (left, right) = common::parity::context::pair(&raw, &later, &budget)?;
     assert_eq!(left, right);
+    let mut changed = later.clone();
+    changed["gathering"]["stages"][0]["passages_fetched"] = json!(3);
+    let (left, right) = common::parity::context::pair(&raw, &changed, &budget)?;
+    assert_ne!(left, right, "gathering counts remain part of parity");
     // Evidence, decisions, accounting and provenance stay compared.
     for (pointer, value) in [
         (
@@ -7064,8 +7083,7 @@ async fn current_answer_many_and_open_keep_complete_cli_pipe_and_https_mcp_packe
         &arguments,
         None,
     )?;
-    // U110: the open read of the same two indexes through the pipe, the
-    // CLI (`tools call --index`) and tokenless HTTPS MCP naming them per call.
+    // The native open read of the same two indexes through the pipe and CLI.
     let first = f.indexes[0].to_string();
     let second = f.indexes[1].to_string();
     let reference =
@@ -7096,23 +7114,13 @@ async fn current_answer_many_and_open_keep_complete_cli_pipe_and_https_mcp_packe
         &arguments,
         None,
     )?;
-    let mut mcp = McpSession::start(&f)?;
-    let reply = mcp.request(
-        2,
-        "tools/call",
-        json!({"name":"gather_context","arguments":arguments}),
-    )?;
-    ensure!(
-        reply.get("error").is_none(),
-        "Open MCP Answer failed without replay: {reply}"
+    // Answer is available through the native tool. Public MCP refuses it.
+    let mut mcp = McpSession::start_scope(&f, http::Scope::indexes([f.indexes[0], f.indexes[1]]))?;
+    let reply = mcp.call_mcp(2, "airk_answer", arguments)?;
+    assert_eq!(
+        reply["result"]["structuredContent"]["error"]["code"], "UNKNOWN_TOOL",
+        "{reply}"
     );
-    assert_context_envelopes(
-        "current Answer Open HTTPS MCP",
-        &reference,
-        &reply["result"],
-        &arguments,
-        Some(&mcp.negotiated_protocol),
-    )?;
     f.assert_sources_unchanged()
 }
 

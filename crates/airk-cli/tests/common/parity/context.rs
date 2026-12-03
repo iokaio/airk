@@ -10,7 +10,8 @@
 //! - timing: `elapsed_ms`, the measured `work` and `decision_log.timings`
 //!   microseconds (present or absent stays compared), each part's
 //!   `deadline_share_ms`, which a finished part trims to its elapsed time
-//!   (bounded here by the budget deadline), the observation times of
+//!   (bounded here by the budget deadline), gathering stage wall-clock durations,
+//!   the observation times of
 //!   `freshness` (reply level and in `read_status`) and of the saved-source
 //!   verification;
 //! - delivery: a job reply's `delivery` record (L2c) is per delivery: its
@@ -184,6 +185,14 @@ fn reply(raw: &Value, budget: &BudgetV3) -> Result<Value> {
             "part deadline share exceeds the Answer deadline"
         );
         timing(&mut result, &format!("/parts/{position}/deadline_share_ms"))?;
+    }
+    if let Some(report) = &typed.gathering {
+        for position in 0..report.stages.len() {
+            timing(
+                &mut result,
+                &format!("/gathering/stages/{position}/elapsed_ms"),
+            )?;
+        }
     }
     // The delivery record beside a job's reply (L2c) is per delivery: its
     // timings, whether this call reused the work, and the job's handle (an
