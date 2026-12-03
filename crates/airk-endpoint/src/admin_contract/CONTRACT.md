@@ -381,3 +381,9 @@ Status/2. Versioned configuration migration creates and fsyncs an exact archived
 configuration/3 before atomic replacement; no read/missing-state inspection
 performs migration or model acquisition. Core/Store own the migration, actual
 DeviceCatalog/source binding and assets/4 plus partial/4 custody.
+
+### Workbench agent profiles
+
+The selected project's user-started helper owns `workbench.permission.review`, `workbench.permission.update`, `workbench.skills.list` and `workbench.skills.change`. Requests carry a closed agent ID and mutations carry the reviewed revision. A skill mutation also names one release skill and one of install, update or remove. The helper supplies the physical target and affected readers. Browser callers cannot provide file paths, stub bytes, executable arguments or arbitrary settings keys. Recovering a previous version uses the local owner command. [Native admission and mappings](../../../airkctl/src/workbench/CONTRACT.md)
+
+A browser permission update must supply the helper's single-use `action_token` for the same agent and reviewed revision. Replaced, consumed and missing tokens refuse the action. Skill mutation results use the Rust-owned `SkillMutationResult`: either a complete inventory or `{skill_error}` holding the native code, detail, uncertainty and recovery locations. A known skill refusal keeps the helper connected.

@@ -54,6 +54,20 @@ const PERMISSION_STALE: &str = "workbench_permission_stale";
 const PERMISSION_CHOICE_REFUSED: &str = "workbench_permission_choice_refused";
 const PERMISSION_RELAY_UNAVAILABLE: &str = "workbench_permission_relay_unavailable";
 type Rejected = &'static str;
+
+fn project_skill_result(outcome: WorkbenchOwnerOutcome) -> Result<Value, Rejected> {
+    use airk_core::workbench_skills::SkillMutationResult;
+    let result = match outcome {
+        WorkbenchOwnerOutcome::SkillsReviewed { inventory } => {
+            SkillMutationResult::Inventory(inventory)
+        }
+        WorkbenchOwnerOutcome::SkillRefused { skill_error } => {
+            SkillMutationResult::Refused { skill_error }
+        }
+        _ => return Err("workbench_skill_profile_unavailable"),
+    };
+    serde_json::to_value(result).map_err(|_| "workbench_skill_profile_unavailable")
+}
 type TurnKey = (Incarnation, Incarnation);
 
 #[derive(Default)]
@@ -863,6 +877,22 @@ impl Helper {
                 )
             }
             BrowserWorkbenchCall::Feedback(action) => self.feedback(action).await,
+            BrowserWorkbenchCall::ReviewSkills { agent } => {
+                self.skills(WorkbenchOwnerRequest::ReviewSkills { agent })
+                    .await
+            }
+            BrowserWorkbenchCall::ChangeSkill(change) => {
+                self.skills(WorkbenchOwnerRequest::ChangeSkill(change))
+                    .await
+            }
+            BrowserWorkbenchCall::ReviewPermission(query) => {
+                self.permission(WorkbenchOwnerRequest::ReviewPermission(query))
+                    .await
+            }
+            BrowserWorkbenchCall::UpdatePermission(update) => {
+                self.permission(WorkbenchOwnerRequest::UpdatePermission(update))
+                    .await
+            }
             BrowserWorkbenchCall::ScoringReview => {
                 match self
                     .request(WorkbenchOwnerRequest::ScoringReview {}, None)
@@ -891,6 +921,19 @@ impl Helper {
             BrowserWorkbenchCall::Read(input) => self.address(input, false).await,
             BrowserWorkbenchCall::Stop(input) => self.address(input, true).await,
             BrowserWorkbenchCall::DecidePermission(input) => self.decide_permission(input).await,
+        }
+    }
+
+    async fn skills(&self, request: WorkbenchOwnerRequest) -> Result<Value, Rejected> {
+        project_skill_result(self.request(request, None).await?)
+    }
+
+    async fn permission(&self, request: WorkbenchOwnerRequest) -> Result<Value, Rejected> {
+        match self.request(request, None).await? {
+            WorkbenchOwnerOutcome::PermissionReviewed { review } => {
+                serde_json::to_value(review).map_err(|_| "workbench_permission_policy_unavailable")
+            }
+            _ => Err("workbench_permission_policy_unavailable"),
         }
     }
 
@@ -941,6 +984,7 @@ impl Helper {
                     history: input.history,
                     turn_kind: input.turn_kind,
                     edit_mode: input.edit_mode,
+                    permission_revision: input.permission_revision,
                 })),
                 Some(scope.clone()),
             )
@@ -980,6 +1024,7 @@ impl Helper {
             intended_write_folder: binding.intended_write_folder,
             turn_kind: binding.turn_kind,
             effective_edit_mode: binding.effective_edit_mode,
+            permission_revision: binding.permission_revision,
         };
         serde_json::to_value(BrowserPreview {
             owner_generation: self.generation,

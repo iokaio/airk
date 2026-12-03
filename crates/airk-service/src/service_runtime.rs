@@ -696,6 +696,9 @@ async fn connection(
                 .await?
                 .0
             }
+            ControlMethod::WorkbenchPermissionApply { update } => {
+                agent_hooks::permission_apply(&update)
+            }
             ControlMethod::AgentSettingsApplyOwner { request }
                 if request.enables_workbench_scoring() =>
             {
@@ -1576,6 +1579,7 @@ fn canonical_control(
                 agent_hooks::settings_apply(&request, false)
             }
             ControlMethod::WorkbenchRecordsOwner { .. }
+            | ControlMethod::WorkbenchPermissionApply { .. }
             | ControlMethod::AgentSettingsApplyOwner { .. } => ControlResponse::Failure {
                 code: "settings_owner_required".into(),
             },
@@ -1657,6 +1661,7 @@ fn admin_dispatch(
             if matches!(
                 &method,
                 ControlMethod::AgentSettingsApplyOwner { .. }
+                    | ControlMethod::WorkbenchPermissionApply { .. }
                     | ControlMethod::WorkbenchRegisterHelper { .. }
                     | ControlMethod::AgentSettingsApply { .. }
                     | ControlMethod::WorkbenchRecordsOwner { .. }

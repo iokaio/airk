@@ -3,6 +3,7 @@
 pub mod feedback;
 use crate::admin_contract::AdminCode;
 use airk_core::{
+    agent_assist::settings::workbench_permissions::{PermissionQuery, PermissionUpdate},
     identity::Incarnation,
     service::WindowScopeSelection,
     service_events::workbench_lifecycle::{WorkbenchStopStatus, WorkbenchTurnPhase},
@@ -24,6 +25,8 @@ pub struct BrowserPrepareTurn {
     pub history: History,
     pub turn_kind: TurnKind,
     pub edit_mode: EditMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_revision: Option<String>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]
@@ -76,6 +79,8 @@ pub struct BrowserPreviewBinding {
     pub intended_write_folder: Option<String>,
     pub turn_kind: TurnKind,
     pub effective_edit_mode: EditMode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission_revision: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -140,6 +145,12 @@ pub struct BrowserRecipeRequest {
     pub request: airk_core::workbench_records::RecipeMutation,
 }
 
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SkillQuery {
+    pub agent: airk_core::agent_assist::settings::workbench_permissions::AgentCli,
+}
+
 pub enum BrowserWorkbenchCall {
     Capabilities,
     Scope(WindowScopeSelection),
@@ -150,6 +161,12 @@ pub enum BrowserWorkbenchCall {
     Stop(BrowserTurnAddress),
     DecidePermission(BrowserPermissionDecision),
     Feedback(feedback::BrowserFeedbackRequest),
+    ReviewSkills {
+        agent: airk_core::agent_assist::settings::workbench_permissions::AgentCli,
+    },
+    ChangeSkill(airk_core::workbench_skills::SkillChange),
+    ReviewPermission(PermissionQuery),
+    UpdatePermission(PermissionUpdate),
     ScoringReview,
     ScoringDownload(airk_core::workbench_owner::WorkbenchScoringConfirmation),
 }
@@ -180,6 +197,32 @@ pub fn decode(operation: &str, body: &[u8]) -> Result<BrowserWorkbenchCall, Admi
         "workbench.turn.read" => closed(body).map(BrowserWorkbenchCall::Read),
         "workbench.turn.stop" => closed(body).map(BrowserWorkbenchCall::Stop),
         "workbench.feedback" => closed(body).map(BrowserWorkbenchCall::Feedback),
+        "workbench.skills.list" => {
+            let query: SkillQuery = closed(body)?;
+            Ok(BrowserWorkbenchCall::ReviewSkills { agent: query.agent })
+        }
+        "workbench.skills.change" => {
+            airk_core::workbench_records::require_unique_json_keys(body)
+                .map_err(|_| AdminCode::AdminMalformedRequest)?;
+            let change: airk_core::workbench_skills::SkillChange = closed(body)?;
+            if change.action == airk_core::workbench_skills::SkillAction::Restore {
+                return Err(AdminCode::AdminMalformedRequest);
+            }
+            Ok(BrowserWorkbenchCall::ChangeSkill(change))
+        }
+        "workbench.permission.review" | "workbench.permission.update" => {
+            airk_core::workbench_records::require_unique_json_keys(body)
+                .map_err(|_| AdminCode::AdminMalformedRequest)?;
+            if operation == "workbench.permission.review" {
+                closed(body).map(BrowserWorkbenchCall::ReviewPermission)
+            } else {
+                let update: PermissionUpdate = closed(body)?;
+                if update.action_token.is_none() {
+                    return Err(AdminCode::AdminMalformedRequest);
+                }
+                Ok(BrowserWorkbenchCall::UpdatePermission(update))
+            }
+        }
         "workbench.scoring.review"
             if closed::<serde_json::Value>(body)? == serde_json::json!({}) =>
         {

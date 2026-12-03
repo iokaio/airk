@@ -34,6 +34,8 @@ export type AdminCode = "admin_host_refused" | "admin_origin_refused" | "admin_b
  */
 export type AdminEventStreamRequest = EventStreamRequest | WorkbenchEventStreamRequest;
 
+export type AgentCli = "claude" | "codex" | "copilot" | "grok" | "agy" | "gemini";
+
 export type AgentCodeOperation = "find_code" | "related_code";
 
 /**
@@ -94,6 +96,21 @@ export type AgentMemberEvidence = {
     index_id: string;
     locations: Array<AgentLocation>;
     reasons: Array<AgentCoverageReason>;
+};
+
+export type AgentPermissionPolicy = {
+    agent: AgentCli;
+    full_access_acknowledged: boolean;
+    saved_level?: PermissionLevel | null;
+    settings_revision: string;
+};
+
+export type AgentSkillInventory = {
+    agent: AgentCli;
+    executable?: string | null;
+    home: string;
+    readers: Array<AgentCli>;
+    skills: Array<SkillRow>;
 };
 
 export type AgentSourceState = "current" | "moved" | "unchecked" | "indexed_only";
@@ -178,6 +195,7 @@ export type BrowserPrepareTurn = {
     draft: TurnDraft;
     edit_mode: EditMode;
     history: History;
+    permission_revision?: string | null;
     selection: WindowScopeSelection;
     turn_kind: TurnKind;
     viewed_revision: Incarnation;
@@ -197,6 +215,7 @@ export type BrowserPreviewBinding = {
     destination: string;
     effective_edit_mode: EditMode;
     intended_write_folder?: string | null;
+    permission_revision?: string | null;
     turn_kind: TurnKind;
     working_directory: string;
 };
@@ -256,7 +275,7 @@ export type Confirmation = "catalog_target" | "split_original_index" | "plan_id"
  */
 export type Conformance = "P1" | "P2" | "P3" | "P4" | "P5" | "P6" | "P7" | "P8" | "P9";
 
-export type EditMode = "automatic" | "ask_before_editing" | "read_only";
+export type EditMode = "full_access" | "automatic" | "ask_before_editing" | "read_only";
 
 export type Effect = "read" | "mutation" | "destructive";
 
@@ -454,6 +473,46 @@ export type PacketReceipt = {
 };
 
 /**
+ * The helper accepts a closed change and a reviewed settings revision. It cannot
+ * turn a browser request into a generic owner-settings write.
+ */
+export type PermissionChange = {
+    action: "save";
+    level: PermissionLevel;
+} | {
+    action: "clear";
+} | {
+    action: "acknowledge_full_access";
+} | {
+    action: "revoke_full_access";
+};
+
+export type PermissionLevel = "full_access" | "automatic" | "ask_before_editing";
+
+export type PermissionQuery = {
+    agent: AgentCli;
+    draft?: PermissionLevel | null;
+};
+
+export type PermissionReview = {
+    acknowledgement_required: boolean;
+    action_token?: Incarnation | null;
+    effective?: PermissionLevel | null;
+    policy: AgentPermissionPolicy;
+    requested: RequestedPermission;
+    warning: string;
+};
+
+export type PermissionSource = "factory" | "saved" | "draft";
+
+export type PermissionUpdate = {
+    action_token?: Incarnation | null;
+    agent: AgentCli;
+    change: PermissionChange;
+    expected_revision: string;
+};
+
+/**
  * Operation table (§4.3). Rows are compared with the reviewed
  * `fixtures/split/i3/admin_operations.json`.
  */
@@ -563,6 +622,11 @@ export type RequestProgress = {
  * UI state of a durable request (§2.4).
  */
 export type RequestState = "submitted" | "accepted" | "completed" | "refused" | "unknown";
+
+export type RequestedPermission = {
+    level: PermissionLevel;
+    source: PermissionSource;
+};
 
 export type ResourceConfiguration = {
     /**
@@ -862,6 +926,44 @@ export type SharedBudgets = {
     verification_max_sources: number;
 };
 
+export type SkillAction = "install" | "update" | "remove" | "restore";
+
+export type SkillChange = {
+    action: SkillAction;
+    agent: AgentCli;
+    expected_revision: string;
+    skill: string;
+};
+
+export type SkillFailure = {
+    code: string;
+    detail: string;
+    recovery_locations: Array<string>;
+    uncertain: boolean;
+};
+
+export type SkillMutationResult = AgentSkillInventory | {
+    skill_error: SkillFailure;
+};
+
+export type SkillQuery = {
+    agent: AgentCli;
+};
+
+export type SkillRow = {
+    actions: Array<SkillAction>;
+    activity: string;
+    detail?: string | null;
+    installed_release?: string | null;
+    release: string;
+    revision: string;
+    skill: string;
+    status: SkillStatus;
+    topic: string;
+};
+
+export type SkillStatus = "absent" | "current" | "outdated" | "locally_modified" | "unmanaged" | "removed" | "unavailable";
+
 export type Step = {
     args?: Record<string, unknown>;
     bind?: Array<Binding>;
@@ -961,7 +1063,7 @@ export type WorkbenchChildSnapshot = {
     vendor_turn_id: string | null;
 };
 
-export type WorkbenchEditMode = "automatic" | "ask_before_editing" | "read_only";
+export type WorkbenchEditMode = "full_access" | "automatic" | "ask_before_editing" | "read_only";
 
 export type WorkbenchEventResume = {
     cursor: string;

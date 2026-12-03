@@ -169,6 +169,21 @@ pub(super) fn settings_read(section: &str) -> airk_core::service::ControlRespons
     }
 }
 
+pub(super) fn permission_apply(
+    update: &airk_core::agent_assist::settings::workbench_permissions::PermissionUpdate,
+) -> airk_core::service::ControlResponse {
+    use airk_core::service::ControlResponse;
+    let Some(store) = airk_core::agent_assist::settings::store() else {
+        return ControlResponse::Failure {
+            code: "agent_settings_unavailable".into(),
+        };
+    };
+    match store.apply_permission(update) {
+        Ok(document) => ControlResponse::AgentSettings { document },
+        Err((code, _)) => ControlResponse::Failure { code },
+    }
+}
+
 pub(super) fn settings_apply(
     request: &airk_core::agent_assist::settings::SettingsApply,
     owner: bool,

@@ -1141,6 +1141,7 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::AgentSettings { .. }
         | ControlMethod::AgentSettingsApply { .. }
         | ControlMethod::AgentSettingsApplyOwner { .. }
+        | ControlMethod::WorkbenchPermissionApply { .. }
         | ControlMethod::WorkbenchRecordsOwner { .. }
         | ControlMethod::WorkbenchRecordDisclosure { .. }
         | ControlMethod::WorkbenchScoring { .. }

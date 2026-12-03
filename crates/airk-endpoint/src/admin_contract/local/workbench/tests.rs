@@ -348,3 +348,42 @@ fn emit_browser_permission_semantic_cases() {
     let retained: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(retained, cases);
 }
+
+#[test]
+fn agent_profile_operations_require_a_scoped_helper_and_closed_native_requests() {
+    use crate::admin_contract::local::route;
+    for (op, body) in [
+        (
+            "workbench.permission.review",
+            r#"{"agent":"copilot","draft":"automatic"}"#,
+        ),
+        (
+            "workbench.permission.update",
+            r#"{"agent":"codex","change":{"action":"acknowledge_full_access"},"expected_revision":"r","action_token":"1234567890abcdef1234567890abcdef"}"#,
+        ),
+        ("workbench.skills.list", r#"{"agent":"gemini"}"#),
+        (
+            "workbench.skills.change",
+            r#"{"agent":"gemini","action":"install","skill":"airk-workbench-search","expected_revision":"r"}"#,
+        ),
+    ] {
+        assert!(
+            route(&format!(
+                "/admin/api/v1/spaces/prj_01010101010101010101010101010101/call/{op}"
+            ))
+            .unwrap()
+            .requires_retained_peer()
+        );
+        assert!(route(&format!("/admin/api/v1/call/{op}")).is_none());
+        assert!(decode(op, body.as_bytes()).is_ok());
+        let mut injected: serde_json::Value = serde_json::from_str(body).unwrap();
+        injected["path"] = serde_json::json!("/other");
+        assert!(decode(op, &serde_json::to_vec(&injected).unwrap()).is_err());
+    }
+    for body in [
+        r#"{"agent":"gemini","action":"restore","skill":"x","expected_revision":"r"}"#,
+        r#"{"agent":"grok","agent":"agy","action":"install","skill":"x","expected_revision":"r"}"#,
+    ] {
+        assert!(decode("workbench.skills.change", body.as_bytes()).is_err());
+    }
+}

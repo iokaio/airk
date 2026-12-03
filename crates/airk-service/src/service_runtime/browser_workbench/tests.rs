@@ -318,3 +318,29 @@ fn browser_recording_retains_the_selection_and_observes_its_revocation() -> Resu
     assert!(!turn.recording_live());
     Ok(())
 }
+
+#[test]
+fn browser_profile_skill_projection_preserves_native_failure_fields() {
+    use airk_core::workbench_skills::SkillFailure;
+    for (code, uncertain, locations) in [
+        ("workbench_skill_revision_changed", false, vec![]),
+        ("workbench_skill_unmanaged", false, vec![]),
+        ("workbench_skill_unsafe_target", false, vec![]),
+        (
+            "workbench_skill_publication_unconfirmed",
+            true,
+            vec![
+                "fixture/SKILL.md",
+                "fixture/.airk-stage-one",
+                "fixture/receipts",
+            ],
+        ),
+    ] {
+        let expected = serde_json::json!({"code":code,"detail":"Preserve the native observation","uncertain":uncertain,"recovery_locations":locations});
+        let result = project_skill_result(WorkbenchOwnerOutcome::SkillRefused {
+            skill_error: serde_json::from_value::<SkillFailure>(expected.clone()).unwrap(),
+        })
+        .unwrap();
+        assert_eq!(result, serde_json::json!({"skill_error":expected}));
+    }
+}
