@@ -1,0 +1,693 @@
+{
+  "schema": "airk.workbench.scoring-catalog/1",
+  "release_tag": "v1.8.213",
+  "target": "x86_64-pc-windows-msvc",
+  "profiles": [
+    {
+      "profile_id": "workbench-qwen3-reranker-0.6b-cpu-w4-fp32-x86_64-pc-windows-msvc-cpu-x86-64-v1",
+      "publisher": "Qwen/Qwen3-Reranker-0.6B",
+      "source_revision": "e61197ed45024b0ed8a2d74b80b4d909f1255473",
+      "source": [
+        {
+          "name": "LICENSE",
+          "pin": {
+            "bytes": 11357,
+            "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+          }
+        },
+        {
+          "name": "chat_template.jinja",
+          "pin": {
+            "bytes": 741,
+            "sha256": "6f682162495ec5b39fd9005c01b6aa2a74669379fe967039f1e2cbbe8752369d"
+          }
+        },
+        {
+          "name": "config.json",
+          "pin": {
+            "bytes": 727,
+            "sha256": "d479c427a9ca5295218063d4f9aca4f297ab4ac27487cca7af42c84643d51ef0"
+          }
+        },
+        {
+          "name": "generation_config.json",
+          "pin": {
+            "bytes": 214,
+            "sha256": "81051cd3f6e77013827148d0b8a6ead93f8ac390d5ab805f849199f0af6a08db"
+          }
+        },
+        {
+          "name": "merges.txt",
+          "pin": {
+            "bytes": 1671853,
+            "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"
+          }
+        },
+        {
+          "name": "model.safetensors",
+          "pin": {
+            "bytes": 1191588280,
+            "sha256": "27cd75a405b9c1b46b59abfd88aaa209e6fed2a1972cde9b70e7659537c5e65b"
+          }
+        },
+        {
+          "name": "tokenizer.json",
+          "pin": {
+            "bytes": 11422654,
+            "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+          }
+        },
+        {
+          "name": "tokenizer_config.json",
+          "pin": {
+            "bytes": 9706,
+            "sha256": "253153d0738ceb4c668d2eff957714dd2bea0b56de772a9fdccd96cbf517e6a0"
+          }
+        },
+        {
+          "name": "vocab.json",
+          "pin": {
+            "bytes": 2776833,
+            "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+          }
+        }
+      ],
+      "exporter_sha256": "f3c0481602780f415d493e101565cb2936555026baae5d49133d04524515871a",
+      "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+      "compiler_sha256": "6114c6de75200728f4b4ef9e77dc6730006811153724cdf676ad01b06adcb03e",
+      "target": "x86_64-pc-windows-msvc",
+      "fit": {
+        "class": "cpu-x86-64",
+        "vendor": "other",
+        "device_id": "portable-x86-64",
+        "driver": "ort-mlas",
+        "unified": true
+      },
+      "runtime": {
+        "backend": "cpu",
+        "runtime_build_sha256": "3ab613962c3652e298c28dca1b301e7a376d59c1f823faa6720ee21d60ce662f",
+        "provider_build_sha256": "e03d31a2bd2fa082878a68d87db15a816898e3c7fb617e3aa88c8d6498a9b7b5",
+        "abi_sha256": "deee7387c113a202846180560b01b4d380835113cedd2d0eb72d58925587f8e4"
+      },
+      "task": "airk.workbench.passage-relevance/1",
+      "readout": "qwen_no_yes_logits/1",
+      "policy_sha256": "ad4f2b1b6f0a954f35af40091581c499fbab0f8a4c43f11e73de43d8a37d7503",
+      "limits": {
+        "max_candidates": 4,
+        "max_pair_tokens": 1024,
+        "max_total_tokens": 4096,
+        "warm_ms": 2000,
+        "cold_ms": 10000,
+        "min_free_device_bytes": 0,
+        "min_free_host_bytes": 4294967296,
+        "max_peak_device_bytes": 0,
+        "max_peak_host_bytes": 2147483648,
+        "peak_disk_bytes": 4294967296
+      },
+      "assets": [
+        {
+          "asset": {
+            "name": "LICENSE",
+            "role": "notice",
+            "bytes": 11357,
+            "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+          },
+          "parts": [
+            {
+              "url": "https://huggingface.co/iokaio/airk-arbiter-models/resolve/1f5554bd0544ea8083263978ef8decca68ceeef8/qwen3-reranker-0.6b-LICENSE",
+              "backup_urls": [
+                "https://github.com/iokaio/airk/releases/download/scoring-models-wb2-r1/qwen3-reranker-0.6b-LICENSE"
+              ],
+              "bytes": 11357,
+              "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+            }
+          ]
+        },
+        {
+          "asset": {
+            "name": "QWEN-ATTRIBUTION.txt",
+            "role": "notice",
+            "bytes": 435,
+            "sha256": "f659fe3740845ac493fc1bab7cbaef5b6752b502b02cd67ed5720bccb5d5957b"
+          },
+          "parts": [
+            {
+              "url": "https://huggingface.co/iokaio/airk-arbiter-models/resolve/1f5554bd0544ea8083263978ef8decca68ceeef8/qwen3-reranker-0.6b-QWEN-ATTRIBUTION.txt",
+              "backup_urls": [
+                "https://github.com/iokaio/airk/releases/download/scoring-models-wb2-r1/qwen3-reranker-0.6b-QWEN-ATTRIBUTION.txt"
+              ],
+              "bytes": 435,
+              "sha256": "f659fe3740845ac493fc1bab7cbaef5b6752b502b02cd67ed5720bccb5d5957b"
+            }
+          ]
+        },
+        {
+          "asset": {
+            "name": "compiler.json",
+            "role": "compiler",
+            "bytes": 363,
+            "sha256": "6114c6de75200728f4b4ef9e77dc6730006811153724cdf676ad01b06adcb03e"
+          },
+          "parts": [
+            {
+              "url": "https://huggingface.co/iokaio/airk-arbiter-models/resolve/1f5554bd0544ea8083263978ef8decca68ceeef8/qwen3-reranker-0.6b-compiler.json",
+              "backup_urls": [
+                "https://github.com/iokaio/airk/releases/download/scoring-models-wb2-r1/qwen3-reranker-0.6b-compiler.json"
+              ],
+              "bytes": 363,
+              "sha256": "6114c6de75200728f4b4ef9e77dc6730006811153724cdf676ad01b06adcb03e"
+            }
+          ]
+        },
+        {
+          "asset": {
+            "name": "model.onnx",
+            "role": "model",
+            "bytes": 491344,
+            "sha256": "d0bf2fa4283c05b3265977fe2cb97adcdcd210fe71ac7f5fb843ab485eaa3357"
+          },
+          "parts": [
+            {
+              "url": "https://huggingface.co/iokaio/airk-arbiter-models/resolve/1f5554bd0544ea8083263978ef8decca68ceeef8/qwen3-reranker-0.6b-cpu-w4-fp32-model.onnx",
+              "backup_urls": [
+                "https://github.com/iokaio/airk/releases/download/scoring-models-wb2-r1/qwen3-reranker-0.6b-cpu-w4-fp32-model.onnx"
+              ],
+              "bytes": 491344,
+              "sha256": "d0bf2fa4283c05b3265977fe2cb97adcdcd210fe71ac7f5fb843ab485eaa3357"
+            }
+          ]
+        },
+        {
+          "asset": {
+            "name": "tokenizer.json",
+            "role": "tokenizer",
+            "bytes": 11422654,
+            "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+          },
+          "parts": [
+            {
+              "url": "https://huggingface.co/iokaio/airk-arbiter-models/resolve/1f5554bd0544ea8083263978ef8decca68ceeef8/qwen3-reranker-0.6b-tokenizer.json",
+              "backup_urls": [
+                "https://github.com/iokaio/airk/releases/download/scoring-models-wb2-r1/qwen3-reranker-0.6b-tokenizer.json"
+              ],
+              "bytes": 11422654,
+              "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+            }
+          ]
+        },
+        {
+          "asset": {
+            "name": "weights-00.bin",
+            "role": "external_weights",
+            "bytes": 559917056,
+            "sha256": "991a39d2ee4e02960b87a9dea718610da7beec4b6ef122ae4dbae8128dafe418"
+          },
+          "parts": [
+            {
+              "url": "https://huggingface.co/iokaio/airk-arbiter-models/resolve/1f5554bd0544ea8083263978ef8decca68ceeef8/qwen3-reranker-0.6b-cpu-w4-fp32-weights-00.bin",
+              "backup_urls": [
+                "https://github.com/iokaio/airk/releases/download/scoring-models-wb2-r1/qwen3-reranker-0.6b-cpu-w4-fp32-weights-00.bin"
+              ],
+              "bytes": 559917056,
+              "sha256": "991a39d2ee4e02960b87a9dea718610da7beec4b6ef122ae4dbae8128dafe418"
+            }
+          ]
+        }
+      ],
+      "notices": [
+        {
+          "name": "LICENSE",
+          "pin": {
+            "bytes": 11357,
+            "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+          }
+        },
+        {
+          "name": "QWEN-ATTRIBUTION.txt",
+          "pin": {
+            "bytes": 435,
+            "sha256": "f659fe3740845ac493fc1bab7cbaef5b6752b502b02cd67ed5720bccb5d5957b"
+          }
+        }
+      ]
+    },
+    {
+      "profile_id": "workbench-qwen3-reranker-0.6b-cuda-w8-fp16-x86_64-pc-windows-msvc-v1",
+      "publisher": "Qwen/Qwen3-Reranker-0.6B",
+      "source_revision": "e61197ed45024b0ed8a2d74b80b4d909f1255473",
+      "source": [
+        {
+          "name": "LICENSE",
+          "pin": {
+            "bytes": 11357,
+            "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+          }
+        },
+        {
+          "name": "chat_template.jinja",
+          "pin": {
+            "bytes": 741,
+            "sha256": "6f682162495ec5b39fd9005c01b6aa2a74669379fe967039f1e2cbbe8752369d"
+          }
+        },
+        {
+          "name": "config.json",
+          "pin": {
+            "bytes": 727,
+            "sha256": "d479c427a9ca5295218063d4f9aca4f297ab4ac27487cca7af42c84643d51ef0"
+          }
+        },
+        {
+          "name": "generation_config.json",
+          "pin": {
+            "bytes": 214,
+            "sha256": "81051cd3f6e77013827148d0b8a6ead93f8ac390d5ab805f849199f0af6a08db"
+          }
+        },
+        {
+          "name": "merges.txt",
+          "pin": {
+            "bytes": 1671853,
+            "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"
+          }
+        },
+        {
+          "name": "model.safetensors",
+          "pin": {
+            "bytes": 1191588280,
+            "sha256": "27cd75a405b9c1b46b59abfd88aaa209e6fed2a1972cde9b70e7659537c5e65b"
+          }
+        },
+        {
+          "name": "tokenizer.json",
+          "pin": {
+            "bytes": 11422654,
+            "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+          }
+        },
+        {
+          "name": "tokenizer_config.json",
+          "pin": {
+            "bytes": 9706,
+            "sha256": "253153d0738ceb4c668d2eff957714dd2bea0b56de772a9fdccd96cbf517e6a0"
+          }
+        },
+        {
+          "name": "vocab.json",
+          "pin": {
+            "bytes": 2776833,
+            "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+          }
+        }
+      ],
+      "exporter_sha256": "22680e2ed6b0542dbd5e498ee4a1a8312584f44e45048fb0af124de02321f543",
+      "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+      "compiler_sha256": "6114c6de75200728f4b4ef9e77dc6730006811153724cdf676ad01b06adcb03e",
+      "target": "x86_64-pc-windows-msvc",
+      "fit": {
+        "class": "rtx-a6000-development",
+        "vendor": "nvidia",
+        "device_id": "10de-2230-145910de-a1",
+        "driver": "32.0.15.9706",
+        "unified": false
+      },
+      "runtime": {
+        "backend": "cuda",
+        "runtime_build_sha256": "3ab613962c3652e298c28dca1b301e7a376d59c1f823faa6720ee21d60ce662f",
+        "provider_build_sha256": "e03d31a2bd2fa082878a68d87db15a816898e3c7fb617e3aa88c8d6498a9b7b5",
+        "abi_sha256": "deee7387c113a202846180560b01b4d380835113cedd2d0eb72d58925587f8e4"
+      },
+      "task": "airk.workbench.passage-relevance/1",
+      "readout": "qwen_no_yes_logits/1",
+      "policy_sha256": "ad4f2b1b6f0a954f35af40091581c499fbab0f8a4c43f11e73de43d8a37d7503",
+      "limits": {
+        "max_candidates": 4,
+        "max_pair_tokens": 1024,
+        "max_total_tokens": 4096,
+        "warm_ms": 2000,
+        "cold_ms": 10000,
+        "min_free_device_bytes": 17179869184,
+        "min_free_host_bytes": 14743269376,
+        "max_peak_device_bytes": 12884901888,
+        "max_peak_host_bytes": 6442450944,
+        "peak_disk_bytes": 17179869184
+      },
+      "assets": [
+        {
+          "asset": {
+            "name": "LICENSE",
+            "role": "notice",
+            "bytes": 11357,
+            "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+          },
+          "parts": [
+            {
+              "url": "https://huggingface.co/iokaio/airk-arbiter-models/resolve/1f5554bd0544ea8083263978ef8decca68ceeef8/qwen3-reranker-0.6b-LICENSE",
+              "backup_urls": [
+                "https://github.com/iokaio/airk/releases/download/scoring-models-wb2-r1/qwen3-reranker-0.6b-LICENSE"
+              ],
+              "bytes": 11357,
+              "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+            }
+          ]
+        },
+        {
+          "asset": {
+            "name": "QWEN-ATTRIBUTION.txt",
+            "role": "notice",
+            "bytes": 435,
+            "sha256": "f659fe3740845ac493fc1bab7cbaef5b6752b502b02cd67ed5720bccb5d5957b"
+          },
+          "parts": [
+            {
+              "url": "https://huggingface.co/iokaio/airk-arbiter-models/resolve/1f5554bd0544ea8083263978ef8decca68ceeef8/qwen3-reranker-0.6b-QWEN-ATTRIBUTION.txt",
+              "backup_urls": [
+                "https://github.com/iokaio/airk/releases/download/scoring-models-wb2-r1/qwen3-reranker-0.6b-QWEN-ATTRIBUTION.txt"
+              ],
+              "bytes": 435,
+              "sha256": "f659fe3740845ac493fc1bab7cbaef5b6752b502b02cd67ed5720bccb5d5957b"
+            }
+          ]
+        },
+        {
+          "asset": {
+            "name": "compiler.json",
+            "role": "compiler",
+            "bytes": 363,
+            "sha256": "6114c6de75200728f4b4ef9e77dc6730006811153724cdf676ad01b06adcb03e"
+          },
+          "parts": [
+            {
+              "url": "https://huggingface.co/iokaio/airk-arbiter-models/resolve/1f5554bd0544ea8083263978ef8decca68ceeef8/qwen3-reranker-0.6b-compiler.json",
+              "backup_urls": [
+                "https://github.com/iokaio/airk/releases/download/scoring-models-wb2-r1/qwen3-reranker-0.6b-compiler.json"
+              ],
+              "bytes": 363,
+              "sha256": "6114c6de75200728f4b4ef9e77dc6730006811153724cdf676ad01b06adcb03e"
+            }
+          ]
+        },
+        {
+          "asset": {
+            "name": "model.onnx",
+            "role": "model",
+            "bytes": 451436,
+            "sha256": "956582149df5ded64fcb4c625932f89d61fc2372c6c95b0c29d66e93feec4774"
+          },
+          "parts": [
+            {
+              "url": "https://huggingface.co/iokaio/airk-arbiter-models/resolve/1f5554bd0544ea8083263978ef8decca68ceeef8/qwen3-reranker-0.6b-cuda-w8-fp16-model.onnx",
+              "backup_urls": [
+                "https://github.com/iokaio/airk/releases/download/scoring-models-wb2-r1/qwen3-reranker-0.6b-cuda-w8-fp16-model.onnx"
+              ],
+              "bytes": 451436,
+              "sha256": "956582149df5ded64fcb4c625932f89d61fc2372c6c95b0c29d66e93feec4774"
+            }
+          ]
+        },
+        {
+          "asset": {
+            "name": "tokenizer.json",
+            "role": "tokenizer",
+            "bytes": 11422654,
+            "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+          },
+          "parts": [
+            {
+              "url": "https://huggingface.co/iokaio/airk-arbiter-models/resolve/1f5554bd0544ea8083263978ef8decca68ceeef8/qwen3-reranker-0.6b-tokenizer.json",
+              "backup_urls": [
+                "https://github.com/iokaio/airk/releases/download/scoring-models-wb2-r1/qwen3-reranker-0.6b-tokenizer.json"
+              ],
+              "bytes": 11422654,
+              "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+            }
+          ]
+        },
+        {
+          "asset": {
+            "name": "weights-00.bin",
+            "role": "external_weights",
+            "bytes": 807380992,
+            "sha256": "de01e13ac3f8bb18b038b24b88944048512fbc537a1e442283c3d63e45535d2a"
+          },
+          "parts": [
+            {
+              "url": "https://huggingface.co/iokaio/airk-arbiter-models/resolve/1f5554bd0544ea8083263978ef8decca68ceeef8/qwen3-reranker-0.6b-cuda-w8-fp16-weights-00.bin",
+              "backup_urls": [
+                "https://github.com/iokaio/airk/releases/download/scoring-models-wb2-r1/qwen3-reranker-0.6b-cuda-w8-fp16-weights-00.bin"
+              ],
+              "bytes": 807380992,
+              "sha256": "de01e13ac3f8bb18b038b24b88944048512fbc537a1e442283c3d63e45535d2a"
+            }
+          ]
+        }
+      ],
+      "notices": [
+        {
+          "name": "LICENSE",
+          "pin": {
+            "bytes": 11357,
+            "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+          }
+        },
+        {
+          "name": "QWEN-ATTRIBUTION.txt",
+          "pin": {
+            "bytes": 435,
+            "sha256": "f659fe3740845ac493fc1bab7cbaef5b6752b502b02cd67ed5720bccb5d5957b"
+          }
+        }
+      ]
+    },
+    {
+      "profile_id": "workbench-qwen3-reranker-0.6b-webgpu-w4-fp16-x86_64-pc-windows-msvc-d3d12-rtx-a6000-d3d12-v1",
+      "publisher": "Qwen/Qwen3-Reranker-0.6B",
+      "source_revision": "e61197ed45024b0ed8a2d74b80b4d909f1255473",
+      "source": [
+        {
+          "name": "LICENSE",
+          "pin": {
+            "bytes": 11357,
+            "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+          }
+        },
+        {
+          "name": "chat_template.jinja",
+          "pin": {
+            "bytes": 741,
+            "sha256": "6f682162495ec5b39fd9005c01b6aa2a74669379fe967039f1e2cbbe8752369d"
+          }
+        },
+        {
+          "name": "config.json",
+          "pin": {
+            "bytes": 727,
+            "sha256": "d479c427a9ca5295218063d4f9aca4f297ab4ac27487cca7af42c84643d51ef0"
+          }
+        },
+        {
+          "name": "generation_config.json",
+          "pin": {
+            "bytes": 214,
+            "sha256": "81051cd3f6e77013827148d0b8a6ead93f8ac390d5ab805f849199f0af6a08db"
+          }
+        },
+        {
+          "name": "merges.txt",
+          "pin": {
+            "bytes": 1671853,
+            "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"
+          }
+        },
+        {
+          "name": "model.safetensors",
+          "pin": {
+            "bytes": 1191588280,
+            "sha256": "27cd75a405b9c1b46b59abfd88aaa209e6fed2a1972cde9b70e7659537c5e65b"
+          }
+        },
+        {
+          "name": "tokenizer.json",
+          "pin": {
+            "bytes": 11422654,
+            "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+          }
+        },
+        {
+          "name": "tokenizer_config.json",
+          "pin": {
+            "bytes": 9706,
+            "sha256": "253153d0738ceb4c668d2eff957714dd2bea0b56de772a9fdccd96cbf517e6a0"
+          }
+        },
+        {
+          "name": "vocab.json",
+          "pin": {
+            "bytes": 2776833,
+            "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+          }
+        }
+      ],
+      "exporter_sha256": "22680e2ed6b0542dbd5e498ee4a1a8312584f44e45048fb0af124de02321f543",
+      "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+      "compiler_sha256": "6114c6de75200728f4b4ef9e77dc6730006811153724cdf676ad01b06adcb03e",
+      "target": "x86_64-pc-windows-msvc",
+      "fit": {
+        "class": "rtx-a6000-d3d12",
+        "vendor": "nvidia",
+        "device_id": "10de-2230-145910de-a1",
+        "driver": "32.0.15.9706",
+        "unified": false
+      },
+      "runtime": {
+        "backend": "d3d12",
+        "runtime_build_sha256": "3ab613962c3652e298c28dca1b301e7a376d59c1f823faa6720ee21d60ce662f",
+        "provider_build_sha256": "e03d31a2bd2fa082878a68d87db15a816898e3c7fb617e3aa88c8d6498a9b7b5",
+        "abi_sha256": "deee7387c113a202846180560b01b4d380835113cedd2d0eb72d58925587f8e4"
+      },
+      "task": "airk.workbench.passage-relevance/1",
+      "readout": "qwen_no_yes_logits/1",
+      "policy_sha256": "ad4f2b1b6f0a954f35af40091581c499fbab0f8a4c43f11e73de43d8a37d7503",
+      "limits": {
+        "max_candidates": 4,
+        "max_pair_tokens": 1024,
+        "max_total_tokens": 4096,
+        "warm_ms": 2000,
+        "cold_ms": 10000,
+        "min_free_device_bytes": 8589934592,
+        "min_free_host_bytes": 8696086528,
+        "max_peak_device_bytes": 5368709120,
+        "max_peak_host_bytes": 4294967296,
+        "peak_disk_bytes": 17179869184
+      },
+      "assets": [
+        {
+          "asset": {
+            "name": "LICENSE",
+            "role": "notice",
+            "bytes": 11357,
+            "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+          },
+          "parts": [
+            {
+              "url": "https://huggingface.co/iokaio/airk-arbiter-models/resolve/1f5554bd0544ea8083263978ef8decca68ceeef8/qwen3-reranker-0.6b-LICENSE",
+              "backup_urls": [
+                "https://github.com/iokaio/airk/releases/download/scoring-models-wb2-r1/qwen3-reranker-0.6b-LICENSE"
+              ],
+              "bytes": 11357,
+              "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+            }
+          ]
+        },
+        {
+          "asset": {
+            "name": "QWEN-ATTRIBUTION.txt",
+            "role": "notice",
+            "bytes": 435,
+            "sha256": "f659fe3740845ac493fc1bab7cbaef5b6752b502b02cd67ed5720bccb5d5957b"
+          },
+          "parts": [
+            {
+              "url": "https://huggingface.co/iokaio/airk-arbiter-models/resolve/1f5554bd0544ea8083263978ef8decca68ceeef8/qwen3-reranker-0.6b-QWEN-ATTRIBUTION.txt",
+              "backup_urls": [
+                "https://github.com/iokaio/airk/releases/download/scoring-models-wb2-r1/qwen3-reranker-0.6b-QWEN-ATTRIBUTION.txt"
+              ],
+              "bytes": 435,
+              "sha256": "f659fe3740845ac493fc1bab7cbaef5b6752b502b02cd67ed5720bccb5d5957b"
+            }
+          ]
+        },
+        {
+          "asset": {
+            "name": "compiler.json",
+            "role": "compiler",
+            "bytes": 363,
+            "sha256": "6114c6de75200728f4b4ef9e77dc6730006811153724cdf676ad01b06adcb03e"
+          },
+          "parts": [
+            {
+              "url": "https://huggingface.co/iokaio/airk-arbiter-models/resolve/1f5554bd0544ea8083263978ef8decca68ceeef8/qwen3-reranker-0.6b-compiler.json",
+              "backup_urls": [
+                "https://github.com/iokaio/airk/releases/download/scoring-models-wb2-r1/qwen3-reranker-0.6b-compiler.json"
+              ],
+              "bytes": 363,
+              "sha256": "6114c6de75200728f4b4ef9e77dc6730006811153724cdf676ad01b06adcb03e"
+            }
+          ]
+        },
+        {
+          "asset": {
+            "name": "model.onnx",
+            "role": "model",
+            "bytes": 348045,
+            "sha256": "8f5c136e54c70d55ab739a4e980a23f77c644abbcaeb93ee89a8660d7ce69c35"
+          },
+          "parts": [
+            {
+              "url": "https://huggingface.co/iokaio/airk-arbiter-models/resolve/1f5554bd0544ea8083263978ef8decca68ceeef8/qwen3-reranker-0.6b-d3d12-w4-fp16-model.onnx",
+              "backup_urls": [
+                "https://github.com/iokaio/airk/releases/download/scoring-models-wb2-r1/qwen3-reranker-0.6b-d3d12-w4-fp16-model.onnx"
+              ],
+              "bytes": 348045,
+              "sha256": "8f5c136e54c70d55ab739a4e980a23f77c644abbcaeb93ee89a8660d7ce69c35"
+            }
+          ]
+        },
+        {
+          "asset": {
+            "name": "tokenizer.json",
+            "role": "tokenizer",
+            "bytes": 11422654,
+            "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+          },
+          "parts": [
+            {
+              "url": "https://huggingface.co/iokaio/airk-arbiter-models/resolve/1f5554bd0544ea8083263978ef8decca68ceeef8/qwen3-reranker-0.6b-tokenizer.json",
+              "backup_urls": [
+                "https://github.com/iokaio/airk/releases/download/scoring-models-wb2-r1/qwen3-reranker-0.6b-tokenizer.json"
+              ],
+              "bytes": 11422654,
+              "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+            }
+          ]
+        },
+        {
+          "asset": {
+            "name": "weights-00.bin",
+            "role": "external_weights",
+            "bytes": 559654912,
+            "sha256": "ad4ea233dcce20218cbc7222b3dc4d273dd7982b322fb99af0779d5a0f32d9b1"
+          },
+          "parts": [
+            {
+              "url": "https://huggingface.co/iokaio/airk-arbiter-models/resolve/1f5554bd0544ea8083263978ef8decca68ceeef8/qwen3-reranker-0.6b-d3d12-w4-fp16-weights-00.bin",
+              "backup_urls": [
+                "https://github.com/iokaio/airk/releases/download/scoring-models-wb2-r1/qwen3-reranker-0.6b-d3d12-w4-fp16-weights-00.bin"
+              ],
+              "bytes": 559654912,
+              "sha256": "ad4ea233dcce20218cbc7222b3dc4d273dd7982b322fb99af0779d5a0f32d9b1"
+            }
+          ]
+        }
+      ],
+      "notices": [
+        {
+          "name": "LICENSE",
+          "pin": {
+            "bytes": 11357,
+            "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+          }
+        },
+        {
+          "name": "QWEN-ATTRIBUTION.txt",
+          "pin": {
+            "bytes": 435,
+            "sha256": "f659fe3740845ac493fc1bab7cbaef5b6752b502b02cd67ed5720bccb5d5957b"
+          }
+        }
+      ]
+    }
+  ],
+  "unverified_radeon": true,
+  "unverified_shared_memory": true
+}

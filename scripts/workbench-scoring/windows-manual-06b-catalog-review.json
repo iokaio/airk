@@ -1,0 +1,157 @@
+{
+  "hugging_face_commit": "1f5554bd0544ea8083263978ef8decca68ceeef8",
+  "github_release_tag": "scoring-models-wb2-r1",
+  "parts": {
+    "qwen3-reranker-0.6b-compiler.json": {
+      "bytes": 363,
+      "sha256": "6114c6de75200728f4b4ef9e77dc6730006811153724cdf676ad01b06adcb03e"
+    },
+    "qwen3-reranker-0.6b-LICENSE": {
+      "bytes": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    "qwen3-reranker-0.6b-cuda-w8-fp16-model.onnx": {
+      "bytes": 451436,
+      "sha256": "956582149df5ded64fcb4c625932f89d61fc2372c6c95b0c29d66e93feec4774"
+    },
+    "qwen3-reranker-0.6b-QWEN-ATTRIBUTION.txt": {
+      "bytes": 435,
+      "sha256": "f659fe3740845ac493fc1bab7cbaef5b6752b502b02cd67ed5720bccb5d5957b"
+    },
+    "qwen3-reranker-0.6b-tokenizer.json": {
+      "bytes": 11422654,
+      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+    },
+    "qwen3-reranker-0.6b-cuda-w8-fp16-weights-00.bin": {
+      "bytes": 807380992,
+      "sha256": "de01e13ac3f8bb18b038b24b88944048512fbc537a1e442283c3d63e45535d2a"
+    },
+    "qwen3-reranker-0.6b-d3d12-w4-fp16-model.onnx": {
+      "bytes": 348045,
+      "sha256": "8f5c136e54c70d55ab739a4e980a23f77c644abbcaeb93ee89a8660d7ce69c35"
+    },
+    "qwen3-reranker-0.6b-d3d12-w4-fp16-weights-00.bin": {
+      "bytes": 559654912,
+      "sha256": "ad4ea233dcce20218cbc7222b3dc4d273dd7982b322fb99af0779d5a0f32d9b1"
+    },
+    "qwen3-reranker-0.6b-cpu-w4-fp32-model.onnx": {
+      "bytes": 491344,
+      "sha256": "d0bf2fa4283c05b3265977fe2cb97adcdcd210fe71ac7f5fb843ab485eaa3357"
+    },
+    "qwen3-reranker-0.6b-cpu-w4-fp32-weights-00.bin": {
+      "bytes": 559917056,
+      "sha256": "991a39d2ee4e02960b87a9dea718610da7beec4b6ef122ae4dbae8128dafe418"
+    }
+  },
+  "cuda": {
+    "export_sha256": "4efc01182eb9502534eca20a6c41bb101f78d85e9692a85fbe281565d65845c4",
+    "fit": {
+      "class": "rtx-a6000-development",
+      "device_id": "10de-2230-145910de-a1",
+      "driver": "32.0.15.9706",
+      "unified": false,
+      "vendor": "nvidia"
+    },
+    "runtime": {
+      "backend": "cuda",
+      "runtime_build_sha256": "3ab613962c3652e298c28dca1b301e7a376d59c1f823faa6720ee21d60ce662f",
+      "provider_build_sha256": "e03d31a2bd2fa082878a68d87db15a816898e3c7fb617e3aa88c8d6498a9b7b5",
+      "abi_sha256": "deee7387c113a202846180560b01b4d380835113cedd2d0eb72d58925587f8e4"
+    },
+    "limits": {
+      "cold_ms": 10000,
+      "max_candidates": 4,
+      "max_pair_tokens": 1024,
+      "max_peak_device_bytes": 12884901888,
+      "max_peak_host_bytes": 6442450944,
+      "max_total_tokens": 4096,
+      "min_free_device_bytes": 17179869184,
+      "min_free_host_bytes": 14743269376,
+      "peak_disk_bytes": 17179869184,
+      "warm_ms": 2000
+    },
+    "part_names": {
+      "compiler.json": "qwen3-reranker-0.6b-compiler.json",
+      "LICENSE": "qwen3-reranker-0.6b-LICENSE",
+      "model.onnx": "qwen3-reranker-0.6b-cuda-w8-fp16-model.onnx",
+      "QWEN-ATTRIBUTION.txt": "qwen3-reranker-0.6b-QWEN-ATTRIBUTION.txt",
+      "tokenizer.json": "qwen3-reranker-0.6b-tokenizer.json",
+      "weights-00.bin": "qwen3-reranker-0.6b-cuda-w8-fp16-weights-00.bin"
+    },
+    "policy_sha256": "ad4f2b1b6f0a954f35af40091581c499fbab0f8a4c43f11e73de43d8a37d7503"
+  },
+  "d3d12": {
+    "export_sha256": "ba57590badbbade9508631b40ef4810b6707fd7218517a193650dcae8fd3ebfb",
+    "fit": {
+      "class": "rtx-a6000-d3d12",
+      "device_id": "10de-2230-145910de-a1",
+      "driver": "32.0.15.9706",
+      "unified": false,
+      "vendor": "nvidia"
+    },
+    "runtime": {
+      "backend": "d3d12",
+      "runtime_build_sha256": "3ab613962c3652e298c28dca1b301e7a376d59c1f823faa6720ee21d60ce662f",
+      "provider_build_sha256": "e03d31a2bd2fa082878a68d87db15a816898e3c7fb617e3aa88c8d6498a9b7b5",
+      "abi_sha256": "deee7387c113a202846180560b01b4d380835113cedd2d0eb72d58925587f8e4"
+    },
+    "limits": {
+      "cold_ms": 10000,
+      "max_candidates": 4,
+      "max_pair_tokens": 1024,
+      "max_peak_device_bytes": 5368709120,
+      "max_peak_host_bytes": 4294967296,
+      "max_total_tokens": 4096,
+      "min_free_device_bytes": 8589934592,
+      "min_free_host_bytes": 8696086528,
+      "peak_disk_bytes": 17179869184,
+      "warm_ms": 2000
+    },
+    "part_names": {
+      "compiler.json": "qwen3-reranker-0.6b-compiler.json",
+      "LICENSE": "qwen3-reranker-0.6b-LICENSE",
+      "model.onnx": "qwen3-reranker-0.6b-d3d12-w4-fp16-model.onnx",
+      "QWEN-ATTRIBUTION.txt": "qwen3-reranker-0.6b-QWEN-ATTRIBUTION.txt",
+      "tokenizer.json": "qwen3-reranker-0.6b-tokenizer.json",
+      "weights-00.bin": "qwen3-reranker-0.6b-d3d12-w4-fp16-weights-00.bin"
+    },
+    "policy_sha256": "ad4f2b1b6f0a954f35af40091581c499fbab0f8a4c43f11e73de43d8a37d7503"
+  },
+  "cpu": {
+    "export_sha256": "e3ebe78eef04da734ae1facece65e8fcaf28dffce81a481556bc18b160a0714e",
+    "fit": {
+      "class": "cpu-x86-64",
+      "device_id": "portable-x86-64",
+      "driver": "ort-mlas",
+      "unified": true,
+      "vendor": "other"
+    },
+    "runtime": {
+      "backend": "cpu",
+      "runtime_build_sha256": "3ab613962c3652e298c28dca1b301e7a376d59c1f823faa6720ee21d60ce662f",
+      "provider_build_sha256": "e03d31a2bd2fa082878a68d87db15a816898e3c7fb617e3aa88c8d6498a9b7b5",
+      "abi_sha256": "deee7387c113a202846180560b01b4d380835113cedd2d0eb72d58925587f8e4"
+    },
+    "limits": {
+      "cold_ms": 10000,
+      "max_candidates": 4,
+      "max_pair_tokens": 1024,
+      "max_peak_device_bytes": 0,
+      "max_peak_host_bytes": 2147483648,
+      "max_total_tokens": 4096,
+      "min_free_device_bytes": 0,
+      "min_free_host_bytes": 4294967296,
+      "peak_disk_bytes": 4294967296,
+      "warm_ms": 2000
+    },
+    "part_names": {
+      "compiler.json": "qwen3-reranker-0.6b-compiler.json",
+      "LICENSE": "qwen3-reranker-0.6b-LICENSE",
+      "model.onnx": "qwen3-reranker-0.6b-cpu-w4-fp32-model.onnx",
+      "QWEN-ATTRIBUTION.txt": "qwen3-reranker-0.6b-QWEN-ATTRIBUTION.txt",
+      "tokenizer.json": "qwen3-reranker-0.6b-tokenizer.json",
+      "weights-00.bin": "qwen3-reranker-0.6b-cpu-w4-fp32-weights-00.bin"
+    },
+    "policy_sha256": "ad4f2b1b6f0a954f35af40091581c499fbab0f8a4c43f11e73de43d8a37d7503"
+  }
+}
