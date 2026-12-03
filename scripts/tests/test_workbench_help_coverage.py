@@ -46,10 +46,10 @@ class WorkbenchHelpCoverageTests(unittest.TestCase):
         ])
 
     def test_pending_command_cannot_become_live_without_a_guide(self):
-        pending = [{"kind": "cli_command", "id": "workbench chat", "owner": "CLI", "reason": "Pending parser"}]
+        pending = [{"kind": "cli_command", "id": "workbench", "owner": "CLI", "reason": "Pending parser"}]
         self.assertEqual(self.check(pending), [])
-        self.production["cli_command"] = ["workbench chat"]
-        self.assertEqual(self.check(pending), ["Uncovered shipped cli_command: workbench chat"])
+        self.production["cli_command"] = ["workbench"]
+        self.assertEqual(self.check(pending), ["Uncovered shipped cli_command: workbench"])
 
 
 
@@ -59,7 +59,7 @@ class WorkbenchHelpBuildGateTests(unittest.TestCase):
         fixture = read_json(ROOT, GATE.FIXTURE)
         native = read_json(ROOT, GATE.NATIVE)
         production = GATE.production_roster(ROOT, native)
-        identity = "workbench chat"
+        identity = "workbench"
         row = next(item for item in fixture["expected"] if item["id"] == identity)
         if remove_from_production:
             production["cli_command"].remove(identity)
@@ -77,10 +77,10 @@ class WorkbenchHelpBuildGateTests(unittest.TestCase):
     def test_build_gate_rejects_a_committed_item_without_help(self):
         outcome, diagnostics = self.check_candidate(remove_from_production=False)
         self.assertEqual(outcome, 1)
-        self.assertIn("Uncovered shipped cli_command: workbench chat", diagnostics)
+        self.assertIn("Uncovered shipped cli_command: workbench", diagnostics)
 
     def test_build_gate_rejects_a_removed_registration_and_a_removed_guide_mapping(self):
         outcome, diagnostics = self.check_candidate(remove_from_production=True)
         self.assertEqual(outcome, 1)
-        self.assertIn("Expected registration is missing: cli_command: workbench chat",
+        self.assertIn("Expected registration is missing: cli_command: workbench",
                       diagnostics)

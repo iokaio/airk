@@ -30,12 +30,14 @@ struct Confirmed<'a> {
     duplicate_risk_digest: Option<&'a str>,
 }
 
+#[cfg(windows)]
 pub(crate) struct OwnerSubmission {
     pub(crate) status: &'static str,
     pub(crate) message: &'static str,
     pub(crate) issue_url: Option<String>,
 }
 
+#[cfg(windows)]
 pub(crate) fn prepare_owner(
     draft: crate::contract::workbench_owner::WorkbenchFeedbackDraft,
     client: &'static str,
@@ -57,6 +59,7 @@ pub(crate) fn prepare_owner(
     )
 }
 
+#[cfg(windows)]
 pub(crate) fn submit_owner(
     review: &Review,
     duplicate_risk_digest: Option<&str>,
@@ -67,6 +70,7 @@ pub(crate) fn submit_owner(
     owner_result(submit(confirmed))
 }
 
+#[cfg(any(windows, test))]
 fn confirm_owner<'a>(
     review: &'a Review,
     duplicate_risk_digest: Option<&'a str>,
@@ -80,6 +84,7 @@ fn confirm_owner<'a>(
     })
 }
 
+#[cfg(windows)]
 fn owner_result(outcome: Outcome) -> OwnerSubmission {
     OwnerSubmission {
         status: outcome.status(),

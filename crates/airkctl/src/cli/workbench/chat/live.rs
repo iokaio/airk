@@ -1,51 +1,95 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The foreground terminal owns the reviewed preview and the human Send.
 
+#[cfg(windows)]
 mod link;
+mod project;
 mod scope;
+mod search;
+mod terminal;
 
 use super::{
     Context, ErrorLine, ExitClass, Incarnation, Selection, TurnDraft, TurnOutcome,
     draft::{self, Action, DraftEdits},
-    fail, feedback, id, read_line, usage,
+    fail, id,
 };
 use crate::{
+    cli::{Io, feedback},
     contract::workbench_owner::{
         WorkbenchBilling, WorkbenchOwnerOutcome as Outcome, WorkbenchOwnerRequest as Request,
         WorkbenchPrepareTurn, WorkbenchSendTurn,
     },
-    workbench::ChatOptions,
+    workbench::{ConsoleEditMode, ConsoleOptions},
 };
 use airk_core::{
     combined_reads::SelectedScopeObservation,
+    index_catalog::QueryProject,
+    service::ControlResponse,
     service_events::workbench_lifecycle::{
-        WorkbenchOwnerEvent, WorkbenchStopStatus, WorkbenchTurnCursor, WorkbenchTurnPhase,
-        WorkbenchTurnSnapshot,
+        WorkbenchChildSnapshot, WorkbenchOwnerEvent, WorkbenchStopStatus, WorkbenchTurnCursor,
+        WorkbenchTurnPhase, WorkbenchTurnSnapshot,
     },
     workbench_admission::{
         EditMode, History, TurnKind, WorkbenchAdmissionBinding, WorkbenchAdmissionControl,
     },
-    workbench_packet::{TurnRequest, TurnResult},
+    workbench_packet::{EvidenceDraft, EvidenceEdit, TurnRequest, TurnResult},
+    workbench_records::reads::{READ_WORK_TOOL, TRAIL_QUERY_TOOL, WorkList, WorkListView},
 };
-use link::{Owner, owner_lost};
+#[cfg(windows)]
+use link::Owner;
 use scope::Scope;
-use serde_json::{Map, value::to_raw_value};
+use serde_json::{Map, Value, value::to_raw_value};
 use std::{
-    io::{self, IsTerminal},
-    sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
+    collections::BTreeMap,
+    io,
+    sync::mpsc::{RecvTimeoutError, sync_channel},
     thread,
     time::Duration,
 };
+use terminal::{Input, Terminal};
 
-use super::super::super::{Output, VERSION, json_line, window_control};
+use super::super::super::{CLI_NAME, Output, VERSION, json_line, window_control_path};
 
+const LIVE_TURN_OWNER: bool = cfg!(windows);
 const TICK: Duration = Duration::from_millis(125);
-const COMMANDS: &str = "/preview  /send  /stop\n/permission <id> <choice>  /search <query>  /help [topic]  /feedback  /exit";
+const INPUT_LIMIT: usize = 65_536;
+const ACTIVITY_LIMIT: usize = 128 * 1024;
+const COMMANDS: &str = concat!(
+    "Type a command and press F2. Enter previews text as a draft.\n",
+    "/search <query>      Search indexed passages\n",
+    "/more                Continue the most recent Search page\n",
+    "/excerpt <number>    Inspect a returned indexed passage\n",
+    "/find <query>        Find code definitions or uses\n",
+    "/related <JSON>      Follow native related-evidence arguments\n",
+    "/evidence            Inspect the draft evidence\n",
+    "/evidence add <number|JSON>  Attach a Search passage or native EvidenceDraft\n",
+    "/evidence pin|unpin|remove|restore|forget <id>\n",
+    "/evidence trim <id> <start> <end>  Trim by UTF-8 byte offsets\n",
+    "/preview             Review the exact outgoing packet\n",
+    "/send                Request a fresh Send confirmation\n",
+    "/permission          Inspect pending requests and offered choices\n",
+    "/permission <id> <choice>  Relay the selected answer\n",
+    "/subagents          Show current children and their status\n",
+    "/subagents on|off   Set child admission on a draft\n",
+    "/stop [child-id]    Stop an active turn or child\n",
+    "/records [cursor]   Browse saved Workbench records\n",
+    "/record <class> <id>  Reopen a saved record\n",
+    "/trail [cursor]     Read retained scoped activity\n",
+    "/clients            List installed client capabilities\n",
+    "/client <adapter>   Select a client for subsequent previews\n",
+    "/help [topic]       Open canonical Workbench Help\n",
+    "/feedback           Review a public issue before posting\n",
+    "/scoring            Inspect service-owned scoring\n",
+    "/record-action <JSON>  Run a native save or transfer operation\n",
+    "/activity           Show live output and outcomes\n",
+    "/exit               Close this console owner\n",
+);
 
 struct Review {
     packet: Box<TurnRequest>,
     scope: SelectedScopeObservation,
     binding: WorkbenchAdmissionBinding,
+    allow_subagents: bool,
 }
 
 struct Active {
@@ -55,35 +99,39 @@ struct Active {
 }
 
 struct Chat {
+    #[cfg(windows)]
     owner: Owner,
     scope: Scope,
     conversation: Incarnation,
     draft: TurnDraft,
     edits: DraftEdits,
-    options: ChatOptions,
+    project: QueryProject,
+    indexes: Vec<airk_core::index_catalog::IndexId>,
+    adapter: String,
+    edit_mode: EditMode,
+    allow_subagents: bool,
+    pending: BTreeMap<Incarnation, WorkbenchOwnerEvent>,
+    children: BTreeMap<Incarnation, WorkbenchChildSnapshot>,
+    search: search::SearchPage,
     working_directory: String,
     review: Option<Review>,
     confirmation: Option<Incarnation>,
     active: Option<Active>,
 }
 
-pub(super) fn run(cx: &mut Context, selection: Selection, options: ChatOptions) -> u8 {
-    // A redirected output may carry JSON. The preview and confirmation
-    // still need a visible, live console on the interactive lane.
-    if !io::stderr().is_terminal() {
-        return usage(cx, "live chat requires terminal input and diagnostics");
-    }
-    let control = match window_control(cx, &selection) {
-        Ok(path) => path,
-        Err(code) => return code,
-    };
-    let mut chat = match Chat::open(control, &selection, options) {
-        Ok(chat) => chat,
-        Err(error) => return fail(cx, &error),
-    };
-    match chat.run(cx) {
+pub(super) fn run(cx: &mut Context, selection: Selection, options: ConsoleOptions) -> u8 {
+    let outcome = (|| {
+        let control = window_control_path(&selection)?;
+        let mut terminal = Terminal::open()?;
+        let Some(project) = project::select(&control, &mut terminal, options.project)? else {
+            return Ok(());
+        };
+        let mut chat = Chat::open(control, &selection, project, options)?;
+        chat.run(cx, &mut terminal)
+    })();
+    match outcome {
         Ok(()) => ExitClass::Success.code(),
-        Err(error) => fail(cx, &error),
+        Err(error) => fail(cx, &with_recovery(error)),
     }
 }
 
@@ -91,14 +139,9 @@ impl Chat {
     fn open(
         control: std::path::PathBuf,
         selection: &Selection,
-        options: ChatOptions,
+        project: QueryProject,
+        options: ConsoleOptions,
     ) -> Result<Self, ErrorLine> {
-        let project = options.project.ok_or_else(|| {
-            owner_error(
-                "workbench_scope_unavailable",
-                "Select a catalog Project and its included indexes.",
-            )
-        })?;
         let working_directory = selection
             .root
             .canonicalize()
@@ -111,32 +154,49 @@ impl Chat {
                     "The intended working folder is unavailable.",
                 )
             })?;
-        let scope = Scope::open(control, project, options.index.clone())?;
+        if !LIVE_TURN_OWNER && (options.adapter.is_some() || options.edit_mode.is_some()) {
+            return Err(live_owner_unavailable());
+        }
+        let adapter = options.adapter.unwrap_or_else(|| {
+            if LIVE_TURN_OWNER {
+                "claude".into()
+            } else {
+                "local-preview".into()
+            }
+        });
+        let edit_mode = options
+            .edit_mode
+            .unwrap_or(ConsoleEditMode::Automatic)
+            .into();
+        let destination = if LIVE_TURN_OWNER {
+            Self::client_route(&adapter)?.destination
+        } else {
+            adapter.clone()
+        };
+        let indexes = if options.index.is_empty() {
+            project.default_indexes.clone()
+        } else {
+            options.index
+        };
+        if indexes.is_empty() {
+            return Err(owner_error(
+                "workbench_project_empty",
+                "This project has no default read indexes. Configure its indexed scope or select an index with --index.",
+            ));
+        }
+        let scope = Scope::open(control, project.id, indexes.clone())?;
         let observed = scope.observe()?;
+        #[cfg(windows)]
         let owner = Owner::open(&scope)?;
-        let clients = crate::workbench::client_routes();
-        let mode = options.edit_mode.into();
-        let client = clients
-            .into_iter()
-            .find(|client| {
-                client.adapter_id == options.adapter
-                    && client.available
-                    && client.edit_modes.contains(&mode)
-            })
-            .ok_or_else(|| {
-                owner_error(
-                    "workbench_route_unavailable",
-                    "The selected client or edit mode is unavailable. Use workbench clients.",
-                )
-            })?;
         Ok(Self {
+            #[cfg(windows)]
             owner,
             scope,
             conversation: id()?,
             draft: TurnDraft {
                 revision: id()?,
                 read_scope_id: observed.selection.scope_identity,
-                destination: client.destination,
+                destination,
                 prompt: String::new(),
                 history: Vec::new(),
                 skill: None,
@@ -145,7 +205,14 @@ impl Chat {
                 evidence: Vec::new(),
             },
             edits: DraftEdits::default(),
-            options,
+            project,
+            indexes,
+            adapter,
+            edit_mode,
+            allow_subagents: false,
+            pending: BTreeMap::new(),
+            children: BTreeMap::new(),
+            search: search::SearchPage::default(),
             working_directory,
             review: None,
             confirmation: None,
@@ -153,64 +220,232 @@ impl Chat {
         })
     }
 
-    fn run(&mut self, cx: &mut Context) -> Result<(), ErrorLine> {
-        let (permit, input) = console_lines()?;
-        console_write(writeln!(
-            cx.io.stderr,
-            "Workbench chat\n{COMMANDS}\n{}",
-            draft::COMMANDS
-        ))?;
-        self.prompt(cx, &permit)?;
+    fn run(&mut self, cx: &mut Context, terminal: &mut Terminal) -> Result<(), ErrorLine> {
+        let mut input = String::new();
+        let mut view = "Projects and scope";
+        let mut detail = self.introduction();
+        let mut activity = String::new();
+        let mut scroll = 0;
+        let mut follow = true;
         loop {
             self.renew()?;
-            self.read_active(cx)
-                .map_err(|error| unknown_if_active(error, self.active.is_some()))?;
-            match input.recv_timeout(TICK) {
-                Ok(Ok(None)) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
-                Ok(Err(_)) => {
-                    return Err(owner_error(
-                        "workbench_terminal_input",
-                        "Could not read a bounded UTF-8 console line.",
-                    ));
-                }
-                Ok(Ok(Some(line))) => {
-                    if line == "/exit" {
-                        return Ok(());
+            let (events, observed) = capture(cx, |cx| self.read_active(cx));
+            observed.map_err(|error| unknown_if_active(error, self.active.is_some()))?;
+            append_activity(&mut activity, &events);
+            let body = if view == "Activity" {
+                &activity
+            } else {
+                &detail
+            };
+            let header = format!(
+                "{} · {} · {} pending permission(s){}",
+                self.project.name,
+                self.adapter,
+                self.pending.len(),
+                if self.confirmation.is_some() {
+                    " · Confirm Send"
+                } else {
+                    ""
+                },
+            );
+            let (page, offset) = terminal.paint(
+                view,
+                &header,
+                body,
+                &input,
+                if view == "Activity" && follow {
+                    usize::MAX
+                } else {
+                    scroll
+                },
+            )?;
+            scroll = offset;
+            let Some(key) = terminal.read()? else {
+                continue;
+            };
+            match key {
+                Input::Quit => return Ok(()),
+                #[cfg(windows)]
+                Input::Resize => {}
+                Input::Character(ch) => {
+                    if input.len() + ch.len_utf8() <= INPUT_LIMIT {
+                        input.push(ch);
                     }
-                    if let Err(error) = self.line(cx, line, feedback::run) {
-                        let lost = matches!(
+                }
+                Input::Backspace => {
+                    let _ = input.pop();
+                }
+                Input::Newline if input.len() < INPUT_LIMIT => input.push('\n'),
+                Input::Newline => {}
+                Input::Clear => {
+                    input.clear();
+                    self.confirmation = None;
+                    view = "Activity";
+                    follow = true;
+                }
+                Input::Commands => {
+                    view = "Commands";
+                    detail = format!("{COMMANDS}\n{}", draft::COMMANDS);
+                    scroll = 0;
+                }
+                Input::Top => {
+                    follow = false;
+                    scroll = 0;
+                }
+                Input::Bottom => {
+                    follow = true;
+                    scroll = usize::MAX;
+                }
+                Input::PageUp => {
+                    follow = false;
+                    scroll = scroll.saturating_sub(page);
+                }
+                Input::PageDown => {
+                    follow = false;
+                    scroll = scroll.saturating_add(page);
+                }
+                Input::Preview if self.confirmation.take().is_some() => {
+                    input.clear();
+                    view = "Workbench response";
+                    detail = "Send cancelled. Press F5 to review the existing draft.".into();
+                    scroll = 0;
+                }
+                Input::Preview | Input::Command | Input::Send | Input::Stop => {
+                    let mut command = String::new();
+                    if matches!(key, Input::Command) {
+                        command = std::mem::take(&mut input);
+                    } else if matches!(key, Input::Send) && input.is_empty() {
+                        command.push_str("/send");
+                    } else if matches!(key, Input::Stop) {
+                        self.confirmation = None;
+                        command.push_str("/stop");
+                    }
+                    match command.as_str() {
+                        "/exit" => return Ok(()),
+                        "/activity" => {
+                            view = "Activity";
+                            follow = true;
+                            continue;
+                        }
+                        "/feedback" if self.confirmation.is_none() => {
+                            terminal.suspend();
+                            self.line(cx, command, feedback::run)?;
+                            terminal.resume()?;
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    let mut next = "Activity";
+                    let (text, result) = capture(cx, |cx| match key {
+                        Input::Preview => {
+                            self.confirmation = None;
+                            next = "Outgoing preview";
+                            if input.is_empty() {
+                                self.prepare(cx)
+                            } else {
+                                self.draft.prompt = std::mem::take(&mut input);
+                                self.edit(cx)
+                            }
+                        }
+                        Input::Send if command.is_empty() => Err(owner_error(
+                            "workbench_preview_required",
+                            "Preview or clear the input before asking to Send.",
+                        )),
+                        _ => {
+                            next = match command.split_whitespace().next() {
+                                Some("/send") => "Confirm Send",
+                                Some(
+                                    "/preview" | "/draft" | "/context" | "/evidence" | "/history"
+                                    | "/skill",
+                                ) => "Outgoing preview",
+                                Some("/permission") => "Permissions",
+                                Some("/subagents") => "Sub-agents",
+                                Some("/records" | "/record") => "Records",
+                                Some("/trail") => "Trail",
+                                Some("/search" | "/find" | "/related" | "/more" | "/excerpt") => {
+                                    "Evidence"
+                                }
+                                Some("/help") => "Help",
+                                _ => "Activity",
+                            };
+                            self.line(cx, command, feedback::run)
+                        }
+                    });
+                    if let Err(error) = result {
+                        if matches!(
                             error.code.as_str(),
                             "workbench_terminal_owner_lost"
                                 | "workbench_send_outcome_unknown"
                                 | "workbench_terminal_output"
-                        );
-                        if lost {
+                        ) {
                             return Err(error);
                         }
-                        fail(cx, &error);
+                        if cx.output == Output::Json {
+                            check_output(json_line(cx, &error))?;
+                        }
+                        detail = format!("{}\n{text}", error.message);
+                        view = "Workbench response";
+                    } else if next == "Activity" {
+                        append_activity(&mut activity, &text);
+                        view = next;
+                        follow = true;
+                    } else {
+                        detail = text;
+                        view = next;
                     }
-                    self.prompt(cx, &permit)?;
+                    scroll = 0;
                 }
-                Err(RecvTimeoutError::Timeout) => {}
             }
         }
     }
 
+    fn exchange(&mut self, request: Request) -> Result<Outcome, ErrorLine> {
+        #[cfg(windows)]
+        return self.owner.exchange(&self.scope, request);
+        #[cfg(unix)]
+        {
+            drop(request);
+            Err(live_owner_unavailable())
+        }
+    }
+
+    fn owner_id(&self) -> Option<Incarnation> {
+        #[cfg(windows)]
+        return Some(self.owner.owner_id);
+        #[cfg(unix)]
+        None
+    }
+
+    fn introduction(&self) -> String {
+        let mut detail = format!(
+            "Project: {} ({})\nIntended write folder: {}\nClient: {}\nEdit mode: {:?}\nAllow sub-agents: Off\n",
+            self.project.name,
+            self.project.id,
+            self.working_directory,
+            self.adapter,
+            self.edit_mode,
+        );
+        for id in &self.indexes {
+            use std::fmt::Write;
+            let _ = writeln!(detail, "Read index: {id}");
+        }
+        detail.push_str("\nType /search <query> and press F2, or type a prompt and press Enter to preview it.\nF1 lists actions.");
+        if LIVE_TURN_OWNER {
+            detail.push_str(" Press F6 to review confirmation after a preview.");
+        } else {
+            detail.push_str(
+                " Live agent turns are unavailable on this platform. Ctrl+J adds a draft line.",
+            );
+        }
+        detail
+    }
+
     fn renew(&mut self) -> Result<(), ErrorLine> {
+        #[cfg(windows)]
         self.owner
             .renew(&self.scope)
             .map_err(|error| unknown_if_active(error, self.active.is_some()))?;
         self.scope.renew()
-    }
-
-    fn prompt(&self, cx: &mut Context, permit: &SyncSender<()>) -> Result<(), ErrorLine> {
-        if self.confirmation.is_none() {
-            console_write(write!(cx.io.stderr, "workbench> "))?;
-        }
-        console_write(cx.io.stderr.flush())?;
-        permit
-            .send(())
-            .map_err(|_| owner_error("workbench_terminal_input", "Console input closed."))
     }
 
     fn line(
@@ -228,6 +463,11 @@ impl Chat {
         let (verb, arg) = line.split_once(' ').unwrap_or((&line, ""));
         match verb {
             "/preview" if arg.is_empty() => self.prepare(cx),
+            "/send" | "/permission" | "/stop" | "/subagents" | "/client" | "/clients"
+                if !LIVE_TURN_OWNER =>
+            {
+                Err(live_owner_unavailable())
+            }
             "/send" if self.review.is_some() && self.active.is_none() => {
                 let challenge = id()?;
                 console_write(writeln!(
@@ -242,7 +482,19 @@ impl Chat {
                 "workbench_preview_required",
                 "Review a native preview before Send. Finish or stop any active turn.",
             )),
-            "/stop" => self.stop(cx),
+            "/stop" => self.stop(cx, arg),
+            "/permission" if arg.is_empty() => {
+                if self.pending.is_empty() {
+                    return console_write(writeln!(
+                        cx.io.stderr,
+                        "No current permission requests."
+                    ));
+                }
+                for event in self.pending.values() {
+                    render_event(cx, event)?;
+                }
+                Ok(())
+            }
             "/permission" => self.permission(cx, arg),
             "/feedback" if arg.is_empty() => with_feedback_renewal(
                 || self.renew(),
@@ -250,25 +502,249 @@ impl Chat {
                     feedback_form(cx);
                 },
             ),
-            "/search" if !arg.is_empty() => self.read_tool(cx, "airk_search", "query", arg),
+            "/search" if !arg.is_empty() => self.search(cx, arg.into(), None),
+            "/more" if arg.is_empty() => {
+                let cursor = self.search.cursor.clone().ok_or_else(|| {
+                    owner_error("usage", "The current Search page has no continuation.")
+                })?;
+                self.search(cx, self.search.query.clone(), Some(cursor))
+            }
+            "/excerpt" => {
+                let entry = self.search.passage(arg).ok_or_else(|| {
+                    owner_error(
+                        "usage",
+                        "Select the number of a passage from the current Search page.",
+                    )
+                })?;
+                show_value(
+                    cx,
+                    &serde_json::json!({"origin":entry.origin,"hit":entry.hit}),
+                )
+            }
+
+            "/find" if !arg.is_empty() => self.read_tool(cx, "find_code", "query", arg),
+            "/related" => self.read_args(
+                cx,
+                "related_code",
+                serde_json::from_str(arg).map_err(|_| {
+                    owner_error("usage", "Use /related with the native argument object.")
+                })?,
+            ),
             "/help" if !arg.is_empty() => self.read_tool(cx, "airk_help", "topic", arg),
             "/help" => console_write(writeln!(cx.io.stderr, "{COMMANDS}\n{}", draft::COMMANDS)),
+            "/evidence" => self.evidence(cx, arg),
+            #[cfg(windows)]
+            "/clients" if arg.is_empty() => show_value(cx, &crate::workbench::client_routes()),
+            "/client" if !arg.is_empty() => self.select_client(cx, arg),
+            "/records" => self.read_records(cx, arg),
+            "/record" => {
+                let (class, id) = arg
+                    .split_once(' ')
+                    .ok_or_else(|| owner_error("usage", "Use /record <class> <id>."))?;
+                self.read_args(
+                    cx,
+                    READ_WORK_TOOL,
+                    native_arguments(serde_json::json!({"ref":{"class":class,"id":id}}))?,
+                )
+            }
+            "/trail" => {
+                let arguments = if arg.is_empty() {
+                    Map::new()
+                } else {
+                    Map::from_iter([("cursor".into(), Value::String(arg.into()))])
+                };
+                self.read_args(cx, TRAIL_QUERY_TOOL, arguments)
+            }
+            "/scoring" if arg.is_empty() => self.scoring(cx),
+            "/record-action" => self.record_owner(cx, arg),
+            "/subagents" if matches!(arg, "on" | "off") => self.child_policy(cx, arg == "on"),
+            "/subagents" if arg.is_empty() => {
+                show_value(cx, &self.children.values().collect::<Vec<_>>())
+            }
             _ => {
                 let text = if verb.starts_with('/') { arg } else { &line };
                 match self.edits.apply(&mut self.draft, verb, text)? {
-                    Action::Changed => self.edit(cx),
-                    Action::Display(value) if draft::display(cx, &value) == 0 => Ok(()),
-                    Action::Display(_) => Err(owner_error(
-                        "workbench_terminal_output",
-                        "Could not write the Workbench draft observation.",
+                    Action::Changed => self.draft_edited(cx),
+                    Action::Display(value) => show_value(cx, &value),
+                    Action::Unhandled => Err(owner_error(
+                        "usage",
+                        "Unknown command. Press F1 for actions.",
                     )),
-                    Action::Unhandled => Err(owner_error("usage", "Unknown command. Use /help.")),
                 }
             }
         }
     }
 
+    fn client_route(
+        adapter: &str,
+    ) -> Result<airk_core::workbench_owner::WorkbenchClientCapability, ErrorLine> {
+        #[cfg(unix)]
+        {
+            let _ = adapter;
+            Err(live_owner_unavailable())
+        }
+        #[cfg(windows)]
+        crate::workbench::client_routes()
+            .into_iter()
+            .find(|client| client.adapter_id == adapter)
+            .ok_or_else(|| {
+                owner_error(
+                    "workbench_route_unavailable",
+                    "Use /clients to choose a known client.",
+                )
+            })
+    }
+
+    fn select_client(&mut self, cx: &mut Context, adapter: &str) -> Result<(), ErrorLine> {
+        if self.active.is_some() {
+            return Err(owner_error(
+                "workbench_active_turn_conflict",
+                "Settle the current turn before changing clients.",
+            ));
+        }
+        let client = Self::client_route(adapter)?;
+        self.adapter = client.adapter_id;
+        self.draft.destination = client.destination;
+        self.allow_subagents = false;
+        self.edit(cx)
+    }
+
+    fn child_policy(&mut self, cx: &mut Context, enable: bool) -> Result<(), ErrorLine> {
+        if enable
+            && (self.edit_mode == EditMode::ReadOnly
+                || !Self::client_route(&self.adapter)?.children_available)
+        {
+            return Err(owner_error(
+                "workbench_subagents_off",
+                "The selected client or edit mode cannot admit children.",
+            ));
+        }
+        self.allow_subagents = enable;
+        self.edit(cx)
+    }
+
+    fn evidence(&mut self, cx: &mut Context, arg: &str) -> Result<(), ErrorLine> {
+        if arg.is_empty() {
+            return show_value(cx, &self.draft.evidence);
+        }
+        let (verb, data) = arg.split_once(' ').ok_or_else(evidence_usage)?;
+        if verb == "add" {
+            let item = if let Some(passage) = self.search.passage(data) {
+                EvidenceDraft {
+                    id: id()?,
+                    origin: passage.origin.clone(),
+                    lines: passage.lines(),
+                    original_text: passage.hit.text.clone(),
+                    edit: EvidenceEdit::Original,
+                    pinned: false,
+                    removed: false,
+                }
+            } else {
+                let mut item: EvidenceDraft =
+                    serde_json::from_str(data).map_err(|_| evidence_usage())?;
+                item.id = id()?;
+                item
+            };
+            if self.draft.evidence.len() >= 128 {
+                return Err(owner_error(
+                    "workbench_draft_full",
+                    "Use /evidence forget to discard an excerpt before adding another.",
+                ));
+            }
+            self.draft.evidence.push(item);
+        } else {
+            let mut words = data.split_whitespace();
+            let id: Incarnation = words
+                .next()
+                .and_then(|word| word.parse().ok())
+                .ok_or_else(evidence_usage)?;
+            let item = self
+                .draft
+                .evidence
+                .iter_mut()
+                .find(|item| item.id == id)
+                .ok_or_else(evidence_usage)?;
+            match (verb, words.next(), words.next(), words.next()) {
+                ("pin", None, None, None) => item.pinned = true,
+                ("unpin", None, None, None) => item.pinned = false,
+                ("remove", None, None, None) => item.removed = true,
+                ("restore", None, None, None) => item.removed = false,
+                ("forget", None, None, None) => self.draft.evidence.retain(|item| item.id != id),
+                ("trim", Some(start), Some(end), None) => {
+                    let start = start.parse().map_err(|_| evidence_usage())?;
+                    let end = end.parse().map_err(|_| evidence_usage())?;
+                    item.edit = EvidenceEdit::Trim { start, end };
+                }
+                _ => return Err(evidence_usage()),
+            }
+        }
+        self.edit(cx)
+    }
+
+    fn read_records(&self, cx: &mut Context, cursor: &str) -> Result<(), ErrorLine> {
+        self.read_args(
+            cx,
+            READ_WORK_TOOL,
+            native_arguments(WorkList {
+                view: WorkListView::List,
+                project_id: self.project.id,
+                classes: None,
+                retention: None,
+                limit: None,
+                max_bytes: None,
+                cursor: (!cursor.is_empty()).then(|| cursor.to_owned()),
+            })?,
+        )
+    }
+
+    fn record_owner(&self, cx: &mut Context, text: &str) -> Result<(), ErrorLine> {
+        use airk_core::{service::ControlMethod, workbench_records::transfer::owner::Request};
+        airk_core::workbench_records::require_unique_json_keys(text.as_bytes()).map_err(|_| {
+            owner_error(
+                "usage",
+                "Use unique keys in the native record operation JSON.",
+            )
+        })?;
+        let request: Request = serde_json::from_str(text).map_err(|_| {
+            owner_error(
+                "usage",
+                "Use /record-action with a native record operation JSON object.",
+            )
+        })?;
+        if request
+            .native_scope()
+            .is_some_and(|scope| !self.indexes.contains(&scope.index_id))
+        {
+            return Err(owner_error(
+                "workbench_record_scope_required",
+                "Select the record's index in this console first.",
+            ));
+        }
+        match self
+            .scope
+            .request(ControlMethod::WorkbenchRecordsOwner { request })?
+        {
+            ControlResponse::WorkbenchRecords { result } => show_value(cx, &result),
+            other => Err(crate::service::refusal(&other)),
+        }
+    }
+
+    fn scoring(&self, cx: &mut Context) -> Result<(), ErrorLine> {
+        use airk_core::{service::ControlMethod, workbench_scoring::Request};
+        match self.scope.request(ControlMethod::WorkbenchScoring {
+            request: Request::Status,
+        })? {
+            ControlResponse::WorkbenchScoring { scoring } => show_value(cx, &scoring),
+            other => Err(crate::service::refusal(&other)),
+        }
+    }
+
     fn edit(&mut self, cx: &mut Context) -> Result<(), ErrorLine> {
+        self.draft.revision = id()?;
+        self.draft_edited(cx)
+    }
+
+    fn draft_edited(&mut self, cx: &mut Context) -> Result<(), ErrorLine> {
         self.review = None;
         if self.active.is_some() {
             return console_write(writeln!(
@@ -289,7 +765,16 @@ impl Chat {
         }
         let captured_scope = self.scope.observe()?;
         self.draft.read_scope_id = captured_scope.selection.scope_identity;
-        let edit_mode = self.options.edit_mode.into();
+        if !LIVE_TURN_OWNER {
+            let result =
+                airk_core::workbench_packet::freeze_turn(&self.draft, self.draft.revision, id()?);
+            console_write(writeln!(
+                cx.io.stderr,
+                "Local preview. Live Send is unavailable on this platform."
+            ))?;
+            return show_value(cx, &result);
+        }
+        let edit_mode = self.edit_mode;
         let turn_kind = if edit_mode == EditMode::ReadOnly {
             TurnKind::ReadOnly
         } else {
@@ -300,7 +785,7 @@ impl Chat {
             draft: self.draft.clone(),
             viewed_revision: self.draft.revision,
             captured_scope: captured_scope.clone(),
-            adapter_id: self.options.adapter.clone(),
+            adapter_id: self.adapter.clone(),
             working_directory: self.working_directory.clone(),
             history: History::Fresh,
             turn_kind,
@@ -310,17 +795,24 @@ impl Chat {
             result,
             binding,
             billing,
-        } = self.owner.exchange(&self.scope, request)?
+        } = self.exchange(request)?
         else {
             return Err(owner_lost());
         };
-        render_preview(cx, &result, &binding, billing, &captured_scope)?;
+        render_preview(
+            cx,
+            &result,
+            &binding,
+            billing,
+            &captured_scope,
+            self.allow_subagents,
+        )?;
         match result.outcome {
             TurnOutcome::Ready { request, .. }
                 if request.prompt() == self.draft.prompt
                     && request.read_scope_id() == self.draft.read_scope_id
                     && request.destination() == binding.destination
-                    && binding.adapter_id == self.options.adapter
+                    && binding.adapter_id == self.adapter
                     && binding.effective_edit_mode == edit_mode
                     && binding.turn_kind == turn_kind =>
             {
@@ -328,6 +820,7 @@ impl Chat {
                     packet: request,
                     scope: captured_scope,
                     binding: *binding,
+                    allow_subagents: self.allow_subagents,
                 });
                 Ok(())
             }
@@ -363,12 +856,10 @@ impl Chat {
                 packet_id: packet,
                 current_scope: Box::new(current_scope),
             }));
-        if !matches!(
-            self.owner.exchange(&self.scope, claim)?,
-            Outcome::WorkbenchAdmissionHeld {}
-        ) {
+        if !matches!(self.exchange(claim)?, Outcome::WorkbenchAdmissionHeld {}) {
             return Err(owner_lost());
         }
+        #[cfg(windows)]
         if let Some(code) = self.owner.take_recording_refusal() {
             console_write(writeln!(
                 cx.io.stderr,
@@ -377,24 +868,22 @@ impl Chat {
             ))?;
         }
         let Outcome::Turn { turn } = self
-            .owner
-            .exchange(
-                &self.scope,
-                Request::Send(Box::new(WorkbenchSendTurn {
-                    conversation_id: self.conversation,
-                    click_id: click,
-                    packet: request,
-                    adapter_id: review.binding.adapter_id,
-                    history: review.binding.history,
-                    turn_kind: review.binding.turn_kind,
-                    edit_mode: review.binding.effective_edit_mode,
-                    allow_subagents: false,
-                })),
-            )
+            .exchange(Request::Send(Box::new(WorkbenchSendTurn {
+                conversation_id: self.conversation,
+                click_id: click,
+                packet: request,
+                adapter_id: review.binding.adapter_id,
+                history: review.binding.history,
+                turn_kind: review.binding.turn_kind,
+                edit_mode: review.binding.effective_edit_mode,
+                allow_subagents: review.allow_subagents,
+            })))
             .map_err(|error| unknown_if_active(error, true))?
         else {
             return Err(unknown_if_active(owner_lost(), true));
         };
+        self.pending.clear();
+        self.children.clear();
         self.active = Some(Active {
             click,
             packet,
@@ -404,26 +893,37 @@ impl Chat {
         render_turn(cx, &turn)
     }
 
-    fn stop(&mut self, cx: &mut Context) -> Result<(), ErrorLine> {
+    fn stop(&mut self, cx: &mut Context, arg: &str) -> Result<(), ErrorLine> {
         let Some(active) = &self.active else {
             return Err(owner_error(
                 "workbench_turn_unavailable",
                 "There is no active turn to stop.",
             ));
         };
-        let Outcome::Turn { turn } = self.owner.exchange(
-            &self.scope,
-            Request::Stop {
-                conversation_id: self.conversation,
-                click_id: active.click,
-                child_id: None,
-            },
-        )?
-        else {
-            return Err(owner_lost());
+        let child_id = if arg.is_empty() {
+            None
+        } else {
+            Some(
+                arg.parse()
+                    .map_err(|_| owner_error("usage", "Use /stop or /stop <child-id>."))?,
+            )
         };
-        self.check_turn(&turn)?;
-        render_turn(cx, &turn)
+        let reply = self.exchange(Request::Stop {
+            conversation_id: self.conversation,
+            click_id: active.click,
+            child_id,
+        })?;
+        match reply {
+            Outcome::Turn { turn } => {
+                self.check_turn(&turn)?;
+                render_turn(cx, &turn)
+            }
+            Outcome::Child { child } if Some(child.child_id) == child_id => {
+                self.children.insert(child.child_id, (*child).clone());
+                show_value(cx, &child)
+            }
+            _ => Err(owner_lost()),
+        }
     }
 
     fn permission(&mut self, cx: &mut Context, arg: &str) -> Result<(), ErrorLine> {
@@ -438,28 +938,34 @@ impl Chat {
             .and_then(|(id, choice)| Some((id.parse().ok()?, choice)))
             .filter(|(_, choice)| !choice.is_empty())
             .ok_or_else(|| owner_error("usage", "Use /permission <id> <choice>."))?;
-        let reply = self.owner.exchange(
-            &self.scope,
-            Request::DecidePermission {
-                conversation_id: self.conversation,
-                click_id: active.click,
-                permission_id: permission,
-                choice_id: choice.to_owned(),
-            },
-        )?;
+        if !matches!(self.pending.get(&permission), Some(WorkbenchOwnerEvent::PermissionRequest { options, .. })
+            if options.iter().any(|option| option.choice_id == choice))
+        {
+            return Err(owner_error(
+                "workbench_permission_stale",
+                "Review an observed pending request and choose one of its offered options.",
+            ));
+        }
+        let reply = self.exchange(Request::DecidePermission {
+            conversation_id: self.conversation,
+            click_id: active.click,
+            permission_id: permission,
+            choice_id: choice.to_owned(),
+        })?;
         if !matches!(&reply, Outcome::PermissionRelayed { permission_id } if *permission_id == permission)
         {
             return Err(owner_lost());
         }
+        self.pending.remove(&permission);
         if cx.output == Output::Json {
-            return check_output(json_line(cx, &reply));
+            check_output(json_line(cx, &reply))?;
         }
         console_write(writeln!(cx.io.stderr, "Permission answer relayed."))
     }
 
     fn check_turn(&self, turn: &WorkbenchTurnSnapshot) -> Result<(), ErrorLine> {
         let active = self.active.as_ref().ok_or_else(owner_lost)?;
-        if turn.receipt.owner_id != self.owner.owner_id
+        if Some(turn.receipt.owner_id) != self.owner_id()
             || turn.receipt.conversation_id != self.conversation
             || turn.receipt.click_id != active.click
             || turn.receipt.packet_id != active.packet
@@ -473,14 +979,11 @@ impl Chat {
         let Some(active) = &self.active else {
             return Ok(());
         };
-        let reply = self.owner.exchange(
-            &self.scope,
-            Request::Read {
-                conversation_id: self.conversation,
-                click_id: active.click,
-                cursor: active.cursor.clone(),
-            },
-        )?;
+        let reply = self.exchange(Request::Read {
+            conversation_id: self.conversation,
+            click_id: active.click,
+            cursor: active.cursor.clone(),
+        })?;
         let Outcome::TurnRead {
             turn,
             events,
@@ -492,6 +995,7 @@ impl Chat {
         };
         self.check_turn(turn)?;
         if *gap {
+            self.pending.clear();
             console_write(writeln!(
                 cx.io.stderr,
                 "Some Workbench events are unavailable."
@@ -508,17 +1012,50 @@ impl Chat {
             check_output(json_line(cx, &reply))?;
         }
         for event in events {
+            match event {
+                WorkbenchOwnerEvent::PermissionRequest { permission_id, .. } => {
+                    self.pending.insert(*permission_id, event.clone());
+                }
+                WorkbenchOwnerEvent::PermissionResolved { permission_id, .. } => {
+                    self.pending.remove(permission_id);
+                }
+                WorkbenchOwnerEvent::Child { child, .. } => {
+                    self.children.insert(child.child_id, child.clone());
+                }
+                _ => {}
+            }
             render_event(cx, event)?;
         }
         if settled {
-            if cx.output == Output::Text {
-                render_turn(cx, turn)?;
-            }
+            render_turn_status(cx, turn)?;
+            self.pending.clear();
             self.active = None;
         } else if let (Some(active), Some(next_cursor)) = (&mut self.active, next_cursor) {
             active.cursor = Some(next_cursor.clone());
         }
         Ok(())
+    }
+
+    fn search(
+        &mut self,
+        cx: &mut Context,
+        query: String,
+        cursor: Option<String>,
+    ) -> Result<(), ErrorLine> {
+        self.search = search::SearchPage::default();
+        let mut arguments = Map::from_iter([("query".into(), Value::String(query.clone()))]);
+        if let Some(cursor) = cursor {
+            arguments.insert("cursor".into(), Value::String(cursor));
+        }
+        let response = self.scope.tool("airk_search", arguments)?;
+        if let ControlResponse::ToolResult { result } = &response
+            && result["isError"] != true
+            && let Some(page) = search::SearchPage::read(&query, &super::super::native_body(result))
+        {
+            console_write(writeln!(cx.io.stderr, "{}", page.summary()))?;
+            self.search = page;
+        }
+        Self::show_read(cx, response)
     }
 
     fn read_tool(
@@ -528,11 +1065,89 @@ impl Chat {
         key: &str,
         value: &str,
     ) -> Result<(), ErrorLine> {
-        let response = self
-            .scope
-            .tool(tool, Map::from_iter([(key.into(), value.into())]))?;
+        self.read_args(cx, tool, Map::from_iter([(key.into(), value.into())]))
+    }
+
+    fn read_args(
+        &self,
+        cx: &mut Context,
+        tool: &str,
+        arguments: Map<String, Value>,
+    ) -> Result<(), ErrorLine> {
+        Self::show_read(cx, self.scope.tool(tool, arguments)?)
+    }
+
+    fn show_read(cx: &mut Context, response: ControlResponse) -> Result<(), ErrorLine> {
+        if cx.output == Output::Json
+            && let ControlResponse::ToolResult { result } = &response
+        {
+            let body = super::super::native_body(result);
+            console_write(writeln!(
+                cx.io.stderr,
+                "{}",
+                serde_json::to_string_pretty(&body).map_err(|_| output_error())?
+            ))?;
+        }
         super::super::read_response(cx, response);
         Ok(())
+    }
+}
+
+fn native_arguments(value: impl serde::Serialize) -> Result<Map<String, Value>, ErrorLine> {
+    match serde_json::to_value(value) {
+        Ok(Value::Object(arguments)) => Ok(arguments),
+        _ => Err(owner_error("usage", "Expected native object arguments.")),
+    }
+}
+
+fn show_value<T: serde::Serialize>(cx: &mut Context, value: &T) -> Result<(), ErrorLine> {
+    if cx.output == Output::Json {
+        check_output(json_line(cx, value))?;
+    }
+    let body = serde_json::to_string_pretty(value).map_err(|_| output_error())?;
+    console_write(writeln!(cx.io.stderr, "{body}"))
+}
+
+fn evidence_usage() -> ErrorLine {
+    owner_error(
+        "usage",
+        "Use /evidence, /evidence add <JSON>, or an evidence action with the displayed ID.",
+    )
+}
+
+fn capture<R>(cx: &mut Context, action: impl FnOnce(&mut Context) -> R) -> (String, R) {
+    let mut data = Vec::new();
+    let mut diagnostics = Vec::new();
+    let stdout = if cx.output == Output::Json {
+        &mut *cx.io.stdout
+    } else {
+        &mut data
+    };
+    let mut io = Io {
+        read_attempt: None,
+        stdin: &mut *cx.io.stdin,
+        stdout,
+        stderr: &mut diagnostics,
+        full_responses: cx.io.full_responses,
+        window: None,
+    };
+    let result = action(&mut Context {
+        output: cx.output,
+        io: &mut io,
+    });
+    diagnostics.extend_from_slice(&data);
+    (String::from_utf8_lossy(&diagnostics).into_owned(), result)
+}
+
+fn append_activity(activity: &mut String, text: &str) {
+    activity.push_str(text);
+    if activity.len() > ACTIVITY_LIMIT {
+        let first = activity.ceil_char_boundary(activity.len() - ACTIVITY_LIMIT + 64);
+        let _ = activity.drain(..first);
+        activity.insert_str(
+            0,
+            "[Earlier terminal output omitted. Inspect retained records.]\n",
+        );
     }
 }
 
@@ -571,34 +1186,13 @@ fn with_feedback_renewal(
     })
 }
 
-type ConsoleLines = Receiver<io::Result<Option<String>>>;
-
-fn console_lines() -> Result<(SyncSender<()>, ConsoleLines), ErrorLine> {
-    let (permit, requests) = sync_channel(1);
-    let (lines, input) = sync_channel(1);
-    thread::Builder::new()
-        .name("workbench-terminal-input".into())
-        .spawn(move || {
-            let stdin = io::stdin();
-            for () in requests {
-                // A modal feedback form can borrow stdin between chat reads.
-                let result = read_line(&mut stdin.lock());
-                let finished = !matches!(result, Ok(Some(_)));
-                if lines.send(result).is_err() || finished {
-                    break;
-                }
-            }
-        })
-        .map_err(|_| owner_error("workbench_terminal_input", "Could not start console input."))?;
-    Ok((permit, input))
-}
-
 fn render_preview(
     cx: &mut Context,
     result: &TurnResult,
     binding: &WorkbenchAdmissionBinding,
     billing: WorkbenchBilling,
     scope: &SelectedScopeObservation,
+    allow_subagents: bool,
 ) -> Result<(), ErrorLine> {
     if cx.output == Output::Json {
         check_output(json_line(
@@ -649,6 +1243,27 @@ fn render_preview(
         request.prompt().len(),
         safe(request.prompt(), true)
     ))?;
+    console_write(writeln!(
+        output,
+        "Allow sub-agents: {}",
+        if allow_subagents {
+            "On. Children inherit this client and vendor destination."
+        } else {
+            "Off"
+        }
+    ))?;
+    console_write(writeln!(output, "History: {:?}", binding.history))?;
+    let preview = serde_json::to_value(request).map_err(|_| output_error())?;
+    for (label, key) in [("Curated history", "history"), ("Skill", "skill")] {
+        if let Some(value) = preview.get(key) {
+            console_write(writeln!(output, "{label}: {value}"))?;
+        }
+    }
+    console_write(writeln!(
+        output,
+        "Local omissions: {}",
+        serde_json::to_string(&receipt.omissions).map_err(|_| output_error())?
+    ))?;
     let attachment = std::str::from_utf8(request.attachment_bytes()).map_err(|_| owner_lost())?;
     console_write(writeln!(
         output,
@@ -663,17 +1278,22 @@ fn render_preview(
 
 impl Drop for Chat {
     fn drop(&mut self) {
+        #[cfg(windows)]
         self.owner.close(&self.scope);
     }
 }
 
 fn render_turn(cx: &mut Context, turn: &WorkbenchTurnSnapshot) -> Result<(), ErrorLine> {
     if cx.output == Output::Json {
-        return check_output(json_line(
+        check_output(json_line(
             cx,
             &serde_json::json!({"status":"turn","turn":turn}),
-        ));
+        ))?;
     }
+    render_turn_status(cx, turn)
+}
+
+fn render_turn_status(cx: &mut Context, turn: &WorkbenchTurnSnapshot) -> Result<(), ErrorLine> {
     let phase = match turn.phase {
         WorkbenchTurnPhase::Admitted => "Turn admitted",
         WorkbenchTurnPhase::Acknowledged => "Turn acknowledged",
@@ -682,14 +1302,37 @@ fn render_turn(cx: &mut Context, turn: &WorkbenchTurnSnapshot) -> Result<(), Err
         WorkbenchTurnPhase::Terminal => "Turn settled",
         WorkbenchTurnPhase::Uncertain => "Turn outcome unknown",
     };
-    console_write(writeln!(cx.io.stderr, "{phase}."))
+    let settlement = match turn.stop_status {
+        WorkbenchStopStatus::NotStarted => "process not started",
+        WorkbenchStopStatus::Running => "process running",
+        WorkbenchStopStatus::Stopping => "process stopping",
+        WorkbenchStopStatus::Stopped => "process stopped",
+        WorkbenchStopStatus::StopUnconfirmed => "process cleanup unconfirmed",
+    };
+    console_write(writeln!(cx.io.stderr, "\n{phase} · {settlement}."))
 }
 
 fn render_event(cx: &mut Context, event: &WorkbenchOwnerEvent) -> Result<(), ErrorLine> {
     match event {
-        WorkbenchOwnerEvent::Output { text, .. } if cx.output == Output::Text => {
-            console_write(write!(cx.io.stdout, "{}", safe(text, true)))?;
-            console_write(cx.io.stdout.flush())
+        WorkbenchOwnerEvent::Output { text, .. } => {
+            console_write(write!(cx.io.stderr, "{}", safe(text, true)))?;
+            console_write(cx.io.stderr.flush())
+        }
+        WorkbenchOwnerEvent::PermissionResolved {
+            permission_id,
+            resolution,
+            ..
+        } => {
+            use airk_core::service_events::workbench_lifecycle::WorkbenchPermissionResolution;
+            let status = match resolution {
+                WorkbenchPermissionResolution::Answered => "answered",
+                WorkbenchPermissionResolution::Expired => "expired",
+                WorkbenchPermissionResolution::Unresolved => "unresolved",
+            };
+            console_write(writeln!(
+                cx.io.stderr,
+                "\nPermission {permission_id}: {status}."
+            ))
         }
         WorkbenchOwnerEvent::Child { child, .. } => {
             use crate::contract::workbench_agent::ChildDisplayState;
@@ -775,6 +1418,60 @@ fn owner_error(code: &str, message: &str) -> ErrorLine {
     ErrorLine::new(ExitClass::Refused, code, false, message)
 }
 
+fn owner_lost() -> ErrorLine {
+    owner_error(
+        "workbench_terminal_owner_lost",
+        "The verified terminal owner channel closed.",
+    )
+}
+
+fn service_start_hint() -> String {
+    format!("If the service is stopped, run {CLI_NAME} service start.")
+}
+
+fn with_recovery(mut error: ErrorLine) -> ErrorLine {
+    if matches!(
+        error.code.as_str(),
+        "service_unavailable"
+            | "installation_not_found"
+            | "workbench_project_not_found"
+            | "workbench_project_empty"
+    ) {
+        error.message.push(' ');
+        error.message.push_str(&service_start_hint());
+    }
+    error
+}
+
+#[cfg(test)]
+#[test]
+fn console_stopped_service_preserves_the_refusal_and_explains_recovery() {
+    let root = tempfile::tempdir().unwrap();
+    let Err(original) = crate::service::request(
+        root.path(),
+        airk_core::service::ControlMethod::Health,
+        VERSION,
+    ) else {
+        panic!("a fresh runtime root must not contain a service");
+    };
+    assert_eq!(original.code, "service_unavailable");
+    let guidance = with_recovery(original.clone());
+    assert_eq!(guidance.class, original.class);
+    assert_eq!(guidance.code, original.code);
+    assert_eq!(guidance.retryable, original.retryable);
+    assert!(guidance.message.starts_with(&original.message));
+    assert!(guidance.message.contains("airkctl service start"));
+    let unrelated = owner_error("workbench_permission_stale", "The permission expired.");
+    assert_eq!(with_recovery(unrelated.clone()), unrelated);
+}
+
+fn live_owner_unavailable() -> ErrorLine {
+    owner_error(
+        "workbench_terminal_owner_unavailable",
+        "Live Workbench agent turns are unavailable on this platform.",
+    )
+}
+
 fn unknown_if_active(error: ErrorLine, active: bool) -> ErrorLine {
     if active && error.code == "workbench_terminal_owner_lost" {
         owner_error(
@@ -786,5 +1483,5 @@ fn unknown_if_active(error: ErrorLine, active: bool) -> ErrorLine {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests;

@@ -156,7 +156,7 @@ fn workbench_public_reads_and_private_commands_have_distinct_i2_admission() {
     let refusal: Value = serde_json::from_slice(&stderr).unwrap();
     assert_eq!(refusal["class"], "service_missing");
 
-    let (exit, stdout, stderr) = invoke(&["workbench", "chat", "--json"], &[], false);
+    let (exit, stdout, stderr) = invoke(&["workbench", "--json"], &[], false);
     assert_eq!(exit, 1);
     assert!(stdout.is_empty());
     let refusal: Value = serde_json::from_slice(&stderr).unwrap();
@@ -452,4 +452,91 @@ fn workbench_exports_retain_catalog_and_management_subset_fields() {
         serde_json::from_slice::<Value>(&stderr).unwrap()["code"],
         "workbench_export_observation_refused"
     );
+}
+
+#[test]
+fn workbench_console_routes_keep_one_shots_and_remove_chat() {
+    use crate::cli::{Cli, Command};
+    use clap::Parser;
+
+    let parse =
+        |args: &[&str]| Cli::try_parse_from(std::iter::once("airkctl").chain(args.iter().copied()));
+    for argv in [&["workbench"][..], &["workbench", "--console"][..]] {
+        let Command::Workbench {
+            launch,
+            action: None,
+            ..
+        } = parse(argv).unwrap().command
+        else {
+            panic!("console entry parsed as a one-shot");
+        };
+        assert!(!launch.web);
+    }
+
+    let Command::Workbench {
+        launch,
+        action: None,
+        ..
+    } = parse(&[
+        "workbench",
+        "--web",
+        "--project",
+        "prj_11111111111111111111111111111111",
+    ])
+    .unwrap()
+    .command
+    else {
+        panic!("browser entry parsed as a one-shot");
+    };
+    assert!(launch.web);
+    assert!(launch.project.is_some());
+    assert!(parse(&["workbench", "--console", "--web"]).is_err());
+    assert!(parse(&["workbench", "--web", "--adapter", "claude"]).is_err());
+    assert!(parse(&["workbench", "chat"]).is_err());
+
+    let Command::Workbench {
+        action: Some(crate::workbench::Command::Open { project }),
+        ..
+    } = parse(&[
+        "workbench",
+        "open",
+        "--project",
+        "prj_11111111111111111111111111111111",
+    ])
+    .unwrap()
+    .command
+    else {
+        panic!("existing host route changed");
+    };
+    assert!(project.is_some());
+
+    let (exit, stdout, stderr) = invoke(
+        &["workbench", "--console", "search", "q", "--json"],
+        &[],
+        true,
+    );
+    assert_eq!(exit, 2);
+    assert!(stdout.is_empty());
+    let outcome: Value = serde_json::from_slice(&stderr).unwrap();
+    assert_eq!(outcome["code"], "usage");
+}
+
+#[test]
+fn workbench_console_non_terminal_input_refuses_with_one_shot_guidance() {
+    if std::io::IsTerminal::is_terminal(&std::io::stdin())
+        && std::io::IsTerminal::is_terminal(&std::io::stderr())
+    {
+        return;
+    }
+    for argv in [
+        &["workbench", "--json"][..],
+        &["workbench", "--console", "--json"][..],
+    ] {
+        let (exit, stdout, stderr) = invoke(argv, b"untrusted piped input\n", true);
+        assert_eq!(exit, 2);
+        assert!(stdout.is_empty());
+        let outcome: Value = serde_json::from_slice(&stderr).unwrap();
+        assert_eq!(outcome["code"], "usage");
+        assert!(outcome["message"].as_str().unwrap().contains("one-shot"));
+    }
 }

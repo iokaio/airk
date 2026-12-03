@@ -16,6 +16,7 @@ pub(crate) enum Outcome {
     Unsupported,
     AuthFailed,
     Refused,
+    #[cfg(any(windows, test))]
     SecretsDetected,
     CustodyUnavailable,
     DuplicateRisk,
@@ -34,6 +35,7 @@ impl Outcome {
             Self::Unsupported => "gh_unsupported",
             Self::AuthFailed => "gh_auth_check_failed",
             Self::Refused => "feedback_refused",
+            #[cfg(any(windows, test))]
             Self::SecretsDetected => "feedback_secrets_detected",
             Self::CustodyUnavailable => "feedback_custody_unavailable",
             Self::DuplicateRisk => "feedback_duplicate_risk_unconfirmed",
@@ -60,6 +62,7 @@ impl Outcome {
             Self::Refused => {
                 "AIRK could not obtain exclusive submission access or verify the reviewed issue."
             }
+            #[cfg(any(windows, test))]
             Self::SecretsDetected => "Remove the detected secret and review the issue again.",
             Self::CustodyUnavailable => {
                 "AIRK could not verify the private feedback dispatch record."

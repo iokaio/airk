@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::{
-    cli::{Io, feedback::tests::FakeGh},
-    workbench::ChatEditMode,
-};
+use crate::cli::feedback::tests::FakeGh;
 use std::{
     cell::RefCell,
     fs,
@@ -24,7 +21,7 @@ const BODY: &str = concat!(
 );
 
 #[test]
-fn feedback_chat_posts_reviewed_bytes_and_preserves_the_active_turn() {
+fn feedback_console_posts_reviewed_bytes_and_preserves_the_active_turn() {
     let gh = FakeGh::new();
     fs::write(gh.path().join("behavior"), "posted").unwrap();
     let cursor = WorkbenchTurnCursor {
@@ -34,7 +31,7 @@ fn feedback_chat_posts_reviewed_bytes_and_preserves_the_active_turn() {
         sequence: 17,
     };
     let packet = Incarnation::from_bytes([4; 16]);
-    let mut chat = chat_with_active_turn(gh.path(), &cursor, packet);
+    let mut chat = console_with_active_turn(gh.path(), &cursor, packet);
     let draft = serde_json::to_value(&chat.draft).unwrap();
 
     for suggestion in [SECRET, ""] {
@@ -134,7 +131,11 @@ fn feedback_chat_posts_reviewed_bytes_and_preserves_the_active_turn() {
     );
 }
 
-fn chat_with_active_turn(root: &Path, cursor: &WorkbenchTurnCursor, packet: Incarnation) -> Chat {
+fn console_with_active_turn(
+    root: &Path,
+    cursor: &WorkbenchTurnCursor,
+    packet: Incarnation,
+) -> Chat {
     let renew_at = Instant::now() + Duration::from_secs(3600);
     Chat {
         owner: Owner::fixture(cursor.owner_id, renew_at),
@@ -152,12 +153,22 @@ fn chat_with_active_turn(root: &Path, cursor: &WorkbenchTurnCursor, packet: Inca
             evidence: Vec::new(),
         },
         edits: DraftEdits::default(),
-        options: ChatOptions {
-            project: None,
-            index: Vec::new(),
-            adapter: "fixture".into(),
-            edit_mode: ChatEditMode::ReadOnly,
+        project: QueryProject {
+            id: "prj_11111111111111111111111111111111".parse().unwrap(),
+            name: "Fixture project".into(),
+            definition_revision: airk_core::index_catalog::CatalogRevision::INITIAL,
+            scope_revision: airk_core::index_catalog::CatalogRevision::INITIAL,
+            defaults_revision: airk_core::index_catalog::CatalogRevision::INITIAL,
+            default_indexes: Vec::new(),
+            description: None,
         },
+        indexes: Vec::new(),
+        adapter: "fixture".into(),
+        edit_mode: EditMode::ReadOnly,
+        allow_subagents: false,
+        pending: BTreeMap::new(),
+        children: BTreeMap::new(),
+        search: search::SearchPage::default(),
         working_directory: root.display().to_string(),
         review: None,
         confirmation: None,
@@ -200,7 +211,7 @@ impl<F: FnOnce() -> String> Read for AnswerAfterReview<F> {
 }
 
 #[test]
-fn feedback_chat_renews_leases_while_the_form_has_the_console() {
+fn feedback_console_renews_leases_while_the_form_has_the_console() {
     let (renewed, observed) = sync_channel(1);
     with_feedback_renewal(
         || {

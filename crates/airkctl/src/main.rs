@@ -29,8 +29,6 @@ fn main() -> ExitCode {
 fn command_main() -> ExitCode {
     let stdout = std::io::stdout();
     let stderr = std::io::stderr();
-    // Live Workbench chat reads console lines on its input thread. Stdin
-    // shares its internal buffer and takes the lock for each ordinary read.
     let mut stdin = std::io::stdin();
     let mut io = airkctl::cli::Io {
         read_attempt: None,

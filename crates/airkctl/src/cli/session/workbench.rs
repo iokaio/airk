@@ -210,7 +210,22 @@ mod tests {
             "id": id, "request": {"hello":{"protocol":2,"client":{"name":"fixture","version":"1"},"i2_contracts":[1]}}
         })).unwrap();
         assert!(decode(&session).is_none());
-        for action in ["open", "chat", "agent", "send"] {
+        for flags in [
+            &[][..],
+            &["--console"][..],
+            &["--web", "--project", "fixture"][..],
+        ] {
+            let argv = std::iter::once("workbench")
+                .chain(flags.iter().copied())
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            assert!(crate::cli::session::refused_command(&argv));
+        }
+        assert!(!crate::cli::session::refused_command(&[
+            "workbench".into(),
+            "--help".into()
+        ]));
+        for action in ["open", "agent", "send"] {
             assert!(crate::cli::session::refused_command(&[
                 "workbench".into(),
                 action.into()

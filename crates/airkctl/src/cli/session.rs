@@ -76,7 +76,6 @@ const REFUSED_COMMANDS: &[(&str, &str)] = &[
     ("service", "uninstall"),
     ("tools", "shell"),
     ("workbench", "open"),
-    ("workbench", "chat"),
     ("workbench", "agent"),
     ("workbench", "scoring"),
     ("workbench", "send"),
@@ -102,6 +101,9 @@ const VALUE_OPTIONS: &[&str] = &[
     "--set",
     "--connection",
     "--workspace",
+    "--project",
+    "--adapter",
+    "--edit-mode",
 ];
 
 /// Wakes the session loop (a manual clock calls it after advancing).
@@ -906,6 +908,9 @@ fn refused_command(argv: &[String]) -> bool {
     }
     match words.split_first() {
         Some((&"session", _)) => true,
+        Some((&"workbench", [])) => !argv
+            .iter()
+            .any(|arg| matches!(arg.as_str(), "-h" | "--help")),
         Some((&"workbench", ["records", "owner", ..])) => true,
         Some((&"workbench", [action, ..])) => REFUSED_COMMANDS.contains(&("workbench", action)),
         Some((group, rest)) => REFUSED_COMMANDS

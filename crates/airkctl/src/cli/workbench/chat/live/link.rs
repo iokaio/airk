@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Foreground terminal adapter for the W4-owning Workbench broker.
 
-use super::{ErrorLine, Incarnation, Outcome, Request, Scope, owner_error};
+use super::{ErrorLine, Incarnation, Outcome, Request, Scope, owner_error, owner_lost};
 use crate::{contract::workbench_owner::WorkbenchOwnerKind, workbench::broker::Broker};
 use std::{
     io::IsTerminal,
@@ -88,11 +88,4 @@ impl Owner {
     fn schedule_renew(&mut self) {
         self.renew_at = Instant::now() + Duration::from_secs(8);
     }
-}
-
-pub(super) fn owner_lost() -> ErrorLine {
-    owner_error(
-        "workbench_terminal_owner_lost",
-        "The verified terminal owner channel closed.",
-    )
 }

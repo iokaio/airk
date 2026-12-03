@@ -11,8 +11,7 @@ use crate::contract::{
 use airk_core::{
     combined_reads::SelectedScopeObservation,
     identity::{Incarnation, Sha256Digest},
-    scoped_reads::SelectionOwnerKind,
-    service::{WindowLease, WindowScopeSelection},
+    service::WindowLease,
     workbench_packet::{TurnOutcome, TurnRequest},
 };
 use airk_ipc::{
@@ -28,6 +27,8 @@ use std::{
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
+
+pub(crate) use super::window::GrantedScope;
 
 mod terminal;
 #[cfg(test)]
@@ -50,26 +51,6 @@ pub(crate) struct WindowAuthority<'a> {
     pub generation: u64,
     pub scope: Option<&'a GrantedScope>,
     pub root: Option<&'a Path>,
-}
-
-#[derive(Clone)]
-pub(crate) struct GrantedScope {
-    pub selection: WindowScopeSelection,
-    pub identity: Sha256Digest,
-}
-
-impl GrantedScope {
-    pub(crate) fn matches(&self, observation: &SelectedScopeObservation) -> bool {
-        fn same_set<T: Copy + Ord>(a: &[T], b: &[T]) -> bool {
-            a.len() == b.len()
-                && a.iter().copied().collect::<BTreeSet<_>>() == b.iter().copied().collect()
-        }
-        observation.selection.owner == SelectionOwnerKind::Window
-            && observation.selection.scope_identity == self.identity
-            && observation.selection.catalog_revision == self.selection.expected_catalog_revision
-            && same_set(&observation.index_ids, &self.selection.index_ids)
-            && same_set(&observation.project_ids, &self.selection.project_ids)
-    }
 }
 
 #[derive(Default)]

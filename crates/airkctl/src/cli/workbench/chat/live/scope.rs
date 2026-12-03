@@ -2,7 +2,9 @@
 //! The terminal's physical owner holds a native W4 selection.
 
 use super::{ErrorLine, SelectedScopeObservation, VERSION, owner_error};
-use crate::workbench::broker::{GrantedScope, WindowAuthority};
+#[cfg(windows)]
+use crate::workbench::broker::WindowAuthority;
+use crate::workbench::window::GrantedScope;
 use airk_core::{
     identity::Incarnation,
     index_catalog::{IndexId, QueryProjectId},
@@ -29,7 +31,7 @@ pub(super) struct Scope {
 }
 
 impl Scope {
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     pub(super) fn fixture(root: PathBuf, renew_at: Instant) -> Self {
         Self {
             root,
@@ -116,6 +118,7 @@ impl Scope {
         Ok(scope)
     }
 
+    #[cfg(windows)]
     pub fn authority(&self) -> WindowAuthority<'_> {
         WindowAuthority {
             instance: self.instance,
@@ -128,7 +131,7 @@ impl Scope {
         }
     }
 
-    fn request(&self, method: ControlMethod) -> Result<ControlResponse, ErrorLine> {
+    pub(super) fn request(&self, method: ControlMethod) -> Result<ControlResponse, ErrorLine> {
         crate::service::request_fenced(&self.root, method, VERSION, Some(self.instance))
     }
 

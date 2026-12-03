@@ -100,7 +100,7 @@ turn supported by that screen.
 | `workbench-connect-editor` | `connect-editor` | Install or connect the bundled IDE-native interface through its compatible client, recover a failed connection, and open a cited location. The actual service state and compatibility are visible. |
 | `workbench-open-help` | `workbench-help` | Search or browse before setup, follow an exact guide citation, and use Help chat when its read-only policy is verified. Confirm whether any project scope was explicitly enabled. |
 | `workbench-cli` | — | Find CLI equivalents, text and JSON output, flags and refusal details. Include `airk workbench` and `airk workbench open` with its owner requirement. |
-| `workbench-terminal-chat` | — | Start `airk workbench chat`, choose the client, curate, preview, Send, stream, answer permission, control authorized children, Stop and save a decision. Only explicit Send starts the terminal turn, using the same host, evidence and receipts. |
+| `workbench-terminal-chat` | — | Open `airk workbench`, choose the client, curate, preview, Send, stream, answer permission, control authorized children, Stop and save a decision. Only explicit Send starts the terminal turn, using the same host, evidence and receipts. |
 | `workbench-mcp` | — | Discover `find_code`, `related_code`, `airk_help`, `trail_query` and `read_work` by their actual release names. Open each exact schema and confirm the applicable connection, disclosure and scope. |
 
 For stage views in the [original gallery](design/ui-mocks.md#all-screens),
@@ -126,7 +126,7 @@ no exact `workbench` command keys at that base. Regenerate it from the
 release parser under Decisions 18 and 19. Map the agent parent and each
 leaf to separately anchored instructions in `workbench-child-control`,
 including authority refusals. Map every added command and interactive
-action to its task, including `airk workbench chat`. Release guides,
+action to its task, including the `airk workbench` console. Release guides,
 skills, examples, generated references and citations use `airk` for the
 client and all Workbench commands and `airksvc` for the resident service.
 Use `airkctl` only in historical descriptions and source paths.
@@ -272,10 +272,10 @@ another release resolves there or reports its revision unavailable.
    fail. Record exclusions only with a reviewed deferred or retired row.
    Include removed UI, Answer, obsolete hook context and retired Help
    selectors in negative checks. For the build proof, run the same
-   checker on a candidate fixture with `workbench chat` still in the
+   checker on a candidate fixture with `workbench` still in the
    independent roster and production parser inventory. Remove only its
    guide mapping. The build check must exit nonzero and name
-   `workbench chat` as uncovered. Remove the command from the production
+   `workbench` as uncovered. Remove the command from the production
    inventory as well and confirm the independent roster still makes
    the check fail. Restore both and verify exit 0. Retain the three
    receipts with the fixture and checker identities.

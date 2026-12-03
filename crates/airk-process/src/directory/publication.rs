@@ -105,9 +105,16 @@ fn rename(
         // SAFETY: live directory descriptors, terminated paths, no-replace flag.
         let result = unsafe {
             if replace {
-                libc::renameat(source, from.as_ptr(), destination, to.as_ptr())
+                libc::c_long::from(libc::renameat(
+                    source,
+                    from.as_ptr(),
+                    destination,
+                    to.as_ptr(),
+                ))
             } else {
-                libc::renameat2(
+                // Use the Linux syscall so static musl needs no libc wrapper.
+                libc::syscall(
+                    libc::SYS_renameat2,
                     source,
                     from.as_ptr(),
                     destination,

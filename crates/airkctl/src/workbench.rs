@@ -38,6 +38,8 @@ mod preview;
 mod protocol;
 #[cfg(windows)]
 mod recording;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(crate) mod window;
 
 #[cfg(windows)]
 pub(crate) fn owner_refusal_message(code: &str) -> &str {
@@ -180,19 +182,6 @@ pub(crate) enum Command {
     Records {
         #[command(subcommand)]
         action: RecordsCommand,
-    },
-    /// Keep an interactive Workbench composer open in the terminal.
-    ///
-    /// Use /help in chat to list commands. Use /feedback to review and submit
-    /// a public bug report, feature request or feedback.
-    Chat {
-        /// Use a line-based prompt and output without terminal control sequences.
-        #[arg(long)]
-        plain: bool,
-        #[command(flatten)]
-        binding: PreviewBinding,
-        #[command(flatten)]
-        live: ChatOptions,
     },
     /// Prepare a local 1B preview without sending or acquiring owner authority.
     Preview {
@@ -655,35 +644,41 @@ impl SettingsRecordClass {
 }
 
 #[derive(clap::Args)]
-pub(crate) struct ChatOptions {
-    /// Catalog Project for an admitted terminal turn.
-    #[arg(long, requires = "index", conflicts_with_all = ["scope_id", "destination"])]
+pub(crate) struct ConsoleOptions {
+    /// Explicitly open the interactive terminal console.
+    #[arg(long, conflicts_with = "web")]
+    pub console: bool,
+    /// Open the browser Workbench using the existing project route.
+    #[arg(long)]
+    pub web: bool,
+    /// Catalog project. The terminal can also choose a project interactively.
+    #[arg(long)]
     pub project: Option<airk_core::index_catalog::QueryProjectId>,
     /// Included catalog index ID (repeatable).
-    #[arg(long, requires = "project")]
+    #[arg(long, requires = "project", conflicts_with = "web")]
     pub index: Vec<airk_core::index_catalog::IndexId>,
-    /// Adapter ID from workbench clients.
-    #[arg(long, default_value = "claude")]
-    pub adapter: String,
-    /// Requested edit mode. AIRK refuses an unavailable mode.
-    #[arg(long, value_enum, default_value = "automatic")]
-    pub edit_mode: ChatEditMode,
+    /// Adapter ID from workbench clients (default: claude).
+    #[arg(long, conflicts_with = "web")]
+    pub adapter: Option<String>,
+    /// Requested edit mode (default: automatic).
+    #[arg(long, value_enum, conflicts_with = "web")]
+    pub edit_mode: Option<ConsoleEditMode>,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy)]
-pub(crate) enum ChatEditMode {
+pub(crate) enum ConsoleEditMode {
     Automatic,
     AskBeforeEditing,
     ReadOnly,
 }
 
-#[cfg(windows)]
-impl From<ChatEditMode> for airk_core::workbench_admission::EditMode {
-    fn from(mode: ChatEditMode) -> Self {
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+impl From<ConsoleEditMode> for airk_core::workbench_admission::EditMode {
+    fn from(mode: ConsoleEditMode) -> Self {
         match mode {
-            ChatEditMode::Automatic => Self::Automatic,
-            ChatEditMode::AskBeforeEditing => Self::AskBeforeEditing,
-            ChatEditMode::ReadOnly => Self::ReadOnly,
+            ConsoleEditMode::Automatic => Self::Automatic,
+            ConsoleEditMode::AskBeforeEditing => Self::AskBeforeEditing,
+            ConsoleEditMode::ReadOnly => Self::ReadOnly,
         }
     }
 }
@@ -719,7 +714,6 @@ impl Command {
                         ),
                     },
                 }
-                | Self::Chat { .. }
                 | Self::Send { .. }
                 | Self::Preview {
                     prompt_file: Some(_),

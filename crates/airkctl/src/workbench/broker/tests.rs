@@ -5,7 +5,8 @@ use crate::contract::workbench_owner::WorkbenchSendTurn;
 use airk_core::{
     combined_reads::MemberAvailability,
     index_catalog::{CatalogRevision, IndexId, QueryProjectId},
-    scoped_reads::ScopeSelectionObservation,
+    scoped_reads::{ScopeSelectionObservation, SelectionOwnerKind},
+    service::WindowScopeSelection,
     workbench_packet::{TurnDraft, freeze_turn},
 };
 use std::sync::{Arc, Mutex};

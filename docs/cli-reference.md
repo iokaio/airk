@@ -152,7 +152,6 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl workbench agent wait`](#airkctl-workbench-agent-wait)
 - [`airkctl workbench brief`](#airkctl-workbench-brief)
 - [`airkctl workbench brief open`](#airkctl-workbench-brief-open)
-- [`airkctl workbench chat`](#airkctl-workbench-chat)
 - [`airkctl workbench citation`](#airkctl-workbench-citation)
 - [`airkctl workbench citation open`](#airkctl-workbench-citation-open)
 - [`airkctl workbench citation verify`](#airkctl-workbench-citation-verify)
@@ -218,7 +217,7 @@ Commands:
   open           Open the AIRK project picker or a saved browser screen
   rotate         Replace the browser HTTP access token and invalidate browser cookies
   feedback       Review and submit a public bug report, feature request or feedback
-  workbench      Workbench evidence, indexing, records and terminal chat
+  workbench      Open the interactive Workbench or run a scoped Workbench operation
   arbiter        Explicit optional model configuration, provisioning and recovery
   version        Print the version document: airkctl, its contracts and the installation
   tools          The unified tools: list, help and call
@@ -6615,9 +6614,11 @@ Options:
 ## airkctl workbench
 
 ```text
-Workbench evidence, indexing, records and terminal chat
+Open the interactive Workbench or run a scoped Workbench operation.
 
-Usage: airkctl workbench [OPTIONS] <COMMAND>
+With no subcommand, opens the console. Use --web for the browser. Console JSON events use stdout and the interactive screen uses stderr.
+
+Usage: airkctl workbench [OPTIONS] [COMMAND]
 
 Commands:
   open       Open the Workbench browser, or serve an authenticated editor owner channel
@@ -6642,7 +6643,6 @@ Commands:
   settings   Inspect or change global Workbench settings
   scoring    Observe scoring and manage its local model over the owner channel
   records    Save, reopen or transfer local records
-  chat       Keep an interactive Workbench composer open in the terminal
   preview    Prepare a local 1B preview without sending or acquiring owner authority
   send       Send a reviewed preview using a verified live terminal owner
 
@@ -6656,11 +6656,20 @@ Options:
           [default: text]
           [possible values: json, text]
 
+      --console
+          Explicitly open the interactive terminal console
+
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
           A registered project binding
+
+      --web
+          Open the browser Workbench using the existing project route
+
+      --project <PROJECT>
+          Catalog project. The terminal can also choose a project interactively
 
       --root <ROOT>
           The project folder (default: the current folder)
@@ -6670,11 +6679,22 @@ Options:
       --data-dir <DATA_DIR>
           The project's data folder (default: the installation's data location)
 
+      --index <INDEX>
+          Included catalog index ID (repeatable)
+
+      --adapter <ADAPTER>
+          Adapter ID from workbench clients (default: claude)
+
       --collection <COLLECTION>
           [default: default]
 
+      --edit-mode <EDIT_MODE>
+          Requested edit mode (default: automatic)
+
+          [possible values: automatic, ask-before-editing, read-only]
+
   -h, --help
-          Print help
+          Print help (see a summary with '-h')
 ```
 
 ## airkctl workbench agent
@@ -7070,72 +7090,6 @@ Options:
 
       --collection <COLLECTION>
           [default: default]
-
-  -h, --help
-          Print help (see a summary with '-h')
-```
-
-## airkctl workbench chat
-
-```text
-Keep an interactive Workbench composer open in the terminal.
-
-Use /help in chat to list commands. Use /feedback to review and submit a public bug report, feature request or feedback.
-
-Usage: airkctl workbench chat [OPTIONS]
-
-Options:
-      --json
-          Emit complete JSON results and typed JSON errors
-
-      --output <OUTPUT>
-          Result and error format: json writes one JSON document or error line
-
-          [default: text]
-          [possible values: json, text]
-
-      --plain
-          Use a line-based prompt and output without terminal control sequences
-
-      --scope-id <SCOPE_ID>
-          Canonical scope identity for the local draft. This does not admit the scope
-
-      --service-runtime-dir <SERVICE_RUNTIME_DIR>
-          The AIRK service's control directory
-
-      --destination <DESTINATION>
-          Proposed route to show in the draft preview. The host verifies the route before Send
-
-      --service-project <SERVICE_PROJECT>
-          A registered project binding
-
-      --project <PROJECT>
-          Catalog Project for an admitted terminal turn
-
-      --root <ROOT>
-          The project folder (default: the current folder)
-
-          [default: .]
-
-      --data-dir <DATA_DIR>
-          The project's data folder (default: the installation's data location)
-
-      --index <INDEX>
-          Included catalog index ID (repeatable)
-
-      --adapter <ADAPTER>
-          Adapter ID from workbench clients
-
-          [default: claude]
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --edit-mode <EDIT_MODE>
-          Requested edit mode. AIRK refuses an unavailable mode
-
-          [default: automatic]
-          [possible values: automatic, ask-before-editing, read-only]
 
   -h, --help
           Print help (see a summary with '-h')

@@ -5,7 +5,7 @@ decision 19 its installed host entry is `airk workbench open`. The source
 crate is `airkctl`, and the built binary uses that name until the rename
 lands. Browser page helpers and VS Code panels enter through the same host.
 The VS Code UI ships inside the VSIX and reaches the service through the
-client and this host. The verified Windows terminal owner uses the same host entry. The resident `airksvc` owns no agent, descendant,
+client and this host. The verified Windows terminal owner uses the same host entry. The macOS and Linux terminal client uses the native W4 read scope and supports inert previews. Admission, permissions and children require a verified platform agent host. The resident `airksvc` owns no agent, descendant,
 approval target or process handle.
 The [I2 contract](../contract/CONTRACT.md#workbench-lifecycle) owns the private
 messages and their negotiation. [Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
@@ -155,7 +155,7 @@ A picker keeps one observation until the user refreshes it. The one-shot CLI
 has no live recording owner and reports child control as unavailable. A bound
 owner can expose child control when its native recording route is established.
 Host opening,
-lease renewal, terminal chat startup, preview and Send run no status subprocess.
+lease renewal, terminal console startup, preview and Send run no status subprocess.
 Send starts the admitted adapter only and may use its startup handshake to
 verify sign-in before sending the frozen input.
 
@@ -626,7 +626,7 @@ issue links.
 
 ### Duplicate-post protection
 
-Standalone feedback, terminal chat, and the VS Code owner share the native
+Standalone feedback, the terminal console, and the VS Code owner share the native
 submit lock and the private per-user dispatch record. After validation, the
 sign-in check, and a final scan of the exact title and body, the native
 module records the review digest before invoking `gh issue create`.

@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 mod read_context;
 pub use read_context::InvocationReadContext;
 
+const CLI_NAME: &str = "airkctl";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Capabilities of the served operations of this build (contracts §3.5); an
 /// unserved operation's capability is absent. `window-scope/1`: W4 and
@@ -89,7 +90,7 @@ struct Context<'a, 'b> {
 
 #[derive(Parser)]
 #[command(
-    name = "airkctl",
+    name = CLI_NAME,
     version,
     about = "AIRK command-line client: reaches the AIRK service through its local control endpoint",
     disable_help_subcommand = true
@@ -128,13 +129,18 @@ enum Command {
     Rotate,
     /// Review and submit a public bug report, feature request or feedback.
     Feedback,
-    /// Workbench evidence, indexing, records and terminal chat.
+    /// Open the interactive Workbench or run a scoped Workbench operation.
+    ///
+    /// With no subcommand, opens the console. Use --web for the browser.
+    /// Console JSON events use stdout and the interactive screen uses stderr.
     Workbench {
         /// Emit complete JSON results and typed JSON errors.
         #[arg(long, global = true)]
         json: bool,
+        #[command(flatten)]
+        launch: crate::workbench::ConsoleOptions,
         #[command(subcommand)]
-        action: crate::workbench::Command,
+        action: Option<crate::workbench::Command>,
     },
     /// Explicit optional model configuration, provisioning and recovery.
     Arbiter {
@@ -1186,6 +1192,10 @@ fn resolve_call(
 /// The control root of a session-routed window read: the flag's, else the
 /// installation's.
 fn window_control(cx: &mut Context, selection: &Selection) -> Result<PathBuf, u8> {
+    window_control_path(selection).map_err(|error| fail(cx, &error))
+}
+
+fn window_control_path(selection: &Selection) -> Result<PathBuf, ErrorLine> {
     if let Some(control) = &selection.control {
         return Ok(control.clone());
     }
@@ -1193,14 +1203,11 @@ fn window_control(cx: &mut Context, selection: &Selection) -> Result<PathBuf, u8
         crate::install::Discovery::Verified(found) => {
             Ok(PathBuf::from(&found.record.locations.state))
         }
-        _ => Err(fail(
-            cx,
-            &ErrorLine::new(
-                ExitClass::ServiceMissing,
-                "installation_not_found",
-                false,
-                "No AIRK installation was found; pass --service-runtime-dir <service control directory>.",
-            ),
+        _ => Err(ErrorLine::new(
+            ExitClass::ServiceMissing,
+            "installation_not_found",
+            false,
+            "No AIRK installation was found; pass --service-runtime-dir <service control directory>.",
         )),
     }
 }
@@ -3512,7 +3519,9 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
             }
         }
         Command::Feedback => feedback::run(cx),
-        Command::Workbench { action, .. } => workbench::run(cx, selection, action),
+        Command::Workbench { launch, action, .. } => {
+            workbench::enter(cx, selection, launch, action)
+        }
         Command::Version => version(cx),
         Command::Service { action } => service(cx, selection, action),
         Command::Init => init(cx, selection),
@@ -3782,7 +3791,7 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
         return feedback::interactive_required(&mut cx);
     }
     if !native_owner
-        && matches!(&cli.command, Command::Workbench { action, .. } if action.needs_native_owner())
+        && matches!(&cli.command, Command::Workbench { action, .. } if action.as_ref().is_none_or(crate::workbench::Command::needs_native_owner))
     {
         return fail(
             &mut cx,

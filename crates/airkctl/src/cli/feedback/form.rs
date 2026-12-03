@@ -63,6 +63,7 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
+    #[cfg(windows)]
     pub(crate) const ALL: [Self; 3] = [Self::Bug, Self::Feature, Self::Feedback];
 
     pub(crate) fn title(self) -> &'static str {

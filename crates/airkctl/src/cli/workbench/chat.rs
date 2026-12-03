@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Terminal composer with local previews and a Windows live owner.
-use super::super::feedback;
-use super::{Context, Selection, dispatch, fail, unavailable, usage};
+//! Inert one-shot previews and entry to the foreground Workbench console.
+use super::{Context, Selection, fail, unavailable, usage};
 use crate::{
     contract::{ErrorLine, ExitClass},
-    workbench::{ChatOptions, Command as WorkbenchCommand, PreviewBinding, ReadInput},
+    workbench::{ConsoleOptions, PreviewBinding},
 };
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
@@ -16,12 +15,12 @@ use std::{
     path::PathBuf,
 };
 
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod draft;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod live;
 
 const INPUT_LIMIT: usize = MAX_TURN_REQUEST_JSON_BYTES;
-const COMMANDS: &str = "/search <query>  /help [topic]  /preview  /send  /feedback  /exit";
 
 pub(super) fn owner_unavailable(cx: &mut Context) -> u8 {
     unavailable(
@@ -166,138 +165,24 @@ pub(super) fn preview(
     }
 }
 
-// Read one bounded line without consuming bytes needed by a later action.
-// StdinLock supplies buffering when this command is run by the executable.
-fn read_line(input: &mut dyn Read) -> io::Result<Option<String>> {
-    let mut bytes = Vec::new();
-    let mut byte = [0_u8];
-    loop {
-        match input.read(&mut byte)? {
-            0 if bytes.is_empty() => return Ok(None),
-            0 => break,
-            _ if byte[0] == b'\n' => break,
-            _ if bytes.len() < INPUT_LIMIT => bytes.push(byte[0]),
-            _ => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "line exceeds the input limit",
-                ));
-            }
-        }
-    }
-    if bytes.last() == Some(&b'\r') {
-        bytes.pop();
-    }
-    String::from_utf8(bytes)
-        .map(Some)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
-}
-
-pub(super) fn run(
-    cx: &mut Context,
-    selection: Selection,
-    _plain: bool,
-    binding: PreviewBinding,
-    live: ChatOptions,
-) -> u8 {
-    if !io::stdin().is_terminal() {
+pub(super) fn console(cx: &mut Context, selection: Selection, launch: ConsoleOptions) -> u8 {
+    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return usage(
             cx,
-            "chat requires a terminal; pipe UTF-8 to workbench preview for a local preview",
+            "Workbench needs interactive input and diagnostics. Use workbench search, preview or record for one-shot work.",
         );
     }
-    if live.project.is_some() {
-        #[cfg(windows)]
-        return live::run(cx, selection, live);
-        #[cfg(not(windows))]
-        return owner_unavailable(cx);
+    if cx.output == super::super::Output::Json && io::stdout().is_terminal() {
+        return usage(
+            cx,
+            "Redirect --json stdout to a separate sink for the interactive Workbench.",
+        );
     }
-    let mut draft = match new_draft(binding) {
-        Ok(draft) => draft,
-        Err(error) => return fail(cx, &error),
-    };
-    let mut edits = draft::DraftEdits::default();
-    if writeln!(
-        cx.io.stderr,
-        "Workbench terminal composer. Use --project and --index to admit a live turn.\n{COMMANDS}\n{}",
-        draft::COMMANDS
-    )
-    .is_err()
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    return live::run(cx, selection, launch);
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
-        return ExitClass::Internal.code();
-    }
-    loop {
-        if write!(cx.io.stderr, "workbench> ")
-            .and_then(|()| cx.io.stderr.flush())
-            .is_err()
-        {
-            return ExitClass::Internal.code();
-        }
-        let line = match read_line(cx.io.stdin) {
-            Ok(Some(line)) => line,
-            Ok(None) => return ExitClass::Success.code(),
-            Err(_) => return usage(cx, "could not read a bounded UTF-8 line"),
-        };
-        let (verb, arg) = line.split_once(' ').unwrap_or((&line, ""));
-        let read = match verb {
-            "/exit" => return ExitClass::Success.code(),
-            "/send" | "/stop" | "/permission" | "/subagents" => {
-                owner_unavailable(cx);
-                continue;
-            }
-            "/feedback" if arg.is_empty() => {
-                feedback::run(cx);
-                continue;
-            }
-            "/help" if arg.is_empty() => {
-                if writeln!(cx.io.stderr, "{COMMANDS}\n{}", draft::COMMANDS).is_err() {
-                    return ExitClass::Internal.code();
-                }
-                continue;
-            }
-            "/search" if !arg.is_empty() => Some(WorkbenchCommand::Search {
-                query: Some(arg.into()),
-                input: ReadInput::default(),
-            }),
-            "/help" => Some(WorkbenchCommand::Help {
-                topic: Some(arg.into()),
-                input: ReadInput::default(),
-            }),
-            _ => None,
-        };
-        if let Some(action) = read {
-            dispatch(
-                cx,
-                super::Command::Workbench {
-                    action,
-                    json: false,
-                },
-                selection.clone(),
-            );
-            continue;
-        }
-        let Some(draft) = draft.as_mut() else {
-            usage(cx, "local preview requires --scope-id and --destination");
-            continue;
-        };
-        if verb == "/preview" && arg.is_empty() {
-            show_preview(cx, draft);
-            continue;
-        }
-        let text = if verb.starts_with('/') { arg } else { &line };
-        match edits.apply(draft, verb, text) {
-            Ok(draft::Action::Changed) => {
-                show_preview(cx, draft);
-            }
-            Ok(draft::Action::Display(value)) => {
-                draft::display(cx, &value);
-            }
-            Ok(draft::Action::Unhandled) => {
-                usage(cx, "Unknown command. Use /help.");
-            }
-            Err(error) => {
-                fail(cx, &error);
-            }
-        }
+        let _ = (selection, launch);
+        owner_unavailable(cx)
     }
 }

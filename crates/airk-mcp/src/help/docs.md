@@ -1478,15 +1478,17 @@ Use `workbench result export catalog` to filter retained browser catalog pages o
 
 ## workbench-terminal-chat
 title: How do I prepare and send an interactive terminal turn?
-words: terminal chat, prepare and send an interactive terminal turn
+words: workbench console, terminal chat, prepare and send an interactive terminal turn
 
-### Open and use terminal chat
+### Open and use the terminal console
 
-Run `{{client}} workbench chat` and use its exact help to choose the supported mode and binding. Review the client and frozen preview before explicit Send. Inspect the receipt and streamed status before retrying or stopping. Standalone send reports an unavailable owner where it cannot send.
+Run `{{client}} workbench` or `{{client}} workbench --console`. Use `{{client}} workbench --web` for the browser. In the console, F1 lists actions. Enter previews a draft, F6 requests Send confirmation, and F2 submits the typed confirmation or a selected permission answer.
 
-One explicit Send submits the approved live turn and the terminal reports its outcome or uncertainty.
+Review the actual client and frozen packet before confirming. The console keeps the reply, owner state and retained record references visible. With --json, redirect stdout to a separate sink for typed events. Use a one-shot read or preview when the terminal is unavailable.
 
-Use /context to add, pin, edit, trim or remove evidence, /history to keep or exclude entries, and /skill to choose a release instruction or supply explicit text. Use /help in chat for the available actions. Each edit gets a fresh draft revision.
+One explicit Send submits the approved live turn and the console reports its outcome or uncertainty.
+
+Use /context to add, pin, edit, trim or remove evidence, /history to keep or exclude entries, and /skill to choose a release instruction or supply explicit text. Press F1 to see the available actions. Each edit gets a fresh draft revision. If the service is stopped, use `{{client}} service start`. If the catalog is empty, configure a project with an indexed scope.
 
 ## workbench-mcp
 title: How do I discover the active Workbench MCP catalog?

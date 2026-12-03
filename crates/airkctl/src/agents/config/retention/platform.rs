@@ -292,7 +292,9 @@ pub(super) fn publish(
         // SAFETY: pinned directory fds and live single-component names; exchange
         // requires both entries and therefore cannot recreate a deleted target.
         if unsafe {
-            libc::renameat2(
+            // Static musl does not export a renameat2 wrapper.
+            libc::syscall(
+                libc::SYS_renameat2,
                 transaction.as_file().as_raw_fd(),
                 prepared.as_ptr(),
                 parent.as_file().as_raw_fd(),

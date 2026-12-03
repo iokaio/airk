@@ -7,8 +7,8 @@ use super::{
 use crate::{
     contract::{ErrorLine, ExitClass},
     workbench::{
-        Command as WorkbenchCommand, IndexCommand, OpenRecordCommand, ReadInput, ReadScope,
-        RecordCommand, RecordListInput, RecordReadInput,
+        Command as WorkbenchCommand, ConsoleOptions, IndexCommand, OpenRecordCommand, ReadInput,
+        ReadScope, RecordCommand, RecordListInput, RecordReadInput,
     },
 };
 use airk_core::{
@@ -29,9 +29,36 @@ mod settings;
 #[cfg(test)]
 mod tests;
 
-pub(super) fn run(cx: &mut Context, selection: Selection, action: WorkbenchCommand) -> u8 {
+pub(super) fn enter(
+    cx: &mut Context,
+    selection: Selection,
+    launch: ConsoleOptions,
+    action: Option<WorkbenchCommand>,
+) -> u8 {
+    if let Some(action) = action {
+        if launch.console
+            || launch.web
+            || launch.project.is_some()
+            || !launch.index.is_empty()
+            || launch.adapter.is_some()
+            || launch.edit_mode.is_some()
+        {
+            return usage(
+                cx,
+                "Workbench launch options cannot be combined with a subcommand.",
+            );
+        }
+        return run(cx, selection, action);
+    }
+    if launch.web {
+        return open(cx, selection, launch.project, false);
+    }
+    chat::console(cx, selection, launch)
+}
+
+fn run(cx: &mut Context, selection: Selection, action: WorkbenchCommand) -> u8 {
     match action {
-        WorkbenchCommand::Open { project } => open(cx, selection, project),
+        WorkbenchCommand::Open { project } => open(cx, selection, project, true),
         WorkbenchCommand::Project { id } => {
             let root = match super::window_control(cx, &selection) {
                 Ok(root) => root,
@@ -153,11 +180,6 @@ pub(super) fn run(cx: &mut Context, selection: Selection, action: WorkbenchComma
         WorkbenchCommand::Records {
             action: crate::workbench::RecordsCommand::Owner,
         } => record_owner(cx, &selection),
-        WorkbenchCommand::Chat {
-            plain,
-            binding,
-            live,
-        } => chat::run(cx, selection, plain, binding, live),
         WorkbenchCommand::Preview {
             binding,
             prompt_file,
@@ -202,9 +224,13 @@ fn open(
     cx: &mut Context,
     selection: Selection,
     project: Option<airk_core::index_catalog::QueryProjectId>,
+    allow_owner_stream: bool,
 ) -> u8 {
     use std::io::IsTerminal;
-    if project.is_none() && !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
+    if allow_owner_stream
+        && project.is_none()
+        && !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal())
+    {
         return crate::workbench::open();
     }
     let control = match selection.control {
@@ -229,6 +255,7 @@ fn open(
     cx: &mut Context,
     selection: Selection,
     project: Option<airk_core::index_catalog::QueryProjectId>,
+    _allow_owner_stream: bool,
 ) -> u8 {
     // The browser is independent of the optional native agent helper.
     let Some(project) = project else {
@@ -252,7 +279,12 @@ fn open(
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-fn open(_: &mut Context, _: Selection, _: Option<airk_core::index_catalog::QueryProjectId>) -> u8 {
+fn open(
+    _: &mut Context,
+    _: Selection,
+    _: Option<airk_core::index_catalog::QueryProjectId>,
+    _: bool,
+) -> u8 {
     crate::workbench::open()
 }
 

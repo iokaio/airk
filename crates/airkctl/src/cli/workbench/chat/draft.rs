@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Terminal controls for the native composer draft. Preparation and Send stay with the owner.
-use super::{Context, ErrorLine, ExitClass, Incarnation, TurnDraft, id};
-use crate::cli::{Output, json_line, print_json};
+use super::{ErrorLine, ExitClass, Incarnation, TurnDraft, id};
 use airk_core::workbench_packet::{
     DEFAULT_ATTACHMENT_BYTES, EvidenceDraft, EvidenceEdit, HistoryChoice, HistoryDraft,
     HistoryEntry, MAX_ATTACHMENT_BYTES, TurnOutcome, VisibleSkill, freeze_turn,
@@ -281,11 +280,4 @@ fn parse<T: DeserializeOwned>(text: &str) -> Result<T, ErrorLine> {
 
 fn refusal(message: &str) -> ErrorLine {
     ErrorLine::new(ExitClass::Refused, "invalid_draft", false, message)
-}
-
-pub(super) fn display(cx: &mut Context, value: &Value) -> u8 {
-    match cx.output {
-        Output::Text => print_json(cx, value),
-        Output::Json => json_line(cx, value),
-    }
 }

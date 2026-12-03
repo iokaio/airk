@@ -295,8 +295,12 @@ console with private owner pipes. The host verifies both pipe servers,
 the retained same-user launcher and its membership in the host's live
 console in the same interactive Windows session. Use the ordinary
 inherited console startup path. A detached host refuses
-`terminal_console`. The client checks live terminal input and collects
-explicit human confirmation. After binding, console disconnection
+`terminal_console`. The Windows client exposes this owner through `workbench` or
+`workbench --console`. The `--web` form uses the existing browser route.
+The client checks live terminal input and collects explicit human confirmation.
+The console displays on the interactive diagnostics lane. A separate stdout
+carries typed JSON events when requested. Non-terminal console entry returns
+typed usage with one-shot guidance. After binding, console disconnection
 closes that owner even while the pipes remain open. Both terminal and
 panel owners use the same W4 preparation and native claim operations.
 
