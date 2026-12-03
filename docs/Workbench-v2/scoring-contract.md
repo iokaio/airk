@@ -279,7 +279,13 @@ retrieval role. [Decision 23](decisions.md) ·
   attempt sharing the same model lane. Propose at most 2 s of optional warm
   wait/work and 10 s for cold initialization plus work, bounded by the earlier
   original read deadline measured before entering the queue. No extra canonical
-  read, refill, inference pass, retry, generation or outbound model call.
+  read, refill, retry, generation or outbound model call. Decision 40 lets
+  CUDA execute the same request in consecutive arena-sized chunks. Each
+  candidate is scored once. The service rejoins logits in original candidate
+  order before ranking, so chunk boundaries do not change tie-breaking.
+  The measured CUDA arena supports two rows per chunk with margin. A smaller
+  live arena reduces the chunk to one row when it fits, then refuses scoring
+  if even one row would leave too little headroom.
 - **User choices.** Persist separate Search and Screen context booleans, both
   false for fresh installs and upgrades. Each live setting authorizes only its
   supported operation. The user's ordinary-order view bypasses scoring for that
@@ -355,6 +361,13 @@ a runtime error yields ordinary retrieval with its typed reason.
 Qualification evidence upgrades the label only after the exact route has
 passed. Do not require a staging proof for the Windows manual-test
 installer. macOS qualification and Radeon testing follow the full release.
+
+Decision 40 records the D3D12 A6000 maximum-batch diagnostic as a resource
+gap. It measured 10,428 ms cold p95, 6,135 ms warm p95, 6,087,561,216
+dedicated GPU bytes and 6,548,602,880 host bytes. This evidence leaves the
+WebGPU route unverified and does not block shipping it. The service still
+checks model integrity and live memory fit and returns ordinary results on
+an actual scoring failure.
 
 ## Service package and editor bootstrap
 

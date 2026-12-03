@@ -13,7 +13,10 @@ use std::{collections::BTreeSet, fmt};
 
 mod control;
 mod proof;
-pub use control::{Availability, CONTEXT_KEY, Request, RouteStatus, SEARCH_KEY, Status};
+pub use control::{
+    AcquisitionFailure, AcquisitionPhase, AcquisitionSource, AcquisitionStatus, Availability,
+    CONTEXT_KEY, Request, RouteStatus, SEARCH_KEY, Status,
+};
 pub use proof::{
     Comparison, ComparisonPolicy, Disposition, MeasuredComparison, PackageBinding, Qualification,
     QualificationRow, SCHEMA as QUALIFICATION_SCHEMA, validate_qualification,

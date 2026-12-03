@@ -11,6 +11,18 @@ export type AcknowledgedMutationCall = {
     acknowledged: string;
 };
 
+export type AcquisitionFailure = "canceled" | "stale_settings" | "source_unavailable" | "integrity" | "import_refused" | "storage_pressure" | "cache_refused";
+
+export type AcquisitionPhase = "absent" | "running" | "ready" | "failed";
+
+export type AcquisitionSource = "hugging_face" | "github_release" | "import" | "verified_cache";
+
+export type AcquisitionStatus = {
+    failure?: AcquisitionFailure | null;
+    phase: AcquisitionPhase;
+    source?: AcquisitionSource | null;
+};
+
 /**
  * Codes the admin plane itself produces. Native refusals keep their own
  * code with class `refused`.
@@ -1071,6 +1083,7 @@ export type WorkbenchScoringRouteStatus = {
 };
 
 export type WorkbenchScoringStatus = {
+    acquisition?: AcquisitionStatus | null;
     configuration_revision: string;
     offer: string | null;
     ordinary_retrieval: boolean;

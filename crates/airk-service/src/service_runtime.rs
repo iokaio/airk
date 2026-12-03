@@ -81,6 +81,8 @@ pub use airk_frontend::usage_client::administrative_read;
 
 struct State {
     draining: std::sync::atomic::AtomicBool,
+    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+    scoring_acquisition: Arc<workbench_scoring::acquisition::Owner>,
     arbiter: Option<arbiter::Owner>,
     http: std::sync::OnceLock<Arc<http::Owner>>,
     checkpoint: Arc<checkpoint::Coordinator>,
@@ -1539,7 +1541,7 @@ fn canonical_control(
                 code: "workbench_trail_scope_required".into(),
             },
             ControlMethod::WorkbenchScoring { request } => {
-                workbench_scoring::response(request, effect_check.is_none())
+                workbench_scoring::response(&state, request, effect_check.is_none())
             }
             ControlMethod::AgentSettings { section } => agent_hooks::settings_read(&section),
             ControlMethod::AgentSettingsApply { request } => {
@@ -1944,6 +1946,8 @@ async fn serve_owned(
         .transpose()?;
     let state = Arc::new(State {
         draining: std::sync::atomic::AtomicBool::new(false),
+        #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+        scoring_acquisition: Arc::default(),
         arbiter,
         http: std::sync::OnceLock::new(),
         checkpoint: Arc::new(checkpoint::Coordinator::new(root)?),
@@ -2072,7 +2076,7 @@ async fn serve_owned(
                     if let Ok(mut activity)=state.last_client_activity.lock() { *activity=Instant::now(); }
                     continue;
                 }
-                if state.management.can_idle_exit() && state.supervisor.can_idle_exit() && state.sources.can_idle_exit() && connections.is_empty()
+                if state.management.can_idle_exit() && state.supervisor.can_idle_exit() && state.sources.can_idle_exit() && connections.is_empty() && !workbench_scoring::busy(&state)
                     && state.last_client_activity.lock().is_ok_and(|activity| activity.elapsed() >= idle_grace.unwrap_or(Duration::MAX)) {
                     log.record(airk_core::service_logs::LogKind::IdleExit,None,None);
                     break;
@@ -2090,6 +2094,8 @@ async fn serve_owned(
     state
         .draining
         .store(true, std::sync::atomic::Ordering::Release);
+    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+    state.scoring_acquisition.close().await;
     state.browser_workbench.close();
     if let Some(owner) = state.http.get() {
         owner.stop()?;

@@ -10,6 +10,8 @@ use airk_core::{
     },
 };
 
+#[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+pub(super) mod acquisition;
 mod probe;
 #[cfg(test)]
 #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-smoke"))]
@@ -134,11 +136,28 @@ pub(super) fn ordinary_application(
     .map_err(|_| ScopeReadRefused.into())
 }
 
-pub(super) fn response(request: Request, owner_channel: bool) -> ControlResponse {
+fn owner_failure(request: &Request, owner_channel: bool) -> Option<&'static str> {
+    (request.owner_binding().is_some() && !owner_channel).then_some("scoring_owner_required")
+}
+
+pub(super) fn busy(_state: &super::State) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+    {
+        _state.scoring_acquisition.busy()
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows")))]
+    false
+}
+
+pub(super) fn response(
+    _state: &super::State,
+    request: Request,
+    owner_channel: bool,
+) -> ControlResponse {
     let failure = |code: &str| ControlResponse::Failure { code: code.into() };
     let binding = request.owner_binding();
-    if binding.is_some() && !owner_channel {
-        return failure("scoring_owner_required");
+    if let Some(code) = owner_failure(&request, owner_channel) {
+        return failure(code);
     }
     let Some(store) = store() else {
         return failure("agent_settings_unavailable");
@@ -148,14 +167,41 @@ pub(super) fn response(request: Request, owner_channel: bool) -> ControlResponse
     let detected = probe::vendors();
     let routes = routes(target, &detected);
     let offer = target.and_then(|target| selected_offer(target, &detected, &routes));
+    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+    let profile = offer.and_then(|digest| {
+        crate::windows_scoring_candidate::admitted_profile(digest)
+            .ok()
+            .flatten()
+    });
     if let Some((revision, digest)) = binding {
         if revision != settings.revision {
             return failure("settings_revision_changed");
         }
-        if offer != Some(digest) {
+        if matches!(request, Request::Provision { .. } | Request::Import { .. })
+            && offer != Some(digest)
+        {
             return failure("scoring_offer_unavailable");
         }
-        return failure("scoring_acquisition_unavailable");
+        #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+        {
+            let Ok(Some(chosen)) = crate::windows_scoring_candidate::admitted_profile(digest)
+            else {
+                return failure("scoring_offer_unavailable");
+            };
+            if let Err(code) =
+                _state
+                    .scoring_acquisition
+                    .request(_state.control_root.clone(), chosen, request)
+            {
+                return failure(code);
+            }
+        }
+        #[cfg(not(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows")))]
+        return failure(if offer == Some(digest) {
+            "scoring_acquisition_unavailable"
+        } else {
+            "scoring_offer_unavailable"
+        });
     }
     ControlResponse::WorkbenchScoring {
         scoring: Status {
@@ -174,6 +220,18 @@ pub(super) fn response(request: Request, owner_channel: bool) -> ControlResponse
                 .collect(),
             offer,
             ordinary_retrieval: true,
+            #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+            acquisition: profile.as_ref().and_then(|profile| {
+                _state
+                    .scoring_acquisition
+                    .observation(&_state.control_root, profile)
+            }),
+            #[cfg(not(all(
+                windows,
+                target_arch = "x86_64",
+                feature = "workbench-scoring-windows"
+            )))]
+            acquisition: None,
         },
     }
 }
@@ -322,8 +380,6 @@ mod tests {
             expected_revision: "absent".into(),
             profile_sha256: Sha256Digest::from_bytes([1; 32]),
         };
-        assert!(
-            matches!(response(request, false), ControlResponse::Failure { code } if code == "scoring_owner_required")
-        );
+        assert!(owner_failure(&request, false) == Some("scoring_owner_required"));
     }
 }

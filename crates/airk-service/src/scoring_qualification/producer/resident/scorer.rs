@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Run the exact Qwen graph in the service's Windows process.
 
-use super::memory::{Adapter, Snapshot};
+use super::{
+    batch::{cuda_batch, sequential},
+    memory::{Adapter, Snapshot},
+};
 use crate::scoring_qualification::image::HeldFile;
 use airk_core::{
     arbiter::{Asset, AssetRole},
@@ -278,6 +281,7 @@ pub(super) struct Resources {
     pub(super) peak_host_bytes: u64,
     pub(super) minimum_shared_headroom_bytes: u64,
     pub(super) peak_disk_bytes: u64,
+    pub(super) cuda_chunk_rows: Option<usize>,
     pub(super) cold_p95_ms: u32,
     pub(super) cold_samples_ms: Vec<u32>,
     pub(super) warm_samples_ms: Vec<u32>,
@@ -299,13 +303,33 @@ fn rounded_ms(duration: Duration) -> u32 {
     u32::try_from(duration.as_millis().max(1)).unwrap_or(u32::MAX)
 }
 
-fn score(session: &mut Session, case: &Prepared, options: &RunOptions) -> Result<Vec<[f32; 2]>> {
-    let shape = [case.rows(), case.width];
+fn score(
+    session: &mut Session,
+    case: &Prepared,
+    options: &RunOptions,
+    chunk_rows: Option<std::num::NonZeroUsize>,
+) -> Result<Vec<[f32; 2]>> {
+    let rows = chunk_rows.unwrap_or_else(|| {
+        std::num::NonZeroUsize::new(case.rows()).expect("prepared scoring cases have candidates")
+    });
+    sequential(case.rows(), rows, |range| {
+        score_chunk(session, case, options, range)
+    })
+}
+
+fn score_chunk(
+    session: &mut Session,
+    case: &Prepared,
+    options: &RunOptions,
+    range: std::ops::Range<usize>,
+) -> Result<Vec<[f32; 2]>> {
+    let shape = [range.len(), case.width];
+    let input = range.start * case.width..range.end * case.width;
     let result = session.run_with_options(
         ort::inputs![
-            "input_ids" => Tensor::from_array((shape, case.ids.clone()))?,
-            "attention_mask" => Tensor::from_array((shape, case.mask.clone()))?,
-            "position_ids" => Tensor::from_array((shape, case.positions.clone()))?,
+            "input_ids" => Tensor::from_array((shape, case.ids[input.clone()].to_vec()))?,
+            "attention_mask" => Tensor::from_array((shape, case.mask[input.clone()].to_vec()))?,
+            "position_ids" => Tensor::from_array((shape, case.positions[input].to_vec()))?,
         ],
         options,
     )?;
@@ -314,8 +338,8 @@ fn score(session: &mut Session, case: &Prepared, options: &RunOptions) -> Result
         .context("native Qwen readout missing")?
         .try_extract_tensor::<f32>()?;
     ensure!(
-        dimensions[..] == [case.rows() as i64, 2]
-            && values.len() == case.rows() * 2
+        dimensions[..] == [range.len() as i64, 2]
+            && values.len() == range.len() * 2
             && values.iter().all(|value| value.is_finite()),
         "native Qwen readout shape or finiteness differs"
     );
@@ -382,25 +406,41 @@ pub(super) fn run(
         Selection::ForceD3d12OnA6000 => (Backend::D3d12, 0),
     };
     let before = adapter.snapshot()?;
-    limits
-        .memory_fit(
-            fit.memory_class(),
-            before.available_device,
-            before.available_host,
-            Some(before.available_shared),
-        )
-        .map_err(|reason| anyhow::anyhow!("native scoring fit refused: {reason:?}"))?;
+    if backend == Backend::Cuda {
+        ensure!(
+            !fit.unified && before.available_host >= limits.min_free_host_bytes,
+            "native scoring fit refused: InsufficientDiscreteMemory"
+        );
+    } else {
+        limits
+            .memory_fit(
+                fit.memory_class(),
+                before.available_device,
+                before.available_host,
+                Some(before.available_shared),
+            )
+            .map_err(|reason| anyhow::anyhow!("native scoring fit refused: {reason:?}"))?;
+    }
     assets.recheck()?;
     ensure!(
         maximum.rows() == usize::from(limits.max_candidates) && !cases.is_empty(),
         "resource suite lacks the maximum batch or quality cases"
     );
 
+    let cuda = (backend == Backend::Cuda)
+        .then(|| {
+            cuda_batch(before.available_device, limits.max_peak_device_bytes)
+                .context("CUDA scoring arena cannot fit one row with margin")
+        })
+        .transpose()?;
+    let chunk_rows = cuda.as_ref().map(|plan| plan.rows);
     let (provider, name, trace) = match backend {
         Backend::Cuda => (
             CUDAExecutionProvider::default()
                 .with_device_id(0)
-                .with_memory_limit(limits.max_peak_device_bytes as usize)
+                .with_memory_limit(
+                    cuda.as_ref().context("CUDA scoring arena absent")?.arena as usize,
+                )
                 .with_arena_extend_strategy(ArenaExtendStrategy::SameAsRequested)
                 .build(),
             "CUDAExecutionProvider",
@@ -431,7 +471,7 @@ pub(super) fn run(
             builder = builder.with_profiling(scratch.join(format!("scorer-{trace}")))?;
         }
         let mut session = builder.commit_from_file(assets.root.join("model.onnx"))?;
-        score(&mut session, maximum, &RunOptions::new()?)?;
+        score(&mut session, maximum, &RunOptions::new()?, chunk_rows)?;
         Ok((session, rounded_ms(cold.elapsed())))
     };
     let mut cold = Vec::new();
@@ -458,7 +498,7 @@ pub(super) fn run(
     let mut warm = Vec::new();
     for _ in 0..20 {
         let start = Instant::now();
-        score(&mut session, maximum, &options)?;
+        score(&mut session, maximum, &options, chunk_rows)?;
         warm.push(rounded_ms(start.elapsed()));
     }
     warm.sort_unstable();
@@ -467,7 +507,7 @@ pub(super) fn run(
     let mut tensors = Vec::new();
     let mut prompts = Vec::new();
     for case in cases {
-        logits.push(score(&mut session, case, &options)?);
+        logits.push(score(&mut session, case, &options, chunk_rows)?);
         tensors.push(case.tensor_sha256.clone());
         prompts.push(case.prompt_sha256.clone());
     }
@@ -476,7 +516,7 @@ pub(super) fn run(
     // using it. This deliberately records pre-dispatch cancellation only.
     let cancellation = RunOptions::new()?;
     cancellation.terminate()?;
-    let cancelled_native_call = score(&mut session, maximum, &cancellation).is_err();
+    let cancelled_native_call = score(&mut session, maximum, &cancellation, chunk_rows).is_err();
 
     drop(session);
     let assigned = assignments(&trace, name)?;
@@ -535,6 +575,7 @@ pub(super) fn run(
             peak_host_bytes,
             minimum_shared_headroom_bytes,
             peak_disk_bytes,
+            cuda_chunk_rows: chunk_rows.map(std::num::NonZeroUsize::get),
             cold_p95_ms,
             cold_samples_ms: cold,
             warm_samples_ms: warm,

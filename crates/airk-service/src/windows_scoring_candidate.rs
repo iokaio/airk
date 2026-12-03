@@ -78,6 +78,16 @@ pub(crate) fn available_profiles() -> Result<Vec<(Profile, Availability)>> {
     Ok(profiles)
 }
 
+pub(crate) fn admitted_profile(
+    digest: airk_core::identity::Sha256Digest,
+) -> Result<Option<Profile>> {
+    let catalog = crate::scoring_qualification::producer::resident::catalog_for_offers(CATALOG)?;
+    Ok(catalog
+        .profiles
+        .into_iter()
+        .find(|profile| profile.digest().ok() == Some(digest)))
+}
+
 /// One-shot staging qualification in the exact service executable.
 pub fn run_qualification(argv: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()> {
     crate::scoring_qualification::producer::resident::execute(CATALOG, argv)

@@ -1,10 +1,21 @@
 # Workbench scoring service
 
-The service observes supported hardware without starting inference and owns
-the Workbench scoring status and acquisition admission. The current compiled
-package has no authenticated scoring offers. Its native requests report
-ordinary retrieval and refuse acquisition. The test-only forced selection
-operates on fixture rows and grants no runtime or release authority.
+The service observes supported hardware without starting inference. On
+Windows, the resident's embedded and validated release catalog can offer its
+exact pinned profile with an unverified label. A verified proof can update
+the label. Provision and import require the authenticated owner channel, the
+current settings revision and the selected digest.
+
+The owner keeps one cancellable acquisition in flight. The private
+workbench-scoring-v1 directory separates profiles by their SHA-256. The
+owner publishes verified logical assets and then a private readiness record.
+Each part uses the immutable AIRK Hugging Face source first. A transport
+failure may try the pinned GitHub Release source under the original part
+deadline. A content length or digest mismatch refuses the acquisition.
+Status exposes the fallback source and typed failures. Explicit recovery
+checks durable assets and removes interrupted staging. Removal clears
+readiness before deleting the exact profile assets. Ordinary retrieval
+remains available while the model is absent.
 
 The ignored Windows service smoke selector uses one statically linked
 native provider and one pinned local export per private test process. It

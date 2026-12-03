@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact-image admission and native execution for the staging command.
 
+mod batch;
 pub(crate) mod memory;
 mod scorer;
 mod smoke;

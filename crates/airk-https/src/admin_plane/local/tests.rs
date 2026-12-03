@@ -68,8 +68,9 @@ async fn bearer_scoring_status_is_read_only_and_matches_native() {
             "screen_context_enabled": false,
             "target": "x86_64-pc-windows-msvc",
             "routes": [{"vendor":"radeon","backend":"d3d12","availability":"unverified"}],
-            "offer": null,
-            "ordinary_retrieval": true
+            "offer": "2525252525252525252525252525252525252525252525252525252525252525",
+            "ordinary_retrieval": true,
+            "acquisition": {"phase":"ready","source":"github_release"}
         }
     });
     let scoring: airk_core::workbench_scoring::Status =

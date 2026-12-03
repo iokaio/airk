@@ -187,7 +187,7 @@ pub(super) fn complete(shared: &Arc<Mutex<State>>, serial: u64, result: &Result<
 /// the underlying chain (which may carry transport detail) is never shown.
 pub(super) fn user_failure_reason(error: &anyhow::Error) -> String {
     match error.downcast_ref::<super::download::Failure>() {
-        Some(super::download::Failure::Source(_)) => {
+        Some(super::download::Failure::Source(_) | super::download::Failure::Integrity(_)) => {
             "The model download failed because the download source is unavailable or returned an unexpected response. Nothing was enabled. Try again later. Partially downloaded data is kept; use Remove to reclaim its disk space before retrying.".into()
         }
         Some(super::download::Failure::Deadline) => {

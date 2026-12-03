@@ -16,7 +16,7 @@ mod card_scoring;
 pub(super) mod catalog_only;
 pub(super) mod device_management;
 #[cfg(feature = "local-inference")]
-mod download;
+pub(super) mod download;
 #[cfg(all(test, feature = "local-inference"))]
 mod download_reason_tests;
 #[cfg(all(feature = "local-inference", feature = "test-support"))]

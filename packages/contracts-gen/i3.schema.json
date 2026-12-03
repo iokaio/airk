@@ -14,6 +14,68 @@
       ],
       "type": "object"
     },
+    "AcquisitionFailure": {
+      "enum": [
+        "canceled",
+        "stale_settings",
+        "source_unavailable",
+        "integrity",
+        "import_refused",
+        "storage_pressure",
+        "cache_refused"
+      ],
+      "type": "string"
+    },
+    "AcquisitionPhase": {
+      "enum": [
+        "absent",
+        "running",
+        "ready",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "AcquisitionSource": {
+      "enum": [
+        "hugging_face",
+        "github_release",
+        "import",
+        "verified_cache"
+      ],
+      "type": "string"
+    },
+    "AcquisitionStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AcquisitionFailure"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phase": {
+          "$ref": "#/$defs/AcquisitionPhase"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AcquisitionSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "phase"
+      ],
+      "type": "object"
+    },
     "AdminCode": {
       "description": "Codes the admin plane itself produces. Native refusals keep their own\ncode with class `refused`.",
       "oneOf": [
@@ -3896,6 +3958,16 @@
     "WorkbenchScoringStatus": {
       "additionalProperties": false,
       "properties": {
+        "acquisition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AcquisitionStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "configuration_revision": {
           "type": "string"
         },

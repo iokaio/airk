@@ -83,6 +83,46 @@ pub struct RouteStatus {
     pub availability: Availability,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AcquisitionPhase {
+    Absent,
+    Running,
+    Ready,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AcquisitionSource {
+    HuggingFace,
+    GithubRelease,
+    Import,
+    VerifiedCache,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AcquisitionFailure {
+    Canceled,
+    StaleSettings,
+    SourceUnavailable,
+    Integrity,
+    ImportRefused,
+    StoragePressure,
+    CacheRefused,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AcquisitionStatus {
+    pub phase: AcquisitionPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<AcquisitionSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<AcquisitionFailure>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(rename = "WorkbenchScoringStatus")]
 #[serde(deny_unknown_fields)]
@@ -97,6 +137,8 @@ pub struct Status {
     #[schemars(required, schema_with = "nullable_offer")]
     pub offer: Option<Sha256Digest>,
     pub ordinary_retrieval: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acquisition: Option<AcquisitionStatus>,
 }
 
 fn nullable_target(generator: &mut SchemaGenerator) -> Schema {

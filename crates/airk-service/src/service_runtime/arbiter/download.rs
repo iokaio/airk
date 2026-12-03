@@ -2,6 +2,7 @@
 //! Explicit native Provision transport. Core owns every declared source.
 use super::*;
 use airk_core::arbiter::{DownloadOrigin, download_origin};
+#[cfg(test)]
 use airk_store::service::arbiter_assets::AssetWriter;
 use http_body_util::{BodyExt, Empty};
 use sha2::{Digest, Sha256};
@@ -9,19 +10,20 @@ use std::io::Write;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Debug)]
-pub(super) enum Failure {
+pub(in crate::service_runtime) enum Failure {
     Source(anyhow::Error),
+    Integrity(anyhow::Error),
     Local(anyhow::Error),
     Canceled,
     Deadline,
 }
 impl Failure {
     pub(super) fn can_fallback(&self) -> bool {
-        matches!(self, Self::Source(_))
+        matches!(self, Self::Source(_) | Self::Integrity(_))
     }
     pub(super) fn class(&self) -> &'static str {
         match self {
-            Self::Source(_) => "source_failure",
+            Self::Source(_) | Self::Integrity(_) => "source_failure",
             Self::Local(_) => "local_custody_or_policy_failure",
             Self::Canceled => "canceled",
             Self::Deadline => "original_part_deadline",
@@ -31,14 +33,16 @@ impl Failure {
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Source(error) | Self::Local(error) => write!(f, "{}: {error:#}", self.class()),
+            Self::Source(error) | Self::Integrity(error) | Self::Local(error) => {
+                write!(f, "{}: {error:#}", self.class())
+            }
             _ => f.write_str(self.class()),
         }
     }
 }
 impl std::error::Error for Failure {}
 
-pub(super) struct PartBudget {
+pub(in crate::service_runtime) struct PartBudget {
     deadline: tokio::time::Instant,
     redirects: usize,
 }
@@ -55,7 +59,7 @@ impl PartBudget {
     }
     /// One budget per catalog part, never reset across sources: 900 s, or
     /// enough time for `bytes` at 256 KiB/s when that is longer.
-    pub(super) fn for_part(bytes: u64) -> Self {
+    pub(in crate::service_runtime) fn for_part(bytes: u64) -> Self {
         let scaled = Duration::from_secs(bytes.div_ceil(PART_MIN_BYTES_PER_SECOND));
         Self {
             deadline: tokio::time::Instant::now() + PART_DEADLINE_FLOOR.max(scaled),
@@ -240,7 +244,7 @@ where
 async fn consume_checked<B>(
     mut body: B,
     part: &AssetPart,
-    writer: &mut AssetWriter,
+    writer: &mut (impl Write + Send),
     check: impl Fn() -> std::result::Result<(), Failure> + Send + Sync,
 ) -> std::result::Result<(), Failure>
 where
@@ -268,7 +272,7 @@ where
             .context("Arbiter asset byte overflow")
             .map_err(Failure::Source)?;
         if bytes > part.bytes {
-            return Err(Failure::Source(anyhow::anyhow!(
+            return Err(Failure::Integrity(anyhow::anyhow!(
                 "Arbiter part exceeds approved bytes"
             )));
         }
@@ -282,18 +286,18 @@ where
     if bytes != part.bytes
         || airk_core::identity::Sha256Digest::from_bytes(hash.finalize().into()) != part.sha256
     {
-        return Err(Failure::Source(anyhow::anyhow!(
+        return Err(Failure::Integrity(anyhow::anyhow!(
             "Arbiter part digest differs"
         )));
     }
     check()?;
     Ok(())
 }
-pub(super) async fn part(
+pub(in crate::service_runtime) async fn part(
     part: &AssetPart,
     ordinal: usize,
     budget: &mut PartBudget,
-    writer: &mut AssetWriter,
+    writer: &mut (impl Write + Send),
     cancel: &CancellationToken,
 ) -> std::result::Result<(), Failure> {
     part.validate().map_err(Failure::Local)?;
@@ -356,7 +360,7 @@ pub(super) async fn part(
                 .context("Arbiter asset length invalid")
                 .map_err(Failure::Source)?;
             if declared != part.bytes {
-                return Err(Failure::Source(anyhow::anyhow!(
+                return Err(Failure::Integrity(anyhow::anyhow!(
                     "Arbiter part Content-Length differs"
                 )));
             }
