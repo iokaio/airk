@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: Apache-2.0
+use super::*;
+use crate::contract::workbench_admission::{EditMode, History, TurnKind};
+use crate::contract::workbench_owner::WorkbenchSendTurn;
+use airk_core::{
+    combined_reads::MemberAvailability,
+    index_catalog::{CatalogRevision, IndexId, QueryProjectId},
+    scoped_reads::ScopeSelectionObservation,
+    workbench_packet::{TurnDraft, freeze_turn},
+};
+use std::sync::{Arc, Mutex};
+
+fn id(byte: u8) -> Incarnation {
+    Incarnation::from_bytes([byte; 16])
+}
+
+fn scope() -> (GrantedScope, SelectedScopeObservation) {
+    let revision = CatalogRevision::try_from(7).unwrap();
+    let grant = GrantedScope {
+        selection: WindowScopeSelection {
+            namespace: id(1),
+            expected_catalog_revision: revision,
+            index_ids: vec![IndexId::from_identity(id(2))],
+            project_ids: vec![QueryProjectId::from_identity(id(3))],
+        },
+        identity: Sha256Digest::from_bytes([4; 32]),
+    };
+    let observation = SelectedScopeObservation {
+        index_ids: grant.selection.index_ids.clone(),
+        project_ids: grant.selection.project_ids.clone(),
+        selection: ScopeSelectionObservation {
+            owner: SelectionOwnerKind::Window,
+            scope_identity: grant.identity,
+            catalog_revision: revision,
+        },
+        member_availability: MemberAvailability::Report,
+        identity: Sha256Digest::from_bytes([5; 32]),
+    };
+    (grant, observation)
+}
+
+fn frozen(grant: &GrantedScope) -> Box<TurnRequest> {
+    let draft = TurnDraft {
+        revision: id(6),
+        read_scope_id: grant.identity,
+        destination: "fixture".into(),
+        prompt: "approved text".into(),
+        history: Vec::new(),
+        skill: None,
+        context_enabled: false,
+        attachment_budget_bytes: None,
+        evidence: Vec::new(),
+    };
+    let TurnOutcome::Ready { request, .. } = freeze_turn(&draft, draft.revision, id(7)).outcome
+    else {
+        panic!("fixture must freeze");
+    };
+    request
+}
+
+#[test]
+fn prepared_is_staged_then_authorized_with_the_native_window_before_send() {
+    let (grant, scope) = scope();
+    let packet = frozen(&grant);
+    let coords = Packet::from(packet.as_ref());
+    let lease = WindowLease::from_bytes([12; 32]);
+    let authority = WindowAuthority {
+        instance: id(8),
+        window_id: id(9),
+        lease: &lease,
+        epoch: 1,
+        generation: 2,
+        scope: Some(&grant),
+        root: None,
+    };
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let mut broker = Broker {
+        epoch: Some(1),
+        generation: 2,
+        owner: Some(id(10)),
+        ..Broker::default()
+    };
+    broker.prepared.insert(
+        id(11),
+        Preview {
+            packet: coords,
+            scope: scope.clone(),
+        },
+    );
+    broker.fixture = Some(Fixture {
+        exchange: Box::new({
+            let order = order.clone();
+            move |request| match request {
+                Request::WorkbenchAdmissionClaim(control) => {
+                    assert!(
+                        matches!(*control, WorkbenchAdmissionControl::Prepared { packet_id, .. } if packet_id == coords.id)
+                    );
+                    order.lock().unwrap().push("stage");
+                    Ok(Outcome::WorkbenchAdmissionHeld {})
+                }
+                Request::Send(send) => {
+                    assert_eq!(send.click_id, id(13));
+                    order.lock().unwrap().push("send");
+                    Ok(refused("fixture_vendor_unavailable"))
+                }
+                _ => panic!("unexpected host request"),
+            }
+        }),
+        authorize: Box::new({
+            let order = order.clone();
+            move |authority, owner, payload| {
+                assert_eq!(authority.instance, id(8));
+                assert_eq!(authority.window_id, id(9));
+                assert_eq!(
+                    authority.lease.as_str(),
+                    WindowLease::from_bytes([12; 32]).as_str()
+                );
+                assert_eq!(owner, id(10));
+                assert!(matches!(payload, Authorization::Prepared {
+                    conversation_id, click_id, packet_id, packet_sha256, read_scope_id
+                } if Incarnation::from(conversation_id) == id(11) && Incarnation::from(click_id) == id(13)
+                    && packet_id == coords.id && packet_sha256 == coords.sha256 && read_scope_id == coords.scope));
+                order.lock().unwrap().push("authorize");
+            }
+        }),
+    });
+
+    let prepared = || {
+        Request::WorkbenchAdmissionClaim(Box::new(WorkbenchAdmissionControl::Prepared {
+            conversation_id: id(11),
+            click_id: id(13),
+            packet_id: coords.id,
+            current_scope: Box::new(scope.clone()),
+        }))
+    };
+    let owner = WorkbenchOwnerKind::VscodePanel;
+    assert!(matches!(
+        broker.request(&authority, owner, prepared(), || true),
+        Outcome::WorkbenchAdmissionHeld {}
+    ));
+    let send = || {
+        Request::Send(Box::new(WorkbenchSendTurn {
+            conversation_id: id(11),
+            click_id: id(13),
+            packet: serde_json::value::to_raw_value(&packet).unwrap(),
+            adapter_id: "claude".into(),
+            history: History::Fresh,
+            turn_kind: TurnKind::ReadOnly,
+            edit_mode: EditMode::ReadOnly,
+            allow_subagents: false,
+        }))
+    };
+    assert!(
+        matches!(broker.request(&authority, owner, send(), || true), Outcome::Refused { code, .. } if code == "fixture_vendor_unavailable")
+    );
+    assert!(
+        matches!(broker.request(&authority, owner, send(), || true), Outcome::Refused { code, .. } if code == MISMATCH)
+    );
+    assert!(
+        matches!(broker.request(&authority, owner, prepared(), || true), Outcome::Refused { code, .. } if code == MISMATCH)
+    );
+    assert_eq!(*order.lock().unwrap(), ["stage", "authorize", "send"]);
+}
+
+#[test]
+fn window_observation_must_match_digest_revision_and_member_sets() {
+    let (grant, legit) = scope();
+    assert!(grant.matches(&legit));
+    let mut other = legit.clone();
+    other.selection.scope_identity = Sha256Digest::from_bytes([9; 32]);
+    assert!(!grant.matches(&other));
+    let mut other = legit.clone();
+    other.selection.catalog_revision = CatalogRevision::try_from(8).unwrap();
+    assert!(!grant.matches(&other));
+    let mut other = legit.clone();
+    other.project_ids = Vec::new();
+    assert!(!grant.matches(&other));
+    let mut other = legit;
+    other.selection.owner = SelectionOwnerKind::Admin;
+    assert!(!grant.matches(&other));
+}

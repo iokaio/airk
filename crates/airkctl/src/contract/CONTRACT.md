@@ -340,6 +340,56 @@ only the original frozen content. The packet's attachment length,
 digest, omissions and included item IDs come from Core.
 [Core packet contract](../../../airk-core/src/workbench_packet/CONTRACT.md)
 
+#### VS Code and terminal broker integration
+
+On Windows, the verified per-window session advertises
+`workbench-owner-broker/1` in its protocol 2 hello once it has a W1 window.
+The session accepts the existing `WorkbenchOwnerRequestFrame` and replies
+with `WorkbenchOwnerReply` over that same I2 pipe. Use the existing
+4-byte big-endian frame prefix. Keep request IDs unique across the session
+and Workbench requests. The session admits one Workbench exchange at a
+time. Workbench uses its own Stop and CloseOwner operations.
+
+1. In `packages/vscode/src/airkctl/session.ts`, add a Workbench exchange
+   that uses the generated request and reply types. Bind it to the child
+   and greeting that advertised the capability. Mark the pending reply by
+   request domain because both hello replies use the same status string.
+   Keep ordinary session events on their existing decoder. Reject queued
+   and sent Workbench work when that child retires. Never replay Send or
+   a permission answer on a replacement.
+2. In the native panel owner, use that same session for
+   `scope_select`, scoped evidence reads and Workbench requests. On it
+   send the Workbench protocol 1 hello with `owner_kind=vscode_panel`.
+   Retain the host owner ID, renew its lease using `renew_owner`, and
+   call `close_owner` when the panel closes. The native session starts
+   the host and owns the two private pipes.
+3. Forward the complete native scope observation to Prepare. After
+   the human confirms the ready preview, send Prepared with the exact
+   packet ID, current scope and fresh click. Await the held reply before
+   forwarding the exact frozen Send. The native broker stages Prepared
+   and authorizes recording using its own W4 lease after the host
+   confirms the hold. Treat the refused or uncertain turn outcomes as
+   specified below. The extension receives no lease, recording challenge,
+   or private claim ID.
+
+In the terminal chat owner, keep one `airkctl::TerminalWorkbenchOwner`
+in the foreground console process. Use `open` or `select_scope` with
+the actual selected index and project IDs at their catalog revision.
+Use `read` for the W4-bound evidence and selection observation. Start
+the host by calling `request(Hello { protocol: 1, owner_kind:
+TerminalConsole })`. Use the same Prepare, confirmation, Prepared, Send,
+Read, permission and Stop sequence. Schedule `renew` while terminal
+input waits and serialize those calls with owner requests. Send
+CloseOwner and drop the owner on exit. On console loss or a failed W1
+renewal require a fresh native owner and a fresh human click. Terminal
+chat owns the foreground confirmation and rendering.
+
+The broker compares the native W4 digest, revision, project IDs and
+index IDs at Prepare and Prepared. Scope replacement revokes held
+authority and invalidates the previous ready preview. A recording
+authorization refusal leaves otherwise valid 1C Send available.
+[Private recording handoff](../../../airk-service/src/workbench_records/BINDING_CONTRACT.md#private-host-to-service-handoff)
+
 ### Scoped trail read and I3 parity
 
 This additive `workbench-lifecycle/1` amendment uses the existing

@@ -43,6 +43,8 @@ use airk_core::{
 };
 use serde_json::Value;
 mod admin;
+#[cfg(windows)]
+mod workbench;
 use std::{
     collections::{HashMap, VecDeque},
     ffi::OsString,
@@ -73,6 +75,10 @@ const REFUSED_COMMANDS: &[(&str, &str)] = &[
     ("admin", "open"),
     ("service", "uninstall"),
     ("tools", "shell"),
+    ("workbench", "open"),
+    ("workbench", "chat"),
+    ("workbench", "agent"),
+    ("workbench", "send"),
     // Relays any I1 method, so it would bypass the `control` refusals.
     ("service", "rpc"),
 ];
@@ -331,6 +337,8 @@ where
             scope_mutation: Mutex::new(()),
             scope: Mutex::new(ScopeState::default()),
             admin: admin::Admin::default(),
+            #[cfg(windows)]
+            workbench: Mutex::default(),
             clock: timing.clock.clone(),
         }),
         received: Received::now(timing.clock.as_ref()),
@@ -355,6 +363,8 @@ where
         poll_at: u64::MAX,
         closing: None,
         window_closing: false,
+        #[cfg(windows)]
+        workbench_pending: None,
         admin_closing: 0,
     };
     session.run(&receiver)
@@ -433,6 +443,8 @@ enum Event {
     Maintained(Box<Effects>),
     WindowClosed,
     AdminClosed,
+    #[cfg(windows)]
+    WorkbenchFinished(Box<crate::contract::workbench_owner::WorkbenchOwnerReply>),
     OutputClosed,
 }
 
@@ -961,6 +973,8 @@ fn split_error_line(stderr: String) -> (String, Option<ErrorLine>) {
 
 struct Shared {
     admin: admin::Admin,
+    #[cfg(windows)]
+    workbench: Mutex<crate::workbench::broker::Broker>,
     clock: Arc<dyn Clock>,
     version: String,
     executable_sha256: String,
@@ -982,6 +996,8 @@ struct Shared {
 struct ScopeState {
     generation: u64,
     held: Option<WindowScopeSelection>,
+    #[cfg(windows)]
+    identity: Option<airk_core::identity::Sha256Digest>,
     closing: bool,
 }
 
@@ -1004,13 +1020,22 @@ impl Shared {
 
     /// Called under scope_mutation after native success. A plane reset/close
     /// invalidates an in-flight commit without waiting for its pipe call.
-    fn commit_scope(&self, epoch: u64, held: Option<WindowScopeSelection>) -> Option<u64> {
+    fn commit_scope(
+        &self,
+        epoch: u64,
+        held: Option<WindowScopeSelection>,
+        _identity: Option<airk_core::identity::Sha256Digest>,
+    ) -> Option<u64> {
         let mut scope = self.scope();
         if scope.closing || self.epoch.load(Ordering::SeqCst) != epoch {
             return None;
         }
         scope.generation = scope.generation.wrapping_add(1);
         scope.held = held;
+        #[cfg(windows)]
+        {
+            scope.identity = _identity;
+        }
         Some(scope.generation)
     }
 }
@@ -1092,7 +1117,7 @@ impl Worker {
                     }) => {
                         if self
                             .shared
-                            .commit_scope(snapshot.epoch, Some(selection))
+                            .commit_scope(snapshot.epoch, Some(selection), Some(scope_identity))
                             .is_some()
                         {
                             SessionOutcome::Scope {
@@ -1117,7 +1142,11 @@ impl Worker {
                 }
                 if snapshot.window.is_none() {
                     // Nothing is granted without a window; release is idempotent.
-                    if self.shared.commit_scope(snapshot.epoch, None).is_some() {
+                    if self
+                        .shared
+                        .commit_scope(snapshot.epoch, None, None)
+                        .is_some()
+                    {
                         SessionOutcome::ScopeReleased
                     } else {
                         failed(SessionFailure::ServiceRestarted)
@@ -1130,7 +1159,11 @@ impl Worker {
                         }
                     }) {
                         Ok(ControlResponse::WindowScopeReleased {}) => {
-                            if self.shared.commit_scope(snapshot.epoch, None).is_some() {
+                            if self
+                                .shared
+                                .commit_scope(snapshot.epoch, None, None)
+                                .is_some()
+                            {
                                 SessionOutcome::ScopeReleased
                             } else {
                                 failed(SessionFailure::ServiceRestarted)
@@ -1503,9 +1536,9 @@ impl Worker {
                 selection: current.clone(),
             }
         }) {
-            Ok(ControlResponse::WindowScopeGranted { .. }) => {
-                self.shared.commit_scope(snapshot.epoch, Some(current))
-            }
+            Ok(ControlResponse::WindowScopeGranted { scope_identity, .. }) => self
+                .shared
+                .commit_scope(snapshot.epoch, Some(current), Some(scope_identity)),
             _ => None,
         }
     }
@@ -1653,6 +1686,8 @@ struct Session {
     closing: Option<u64>,
     window_closing: bool,
     admin_closing: usize,
+    #[cfg(windows)]
+    workbench_pending: Option<Incarnation>,
 }
 
 impl Session {
@@ -1727,12 +1762,26 @@ impl Session {
                     self.maintaining = false;
                     self.apply(*effects, false);
                 }
+                #[cfg(windows)]
+                Some(Event::WorkbenchFinished(reply)) => {
+                    self.workbench_pending = None;
+                    if self.closing.is_none() {
+                        self.workbench_reply(*reply);
+                    }
+                }
                 Some(Event::WindowClosed) => self.window_closing = false,
                 Some(Event::AdminClosed) => {
                     self.admin_closing = self.admin_closing.saturating_sub(1)
                 }
             }
         }
+    }
+
+    fn in_flight(&self) -> usize {
+        let count = self.entries.len();
+        #[cfg(windows)]
+        let count = count + usize::from(self.workbench_pending.is_some());
+        count
     }
 
     fn next_due(&self) -> Option<u64> {
@@ -1849,11 +1898,17 @@ impl Session {
     /// The window's grant and Assistance state end with its window or instance.
     fn reset_plane(&mut self) {
         self.close_admin_owner(false);
+        #[cfg(windows)]
+        self.close_workbench();
         {
             let mut scope = self.shared.scope();
             self.shared.epoch.fetch_add(1, Ordering::SeqCst);
             scope.generation = scope.generation.wrapping_add(1);
             scope.held = None;
+            #[cfg(windows)]
+            {
+                scope.identity = None;
+            }
         }
         self.delivered = 0;
         self.acked = None;
@@ -2028,10 +2083,16 @@ impl Session {
             entry.cancelled.store(true, Ordering::SeqCst);
         }
         self.close_admin_owner(true);
+        #[cfg(windows)]
+        self.close_workbench();
         {
             let mut scope = self.shared.scope();
             scope.generation = scope.generation.wrapping_add(1);
             scope.held = None;
+            #[cfg(windows)]
+            {
+                scope.identity = None;
+            }
             scope.closing = true;
         }
         if self.subscription.take().is_some() {
@@ -2077,6 +2138,14 @@ impl Session {
         } else {
             Vec::new()
         };
+        #[cfg(windows)]
+        let capabilities = {
+            let mut capabilities = capabilities;
+            if self.owner.is_some() && self.window.is_some() {
+                capabilities.push(workbench::CAPABILITY.into());
+            }
+            capabilities
+        };
         let outcome = SessionOutcome::Hello {
             protocol: SESSION_PROTOCOL,
             version: self.shared.version.clone(),
@@ -2116,6 +2185,13 @@ impl Session {
             .and_then(|hello| serde_json::from_str::<Hello>(hello.get()).ok())
             .is_some_and(|hello| hello.protocol != u64::from(SESSION_PROTOCOL));
         let Ok(request) = serde_json::from_str::<SessionRequest>(raw.get()) else {
+            #[cfg(windows)]
+            if self.greeted
+                && let Some((id, request)) = workbench::decode(raw)
+            {
+                self.start_workbench(id, request);
+                return;
+            }
             match id {
                 Some(id) if other_protocol => {
                     self.respond(id, failed(SessionFailure::SessionProtocolMismatch));
@@ -2127,6 +2203,10 @@ impl Session {
             return;
         };
         let id = request.id;
+        #[cfg(windows)]
+        if self.workbench_pending == Some(id) {
+            return self.respond(id, failed(SessionFailure::SessionInvalidRequest));
+        }
         if self.entries.contains_key(&id) {
             return self.respond(id, failed(SessionFailure::SessionInvalidRequest));
         }
@@ -2200,7 +2280,7 @@ impl Session {
             }
             SessionMethod::AdminCancel { target } => self.admin_cancel_request(id, target),
             SessionMethod::AdminClose {} => {
-                if self.entries.len() >= MAX_IN_FLIGHT {
+                if self.in_flight() >= MAX_IN_FLIGHT {
                     return self.respond(id, failed(SessionFailure::SessionBusy));
                 }
                 let ticket = self.shared.admin.invalidate(false);
@@ -2243,7 +2323,7 @@ impl Session {
             // Ids name exactly one in-flight request; a reuse is malformed.
             return self.respond(id, failed(SessionFailure::SessionInvalidRequest));
         }
-        if self.entries.len() >= MAX_IN_FLIGHT {
+        if self.in_flight() >= MAX_IN_FLIGHT {
             return self.respond(id, failed(SessionFailure::SessionBusy));
         }
         let (worker, snapshot, sender) = (self.worker(), self.snapshot(), self.sender.clone());

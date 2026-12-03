@@ -10,6 +10,8 @@ use std::io::Write;
 #[cfg(windows)]
 mod acp;
 #[cfg(windows)]
+pub(crate) mod broker;
+#[cfg(windows)]
 mod claims;
 #[cfg(windows)]
 mod claude;

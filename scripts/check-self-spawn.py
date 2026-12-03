@@ -32,6 +32,9 @@ ALLOWED = {
     ("crates/airkctl/src/cli/workbench/chat/live/link.rs", "open"):
         "one private Workbench owner host for an interactive terminal; "
         "inherits the live console and drains on the verified launcher or pipe closing",
+    ("crates/airkctl/src/workbench/broker.rs", "launch"):
+        "one private Workbench host for a verified per-window or interactive console owner "
+        "under decision 1 and the native recording handoff; each provider Job dies with its host",
     ("crates/airk-ingest/src/pdf_worker.rs", "extract_inner"):
         "one isolated PDF parse per document, in a Windows job or Unix process group "
         "with the 512 MiB / 10 s CPU / 15 s limits; killed with its job",
@@ -67,6 +70,8 @@ STARTS = {
     ("crates/airkctl/src/cli/workbench/chat/live/link.rs", "open"):
         "one-shot: private framed Workbench host owned by the same-console terminal (decision 18); "
         "the helper never starts a vendor on entry, preparation or renewal",
+    ("crates/airkctl/src/workbench/broker.rs", "launch"):
+        "one-shot: native W4 owner launches exactly one pipe-bound Workbench host and reaps it",
     ("crates/airkctl/src/workbench/claude.rs", "spawn"):
         "external: open a verified Workbench adapter in the owning turn's Windows job",
     ("crates/airk-process/src/child_job_named.rs", "spawn_guarded_command"):

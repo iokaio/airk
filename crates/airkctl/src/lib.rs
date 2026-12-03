@@ -31,3 +31,5 @@ pub mod start;
 pub mod tools;
 pub mod uninstall;
 pub(crate) mod workbench;
+#[cfg(windows)]
+pub use workbench::broker::TerminalWorkbenchOwner;
