@@ -81,6 +81,8 @@ class VsixContracts(unittest.TestCase):
         self.assertIsNotNone(package.LOADER_NAME.fullmatch("out/generated/arbiterBudget.js"))
         for name in ("out/workbench/index.js", "out/workbench/panel.js", "out/workbench/contracts.js", "out/workbench/model.js", "out/workbench/webview.js"):
             self.assertIsNotNone(package.LOADER_NAME.fullmatch(name))
+        self.assertIn("out/workbench/export.js", package.update_inventory_paths())
+        self.assertIsNotNone(package.LOADER_NAME.fullmatch("out/workbench/export.js"))
         self.assertIsNone(package.LOADER_NAME.fullmatch("out/workbench/extra.js"))
         for name in ("out/management/index.js", "out/management/panel.js", "out/management/contracts.js",
                      "out/management/native.js", "out/management/webview.js",
@@ -261,6 +263,9 @@ class VsixContracts(unittest.TestCase):
                              "images/fixture.svg", "NOTICE", "THIRD_PARTY_NOTICES.md", "out/help-manifest.json", "out/generated/arbiterBudget.js",
                              "out/workbench/index.js", "out/workbench/panel.js", "out/workbench/contracts.js",
                              "out/workbench/model.js", "out/workbench/webview.js",
+                             "out/workbench/evidencePanel.js", "out/workbench/evidenceReads.js",
+                             "out/workbench/evidenceWebview.js", "out/workbench/export.js",
+                             "out/management/impact/impact.js",
                              "out/management/index.js", "out/management/panel.js", "out/management/contracts.js",
                              "out/management/native.js", "out/management/webview.js",
                              "out/management/serviceWebview.js", "out/management/serviceRequestPage.js"):
@@ -554,6 +559,10 @@ class VsixContracts(unittest.TestCase):
             (compiled / "serviceExtension.js").write_text(
                 'require("./airkctl/index"); require("./airkctl/agents/index.js");', encoding="utf-8")
             (compiled / "airkctl" / "index.js").write_text('require("node:fs"); require("../model"); require("./runner");', encoding="utf-8")
+            (compiled / "workbench" / "index.js").write_text('require("./export");', encoding="utf-8")
+            export_bytes = b"exports.chooseWorkbenchExport = function() {};\n"
+            (compiled / "workbench" / "export.js").write_bytes(export_bytes)
+            (compiled / "workbench" / "extra.js").write_text("not reviewed", encoding="utf-8")
             (compiled / "test").mkdir()
             (compiled / "test" / "private.test.js").write_text("not runtime", encoding="utf-8")
             (compiled / "extension.js.map").write_text("not runtime", encoding="utf-8")
@@ -567,11 +576,13 @@ class VsixContracts(unittest.TestCase):
             self.assertEqual({p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file()}, set(package.MODULES))
             for name in package.MODULES:
                 self.assertEqual((stage / name).read_bytes(), (compiled / name).read_bytes())
+            self.assertEqual((stage / "workbench" / "export.js").read_bytes(), export_bytes)
+            self.assertFalse((stage / "workbench" / "extra.js").exists())
             # A directory import is unloadable by the isolated update loader (x, x.js, x.json only).
             for source, missing in (("serviceExtension.js", "./futureControl"), ("serviceExtension.js", "./test/private.test"),
                                     ("serviceExtension.js", "../outside"), ("serviceExtension.js", "./airkctl"),
                                     ("serviceExtension.js", "./generated/i2"), ("airkctl/index.js", "../../escape"),
-                                    ("airkctl/index.js", "./agents")):
+                                    ("airkctl/index.js", "./agents"), ("workbench/index.js", "./extra")):
                 with self.subTest(source=source, request=missing):
                     original = (compiled / source).read_bytes()
                     (compiled / source).write_text('require("' + missing + '");', encoding="utf-8")
