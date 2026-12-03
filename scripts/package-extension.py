@@ -43,6 +43,7 @@ MODULES = ("extension.js", "extensionUpdateLoader.js", "uninstallHook.js", "serv
            "nativeGate.js", "nativeMetadata.js", "nativeMetadataCodec.js", "nativeMetadataOwner.js", "nativeOutcome.js", "readRetry.js", "generated/arbiterBudget.js", "model.js",
            "privateDirectory.js", "mcpStdioSession.js", "nativeMessageLimits.js", "sourceVerification.js", "publications.js",
            "agentConfig.js", "agentConfigHealth.js", "agentMigration.js", "agentReconnect.js", "agentToml.js",
+           "agentFacts.js", "explorerAgentFacts.js",
            "unifiedAgentConfig.js",
            "airkctl/index.js", "airkctl/install.js", "airkctl/runner.js", "airkctl/session.js", "airkctl/adminChunks.js", "airkctl/workbenchOwner.js",
            "airkctl/signingIdentity.js", "airkctl/states.js", "airkctl/tools.js", "airkctl/verify.js",

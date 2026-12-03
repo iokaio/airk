@@ -2,7 +2,7 @@
 import * as vscode from 'vscode';
 import type { Airkctl } from '../airkctl';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
-import { agentEntries, connectAgent, listAgents, removeAgentEntries, repairAgents } from '../airkctl/agents';
+import { agentEntries, connectAgent, listAgents, removeAgentEntries, repairAgents } from '../airkctl/agents/index';
 import { AirkctlToolSession } from '../airkctl/tools';
 import { AdminUiHost } from '../adminUiHost';
 import type { AdminUiObservation, AdminUiRequest, Operation } from '../adminUiContract';

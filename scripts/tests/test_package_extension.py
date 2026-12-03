@@ -148,6 +148,35 @@ class VsixContracts(unittest.TestCase):
                     package.stage_runtime_modules(compiled, root / "missing")
                 self.assertFalse((root / "missing").exists())
 
+    def test_agent_facts_is_an_exact_runtime_dependency_and_rejects_extra_modules(self):
+        self.assertIn("agentFacts.js", package.MODULES)
+        self.assertIn("explorerAgentFacts.js", package.MODULES)
+        self.assertEqual(package.resolve_import("airkctl/features/explorerHost.js", "../../agentFacts"), "agentFacts.js")
+        self.assertEqual(package.resolve_import("explorerController.js", "./explorerAgentFacts"), "explorerAgentFacts.js")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            compiled = root / "compiled"
+            for name in ("airkctl/features/explorerHost.js", "explorerController.js", "agentFacts.js", "explorerAgentFacts.js"):
+                target = compiled / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if name.endswith("explorerHost.js"):
+                    target.write_text('require("../../agentFacts");', encoding="utf-8")
+                elif name == "explorerController.js":
+                    target.write_text('require("./explorerAgentFacts");', encoding="utf-8")
+                elif name == "explorerAgentFacts.js":
+                    target.write_text('require("./agentFacts");', encoding="utf-8")
+                else:
+                    target.write_text("exports.SESSIONS_ARGV=[];", encoding="utf-8")
+            names = ("airkctl/features/explorerHost.js", "explorerController.js", "agentFacts.js", "explorerAgentFacts.js")
+            with mock.patch.object(package, "MODULES", names):
+                package.stage_runtime_modules(compiled, root / "stage")
+                self.assertEqual({p.relative_to(root / "stage").as_posix() for p in (root / "stage").rglob("*") if p.is_file()}, set(names))
+                (compiled / "unrelatedExtra.js").write_text("exports.unreviewed=true;", encoding="utf-8")
+                (compiled / names[0]).write_text('require("../../unrelatedExtra");', encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "Runtime import outside allowlisted stage"):
+                    package.stage_runtime_modules(compiled, root / "rejected")
+                self.assertFalse((root / "rejected").exists())
+
     def test_vsix_model_notice_owner_retains_exact_public_companions_and_rejects_extra_files(self):
         expected = {"LICENSE": "minilm-LICENSE.txt"}
         with tempfile.TemporaryDirectory() as directory:
