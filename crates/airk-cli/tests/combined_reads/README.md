@@ -19,3 +19,11 @@ with Nextest, `-p airk-cli --test combined_reads` and the `test-i4-fixture`
 feature. Use the approved private temporary parent. The test closes the I4
 service and verifies its cleanup. Nextest output retains the complete
 requests and replies for review.
+
+The Windows recording case uses the debug-only I4 fixture. It checks the
+silent CLI callbacks for three vendor event shapes with disposable cwd
+folders, then inserts independent console evidence through the native
+recording registry. It compares the retained outline through the owner
+pipe, CLI, framed window session, authenticated project HTTP API and MCP.
+Run with `test-i4-fixture` and select
+`test(recording_retains_failed_console_witness_across_real_transports)`.

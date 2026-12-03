@@ -26,6 +26,12 @@ mod combined_reads {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod management_impact;
     mod management_runtime;
+
+    // The confined Windows I4 fixture is a separately integrated dependency.
+    #[allow(unexpected_cfgs)]
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    mod recording;
+
     #[cfg(windows)]
     mod scope_host;
 }
@@ -10356,7 +10362,7 @@ mod surface_closure {
     use hyper::client::conn::http1;
     use hyper_util::rt::TokioIo;
 
-    async fn browser(
+    pub(super) async fn browser(
         fixture: &Fixture,
         endpoint: &airk_core::service_http::EndpointDescriptor,
         project: QueryProjectId,
@@ -10404,7 +10410,7 @@ mod surface_closure {
         Ok(envelope["result"].clone())
     }
 
-    async fn browser_read(
+    pub(super) async fn browser_read(
         fixture: &Fixture,
         endpoint: &airk_core::service_http::EndpointDescriptor,
         project: QueryProjectId,

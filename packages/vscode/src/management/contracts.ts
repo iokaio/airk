@@ -115,6 +115,7 @@ export type ManagementMessage =
     | { readonly type: 'workspace'; readonly indexIds: readonly string[]; readonly projectIds: readonly string[]; readonly reviewed: ReviewedWorkspace }
     | { readonly type: 'record-settings'; readonly recordClass: string; readonly expectedRevision: string; readonly capture?: string; readonly retention?: string }
     | { readonly type: 'record-disclosure'; readonly enabled: boolean }
+    | { readonly type: 'run-activity'; readonly session: string; readonly cursor?: string }
     | { readonly type: 'scoring-setting'; readonly setting: ScoringSetting; readonly expectedRevision: string; readonly enabled: boolean }
     | { readonly type: 'scoring-acquisition'; readonly action: ScoringAction; readonly expectedRevision: string; readonly profileSha256: string }
     | { readonly type: 'help'; readonly topic: string }
@@ -133,6 +134,12 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
     const row = rec(value);
     if (!row) return undefined;
     if (typeof row.type === 'string' && row.type.startsWith('agent-')) return parseAgentManagementMessage(row);
+    if (row.type === 'run-activity') {
+        if (Object.keys(row).some(key => !['type', 'session', 'cursor'].includes(key))
+            || typeof row.session !== 'string' || !/^[0-9a-f]{32}$/.test(row.session) || row.session === '0'.repeat(32)
+            || (row.cursor !== undefined && (typeof row.cursor !== 'string' || !row.cursor || row.cursor.length > 4096 || Buffer.byteLength(row.cursor, 'utf8') > 4096))) return undefined;
+        return { type: 'run-activity', session: row.session, ...(typeof row.cursor === 'string' ? { cursor: row.cursor } : {}) };
+    }
     if (!Object.keys(row).every(key => ['type', 'screen', 'operation', 'body', 'indexIds', 'projectIds', 'client', 'project',
         'recordClass', 'expectedRevision', 'capture', 'retention', 'enabled', 'topic', 'selected', 'setting', 'action', 'profileSha256', 'format', 'reviewed'].includes(key))) return undefined;
     if (row.type === 'ready' || row.type === 'refresh' || row.type === 'service-command' || row.type === 'open-guides' || row.type === 'feedback') return Object.keys(row).length === 1 ? { type: row.type } : undefined;

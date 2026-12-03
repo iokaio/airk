@@ -150,7 +150,8 @@ pub fn project_event(
     })
 }
 
-fn safe_test_label(label: &str) -> bool {
+/// A structured test identifier is safe for local trail storage and disclosure.
+pub fn safe_test_label(label: &str) -> bool {
     label.len() <= 256
         && label.split("::").all(|component| {
             !component.is_empty()

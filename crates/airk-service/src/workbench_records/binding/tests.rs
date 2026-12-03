@@ -139,7 +139,9 @@ fn workbench_binding_scopes_receipts_and_stable_execution_identity() -> Result<(
     };
     let receipt = qualify_legacy_receipt(&event, ReceiptFence::Instance, true, true)
         .expect("valid receipt route")
-        .expect("qualified receipt");
+        .expect("qualified receipt")
+        .for_recording()
+        .expect("resolved receipt cwd");
     assert!(
         registry
             .append_hook_receipt(turn, &peer, &receipt, 10, None)?
@@ -274,7 +276,9 @@ fn workbench_child_receipt_keeps_gaps_under_its_own_turn_and_closes_independentl
     event.session = participant.vendor_session.clone();
     let receipt = qualify_legacy_receipt(&event, ReceiptFence::Instance, true, true)
         .expect("qualified recording route")
-        .expect("qualified child receipt");
+        .expect("qualified child receipt")
+        .for_recording()
+        .expect("resolved child receipt cwd");
     let Some(WriteResult::Accepted(saved)) =
         registry.append_hook_receipt(turn, &participant, &receipt, 10, None)?
     else {

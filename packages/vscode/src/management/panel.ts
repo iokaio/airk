@@ -121,6 +121,10 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
             if (!this.disposed && this.state.screen === 'agents') await this.append(this.native.agent(message));
             return;
         }
+        if (message.type === 'run-activity') {
+            if (this.state.screen === 'records') await this.append(this.native.runActivity(message.session, message.cursor));
+            return;
+        }
         if (message.type === 'record-settings') {
             const answer = await vscode.window.showWarningMessage(`Apply the reviewed ${message.recordClass} record policy at revision ${message.expectedRevision}? A stale revision will be refused.`, { modal: true }, 'Apply exact revision');
             if (answer === 'Apply exact revision') await this.append(this.native.applyRecordSettings(message.recordClass, message.expectedRevision, message.capture, message.retention));

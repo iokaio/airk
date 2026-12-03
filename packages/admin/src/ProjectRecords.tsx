@@ -5,6 +5,7 @@ import type { WorkbenchExportPage } from '../../contracts-gen/i3';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
 import { browserPath, recordId } from './browserRoutes';
 import { WorkbenchRecordTransfer } from './WorkbenchRecordTransfer';
+import { ProjectRunActivity } from './ProjectRunActivity';
 import { RECORD_CLASSES, readRecordDetails, readRecordSummary, recordAddress,
   type KnownSpace, type RecordAddress, type RecordSummary } from './recordBrowser';
 
@@ -154,6 +155,7 @@ export function ProjectRecords(props: { project: KnownSpace; bookmark?: string }
   return <section class="wb-search" aria-labelledby="project-records">
     <h1 id="project-records">Saved records</h1>
     {!bookmark ? <>
+      <ProjectRunActivity key={project.namespace + '/' + project.id + '/' + project.revision} project={project} />
       <WorkbenchRecordTransfer />
       <p>Record list not available yet.</p>
       <details>

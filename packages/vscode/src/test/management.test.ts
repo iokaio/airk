@@ -52,6 +52,20 @@ test('management messages preserve exact inputs and reject unreviewed shapes', (
     assert.deepEqual(parseManagementMessage({ type: 'feedback' }), { type: 'feedback' });
 });
 
+test('run activity only accepts exact session IDs and bounded continuations', () => {
+    const session = '81'.repeat(16);
+    const request = { type: 'run-activity', session, cursor: 'opaque-resume' };
+    assert.deepEqual(parseManagementMessage(request), request);
+    assert.deepEqual(parseManagementMessage({ type: 'run-activity', session }), { type: 'run-activity', session });
+    for (const forged of [
+        { ...request, session: '0'.repeat(32) },
+        { ...request, session: '../private' },
+        { ...request, cursor: 'x'.repeat(4097) },
+        { ...request, capture: 'full_text' },
+        { type: 'native', operation: 'catalog.page', body: {}, session },
+    ]) assert.equal(parseManagementMessage(forged), undefined);
+});
+
 test('scoring requests have fixed owner actions, exact revision, and no renderer-controlled path', () => {
     const expectedRevision = 'absent';
     const profileSha256 = 'b'.repeat(64);

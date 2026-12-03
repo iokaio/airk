@@ -166,6 +166,7 @@ function addScreenControls(root) {
         card.append(field('Full saved-record text for same-user local programs', disclosure),
             button('Review disclosure change', () => vscode.postMessage({ type: 'record-disclosure', enabled: disclosure.checked }), true));
         root.append(card);
+        addRunActivityControls(root);
     }
     if (state.screen === 'scoring') addScoringControls(root);
     if (state.screen === 'help') {
@@ -175,6 +176,45 @@ function addScreenControls(root) {
             field('Help topic', topic), button('Read Help', () => vscode.postMessage({ type: 'help', topic: topic.value }))); root.append(card);
     }
     if (operations[state.screen]?.length) addNativeControls(root);
+}
+function addRunActivityControls(root) {
+    const card = text('section', '', 'card'), session = document.createElement('input');
+    const latest = [...state.observations].reverse().find(row => row.operation === 'trail_query');
+    const page = latest?.output?.structuredContent?.result;
+    const previous = latest?.input?.request?.arguments?.session;
+    session.maxLength = 32;
+    session.value = previous ?? '';
+    session.pattern = '[0-9a-f]{32}';
+    const read = cursor => {
+        if (!session.value || !session.reportValidity()) return;
+        vscode.postMessage({ type: 'run-activity', session: session.value, ...(cursor ? { cursor } : {}) });
+    };
+    card.append(text('h2', 'Run activity'), field('Workbench session ID', session),
+        button('Read trail', () => read()));
+    if (page?.status) {
+        card.append(text('p', 'Trail ' + page.status.replaceAll('_', ' ') + ' · Recording ' + page.recording
+            + ' · Client coverage ' + page.client_coverage + ' · Capture ' + page.disclosed_capture.replaceAll('_', ' ')));
+        if (page.gaps?.length) {
+            const gaps = document.createElement('ul');
+            gaps.setAttribute('aria-label', 'Recording gaps');
+            for (const gap of page.gaps) gaps.append(text('li', gap.kind.replaceAll('_', ' ') + ' · ' + (gap.count ?? 'count unknown')));
+            card.append(gaps);
+        }
+        for (const { row } of page.events ?? []) {
+            const event = row.event;
+            const label = [row.sequence, row.status, row.witness.kind.replaceAll('_', ' '), event.kind.replaceAll('_', ' ')];
+            if (event.kind === 'test_receipt') {
+                label.push(event.runner, event.completion.replaceAll('_', ' '), 'capture ' + event.capture_state);
+                if (event.counts) label.push(event.counts.passed + ' passed, ' + event.counts.failed + ' failed, ' + event.counts.ignored + ' ignored');
+                if (event.failing_names.length) label.push(event.failing_names.join(', '));
+            }
+            card.append(text('p', label.join(' · ')));
+        }
+        if (page.next_cursor) card.append(button('Read next trail page', () => {
+            if (session.value === previous) read(page.next_cursor);
+        }, true));
+    }
+    root.append(card);
 }
 function signal(label, value) { const node = text('div', ''); node.append(text('strong', label), text('span', value)); return node; }
 function renderObservation(observation) {

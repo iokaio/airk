@@ -118,6 +118,11 @@ pub(super) async fn call(
             &grant.selection.project_ids,
             &admission.listing.memberships,
         );
+        // Trail receipts and execution observations lack a root locator.
+        // A session identifier cannot authorize them in a partial index.
+        if airk_core::tool_names::operation(&tool) == "trail_query" && !roots.is_subset(&whole) {
+            return Err(SelectionRead::Refused("scoped_read_unavailable"));
+        }
         roots.retain(|root| whole.contains(root));
         if roots.is_empty() {
             return Err(SelectionRead::Refused("scoped_read_unavailable"));

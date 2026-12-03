@@ -43,6 +43,7 @@ use tokio::{
 };
 
 mod children;
+mod hook_policy;
 
 const FIRST: Duration = Duration::from_secs(2);
 // Recording is optional and must leave time for Send under the 1C claim.
@@ -600,10 +601,13 @@ impl Recording {
         receipt: &QualifiedReceipt<'_>,
         deadline: Instant,
     ) {
-        let event = receipt.event_for_recording();
         if !self.qualified(peer).await {
             return;
         }
+        let Some(receipt) = receipt.for_recording() else {
+            return;
+        };
+        let event = receipt.event();
         let target = self.turns.lock().ok().and_then(|turns| {
             let mut matches = turns.values().flat_map(|turn| {
                 turn.participants()
@@ -629,35 +633,39 @@ impl Recording {
         let Ok(membership_id) = fresh() else {
             return;
         };
-        let remaining = deadline
-            .saturating_duration_since(Instant::now())
-            .min(wire::HOOK_TIMEOUT);
-        if remaining.is_zero() {
-            return;
-        }
-        let member = self
-            .ask_host(
-                connection,
-                Request::CheckHookMembership {
-                    membership_id,
-                    session_id: handle.session(),
-                    process_owner_id: process_owner,
-                    child_id: participant.child,
-                    hook_pid: peer.pid(),
-                    hook_creation_filetime: FileTime(peer.created_filetime()),
-                },
-                remaining,
-            )
-            .await;
-        if member
+        let permitted = || {
+            self.state
+                .upgrade()
+                .is_some_and(|state| hook_policy::enabled(&state.control_root, &receipt))
+                && Instant::now() < deadline
+        };
+        let membership = async {
+            let remaining = deadline
+                .saturating_duration_since(Instant::now())
+                .min(wire::HOOK_TIMEOUT);
+            !remaining.is_zero()
+                && self
+                    .ask_host(
+                        connection,
+                        Request::CheckHookMembership {
+                            membership_id,
+                            session_id: handle.session(),
+                            process_owner_id: process_owner,
+                            child_id: participant.child,
+                            hook_pid: peer.pid(),
+                            hook_creation_filetime: FileTime(peer.created_filetime()),
+                        },
+                        remaining,
+                    )
+                    .await
+        };
+        if hook_policy::check_membership(permitted, membership).await
             && peer.is_live()
-            && let Some(state) = self.state.upgrade()
-            && super::agent_hooks::recording_hook_allowed(&state.control_root, event)
             && Instant::now() < deadline
         {
             let _ =
                 self.registry
-                    .append_hook_receipt(handle, &participant, receipt, unix_ms(), None);
+                    .append_hook_receipt(handle, &participant, &receipt, unix_ms(), None);
         }
     }
 }

@@ -387,18 +387,8 @@ fn append_private_trace(control: &Path, name: &str, older: &str, line: &str) {
     }
 }
 
-/// Sample the policy for a qualified Workbench receipt immediately before it is recorded.
-#[cfg(windows)]
-pub(super) fn recording_hook_allowed(control: &Path, event: &HookEvent) -> bool {
-    let Some(store) = settings::store() else {
-        return false;
-    };
-    let resolved = store.resolve(event.profile.as_deref(), Some(&event.cwd));
-    event_enabled(&resolved.settings, &event.event) && !in_silenced_folder(control, &event.cwd)
-}
-
-/// Whether each event kind is enabled (`hooks.events.*`).
-fn event_enabled(s: &AssistSettings, event: &HookEventKind) -> bool {
+/// Whether each event kind is answered (`hooks.events.*`).
+pub(super) fn event_enabled(s: &AssistSettings, event: &HookEventKind) -> bool {
     match event {
         HookEventKind::SessionStart { .. } => s.hooks_session_start,
         HookEventKind::SubagentStart { .. } => s.hooks_subagent_start,

@@ -6,13 +6,15 @@ use airk_core::{
     agent_assist::{
         hook::{HookClient, HookEvent},
         receipt::{
-            CaptureState, CommandResultExtension, Completion, ExecutionDirectory, Termination,
+            CaptureState, CommandResultExtension, Completion, Coverage, ExecutionDirectory,
+            Termination, TestOutcome,
         },
     },
     identity::{Incarnation, RevisionToken, Sha256Digest, framed_digest},
     index_catalog::{IndexId, SourceRootId},
     workbench_records::{
-        Client, Gap, GapKind, Observation, Status, TrailDraft, Witness, WitnessKind, WorkbenchId,
+        Client, Gap, GapKind, Observation, Status, TestCounts, TrailDraft, Witness, WitnessKind,
+        WorkbenchId, reads::safe_test_label,
     },
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -341,14 +343,13 @@ impl Registry {
         &self,
         handle: TurnHandle,
         peer: &HookParticipant,
-        eligible: &QualifiedReceipt<'_>,
+        eligible: &RecordingReceipt<'_>,
         at_ms: u64,
         publication: Option<RevisionToken>,
     ) -> Result<Option<WriteResult<TrailReceipt>>> {
         let mut turns = self.turns()?;
         let turn = live_turn(&mut turns, handle)?;
         let event = eligible.event;
-        let native_cwd = std::fs::canonicalize(&event.cwd).ok();
         let registered = match peer.child {
             None => {
                 trail_client(peer.client) == turn.binding.client
@@ -361,7 +362,7 @@ impl Registry {
             || event.client != peer.client
             || event.session != peer.vendor_session
             || event.agent != peer.vendor_child
-            || native_cwd.as_ref() != Some(&turn.binding.cwd)
+            || eligible.cwd != turn.binding.cwd
         {
             return Ok(None);
         }
@@ -397,6 +398,33 @@ impl Registry {
                 count: None,
             });
         }
+        // Only a qualified parser can supply a test name. Discard the whole
+        // list if one label could carry a path or unstructured console text.
+        let mut failing_names = receipt
+            .targets
+            .iter()
+            .flat_map(|target| &target.named)
+            .filter(|test| test.outcome == TestOutcome::Failed)
+            .map(|test| test.name.clone())
+            .collect::<Vec<_>>();
+        let counts = if let [target] = receipt.targets.as_slice()
+            && target.coverage == Coverage::Complete
+            && let (Some(executed), Some(ignored)) = (target.executed, target.ignored)
+            && let Ok(failed) = u32::try_from(failing_names.len())
+            && let Some(passed) = executed.checked_sub(failed)
+        {
+            // These totals cover only the complete, observed suite.
+            Some(TestCounts {
+                passed,
+                failed,
+                ignored,
+            })
+        } else {
+            None
+        };
+        if !failing_names.iter().all(|name| safe_test_label(name)) {
+            failing_names.clear();
+        }
         let mut draft = draft(
             turn,
             Witness {
@@ -413,10 +441,8 @@ impl Registry {
                 runner: receipt.runner,
                 completion: receipt.completion,
                 capture_state: receipt.capture.state,
-                // The receipt format does not guarantee pass/fail totals or
-                // path-safe labels for all supported runners.
-                counts: None,
-                failing_names: Vec::new(),
+                counts,
+                failing_names,
             },
             id,
         );
@@ -538,10 +564,35 @@ pub struct QualifiedReceipt<'a> {
     event: &'a HookEvent,
 }
 
+impl<'a> QualifiedReceipt<'a> {
+    /// Resolve the working directory once for recording policy and turn admission.
+    pub fn for_recording(&self) -> Option<RecordingReceipt<'a>> {
+        let submitted = Path::new(&self.event.cwd);
+        if !submitted.is_absolute() {
+            return None;
+        }
+        let cwd = submitted.canonicalize().ok()?;
+        cwd.is_dir().then_some(RecordingReceipt {
+            event: self.event,
+            cwd,
+        })
+    }
+}
+
+/// A qualified receipt tied to the working directory resolved by the service.
+pub struct RecordingReceipt<'a> {
+    event: &'a HookEvent,
+    cwd: PathBuf,
+}
+
 #[cfg(windows)]
-impl QualifiedReceipt<'_> {
-    pub(crate) fn event_for_recording(&self) -> &HookEvent {
+impl RecordingReceipt<'_> {
+    pub(crate) fn event(&self) -> &HookEvent {
         self.event
+    }
+
+    pub(crate) fn cwd(&self) -> &Path {
+        &self.cwd
     }
 }
 

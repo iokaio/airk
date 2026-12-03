@@ -4,7 +4,7 @@ import type { Airkctl } from '../airkctl';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { AgentManagementHost } from '../airkctl/agents/managementHost';
 import type { AgentManagementMessage } from './contracts';
-import { AirkctlToolSession } from '../airkctl/tools';
+import { AirkctlToolSession, ToolCallError } from '../airkctl/tools';
 import { AdminUiHost } from '../adminUiHost';
 import { WindowScopeError, type SearchScopeChoices } from '../airkctl/features/windowScope';
 import type { AdminUiObservation, AdminUiRequest, Operation } from '../adminUiContract';
@@ -101,6 +101,34 @@ export class ManagementNative implements vscode.Disposable {
             const output = { code: commandError.code, stdout: commandError.result?.stdout, stderr: commandError.result?.stderr,
                 error: commandError.result?.error };
             return this.observation(screen, operation, input, output, null, false, commandError.message ?? String(error), commandError.result?.error);
+        }
+    }
+
+    async runActivity(session: string, cursor?: string): Promise<NativeObservation> {
+        const request = { name: 'trail_query', arguments: { session, capture: 'outline', response_mode: 'full', ...(cursor ? { cursor } : {}) } };
+        const screen = 'records';
+        const scope = this.deps.host.windowScope;
+        const selection = scope.identity();
+        const current = () => !!selection && scope.identity() === selection && this.deps.host.trusted() && this.context().nativeEnabled;
+        const input = { request, selection: scope.retryScope() ?? null };
+        const transport = new AirkctlToolSession(this.deps.airkctl.session, { window: true }, {
+            windowReadScope: () => scope.retryScope(),
+            windowReadFailed: code => scope.refused(code),
+        });
+        try {
+            if (!current()) throw Error('Choose a Workbench read scope for this window before reading run activity.');
+            const response = await transport.request('tools/call', request, 90_000);
+            if (!current()) throw Error('The Workbench scope changed while reading run activity.');
+            const result = record(record(record(response)?.structuredContent)?.result);
+            const code = typeof result?.reason === 'string' ? result.reason : undefined;
+            const ok = record(response)?.isError === false && !code;
+            return this.observation(screen, request.name, input, response, null, ok, code);
+        } catch (error) {
+            const result = error instanceof ToolCallError && current() ? error.result : undefined;
+            return this.observation(screen, request.name, input, result ?? null, null, false,
+                error instanceof Error ? error.message : String(error), result?.error);
+        } finally {
+            transport.close();
         }
     }
 

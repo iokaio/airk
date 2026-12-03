@@ -483,6 +483,15 @@ test('direct project bookmarks show approved metadata and fetch one record only 
 }, async t => {
   const calls = [];
   let moved = false, holdDetail, detailArrived;
+  const session = '81'.repeat(16);
+  const trail = (cursor = null) => ({ schema: 'airk.workbench.trail-query/1', result: {
+    status: 'found', client_coverage: 'supported', recording: 'on', disclosed_capture: 'outline',
+    gaps: [{ kind: 'completion_unknown', count: 1 }], next_cursor: cursor ? null : 'opaque-resume',
+    events: [{ row: { sequence: cursor ? 2 : 1, id: session, status: 'observed',
+      witness: { kind: 'typed_receipt' }, event: { kind: 'test_receipt', runner: 'cargo',
+        completion: 'finished_tests', capture_state: 'unknown', counts: { passed: 0, failed: 1, ignored: 0 },
+        failing_names: ['cases::fails'] } } }],
+  } });
   let origin;
   const server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url.startsWith('/admin/spaces/')) {
@@ -509,7 +518,8 @@ test('direct project bookmarks show approved metadata and fetch one record only 
       return ok(moved ? describe([{ ...indexes[0], root: 'C:\\Moved\\Exporter' }, indexes[1]], { name: 'Moved developer fixtures' }) : describe());
     }
     if (operation === 'search.call') {
-      const packet = page('titles_only');
+      const call = request.method.tools_call;
+      const packet = call.tool === 'trail_query' ? trail(call.arguments.cursor) : page('titles_only');
       return ok({ status: 'tool_result', result: { content: [{ type: 'text', text: JSON.stringify(packet) }],
         structuredContent: packet, isError: false } });
     }
@@ -625,6 +635,20 @@ test('direct project bookmarks show approved metadata and fetch one record only 
   await browser.evaluate(choose + '.click()');
   await browser.observed('document.body.textContent.includes("airkctl workbench open --project")');
   assert.equal(calls.at(-1).operation, 'workbench.capabilities');
+
+  await go(records);
+  const activity = 'document.querySelector("section[aria-label=\\"Run activity\\"]")';
+  await browser.observed(activity);
+  await browser.evaluate('const session=' + activity + '.querySelector("input");session.value=' + JSON.stringify(session)
+    + ';session.dispatchEvent(new Event("input",{bubbles:true}));');
+  await browser.observed('!' + activity + '.querySelector("button").disabled');
+  await click('Read trail');
+  await browser.observed(activity + '.textContent.includes("cases::fails")');
+  assert.deepEqual(calls.at(-1).request.method.tools_call.arguments, { session, capture: 'outline' });
+  assert.match(await browser.evaluate(activity + '.textContent'), /completion unknown · 1/);
+  await click('Read next trail page');
+  await browser.observed(activity + '.querySelector("ol li")?.textContent.startsWith("2 ·")');
+  assert.deepEqual(calls.at(-1).request.method.tools_call.arguments, { session, capture: 'outline', cursor: 'opaque-resume' });
 
   const start = calls.length;
   const missingPath = '/admin/spaces/' + missing + '/manage/overview';

@@ -22,8 +22,10 @@ The service runs trail_query and read_work in one Store snapshot against an
 admitted catalog index and enabled roots. The native scope and deadline stay
 with the request. Public loopback supplies structural trail capture and the
 current saved-work disclosure. Verified owner-pipe, window and Admin calls
-supply owner authority. For a Project-scoped window, an admitted root needs
-a whole-root grant. A prefix-only selection refuses this root-level read.
+supply owner authority. A Project-scoped trail read requires whole-root
+access to every enabled root of the selected index. Receipts and other
+unlocated observations have no reliable attribution to an individual
+root. Saved-work detail still admits whole roots from a narrower grant.
 The service checks the live selection before reading and before handing off
 the result. The canonical envelopes are used in both MCP copies
 and the native response. [Core read contract](../../../airk-core/src/workbench_records/READ_CONTRACT.md)
@@ -55,6 +57,25 @@ boolean. The host retains issuance, rechecks scope and owner before delivery,
 and carries the projected body in the existing frame. Current agent-host
 session registration is needed to distinguish live empty or unsupported
 sessions without a sequence head. Historical reads use exact session IDs.
+Browser Records and editor Record settings expose an outline for an exact
+session and retain the original request, response, and continuation. The
+CLI uses the same owner through `tools call trail_query` with a named index.
+
+## Recording qualified console results
+
+The installed Windows receipt route applies the hook event flag and
+silenced-folder rule independently of the retired injection settings.
+It resolves the submitted working directory once and uses the same
+canonical path to check policy and match the live turn. An unresolvable
+directory opts out. A denial on either the submitted or canonical path
+wins. The route checks current policy before asking for host membership
+and again after membership is witnessed, within the original deadline.
+The Activity policy applies in the append transaction. Only an exact
+verified image, live peer and uniquely bound
+Workbench participant can create a console receipt. Failed test labels
+are retained only when the parser provides a list of safe structured
+identifiers. Counts cover a single reconciled suite when its totals are
+available. Command, console and vendor text are omitted.
 
 ## Workbench records and transfer on the owner pipe
 
