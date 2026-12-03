@@ -158,6 +158,8 @@ struct Window {
     grant: Option<WindowGrant>,
     /// Bumped on every grant store, release and replace (§3.7).
     grant_sequence: u64,
+    #[cfg(windows)]
+    recording_peer: Option<std::sync::Arc<airk_ipc::endpoint::WindowsPipePeer>>,
 }
 
 impl Window {
@@ -318,6 +320,54 @@ impl WindowPlane {
             .ok_or_else(|| WINDOW_SCOPE_NOT_GRANTED.into())
     }
 
+    #[cfg(windows)]
+    pub(super) fn pin_recording_peer(
+        &mut self,
+        window_id: Incarnation,
+        lease: &WindowLease,
+        peer: std::sync::Arc<airk_ipc::endpoint::WindowsPipePeer>,
+    ) {
+        if let Ok(index) = locate(&self.windows, &window_id, lease, (self.clock)()) {
+            self.windows[index].recording_peer = Some(peer);
+        }
+    }
+
+    #[cfg(windows)]
+    pub(super) fn check_recording_grant_peer(
+        &mut self,
+        window_id: Incarnation,
+        lease: &WindowLease,
+        peer: Option<&airk_ipc::endpoint::WindowsPipePeer>,
+    ) {
+        if let Ok(index) = locate(&self.windows, &window_id, lease, (self.clock)()) {
+            let pin = &mut self.windows[index].recording_peer;
+            if !pin.as_ref().zip(peer).is_some_and(|(a, b)| {
+                a.is_live()
+                    && b.is_live()
+                    && a.pid() == b.pid()
+                    && a.created_filetime() == b.created_filetime()
+            }) {
+                *pin = None;
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    pub(super) fn recording_scope(
+        &self,
+        window_id: Incarnation,
+        lease: &WindowLease,
+        issuer: crate::workbench_records::recording_admission::ProcessIdentity,
+    ) -> Option<WindowGrant> {
+        use crate::workbench_records::recording_admission::ProcessIdentity;
+        let index = locate(&self.windows, &window_id, lease, (self.clock)()).ok()?;
+        let pinned = self.windows[index].recording_peer.as_ref()?;
+        if !pinned.is_live() || ProcessIdentity::from_peer(pinned) != issuer {
+            return None;
+        }
+        self.windows[index].grant.clone()
+    }
+
     /// Expiry acts as close (drops queue, handoffs and grant); expired
     /// handoffs are dropped. Returns the expired windows' grant nonces.
     fn sweep(&mut self, now: u64) -> Dropped {
@@ -368,6 +418,8 @@ impl WindowPlane {
             handoffs: Vec::new(),
             grant: None,
             grant_sequence: 0,
+            #[cfg(windows)]
+            recording_peer: None,
         });
         Ok(ControlResponse::WindowOpened {
             window_id: id,

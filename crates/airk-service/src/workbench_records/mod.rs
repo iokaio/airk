@@ -4,6 +4,8 @@
 pub mod binding;
 mod policy;
 pub(crate) mod reads;
+#[cfg(windows)]
+pub(crate) mod recording_admission;
 
 use airk_core::workbench_records::{Capture, RetentionMode};
 use airk_ipc::{

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit user-only pipe/file ACLs and native token checks on both connection ends.
 mod job;
+mod peer;
 use anyhow::{Context, Result, ensure};
 pub use job::require_job_user;
 pub use job::with_current_user_job_security;
+pub use peer::{WindowsPipePeer, open_verified_process, process_creation_filetime};
 use std::{
     ffi::c_void,
     io, mem,
@@ -32,7 +34,7 @@ use windows_sys::Win32::{
     },
     Storage::FileSystem::CreateDirectoryW,
     System::{
-        Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId},
+        Pipes::GetNamedPipeServerProcessId,
         SystemServices::ACCESS_ALLOWED_ACE_TYPE,
         Threading::{
             GetCurrentProcessId, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -468,29 +470,61 @@ impl Listener {
             next: pipe(address, true)?,
         })
     }
-    pub async fn accept(&mut self) -> Result<Stream> {
+    async fn accept_pipe(&mut self) -> Result<NamedPipeServer> {
         if self.next.connect().await.is_err() {
             self.next = pipe(&self.address, false)?;
             return Err(super::PeerRejected.into());
         }
         let replacement = pipe(&self.address, false)?;
-        let server = mem::replace(&mut self.next, replacement);
-        let mut pid = 0;
-        // SAFETY: connected pipe handle is live and pid is writable native output storage.
-        if unsafe { GetNamedPipeClientProcessId(server.as_raw_handle(), &mut pid) } == 0 {
-            return Err(super::PeerRejected.into());
-        }
+        Ok(mem::replace(&mut self.next, replacement))
+    }
+
+    pub async fn accept(&mut self) -> Result<Stream> {
+        let server = self.accept_pipe().await?;
+        let pid = peer::pipe_client_pid(&server)?;
         let peer = process_user(pid).map_err(|_| super::PeerRejected)?;
         if peer != current_user()? {
             return Err(super::PeerRejected.into());
         }
         Ok(Stream::Server(server))
     }
+
+    /// Keep the ordinary SID check when a legacy peer cannot be fully observed.
+    pub async fn accept_observed(&mut self) -> Result<(Stream, Option<WindowsPipePeer>)> {
+        let server = self.accept_pipe().await?;
+        let user = current_user()?;
+        let peer = WindowsPipePeer::capture(&server, &user).ok();
+        if peer.is_none()
+            && process_user(peer::pipe_client_pid(&server)?).map_err(|_| super::PeerRejected)?
+                != user
+        {
+            return Err(super::PeerRejected.into());
+        }
+        Ok((Stream::Server(server), peer))
+    }
+
+    /// Capture the process of this connection before reading its first frame.
+    pub async fn accept_attested(&mut self) -> Result<(Stream, WindowsPipePeer)> {
+        let server = self.accept_pipe().await?;
+        let user = current_user()?;
+        let peer = WindowsPipePeer::capture(&server, &user).map_err(|_| super::PeerRejected)?;
+        Ok((Stream::Server(server), peer))
+    }
 }
 
 pub enum Stream {
     Server(NamedPipeServer),
     Client(NamedPipeClient),
+}
+
+impl Stream {
+    /// Capture the exact server peer from this already connected client pipe.
+    pub fn server_peer(&self) -> Result<WindowsPipePeer> {
+        match self {
+            Self::Client(client) => WindowsPipePeer::capture_server(client, &current_user()?),
+            Self::Server(_) => Err(super::PeerRejected.into()),
+        }
+    }
 }
 
 pub async fn connect(address: &str) -> Result<Stream> {

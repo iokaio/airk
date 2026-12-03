@@ -19,6 +19,8 @@ mod host;
 mod preview;
 #[cfg(windows)]
 mod protocol;
+#[cfg(windows)]
+mod recording;
 #[cfg(all(windows, feature = "test-support"))]
 mod standalone_canary;
 

@@ -18,6 +18,23 @@ pub struct ChildJob(
 pub struct ChildJob;
 
 impl ChildJob {
+    /// Test membership in this exact Job through a retained live process.
+    #[cfg(windows)]
+    pub fn contains_live_process(&self, process: std::os::windows::io::BorrowedHandle<'_>) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::{
+            Foundation::WAIT_TIMEOUT,
+            System::{JobObjects::IsProcessInJob, Threading::WaitForSingleObject},
+        };
+        let mut member = 0;
+        // SAFETY: both handles remain retained and member is writable.
+        unsafe {
+            IsProcessInJob(process.as_raw_handle(), self.0.as_raw_handle(), &mut member) != 0
+                && member != 0
+                && WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_TIMEOUT
+        }
+    }
+
     pub fn drain(&self) {
         #[cfg(windows)]
         while self

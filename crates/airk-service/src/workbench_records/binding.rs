@@ -174,6 +174,12 @@ impl Registry {
         Ok(admitted)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn is_live(&self, handle: TurnHandle) -> bool {
+        self.turns()
+            .is_ok_and(|mut turns| live_turn(&mut turns, handle).is_ok())
+    }
+
     /// Positive transport evidence from the already admitted host.
     pub fn bind_vendor(&self, handle: TurnHandle, vendor_session: &str) -> Result<()> {
         let mut turns = self.turns()?;
@@ -479,6 +485,13 @@ fn draft(
 /// issue this non-serializable evidence. Ordinary hook calls yield no proof.
 pub struct QualifiedReceipt<'a> {
     event: &'a HookEvent,
+}
+
+#[cfg(windows)]
+impl QualifiedReceipt<'_> {
+    pub(crate) fn event_for_recording(&self) -> &HookEvent {
+        self.event
+    }
 }
 
 pub enum ReceiptFence<'a> {

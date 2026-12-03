@@ -143,6 +143,252 @@ partial or unavailable coverage through the verified host and may
 supply host or stream observations within their own evidence limits.
 [Legacy Core hook and receipt shapes](../../../airk-core/src/agent_assist/CONTRACT.md#decision-a4-the-neutral-hook-event-and-reply-airkagenthook1) · [Installed image fence](../../../airk-ipc/CONTRACT.md#installed-receipt-admission-1-december-2026)
 
+## Private host-to-service handoff
+
+This contract adds a private I1 endpoint for the
+Windows native Workbench host and W4 issuer. It leaves 1C Send and the
+existing hook methods under their current contracts.
+
+### Endpoint and frame format
+
+Use the role `workbench-recording` under the authenticated installation's
+native control root. Use the I1 length-prefixed JSON codec and a 64 KiB
+payload limit per frame. Authenticate the pipe peer before reading its
+first frame. The native clients verify the installed service instance and
+its pipe peer. The service retains OS process handles for the host and
+issuer under the existing same-user SID check. Qualify their running
+installation images before admitting either role. A peer or platform that
+cannot supply these proofs gets no recording connection. Generic
+`ControlMethod`, metadata and session relays, Admin, MCP, and renderer
+channels have no entry to the endpoint.
+
+Every frame has exactly `schema`, `id`, and one of `request` or `reply`.
+`schema` is the literal `airk.workbench.recording/1`. `id` is a fresh,
+nonzero Incarnation for each request on its connection. A reply echoes
+that ID. The request and reply fields each hold one named object as shown
+below. Empty bodies are `{}`. Require every listed field, including fields
+marked nullable. Reject unknown fields, duplicate keys and unsupported
+versions. Either peer may initiate a request on the open host connection.
+Match each reply to the outstanding ID and direction. A reply can satisfy
+only one request. A wrong-direction, duplicate or unmatched reply cannot
+advance any operation.
+
+Unless stated otherwise, fields ending in `_id` and `owner_generation` are
+nonzero Incarnations. Workbench conversation, click and session IDs also
+use the existing Core `WorkbenchId` check. SHA-256 values are lowercase
+64-hex strings. Windows PIDs are nonzero u32 values. Windows FILETIME
+fields are unsigned 64-bit values expressed as decimal strings. These
+values describe a retained process and confer no authority on their own.
+`lease` uses the existing Core `WindowLease` type.
+
+### Frames and sequence
+
+| Direction | Request | Success reply |
+| --- | --- | --- |
+| Host → service, first frame for the host | `open{expected_instance,owner_generation,launcher_pid,launcher_creation_filetime}` | `opened{}` |
+| Host → service | `stage_prepared{claim}` | `prepared_staged{}` |
+| W4 issuer → service, one request then close | `workbench_recording_authorize{expected_instance,window_id,lease,owner_generation,authorization}` | `authorized{}` |
+| Service → open host | `turn_challenge{challenge_id,claim_id,conversation_id,click_id}` | `challenge_received{}` |
+| Host → service | `register_turn{challenge_id,process_owner_id,claim,admitted}` | `turn_registered{session_id}` |
+| Host → service | `read_turn{conversation_id,click_id,process_owner_id}` | `turn_registered{session_id}` |
+| Host → service | `bind_participant{session_id,child_id,client,vendor_session_id,vendor_turn_id,vendor_child_id}` | `participant_bound{}` |
+| Host → service | `close_turn{session_id}` | `turn_closed{}` |
+| Service → open host | `check_hook_membership{membership_id,session_id,process_owner_id,child_id,hook_pid,hook_creation_filetime}` | `hook_membership{member}` |
+
+`expected_instance` is the observed service instance Incarnation.
+The exact `claim` object is
+`{claim_id,conversation_id,click_id,packet_id,packet_sha256,read_scope_id,commitment}`.
+`packet_sha256` remains the attachment digest from 1B.
+For Transfer, `commitment` is `{transfer:{claim_transfer_sha256}}`.
+`claim_transfer_sha256` is SHA-256 of the original UTF-8
+`airk.workbench.admission-claim/1` JSON value from its opening `{` through
+its matching `}`, inclusive. The issuer hashes the exact value it sends
+over the authenticated native owner channel. The host hashes the original
+value it received and retains that hash alongside the parsed claim.
+Whitespace inside the value is covered. No parse-and-reserialize step
+affects the digest. Carry the commitment on I1 without delivering the
+frozen prompt or packet bytes on I1.
+
+For Prepared, `commitment` is `{prepared:{prepared_sha256}}`. Compute
+the Core `framed_digest` under domain `airk.workbench.recording-prepared/1`.
+Use four binary fields in order: owner generation (16 bytes), host-minted
+claim ID (16 bytes), packet ID (16 bytes) and packet SHA-256 (32 bytes).
+The verified host stages its held claim's commitment before returning
+`workbench_admission_held`. The native issuer independently confirms and
+authorizes `{prepared:{conversation_id,click_id,packet_id,packet_sha256,read_scope_id}}`.
+The service matches that tuple to the staged claim on the exact owner
+channel. The issuer does not need the host-minted claim ID. The Transfer
+authorization uses `{transfer:{claim}}` and requires a Transfer commitment.
+These commitments are private to the native handoff.
+
+`child_id` is nullable, with null selecting the parent. `client` is the
+Core 1D `Client` value. Vendor session, turn and child IDs use the existing
+1C vendor ID bounds. The last two are nullable, and a parent always uses
+null for `vendor_child_id`. Require positive evidence from the verified
+parent or child adapter, and confirm the approved vendor session on a
+resume. `member` is Boolean.
+
+1. The host sends `open` after `hello` on the verified owner channel.
+   Use the existing retained launcher from that channel for both launcher
+   fields. The service admits one live connection per owner generation
+   from the qualified host process. An I1 disconnect ends that connection's
+   recording authority. Reconnection cannot take over its challenges or
+   live turns.
+
+2. The native scope owner sends `workbench_recording_authorize` after human
+   confirmation. Transfer authorization precedes the native transfer.
+   Prepared authorization follows staging and precedes Send. Verify the same live
+   launcher object the host verified. The service matches the attested
+   issuer's PID and creation time to the launcher pinned by the host,
+   retains that issuer, and verifies it owns the window and grant used
+   for authorization. Add a native peer pin when the qualified launcher
+   opens W1, and require the same pin for W4 changes used by this path.
+   The current W1 `owner_pid` field is advisory. An unpinned W1/W4
+   session remains valid for its existing reads and cannot authorize
+   recording. If a frontend currently launches the host and holds W4 in
+   different processes, its installed native broker must own both
+   before enabling this path. The VS Code and terminal routes use that
+   native broker.
+
+   The user-started Decision 20 browser helper holds no W4 lease and has
+   no qualifying recording issuer. The host marks recording for each
+   browser helper turn as refused with `recording_peer_unverified`.
+   The 1C Send and its Admin scope admission continue independently.
+   Follow-up for the I3 owner is to qualify a native browser issuer
+   against the same installed service and exact live scope before
+   enabling browser recording.
+
+3. Resolve `window_id` and `lease` in the live Window plane. Match the exact
+   grant generation and `read_scope_id`. Select the single unambiguous
+   recording index and resolve its enabled source roots at the grant revision.
+   Require a granted project with an empty-path subtree membership atom for
+   each admitted root. Return the scope-stale refusal for a grant without
+   projects or without a qualifying root. Prefix and file memberships confer
+   no whole-root recording authority. The issuer reserves the
+   confirmed claim ID and conversation/click pair under the same
+   selection fence as 1C. The service creates one challenge and pushes
+   it to the selected host connection. The issuer receives `authorized`
+   only after `challenge_received`. The host services I1 independently of
+   the issuer's owner-channel call. The issuer may then transfer the
+   identical Transfer claim on the owner channel or send the held Prepared
+   claim. A recording refusal or timeout leaves otherwise valid 1C
+   admission available. The challenge is an independently generated
+   random Incarnation kept on the service and host connection.
+   Its deadline is the earliest of five seconds from creation, grant
+   loss, owner loss, host-channel loss, or service replacement. Neither
+   renewal nor replay moves the five-second deadline.
+
+4. During Send, the host checks and consumes that exact 1C claim. After
+   fixing the receipt and native process owner, and before releasing the
+   first vendor input, it sends `register_turn` with the original
+   commitment. The service verifies the exact attested connection,
+   generation, grant, commitment and fresh process-owner ID. It takes the
+   canonical route, history and cwd from the trusted native admission.
+   In version 1 the verified host connection supplies those values using
+   the required `admitted` object described below. The service then
+   atomically spends the challenge and constructs the native
+   `TurnBinding`. An authenticated register attempt by the bound host
+   spends its challenge even if its payload differs or registration
+   fails. A foreign connection cannot spend it. Keep spent, expired and
+   revoked claim and conversation/click identities fenced for that
+   service instance across owner replacement. Reject a repeated issuer
+   authorization before creating a challenge. Under capacity pressure
+   refuse new authorizations instead of evicting those fences into fresh
+   authority. An exact `read_turn` on the
+   original connection can observe the existing registration after a
+   lost reply. It never creates one. After host or issuer loss a new
+   host needs a new confirmed click.
+
+5. Accept participant updates only on that connection for the exact
+   live session and process owner. Child updates require an authorized
+   existing child process domain under the 1C coordinator rules.
+   `close_turn`, host or launcher loss, grant revocation and service
+   restart retire the live binding. Enforce this liveness again
+   immediately before each append. The registry liveness callback
+   uses retained native state without IPC under its lock. A failed
+   recording operation leaves the existing 1C turn outcome independent.
+   The host reports recording unavailable after a bounded refusal or timeout.
+
+The exact `register_turn` body also requires
+`admitted:{client,working_directory,expected_vendor_session_id}`.
+`client` uses Core 1D `Client`. `working_directory` is the canonical
+absolute path from the receipt's validated claim binding. The expected
+vendor session is null for fresh history and the exact approved vendor ID
+for Resume. The trusted host supplies this projection of the claim it
+consumed. Issuer confirmation and the wire commitment bind it without
+retaining the claim body on I1.
+
+### Hook membership
+
+The hook still sends the existing I1 hook request to the ordinary control
+listener. Retain the OS-attested peer before decoding it, qualify the
+hook image and receipt version using the installed-pair rule, and choose
+the exact live session and parent or child from positive vendor
+correlation. Match both participants' live authority before issuing
+`check_hook_membership`. The service generates a fresh `membership_id`
+and pins it to the retained process object, original hook operation and
+request bytes, session, process owner, participant and original host
+connection. Allow one outstanding membership check per host. The check
+expires with the original hook deadline or one second after issuance,
+whichever comes first.
+
+The service retains the hook's `WindowsPipePeer` and its owned handle until
+the reply or deadline. The host opens `hook_pid` with
+`PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE`. Verify `GetProcessId`,
+the exact `hook_creation_filetime`, current-user SID and running state on
+that handle. Check `IsProcessInJob` against the exact parent or child Job,
+then close the handle. Return `member: false` on any failure. The host never
+opens the service with `PROCESS_DUP_HANDLE`. The service holds no Job handle.
+Membership in the shared turn tree cannot stand in for the requested Job.
+
+Accept only the first timely reply on the bound connection for that
+request. Recheck hook process and turn liveness and the same grant under
+the original append admission. Append only on a positive membership
+result. A late or repeated reply cannot authorize another append. A
+foreign Job member or unqualified old image leaves the hook unbound and
+uses the existing ordinary hook response for its route.
+
+### Refusals and mixed versions
+
+The private refusal reply body is `refused{code,retryable}`. In version 1,
+`retryable` is always false for the same request. Close unauthenticated
+pipes before decoding. A malformed authenticated frame closes the
+connection. On its first authenticated frame an unsupported schema may
+be refused by a version 1 peer using `recording_protocol_unsupported`
+when a canonical request ID can be recovered. A missing endpoint or reply
+also leaves recording unavailable. Never retry via a public or older route.
+Check the requesting peer and connection before looking up the original
+deadline. For the bound host a spent or unknown challenge is stale, a
+challenge revoked by a changed grant returns scope stale, and an unused
+challenge past its deadline is expired.
+
+| Code | Admission condition |
+| --- | --- |
+| `recording_protocol_unsupported` | Unsupported version or missing private protocol. |
+| `recording_peer_unverified` | Wrong native host, launcher, issuer, connection or service instance. Return this before disclosing challenge state. |
+| `recording_scope_stale` | No live peer-pinned Window grant, changed generation or scope digest, or no unambiguous admitted index. |
+| `recording_binding_mismatch` | Changed commitment, click, process owner, participant or resume identity, or an invalid native registration. |
+| `recording_challenge_expired` | A deadline elapsed for the original peer and challenge. |
+| `recording_challenge_stale` | Missing, spent or revoked challenge. |
+| `recording_image_unsupported` | Image provenance or supported version proof is absent. |
+| `recording_process_outside_job` | No positive proof for the exact requested Job. |
+| `recording_capacity` | The live reservation, challenge, membership or fenced identity capacity is exhausted. |
+
+Use these codes internally for unbound hooks. The ordinary hook reply keeps
+its existing shape and remains silent under the recording adapter contract.
+An older compatible hook may still contribute an ordinary observation
+when the exact image, original request, live binding and Job are proven.
+A legacy receipt alone grants no Workbench binding. Fenced receipt version
+mismatch admits only the existing ordinary behavior where permitted.
+Keep private challenges, commitments, grant proofs and process handles
+out of renderer, hook, Admin and MCP frames, stdout, public trail and
+logs.
+
+Qualify mixed pairs by their installed image and
+actual wire behavior before adding them to a supported route. The
+[Rust-emitted proposal vectors](../../../../fixtures/split/i1/workbench_recording_proposal.json)
+cover the frame shapes and expected security outcomes.
+
 ## Acceptance evidence
 
 Exercise an isolated component installation with two concurrent owners and

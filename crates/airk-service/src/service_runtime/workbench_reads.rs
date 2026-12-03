@@ -12,7 +12,9 @@ use crate::workbench_records::reads::{Caller, Scope};
 use airk_core::{
     agent_scope::CatalogListing,
     identity::Sha256Digest,
-    index_catalog::{CatalogRevision, IndexId, PathScope, SourceRootId},
+    index_catalog::{
+        CatalogRevision, IndexId, Membership, PathScope, QueryProjectId, SourceRootId,
+    },
     service::ControlResponse,
     workbench_records::reads::{
         READ_WORK_TOOL, ReadRefusal, TrailQuery, TrailQueryResult, WorkList, WorkListProject,
@@ -30,6 +32,20 @@ pub(super) struct Admission<'a> {
     pub revision: CatalogRevision,
     pub caller: Caller,
     pub related: RelatedScope<'a>,
+}
+
+pub(super) fn whole_membership_roots<'a>(
+    index: IndexId,
+    projects: &[QueryProjectId],
+    memberships: impl IntoIterator<Item = &'a Membership>,
+) -> BTreeSet<SourceRootId> {
+    memberships
+        .into_iter()
+        .filter(|member| member.index_id == index && projects.contains(&member.project_id))
+        .flat_map(|member| &member.scope)
+        .filter(|atom| atom.kind == PathScope::Subtree && atom.path.is_empty())
+        .map(|atom| atom.source_root_id)
+        .collect()
 }
 
 pub(super) async fn call(
@@ -97,17 +113,12 @@ pub(super) async fn call(
     {
         // The 1D read contracts admit entire roots. A prefix or file grant
         // never authorizes the rest of that root or its unlocated prose.
-        roots.retain(|root| {
-            admission.listing.memberships.iter().any(|membership| {
-                membership.index_id == *index
-                    && grant.selection.project_ids.contains(&membership.project_id)
-                    && membership.scope.iter().any(|atom| {
-                        atom.source_root_id == *root
-                            && atom.kind == PathScope::Subtree
-                            && atom.path.is_empty()
-                    })
-            })
-        });
+        let whole = whole_membership_roots(
+            *index,
+            &grant.selection.project_ids,
+            &admission.listing.memberships,
+        );
+        roots.retain(|root| whole.contains(root));
         if roots.is_empty() {
             return Err(SelectionRead::Refused("scoped_read_unavailable"));
         }

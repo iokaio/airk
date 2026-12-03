@@ -61,6 +61,15 @@ The same-user local transport between `airk` and its clients:
 - `endpoint::process_handle_user` (Windows) reads the user SID of a retained
   process handle. The caller owns peer and process-lifetime verification.
   The SID read uses that exact handle and requires no PID lookup.
+- `Listener::accept_attested` (Windows) captures the connected pipe's
+  client PID before decoding any frame. It opens a non-inheritable process
+  handle with query and wait rights, verifies the SID on that handle,
+  checks creation time against the admission observation and rechecks
+  the pipe's client PID. `WindowsPipePeer` retains the handle and supplies
+  process identity, liveness and the OS-reported image path for an
+  admission owner. The path observation alone grants no image or job
+  membership authority. The ordinary `accept` method keeps its existing
+  same-user contract.
 - `frame`: the 4-byte big-endian length-prefixed JSON codec shared by the
   control, query and session protocols.
 - `control`: one framed I1 control request per connection with bounded

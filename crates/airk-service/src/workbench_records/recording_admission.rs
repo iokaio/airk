@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Single-instance admission for the private Workbench recording endpoint.
+use airk_core::{
+    identity::Incarnation,
+    index_catalog::{IndexId, SourceRootId},
+    service::WindowLease,
+    workbench_records::WorkbenchId,
+};
+use airk_ipc::workbench_recording::{
+    Authorization, CHALLENGE_TIMEOUT, Claim, Code, Commitment, FileTime,
+};
+use both::*;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Instant,
+};
+
+mod both {
+    pub(super) use Code::{
+        RecordingBindingMismatch, RecordingCapacity, RecordingChallengeExpired,
+        RecordingChallengeStale, RecordingPeerUnverified, RecordingScopeStale,
+    };
+    use airk_ipc::workbench_recording::Code;
+}
+
+const MAX_HOSTS: usize = 64;
+const MAX_FENCES: usize = 4096;
+type Click = (WorkbenchId, WorkbenchId);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ProcessIdentity {
+    pub pid: u32,
+    pub creation: FileTime,
+}
+
+impl ProcessIdentity {
+    pub fn from_peer(peer: &airk_ipc::endpoint::WindowsPipePeer) -> Self {
+        Self {
+            pid: peer.pid(),
+            creation: FileTime(peer.created_filetime()),
+        }
+    }
+
+    fn valid(self) -> bool {
+        self.pid != 0 && self.creation.0 != 0
+    }
+}
+
+/// Resolved by the scope owner while pinning the lease, grant and catalog.
+pub(crate) struct LiveGrant {
+    pub index: IndexId,
+    pub roots: BTreeSet<SourceRootId>,
+    pub live: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
+pub(crate) struct WindowAuthorization<'a> {
+    pub issuer: ProcessIdentity,
+    pub window_id: Incarnation,
+    pub lease: &'a WindowLease,
+    pub claim: Claim,
+}
+
+struct Host {
+    connection: Incarnation,
+    launcher: ProcessIdentity,
+    prepared: BTreeMap<Click, Claim>,
+    challenges: usize,
+}
+
+struct Challenge {
+    generation: Incarnation,
+    connection: Incarnation,
+    claim: Claim,
+    expires: Instant,
+    ready: bool,
+    grant: LiveGrant,
+}
+
+pub(crate) struct Admission {
+    hosts: BTreeMap<Incarnation, Host>,
+    owner_fences: BTreeSet<Incarnation>,
+    claim_fences: BTreeSet<Incarnation>,
+    click_fences: BTreeSet<Click>,
+    challenge_fences: BTreeSet<Incarnation>,
+    challenges: BTreeMap<Incarnation, Challenge>,
+}
+
+impl Admission {
+    pub fn new() -> Self {
+        Self {
+            hosts: BTreeMap::new(),
+            owner_fences: BTreeSet::new(),
+            claim_fences: BTreeSet::new(),
+            click_fences: BTreeSet::new(),
+            challenge_fences: BTreeSet::new(),
+            challenges: BTreeMap::new(),
+        }
+    }
+
+    /// The listener admits installed image, OS identity and instance before this call.
+    pub fn open(
+        &mut self,
+        generation: Incarnation,
+        connection: Incarnation,
+        launcher: ProcessIdentity,
+    ) -> Result<(), Code> {
+        if zero(generation)
+            || zero(connection)
+            || !launcher.valid()
+            || self.owner_fences.contains(&generation)
+            || self
+                .hosts
+                .values()
+                .any(|host| host.connection == connection)
+        {
+            return Err(RecordingPeerUnverified);
+        }
+        if self.hosts.len() >= MAX_HOSTS || self.owner_fences.len() >= MAX_FENCES {
+            return Err(RecordingCapacity);
+        }
+        self.owner_fences.insert(generation);
+        self.hosts.insert(
+            generation,
+            Host {
+                connection,
+                launcher,
+                prepared: BTreeMap::new(),
+                challenges: 0,
+            },
+        );
+        Ok(())
+    }
+
+    fn host(
+        &mut self,
+        generation: Incarnation,
+        connection: Incarnation,
+    ) -> Result<&mut Host, Code> {
+        self.hosts
+            .get_mut(&generation)
+            .filter(|host| host.connection == connection)
+            .ok_or(RecordingPeerUnverified)
+    }
+
+    pub fn stage(
+        &mut self,
+        generation: Incarnation,
+        connection: Incarnation,
+        claim: Claim,
+    ) -> Result<(), Code> {
+        validate_claim(claim)?;
+        if !claim.matches_prepared(generation)
+            || self.claim_fences.contains(&claim.claim_id)
+            || self.click_fences.contains(&claim.key())
+        {
+            return Err(RecordingBindingMismatch);
+        }
+        let host = self.host(generation, connection)?;
+        if host.prepared.len() >= 64 {
+            return Err(RecordingCapacity);
+        }
+        if host.prepared.contains_key(&claim.key())
+            || host
+                .prepared
+                .values()
+                .any(|held| held.claim_id == claim.claim_id)
+        {
+            return Err(RecordingChallengeStale);
+        }
+        host.prepared.insert(claim.key(), claim);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn authorize(
+        &mut self,
+        generation: Incarnation,
+        issuer: ProcessIdentity,
+        window_id: Incarnation,
+        lease: &WindowLease,
+        authorization: Authorization,
+        challenge: Incarnation,
+        now: Instant,
+        resolve: impl FnOnce(WindowAuthorization<'_>) -> Result<LiveGrant, Code>,
+    ) -> Result<(Incarnation, Claim), Code> {
+        let host = self
+            .hosts
+            .get_mut(&generation)
+            .filter(|host| host.launcher == issuer)
+            .ok_or(RecordingPeerUnverified)?;
+        if zero(window_id) || zero(challenge) || self.challenge_fences.contains(&challenge) {
+            return Err(RecordingBindingMismatch);
+        }
+        if host.challenges >= 32 || self.click_fences.len() >= MAX_FENCES {
+            return Err(RecordingCapacity);
+        }
+        let claim = match authorization {
+            Authorization::Transfer { claim }
+                if matches!(claim.commitment, Commitment::Transfer { .. }) =>
+            {
+                claim
+            }
+            Authorization::Prepared {
+                conversation_id,
+                click_id,
+                packet_id,
+                packet_sha256,
+                read_scope_id,
+            } => *host
+                .prepared
+                .get(&(conversation_id, click_id))
+                .filter(|held| {
+                    held.packet_id == packet_id
+                        && held.packet_sha256 == packet_sha256
+                        && held.read_scope_id == read_scope_id
+                })
+                .ok_or(RecordingBindingMismatch)?,
+            _ => return Err(RecordingBindingMismatch),
+        };
+        validate_claim(claim)?;
+        if self.claim_fences.contains(&claim.claim_id) || self.click_fences.contains(&claim.key()) {
+            return Err(RecordingChallengeStale);
+        }
+        let grant = resolve(WindowAuthorization {
+            issuer,
+            window_id,
+            lease,
+            claim,
+        })?;
+        if grant.roots.is_empty() || !(grant.live)() {
+            return Err(RecordingScopeStale);
+        }
+
+        host.prepared.remove(&claim.key());
+        host.challenges += 1;
+        let connection = host.connection;
+        self.claim_fences.insert(claim.claim_id);
+        self.click_fences.insert(claim.key());
+        self.challenge_fences.insert(challenge);
+        self.challenges.insert(
+            challenge,
+            Challenge {
+                generation,
+                connection,
+                claim,
+                expires: now + CHALLENGE_TIMEOUT,
+                ready: false,
+                grant,
+            },
+        );
+        Ok((connection, claim))
+    }
+
+    pub fn settle_delivery(
+        &mut self,
+        id: Incarnation,
+        accepted: bool,
+        now: Instant,
+    ) -> Result<(), Code> {
+        let challenge = self
+            .challenges
+            .get_mut(&id)
+            .ok_or(RecordingChallengeStale)?;
+        let refusal = if !accepted || challenge.ready {
+            RecordingChallengeStale
+        } else if !(challenge.grant.live)() {
+            RecordingScopeStale
+        } else if now >= challenge.expires {
+            RecordingChallengeExpired
+        } else {
+            challenge.ready = true;
+            return Ok(());
+        };
+        let generation = challenge.generation;
+        self.challenges.remove(&id);
+        if let Some(host) = self.hosts.get_mut(&generation) {
+            host.challenges -= 1;
+        }
+        Err(refusal)
+    }
+
+    pub fn consume(
+        &mut self,
+        generation: Incarnation,
+        connection: Incarnation,
+        id: Incarnation,
+        claim: Claim,
+        now: Instant,
+    ) -> Result<LiveGrant, Code> {
+        self.host(generation, connection)?;
+        let challenge = self.challenges.get(&id).ok_or(RecordingChallengeStale)?;
+        if challenge.generation != generation || challenge.connection != connection {
+            return Err(RecordingPeerUnverified);
+        }
+        let pending = self.challenges.remove(&id).ok_or(RecordingChallengeStale)?;
+        if let Some(host) = self.hosts.get_mut(&generation) {
+            host.challenges -= 1;
+        }
+        if !(pending.grant.live)() {
+            return Err(RecordingScopeStale);
+        }
+        if now >= pending.expires {
+            return Err(RecordingChallengeExpired);
+        }
+        if !pending.ready {
+            return Err(RecordingChallengeStale);
+        }
+        if pending.claim != claim {
+            return Err(RecordingBindingMismatch);
+        }
+        Ok(pending.grant)
+    }
+
+    pub fn close(&mut self, generation: Incarnation, connection: Incarnation) {
+        if self.host(generation, connection).is_ok() {
+            self.hosts.remove(&generation);
+            self.challenges
+                .retain(|_, entry| entry.connection != connection);
+        }
+    }
+}
+
+fn zero(id: Incarnation) -> bool {
+    id.as_bytes() == &[0; 16]
+}
+
+fn validate_claim(claim: Claim) -> Result<(), Code> {
+    if zero(claim.claim_id) || zero(claim.packet_id) {
+        return Err(RecordingBindingMismatch);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

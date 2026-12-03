@@ -36,6 +36,8 @@ mod native_admin;
 mod open_reads;
 mod policy_writer;
 mod record_transfer;
+#[cfg(windows)]
+mod recording;
 mod registration;
 mod resolve;
 mod scope_grant;
@@ -116,6 +118,8 @@ struct State {
     workbench_reads: crate::workbench_records::reads::Owner,
     browser_workbench: browser_workbench::Registry,
     record_transfer_reviews: record_transfer::Reviews,
+    #[cfg(windows)]
+    recording: std::sync::OnceLock<Arc<recording::Recording>>,
 }
 
 /// The system clock in Unix milliseconds, as the planes read it.
@@ -417,7 +421,15 @@ where
     Ok(None)
 }
 
-async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
+async fn connection(
+    mut stream: Stream,
+    state: Arc<State>,
+    #[cfg(windows)] peer: Option<local_ipc::WindowsPipePeer>,
+) -> Result<()> {
+    #[cfg(windows)]
+    let peer = peer.map(Arc::new);
+    #[cfg(windows)]
+    let hook_deadline = Instant::now() + Duration::from_secs(5);
     let Some((request, length)): Option<(ControlRequest, usize)> = local_ipc::read_message_sized(
         &mut stream,
         Duration::from_secs(5),
@@ -594,6 +606,50 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
             ControlMethod::WorkbenchRecordsOwner { request } => {
                 record_transfer::respond(state.clone(), request).await
             }
+            #[cfg(windows)]
+            ControlMethod::WindowOpen { label, owner_pid } => {
+                let (response, shutdown) = canonical_control(
+                    state.clone(),
+                    ControlMethod::WindowOpen { label, owner_pid },
+                    None,
+                    delivery_context.clone(),
+                )
+                .await?;
+                if let (
+                    ControlResponse::WindowOpened {
+                        window_id, lease, ..
+                    },
+                    Some(peer),
+                ) = (&response, &peer)
+                    && let Ok(mut windows) = state.windows.lock()
+                {
+                    windows.pin_recording_peer(*window_id, lease, peer.clone());
+                }
+                debug_assert!(!shutdown);
+                response
+            }
+            #[cfg(windows)]
+            ControlMethod::WindowScopeGrant {
+                window_id,
+                lease,
+                selection,
+            } => {
+                if let Ok(mut windows) = state.windows.lock() {
+                    windows.check_recording_grant_peer(window_id, &lease, peer.as_deref());
+                }
+                canonical_control(
+                    state.clone(),
+                    ControlMethod::WindowScopeGrant {
+                        window_id,
+                        lease,
+                        selection,
+                    },
+                    None,
+                    delivery_context.clone(),
+                )
+                .await?
+                .0
+            }
             ControlMethod::AgentSettingsApplyOwner { request } => {
                 agent_hooks::settings_apply(&request, true)
             }
@@ -612,6 +668,12 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
                     agent_hooks::command_receipts_enabled(),
                 ) {
                     Ok(qualified) => {
+                        #[cfg(windows)]
+                        if let (Some(recording), Some(peer), Some(receipt)) =
+                            (state.recording.get(), peer.as_deref(), qualified.as_ref())
+                        {
+                            recording.hook(peer, receipt, hook_deadline).await;
+                        }
                         if qualified.is_none() {
                             event.command_result = None;
                         }
@@ -1861,8 +1923,12 @@ async fn serve_owned(
         workbench_reads: crate::workbench_records::reads::Owner::new()?,
         browser_workbench: browser_workbench::Registry::default(),
         record_transfer_reviews: record_transfer::Reviews::default(),
+        #[cfg(windows)]
+        recording: std::sync::OnceLock::new(),
         _answer_jobs: answer_jobs,
     });
+    #[cfg(windows)]
+    let _recording = recording::Recording::start(&state).ok();
     agent_hooks::install_settings(&state.control_root);
     #[cfg(feature = "local-inference")]
     if let Some(owner) = &state.arbiter {
@@ -1917,7 +1983,12 @@ async fn serve_owned(
                 outcome??;
                 anyhow::bail!("HTTP owner exited before service shutdown");
             },
-            stream = listener.accept() => {
+            stream = async {
+                #[cfg(windows)]
+                { listener.accept_observed().await }
+                #[cfg(not(windows))]
+                { listener.accept().await }
+            } => {
                 let stream = match stream {
                     Ok(stream) => stream,
                     Err(error) if error.downcast_ref::<local_ipc::PeerRejected>().is_some() => {
@@ -1925,11 +1996,13 @@ async fn serve_owned(
                     },
                     Err(error) => return Err(error),
                 };
+                #[cfg(windows)]
+                let (stream, peer) = stream;
                 if let Ok(permit) = admission.clone().try_acquire_owned() {
                     let state = state.clone();
                     let connection_log=log.clone();
                     connections.spawn(async move { let _permit = permit;
-                        let result=connection(stream, state).await;
+                        let result=connection(stream, state, #[cfg(windows)] peer).await;
                         if result.is_err(){connection_log.record(airk_core::service_logs::LogKind::ConnectionFailed,None,None);}
                         result
                     });

@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Private Workbench recording frames shared by the native service and host.
+use airk_core::{
+    identity::{Incarnation, Sha256Digest, framed_digest},
+    service::WindowLease,
+    workbench_records::{Client, WorkbenchId},
+};
+use serde::{Deserialize, Serialize};
+
+mod channel;
+pub use channel::{Channel, Opening};
+#[cfg(windows)]
+mod client;
+#[cfg(windows)]
+pub use client::{authorize, connect_verified};
+
+pub const ROLE: &str = "workbench-recording";
+pub const MAX_FRAME_BYTES: usize = 65_536;
+pub const CHALLENGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+pub const HOOK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+pub enum Schema {
+    #[serde(rename = "airk.workbench.recording/1")]
+    V1,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestFrame {
+    pub schema: Schema,
+    pub id: Incarnation,
+    pub request: Request,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplyFrame {
+    pub schema: Schema,
+    pub id: Incarnation,
+    pub reply: Reply,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum Frame {
+    Request(Box<RequestFrame>),
+    Reply(ReplyFrame),
+}
+
+impl RequestFrame {
+    pub fn new(id: Incarnation, request: Request) -> Self {
+        Self {
+            schema: Schema::V1,
+            id,
+            request,
+        }
+    }
+}
+impl ReplyFrame {
+    pub fn new(id: Incarnation, reply: Reply) -> Self {
+        Self {
+            schema: Schema::V1,
+            id,
+            reply,
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Request {
+    Open {
+        expected_instance: Incarnation,
+        owner_generation: Incarnation,
+        launcher_pid: u32,
+        launcher_creation_filetime: FileTime,
+    },
+    StagePrepared {
+        claim: Claim,
+    },
+    WorkbenchRecordingAuthorize {
+        expected_instance: Incarnation,
+        window_id: Incarnation,
+        lease: WindowLease,
+        owner_generation: Incarnation,
+        authorization: Authorization,
+    },
+    TurnChallenge {
+        challenge_id: Incarnation,
+        claim_id: Incarnation,
+        conversation_id: WorkbenchId,
+        click_id: WorkbenchId,
+    },
+    RegisterTurn {
+        challenge_id: Incarnation,
+        process_owner_id: Incarnation,
+        claim: Claim,
+        admitted: Admitted,
+    },
+    ReadTurn {
+        conversation_id: WorkbenchId,
+        click_id: WorkbenchId,
+        process_owner_id: Incarnation,
+    },
+    BindParticipant {
+        session_id: WorkbenchId,
+        #[serde(deserialize_with = "nullable")]
+        child_id: Option<WorkbenchId>,
+        client: Client,
+        vendor_session_id: String,
+        #[serde(deserialize_with = "nullable")]
+        vendor_turn_id: Option<String>,
+        #[serde(deserialize_with = "nullable")]
+        vendor_child_id: Option<String>,
+    },
+    CloseTurn {
+        session_id: WorkbenchId,
+    },
+    CheckHookMembership {
+        membership_id: Incarnation,
+        session_id: WorkbenchId,
+        process_owner_id: Incarnation,
+        #[serde(deserialize_with = "nullable")]
+        child_id: Option<WorkbenchId>,
+        hook_pid: u32,
+        hook_creation_filetime: FileTime,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Reply {
+    Opened {},
+    PreparedStaged {},
+    Authorized {},
+    ChallengeReceived {},
+    TurnRegistered { session_id: WorkbenchId },
+    ParticipantBound {},
+    TurnClosed {},
+    HookMembership { member: bool },
+    Refused { code: Code, retryable: bool },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Code {
+    RecordingProtocolUnsupported,
+    RecordingPeerUnverified,
+    RecordingScopeStale,
+    RecordingBindingMismatch,
+    RecordingChallengeExpired,
+    RecordingChallengeStale,
+    RecordingImageUnsupported,
+    RecordingProcessOutsideJob,
+    RecordingCapacity,
+}
+
+impl From<Code> for Reply {
+    fn from(code: Code) -> Self {
+        Self::Refused {
+            code,
+            retryable: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Claim {
+    pub claim_id: Incarnation,
+    pub conversation_id: WorkbenchId,
+    pub click_id: WorkbenchId,
+    pub packet_id: Incarnation,
+    pub packet_sha256: Sha256Digest,
+    pub read_scope_id: Sha256Digest,
+    pub commitment: Commitment,
+}
+
+impl Claim {
+    pub fn key(self) -> (WorkbenchId, WorkbenchId) {
+        (self.conversation_id, self.click_id)
+    }
+
+    pub fn matches_prepared(self, owner: Incarnation) -> bool {
+        self.commitment
+            == Commitment::prepared(owner, self.claim_id, self.packet_id, self.packet_sha256)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Commitment {
+    Transfer { claim_transfer_sha256: Sha256Digest },
+    Prepared { prepared_sha256: Sha256Digest },
+}
+
+impl Commitment {
+    pub fn prepared(
+        owner: Incarnation,
+        claim_id: Incarnation,
+        packet_id: Incarnation,
+        packet_sha256: Sha256Digest,
+    ) -> Self {
+        Self::Prepared {
+            prepared_sha256: framed_digest(
+                b"airk.workbench.recording-prepared/1",
+                &[
+                    owner.as_bytes(),
+                    claim_id.as_bytes(),
+                    packet_id.as_bytes(),
+                    packet_sha256.as_bytes(),
+                ],
+            ),
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Authorization {
+    Transfer {
+        claim: Claim,
+    },
+    Prepared {
+        conversation_id: WorkbenchId,
+        click_id: WorkbenchId,
+        packet_id: Incarnation,
+        packet_sha256: Sha256Digest,
+        read_scope_id: Sha256Digest,
+    },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Admitted {
+    pub client: Client,
+    pub working_directory: String,
+    #[serde(deserialize_with = "nullable")]
+    pub expected_vendor_session_id: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct FileTime(pub u64);
+
+impl TryFrom<String> for FileTime {
+    type Error = &'static str;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let time = value.parse::<u64>().map_err(|_| "invalid FILETIME")?;
+        if time == 0 || time.to_string() != value {
+            return Err("invalid FILETIME");
+        }
+        Ok(Self(time))
+    }
+}
+
+impl From<FileTime> for String {
+    fn from(value: FileTime) -> Self {
+        value.0.to_string()
+    }
+}
+
+fn nullable<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<T>, D::Error> {
+    Option::deserialize(input)
+}

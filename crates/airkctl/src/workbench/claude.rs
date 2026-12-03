@@ -230,7 +230,7 @@ struct PendingWrite {
 
 pub(super) struct Link {
     child: AtomicJobChild,
-    job: ChildJob,
+    job: std::sync::Arc<ChildJob>,
     tx: SyncSender<PendingWrite>,
     rx: Receiver<Event>,
     _profile: Option<std::sync::Arc<tempfile::TempDir>>,
@@ -296,11 +296,15 @@ impl Link {
             })?;
         Ok(Self {
             child,
-            job,
+            job: std::sync::Arc::new(job),
             tx: writer,
             rx: reader,
             _profile: launch.profile.clone(),
         })
+    }
+
+    pub fn job_observer(&self) -> std::sync::Weak<ChildJob> {
+        std::sync::Arc::downgrade(&self.job)
     }
 
     pub fn enqueue(&self, frame: Value, response_id: Option<String>) -> bool {

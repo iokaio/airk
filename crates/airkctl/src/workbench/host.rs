@@ -9,6 +9,7 @@ use super::{
         Request, RequestFrame, SendTurn, StopStatus, Terminal, TurnKind, TurnSnapshot, Uncertain,
         new_id,
     },
+    recording::{self, RecordedTurn, Recorder},
 };
 use crate::contract::{
     MAX_BUFFERED_EVENT_BYTES, MAX_BUFFERED_EVENTS, MAX_REQUEST_FRAME_BYTES,
@@ -27,6 +28,7 @@ use airk_core::{
     workbench_packet::{MAX_TURN_REQUEST_JSON_BYTES, TurnRequest},
 };
 use airk_ipc::frame::{read_frame_limited, write_frame_limited};
+use airk_ipc::workbench_recording::Code as RecordingRefusal;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -283,6 +285,8 @@ struct Host<'a> {
     claims: Claims,
     previews: Previews,
     preview_adapter: PreviewAdapter,
+    recording: Result<Option<Recorder>, RecordingRefusal>,
+    recording_claims: BTreeMap<TurnKey, airk_ipc::workbench_recording::Claim>,
     turns: BTreeMap<TurnKey, Turn>,
     outcomes: Vec<Value>,
 }
@@ -297,8 +301,11 @@ impl<'a> Host<'a> {
         channel: OwnerChannel,
         admission: &'a NativeAdmission<'a>,
     ) -> Result<Self, Refusal> {
+        let owner_id = new_id()?;
         Ok(Self {
-            owner_id: new_id()?,
+            owner_id,
+            recording: Ok(None),
+            recording_claims: BTreeMap::new(),
             channel,
             bound_kind: None,
             lease: Instant::now() + Duration::from_millis(OWNER_LEASE_MS),
@@ -334,6 +341,10 @@ impl<'a> Host<'a> {
         }
     }
 
+    fn recorder(&self) -> Option<&Recorder> {
+        self.recording.as_ref().ok().and_then(Option::as_ref)
+    }
+
     fn settled(&self) -> bool {
         self.turns.values().all(|turn| turn.link.is_none())
     }
@@ -346,6 +357,22 @@ impl<'a> Host<'a> {
         self.claims.expire(now);
         for turn in self.turns.values_mut() {
             turn.tick(now, &mut self.outcomes);
+            if let Ok(Some(recorder)) = &self.recording
+                && let Ok(Some(recorded)) = &mut turn.recorded
+            {
+                if turn.link.is_none() && turn.snapshot.phase != Phase::Admitted {
+                    if recorder.close(recorded) {
+                        turn.recorded = Ok(None);
+                    }
+                } else {
+                    recorder.observe(
+                        recorded,
+                        turn.link.as_ref(),
+                        turn.snapshot.vendor_session_id.as_deref(),
+                        turn.snapshot.vendor_turn_id.as_deref(),
+                    );
+                }
+            }
         }
     }
 
@@ -384,6 +411,14 @@ impl<'a> Host<'a> {
                     owner_kind,
                 } if self.channel.accepts(owner_kind) => {
                     self.bound_kind = Some(owner_kind);
+                    self.recording = match self.channel {
+                        OwnerChannel::NativeStdio(peer) => Ok(Recorder::start(self.owner_id, peer)),
+                        OwnerChannel::BrowserHelper => {
+                            Err(RecordingRefusal::RecordingPeerUnverified)
+                        }
+                        #[cfg(test)]
+                        OwnerChannel::Fixture(_) => Ok(None),
+                    };
                     self.lease = now + Duration::from_millis(OWNER_LEASE_MS);
                     let lease_ms = self.deadline().map_or(0, |_| OWNER_LEASE_MS);
                     json!({"status":"hello","protocol":OWNER_PROTOCOL,"owner_id":self.owner_id,"lease_ms":lease_ms})
@@ -411,7 +446,9 @@ impl<'a> Host<'a> {
                 clients: acp::picker_clients(),
             }),
             Request::PrepareTurn(input) => self.preview(*input),
-            Request::WorkbenchAdmissionClaim(control) => self.admission_claim(*control, now),
+            Request::WorkbenchAdmissionClaim(control) => {
+                self.admission_claim(*control, &frame.request, now)
+            }
             Request::Send(send) => self.send(*send, now),
             Request::Read {
                 conversation_id,
@@ -483,6 +520,7 @@ impl<'a> Host<'a> {
     fn admission_claim(
         &mut self,
         control: WorkbenchAdmissionControl,
+        raw: &serde_json::value::RawValue,
         now: Instant,
     ) -> Result<Value, Refusal> {
         let owner = self.selection_owner()?;
@@ -495,8 +533,15 @@ impl<'a> Host<'a> {
                 if owner != SelectionOwnerKind::Window {
                     return Err("workbench_owner_unverified");
                 }
+                let recording_claim = self
+                    .recorder()
+                    .and_then(|_| recording::transfer(&claim, raw));
                 self.claims
                     .hold(*claim, self.owner_id, expires_at_ms, deadline, now, owner)?;
+                if let Some(claim) = recording_claim {
+                    self.recording_claims
+                        .insert((claim.conversation_id.into(), claim.click_id.into()), claim);
+                }
                 Ok(json!({"status":"workbench_admission_held"}))
             }
             WorkbenchAdmissionControl::Prepared {
@@ -512,6 +557,7 @@ impl<'a> Host<'a> {
                     packet_id,
                     *current_scope,
                 )?;
+                let recording_claim = self.recorder().and_then(|_| recording::prepared(&claim));
                 self.claims.hold(
                     claim,
                     self.owner_id,
@@ -521,6 +567,11 @@ impl<'a> Host<'a> {
                     owner,
                 )?;
                 self.previews.remove(conversation_id);
+                if let (Some(recorder), Some(claim)) = (self.recorder(), recording_claim) {
+                    recorder.stage(claim);
+                    self.recording_claims
+                        .insert((conversation_id, click_id), claim);
+                }
                 Ok(json!({"status":"workbench_admission_held"}))
             }
             WorkbenchAdmissionControl::ScopeChanged {
@@ -531,6 +582,8 @@ impl<'a> Host<'a> {
                     return Err("workbench_owner_unverified");
                 }
                 self.claims.scope_changed(conversation_id);
+                self.recording_claims
+                    .retain(|(conversation, _), _| *conversation != conversation_id);
                 self.previews.remove(conversation_id);
                 Ok(json!({"status":"workbench_admission_revoked"}))
             }
@@ -565,8 +618,20 @@ impl<'a> Host<'a> {
         if input.allow_subagents {
             return Err("workbench_subagents_off");
         }
+        let recording_claim = self.recording_claims.remove(&key);
         let prepared = self.prepare(&input, now)?;
-        let turn = Turn::admit(self.owner_id, input, prepared, now)?;
+        let mut turn = Turn::admit(self.owner_id, input, prepared, now)?;
+        turn.recorded = match &self.recording {
+            Ok(recorder) => {
+                Ok(recorder
+                    .as_ref()
+                    .zip(recording_claim)
+                    .and_then(|(recorder, claim)| {
+                        recorder.register(claim, &turn.snapshot.receipt, &turn.cwd)
+                    }))
+            }
+            Err(refusal) => Err(*refusal),
+        };
         let initial = turn.reply();
         self.turns.insert(key, turn);
         Ok(initial)
@@ -655,6 +720,7 @@ struct Turn {
     input: SendTurn,
     snapshot: TurnSnapshot,
     prepared: Option<Launch>,
+    recorded: Result<Option<RecordedTurn>, RecordingRefusal>,
     link: Option<Link>,
     acp: Option<acp::Session>,
     cwd: PathBuf,
@@ -711,6 +777,7 @@ impl Turn {
             cwd: prepared.launch.cwd.clone(),
             acp: prepared.launch.acp.map(acp::Session::new),
             prepared: Some(prepared.launch),
+            recorded: Ok(None),
             link: None,
             approval: None,
             answer: None,

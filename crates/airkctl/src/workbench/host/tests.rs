@@ -1256,7 +1256,7 @@ fn preview_claim_and_send_keeps_the_exact_cli_attachment() {
 }
 
 #[test]
-fn browser_helper_preview_and_send_keeps_the_exact_cli_attachment() {
+fn browser_helper_refuses_recording_and_sends_the_exact_frozen_attachment() {
     assert_preview_and_send(OwnerKind::BrowserPage, "browser_page", "admin");
 }
 
@@ -1264,7 +1264,11 @@ fn assert_preview_and_send(kind: OwnerKind, wire_kind: &str, selection_owner: &s
     use crate::contract::workbench_owner::WorkbenchOwnerReply;
 
     let root = tempfile::tempdir().unwrap();
-    let mut host = Host::new(kind, &pending_packet_owner).unwrap();
+    let channel = match kind {
+        OwnerKind::BrowserPage => OwnerChannel::BrowserHelper,
+        _ => OwnerChannel::Fixture(kind),
+    };
+    let mut host = Host::with_channel(channel, &pending_packet_owner).unwrap();
     host.preview_adapter = PreviewAdapter {
         binding: fixture_preview_binding,
         launch: |binding| Ok(prepare(Path::new(&binding.working_directory), "preview-echo").launch),
@@ -1310,6 +1314,15 @@ fn assert_preview_and_send(kind: OwnerKind, wire_kind: &str, selection_owner: &s
     );
     assert!(host.turns.is_empty(), "claim started a vendor turn");
     let sent = request(&mut host, 13, send).unwrap();
+    if kind == OwnerKind::BrowserPage {
+        let turn = &host.turns[&(identity(1), identity(2))];
+        assert!(matches!(
+            turn.recorded,
+            Err(RecordingRefusal::RecordingPeerUnverified)
+        ));
+        assert!(host.recording_claims.is_empty());
+        assert_eq!(sent["turn"]["phase"], "admitted");
+    }
     assert_eq!(
         sent["turn"]["receipt"]["packet_sha256"],
         packet["packet_sha256"]
