@@ -114,26 +114,6 @@ fn reply_budget_refusal() -> Value {
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn review_enforces_the_final_mirrored_response_budget() {
-        let oversized = json!({"receipt":"x".repeat(2 * 1024 * 1024)});
-        assert!(encoded_size(&oversized, 3 * 1024 * 1024).is_ok());
-        assert!(encoded_size(&success(oversized.clone()), RESPONSE_BUDGET).is_err());
-        let refusal = review_reply(oversized);
-        assert_eq!(
-            refusal["structuredContent"]["error"]["code"],
-            "review_reply_budget"
-        );
-        assert!(encoded_size(&refusal, RESPONSE_BUDGET).is_ok());
-        let small = json!({"receipt":"bounded"});
-        assert_eq!(review_reply(small.clone()), success(small));
-    }
-}
-
 async fn read(
     backend: &dyn RemoteTools,
     context: &ReadAttemptContext,
@@ -157,4 +137,24 @@ async fn read(
     Ok(
         json!({"request": {"tool": tool, "arguments": arguments, "response_mode": "full"}, "response": response}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_enforces_the_final_mirrored_response_budget() {
+        let oversized = json!({"receipt":"x".repeat(2 * 1024 * 1024)});
+        assert!(encoded_size(&oversized, 3 * 1024 * 1024).is_ok());
+        assert!(encoded_size(&success(oversized.clone()), RESPONSE_BUDGET).is_err());
+        let refusal = review_reply(oversized);
+        assert_eq!(
+            refusal["structuredContent"]["error"]["code"],
+            "review_reply_budget"
+        );
+        assert!(encoded_size(&refusal, RESPONSE_BUDGET).is_ok());
+        let small = json!({"receipt":"bounded"});
+        assert_eq!(review_reply(small.clone()), success(small));
+    }
 }
