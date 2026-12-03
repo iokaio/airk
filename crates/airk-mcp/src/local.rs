@@ -216,19 +216,16 @@ impl LocalTools {
                 || matches!(name.as_str(), "airk_answer" | "answer"),
             "an Answer /3 partition serves only Answer"
         );
-        let hook_rank = matches!(name.as_str(), "airk_covering_tests" | "covering_tests")
-            && arguments.contains_key("assist_rank_permit");
         if let Some(attempt) = context.captured_transport_attempt()
-            && (hook_rank
-                || matches!(
-                    name.as_str(),
-                    "airk_answer"
-                        | "answer"
-                        | "airk_search"
-                        | "search"
-                        | "airk_diagnostics"
-                        | "diagnostics"
-                ))
+            && matches!(
+                name.as_str(),
+                "airk_answer"
+                    | "answer"
+                    | "airk_search"
+                    | "search"
+                    | "airk_diagnostics"
+                    | "diagnostics"
+            )
         {
             server.kernel = match (context.context_partition(), context.answer_partition()) {
                 (Some(partition), _) => server
@@ -254,8 +251,7 @@ impl LocalTools {
         if matches!(
             name.as_str(),
             "airk_answer" | "answer" | "airk_search" | "search"
-        ) || hook_rank
-        {
+        ) {
             let scope = server.kernel.scope_observation().cloned();
             let include_status = arguments
                 .get("include_status")

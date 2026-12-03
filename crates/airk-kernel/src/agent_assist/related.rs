@@ -860,7 +860,7 @@ impl Kernel {
     ) -> Option<HashMap<String, usize>> {
         let settings = assist();
         let allowed = match caller() {
-            Caller::Hook { model } => model && settings.model_hook,
+            Caller::Hook { .. } => false,
             Caller::Tool => true,
         };
         let reserve = Duration::from_millis(settings.model_reserve_ms);
@@ -908,7 +908,7 @@ impl Kernel {
     /// `model.blendWeight`); definitions first when `model.definitionsFirst`; then `model.keep`.
     fn model_order(&self, text: &str, candidates: &mut Vec<Candidate>, deadline: Instant) -> bool {
         let settings = assist();
-        if !settings.model_related && caller() == Caller::Tool {
+        if !settings.model_related {
             return false;
         }
         let Some(rank) = self.model_rank(text, candidates.len(), deadline) else {

@@ -8128,6 +8128,62 @@ async fn workbench_terminal_observes_the_live_window_scope_for_each_member_count
     Ok(())
 }
 #[tokio::test]
+async fn workbench_scoring_cli_preserves_status_and_enforces_acquisition_binding() -> Result<()> {
+    use airk_core::workbench_scoring::Request;
+
+    let fixture = Fixture::new(false)?;
+    let _service = fixture.start().await?;
+    let response = airk_cli::service_runtime::request(
+        &fixture.control,
+        ControlMethod::WorkbenchScoring {
+            request: Request::Status,
+        },
+    )
+    .await?;
+    let ControlResponse::WorkbenchScoring { scoring } = response else {
+        anyhow::bail!(
+            "scoring status missing: {}",
+            serde_json::to_string(&response)?
+        );
+    };
+    let (code, stdout, stderr) =
+        airkctl_full(&fixture, &["workbench", "scoring", "status"]).await?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout)?,
+        serde_json::to_value(&scoring)?
+    );
+    assert!(scoring.ordinary_retrieval);
+    assert!(scoring.offer.is_none());
+
+    let profile = "cd".repeat(32);
+    for (revision, reason) in [
+        ("obsolete", "settings_revision_changed"),
+        (
+            scoring.configuration_revision.as_str(),
+            "scoring_offer_unavailable",
+        ),
+    ] {
+        let (code, stdout, stderr) = airkctl_full(
+            &fixture,
+            &[
+                "workbench",
+                "scoring",
+                "provision",
+                "--expected-revision",
+                revision,
+                "--profile-sha256",
+                &profile,
+            ],
+        )
+        .await?;
+        assert_ne!(code, 0);
+        assert!(stdout.is_empty(), "{stdout}");
+        assert!(stderr.contains(reason), "{stderr}");
+    }
+    Ok(())
+}
+#[tokio::test]
 async fn workbench_settings_owner_pipe_preserves_admin_boundary() -> Result<()> {
     use airk_core::agent_assist::settings::{SettingChange, SettingsApply, SettingsDocument};
     let fixture = Fixture::new(true)?;

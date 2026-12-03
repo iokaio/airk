@@ -1208,16 +1208,8 @@ async fn answer(
         }
         HookEventKind::PreToolUse { tool, paths } => {
             let inside = inside_paths(paths, &event.cwd, &folder.index, &working_root);
-            if s.prefetch {
-                if *tool == ToolKind::Edit {
-                    prefetch_covering(&cx, &folder.index, &inside);
-                }
-                if (*tool == ToolKind::Edit || (*tool == ToolKind::Read && s.covering_on_read))
-                    && s.fact_covering
-                    && let Some(target) = inside.first()
-                {
-                    covering::prefetch_ranking(&cx, &folder.index, &working_root, target);
-                }
+            if s.prefetch && *tool == ToolKind::Edit {
+                prefetch_covering(&cx, &folder.index, &inside);
             }
             if link_enabled
                 && s.failure_link != "off"

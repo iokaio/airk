@@ -314,34 +314,14 @@ impl crate::Kernel {
     pub(crate) fn focus_search_with_metadata(
         &self,
         query: &SearchQuery,
-        response: SearchResponse,
-        metadata_bytes: usize,
-    ) -> Result<SearchResponse> {
-        self.focus_candidates(query, response, metadata_bytes, false)
-    }
-
-    /// Only authenticated source windows already verified by the hook lookup enter here.
-    pub(crate) fn focus_verified_hooks(
-        &self,
-        query: &SearchQuery,
-        response: SearchResponse,
-    ) -> Result<SearchResponse> {
-        self.focus_candidates(query, response, 0, true)
-    }
-
-    fn focus_candidates(
-        &self,
-        query: &SearchQuery,
         mut response: SearchResponse,
         metadata_bytes: usize,
-        resident_only: bool,
     ) -> Result<SearchResponse> {
         if response.focus.is_some()
-            || !resident_only
-                && response
-                    .execution
-                    .as_ref()
-                    .is_none_or(|execution| execution.served_mode == ServedMode::Lexical)
+            || response
+                .execution
+                .as_ref()
+                .is_none_or(|execution| execution.served_mode == ServedMode::Lexical)
         {
             return Ok(response);
         }
@@ -626,9 +606,6 @@ impl crate::Kernel {
         {
             score_count -= 1;
         }
-        if resident_only && (score_count < 2 || score_count != response.hits.len()) {
-            return Ok(response);
-        }
         if score_count == 0 {
             return notice(
                 response,
@@ -735,9 +712,7 @@ impl crate::Kernel {
                 *cap = cap.saturating_sub(score_count);
             }
         }
-        let returned = context
-            .owner
-            .focus_rank(request.clone(), resident_only, deadline);
+        let returned = context.owner.focus_rank(request.clone(), false, deadline);
         let mut ranking = match returned {
             Ok(Some(returned)) if returned.validate(&request).is_ok() => {
                 let mut held = state(context)?;

@@ -127,6 +127,7 @@ pub(super) fn run(cx: &mut Context, selection: Selection, action: WorkbenchComma
             },
             selection,
         ),
+        WorkbenchCommand::Scoring { action } => scoring(cx, &selection, action),
         WorkbenchCommand::Settings { action } => settings::run(cx, selection, action),
         WorkbenchCommand::Records {
             action: crate::workbench::RecordsCommand::Settings { action },
@@ -147,6 +148,33 @@ pub(super) fn run(cx: &mut Context, selection: Selection, action: WorkbenchComma
             drop(preview_file);
             chat::owner_unavailable(cx)
         }
+    }
+}
+
+fn scoring(
+    cx: &mut Context,
+    selection: &Selection,
+    action: crate::workbench::ScoringCommand,
+) -> u8 {
+    use airk_core::service::ControlMethod;
+
+    let control = match super::control(cx, selection) {
+        Ok(control) => control,
+        Err(code) => return code,
+    };
+    let method = ControlMethod::WorkbenchScoring {
+        request: action.into(),
+    };
+    match crate::service::request(&control, method, super::VERSION) {
+        Ok(ControlResponse::WorkbenchScoring { scoring }) => match cx.output {
+            Output::Json => json_line(cx, &scoring),
+            Output::Text => match serde_json::to_value(scoring) {
+                Ok(value) => print_json(cx, &value),
+                Err(error) => fail(cx, &crate::registration::failed(&error.to_string())),
+            },
+        },
+        Ok(response) => fail(cx, &crate::service::refusal(&response)),
+        Err(error) => fail(cx, &error),
     }
 }
 

@@ -489,6 +489,13 @@ fn an_oversize_request_frame_closes_the_session() {
 }
 
 #[test]
+fn scoring_names_are_refused_only_in_the_workbench_action_position() {
+    let read = ["workbench", "search", "scoring"].map(str::to_owned);
+    let owner = ["workbench", "--json", "scoring", "status"].map(str::to_owned);
+    assert!(!refused_command(&read));
+    assert!(refused_command(&owner));
+}
+#[test]
 fn one_shot_commands_and_budget_violations_are_refused_before_running() {
     let clock = Arc::new(ManualClock::default());
     let mut client = Client::start(options(&clock, None, unused));
@@ -504,6 +511,8 @@ fn one_shot_commands_and_budget_violations_are_refused_before_running() {
         json!(["service", "uninstall"]),
         json!(["session"]),
         json!(["tools", "shell"]),
+        json!(["workbench", "scoring", "status"]),
+        json!(["workbench", "scoring", "remove"]),
         json!(["--service-runtime-dir", "C:\\x", "service", "rpc", "health"]),
     ] {
         let invoke = frame(9, json!({"invoke": {"argv": argv, "deadline_ms": 1000}}));

@@ -188,42 +188,6 @@ impl Owner {
             && !(yield_busy && (running > 0 || queued > 0)))
             .then_some((selected, cpu))
     }
-    /// A cached score remains eligible only for its original, still resident Focus profile.
-    pub(super) fn hook_ranking_identity_matches(
-        &self,
-        ranking: &airk_core::agent_assist::HookRanking,
-    ) -> bool {
-        #[cfg(not(feature = "local-inference"))]
-        {
-            let _ = ranking;
-            false
-        }
-        #[cfg(feature = "local-inference")]
-        {
-            let matches = || -> Result<bool> {
-                let current = self.focus.read_configuration()?;
-                let resident = self.hook_resident(false);
-                let id = &ranking.identity;
-                let scope = &ranking.scope;
-                if resident.map(|(profile, _)| profile) != Some(id.profile)
-                    || current.revision() != scope.configuration_revision
-                    || current.catalog() != scope.catalog
-                    || current.installation() != scope.installation
-                    || current.selected_profile(Stage::Focus) != Some(id.profile)
-                    || !current.eligible_for(Stage::Focus, scope.index_id, Task::FocusRank)
-                {
-                    return Ok(false);
-                }
-                let profile = self.focus.profile_description(id.profile)?;
-                Ok(profile.advice_runtime()? == id.runtime
-                    && profile.compiler == id.compiler
-                    && profile.calibration == id.calibration
-                    && profile.task_policies.get(&Task::FocusRank) == Some(&id.task_policy))
-            };
-            matches().unwrap_or(false)
-        }
-    }
-
     fn stage(&self, stage: Stage) -> &StageOwner {
         match stage {
             Stage::Focus => &self.focus,

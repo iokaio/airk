@@ -78,6 +78,7 @@ const REFUSED_COMMANDS: &[(&str, &str)] = &[
     ("workbench", "open"),
     ("workbench", "chat"),
     ("workbench", "agent"),
+    ("workbench", "scoring"),
     ("workbench", "send"),
     // Relays any I1 method, so it would bypass the `control` refusals.
     ("service", "rpc"),
@@ -865,6 +866,7 @@ fn refused_command(argv: &[String]) -> bool {
     match words.split_first() {
         Some((&"session", _)) => true,
         Some((&"workbench", ["records", "owner", ..])) => true,
+        Some((&"workbench", [action, ..])) => REFUSED_COMMANDS.contains(&("workbench", action)),
         Some((group, rest)) => REFUSED_COMMANDS
             .iter()
             .any(|(first, second)| first == group && rest.contains(second)),

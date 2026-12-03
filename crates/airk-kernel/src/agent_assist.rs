@@ -24,7 +24,6 @@ use std::collections::{BTreeMap, BTreeSet};
 // The two agent tools (Phase 4, decisions A9 to A12).
 mod combined;
 mod find;
-mod hook_ranking;
 mod live;
 mod map;
 mod python;

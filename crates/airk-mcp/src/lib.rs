@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 
 pub mod answer_jobs;
 mod execution;
-pub mod hook_rank_permit;
 mod lifecycle;
 pub mod read_attempt;
 mod readiness;
@@ -458,7 +457,7 @@ pub struct CoveringTestsArgs {
     #[serde(default)]
     #[schemars(skip)]
     pub assist_hook: Option<bool>,
-    /// Bounded prompt clues for resident Focus prefetch. Not an advertised tool argument.
+    /// Retained input accepted for compatibility. It grants no ranking or scope.
     #[serde(default)]
     #[schemars(skip)]
     pub assist_rank_permit: Option<String>,
@@ -1482,17 +1481,7 @@ impl AirkServer {
             args.response,
             move |kernel| {
                 let (resolved, caller) = assist_scope(&kernel, profile.as_deref(), hook);
-                airk_kernel::with_assist(resolved, caller, || {
-                    let mut reply = kernel.covering_tests(&target)?;
-                    if let Some(query) = args
-                        .assist_rank_permit
-                        .as_deref()
-                        .and_then(|permit| hook_rank_permit::consume(permit, &reply))
-                    {
-                        kernel.rank_hook_tests(&mut reply, &query);
-                    }
-                    Ok(reply)
-                })
+                airk_kernel::with_assist(resolved, caller, || kernel.covering_tests(&target))
             },
         )
         .await

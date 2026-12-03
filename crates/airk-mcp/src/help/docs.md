@@ -1430,6 +1430,19 @@ Inspect whether the model and provider are qualified. Search remains available w
 
 Provider status and fallback are visible without running a model to read Help.
 
+Run `airkctl workbench scoring status` in the owner terminal to see the
+current revision, both enabled settings and the model offer, if available.
+The browser shows status and availability.
+
+### Manage the local scoring model
+
+When the service offers a profile, pass the reported revision and digest as
+`--expected-revision` and `--profile-sha256`. Use `scoring provision` for an
+explicit download or `scoring import <directory>` for local files. Use
+`scoring cancel`, `scoring recover` and `scoring remove` to manage that
+profile from the same owner terminal. An absent offer leaves ordinary
+retrieval available.
+
 ### Activity instruction
 
 Compare scored and baseline results against their unchanged locators.

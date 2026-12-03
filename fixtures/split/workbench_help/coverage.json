@@ -155,6 +155,13 @@
     {"kind":"cli_command","id":"workbench note","topic":"workbench-notes","section":"open-a-saved-note"},
     {"kind":"cli_command","id":"workbench note open","topic":"workbench-notes","section":"open-a-saved-note"},
     {"kind":"cli_command","id":"workbench clients","topic":"workbench-manage-agents","section":"check-the-client-list"},
+    {"kind":"cli_command","id":"workbench scoring","topic":"workbench-local-scoring","section":"inspect-local-scoring-status"},
+    {"kind":"cli_command","id":"workbench scoring cancel","topic":"workbench-local-scoring","section":"manage-the-local-scoring-model"},
+    {"kind":"cli_command","id":"workbench scoring import","topic":"workbench-local-scoring","section":"manage-the-local-scoring-model"},
+    {"kind":"cli_command","id":"workbench scoring provision","topic":"workbench-local-scoring","section":"manage-the-local-scoring-model"},
+    {"kind":"cli_command","id":"workbench scoring recover","topic":"workbench-local-scoring","section":"manage-the-local-scoring-model"},
+    {"kind":"cli_command","id":"workbench scoring remove","topic":"workbench-local-scoring","section":"manage-the-local-scoring-model"},
+    {"kind":"cli_command","id":"workbench scoring status","topic":"workbench-local-scoring","section":"inspect-local-scoring-status"},
     {"kind":"cli_command","id":"workbench search","topic":"workbench-search","section":"search-and-open-a-source"},
     {"kind":"cli_command","id":"workbench find","topic":"workbench-code","section":"open-the-indexed-definition"},
     {"kind":"cli_command","id":"workbench help","topic":"workbench-open-help","section":"find-a-guide-before-setup"},
@@ -307,6 +314,6 @@
     {"kind":"legacy_help","id":"Active Explorer and hook administration","owner":"shared interface and hooks","reason":"Keep controls with live callers and migrate remaining legacy topics with their owning surfaces"},
     {"kind":"help_chat","id":"enforced read-only and no children","owner":"agent host","reason":"No adapter has passed the enforced Help-only policy and 20 attempted-edit trials"},
     {"kind":"skill_turn_preview","id":"Editor and terminal release picker","owner":"shared interface and CLI","reason":"Browser supports independent release instruction removal; editor has an existing visible skill text field and terminal parity is separate"},
-    {"kind":"cli_family","id":"remaining Decision 18 equivalents","owner":"CLI","reason":"Current 48 Workbench parser paths are checked; remaining operator equivalents await delivery"}
+    {"kind":"cli_family","id":"remaining Decision 18 equivalents","owner":"CLI","reason":"The current Workbench parser paths are checked. Remaining operator equivalents await delivery."}
   ]
 }

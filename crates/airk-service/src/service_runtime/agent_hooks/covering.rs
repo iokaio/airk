@@ -506,122 +506,6 @@ fn query_for(hooks: &super::Hooks, key: &airk_core::agent_assist::session::Sessi
     query
 }
 
-fn rank_key(cx: &Context<'_>, index: &str, root: &str, target: &str, query: &str) -> String {
-    format!(
-        "{:?}|{}",
-        cx.key,
-        fact_id(
-            "cover-prefetch",
-            &[
-                index,
-                root,
-                target,
-                cx.profile.as_deref().unwrap_or(""),
-                query
-            ]
-        )
-    )
-}
-
-pub(super) fn prefetch_ranking(cx: &Context<'_>, index: &str, root: &str, target: &str) {
-    if cx.s.prompt_ranking != "qwen" || !cx.model {
-        return;
-    }
-    let Some(query) = cx
-        .state
-        .agent_hooks
-        .lock()
-        .ok()
-        .map(|hooks| query_for(&hooks, cx.key))
-        .filter(|q| !q.is_empty())
-    else {
-        return;
-    };
-    let (tool, mut args) = covering_read(cx, target);
-    let key = rank_key(cx, index, root, target, &query);
-    let state = cx.state.clone();
-    let session = cx.key.clone();
-    let (index, root, target) = (index.to_owned(), root.to_owned(), target.to_owned());
-    super::spawn_prefetch(cx, key, async move {
-        let baseline =
-            super::open_reads::response(&state, super::open_call(&index, tool, args.clone())).await;
-        let Some(reply) = tool_reply(&baseline, airk_core::agent_assist::TESTS_SCHEMA) else {
-            return baseline;
-        };
-        let files = WorkingFiles::read(&reply, Path::new(&root));
-        let clues = {
-            let Ok(hooks) = state.agent_hooks.lock() else {
-                return baseline;
-            };
-            if query_for(&hooks, &session) != query {
-                return baseline;
-            }
-            let rows = eligible_rows(&hooks, &session, (&root, &target), &reply, &files, None);
-            let all = ranking::candidates(&reply, &files, &target, None, |_, _, _, _| true);
-            if !(2..=16).contains(&rows.len())
-                || rows.len() != all.len()
-                || !ranking::shared_member(&reply)
-            {
-                return baseline;
-            }
-            let Some(work) = hooks
-                .sessions
-                .get(&session)
-                .and_then(|r| r.working.as_ref())
-            else {
-                return baseline;
-            };
-            work.clues.clone()
-        };
-        let (Some(publication), Some(hash)) = (
-            reply["hook_publication"].as_str(),
-            reply["target_hash"].as_str(),
-        ) else {
-            return baseline;
-        };
-        let Some(permit) = airk_mcp::hook_rank_permit::issue(&target, publication, hash, &clues)
-        else {
-            return baseline;
-        };
-        args.insert(
-            "assist_rank_permit".into(),
-            serde_json::json!(permit.token()),
-        );
-        let ranked =
-            super::open_reads::response(&state, super::open_call(&index, tool, args)).await;
-        drop(permit);
-        ranked
-    });
-}
-
-async fn ready_ranking(
-    cx: &Context<'_>,
-    folder: &Located,
-    target: &str,
-    query: &str,
-) -> Result<Value, &'static str> {
-    if !cx.model {
-        return Err("model_gate_closed");
-    }
-    let id = rank_key(cx, &folder.index, &folder.root, target, query);
-    let handle = {
-        let mut hooks = cx.state.agent_hooks.lock().map_err(|_| "unavailable")?;
-        let job = hooks.prefetched.get(&id).ok_or("no_prefetch")?;
-        if !job.is_finished() {
-            return Err("pending");
-        }
-        hooks.prefetched.remove(&id).ok_or("no_prefetch")?
-    };
-    let response = handle.await.map_err(|_| "unavailable")?;
-    let reply =
-        tool_reply(&response, airk_core::agent_assist::TESTS_SCHEMA).ok_or("unavailable")?;
-    let rank = reply
-        .get("hook_ranking")
-        .cloned()
-        .ok_or("no_native_ranking")?;
-    Ok(rank)
-}
-
 /// Anchor a ranked read to the actual members it returned; a second identical read cannot
 /// successively exhaust a shortlist merely because its previous winner is now supplied.
 fn read_choice(
@@ -673,11 +557,10 @@ fn eligible_rows(
 
 fn rank_decision(
     cx: &Context<'_>,
-    reply: &Value,
+    _reply: &Value,
     files: &mut WorkingFiles,
     rows: &[ranking::Candidate],
     (_target, query): (&str, &str),
-    native: Result<Value, &'static str>,
 ) -> Option<Value> {
     let mode = cx.s.prompt_ranking.as_str();
     let trace = cx.s.trace_level != "off";
@@ -687,60 +570,20 @@ fn rank_decision(
     if rows.len() < 2 {
         return None;
     }
-    let mut source = if mode == "off" { "off" } else { "literal" };
-    let mut reason = if mode == "off" {
+    let source = if mode == "off" { "off" } else { "literal" };
+    let reason = if mode == "off" {
         "disabled"
     } else if query.is_empty() {
         "no_clues"
     } else {
+        files.order = ranking::literal_order(query, rows);
         "literal"
     };
-    let mut model = None;
-    if mode != "off" && !query.is_empty() {
-        files.order = ranking::literal_order(query, rows);
-        if mode == "qwen" {
-            let verified = native.and_then(|rank| {
-                if reply["hook_publication"].is_null()
-                    || reply["hook_publication"] != rank["publication"]
-                {
-                    return Err("stale_publication");
-                }
-                let native =
-                    serde_json::from_value::<airk_core::agent_assist::HookRanking>(rank.clone())
-                        .map_err(|_| "invalid_receipt")?;
-                if !cx
-                    .state
-                    .arbiter
-                    .as_ref()
-                    .is_some_and(|owner| owner.hook_ranking_identity_matches(&native))
-                {
-                    return Err("stale_model");
-                }
-                let order =
-                    ranking::native_order(reply, files, rows, &rank).ok_or("candidate_drift")?;
-                Ok((rank, order))
-            });
-            match verified {
-                Ok((rank, order)) => {
-                    files.order = order;
-                    source = "qwen";
-                    reason = "applied";
-                    model = Some(
-                        serde_json::json!({"identity":rank["identity"],"publication":rank["publication"],
-                        "input_digest":rank["input_digest"],"native_original_order":rank["native_original_order"],"native_ranked_order":rank["native_ranked_order"],"inference_us":rank["inference_us"]}),
-                    );
-                }
-                Err(why) => {
-                    reason = why;
-                }
-            }
-        }
-    }
     #[cfg(test)]
-    if let Some(audit) = study::apply(cx, reply, files, _target, query, rows) {
+    if let Some(audit) = study::apply(cx, _reply, files, _target, query, rows) {
         return Some(audit);
     }
-    trace.then(|| ranking::audit(mode, source, rows, &files.order, model, reason))
+    trace.then(|| ranking::audit(mode, source, rows, &files.order, None, reason))
 }
 
 pub(super) async fn covering_after_tool(
@@ -756,6 +599,7 @@ pub(super) async fn covering_after_tool(
         include_commands: cx.s.covering_include_command,
         working_folder_only: cx.s.covering_working_folder_only,
     };
+    #[cfg(test)]
     let query = if cx.s.prompt_ranking == "off" {
         String::new()
     } else {
@@ -786,17 +630,7 @@ pub(super) async fn covering_after_tool(
             continue;
         }
         let (tool, args) = covering_read(cx, target);
-        // Validate a native warmup against a post-event publication, never its pre-edit snapshot.
-        let response = if cx.s.prompt_ranking == "qwen" && !query.is_empty() && cx.model {
-            tokio::time::timeout(
-                deadline,
-                super::open_reads::response(cx.state, super::open_call(&folder.index, tool, args)),
-            )
-            .await
-            .ok()
-        } else {
-            read_within(cx, &folder.index, tool, args, deadline).await
-        };
+        let response = read_within(cx, &folder.index, tool, args, deadline).await;
         let Some(response) = response else {
             reason = HookReason::Late;
             continue;
@@ -825,12 +659,7 @@ pub(super) async fn covering_after_tool(
                     ..files
                 }
             };
-            let native = if cx.s.prompt_ranking == "qwen" && !query.is_empty() {
-                ready_ranking(cx, folder, target, &query).await
-            } else {
-                Err("disabled")
-            };
-            replies.push((target, reply, files, returned, native));
+            replies.push((target, reply, files, returned));
         }
     }
     // Decide and spend in one critical section, including concurrent edits to the same file.
@@ -842,7 +671,7 @@ pub(super) async fn covering_after_tool(
     let policy = hooks.policy.clone();
     let mut addition = Addition::default();
     let mut audits = Vec::new();
-    for (target, reply, mut files, returned, native) in replies {
+    for (target, reply, mut files, returned) in replies {
         // Older A5 records delivered all links for an edited path under this single identifier.
         match hooks
             .sessions
@@ -860,11 +689,6 @@ pub(super) async fn covering_after_tool(
             String::new()
         } else {
             query_for(&hooks, cx.key)
-        };
-        let native = if active_query == query {
-            native
-        } else {
-            Err("prompt_changed")
         };
         let choice = returned
             .as_ref()
@@ -900,14 +724,7 @@ pub(super) async fn covering_after_tool(
         } else {
             Vec::new()
         };
-        let mut audit = rank_decision(
-            cx,
-            &reply,
-            &mut files,
-            &rows,
-            (target, &active_query),
-            native,
-        );
+        let mut audit = rank_decision(cx, &reply, &mut files, &rows, (target, &active_query));
         let known =
             |id: &str| hooks.sessions.decide(&policy, cx.key, id) == Decision::AlreadySupplied;
         let saw = |path: &str, line, source: &str| {
@@ -1083,23 +900,6 @@ mod tests {
             only.iter().map(|r| r.test.as_str()).collect::<Vec<_>>(),
             ["Alpha"]
         );
-    }
-
-    #[test]
-    fn native_ranking_rejects_duplicates_stale_hashes_and_ineligible_members() {
-        let (root, reply) = fixture();
-        let files = WorkingFiles::read(&reply, root.path());
-        let rows = ranking::candidates(&reply, &files, "Widget.cs", None, |_, _, _, _| true);
-        let hash = &reply["links"][0]["content_hash"];
-        let mut native = json!({"candidates":[{"path":"Spec.cs","test":"Alpha","symbol":"Widget","line":2,"test_hash":hash},{"path":"Spec.cs","test":"Beta","symbol":"Widget","line":4,"test_hash":hash}],"ranked":[1,0]});
-        let order = ranking::native_order(&reply, &files, &rows, &native).unwrap();
-        assert_eq!(order[0], ("Spec.cs".to_owned(), "Beta".to_owned()));
-        assert!(ranking::native_order(&reply, &files, &rows[..1], &native).is_none());
-        native["ranked"] = json!([0, 0]);
-        assert!(ranking::native_order(&reply, &files, &rows, &native).is_none());
-        native["ranked"] = json!([1, 0]);
-        native["candidates"][1]["test_hash"] = json!("stale");
-        assert!(ranking::native_order(&reply, &files, &rows, &native).is_none());
     }
 
     #[test]

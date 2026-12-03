@@ -11,6 +11,11 @@ excluded retains the ordinary result without added metadata. Context may be
 disabled while Focus runs. Search navigation computes its native definition
 hints before Focus and preserves those hints.
 
+Workbench hook callbacks have no resident Focus ranking path. Covering
+tests preserve their static evidence, and related locations reached from
+a hook use deterministic ordering. Explicit reads retain their respective
+native admission and configured ranking policy.
+
 The original Host-captured read attempt, actual absolute deadline, worker and
 authority are required. Ordinary Search uses Core's bounded allocator once;
 the optional deadline can only shorten the original deadline. Nested Answer

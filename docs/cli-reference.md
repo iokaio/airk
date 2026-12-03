@@ -180,6 +180,13 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl workbench records settings set`](#airkctl-workbench-records-settings-set)
 - [`airkctl workbench records settings show`](#airkctl-workbench-records-settings-show)
 - [`airkctl workbench related`](#airkctl-workbench-related)
+- [`airkctl workbench scoring`](#airkctl-workbench-scoring)
+- [`airkctl workbench scoring cancel`](#airkctl-workbench-scoring-cancel)
+- [`airkctl workbench scoring import`](#airkctl-workbench-scoring-import)
+- [`airkctl workbench scoring provision`](#airkctl-workbench-scoring-provision)
+- [`airkctl workbench scoring recover`](#airkctl-workbench-scoring-recover)
+- [`airkctl workbench scoring remove`](#airkctl-workbench-scoring-remove)
+- [`airkctl workbench scoring status`](#airkctl-workbench-scoring-status)
 - [`airkctl workbench search`](#airkctl-workbench-search)
 - [`airkctl workbench send`](#airkctl-workbench-send)
 - [`airkctl workbench service`](#airkctl-workbench-service)
@@ -6560,6 +6567,7 @@ Commands:
   help       Read AIRK Help without starting an agent
   service    Observe service and installation status
   settings   Inspect or change global Workbench settings
+  scoring    Observe scoring and manage its local model over the owner channel
   records    Save, reopen or transfer local records
   chat       Keep an interactive Workbench composer open in the terminal
   preview    Prepare a local 1B preview without sending or acquiring owner authority
@@ -8415,6 +8423,314 @@ Options:
 
       --workspace <WORKSPACE>
           Read the saved scope of this absolute workspace folder
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench scoring
+
+```text
+Observe scoring and manage its local model over the owner channel
+
+Usage: airkctl workbench scoring [OPTIONS] <COMMAND>
+
+Commands:
+  status     Show enabled settings, local availability and ordinary retrieval
+  provision  Request an explicit model download for the offered profile
+  import     Import an exact offer from a local directory
+  cancel     Cancel acquisition for the offered profile
+  recover    Recover an interrupted acquisition
+  remove     Remove the offered profile's local cached assets
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench scoring cancel
+
+```text
+Cancel acquisition for the offered profile
+
+Usage: airkctl workbench scoring cancel [OPTIONS] --expected-revision <EXPECTED_REVISION> --profile-sha256 <PROFILE_SHA256>
+
+Options:
+      --expected-revision <EXPECTED_REVISION>
+          Configuration revision returned by scoring status
+
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --profile-sha256 <PROFILE_SHA256>
+          Profile digest offered by the service on this machine
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench scoring import
+
+```text
+Import an exact offer from a local directory
+
+Usage: airkctl workbench scoring import [OPTIONS] --expected-revision <EXPECTED_REVISION> --profile-sha256 <PROFILE_SHA256> <DIRECTORY>
+
+Arguments:
+  <DIRECTORY>
+          Directory containing the profile files
+
+Options:
+      --expected-revision <EXPECTED_REVISION>
+          Configuration revision returned by scoring status
+
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --profile-sha256 <PROFILE_SHA256>
+          Profile digest offered by the service on this machine
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench scoring provision
+
+```text
+Request an explicit model download for the offered profile
+
+Usage: airkctl workbench scoring provision [OPTIONS] --expected-revision <EXPECTED_REVISION> --profile-sha256 <PROFILE_SHA256>
+
+Options:
+      --expected-revision <EXPECTED_REVISION>
+          Configuration revision returned by scoring status
+
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --profile-sha256 <PROFILE_SHA256>
+          Profile digest offered by the service on this machine
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench scoring recover
+
+```text
+Recover an interrupted acquisition
+
+Usage: airkctl workbench scoring recover [OPTIONS] --expected-revision <EXPECTED_REVISION> --profile-sha256 <PROFILE_SHA256>
+
+Options:
+      --expected-revision <EXPECTED_REVISION>
+          Configuration revision returned by scoring status
+
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --profile-sha256 <PROFILE_SHA256>
+          Profile digest offered by the service on this machine
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench scoring remove
+
+```text
+Remove the offered profile's local cached assets
+
+Usage: airkctl workbench scoring remove [OPTIONS] --expected-revision <EXPECTED_REVISION> --profile-sha256 <PROFILE_SHA256>
+
+Options:
+      --expected-revision <EXPECTED_REVISION>
+          Configuration revision returned by scoring status
+
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --profile-sha256 <PROFILE_SHA256>
+          Profile digest offered by the service on this machine
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench scoring status
+
+```text
+Show enabled settings, local availability and ordinary retrieval
+
+Usage: airkctl workbench scoring status [OPTIONS]
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]

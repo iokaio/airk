@@ -10,6 +10,15 @@ approval target or process handle.
 The [I2 contract](../contract/CONTRACT.md#workbench-lifecycle) owns the private
 messages and their negotiation. [Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
 
+## Local scoring controls
+
+`airkctl workbench scoring` forwards each operation to the authenticated
+native owner pipe. Status presents the service's scoring status in full.
+Provision, import, cancel, recover and remove carry the explicit expected
+configuration revision and profile digest. The client has no model loader
+or cache access and reports native refusals. I2 refuses this command group
+and raw scoring control requests. [Scoring contract](../../../../docs/Workbench-v2/scoring-contract.md)
+
 ## Identity and send
 
 | Identity | Scope and use |

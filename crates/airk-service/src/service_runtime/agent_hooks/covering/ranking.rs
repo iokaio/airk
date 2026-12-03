@@ -136,6 +136,7 @@ pub(super) fn literal_order(clues: &str, rows: &[Candidate]) -> Vec<(String, Str
 }
 
 /// PreToolUse supplies a path; different members require the actual returned source range.
+#[cfg(test)]
 pub(super) fn shared_member(reply: &Value) -> bool {
     let mut member = None;
     for link in items(reply, "links") {
@@ -154,70 +155,6 @@ pub(super) fn shared_member(reply: &Value) -> bool {
         }
     }
     member.is_some()
-}
-
-/// Require the complete set of authenticated witnesses and a permutation, before accepting
-/// any native result. Projection to method order happens only after the full comparison.
-pub(super) fn native_order(
-    current: &Value,
-    files: &WorkingFiles,
-    rows: &[Candidate],
-    ranking: &Value,
-) -> Option<Vec<(String, String)>> {
-    let candidates = ranking["candidates"].as_array()?;
-    let ranked = ranking["ranked"].as_array()?;
-    if !(2..=16).contains(&candidates.len()) || ranked.len() != candidates.len() {
-        return None;
-    }
-    let mut expected = BTreeSet::new();
-    let mut unique = BTreeSet::new();
-    for link in items(current, "links") {
-        let path = link["path"].as_str()?;
-        for reference in items(link, "verified_references") {
-            let test = reference["test"].as_str()?;
-            let symbol = reference["symbol"].as_str()?;
-            if !unique.insert((path, test, symbol)) {
-                continue;
-            }
-            if !files.sources.get(path).is_some_and(Option::is_some) {
-                return None;
-            }
-            expected.insert((
-                path,
-                test,
-                symbol,
-                positive_line(reference, "line")?,
-                link["content_hash"].as_str()?,
-            ));
-        }
-    }
-    if expected.len() != candidates.len()
-        || expected
-            .iter()
-            .any(|(path, test, _, _, _)| !rows.iter().any(|r| r.path == *path && r.test == *test))
-    {
-        return None;
-    }
-    let mut order = Vec::new();
-    for pos in ranked {
-        let row = candidates.get(usize::try_from(pos.as_u64()?).ok()?)?;
-        let path = row["path"].as_str()?;
-        let test = row["test"].as_str()?;
-        if !expected.remove(&(
-            path,
-            test,
-            row["symbol"].as_str()?,
-            positive_line(row, "line")?,
-            row["test_hash"].as_str()?,
-        )) {
-            return None;
-        }
-        let pair = (path.to_owned(), test.to_owned());
-        if !order.contains(&pair) {
-            order.push(pair);
-        }
-    }
-    expected.is_empty().then_some(order)
 }
 
 pub(super) fn audit(

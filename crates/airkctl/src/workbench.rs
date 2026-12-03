@@ -151,6 +151,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         action: SettingsCommand,
     },
+    /// Observe scoring and manage its local model over the owner channel.
+    Scoring {
+        #[command(subcommand)]
+        action: ScoringCommand,
+    },
     /// Save, reopen or transfer local records.
     Records {
         #[command(subcommand)]
@@ -397,6 +402,87 @@ pub(crate) enum SettingsTool {
     Related,
 }
 
+// The acquisition stamp is passed through to the service without
+// interpreting its revision or selecting a target on the client.
+#[derive(clap::Args)]
+pub(crate) struct ScoringBinding {
+    /// Configuration revision returned by scoring status.
+    #[arg(long)]
+    expected_revision: String,
+    /// Profile digest offered by the service on this machine.
+    #[arg(long)]
+    profile_sha256: airk_core::identity::Sha256Digest,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ScoringCommand {
+    /// Show enabled settings, local availability and ordinary retrieval.
+    Status,
+    /// Request an explicit model download for the offered profile.
+    Provision(ScoringBinding),
+    /// Import an exact offer from a local directory.
+    Import {
+        #[command(flatten)]
+        binding: ScoringBinding,
+        /// Directory containing the profile files.
+        directory: String,
+    },
+    /// Cancel acquisition for the offered profile.
+    Cancel(ScoringBinding),
+    /// Recover an interrupted acquisition.
+    Recover(ScoringBinding),
+    /// Remove the offered profile's local cached assets.
+    Remove(ScoringBinding),
+}
+
+impl From<ScoringCommand> for airk_core::workbench_scoring::Request {
+    fn from(action: ScoringCommand) -> Self {
+        match action {
+            ScoringCommand::Status => Self::Status,
+            ScoringCommand::Provision(ScoringBinding {
+                expected_revision,
+                profile_sha256,
+            }) => Self::Provision {
+                expected_revision,
+                profile_sha256,
+            },
+            ScoringCommand::Import {
+                binding:
+                    ScoringBinding {
+                        expected_revision,
+                        profile_sha256,
+                    },
+                directory,
+            } => Self::Import {
+                expected_revision,
+                profile_sha256,
+                directory,
+            },
+            ScoringCommand::Cancel(ScoringBinding {
+                expected_revision,
+                profile_sha256,
+            }) => Self::Cancel {
+                expected_revision,
+                profile_sha256,
+            },
+            ScoringCommand::Recover(ScoringBinding {
+                expected_revision,
+                profile_sha256,
+            }) => Self::Recover {
+                expected_revision,
+                profile_sha256,
+            },
+            ScoringCommand::Remove(ScoringBinding {
+                expected_revision,
+                profile_sha256,
+            }) => Self::Remove {
+                expected_revision,
+                profile_sha256,
+            },
+        }
+    }
+}
+
 impl SettingsTool {
     pub(crate) fn key(self) -> &'static str {
         match self {
@@ -519,6 +605,7 @@ impl Command {
             Self::Open { .. }
                 | Self::Clients
                 | Self::Agent { .. }
+                | Self::Scoring { .. }
                 | Self::ChildMcp
                 | Self::Settings {
                     action: SettingsCommand::ChildLimit { .. } | SettingsCommand::Tool { .. },
