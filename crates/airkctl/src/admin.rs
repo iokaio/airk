@@ -170,6 +170,14 @@ pub(crate) fn open_path(
     browse(&launch::url(control, endpoint, path)?)
 }
 
+pub(crate) fn describe_project(
+    control: &Path,
+    version: &str,
+    project: QueryProjectId,
+) -> Result<serde_json::Value, ErrorLine> {
+    launch::describe_project(control, &endpoint(control, version)?, project)
+}
+
 pub(crate) fn rotate(control: &Path, version: &str) -> Result<(), ErrorLine> {
     airk_ipc::http_access::rotate(control, &endpoint(control, version)?).map_err(launch::failure)
 }

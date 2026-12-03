@@ -168,6 +168,7 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl workbench note open`](#airkctl-workbench-note-open)
 - [`airkctl workbench open`](#airkctl-workbench-open)
 - [`airkctl workbench preview`](#airkctl-workbench-preview)
+- [`airkctl workbench project`](#airkctl-workbench-project)
 - [`airkctl workbench read-work`](#airkctl-workbench-read-work)
 - [`airkctl workbench record`](#airkctl-workbench-record)
 - [`airkctl workbench record list`](#airkctl-workbench-record-list)
@@ -6551,6 +6552,7 @@ Usage: airkctl workbench [OPTIONS] <COMMAND>
 
 Commands:
   open       Open the Workbench browser, or serve an authenticated editor owner channel
+  project    Describe a Workbench project and its index and source readiness
   clients    List adapter destinations, sign-in status and available edit modes
   agent      Control children under the live coordinating agent
   search     Search indexed passages with the native selection read
@@ -7804,6 +7806,51 @@ Options:
 
       --prompt-file <PROMPT_FILE>
           Read exact UTF-8 prompt bytes from a file on the direct CLI. Omit to read stdin
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --draft
+          Read a complete native TurnDraft JSON from stdin, including evidence and history
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench project
+
+```text
+Describe a Workbench project and its index and source readiness
+
+Usage: airkctl workbench project [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Catalog project ID, including its prj_ prefix
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
           A registered project binding

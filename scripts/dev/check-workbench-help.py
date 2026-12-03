@@ -88,6 +88,8 @@ def production_roster(root, native):
     browser_ops = source_matches(root, browser_workbench, r'^        "(workbench\.[^"]+)" (?:if|=>)')
     browser_ops += source_matches(root, browser_workbench, r'^pub const PERMISSION_DECISION_OPERATION: &str = "([^"]+)";')
     browser_ops += source_matches(root, browser_contract, r'^pub const (?:RECORD_DETAILS|SCORING_STATUS)_OPERATION: &str = "([^"]+)";')
+    browser_ops += source_matches(root, "crates/airk-https/src/admin_plane/local.rs",
+                                  r'^            "(project\.describe|search\.call)" => \{')
     browser_actions = []
     for component in ("BrowserProjectPage", "WorkbenchSearchScreen", "BrowserComposer", "ComposerContext", "ProjectRecords"):
         browser_actions += source_matches(root, f"packages/admin/src/{component}.tsx", r'data-help-action="([a-z-]+)"')

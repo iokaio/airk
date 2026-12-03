@@ -591,6 +591,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn workbench_picker_does_not_infer_permissions_from_an_executable_or_hooks() {
+        let executable = Some("C:/fixture/client.exe".to_owned());
+        let copilot = picker_client(
+            "copilot",
+            executable.clone(),
+            Some(auth::Status::Unavailable),
+        );
+        assert_eq!(
+            copilot.edit_modes,
+            [EditMode::AskBeforeEditing, EditMode::ReadOnly]
+        );
+        assert!(!copilot.write_root_enforced);
+        assert!(copilot.status_label.unwrap().contains("Sign-in unverified"));
+        assert!(matches!(copilot.billing, WorkbenchBilling::Unknown));
+        for id in ["grok", "agy"] {
+            let entry = picker_client(id, executable.clone(), Some(auth::Status::Unavailable));
+            assert!(!entry.available);
+            assert!(entry.edit_modes.is_empty());
+            assert!(!entry.children_available && !entry.write_root_enforced);
+        }
+    }
+
+    #[test]
     fn workbench_picker_preserves_signed_out_and_unsupported_states() {
         let executable = Some("C:/fixture/client.exe".to_owned());
         for id in ["claude", "copilot", "grok", "agy", "codex"] {

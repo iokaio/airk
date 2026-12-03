@@ -9368,3 +9368,304 @@ fn workbench_mcp(session: &mut McpSession, id: u64, tool: &str, args: &Value) ->
     assert_eq!(structured, text);
     Ok(structured)
 }
+
+mod surface_closure {
+    use super::*;
+    use airk_core::workbench_records::{
+        Authority, RecordBody, RecordDraft, TrailEvent, WorkbenchId,
+    };
+    use airk_service::workbench_records::{RecordScope, WriteResult, bind};
+    use bytes::Bytes;
+    use http_body_util::{BodyExt, Full};
+    use hyper::client::conn::http1;
+    use hyper_util::rt::TokioIo;
+
+    async fn browser(
+        fixture: &Fixture,
+        endpoint: &airk_core::service_http::EndpointDescriptor,
+        project: QueryProjectId,
+        operation: &str,
+        input: Value,
+    ) -> Result<Value> {
+        let token = airk_ipc::http_access::load(&fixture.control, endpoint)?;
+        let port = endpoint.url.port();
+        let address = (std::net::Ipv4Addr::LOCALHOST, port);
+        let host = format!("127.0.0.1:{port}");
+        let (mut client, connection) =
+            http1::handshake(TokioIo::new(tokio::net::TcpStream::connect(address).await?)).await?;
+        let connection = tokio::spawn(connection);
+        let request =
+            hyper::Request::post(format!("/admin/api/v1/spaces/{project}/call/{operation}"))
+                .header("host", &host)
+                .header("origin", format!("http://{host}"))
+                .header("authorization", format!("Bearer {token}"))
+                .header("x-airk-request", "1")
+                .header("content-type", "application/json")
+                .body(Full::new(Bytes::from(input.to_string())))?;
+        let response = client.send_request(request).await?;
+        let status = response.status();
+        let envelope: Value =
+            serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+        drop(client);
+        connection.await??;
+        ensure!(
+            status == 200 && envelope["ok"] == true && envelope["operation"] == operation,
+            "browser {operation} refused: {envelope}"
+        );
+        Ok(envelope["result"].clone())
+    }
+
+    async fn browser_read(
+        fixture: &Fixture,
+        endpoint: &airk_core::service_http::EndpointDescriptor,
+        project: QueryProjectId,
+        selection: &Value,
+        tool: &str,
+        arguments: &Value,
+    ) -> Result<Value> {
+        let result = browser(
+            fixture,
+            endpoint,
+            project,
+            "search.call",
+            json!({"selection":selection, "method":{"tools_call":{
+                "tool":tool,"arguments":arguments,"selection":"admin",
+                "response_mode":"full","usage_client":"unknown"
+            }}}),
+        )
+        .await?;
+        ensure!(
+            result["status"] == "tool_result",
+            "browser {tool} refused: {result}"
+        );
+        body(&result["result"])
+    }
+
+    async fn cli_read(
+        fixture: &Fixture,
+        command: &str,
+        index: &str,
+        arguments: &Value,
+    ) -> Result<Value> {
+        let (code, stdout, stderr) = airkctl_full(
+            fixture,
+            &[
+                "workbench",
+                command,
+                "--index",
+                index,
+                "--json",
+                "--args",
+                &arguments.to_string(),
+            ],
+        )
+        .await?;
+        ensure!(code == 0, "CLI {command} refused: {stderr}");
+        body(&serde_json::from_str(&stdout)?)
+    }
+
+    #[tokio::test]
+    async fn workbench_surface_closure_compares_cli_editor_browser_and_mcp() -> Result<()> {
+        let fixture = Fixture::with_runtime_topology(true, 3, false, None, false, false, true)?;
+        let _service = fixture.start().await?;
+        set_agent_tool(&fixture.control, "tools.related.enabled", true).await?;
+        let project = fixture.projects[2];
+        let index = fixture.indexes[2];
+        let index_name = index.to_string();
+        let project_id = project.to_string();
+        let clock = pipe::clock(&fixture.control).await?;
+        let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+        "index_ids":[index],"project_ids":[project]});
+        let mut editor = AgentParitySession::start(&fixture)?;
+        let scope = editor.call(json!({"scope_select":{"selection":selection}}))?;
+        assert_eq!(scope["status"], "scope", "{scope}");
+
+        let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes([index]))?;
+        let endpoint = mcp.transport.endpoint.clone();
+        let mut advertised = listed_tools(&mcp.request(2, "tools/list", json!({}))?)?;
+        advertised.sort_unstable();
+        assert_eq!(
+            advertised,
+            [
+                "airk_help",
+                "find_code",
+                "read_work",
+                "related_code",
+                "trail_query"
+            ]
+        );
+
+        let browser_project =
+            browser(&fixture, &endpoint, project, "project.describe", json!({})).await?;
+        assert_eq!(browser_project["project_id"], json!(project));
+        assert_eq!(browser_project["members"][0]["index_id"], json!(index));
+        for output in ["json", "text"] {
+            let (code, stdout, stderr) = airkctl_full(
+                &fixture,
+                &["workbench", "project", &project_id, "--output", output],
+            )
+            .await?;
+            assert_eq!(code, 0, "{stderr}");
+            assert_eq!(serde_json::from_str::<Value>(&stdout)?, browser_project);
+        }
+        let missing =
+            QueryProjectId::from_identity(Incarnation::from_bytes([0xfa; 16])).to_string();
+        let (code, stdout, stderr) =
+            airkctl_full(&fixture, &["workbench", "project", &missing, "--json"]).await?;
+        assert_ne!(code, 0);
+        assert!(stdout.is_empty());
+        assert_eq!(
+            serde_json::from_str::<Value>(&stderr)?["code"],
+            "workbench_project_not_found"
+        );
+
+        let owner = bind(&fixture.control)?;
+        let admitted = RecordScope::new(index, []);
+        let record: WorkbenchId = "50505050505050505050505050505050".parse()?;
+        assert!(matches!(
+            owner.save_record(
+                &admitted,
+                RecordDraft {
+                    id: record,
+                    index_id: index,
+                    body: RecordBody::Decision {
+                        text: "Surface closure synthetic decision".into(),
+                        decided_by: "Fixture owner".into(),
+                        authority: Authority::Unverified,
+                        scope: "Isolated release project".into(),
+                        corrects: None,
+                        references: vec![],
+                    },
+                }
+            )?,
+            WriteResult::Accepted(_)
+        ));
+        let reference = json!({"class":"decision","id":record});
+        let detail = json!({"ref":reference,"view":"detail"});
+        let published = browser(
+            &fixture,
+            &endpoint,
+            project,
+            "workbench.record.details",
+            json!({"index_id":index,"ref":reference}),
+        )
+        .await?;
+        let editor_record = workbench_session(&mut editor, "read_work", &detail)?;
+        let cli_record = cli_read(&fixture, "read-work", &index_name, &detail).await?;
+        assert_eq!(published, editor_record);
+        assert_eq!(editor_record, cli_record);
+        assert_eq!(
+            cli_record["result"]["record"]["full_text"]["body"]["text"],
+            "Surface closure synthetic decision"
+        );
+
+        let mut event = TrailEvent::decode(
+            include_str!("../../airk-core/tests/fixtures/workbench_records/trail-event-v1.jsonl")
+                .lines()
+                .next()
+                .context("independent trail fixture")?
+                .as_bytes(),
+        )?
+        .draft();
+        event.index_id = index;
+        let trail = json!({"session":event.session_id});
+        assert!(matches!(
+            owner.append(&admitted, event)?,
+            WriteResult::Accepted(_)
+        ));
+        let browser_trail = browser_read(
+            &fixture,
+            &endpoint,
+            project,
+            &selection,
+            "trail_query",
+            &trail,
+        )
+        .await?;
+        let editor_trail = workbench_session(&mut editor, "trail_query", &trail)?;
+        let cli_trail = cli_read(&fixture, "trail", &index_name, &trail).await?;
+        assert_eq!(browser_trail, cli_trail);
+        assert_eq!(editor_trail, cli_trail);
+        assert_eq!(cli_trail["result"]["events"].as_array().unwrap().len(), 1);
+
+        for (id, advertised, native, input) in [
+            (
+                10,
+                "find_code",
+                "airk_find_code",
+                json!({"query":"wb_probe","kind":"definition"}),
+            ),
+            (
+                20,
+                "related_code",
+                "airk_related_code",
+                json!({"target":"wb_probe"}),
+            ),
+            (30, "trail_query", "airk_trail_query", trail),
+            (40, "read_work", "airk_read_work", detail),
+        ] {
+            let public = workbench_mcp(&mut mcp, id, advertised, &input)?;
+            let alias = workbench_mcp(&mut mcp, id + 1, native, &input)?;
+            assert_parity(advertised, &public, &alias)?;
+            if let Some(command) = match advertised {
+                "find_code" => Some("find"),
+                "related_code" => Some("related"),
+                _ => None,
+            } {
+                use airk_core::scoped_reads::{ScopeObservation, SelectionOwnerKind};
+
+                let mut web =
+                    browser_read(&fixture, &endpoint, project, &selection, native, &input).await?;
+                let mut selected = workbench_session(&mut editor, native, &input)?;
+                // Admin and Window admit this Project under different owners.
+                // Check the typed observations before normalizing their
+                // identities. Keep every membership and root in the comparison.
+                for (value, kind) in [
+                    (&mut web, SelectionOwnerKind::Admin),
+                    (&mut selected, SelectionOwnerKind::Window),
+                ] {
+                    let scope: ScopeObservation =
+                        serde_json::from_value(value["scope_observation"].clone())?;
+                    scope.validate()?;
+                    assert_eq!(scope.selection.owner, kind);
+                    assert_eq!(scope.selection.catalog_revision, clock.revision);
+                    assert_eq!(scope.members.len(), 1);
+                    assert_eq!(scope.members[0].index_id, index);
+                    assert_eq!(scope.members[0].memberships[0].project_id, project);
+                    value["scope_observation"]["fingerprint"] = json!("<owner-scope>");
+                    value["scope_observation"]["selection"]["owner"] = json!("<owner-scope>");
+                    value["scope_observation"]["selection"]["scope_identity"] =
+                        json!("<owner-scope>");
+                }
+                assert_parity(&format!("{native} browser/editor"), &web, &selected)?;
+
+                // The named CLI index and the tokenless MCP header both use
+                // the open selection. Its scope receipt compares literally.
+                let cli = cli_read(&fixture, command, &index_name, &input).await?;
+                assert_parity(&format!("{native} CLI/MCP"), &cli, &public)?;
+            }
+            if advertised == "read_work" {
+                assert!(public["result"]["record"]["full_text"].is_null());
+                assert!(
+                    !public
+                        .to_string()
+                        .contains("Surface closure synthetic decision")
+                );
+            }
+        }
+        let help = json!({"topic":"workbench-feedback"});
+        let guide = workbench_mcp(&mut mcp, 50, "airk_help", &help)?;
+        assert_eq!(guide["topic"], "workbench-feedback");
+        assert_eq!(
+            guide,
+            workbench_cli(&fixture, None, "airk_help", &help).await?
+        );
+        let unadvertised =
+            mcp.request(51, "tools/call", json!({"name":"help","arguments":help}))?;
+        assert_eq!(
+            unadvertised["result"]["structuredContent"]["error"]["code"],
+            "UNKNOWN_TOOL"
+        );
+        Ok(())
+    }
+}

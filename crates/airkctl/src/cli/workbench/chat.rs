@@ -70,7 +70,18 @@ fn show_preview(cx: &mut Context, draft: &TurnDraft) -> u8 {
         Err(error) => return fail(cx, &error),
     };
     let result = freeze_turn(draft, draft.revision, packet_id);
-    let output = super::super::json_line(cx, &result);
+    let output = match cx.output {
+        super::Output::Json => super::super::json_line(cx, &result),
+        super::Output::Text => match serde_json::to_value(&result) {
+            Ok(value) => super::print_json(cx, &value),
+            Err(_) => {
+                return super::operation_failed(
+                    cx,
+                    "Could not serialize the Workbench preview.".into(),
+                );
+            }
+        },
+    };
     if let TurnOutcome::Blocked { reason, .. } = result.outcome {
         let code = match reason {
             airk_core::workbench_packet::BlockReason::StalePreview => "stale_preview",
@@ -109,7 +120,26 @@ pub(super) fn preview(
     cx: &mut Context,
     binding: PreviewBinding,
     prompt_file: Option<PathBuf>,
+    full_draft: bool,
 ) -> u8 {
+    if full_draft {
+        let draft =
+            super::super::bounded(cx.io.stdin, crate::contract::MAX_REQUEST_FRAME_BYTES as u64)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<TurnDraft>(&bytes).ok());
+        return match draft {
+            Some(draft) => show_preview(cx, &draft),
+            None => fail(
+                cx,
+                &ErrorLine::new(
+                    ExitClass::Usage,
+                    "invalid_draft",
+                    false,
+                    "Expected a bounded native TurnDraft JSON on stdin.",
+                ),
+            ),
+        };
+    }
     let mut draft = match new_draft(binding) {
         Ok(Some(draft)) => draft,
         Ok(None) => return usage(cx, "preview requires --scope-id and --destination"),

@@ -144,7 +144,10 @@ The explicit Windows client picker actions and `airkctl workbench clients`
 invoke two fixed status commands: `claude --safe-mode auth status --json`
 and `codex login status`. Each runs in its own atomically assigned Windows
 job with closed stdin, capped private output and a three-second deadline.
-A picker keeps one observation until the user refreshes it. Host opening,
+A picker keeps one observation until the user refreshes it. The one-shot CLI
+has no live recording owner and reports child control as unavailable. A bound
+owner can expose child control when its native recording route is established.
+Host opening,
 lease renewal, terminal chat startup, preview and Send run no status subprocess.
 Send starts the admitted adapter only and may use its startup handshake to
 verify sign-in before sending the frozen input.

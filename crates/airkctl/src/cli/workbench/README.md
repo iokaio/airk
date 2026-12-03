@@ -4,6 +4,20 @@
 
 Use `airkctl workbench search --index <index> <query> --json` for a complete result. Use `workbench find` for definitions, references or indexed text through the native Find operation. Use `--args` or `--args-file` when passing a full native argument object. `airkctl workbench preview --scope-id <digest> --destination <candidate>` reads a UTF-8 prompt from stdin and returns a Core preview. The direct one-shot CLI also accepts `--prompt-file`. I2 preview accepts only bounded inline stdin, and refuses a prompt path before reading it. The supplied scope and destination are draft data. Terminal Send requires an authenticated terminal owner and a private, one-use admission claim. [I2 owner contract](../../contract/CONTRACT.md) · [Workbench design and parity map](../../../../../docs/Workbench-v2/cli-parity.md)
 
+Use `airkctl workbench project <project-id> --json` to check the project's index
+and source readiness. This calls the same authenticated description as browser
+Workbench. Text output shows the same project, catalog revision, member states,
+and truncation. An unknown ID returns `workbench_project_not_found`. This
+read uses the direct owner so an I2 window cannot reach projects outside its
+grant through the browser credential. Use
+`workbench find` with the explicit scope and native arguments when reproducing
+the built-in editor code search.
+
+`workbench preview --draft` reads one complete native `TurnDraft` JSON value
+from stdin. It preserves the edited evidence, pins, history choices, visible
+skill and attachment budget when freezing the packet. This preview is inert.
+It grants no live owner or Send authority.
+
 ## Owner settings
 
 Use `airkctl workbench settings show --json` to read the current settings revision. Pass it as `--expected-revision` to `workbench settings child-limit`, `workbench settings tool` or `workbench records settings set`. Reread the settings after a stale-revision refusal.

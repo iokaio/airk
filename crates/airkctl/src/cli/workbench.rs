@@ -31,6 +31,19 @@ mod tests;
 pub(super) fn run(cx: &mut Context, selection: Selection, action: WorkbenchCommand) -> u8 {
     match action {
         WorkbenchCommand::Open { project } => open(cx, selection, project),
+        WorkbenchCommand::Project { id } => {
+            let root = match super::window_control(cx, &selection) {
+                Ok(root) => root,
+                Err(code) => return code,
+            };
+            match crate::admin::describe_project(&root, super::VERSION, id) {
+                Ok(description) => match cx.output {
+                    Output::Text => print_json(cx, &description),
+                    Output::Json => json_line(cx, &description),
+                },
+                Err(error) => fail(cx, &error),
+            }
+        }
         WorkbenchCommand::Clients => crate::workbench::clients(cx.io.stdout),
         WorkbenchCommand::Agent { action } => {
             crate::workbench::agent(action, cx.io.stdin, cx.io.stdout)
@@ -143,7 +156,8 @@ pub(super) fn run(cx: &mut Context, selection: Selection, action: WorkbenchComma
         WorkbenchCommand::Preview {
             binding,
             prompt_file,
-        } => chat::preview(cx, binding, prompt_file),
+            draft,
+        } => chat::preview(cx, binding, prompt_file, draft),
         WorkbenchCommand::Send { preview_file } => {
             drop(preview_file);
             chat::owner_unavailable(cx)

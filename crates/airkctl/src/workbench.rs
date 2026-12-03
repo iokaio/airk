@@ -65,6 +65,11 @@ pub(crate) enum Command {
         #[arg(long)]
         project: Option<airk_core::index_catalog::QueryProjectId>,
     },
+    /// Describe a Workbench project and its index and source readiness.
+    Project {
+        /// Catalog project ID, including its prj_ prefix.
+        id: airk_core::index_catalog::QueryProjectId,
+    },
     /// List adapter destinations, sign-in status and available edit modes.
     Clients,
     /// Control children under the live coordinating agent.
@@ -186,6 +191,9 @@ pub(crate) enum Command {
         /// Read exact UTF-8 prompt bytes from a file on the direct CLI. Omit to read stdin.
         #[arg(long)]
         prompt_file: Option<std::path::PathBuf>,
+        /// Read a complete native TurnDraft JSON from stdin, including evidence and history.
+        #[arg(long, conflicts_with_all = ["scope_id", "destination", "prompt_file"])]
+        draft: bool,
     },
     /// Send a reviewed preview using a verified live terminal owner.
     Send {
@@ -608,6 +616,7 @@ impl Command {
         matches!(
             self,
             Self::Open { .. }
+                | Self::Project { .. }
                 | Self::Clients
                 | Self::Agent { .. }
                 | Self::Scoring { .. }
@@ -733,7 +742,14 @@ pub(crate) fn client_routes() -> Vec<airk_core::workbench_owner::WorkbenchClient
 pub(crate) fn clients(output: &mut dyn Write) -> u8 {
     use serde_json::json;
     #[cfg(windows)]
-    let clients = acp::picker_clients(Some(auth::check));
+    let clients = {
+        let mut clients = acp::picker_clients(Some(auth::check));
+        // A one-shot picker has no live recording owner for the child route.
+        for client in &mut clients {
+            client.children_available = false;
+        }
+        clients
+    };
     #[cfg(not(windows))]
     let clients: Vec<serde_json::Value> = Vec::new();
     let reply = json!({"schema":"airk.workbench.clients/1","clients":clients});

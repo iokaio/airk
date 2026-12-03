@@ -62,6 +62,83 @@ fn workbench_preview_uses_core_bytes_with_no_owner_or_send() {
 }
 
 #[test]
+fn workbench_full_draft_preview_preserves_the_canonical_packet() {
+    use airk_core::workbench_packet::{TurnDraft, freeze_turn};
+    use serde_json::json;
+
+    let fixture: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../airk-core/tests/fixtures/workbench_packet/cases-v1.json"
+    )))
+    .unwrap();
+    let input = json!({
+        "revision":"51".repeat(16), "read_scope_id":"ab".repeat(32),
+        "destination":"Fixture route", "prompt":"Keep the prompt",
+        "history":[{"entry":{"role":"user","text":"kept history"},"choice":"keep"},
+                   {"entry":{"role":"assistant","text":"excluded history"},"choice":"exclude"}],
+        "skill":{"name":"Review","text":"Check the revision."},
+        "context_enabled":true, "attachment_budget_bytes":4096,
+        "evidence":[{"id":"55".repeat(16),"origin":fixture["origin"],"lines":null,
+            "original_text":"Retained bytes","edit":{"replace":"Edited excerpt"},"removed":false,"pinned":true}]
+    });
+    let bytes = serde_json::to_vec(&input).unwrap();
+    let typed: TurnDraft = serde_json::from_value(input).unwrap();
+    for format in ["text", "json"] {
+        let (code, stdout, stderr) = invoke(
+            &["workbench", "preview", "--draft", "--output", format],
+            &bytes,
+            false,
+        );
+        assert_eq!(code, 0, "{}", String::from_utf8_lossy(&stderr));
+        let observation: Value = serde_json::from_slice(&stdout).unwrap();
+        let packet = observation["outcome"]["request"]["packet_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let expected = serde_json::to_value(freeze_turn(&typed, typed.revision, packet)).unwrap();
+        assert_eq!(observation, expected);
+        assert_eq!(
+            observation["outcome"]["request"]["history"][0]["text"],
+            "kept history"
+        );
+        let attachment = observation["outcome"]["request"]["attachment_utf8"]
+            .as_str()
+            .unwrap();
+        assert!(attachment.contains("Edited excerpt"));
+        assert!(!attachment.contains("Retained bytes"));
+    }
+    let (exit, stdout, stderr) =
+        invoke(&["workbench", "preview", "--draft", "--json"], b"{}", false);
+    assert_ne!(exit, 0);
+    assert!(stdout.is_empty());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&stderr).unwrap()["code"],
+        "invalid_draft"
+    );
+}
+
+#[test]
+fn workbench_project_requires_the_direct_owner_for_bearer_reads() {
+    let (code, stdout, stderr) = invoke(
+        &[
+            "workbench",
+            "project",
+            "prj_11111111111111111111111111111111",
+            "--json",
+        ],
+        &[],
+        false,
+    );
+    assert_ne!(code, 0);
+    assert!(stdout.is_empty());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&stderr).unwrap()["code"],
+        "workbench_owner_unverified"
+    );
+}
+
+#[test]
 fn workbench_public_reads_and_private_commands_have_distinct_i2_admission() {
     let (exit, _, stderr) = invoke(
         &[
