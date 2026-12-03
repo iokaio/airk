@@ -130,7 +130,7 @@ export interface AgentScopeChange { readonly scope: AgentDefaultScope | null; re
 /** `resolved`: the index sets were derived from picked indexes, so they are derived again on restore.
  * `union` (U104): `project_ids`/`index_ids` are the checked sets and indexes, granted as a union;
  * without it (earlier records, Recommendations and agent drafts) the checked indexes narrow the sets. */
-interface Remembered { namespace: string; project_ids: string[]; index_ids: string[]; explicit: boolean; resolved?: boolean; union?: boolean }
+interface Remembered { installId?: string; namespace: string; project_ids: string[]; index_ids: string[]; explicit: boolean; resolved?: boolean; union?: boolean }
 interface GrantOptions { readonly chosenProjectIds: readonly string[]; readonly chosenIndexIds: readonly string[]; readonly label: string;
     readonly remember?: Omit<Remembered, 'namespace'>; readonly auto?: { readonly binding: string };
     readonly agent: AgentDefaultScope; readonly user: boolean; readonly check?: () => void }
@@ -150,7 +150,7 @@ function remembered(value: unknown): Remembered | undefined {
     const item = value as Partial<Remembered> | undefined;
     try {
         if (!item || typeof item !== 'object' || typeof item.explicit !== 'boolean') { return undefined; }
-        return { namespace: catalogHex(item.namespace), project_ids: ids(item.project_ids, 'prj_'), index_ids: ids(item.index_ids, 'idx_'), explicit: item.explicit,
+        return { ...(typeof item.installId === 'string' ? { installId: catalogHex(item.installId) } : {}), namespace: catalogHex(item.namespace), project_ids: ids(item.project_ids, 'prj_'), index_ids: ids(item.index_ids, 'idx_'), explicit: item.explicit,
             ...(item.resolved === true ? { resolved: true } : {}), ...(item.union === true ? { union: true } : {}) };
     } catch { return undefined; }
 }
@@ -191,7 +191,7 @@ export class WindowScope {
 
     constructor(private readonly session: ScopeSession, private readonly capabilities: () => readonly string[] | undefined,
         private readonly store: ScopeStore, private readonly base: () => ScopeBase | undefined, private readonly log: (line: string) => void = () => {},
-        private readonly library?: ScopeLibrary) {}
+        private readonly library?: ScopeLibrary, private readonly installId: () => string | undefined = () => undefined) {}
 
     available(): boolean { return this.capabilities()?.includes(WINDOW_SCOPE_CAPABILITY) === true; }
     onDidChange(listener: () => void): { dispose(): void } { this.listeners.add(listener); return { dispose: () => { this.listeners.delete(listener); } }; }
@@ -434,7 +434,7 @@ export class WindowScope {
         this.current = undefined; this.observedSelection = undefined; this.stale = false;
         if (user) {
             await this.store.update(WINDOW_SCOPE_KEY, undefined);
-            await this.store.update(WINDOW_SCOPE_CLEARED_KEY, true);
+            await this.store.update(WINDOW_SCOPE_CLEARED_KEY, this.installId() ?? true);
             if (this.route) { this.route = { state: 'cleared' }; }
         }
         this.changed();
@@ -541,7 +541,7 @@ export class WindowScope {
         const check = () => { if (!live()) { throw new WindowScopeError('request_superseded', 'A newer window scope replaced this resolution.'); } };
         if (!live()) { return; }
         if (this.current && !this.current.auto) { this.setRoute({ state: 'scope', automatic: false }); return; }
-        if (this.store.get(WINDOW_SCOPE_CLEARED_KEY) === true) { this.setRoute({ state: 'cleared' }); return; }
+        if (this.store.get(WINDOW_SCOPE_CLEARED_KEY) === (this.installId() ?? true)) { this.setRoute({ state: 'cleared' }); return; }
         if (!this.current && remembered(this.store.get(WINDOW_SCOPE_KEY))) {
             await this.restore();
             if (!live()) { return; }
@@ -578,7 +578,7 @@ export class WindowScope {
             }
             // A user choice made while the catalog was read wins.
             if (this.current && !this.current.auto) { this.setRoute({ state: 'scope', automatic: false }); return; }
-            if (this.store.get(WINDOW_SCOPE_CLEARED_KEY) === true) { this.setRoute({ state: 'cleared' }); return; }
+            if (this.store.get(WINDOW_SCOPE_CLEARED_KEY) === (this.installId() ?? true)) { this.setRoute({ state: 'cleared' }); return; }
             check();
             // The index is a member of every set that holds it (the same memberships, read by set).
             const members = await this.members(sets, found.revision, found.namespace, check);
@@ -656,7 +656,9 @@ export class WindowScope {
     /** The grant is gone (session ended or service restarted); the remembered choice stays for `restore`. */
     lost(): void {
         this.defaultTicket++;
-        const observed = !!this.current || this.stale || !!this.resolving;
+        this.reads++;
+        const observed = !!this.current || this.stale || !!this.resolving || !!this.choices;
+        this.choices = undefined;
         this.resolving = undefined; this.routeBinding = undefined;
         this.current = undefined; this.observedSelection = undefined; this.stale = false;
         if (observed) { this.route = { state: 'checking' }; this.changed(); }
@@ -666,10 +668,12 @@ export class WindowScope {
     restore(): Promise<void> {
         if (this.current || !this.available()) { return Promise.resolve(); }
         const saved = remembered(this.store.get(WINDOW_SCOPE_KEY));
-        if (!saved) { return Promise.resolve(); }
+        const installId = this.installId();
+        if (!saved || (saved.installId !== undefined && installId !== saved.installId)) { return Promise.resolve(); }
         this.restoring ??= (async () => {
             try {
                 await this.readSearchScope();
+                if (installId !== this.installId()) { return; }
                 const choices = this.choices!;
                 if (choices.namespace !== saved.namespace) { this.stale = true; this.changed(); this.log('AIRK: the remembered search scope belongs to another index library; reselect it.'); return; }
                 // A remembered choice never creates an index set; an index that lost its sets is reselected.
@@ -678,7 +682,7 @@ export class WindowScope {
                 else { await this.grantChoice(choices.namespace, choices.revision!, saved.project_ids, saved.explicit ? saved.index_ids : [], 'exact'); }
             } catch (error) {
                 this.log(`AIRK: the remembered search scope was not applied: ${error instanceof Error ? error.message : String(error)}`);
-                if (!this.stale) { this.stale = true; this.changed(); }
+                if (installId === this.installId() && !this.stale) { this.stale = true; this.changed(); }
             }
         })().finally(() => { this.restoring = undefined; });
         return this.restoring;
@@ -689,8 +693,10 @@ export class WindowScope {
         if (!index_ids.length) { throw new WindowScopeError('window_scope_empty', 'The chosen index sets contain no index. Add indexes to them in the Index library.'); }
         if (index_ids.length > SCOPE_MAX_SELECTION) { throw new WindowScopeError('window_scope_selection_invalid', `A search scope holds at most ${SCOPE_MAX_SELECTION} indexes; this selection has ${index_ids.length}.`); }
         const selection: WindowSelection = { namespace, expected_catalog_revision: revision, index_ids, project_ids };
+        const installId = this.installId();
         options.check?.();
         const outcome = await this.session.scopeSelect(selection);
+        if (installId !== this.installId()) { throw new WindowScopeError('request_superseded', 'The AIRK installation changed.'); }
         options.check?.();
         if (outcome.status === 'refused') {
             if (outcome.code === 'scoped_read_unavailable' && this.current) { this.stale = true; this.changed(); }
@@ -705,7 +711,7 @@ export class WindowScope {
         this.stale = false;
         // An automatic scope is derived again from the catalog; only the user's choice is remembered.
         if (options.remember && !options.auto) {
-            await this.store.update(WINDOW_SCOPE_KEY, { namespace, ...options.remember } satisfies Remembered);
+            await this.store.update(WINDOW_SCOPE_KEY, { namespace, ...options.remember, ...(installId === undefined ? {} : { installId }) } satisfies Remembered);
             if (this.route) { this.route = { state: 'scope', automatic: false }; }
         }
         this.changed();

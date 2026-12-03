@@ -140,12 +140,15 @@ that original completed placing operation when this evidence exists. An
 installation predating these private records has no invented history proof;
 the surviving legacy ownership boundary must be qualified separately.
 
-Candidate build/state preflight runs before drain or placement. Same-build
-repair and upgrades with the exact supported state contract preserve state.
-A downgrade, unknown version precedence or incompatible state requires both
-explicit reset acknowledgement and purge. A placing reset purges after drain
-and before placement verification/publication; the four root IDs survive.
-The inventory version must equal the setup executable's build before effects.
+Candidate build/state preflight runs before drain or placement. Fresh Workbench
+setup refuses any current I4 predecessor and matching retained keep-data
+roots. Plan output discloses the installed version and exact locations.
+A new installation starts after the original owned removal settles and its
+selected roots are empty. A private state root with only setup receipts is
+admissible. Install leaves unproved nonempty folders in place.
+A replay of the exact already-admitted placing operation follows its original
+custody. The inventory version must equal the setup executable's build before
+effects.
 
 Native program cleanup uses the original opened program object and nofollow
 ancestors, retaining changed/aliased payload files. Windows opens each file
@@ -179,9 +182,9 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   `<pointer folder>/setup-history/superseded/<operation>-<sha256>.json`, then
   `active-setup.json` is removed. The pointer and record are untouched, so a
   published candidate becomes the existing installation. A settled owner, the
-  same operation and a live owner are unchanged. `--plan` only reports it
+  same operation, an unfinished removal and a live owner are unchanged. `--plan` only reports it
   (`takeover`). The new receipt records a `superseded:` leftover.
-- **Unowned AIRK folders** (`plan::recognizably_airk`, `files::set_aside`). For
+- **Legacy repair/upgrade handling of unowned AIRK folders** (`plan::recognizably_airk`, `files::set_aside`). For
   a fresh admission (`--plan`/`--prepare`, no owner), a non-empty location that
   is not adopted (existing, retained or owner) and whose names show AIRK made it
   for that role is listed under `set_aside`, not `location_problems`.
@@ -349,7 +352,10 @@ at the same path is never adopted as the original root.
   files to the Inno uninstaller. Index data,
   state, cache and logs are deleted only by `purge` or `delete_indexes:
   purge` (U32; `ask` keeps); the state folder keeps `setup/`; a location
-  containing the program or pointer folder is refused.
+  containing the program or pointer folder is refused. A purge requires
+  explicit reset consent, registered source separation and native ownership
+  of the selected index storage. External or unproved index storage and
+  incomplete legacy trust retirement block the purge and preserve its state.
 
 ## Remaining qualification and preserved recovery limits
 

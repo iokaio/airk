@@ -52,7 +52,7 @@ export class SessionError extends Error {
 const NO_EFFECT = new Set(['session_invalid_request', 'session_protocol_mismatch', 'session_command_refused', 'session_busy', 'event_cursor_scope_mismatch']);
 
 /** The verified image the session runs (from ./verify.ts). */
-export interface SessionImage { readonly path: string; readonly sha256: string; readonly version: string }
+export interface SessionImage { readonly path: string; readonly sha256: string; readonly version: string; readonly installId?: string }
 export interface SessionChild {
     readonly stdin: Writable; readonly stdout: Readable; readonly stderr: Readable;
     readonly exitCode: number | null; readonly signalCode: NodeJS.Signals | null;
@@ -324,12 +324,12 @@ export class AirkctlSession {
     /** The last `hello` answer: capabilities, service instance and window. */
     get hello(): Greeting | undefined { return this.greeting; }
 
-    /** Bind the verified image. A different image retires the running child. */
+    /** Bind the verified image and installation. A changed binding retires the running child. */
     bind(image: SessionImage): void {
         if (this.disposed) { return; }
         if (!path.isAbsolute(image.path) || !SHA256.test(image.sha256) || !image.version) { throw new SessionError('session_image_invalid', false); }
         const current = this.image;
-        if (current && current.sha256 === image.sha256 && current.version === image.version && current.path === image.path) { return; }
+        if (current && current.sha256 === image.sha256 && current.version === image.version && current.path === image.path && current.installId === image.installId) { return; }
         this.image = Object.freeze({ ...image });
         if (this.child) { this.retire(this.child, 'session_image_changed'); this.start(); }
     }

@@ -377,6 +377,10 @@ fn headless_upgrade_alias_opt_out(
         takeover: None,
         retained: None,
     };
+    let blocker = setup
+        .clean_break_blocker()
+        .context("a live predecessor must block fresh setup")?;
+    assert!(blocker.starts_with("clean_break_uninstall_required:"));
     setup.bind_alias_intent(&request)?;
     request.cli_alias = Some(CliAliasSelection::Auto);
     request.cli_alias_search_path = Some(String::new());
@@ -1096,6 +1100,8 @@ fn clean_break_same_build_purge_allows_fresh_install_custody() -> Result<()> {
     removal.retain_before_removal()?;
     std::fs::remove_file(&f.pointer)?;
     std::fs::remove_file(Path::new(&removing.locations.program).join(RECORD_FILE))?;
+    assert_eq!(pending_removal(&f.pointer)?, Some(removing.operation_id));
+    assert!(abandoned_owner(&f.pointer, &f.operation, removing.expires_unix_ms + 1)?.is_none());
     removal.advance(Stage::RemovalApplied)?;
     let held = removal.pinned_root("data")?.context("fixture data root")?;
     super::super::effects::purge_held(&held, data, &[], &[])?;
@@ -1132,6 +1138,16 @@ fn clean_break_same_build_purge_allows_fresh_install_custody() -> Result<()> {
     )?;
     removal.settle(&receipt)?;
     drop(removal);
+    assert!(pending_removal(&f.pointer)?.is_none());
+    assert!(files::setup_receipts_only(Path::new(
+        &removing.locations.state
+    ))?);
+    let unrelated = Path::new(&removing.locations.state).join("unrelated.txt");
+    write(&unrelated, b"preserve")?;
+    assert!(!files::setup_receipts_only(Path::new(
+        &removing.locations.state
+    ))?);
+    assert_eq!(std::fs::read(unrelated)?, b"preserve");
     assert!(retained_for(&f.pointer, &f.operation.locations)?.is_none());
 
     let fresh = fixture(true)?;

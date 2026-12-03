@@ -484,6 +484,21 @@ pub(crate) fn recognizably_airk(role: &str, folder: &Path) -> Result<bool> {
     Ok(super::plan::recognizably_airk(role, &top, &airk_child))
 }
 
+/// A full removal retains its private diagnostics. A fresh service never reads
+/// this directory as catalog state. Linked or non-directory entries refuse.
+pub(super) fn setup_receipts_only(folder: &Path) -> Result<bool> {
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_name() != std::ffi::OsStr::new("setup") {
+            return Ok(false);
+        }
+        let path = entry.path();
+        no_links(&path)?;
+        owned_folder(&path)?;
+    }
+    Ok(true)
+}
+
 /// Rename `folder` to an unused sibling `<name>.previous-<UTC date-time>`
 /// and return the new path. Nothing is copied or deleted.
 pub(crate) fn set_aside(folder: &Path, now_unix_ms: u64) -> Result<PathBuf> {

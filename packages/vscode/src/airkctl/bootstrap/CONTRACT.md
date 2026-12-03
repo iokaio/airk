@@ -10,6 +10,18 @@ Explicit Not now persists a user-scoped deferral; setup remains discoverable. On
 
 Network requests follow at most four redirects, with HTTPS only, no URL credentials and exact official GitHub repository paths or approved GitHub release-asset CDN path prefixes. Three pages of at most twenty releases bound discovery. Metadata, manifests, executable bytes and process output have separate bounds. Failed partial downloads are removed only if their originally created file identity is still present; recovery folders and process evidence remain.
 
+## Installation-bound editor state
+
+The I4 install ID participates in window-child and one-shot custody even when
+the image's path, hash and version are identical. A one-shot checks the same
+verified installation before launch and before returning its reply. The
+harness discards old project rows and scopes on installation change.
+Saved selections also check the catalog namespace. Workbench editor-local
+history and the VS Code MCP provider opt-in use the verified install ID.
+Reopens and compatible harness updates still use that installation's history.
+Unscoped legacy Workbench editor storage remains on disk outside the new store.
+Native Workbench records use their own service store.
+
 ## Publisher provenance
 
 Every automatic installer also requires a cryptographically verified Sigstore v0.3 DSSE SLSA v1 attestation for its exact asset name/hash. The pinned Apache-2.0 verifier 3.1.1 and pure JavaScript SnappyJS 0.7.0 are bundled with complete licenses; no GitHub CLI/Python/native addon is shipped. The static public-good trust root is exported through `gh attestation trusted-root` TUF verification at build preparation, embedded and source sealed. Runtime root downloads are forbidden. Verification requires certificate chain, SCT, Rekor and authenticated timestamp thresholds of one; GitHub private release-attestation roots without those logs are not accepted by this profile.

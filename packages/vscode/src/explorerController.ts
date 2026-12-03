@@ -46,6 +46,8 @@ import type { AdminUiContext } from './adminUiContract';
 
 /** The narrow surface of the service extension that the Explorer may use. */
 export interface ExplorerHost {
+    /** Verified native installation for editor-local storage. */
+    installationIdentity?(): string | undefined;
     adminManagement?(input: unknown, view: () => Pick<AdminUiContext, 'epoch' | 'ready'>, onStatus?: (status: number) => void): Promise<unknown>;
     revokeAdminManagement?(): Promise<void>;
     /** Closed C9 read pilot; the owning host rechecks current context and native gates. */

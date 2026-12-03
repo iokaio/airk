@@ -58,8 +58,16 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
     private generation=0;
     private sessionEpoch=0;
     private session?:WorkbenchSession;
-    private sessions?:SessionStore;
-    private get store():SessionStore{return this.sessions??=new SessionStore(path.join(this.context.globalStorageUri.fsPath,'workbench'));}
+    private history?: { installId: string; store: SessionStore };
+    private observedInstallId?: string;
+    private get store(): SessionStore | undefined {
+        const installId = this.host.installationIdentity?.();
+        if (installId === undefined || !/^[0-9a-f]{32}$/.test(installId)) { return undefined; }
+        if (this.history?.installId !== installId) {
+            this.history = { installId, store: new SessionStore(path.join(this.context.globalStorageUri.fsPath, 'workbench', 'installations', installId)) };
+        }
+        return this.history.store;
+    }
     private readonly subscriptions:vscode.Disposable[]=[];
     private recent:WorkbenchState['recent']=[];
     private busy=false;
@@ -126,13 +134,33 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
     /** Includes the implicit W4 authority of ordinary project entries without changing saved session keys. */
     private evidenceIdentity(spec:LaunchSpec|undefined=this.selectedSpec()):string{
         if(!spec)return 'null';
-        if(spec.openSelection)return JSON.stringify(spec);
+        if(spec.openSelection)return JSON.stringify([this.host.installationIdentity?.(),spec]);
         const route=this.host.readRoute?.();
-        return JSON.stringify({...spec,windowAuthority:{identity:this.host.windowScope?.identity()??null,
+        return JSON.stringify({...spec,installId:this.host.installationIdentity?.(),windowAuthority:{identity:this.host.windowScope?.identity()??null,
             ...(route?{route:{state:route.state,indexId:route.indexId,automatic:route.automatic,code:route.code}}:{})}});
     }
     /** Invalidate synchronously before refresh/list awaits, including hidden views. */
     private invalidateChangedClient():void{
+        const installId = this.host.installationIdentity?.();
+        if (installId !== this.observedInstallId) {
+            this.observedInstallId = installId;
+            this.sessionEpoch++;
+            this.session = undefined;
+            this.openSpecs = [];
+            this.recent = [];
+            this.status = undefined;
+            this.saving = '';
+            this.pendingInput = undefined;
+            this.pendingForm = false;
+            this.notice = undefined;
+            this.operations = undefined;
+            this.combinedControls = undefined;
+            this.display.clear();
+            this.metadata.clear();
+            this.capabilityDisplay.clear();
+            this.releaseClient();
+            this.stop();
+        }
         const spec=this.selectedSpec();
         if(!this.permitted()||(this.session&&!spec)||(this.client&&this.clientIdentity!==this.evidenceIdentity(spec))){
             this.sessionEpoch++;this.stop();this.releaseClient();this.status=undefined;this.operations=undefined;this.combinedControls=undefined;
@@ -190,7 +218,7 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
             void client.call('airk_status',{}, {timeout:STATUS_RESPONSE_TIMEOUT_MS}).then(result=>{if(current()&&client===this.client&&this.permitted()){this.observeStatus(result.payload,identity);this.sendStatus();}},error=>{if(current()&&client===this.client&&this.permitted()){this.fail(error);}});
         }
         let recent:WorkbenchState['recent'];
-        try{recent=this.persistence()?(await this.store.list(id)).map(value=>({id:value.id,title:value.title,updatedAt:value.updatedAt,turns:value.turns.length})):[];}
+        try{recent=this.persistence()?((await this.store?.list(id)) ?? []).map(value=>({id:value.id,title:value.title,updatedAt:value.updatedAt,turns:value.turns.length})):[];}
         catch(error){if(!current()){return;}throw error;}
         if(!current()){return;}
         this.recent=recent;this.send();
@@ -213,12 +241,14 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
             this.sessionEpoch++;this.stop();const accepted=this.generation;
             // The already authorized deletion keeps its exact project even if a
             // later selection supersedes it; it never restores that old selection.
-            await this.saveQueue;await this.store.remove(selected);
+            const store = this.store;
+            await this.saveQueue;await store?.remove(selected);
             if(accepted===this.generation&&this.session===session&&this.localAllowed()&&this.evidenceIdentity()===identity){if(this.selectedSpec()){await this.select(selected);}else{this.session=undefined;this.recent=[];this.status=undefined;this.send();}}
         }
     }
     private save(session:WorkbenchSession,formOnly=false):void{
-        if(!this.persistence()){this.saving='Session persistence off';if(!formOnly)this.send();return;}
+        const store = this.store;
+        if(!this.persistence() || !store){this.saving='Session persistence off';if(!formOnly)this.send();return;}
         // Coalesce rapid inert input updates behind the same serialized writer.
         // No timer, second owner or extra inventory/worker observation is added.
         if(formOnly&&this.queuedFormSaves.has(session))return;
@@ -231,13 +261,13 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
             writing.formDraft=structuredClone(session.formDraft??defaultWorkbenchFormDraft());
             // Preserve revisions after earlier saves queued by the same window.
             writing.revision=session.revision;
-            const recent=await this.store.save(writing,results);session.revision=writing.revision;
+            const recent=await store.save(writing,results);session.revision=writing.revision;
             if(this.session!==session){return;}
-            const summaries=recent??(await this.store.list(session.project)).map(s=>({id:s.id,title:s.title,updatedAt:s.updatedAt,turns:s.turns.length}));
+            const summaries=recent??(await store.list(session.project)).map(s=>({id:s.id,title:s.title,updatedAt:s.updatedAt,turns:s.turns.length}));
             // Empty saves retain the list fallback; a new transcript can arrive during it.
             if(this.session!==session){return;}
             this.recent=summaries;this.saving=results?'Auto-saved':'Inputs saved; results excluded';this.sendSaved(session);
-        }).catch(error=>{this.saving='Save failed — export or retry';this.fail(error);});
+        }).catch(error=>{if(this.session===session){this.saving='Save failed — export or retry';this.fail(error);}});
     }
     private async loadRecent(id:string):Promise<void>{
         const session=this.session;if(!session){return;}
@@ -245,7 +275,7 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
         const current=()=>generation===this.generation&&this.session===session&&this.localAllowed()&&this.evidenceIdentity()===identity;
         await this.saveQueue;if(!current()){return;}
         let loaded:WorkbenchSession|undefined;
-        try{loaded=await this.store.load(session.project,id);}
+        try{loaded=await this.store?.load(session.project,id);}
         catch(error){if(!current()){return;}throw error;}
         if(!current()){return;}
         this.session=loaded;this.send();
@@ -255,15 +285,18 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
         this.sessionEpoch++;this.stop();const generation=this.generation,identity=this.evidenceIdentity();
         // Deletion was explicitly accepted for this project/id. Finish that
         // operation, but never redirect it or reset a superseding transcript.
-        await this.saveQueue;await this.store.remove(session.project,id);
+        const store = this.store;
+        await this.saveQueue;await store?.remove(session.project,id);
         if(generation===this.generation&&this.session===session&&this.localAllowed()&&this.evidenceIdentity()===identity){await this.newSession();}
     }
     private async privacyChanged():Promise<void>{
+        const store = this.store;
         await this.saveQueue;
+        if (!store || this.store !== store) { return; }
         // Turning persistence off applies to every saved project, not only the selected one.
         if(!this.persistence()||!this.persistResults()){
-            for(const project of await this.store.projects()){
-                if(!this.persistence()){await this.store.remove(project);}else{await this.store.clearResults(project);}
+            for(const project of await store.projects()){
+                if(!this.persistence()){await store.remove(project);}else{await store.clearResults(project);}
             }
             if(this.session&&!this.persistence()){this.recent=[];}
         }
@@ -344,7 +377,7 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
         try{
             let remembered=false;
             if(!plan&&!recipe&&this.persistence()){
-                const shortcut=await this.store.findShortcut(session.project,input,pathPrefix??'');
+                const shortcut=await this.store?.findShortcut(session.project,input,pathPrefix??'');
                 if(shortcut){plan=shortcut;remembered=true;}
             }
             if(generation!==this.generation||session!==this.session||client!==this.client||this.clientIdentity!==this.evidenceIdentity()||!this.permitted()){return;}
@@ -477,7 +510,7 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
                 const name=await vscode.window.showInputBox({title:'Save Workbench inputs to Strategies',prompt:'Name using lowercase letters, numbers and hyphens. The Strategy uses its own disclosed evidence budgets; cached evidence is excluded.'});
                 if(name){const saved=await saveStudioInWorkspace(document,name,spec.root,undefined,()=>this.host.trusted()&&this.generation===generation);this.notice=saved.saved?'Saved inputs to the guarded Strategies library.':saved.reason;this.send();}break;
             }
-            case 'remember':{const turn=this.session?.turns.find(t=>t.id===message.turn);if(!this.session||!turn?.envelope||!this.persistence()){throw new Error('Prepare a plan and enable session persistence before remembering it.');}await this.store.remember(this.session.project,turn.input,object(turn.envelope.plan));this.notice='Remembered the accepted inputs for this project and scope. Evidence and revision handles were excluded.';this.send();break;}
+            case 'remember':{const turn=this.session?.turns.find(t=>t.id===message.turn);if(!this.session||!turn?.envelope||!this.persistence()){throw new Error('Prepare a plan and enable session persistence before remembering it.');}const store=this.store;if(!store){throw new Error('Verify the AIRK installation before saving a shortcut.');}await store.remember(this.session.project,turn.input,object(turn.envelope.plan));this.notice='Remembered the accepted inputs for this project and scope. Evidence and revision handles were excluded.';this.send();break;}
             case 'continue':{
                 const turn=this.session?.turns.find(t=>t.id===message.turn),envelope=turn?.envelope?this.logical(turn):undefined;
                 if(!envelope||!continuations(envelope).some(c=>c.id===message.step)){throw new Error('No bounded continuation remains for this result.');}
@@ -551,7 +584,8 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
     dispose():void{if(this.disposed)return;this.visibilityChanged.dispose();this.stop();this.disposed=true;this.display.clear();this.metadata.clear();this.capabilityDisplay.clear();this.releaseClient();for(const sub of this.subscriptions){sub.dispose();}}
     async removeProject(project:string):Promise<void>{
         if(this.session?.project===project){this.sessionEpoch++;this.stop();this.releaseClient();this.session=undefined;this.status=undefined;}
-        await this.saveQueue;await this.store.remove(project);this.send();
+        const store = this.store;
+        await this.saveQueue;await store?.remove(project);this.send();
     }
     async focus(input?:string):Promise<void>{
         this.pendingInput=input;

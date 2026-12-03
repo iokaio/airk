@@ -750,6 +750,15 @@ Replacement removes the replaced installation's owned registration before
 moving its folders; see the next section. The CLI start through the OS manager
 still needs the installed process-topology check.
 
+## Workbench clean reinstall
+
+Run the original owned uninstall to completion before installing the Workbench
+service again. Review its data removal prompt when clearing the previous
+installation's state. If you keep that data, select empty locations in the new
+installer. Resume an interrupted removal with its original request. After
+installation, explicitly add and index the desired source folders, then connect
+the agent. [Workbench installer inventory](Workbench-v2/install-clean-break.md)
+
 ## Replacing an installation through 1.9.0
 
 Through 1.9.0 inclusive, installation fully uninstalls the owned predecessor

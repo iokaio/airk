@@ -100,7 +100,10 @@ pub(super) fn abandoned_owner(
         canonical(&active) == bytes,
         "setup_owner_refused: noncanonical active owner"
     );
-    if active.operation == *operation || active.stage == Stage::Settled {
+    if active.operation == *operation
+        || active.stage == Stage::Settled
+        || plan::removes(active.operation.kind)
+    {
         return Ok(None);
     }
     // The receipt may be unreadable or gone with its state folder; then only
@@ -128,6 +131,15 @@ pub(super) fn abandoned_owner(
         },
         bytes,
     )))
+}
+
+/// Report the original unsettled removal even after its current pointer is gone.
+pub(super) fn pending_removal(pointer: &Path) -> Result<Option<Incarnation>> {
+    Ok(Owner::observe(pointer)?.and_then(|owner| {
+        let active = owner.active;
+        (plan::removes(active.operation.kind) && active.stage != Stage::Settled)
+            .then_some(active.operation.operation_id)
+    }))
 }
 
 /// Under the installation lock, archive an abandoned owner of another

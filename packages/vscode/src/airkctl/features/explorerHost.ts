@@ -117,6 +117,8 @@ export class AdminOnly extends Error {
 export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
     private rows: ProjectRow[] = [];
     private revision = 0;
+    private refreshSequence = 0;
+    private observedInstallId?: string;
     private readonly specsChanged = new vscode.EventEmitter<void>();
     private readonly stateChanged = new Set<(state: ServiceConsoleState) => void>();
     private current: ServiceConsoleState;
@@ -159,7 +161,7 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
         this.windowScope = new WindowScope(airkctl.session, capabilities, context.workspaceState, () => {
             const installation = airkctl.installation, first = this.specs()[0];
             return installation && first ? { command: installation.airkctl, installDir: installation.record.locations.program, root: first.root } : undefined;
-        }, line => output.appendLine(line), libraryCommands(airkctl.session));
+        }, line => output.appendLine(line), libraryCommands(airkctl.session), () => this.installationIdentity());
         this.agents = new WindowAgents(airkctl, () => (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath),
             () => this.requireReadyState(), line => output.appendLine(line), { scope: this.windowScope });
         this.assistance = new WindowAssistance(airkctl.session, capabilities, this.suggestions, line => output.appendLine(line));
@@ -194,7 +196,8 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
         // U110: every applied or automatically granted scope becomes the workspace default of this window's folders.
         this.windowScope.onDidChangeAgentScope(change => { void this.agents.followScope(change.scope, change.user); }));
     }
-    private suggestionsBinding(): string { return vscode.workspace.workspaceFolders?.map(folder => folder.uri.toString()).join('\n') ?? ''; }
+    installationIdentity(): string | undefined { return this.airkctl.installation?.pointer.install_id; }
+    private suggestionsBinding(): string { return JSON.stringify([this.installationIdentity(), ...(vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.toString())]); }
 
     /** Handoffs through the service (W8), only with `handoff/1`. */
     get handoffs(): HandoffPublisher | undefined {
@@ -311,11 +314,27 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
     /** Re-read projects through the session when ready; publish the console state. */
     async refresh(recheck: boolean): Promise<void> {
         if (recheck) { await this.airkctl.check(); }
+        const sequence = ++this.refreshSequence;
+        const installId = this.installationIdentity();
+        const current = () => sequence === this.refreshSequence && installId === this.installationIdentity();
+        if (installId !== this.observedInstallId) {
+            this.observedInstallId = installId;
+            this.rows = [];
+            this.followed = undefined;
+            this.adminSession = {};
+            this.windowScope.lost();
+            this.specsChanged.fire();
+        }
         const before = JSON.stringify(this.rows);
+        let rows: ProjectRow[] = [];
         if (this.airkctl.state.kind === 'ready') {
-            try { this.rows = projectRows(await this.airkctl.session.json(['projects'])); }
-            catch (error) { this.output.appendLine(`AIRK: projects could not be read: ${error instanceof Error ? error.message : String(error)}`); this.rows = []; }
-        } else { this.rows = []; }
+            try { rows = projectRows(await this.airkctl.session.json(['projects'])); }
+            catch (error) {
+                if (current()) { this.output.appendLine(`AIRK: projects could not be read: ${error instanceof Error ? error.message : String(error)}`); }
+            }
+        }
+        if (!current()) { return; }
+        this.rows = rows;
         this.revision++;
         const ready = this.airkctl.state.kind === 'ready';
         if (ready) { this.live.track(this.specs().flatMap(spec => spec.service ? [spec.service.project] : []), this.followed); } else { this.live.clear(); }
@@ -324,7 +343,7 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
         if (ready) {
             // Each starts nothing without its capability; the scope is re-applied only after a fresh catalog read.
             await Promise.all([this.assistance.start(), this.windowScope.restore(), this.live.read()]);
-            await this.windowScope.ensureDefault(this.workspaceBinding());
+            if (current()) { await this.windowScope.ensureDefault(this.workspaceBinding()); }
         } else { this.windowScope.lost(); }
     }
 

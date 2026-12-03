@@ -42,10 +42,19 @@ export interface AirkctlOptions {
     readonly now?: () => number;
 }
 
+type VerifiedInstall = Verification & { state: 'verified' };
+
+function sameInstallation(left: VerifiedInstall | undefined, right: VerifiedInstall): boolean {
+    return left !== undefined && left.pointer.install_id === right.pointer.install_id
+        && left.airkctl === right.airkctl && left.sha256 === right.sha256
+        && left.record.version === right.record.version;
+}
+
 export class Airkctl {
     private readonly verifier: AirkctlVerifier;
     private readonly spawner: Spawner;
-    private verified?: Verification & { state: 'verified' };
+    private verified?: VerifiedInstall;
+    private bindingEpoch = 0;
     private current: AirkctlState = { kind: 'checking' };
     private readonly listeners = new Set<(state: AirkctlState) => void>();
     private checking?: Promise<AirkctlState>;
@@ -117,6 +126,7 @@ export class Airkctl {
             .catch(error => {
                 // The notice appeared during this check: settle on `updating`.
                 if (error instanceof AirkctlUnavailable && error.reason === 'updating') { return this.publish({ extensionVersion: this.options.clientVersion }); }
+                if (error instanceof AirkctlUnavailable && error.reason === 'installation_changed') { return this.publish({ extensionVersion: this.options.clientVersion }); }
                 throw error;
             })
             .finally(() => { this.checking = undefined; });
@@ -135,7 +145,10 @@ export class Airkctl {
         const verification = await this.verifier.verify();
         observed.verification = verification;
         if (verification.state !== 'verified') { this.forget(); return this.publish(observed); }
-        if (this.verified && this.verified.sha256 !== verification.sha256) { this.forget(); }
+        if (this.verified && !sameInstallation(this.verified, verification)) {
+            this.forget();
+            this.publish(observed);
+        }
         this.verified = verification;
         const version = await this.direct(['version', '--output', 'json'], { timeoutMs: 15_000 });
         if (version.class !== 'success') {
@@ -158,7 +171,6 @@ export class Airkctl {
             return this.publish(observed);
         }
         if (!observed.version.compatibility?.compatible) { return this.publish(observed); }
-        this.session.bind({ path: verification.airkctl, sha256: verification.sha256, version: verification.record.version });
         const status = await this.direct(['service', 'status', '--output', 'json'], { timeoutMs: 15_000 });
         if (status.class === 'success') {
             try { observed.status = { value: JSON.parse(status.stdout) as ServiceStatus }; }
@@ -168,9 +180,11 @@ export class Airkctl {
         } else {
             observed.status = { error: status.error ?? { code: status.class, message: status.stderr.slice(-4096) || `airkctl exited with ${status.class}`, retryable: false } };
         }
+        this.session.bind({ path: verification.airkctl, sha256: verification.sha256, version: verification.record.version,
+            installId: verification.pointer.install_id });
         return this.publish(observed);
     }
-    private forget(): void { this.verified = undefined; this.session.unbind(); }
+    private forget(): void { this.bindingEpoch++; this.verified = undefined; this.session.unbind(); }
     private publish(observed: Observations): AirkctlState {
         // A check that started before the notice appeared cannot clear it.
         const next = deriveState(this.replacing !== undefined && observed.replacing === undefined ? { ...observed, replacing: this.replacing } : observed);
@@ -194,20 +208,31 @@ export class Airkctl {
     }
     private async direct(argv: readonly string[], options: { input?: string; timeoutMs?: number }): Promise<InvokeResult> {
         if (this.replacing !== undefined) { throw new AirkctlUnavailable('updating'); }
+        const expected = this.verified, epoch = this.bindingEpoch;
         const verification = await this.verifier.verify();
         if (this.replacing !== undefined) { throw new AirkctlUnavailable('updating'); }
-        if (verification.state !== 'verified' || (this.verified && verification.sha256 !== this.verified.sha256)) {
-            void this.check();
-            throw new AirkctlUnavailable('installation_changed');
+        if (verification.state !== 'verified' || !sameInstallation(expected, verification) || this.bindingEpoch !== epoch) {
+            this.installationChanged(epoch);
         }
         const result = await this.spawner(verification.airkctl, argv, {
             env: airkctlEnvironment(), cwd: path.dirname(verification.airkctl), ...(options.input === undefined ? {} : { input: options.input }),
             timeoutMs: options.timeoutMs ?? 60_000, maxStdout: 16 * 1024 * 1024, maxStderr: 64 * 1024,
         });
+        if (this.replacing !== undefined) { throw new AirkctlUnavailable('updating'); }
+        const after = await this.verifier.verify();
+        if (this.replacing !== undefined) { throw new AirkctlUnavailable('updating'); }
+        if (after.state !== 'verified' || !sameInstallation(expected, after) || this.bindingEpoch !== epoch) {
+            this.installationChanged(epoch);
+        }
         const klass = result.timedOut || result.overflow ? 'internal' : exitClass(result.exitCode);
         const { stderr, error } = splitErrorLine(result.stderr.toString('utf8'));
         this.options.log?.(`airkctl ${argv.slice(0, 2).join(' ')}: ${klass}`);
         return { exitCode: result.exitCode ?? 8, class: klass, stdout: result.stdout.toString('utf8'), stderr, ...(error ? { error } : {}) };
+    }
+    private installationChanged(epoch: number): never {
+        if (this.bindingEpoch === epoch) { this.forget(); }
+        if (!this.checking) { void this.check(); }
+        throw new AirkctlUnavailable('installation_changed');
     }
     /** A one-shot with `--output json` whose non-success class throws the complete result. */
     async oneShotJson(argv: readonly string[], options: { input?: string; timeoutMs?: number } = {}): Promise<unknown> {

@@ -339,6 +339,14 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         }
         return setup.plan_report();
     }
+    if setup.owner.is_none() && !plan::removes(setup.operation.kind) {
+        if setup.existing.is_none() {
+            setup.retained = transaction::retained_for(&pointer_path, &setup.operation.locations)?;
+        }
+        if let Some(problem) = setup.clean_break_blocker() {
+            bail!("{problem}");
+        }
+    }
     setup.bind_alias_intent(&request)?;
     if request.mode == SetupMode::AdmitRemoval {
         use airk_core::install_record::setup_recovery::active::{
@@ -391,9 +399,6 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         setup.verify_payload()?;
     }
     if setup.owner.is_none() {
-        if setup.existing.is_none() && !plan::removes(setup.operation.kind) {
-            setup.retained = transaction::retained_for(&pointer_path, &setup.operation.locations)?;
-        }
         if request.mode == SetupMode::Prepare && !plan::removes(setup.operation.kind) {
             // Unowned AIRK folders disclosed on the review page are renamed
             // aside before the admission snapshot; nothing is deleted.
@@ -896,10 +901,8 @@ impl Setup {
                     }
                     exact
                 }
-                // Prepare may have created the receipt folder already.
-                "state" if self.owner.is_some() => std::fs::read_dir(&path)?.all(|entry| {
-                    entry.is_ok_and(|entry| entry.file_name() == std::ffi::OsStr::new("setup"))
-                }),
+                // Full removal leaves the original setup receipts in the otherwise empty state root.
+                "state" => files::setup_receipts_only(&path)?,
                 _ => files::absent_or_empty(&path)?,
             };
             if acceptable {
@@ -907,6 +910,7 @@ impl Setup {
             }
             if self.owner.is_none()
                 && self.mode == Mode::Prepare
+                && self.operation.kind != airk_core::install_record::OperationKind::Install
                 && files::recognizably_airk(role, &path)?
             {
                 set_aside.push((role, path));
@@ -922,6 +926,12 @@ impl Setup {
 
     fn lock(&mut self) -> Result<()> {
         self.compatibility_preflight()?;
+        if plan::removes(self.operation.kind)
+            && plan::purges(self.operation.kind, &self.operation.options)
+            && !self.receipt.reached(SetupPhase::PointerRemoved)
+        {
+            self.validate_removal_purge_scope()?;
+        }
         let problems = self.location_problems()?;
         ensure!(
             problems.is_empty(),
@@ -953,6 +963,24 @@ impl Setup {
             self.record(SetupPhase::Locked, "locked", format!("{:?}", self.mode))?;
         }
         Ok(())
+    }
+
+    fn clean_break_blocker(&self) -> Option<String> {
+        if let Some(installed) = &self.existing {
+            return Some(format!(
+                "clean_break_uninstall_required: complete the installed AIRK Service's owned uninstall before installing again. Review its index and local state removal. For AIRK Service {} in {} the state is {}, the default index storage is {}, the cache is {}, and the logs are {}. A new catalog starts empty and needs explicit indexing.",
+                installed.record.version,
+                installed.record.locations.program,
+                installed.record.locations.state,
+                installed.record.locations.data,
+                installed.record.locations.cache,
+                installed.record.locations.logs,
+            ));
+        }
+        self.retained.as_ref().map(|retained| format!(
+            "clean_break_empty_locations_required: the previous uninstall kept AIRK state at {}. Choose empty state and storage locations for the new installation. The retained state stays available for review and cannot supply the new catalog.",
+            retained.installation.record.locations.state,
+        ))
     }
 
     fn compatibility_preflight(&self) -> Result<()> {
@@ -1552,6 +1580,9 @@ impl Setup {
     }
 
     fn remove_pointer(&mut self) -> Result<()> {
+        if plan::purges(self.operation.kind, &self.operation.options) {
+            self.validate_removal_purge_scope()?;
+        }
         self.owner
             .as_mut()
             .context("setup owner missing")?
@@ -1760,7 +1791,114 @@ impl Setup {
         outcome.into()
     }
 
+    fn validate_removal_purge_scope(&self) -> Result<()> {
+        use airk_host::user_paths::canonical_location;
+        use airk_store::service::{
+            collection::clean_break_retained_source_roots, data_scope, registry::ServiceRegistry,
+        };
+
+        ensure!(
+            self.operation.acknowledgements.index_reset,
+            "state_reset_required: purge requires explicit reset acknowledgement"
+        );
+        ensure!(
+            !self
+                .receipt
+                .leftovers
+                .iter()
+                .any(|item| item.item == "user certificate trust"),
+            "purge_refused: legacy TLS retirement is incomplete; its state was preserved"
+        );
+        let state = self.state();
+        let registry_path = state.join("service-1.4.sqlite3");
+        let data = Path::new(&self.operation.locations.data);
+        if !registry_path.try_exists()? {
+            ensure!(
+                files::absent_or_empty(data)?,
+                "purge_refused: index storage has no completed catalog ownership proof"
+            );
+            return Ok(());
+        }
+        let registry = ServiceRegistry::open_saved(&state)?;
+        let namespace = registry.incarnation()?;
+        let registrations = registry
+            .bindings()?
+            .into_iter()
+            .map(|binding| {
+                registry
+                    .retained_project(binding)
+                    .map(|project| project.registration)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let locations = plan::roles(&self.operation.locations)
+            .into_iter()
+            .map(|(_, path)| canonical_location(&path))
+            .collect::<Result<Vec<_>>>()?;
+        let data = canonical_location(data)?;
+        let mut storage_roots = std::collections::BTreeSet::new();
+        for registration in &registrations {
+            let storage = canonical_location(Path::new(&registration.data_root))?;
+            ensure!(
+                storage.starts_with(&data),
+                "purge_refused: separately selected index storage requires its own retirement review: {}",
+                storage.display()
+            );
+            if storage.try_exists()? {
+                storage_roots.insert(storage);
+            }
+            for source in clean_break_retained_source_roots(
+                &registry,
+                registration,
+                namespace,
+                &registrations,
+            )? {
+                let source = canonical_location(Path::new(&source))?;
+                ensure!(
+                    locations
+                        .iter()
+                        .all(|location| !source.starts_with(location)
+                            && !location.starts_with(&source)),
+                    "purge_refused: a registered source overlaps an installation location: {}",
+                    source.display()
+                );
+            }
+        }
+        if !files::absent_or_empty(&data)? {
+            if !storage_roots.contains(&data) {
+                for entry in std::fs::read_dir(&data)? {
+                    let entry = entry?;
+                    let path = entry.path();
+                    files::no_links(&path)?;
+                    ensure!(
+                        storage_roots.contains(&path),
+                        "purge_refused: unproved index storage was preserved: {}",
+                        path.display()
+                    );
+                }
+            }
+            for storage in storage_roots {
+                data_scope::validate_clean_break_storage(
+                    &storage,
+                    &state,
+                    namespace,
+                    &registrations,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     fn purge_data(&mut self) -> Result<()> {
+        // The trust owner reports unproved or incomplete TLS retirement as a
+        // leftover. The bulk state purge must not erase its recovery evidence.
+        ensure!(
+            !self
+                .receipt
+                .leftovers
+                .iter()
+                .any(|item| item.item == "user certificate trust"),
+            "purge_refused: legacy TLS retirement is incomplete; its state was preserved"
+        );
         let locations = self.operation.locations.clone();
         let protected = vec![
             self.program(),
@@ -2038,13 +2176,20 @@ impl Setup {
         let predecessors = effects::predecessors(&candidate, &operation)?;
         let mut unretired = effects::unretired_items()?;
         let (problems, set_aside) = self.review_locations()?;
-        let blockers: Vec<String> = if plan::removes(self.operation.kind) {
+        let mut blockers: Vec<String> = if plan::removes(self.operation.kind) {
             Vec::new()
         } else {
             effects::old_extension_blocker(VERSION)
                 .into_iter()
                 .collect()
         };
+        if !plan::removes(self.operation.kind) {
+            if let Some(removal) = transaction::pending_removal(&files::pointer_path()?)? {
+                blockers.push(format!("clean_break_removal_incomplete: resume the original removal {removal} before installing again."));
+            } else if let Some(problem) = self.clean_break_blocker() {
+                blockers.push(problem);
+            }
+        }
         let mut text = String::new();
         let found: Vec<Value> = predecessors
             .iter()
@@ -2065,10 +2210,7 @@ impl Setup {
                     "removes it and deletes its indexes"
                 }
                 kind if plan::removes(kind) => "removes it and keeps its indexes",
-                _ if installed.record.version == VERSION => {
-                    "repairs it and keeps its indexes and settings"
-                }
-                _ => "updates it and keeps its indexes and settings",
+                _ => "requires its owned uninstall before a fresh installation",
             };
             text.push_str(&format!(
                 "AIRK Service {} is installed in {}. This setup {action}.\r\n",

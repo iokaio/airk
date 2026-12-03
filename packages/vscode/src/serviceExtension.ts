@@ -292,23 +292,27 @@ class SplitExtension implements vscode.Disposable {
     /** VS Code MCP provider (§8.1, U110): the service's endpoint URL with the response-mode header; no credential. */
     async provideDefinitions(): Promise<vscode.McpHttpServerDefinition[]> {
         if (this.disposed || !vscode.workspace.isTrusted || !vscode.workspace.getConfiguration('airk').get<boolean>('mcp.registrationEnabled', true)) { return []; }
-        if (this.context.workspaceState.get<boolean>(VSCODE_PROVIDE_KEY) !== true || this.airkctl.state.kind !== 'ready') { return []; }
+        const installId = this.airkctl.installation?.pointer.install_id;
+        if (installId === undefined || this.context.workspaceState.get<string>(VSCODE_PROVIDE_KEY) !== installId
+            || this.airkctl.state.kind !== 'ready') { return []; }
         let url: string | undefined;
         try { url = connectionUrl(await agentEndpoint(this.airkctl)); }
         catch (error) { this.output.appendLine(`AIRK: the MCP endpoint is unavailable: ${JSON.stringify(errorOf(error))}`); return []; }
-        if (!url) { return []; }
+        if (!url || this.airkctl.installation?.pointer.install_id !== installId) { return []; }
         const mode = vscode.workspace.getConfiguration('airk').get<string>('mcp.responseMode', 'terse') === 'full' ? 'full' : 'terse';
-        return [new vscode.McpHttpServerDefinition('AIRK', vscode.Uri.parse(url), { 'X-AIRK-Response-Mode': mode }, `${this.airkctl.state.version}:${url}:${mode}`)];
+        return [new vscode.McpHttpServerDefinition('AIRK', vscode.Uri.parse(url), { 'X-AIRK-Response-Mode': mode }, `${installId}:${this.airkctl.state.version}:${url}:${mode}`)];
     }
     async manageVscodeMcp(): Promise<void> {
         await this.requireReady();
-        const current = this.context.workspaceState.get<boolean>(VSCODE_PROVIDE_KEY) === true;
+        const installId = this.airkctl.installation?.pointer.install_id;
+        if (installId === undefined) { return; }
+        const current = this.context.workspaceState.get<string>(VSCODE_PROVIDE_KEY) === installId;
         const picked = await vscode.window.showQuickPick([
             { label: 'Provide AIRK to VS Code', description: current ? 'current' : undefined, provide: true },
             { label: 'Stop providing AIRK to VS Code', description: current ? undefined : 'current', provide: false },
         ], { title: 'AIRK: VS Code MCP provider' });
-        if (!picked) { return; }
-        await this.context.workspaceState.update(VSCODE_PROVIDE_KEY, picked.provide || undefined);
+        if (!picked || this.airkctl.installation?.pointer.install_id !== installId) { return; }
+        await this.context.workspaceState.update(VSCODE_PROVIDE_KEY, picked.provide ? installId : undefined);
         this.definitions.fire();
     }
 

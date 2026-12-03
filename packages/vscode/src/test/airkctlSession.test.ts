@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import {
     AirkctlSession, decodeFrame, encodeRequest, FrameReader, MAX_IN_FLIGHT, MAX_INVOKE_ARG_BYTES, MAX_INVOKE_ARGS, MAX_INVOKE_DEADLINE_MS,
     MAX_INVOKE_STDIN_BYTES, MAX_REQUEST_FRAME_BYTES, MAX_RESPONSE_FRAME_BYTES, requestFrameValid, SESSION_PROTOCOL, SessionError, type ClientEvent, type SessionChild,
@@ -125,6 +125,34 @@ test('hello names the client and contracts; a different identity is refused and 
     await assert.rejects(session.invoke(['projects']), (error: SessionError) => error.code === 'session_identity_mismatch');
     assert.equal(launched, 1, 'an image that answered another identity is not started again');
     session.dispose();
+});
+
+test('same-build replacement retires the old child while a compatible rebind keeps it', async () => {
+    const children: FakeChild[] = [];
+    const session = new AirkctlSession({ clientVersion: '1.9.0', launch: image => {
+        const child = new FakeChild((request, me) => {
+            if (request.request.hello) { me.send(hello(request, { window_id: image.installId })); return; }
+            me.send({ id: request.id, outcome: { status: 'invoked', exit_code: 0, class: 'success', stdout: '', stderr: '' } });
+        });
+        children.push(child);
+        return child;
+    } });
+    try {
+        const predecessor = '41'.repeat(16), successor = '42'.repeat(16);
+        session.bind({ ...IMAGE, installId: predecessor });
+        await session.invoke(['projects']);
+        assert.equal(session.hello?.windowId, predecessor);
+        session.bind({ ...IMAGE, installId: predecessor });
+        await session.invoke(['projects']);
+        assert.equal(children.length, 1);
+        const predecessorExited = once(children[0], 'exit', { signal: AbortSignal.timeout(2000) });
+        session.bind({ ...IMAGE, installId: successor });
+        await predecessorExited;
+        await session.invoke(['projects']);
+        assert.equal(children.length, 2);
+        assert.equal(session.hello?.windowId, successor);
+        assert.notEqual(children[0].exitCode ?? children[0].signalCode, null);
+    } finally { session.dispose(); }
 });
 
 test('invoke returns the complete three channels; events reach listeners; busy is retried', async () => {

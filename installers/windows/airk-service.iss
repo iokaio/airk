@@ -393,10 +393,8 @@ begin
   if Result = '' then Result := 'AIRK setup failed without a message.';
 end;
 
-{ AIRK's own hook entries for Claude Code, Codex and Copilot follow the installation (agent_assist
-  CONTRACT.md decision A7, amended for Phase 6): after an install or upgrade they are rewritten to
-  this installation's airkctl, only where the user had connected; before an uninstall they are
-  removed. A refusal or failure is logged and never fails setup or removal. }
+{ Remove recognized AIRK hook entries before uninstall. The successor relies on
+  the user's explicit connection after indexing. A refusal is logged. }
 procedure MaintainClientHookEntries(const Action, Client: String);
 var
   Args: String;
@@ -459,6 +457,11 @@ begin
     DataRoot, CacheRoot);
 end;
 
+function OriginalUninstallRegistrationPresent: Boolean;
+begin
+  Result := RegKeyExists(HKCU, AppKey);
+end;
+
 { The U13 disclosure: run setup --plan and load what it found. Returns False
   when the chosen locations cannot be used. }
 function LoadPlan(var Text: String): Boolean;
@@ -473,6 +476,10 @@ begin
   Json := ReadText(ExtractFileDir(Operation) + '\plan.json');
   NeedsAcknowledgement := Pos('"removed":true', Json) > 0;
   Result := (Pos('"location_problems":[]', Json) > 0) and (Pos('"blockers":[]', Json) > 0);
+  if Result and OriginalUninstallRegistrationPresent then begin
+    Text := Text + #13#10 + 'Finish the original Windows uninstall and its registration cleanup before installing again.';
+    Result := False;
+  end;
 end;
 
 { ---------- User PATH under an ownership receipt (reused from airk.iss) ---------- }
@@ -920,9 +927,11 @@ var
   Text: String;
 begin
   Result := True;
+  { Silent setup reviews the same plan in PrepareToInstall. }
+  if WizardSilent then Exit;
   if CurPageID = AliasPage.ID then begin
     { Silent setup selects in Prepare; the preview below is interactive. }
-    if WizardSilent or SkipPathAliasCheck or (Trim(AliasPage.Values[0]) = '') then Exit;
+    if SkipPathAliasCheck or (Trim(AliasPage.Values[0]) = '') then Exit;
     try
       Text := ProbeAlias(AliasFlags);
       if Text = 'collision' then begin
@@ -1013,6 +1022,10 @@ begin
         Exit;
       end;
     end;
+    if OriginalUninstallRegistrationPresent then begin
+      Result := 'Finish the original Windows uninstall and its registration cleanup before installing again.';
+      Exit;
+    end;
     SetupOperation := WriteOperation('install', InstallLocations, '{#AirkInventorySHA}', 'keep',
       Acknowledged, True, True);
     AcquireWrapperLease(PreflightImage(SetupOperation), SetupOperation);
@@ -1080,7 +1093,6 @@ begin
         RaiseException('AIRK Service files are installed, but setup did not complete:' + #13#10 +
           SetupFailure(SetupOperation));
       AddOwnedUserPath;
-      MaintainHookEntries('repair');
       { Inno has finalized and closed both uninstaller files before ssPostInstall. }
       if RunSetup(PreflightImage(SetupOperation),
         ExtractFileDir(SetupOperation) + '\operation-request.json', '--seal-inno') <> 0 then
@@ -1146,13 +1158,13 @@ begin
       Handoff := Operation <> '';
       DeleteIndexes := 'keep';
       if (Operation = '') and (not UninstallSilent) and (MsgBox('Also delete the AIRK index data, service state, cache and logs?' + #13#10#13#10 +
-        'Choose No to keep them for a later AIRK Service installation. Source files are never touched.',
+        'Choose No to preserve the data. A fresh installation uses empty locations. Source files are preserved.',
         mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then
         DeleteIndexes := 'purge';
       if Operation = '' then Operation := WriteOperation('uninstall',
         LocationsJson(RemoveBackslashUnlessRoot(ExpandConstant('{app}')),
           PreviousRoot('DataRoot'), PreviousRoot('CacheRoot')),
-        '{#AirkInventorySHA}', DeleteIndexes, False, False, False);
+        '{#AirkInventorySHA}', DeleteIndexes, DeleteIndexes = 'purge', False, False);
       if not FileExists(Operation) then RaiseException('The original uninstall operation is missing.');
       UninstallOperationSHA := GetSHA256OfFile(Operation);
       Image := RetainedInstalledImage(Operation);

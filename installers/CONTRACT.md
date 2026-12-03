@@ -27,6 +27,12 @@ From 1.9.0, portable recovery is `airkctl service setup --resume <absolute retai
 
 All wrappers require both empty native location-problem and blocker lists before preparation/placement. Headless macOS explicitly skips login startup; the service starts once, and startup after a later login remains an explicit supported/manual action. Windows and Linux retain user-level login startup defaults, which do not request OS consent. Optional native startup support is not inferred from a placed app bundle.
 
+## Workbench installation boundary
+
+Fresh setup requires the installed predecessor's owned uninstall to settle first. The wrapper displays the native blocker and the current locations. The user reviews and confirms reset through the original uninstaller. Its original request and recovery path remain authoritative until removal settles. A keep-data uninstall leaves retired locations for review and fresh setup requires empty locations. The state root may contain the original private setup receipts. The Windows wrapper also requires the original uninstall registration to clear before fresh placement.
+
+Fresh setup publishes its own install ID. The service starts with empty catalog Genesis and waits for explicit indexing. Wrapper finalization leaves agent reconnection to the user once an index exists. [Native setup contract](../crates/airk-service/src/setup_role/CONTRACT.md) · [Workbench install inventory](../docs/Workbench-v2/install-clean-break.md)
+
 ## Original-operation wrapper recovery
 
 Standalone Linux and macOS wrappers accept `--resume <absolute original operation-request.json>` with no location, acknowledgement or setup-option overrides. Inno accepts `/AIRKOPERATION=<absolute original operation-request.json>` for installation or its original uninstaller for removal. The exact original installer payload must match the retained inventory. Core remains the only I4 decoder: the native setup owner authenticates original custody, admitted time, roots, receipt and exact inventory/image, then projects bounded UTF-8 scalar values through `--recovery-field`. Shells consume scalars as quoted data; Inno reads fixed native-written `recovery-<field>.txt` files only after successful helper exit. No wrapper edits or reserializes the request, extends its TTL or grants authority from a PID.

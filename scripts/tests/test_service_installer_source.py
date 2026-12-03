@@ -1,9 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 """Static checks of installers/windows/airk-service.iss that ISCC would otherwise
 report only during a full local build."""
+import importlib.util
+import json
+import os
 from pathlib import Path
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
+from unittest import mock
+import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "installers/windows/airk-service.iss"
@@ -74,14 +82,14 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertLess(flags.index("if SkipPathAliasCheck then"), flags.index("if WizardSilent then"))
         self.assertIn("Result := '';\n    Exit;", flags)
         self.assertIn("(WizardSilent or SkipPathAliasCheck) and (PageID = AliasPage.ID)", text)
-        self.assertLess(text.index("if WizardSilent or SkipPathAliasCheck or (Trim"),
+        self.assertLess(text.index("if SkipPathAliasCheck or (Trim"),
                         text.index("Text := ProbeAlias(AliasFlags);"))
         prepare = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
         self.assertLess(prepare.index("if not LoadPlan"), prepare.index("AliasArguments := AliasFlags;"))
         self.assertIn("AcquireWrapperLease(PreflightImage(SetupOperation), SetupOperation);", prepare)
         self.assertIn("SetupOperation, '--prepare' + AliasArguments", prepare)
 
-    def test_setup_maintains_each_clients_hooks_and_logs_refusals(self):
+    def test_uninstall_removes_each_clients_hooks_and_logs_refusals(self):
         text = SCRIPT.read_text(encoding="utf-8")
         start = text.index("procedure MaintainClientHookEntries")
         maintenance = text[start:text.index("\nend;", text.index("procedure MaintainHookEntries", start))]
@@ -92,8 +100,32 @@ class ServiceInstallerSource(unittest.TestCase):
             re.findall(r"MaintainClientHookEntries\(Action, '([^']+)'\);", maintenance),
             ["claude", "codex", "copilot"],
         )
-        for action in ("repair", "remove"):
-            self.assertIn(f"MaintainHookEntries('{action}');", text)
+        self.assertIn("MaintainHookEntries('remove');", text)
+        self.assertNotIn("MaintainHookEntries('repair');", text)
+
+    def test_interactive_removal_passes_purge_consent_to_native_setup(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        uninstall = text[text.index("procedure CurUninstallStepChanged"):]
+        self.assertIn("DeleteIndexes := 'keep';", uninstall)
+        self.assertRegex(uninstall, r"= IDYES\) then\s+DeleteIndexes := 'purge';")
+        self.assertIn("DeleteIndexes, DeleteIndexes = 'purge', False, False);", uninstall)
+
+    def test_fresh_setup_waits_for_windows_registration_cleanup(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("Result := RegKeyExists(HKCU, AppKey);", text)
+        self.assertIn("if Result and OriginalUninstallRegistrationPresent then begin", text)
+        start = text.index("function PrepareToInstall")
+        prepare = text[start:text.index("\nend;", start)]
+        self.assertLess(prepare.index("if OriginalUninstallRegistrationPresent"), prepare.index("WriteOperation('install'"))
+
+    def test_silent_setup_leaves_interactive_plan_dialogs_to_interactive_runs(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        start = text.index("function NextButtonClick")
+        page = text[start:text.index("\nend;", start)]
+        self.assertLess(page.index("if WizardSilent then Exit;"), page.index("MsgBox("))
+        start = text.index("function PrepareToInstall")
+        prepare = text[start:text.index("\nend;", start)]
+        self.assertRegex(prepare, r"if WizardSilent then begin\s+if not LoadPlan\(Text\)")
 
     def test_no_line_starts_with_a_preprocessor_hash_except_directives(self):
         # ISPP reads any line whose first non-blank character is `#` as a
@@ -143,6 +175,333 @@ class ServiceInstallerSource(unittest.TestCase):
     def test_the_checks_catch_the_defects_they_name(self):
         self.assertEqual(code_comment_problems("[Code]\n{ below {tmp} and }\nbegin end;\n"), [2])
         self.assertEqual(code_comment_problems("[Code]\nx := '{'; { fine }\n// {a{b}\n"), [])
+
+
+
+VISIBLE_FIXTURE = r"""
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+
+class VisibleFixture {
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(uint id);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    static extern bool GetUserObjectInformationW(IntPtr handle, int index, StringBuilder name,
+                                                 int capacity, out int needed);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    static extern IntPtr CreateWindowExW(uint extra, string kind, string title, uint style,
+                                        int x, int y, int width, int height, IntPtr parent,
+                                        IntPtr menu, IntPtr instance, IntPtr parameter);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y,
+                                                               int width, int height, uint flags);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr window);
+
+    static string Desktop() {
+        var name = new StringBuilder(256);
+        int needed;
+        if (!GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), 2, name, 512, out needed))
+            throw new Exception("cannot observe the fixture desktop");
+        return name.ToString();
+    }
+
+    static int Main(string[] args) {
+        try { return Dispatch(args); }
+        catch (Exception error) { Console.Error.WriteLine(error.Message); return 90; }
+    }
+
+    static int Dispatch(string[] args) {
+        if (args[0] == "--hold") {
+            using (var stop = EventWaitHandle.OpenExisting(args[1]))
+            using (var ready = EventWaitHandle.OpenExisting(args[1] + "-ready")) {
+                File.WriteAllText(args[2], Desktop());
+                ready.Set();
+                return stop.WaitOne(30000) ? 0 : 92;
+            }
+        }
+        if (args[0] == "--observe") {
+            try {
+                using (var process = Process.GetProcessById(Int32.Parse(args[1]))) {
+                    return process.StartTime.ToFileTimeUtc().ToString() != args[2] || process.WaitForExit(500)
+                        ? 0 : 93;
+                }
+            } catch (ArgumentException) { return 0; }
+        }
+        if (args[0] == "--release") {
+            try {
+                using (var stop = EventWaitHandle.OpenExisting(args[1])) { stop.Set(); }
+            } catch (WaitHandleCannotBeOpenedException) { }
+            return 0;
+        }
+
+        string report = Array.Find(args, value => value.StartsWith("/LOG=")).Substring(5);
+        string[] probes = Directory.GetFiles(Path.GetDirectoryName(report), "AirkInstallerFixture-*.txt");
+        string desktop = Desktop();
+        // A mistaken launch on the input desktop must never display the test window.
+        if (probes.Length != 1 || !desktop.StartsWith("AirkInstallerFixture-") ||
+            File.ReadAllText(probes[0]) != desktop)
+            return 94;
+        IntPtr window = CreateWindowExW(0, "Static", "AIRK isolation test", 0x10CF0000,
+                                       0, 0, 100, 80, IntPtr.Zero, IntPtr.Zero,
+                                       IntPtr.Zero, IntPtr.Zero);
+        if (window == IntPtr.Zero) return 95;
+        try {
+            // The launcher starts hidden. Explicitly show without activating,
+            // and only after the thread proves the private desktop above.
+            if (!SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, 0x57)) return 97;
+            string stopName = @"Local\" + Path.GetFileNameWithoutExtension(report);
+            string childDesktop = report + ".child";
+            var info = new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,
+                       "--hold \"" + stopName + "\" \"" + childDesktop + "\"");
+            info.UseShellExecute = false;
+            info.CreateNoWindow = true;
+            using (var stop = new EventWaitHandle(false, EventResetMode.ManualReset, stopName))
+            using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, stopName + "-ready"))
+            using (var child = Process.Start(info)) {
+                if (!ready.WaitOne(5000)) { stop.Set(); return 96; }
+                var evidence = new {
+                    desktop, childDesktop = File.ReadAllText(childDesktop),
+                    visible = IsWindowVisible(window), switches = args,
+                    pid = child.Id, started = child.StartTime.ToFileTimeUtc().ToString(),
+                    stopName,
+                };
+                File.WriteAllText(report, new JavaScriptSerializer().Serialize(evidence));
+                return 0;
+            }
+        } finally {
+            DestroyWindow(window);
+        }
+    }
+}
+"""
+
+
+class WindowsInstallerFixtureIsolation(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location(
+            "scripts._windows_installer_fixture", ROOT / "scripts/check-windows-installer-wrapper.py"
+        )
+        cls.harness = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.harness)
+
+    def test_fresh_and_recovery_launches_require_silent_flags_and_refuse_ambient_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            scenario = parent / "fixture"
+            scenario.mkdir()
+            image = scenario / "fixture.exe"
+            command = self.harness.fixture_command(scenario, image, [f"/DIR={scenario / 'program'}"])
+            self.assertEqual(command[1:4], ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
+            outside = parent / "fixture-other" / "AIRK Service"
+            for option in self.harness.PATH_ARGUMENTS:
+                with self.subTest(option=option), mock.patch.object(Path, "lstat") as observe:
+                    with self.assertRaisesRegex(ValueError, "outside its own root"):
+                        self.harness.fixture_command(scenario, image, [f"/{option}={outside}"])
+                    observe.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "unexpected"):
+                self.harness.fixture_command(scenario, image, ["--silent"])
+            with self.assertRaisesRegex(ValueError, "outside its own root"):
+                self.harness.fixture_command(scenario, outside / "fixture.exe", [])
+
+    def test_compiled_source_has_no_ambient_registry_or_default_location(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scenario = Path(directory)
+            source = self.harness.isolate_source(SCRIPT.read_text(encoding="utf-8"), scenario, "uninstall-resume")
+            self.assertIn("CreateUninstallRegKey=no", source)
+            self.assertIn("UsePreviousAppDir=no", source)
+            self.assertIn("ChangesEnvironment=no", source)
+            self.assertIn("DefaultDirName=" + str(scenario / "private"), source)
+            self.assertNotRegex(source, r"\b(?:HKCU|HKLM|GetPreviousData|SetPreviousData)\b")
+            self.assertNotIn("1A421FBD-1C33-47AD-9770-AE490F2737CF", source)
+            self.assertNotIn("{localappdata}", source.lower())
+
+    @unittest.skipUnless(sys.platform == "win32", "requires a Windows desktop")
+    def test_noninstaller_child_inherits_the_private_desktop(self):
+        command = [sys.executable, "-B", "-c", self.harness.DESKTOP_PROBE]
+        options = {"creationflags": subprocess.CREATE_NO_WINDOW, "text": True, "timeout": 10}
+        before = subprocess.check_output(command, **options).strip()
+        with tempfile.TemporaryDirectory() as directory, self.harness.private_desktop() as private:
+            root = Path(directory)
+            observed = root / "desktop.txt"
+            self.assertNotEqual(before, private)
+            environment = {**os.environ, "TEMP": str(root), "TMP": str(root)}
+            child = self.harness.run_on_desktop([*command, observed], private, root, 10, environment)
+            self.assertEqual(child.returncode, 0)
+            self.assertEqual(observed.read_text(encoding="utf-8"), private)
+        self.assertEqual(subprocess.check_output(command, **options).strip(), before)
+
+    @unittest.skipUnless(sys.platform == "win32", "requires a Windows job")
+    def test_private_job_waits_for_child_cleanup_after_outer_exit(self):
+        grandchild = """
+import ctypes
+from ctypes import wintypes
+from pathlib import Path
+import sys
+
+api = ctypes.WinDLL("kernel32")
+api.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+api.OpenProcess.restype = wintypes.HANDLE
+api.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+api.WaitForSingleObject.restype = wintypes.DWORD
+parent = api.OpenProcess(0x00100000, False, int(sys.argv[1]))
+if not parent:
+    raise RuntimeError("cannot observe the exact parent exit")
+print("ready", flush=True)
+if api.WaitForSingleObject(parent, 5000) != 0:
+    raise RuntimeError("parent did not exit")
+Path(sys.argv[2]).write_text("finalized", encoding="utf-8")
+"""
+        parent = """
+import os
+import subprocess
+import sys
+
+child = subprocess.Popen(
+    [sys.executable, "-B", "-c", sys.argv[1], str(os.getpid()), sys.argv[2]], stdout=subprocess.PIPE
+)
+if child.stdout.readline().strip() != b"ready":
+    raise RuntimeError("cleanup child did not start")
+"""
+        with tempfile.TemporaryDirectory() as directory, self.harness.private_desktop() as desktop:
+            root = Path(directory)
+            result_file = root / "cleanup-complete"
+            result = self.harness.run_on_desktop(
+                [sys.executable, "-B", "-c", parent, grandchild, result_file], desktop, root, 10,
+            )
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result_file.read_text(encoding="utf-8"), "finalized")
+
+    def compile_visible_fixture(self, root):
+        source = root / "visible-stub.cs"
+        image = root / "visible-stub.exe"
+        source.write_text(VISIBLE_FIXTURE, encoding="utf-8")
+        result = subprocess.run(
+            [self.harness.CSC, "/nologo", "/r:System.Web.Extensions.dll",
+             "/target:exe", f"/out:{image}", source],
+            capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout.decode(errors="replace"))
+        return image
+
+    def assert_job_closes_visible_fixture(self, root, image):
+        report = root / ("AirkIsolation-" + uuid.uuid4().hex + ".json")
+        run_on_desktop = self.harness.run_on_desktop
+
+        def short_fixture_deadline(command, desktop, cwd, timeout, environment=None):
+            return run_on_desktop(command, desktop, cwd, 6 if command[0] == image else timeout, environment)
+
+        def control(*args):
+            # These two stub modes observe or signal the exact disposable
+            # child. They have no UI path and never launch another process.
+            return subprocess.run(
+                [image, *args], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=10,
+            )
+
+        evidence = None
+        try:
+            with mock.patch.object(self.harness, "run_on_desktop", side_effect=short_fixture_deadline):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    self.harness.run_installer(root, image, f"/LOG={report}")
+            evidence = json.loads(report.read_bytes())
+            desktop, = root.glob("AirkInstallerFixture-*.txt")
+            self.assertEqual(evidence["desktop"], desktop.read_text(encoding="utf-8"))
+            self.assertEqual(evidence["childDesktop"], evidence["desktop"])
+            self.assertTrue(evidence["visible"])
+            self.assertEqual(evidence["switches"][:3], ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
+            self.assertEqual(
+                control("--observe", str(evidence["pid"]), evidence["started"]).returncode,
+                0, "fixture grandchild survived job close",
+            )
+        finally:
+            if evidence is not None:
+                self.assertEqual(control("--release", evidence["stopName"]).returncode, 0)
+                self.assertEqual(control("--observe", str(evidence["pid"]), evidence["started"]).returncode, 0)
+
+    @unittest.skipUnless(sys.platform == "win32", "requires a Windows desktop and job")
+    def test_launcher_keeps_the_visible_stub_private_and_kills_the_grandchild(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assert_job_closes_visible_fixture(root, self.compile_visible_fixture(root))
+
+    @unittest.skipUnless(sys.platform == "win32", "requires a Windows desktop and job")
+    def test_launcher_control_detects_missing_kill_on_close(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            image = self.compile_visible_fixture(root)
+            with mock.patch.object(self.harness, "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE", 0):
+                with self.assertRaisesRegex(AssertionError, "fixture grandchild survived job close"):
+                    self.assert_job_closes_visible_fixture(root, image)
+
+    @unittest.skipUnless(sys.platform == "win32", "requires a Windows desktop")
+    def test_launcher_control_refuses_when_private_desktop_is_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            image = self.compile_visible_fixture(root)
+            run_on_desktop = self.harness.run_on_desktop
+
+            def remove_private_desktop(command, desktop, cwd, timeout, environment=None):
+                # Only the harmless name probe may see the input desktop.
+                self.assertNotEqual(command[0], image, "launcher admitted the fixture on the input desktop")
+                return run_on_desktop(command, None, cwd, timeout, environment)
+
+            with mock.patch.object(self.harness, "run_on_desktop", side_effect=remove_private_desktop):
+                with self.assertRaisesRegex(RuntimeError, "did not enter the private fixture desktop"):
+                    self.harness.run_installer(root, image, f"/LOG={root / 'unexpected.json'}")
+            self.assertFalse((root / "unexpected.json").exists())
+
+    @unittest.skipUnless(sys.platform == "win32", "requires the Windows fixture compiler")
+    def test_inert_probe_cannot_detect_a_predecessor_in_another_scenario(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            scenario = parent / "fixture"
+            private = scenario / "private"
+            outside = parent / "fixture-other"
+            data = scenario / "data"
+            for path in (private, outside, data):
+                path.mkdir(parents=True)
+            (outside / "old-index").write_text("predecessor index", encoding="utf-8")
+            source = private / "probe.cs"
+            image = private / "probe.exe"
+            stub = self.harness.STUB
+            for key, value in {
+                "SCENARIO_ROOT": json.dumps(str(scenario)), "FIXTURE_ROOT": json.dumps(str(private)),
+                "MARK_PLACED": "false", "FINAL_EXIT": "0", "SEAL_EXIT": "0", "MUTEX_NAME": "inert",
+            }.items():
+                stub = stub.replace(key, value)
+            source.write_text(stub, encoding="utf-8")
+            compiler = subprocess.run(
+                [self.harness.CSC, "/nologo", "/r:System.Web.Extensions.dll",
+                 "/target:exe", f"/out:{image}", source],
+                capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=30,
+            )
+            self.assertEqual(compiler.returncode, 0, compiler.stdout.decode(errors="replace"))
+            request = private / "operation.json"
+            locations = {role: str(scenario / role) for role in ("program", "data", "state", "cache", "logs")}
+
+            def probe():
+                request.write_text(json.dumps({"operation_id": "fixture", "locations": locations}), encoding="utf-8")
+                return subprocess.run(
+                    [image, "__airk_role", "setup", "--operation", request, "--plan"],
+                    capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=10,
+                )
+
+            locations["data"] = str(outside)
+            self.assertNotEqual(probe().returncode, 0)
+            self.assertFalse((private / "plan.json").exists())
+            locations["data"] = str(data)
+            self.assertEqual(probe().returncode, 0)
+            self.assertEqual(json.loads((private / "plan.json").read_bytes())["blockers"], [])
+            (data / "old-index").write_text("predecessor index", encoding="utf-8")
+            self.assertEqual(probe().returncode, 0)
+            self.assertRegex(json.loads((private / "plan.json").read_bytes())["blockers"][0],
+                             "^clean_break_uninstall_required:")
 
 
 if __name__ == "__main__":
