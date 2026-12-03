@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
+import type { QualifiedOrigin } from '../../contracts-gen/i3';
+import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCitation } from '../../ui/src/workbench/search';
 import { FolderPicker } from './folderPicker';
@@ -18,12 +20,14 @@ type Viewer = {
   error?: string;
   truncated?: boolean;
   native?: unknown;
+  origin?: QualifiedOrigin;
 };
 
 export function WorkbenchSearchScreen(props: {
   project: KnownSpace;
   onIndexFolder(path: string): void;
   onIndexLibrary(): void;
+  onChatContext?(item: ContextItem): boolean;
 }): JSX.Element {
   const [query, setQuery] = useState('');
   const [workspace, setWorkspace] = useState<string>();
@@ -34,6 +38,7 @@ export function WorkbenchSearchScreen(props: {
   const [problem, setProblem] = useState('');
   const [kept, setKept] = useState<Record<Curation, SearchCitation[]>>({ Context: [], Brief: [] });
   const [viewer, setViewer] = useState<Viewer>();
+  const [chatNote, setChatNote] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const opener = useRef<HTMLElement>();
   const viewerTitle = useRef<HTMLHeadingElement>(null);
@@ -99,15 +104,24 @@ export function WorkbenchSearchScreen(props: {
     const ticket = ++serial.current;
     const check = () => { if (!current(ticket)) throw Error('This viewer was closed.'); };
     opener.current = button;
+    setChatNote('');
     setViewer({ citation, status: 'loading' });
     try {
       const next = await port.open(result, citation, check);
       if (current(ticket)) {
-        setViewer({ citation, status: next.content ? 'ready' : 'error', ...next.content, error: next.error, native: next.native });
+        setViewer({ citation, status: next.content ? 'ready' : 'error', ...next.content, error: next.error, native: next.native, origin: next.origin });
       }
     } catch (error) {
       if (current(ticket)) setViewer({ citation, status: 'error', error: error instanceof Error ? error.message : 'The source viewer is unavailable.' });
     }
+  }
+
+  function addToChat(pinned: boolean) {
+    if (!viewer?.origin || viewer.text === undefined || !props.onChatContext) return;
+    const { citation, text, origin } = viewer;
+    const kept = props.onChatContext(contextItem(citation.key, citation.title, origin, text,
+      { first: citation.range.start, last: citation.range.end }, pinned));
+    setChatNote(kept ? (pinned ? 'Pinned in agent chat context.' : 'Added to agent chat context.') : 'Agent chat context holds up to 128 items.');
   }
 
   function closeViewer() {
@@ -232,6 +246,11 @@ export function WorkbenchSearchScreen(props: {
       {viewer.error ? <p role="alert" class="error">{viewer.error}</p> : null}
       {viewer.text !== undefined ? <pre>{viewer.text}</pre> : null}
       {viewer.truncated ? <p>Only part of the cited span fits the response budget.</p> : null}
+      {viewer.origin && props.onChatContext ? <div class="wb-actions">
+        <button type="button" class="secondary" onClick={() => addToChat(false)}>Add excerpt to chat</button>
+        <button type="button" class="secondary" onClick={() => addToChat(true)}>Pin excerpt for chat</button>
+        {chatNote ? <span role="status">{chatNote}</span> : null}
+      </div> : null}
       <details>
         <summary>Indexed publication</summary>
         <code class="wb-locator">{viewer.citation.revision}</code>

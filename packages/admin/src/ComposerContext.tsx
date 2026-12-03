@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { JSX } from 'preact';
+import { useRef, useState } from 'preact/hooks';
+import type { EvidenceDraft } from '../../contracts-gen/i3';
+import { evidenceState, evidenceText, textBytes, trimSelection, type ContextItem } from '../../ui/src/workbench/composeDraft';
+
+function ContextRow(props: { item: ContextItem; disabled: boolean; onChange(evidence: EvidenceDraft): void }): JSX.Element {
+  const { item, onChange, disabled } = props;
+  const evidence = item.evidence;
+  const [mode, setMode] = useState<'trim' | 'edit'>();
+  const [replacement, replace] = useState('');
+  const [problem, setProblem] = useState('');
+  const original = useRef<HTMLTextAreaElement>(null);
+  const patch = (next: Partial<EvidenceDraft>) => onChange({ ...evidence, ...next });
+  function trim() {
+    const area = original.current;
+    if (!area) return;
+    const edit = trimSelection(evidence.original_text, area.selectionStart, area.selectionEnd);
+    if (!edit) { setProblem('Select text in the original excerpt.'); area.focus(); return; }
+    patch({ edit });
+    setProblem('');
+    setMode(undefined);
+  }
+  function save() {
+    if (textBytes(replacement) > 65536) { setProblem('The edited excerpt exceeds 65,536 bytes.'); return; }
+    patch({ edit: { replace: replacement } });
+    setProblem('');
+    setMode(undefined);
+  }
+  const lines = evidence.lines;
+  return <li class="wb-citation">
+    <details>
+      <summary>{item.title} · {evidenceState(evidence)}{evidence.pinned ? ' · Pinned' : ''}</summary>
+      <p class="wb-locator"><code>{evidence.origin.source_relative_path}</code>
+        {lines ? ' · lines ' + lines.first + '–' + lines.last : ''}</p>
+      <p class="wb-locator"><code>{evidence.origin.publication.token}</code></p>
+      <pre class="wb-compose-text">{evidenceText(evidence)}</pre>
+      <div class="wb-actions">
+        <button type="button" class="secondary" disabled={disabled} onClick={() => {
+          patch({ removed: !evidence.removed }); setMode(undefined); setProblem('');
+        }}>{evidence.removed ? 'Restore item' : 'Remove item'}</button>
+        {!evidence.removed ? <>
+          <button type="button" class="secondary" disabled={disabled} aria-pressed={evidence.pinned}
+            onClick={() => patch({ pinned: !evidence.pinned })}>{evidence.pinned ? 'Unpin item' : 'Pin item'}</button>
+          <button type="button" class="secondary" disabled={disabled} onClick={() => { setMode('trim'); setProblem(''); }}>Trim excerpt</button>
+          <button type="button" class="secondary" disabled={disabled} onClick={() => {
+            replace(evidenceText(evidence)); setMode('edit'); setProblem('');
+          }}>Edit excerpt</button>
+          {evidence.edit !== 'original' ? <button type="button" class="secondary" disabled={disabled}
+            onClick={() => { patch({ edit: 'original' }); setMode(undefined); setProblem(''); }}>Restore original text</button> : null}
+        </> : null}
+      </div>
+      {mode === 'trim' ? <div class="wb-compose-edit">
+        <label>Select the text to keep<textarea ref={original} readOnly rows={6} value={evidence.original_text} /></label>
+        <button type="button" class="secondary" disabled={disabled} onClick={trim}>Keep selected text</button>
+      </div> : null}
+      {mode === 'edit' ? <div class="wb-compose-edit">
+        <label>Edited excerpt<textarea rows={6} value={replacement} disabled={disabled}
+          onInput={event => replace(event.currentTarget.value)} /></label>
+        <button type="button" class="secondary" disabled={disabled} onClick={save}>Save excerpt</button>
+      </div> : null}
+      {problem ? <p role="alert">{problem}</p> : null}
+    </details>
+  </li>;
+}
+
+export function ComposerContext(props: {
+  enabled: boolean; disabled: boolean; items: ContextItem[];
+  onEnabled(enabled: boolean): void; onChange(item: ContextItem): void;
+}): JSX.Element {
+  return <section aria-labelledby="wb-context-title">
+    <h2 id="wb-context-title">Context</h2>
+    <label class="wb-disclosure"><input type="checkbox" checked={props.enabled} disabled={props.disabled}
+      onChange={event => props.onEnabled(event.currentTarget.checked)} /> Include context</label>
+    {props.enabled ? props.items.length
+      ? <ul class="wb-citations">{props.items.map(item => <ContextRow key={item.key} disabled={props.disabled} item={item}
+        onChange={evidence => props.onChange({ ...item, evidence })} />)}</ul>
+      : <p>Open a search citation to add its indexed excerpt.</p>
+      : <p>This turn has no evidence attachment.</p>}
+  </section>;
+}

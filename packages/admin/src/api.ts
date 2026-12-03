@@ -6,6 +6,7 @@ import { isNativeUiSession, nativeLifetimeOf } from '../../ui/src/nativeSessionL
 import type { Operation } from './operations';
 import { currentSession, dropSession, type Session } from './session';
 import { projectId } from './browserRoutes';
+import type { ComposerOperation } from './composerApi';
 import { createPreparedMutations, preparationAdmissionRefused, preparationOf, preparationScope, preparedUnresolved, preparesMutation } from './preparedMutations';
 export { bindPreparationScope, preparationAdmissionRefused, preparationOf, recoverPreparedResult } from './preparedMutations';
 
@@ -206,7 +207,7 @@ export function observeBrowserHealth(): Promise<CallResult> {
   return postBrowser(CALL_PREFIX + 'service.health', 'health');
 }
 
-type ProjectOperation = 'project.describe' | 'search.call' | 'workbench.record.details' | 'workbench.capabilities';
+type ProjectOperation = 'project.describe' | 'search.call' | 'workbench.record.details' | ComposerOperation;
 export async function callProject(project: string, operation: ProjectOperation, request: unknown): Promise<CallResult> {
   const session = currentSession();
   if (session?.kind !== 'browser' || session.space !== project || !projectId(project)) return { kind: 'no_session' };

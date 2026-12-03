@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Browser Workbench reads use explicit per-request scope for the bookmarked project.
+import type { QualifiedOrigin } from '../../contracts-gen/i3';
 import { call, callProject, type CallResult } from './api';
 import { projectSelection } from './projectSpace';
 import type { KnownSpace } from './recordBrowser';
@@ -194,6 +195,26 @@ async function missingFolders(port: BrowserPort, workspace: string, registered: 
   return { missing: [...missing.values()], partial: true };
 }
 
+function contextOrigin(raw: ReturnType<typeof fields>, citation: SearchCitation): QualifiedOrigin | undefined {
+  const entry = fields(array(fields(raw.publication_vector).members)[0]);
+  const publication = fields(entry.publication);
+  const observed = /^airk-r1:([a-f0-9]{32}):(0|[1-9][0-9]{0,19}):([a-f0-9]{64})$/.exec(citation.revision);
+  if (!observed || entry.index_id !== citation.indexId || publication.token !== citation.revision ||
+      publication.incarnation !== observed[1] || publication.revision !== observed[3] ||
+      !Number.isSafeInteger(publication.generation) || String(publication.generation) !== observed[2] ||
+      typeof publication.collection !== 'string' || !publication.collection) return undefined;
+  return {
+    index_id: citation.indexId,
+    source_root_id: citation.rootId,
+    source_relative_path: citation.relative,
+    project_ids: [...citation.projects],
+    publication: {
+      collection: publication.collection, token: citation.revision, incarnation: observed[1],
+      revision: observed[3], generation: Number(publication.generation),
+    },
+  };
+}
+
 type Selection = ReturnType<typeof projectSelection>;
 type NativePacket = { operation: string; request: unknown; response: CallResult };
 
@@ -298,7 +319,8 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         follow_moves: false, max_bytes: 8192, ...(citation.hash ? { known_hash: citation.hash } : {}),
       }, check, packet => { native = packet; });
       const content = citedText(raw, citation);
-      return { content, native, error: content ? undefined : 'The indexed text for this exact citation is unavailable. Search again to find the current publication.' };
+      const origin = content && !content.truncated ? contextOrigin(raw, citation) : undefined;
+      return { content, native, origin, error: content ? undefined : 'The indexed text for this exact citation is unavailable. Search again to find the current publication.' };
     },
   };
 }

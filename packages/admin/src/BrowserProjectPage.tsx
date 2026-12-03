@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { callProject } from './api';
-import { browserPath, PICKER, type BrowserRoute } from './browserRoutes';
+import { browserPath, parseBrowserPath, PICKER, type BrowserRoute } from './browserRoutes';
+import { BrowserComposer } from './BrowserComposer';
+import type { ContextItem } from '../../ui/src/workbench/composeDraft';
 import { describeProject, type ProjectSpace } from './projectSpace';
 import { ProjectRecords } from './ProjectRecords';
 import type { KnownSpace } from './recordBrowser';
@@ -12,31 +13,6 @@ import { BundledHelp } from './bundledHelp';
 import { IndexLibrary } from './indexLibrary';
 import { PageVisible } from './pageVisibility';
 import { fields } from '../../ui/src/workbench/search';
-
-function AgentChat(props: { project: string }): JSX.Element {
-  const [state, setState] = useState<'checking' | 'missing' | 'connected' | 'unavailable'>('checking');
-  const [reload, setReload] = useState(0);
-  useEffect(() => {
-    let live = true;
-    setState('checking');
-    void callProject(props.project, 'workbench.capabilities', {}).then(reply => {
-      if (!live) return;
-      if (reply.kind === 'ok' && fields(reply.envelope.result).status === 'capabilities') setState('connected');
-      else if (reply.kind === 'failed' && reply.envelope.error.code === 'workbench_helper_unavailable') setState('missing');
-      else setState('unavailable');
-    });
-    return () => { live = false; };
-  }, [props.project, reload]);
-
-  return <section aria-labelledby="project-chat">
-    <h1 id="project-chat">Agent chat</h1>
-    {state === 'checking' ? <p role="status">Checking for a project helper…</p> : null}
-    {state === 'missing' ? <p role="status">Start the Workbench helper for this project with <code>{'airkctl workbench open --project ' + props.project}</code>.</p> : null}
-    {state === 'connected' ? <p role="status">The Workbench helper is connected. Use the CLI or VS Code to send a turn.</p> : null}
-    {state === 'unavailable' ? <p role="status">The service could not confirm this project's helper.</p> : null}
-    {state !== 'checking' ? <button type="button" class="secondary" onClick={() => setReload(n => n + 1)}>Check helper</button> : null}
-  </section>;
-}
 
 async function locationStamps(project: KnownSpace) {
   const result: Record<string, string> = {};
@@ -49,7 +25,10 @@ async function locationStamps(project: KnownSpace) {
 }
 
 export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element {
-  const { route } = props;
+  const [route, setRoute] = useState(props.route);
+  const [context, setContext] = useState<ContextItem[]>([]);
+  const main = useRef<HTMLElement>(null);
+  const visitedSearch = useRef(false), visitedCompose = useRef<string | null | undefined>(null);
   const [observation, setObservation] = useState<ProjectSpace>();
   const [problem, setProblem] = useState('');
   const [changed, setChanged] = useState(false);
@@ -88,20 +67,55 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     return () => window.removeEventListener('pageshow', restore);
   }, []);
 
+  useEffect(() => {
+    const restore = () => {
+      const next = parseBrowserPath(window.location.pathname);
+      if (next?.space === props.route.space) { setRoute(next); setSetup(undefined); }
+    };
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, [props.route.space]);
+
+  function navigate(event: JSX.TargetedMouseEvent<HTMLElement>) {
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const anchor = event.target instanceof Element ? event.target.closest('a') : null;
+    if (!anchor || anchor.origin !== window.location.origin) return;
+    const next = parseBrowserPath(anchor.pathname);
+    if (!next || next.space !== route.space) return;
+    event.preventDefault();
+    if (anchor.pathname !== window.location.pathname) window.history.pushState(null, '', anchor.pathname);
+    setRoute(next);
+    setSetup(undefined);
+    main.current?.focus();
+  }
+
+  function keepExcerpt(item: ContextItem): boolean {
+    if (context.length >= 128 && !context.some(row => row.key === item.key)) return false;
+    setContext(previous => {
+      const existing = previous.find(row => row.key === item.key);
+      if (!existing) return [...previous, item];
+      return previous.map(row => row === existing ? { ...row,
+        evidence: { ...row.evidence, removed: false, pinned: row.evidence.pinned || item.evidence.pinned } } : row);
+    });
+    return true;
+  }
+
   const space = route.space;
   const project = observation?.state !== 'not_found' ? observation : undefined;
   const manage = (view: 'overview' | 'agent-settings') => browserPath({ space, area: 'manage', view });
   const search = browserPath({ space, area: 'workbench', view: 'search' });
   const records = browserPath({ space, area: 'workbench', view: 'records' });
   const chat = browserPath({ space, area: 'workbench', view: 'compose' });
-  const showSearch = route.view === 'search', showRecords = route.view === 'records';
+  const showSearch = route.view === 'search', showRecords = route.view === 'records', showCompose = route.view === 'compose';
+  visitedSearch.current ||= showSearch;
+  if (route.area === 'workbench' && route.view === 'compose') visitedCompose.current = route.record;
   const noScope = project?.state === 'unindexed' || project?.revision === null;
   const chooseIndex = (root?: string) => setSetup({ params: new URLSearchParams(root ? { root } : {}), seq: ++sequence.current });
   return <div class="wb-project-shell">
     <header>
       <strong>AIRK</strong>
       <a href={PICKER}>Project picker</a>
-      <nav aria-label="Project navigation">
+      <nav aria-label="Project navigation" onClick={navigate}>
         <a href={manage('overview')} aria-current={route.view === 'overview' ? 'page' : undefined}>Project</a>
         <a href={search} aria-current={showSearch ? 'page' : undefined}>Search</a>
         <a href={records} aria-current={showRecords ? 'page' : undefined}>Records</a>
@@ -109,7 +123,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
         <a href={manage('agent-settings')} aria-current={route.view === 'agent-settings' ? 'page' : undefined}>Policy settings</a>
       </nav>
     </header>
-    <main class="wb-search">
+    <main class="wb-search" ref={main} tabIndex={-1}>
       {observation?.state === 'not_found' ? <section>
         <h1>Project space not found</h1>
         <p><a href={PICKER}>Choose a project space</a></p>
@@ -142,12 +156,16 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
           <IndexLibrary params={setup.params} seq={setup.seq} onActivity={() =>
             window.open(browserPath({ space: 'service', area: 'manage', view: 'activity' }), '_blank', 'noopener')} />
         </section> : null}
-        {showSearch && !noScope ? <div hidden={!!setup}><PageVisible.Provider value={!setup}>
-          <WorkbenchSearchScreen project={project} onIndexFolder={chooseIndex} onIndexLibrary={chooseIndex} />
+        {visitedSearch.current && !noScope ? <div hidden={!showSearch || !!setup}><PageVisible.Provider value={showSearch && !setup}>
+          <WorkbenchSearchScreen project={project} onIndexFolder={chooseIndex} onIndexLibrary={chooseIndex} onChatContext={keepExcerpt} />
         </PageVisible.Provider></div> : null}
         {showRecords && !noScope && !setup ? <ProjectRecords project={project} bookmark={'record' in route ? route.record : undefined} /> : null}
         {(showRecords || showSearch) && noScope ? <p>Set up an index in Index Library, then refresh this project.</p> : null}
-        {route.view === 'compose' && !setup ? <AgentChat project={space} /> : null}
+        {visitedCompose.current !== null ? <div hidden={!showCompose || !!setup}>
+          <BrowserComposer key={visitedCompose.current ?? 'new'} project={project} conversationId={visitedCompose.current}
+            visible={showCompose && !setup} items={context} onContext={item =>
+              setContext(previous => previous.map(row => row.key === item.key ? item : row))} />
+        </div> : null}
         {route.view === 'agent-settings' && !setup ? <AgentSettings readOnly /> : null}
         {route.view === 'help' ? <BundledHelp params={help.params} seq={help.seq}
           onNavigate={params => setHelp(previous => ({ params, seq: previous.seq + 1 }))} /> : null}

@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { JSX } from 'preact';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { BrowserPreview, BrowserTurnAddress, EditMode, Omission } from '../../contracts-gen/i3';
+import { browserId, textBytes, type ContextItem } from '../../ui/src/workbench/composeDraft';
+import type { KnownSpace } from './recordBrowser';
+import { callProject } from './api';
+import { ComposerContext } from './ComposerContext';
+import { composerApi, type ComposerClient } from './composerApi';
+import { appendEvent, emptyTranscript, streamTurn } from './composeEvents';
+import { projectSelection } from './projectSpace';
+
+const MODE_LABELS: Record<EditMode, string> = {
+  ask_before_editing: 'Ask before editing',
+  read_only: 'Read only',
+  automatic: 'Edit automatically',
+};
+const message = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
+
+function Preview(props: { value: BrowserPreview; client: ComposerClient; items: ContextItem[]; prompt: string }): JSX.Element {
+  const { outcome, binding } = props.value;
+  const names = new Map(props.items.map(item => [item.evidence.id, item.title]));
+  const omissions: Omission[] = outcome.status === 'ready' ? outcome.receipt.omissions : outcome.omissions;
+  const omitted = (item: Omission) => item.reason === 'secret_redaction'
+    ? 'Sensitive content · ' + (item.secret_rule ?? 'redacted').replaceAll('_', ' ')
+    : (names.get(item.item_id) ?? 'Context item') + (item.reason === 'budget' ? ' · Outside the attachment budget' : ' · Removed');
+  return <section class="panel wb-compose-preview" aria-label="Outgoing preview">
+    <h2>Outgoing preview</h2>
+    <dl>
+      <dt>Destination</dt><dd>{binding.destination}</dd>
+      <dt>Executable</dt><dd>{props.client.executable ?? 'Unknown'}</dd>
+      <dt>Working folder</dt><dd><code>{binding.working_directory}</code></dd>
+      {binding.intended_write_folder ? <>
+        <dt>Intended write folder</dt><dd><code>{binding.intended_write_folder}</code></dd>
+      </> : null}
+      <dt>Editing</dt><dd>{MODE_LABELS[binding.effective_edit_mode]}</dd>
+      <dt>Billing</dt><dd>Unknown</dd>
+      <dt>Attachment</dt><dd>{outcome.status === 'ready'
+        ? outcome.receipt.attachment_bytes + ' bytes of ' + outcome.receipt.attachment_budget_bytes
+        : (outcome.required_bytes ?? 'Unknown') + ' bytes required of ' + (outcome.attachment_budget_bytes ?? 'unknown')}</dd>
+    </dl>
+    {binding.intended_write_folder && !props.client.writeRootEnforced ? <p>This client can write elsewhere.</p> : null}
+    <details><summary>Prompt</summary><pre class="wb-compose-text">{props.prompt}</pre></details>
+    {outcome.status === 'blocked' ? <p role="alert">{outcome.reason === 'oversized_pins'
+      ? 'Pinned items exceed the attachment budget. Trim or unpin an item to prepare again.'
+      : 'The helper blocked this preview · ' + outcome.reason.replaceAll('_', ' ')}</p> : null}
+    {omissions.length ? <><h3>Omissions</h3><ul>{omissions.map(item =>
+      <li key={item.item_id}>{omitted(item)}</li>)}</ul></> : null}
+  </section>;
+}
+
+export function BrowserComposer(props: {
+  project: KnownSpace; conversationId?: string; visible: boolean; items: ContextItem[]; onContext(item: ContextItem): void;
+}): JSX.Element {
+  const { project, items } = props;
+  const [conversation] = useState(() => props.conversationId ?? browserId());
+  const [prompt, setPrompt] = useState('');
+  const [context, setContext] = useState(true);
+  const indexes = project.members.filter(member => member.state === 'catalogued' && member.roots.some(root => !root.missing));
+  const folders = [...new Set(indexes.flatMap(index => index.roots.filter(root => !root.missing).map(root => root.path)))];
+  const [folder, setFolder] = useState(folders[0] ?? '');
+  const [helper, setHelper] = useState<Awaited<ReturnType<ReturnType<typeof composerApi>['capabilities']>>>();
+  const [clientId, setClientId] = useState('');
+  const [edit, setEdit] = useState<EditMode>('ask_before_editing');
+  const [problem, setProblem] = useState('');
+  const [hint, setHint] = useState('');
+  const [preview, setPreview] = useState<BrowserPreview>();
+  const [address, setAddress] = useState<BrowserTurnAddress>();
+  const [transcript, setTranscript] = useState(emptyTranscript);
+  const [reload, setReload] = useState(0);
+  const [observe, setObserve] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const locked = useRef(false), revision = useRef(0), mounted = useRef(true);
+  const currentTurn = useRef<BrowserTurnAddress>();
+  const stopping = useRef<BrowserTurnAddress>();
+  const submittedPermissions = useRef(new Set<string>());
+  const api = useMemo(() => composerApi(project.id, callProject), [project.id]);
+  const client = helper?.clients.find(candidate => candidate.id === clientId);
+  const phase = transcript.turn?.phase;
+  const inFlight = Boolean(address && phase !== 'terminal');
+  const ready = Boolean(prompt.trim() && textBytes(prompt) <= 8192 && client?.modes.includes(edit) && folders.includes(folder));
+
+  function invalidate() {
+    revision.current++;
+    setPreview(undefined);
+  }
+  useLayoutEffect(() => { invalidate(); }, [project, items, props.visible]);
+  useLayoutEffect(() => () => { mounted.current = false; revision.current++; }, []);
+
+  function choose(next?: ComposerClient) {
+    invalidate();
+    setClientId(next?.id ?? '');
+    setEdit(next?.modes.includes('ask_before_editing') ? 'ask_before_editing' : 'read_only');
+  }
+
+  useEffect(() => {
+    let current = true;
+    setProblem('');
+    setHelper(undefined);
+    invalidate();
+    void api.capabilities().then(value => {
+      if (!current) return;
+      setHelper(value);
+      choose(value?.clients[0]);
+    }, error => {
+      if (current) setProblem(message(error, 'The project helper could not be checked.'));
+    });
+    return () => { current = false; };
+  }, [api, reload]);
+
+  useEffect(() => {
+    if (!address || !props.visible) return;
+    const stop = new AbortController();
+    const hide = () => stop.abort();
+    window.addEventListener('pagehide', hide);
+    void (async () => {
+      const result = await api.read(address);
+      if (stop.signal.aborted) return;
+      setTranscript(previous => {
+        const next = result.events.reduce(appendEvent, previous);
+        return { ...next, turn: result.turn, gap: next.gap || result.gap,
+          permissions: result.turn.phase === 'terminal' ? [] : next.permissions };
+      });
+      if (result.turn.phase === 'terminal' || result.turn.phase === 'uncertain') return;
+      await streamTurn(project.id, address, result.turn.receipt.owner_id, stop.signal, event => {
+        setTranscript(previous => appendEvent(previous, event));
+        return event.kind !== 'turn' || event.turn.phase !== 'terminal';
+      }, turn => {
+        setTranscript(previous => ({ ...previous, turn, permissions: turn.phase === 'terminal' ? [] : previous.permissions }));
+        return turn.phase !== 'terminal';
+      });
+    })().catch(error => {
+      if (!stop.signal.aborted) setHint(message(error, 'Live replies are unavailable. Check the current turn status.'));
+    });
+    return () => { stop.abort(); window.removeEventListener('pagehide', hide); };
+  }, [address, api, observe, project.id, props.visible]);
+
+  async function action(work: () => Promise<void>) {
+    if (locked.current) return;
+    locked.current = true;
+    setBusy(true);
+    setProblem('');
+    try { await work(); }
+    catch (error) { if (mounted.current) setProblem(message(error, 'The helper request failed.')); }
+    finally {
+      locked.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  function prepare() {
+    if (!props.visible || !client || !helper || !ready || inFlight || locked.current) return;
+    invalidate();
+    const ticket = revision.current;
+    const check = () => { if (!mounted.current || ticket !== revision.current) throw Error('The draft changed. Prepare a new preview.'); };
+    void action(async () => {
+      const selection = projectSelection(project, indexes.map(index => index.id).sort());
+      const next = await api.prepare(selection, conversation, browserId(), client, folder, edit, helper.generation,
+        { prompt, context, evidence: items.map(item => item.evidence) }, check);
+      setPreview(next);
+    });
+  }
+
+  function send() {
+    if (!props.visible || !preview || preview.outcome.status !== 'ready' || !preview.click_id
+        || helper?.generation !== preview.owner_generation || !ready || inFlight || locked.current) return;
+    const exact: BrowserTurnAddress = {
+      owner_generation: preview.owner_generation, conversation_id: conversation, click_id: preview.click_id,
+    };
+    invalidate();
+    void action(async () => {
+      setHint('');
+      let sent;
+      try { sent = await api.send(exact); } catch { sent = { status: 'unknown' as const }; }
+      if (!mounted.current) return;
+      if (sent.status === 'refused') { setProblem('Send was refused · ' + sent.code); return; }
+      setTranscript(emptyTranscript);
+      submittedPermissions.current.clear();
+      currentTurn.current = exact;
+      setAddress(exact);
+      if (sent.status === 'unknown') setHint('Send is unconfirmed. Check the current turn status.');
+    });
+  }
+
+  function answer(permissionId: string, choiceId: string) {
+    if (!props.visible || !inFlight || !address || locked.current || submittedPermissions.current.has(permissionId)) return;
+    submittedPermissions.current.add(permissionId);
+    void action(async () => {
+      await api.decide({ ...address, permission_id: permissionId, choice_id: choiceId });
+      if (mounted.current) setHint('The helper received your permission answer.');
+    });
+  }
+
+  async function stop() {
+    if (!props.visible || !inFlight || !address || stopping.current === address) return;
+    stopping.current = address;
+    try {
+      const result = await api.stop(address);
+      if (!mounted.current || currentTurn.current !== address) return;
+      setTranscript(previous => ({ ...previous, turn: result.turn, permissions: result.turn.phase === 'terminal' ? [] : previous.permissions }));
+      setObserve(value => value + 1);
+    } catch (error) {
+      if (mounted.current && currentTurn.current === address) setProblem(message(error, 'Stop could not be confirmed.'));
+    } finally {
+      if (stopping.current === address) stopping.current = undefined;
+    }
+  }
+
+  return <section class="wb-compose" aria-labelledby="project-chat">
+    <h1 id="project-chat">Agent chat</h1>
+    {helper === undefined && !problem ? <p role="status">Checking for a project helper…</p> : null}
+    {helper === null ? <p role="status">Start the Workbench helper for this project with <code>{'airkctl workbench open --project ' + project.id}</code>.</p> : null}
+    {helper && !helper.clients.length ? <p role="status">No configured client is available from this helper.</p> : null}
+    <div class="wb-actions"><button type="button" class="secondary" disabled={busy}
+      onClick={() => setReload(value => value + 1)}>Check helper</button></div>
+    <div class="wb-compose-controls">
+      <label>Client<select value={clientId} disabled={busy || inFlight || !helper?.clients.length}
+        onChange={event => choose(helper?.clients.find(candidate => candidate.id === event.currentTarget.value))}>
+        <option value="">Choose a client</option>
+        {helper?.clients.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.id} · {candidate.version}</option>)}
+      </select></label>
+      <label>Editing<select value={edit} disabled={busy || inFlight || !client}
+        onChange={event => { const mode = client?.modes.find(value => value === event.currentTarget.value); if (mode) { setEdit(mode); invalidate(); } }}>
+        {client?.modes.map(mode => <option key={mode} value={mode}>{MODE_LABELS[mode]}</option>)}
+      </select></label>
+      <label>Working folder<select value={folder} disabled={busy || inFlight}
+        onChange={event => { setFolder(event.currentTarget.value); invalidate(); }}>
+        <option value="">Choose a project folder</option>
+        {folders.map(path => <option key={path} value={path}>{path}</option>)}
+      </select></label>
+      <label>Message<textarea rows={5} value={prompt} disabled={busy || inFlight}
+        onInput={event => { setPrompt(event.currentTarget.value); invalidate(); }} /></label>
+      {textBytes(prompt) > 8192 ? <p role="alert">The message exceeds 8,192 bytes.</p> : null}
+    </div>
+    <ComposerContext enabled={context} disabled={busy || inFlight} items={items}
+      onEnabled={value => { setContext(value); invalidate(); }}
+      onChange={item => { props.onContext(item); invalidate(); }} />
+    <div class="wb-actions">
+      <button type="button" class="secondary" disabled={!ready || busy || inFlight} onClick={prepare}>Preview outgoing turn</button>
+      <button type="button" disabled={preview?.outcome.status !== 'ready' || !ready || busy || inFlight} onClick={send}>Send</button>
+    </div>
+    {preview && client ? <Preview value={preview} client={client} items={items} prompt={prompt} /> : null}
+    {problem ? <p role="alert">{problem}</p> : null}
+    {address ? <section aria-label="Current turn">
+      <h2>Current turn</h2>
+      <p role="status">{phase ? phase.replaceAll('_', ' ') : 'Checking turn status…'}</p>
+      {hint ? <p role="status">{hint}</p> : null}
+      {transcript.gap ? <p role="status">Some earlier reply output is unavailable.</p> : null}
+      <div role="log" aria-label="Agent reply"><pre class="wb-compose-text">{transcript.text}</pre></div>
+      {transcript.permissions.length ? <section aria-label="Permission request">
+        <h3>Permission requested</h3>
+        {transcript.permissions.map(permission => <div key={permission.permission_id}>
+          <p>{permission.action}</p>
+          {permission.target_path ? <p>Target <code>{permission.target_path}</code></p> : null}
+          {permission.outside_write_root ? <p>The target is outside the intended write folder.</p> : null}
+          <div class="wb-actions">{permission.options.filter(option => option.choice_id === 'allow' || option.choice_id === 'deny')
+            .map(option => <button type="button" key={option.choice_id}
+              disabled={busy || !inFlight || submittedPermissions.current.has(permission.permission_id)}
+              onClick={() => answer(permission.permission_id, option.choice_id)}>{option.label}</button>)}</div>
+        </div>)}
+      </section> : null}
+      <div class="wb-actions">
+        <button type="button" class="secondary" disabled={busy} onClick={() => { setHint(''); setObserve(value => value + 1); }}>Check turn status</button>
+        <button type="button" disabled={!inFlight} onClick={stop}>Stop</button>
+      </div>
+    </section> : null}
+  </section>;
+}

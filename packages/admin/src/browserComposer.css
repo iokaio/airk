@@ -1,0 +1,33 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.wb-compose { display: grid; gap: 1rem; min-width: 0; }
+.wb-compose section, .wb-compose fieldset { min-width: 0; }
+.wb-compose form, .wb-compose-edit, .wb-compose-controls {
+  display: grid;
+  gap: .6rem;
+}
+.wb-compose label, .wb-compose-text { overflow-wrap: anywhere; }
+.wb-compose textarea {
+  width: 100%;
+  padding: .5rem;
+  box-sizing: border-box;
+  border: 1px solid var(--airk-border);
+  background: var(--airk-bg);
+  color: var(--airk-text);
+  font: inherit;
+}
+.wb-compose label > textarea, .wb-compose label > select { display: block; max-width: 100%; }
+.wb-compose button { white-space: normal; }
+.wb-compose-text { white-space: pre-wrap; }
+.wb-compose-preview dl { display: grid; grid-template-columns: minmax(7rem, .35fr) minmax(0, 1fr); gap: .4rem; }
+.wb-compose-preview dd { margin: 0; overflow-wrap: anywhere; }
+.wb-compose :is(button, select, textarea, input, summary):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+@media (max-width: 32rem) {
+  .wb-compose-preview dl { grid-template-columns: minmax(0, 1fr); }
+}
+@media (forced-colors: active) {
+  .wb-compose textarea { color: FieldText; background: Field; border-color: FieldText; }
+  .wb-compose :is(button, select, textarea, input, summary):focus-visible { outline-color: Highlight; }
+}

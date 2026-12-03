@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: Apache-2.0
+import type {
+  BrowserConfirmTurn, BrowserPermissionDecision, BrowserPrepareTurn, BrowserPreview, BrowserTurnAddress, BrowserTurnConfirmation, EditMode,
+  EvidenceDraft, TurnDraft, WindowScopeSelection, WorkbenchOwnerEvent, WorkbenchStopStatus, WorkbenchTurnPhase,
+  WorkbenchTurnSnapshot,
+} from '../../contracts-gen/i3';
+import { absoluteRoot, array, fields, rootKey, string } from '../../ui/src/workbench/search';
+import { browserResult } from './projectSpace';
+import type { CallResult } from './api';
+import { ownerEvent, snapshotOf } from './composeEvents';
+
+export type ComposerOperation = 'workbench.capabilities' | 'workbench.scope' | 'workbench.prepare_turn'
+  | 'workbench.admission.claim' | 'workbench.turn.read' | 'workbench.turn.stop' | 'workbench.permission.decide';
+type Request = Record<string, never> | WindowScopeSelection | BrowserPrepareTurn | BrowserConfirmTurn | BrowserTurnAddress | BrowserPermissionDecision;
+export type ComposerCall = (project: string, operation: ComposerOperation, request: Request) => Promise<CallResult>;
+export type ComposerClient = {
+  id: string; version: string; destination: string; executable: string | null; modes: EditMode[];
+  writeRootEnforced: boolean;
+};
+export type TurnObservation = { turn: WorkbenchTurnSnapshot; events: WorkbenchOwnerEvent[]; gap: boolean };
+const modes = ['ask_before_editing', 'read_only', 'automatic'] as const;
+const phases: readonly WorkbenchTurnPhase[] = ['admitted', 'acknowledged', 'streaming', 'waiting_for_approval', 'terminal', 'uncertain'];
+const stops: readonly WorkbenchStopStatus[] = ['not_started', 'running', 'stopping', 'stopped', 'stop_unconfirmed'];
+const reasons = ['stale_preview', 'invalid_draft', 'oversized_pins', 'request_too_large'];
+const id = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{32}$/.test(value) && /[1-9a-f]/.test(value);
+const digest = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const label = (value: unknown) => typeof value === 'string' && value.length <= 4096 && !/[\u0000-\u001f\u007f]/.test(value) ? value : '';
+const matches = (actual: unknown, expected: string[]) => Array.isArray(actual) && actual.length === expected.length
+  && actual.every((entry, index) => entry === expected[index]);
+const invalid = () => Error('The service returned a different or invalid composer observation.');
+
+function capability(value: unknown): ComposerClient | undefined {
+  const row = fields(value);
+  const id = label(row.adapter_id), version = label(row.adapter_version), destination = label(row.destination);
+  const allowed = modes.filter(mode => array(row.edit_modes).includes(mode));
+  if (row.available !== true || !id || !version || !destination || !allowed.length) return undefined;
+  return { id, version, destination, executable: label(row.executable) || null, modes: allowed,
+    writeRootEnforced: row.write_root_enforced === true };
+}
+
+function preview(value: unknown, input: BrowserPrepareTurn, client: ComposerClient, owner: string): BrowserPreview {
+  const response = fields(value), binding = fields(response.binding), outcome = fields(response.outcome);
+  const folder = absoluteRoot(binding.working_directory);
+  const intended = absoluteRoot(binding.intended_write_folder);
+  if (response.owner_generation !== owner || binding.adapter_id !== client.id || binding.adapter_version !== client.version
+      || binding.destination !== client.destination || binding.turn_kind !== input.turn_kind || binding.effective_edit_mode !== input.edit_mode
+      || !folder || rootKey(folder) !== rootKey(input.working_directory)
+      || (binding.intended_write_folder !== null && (!intended || rootKey(intended) !== rootKey(folder)))) throw invalid();
+  const evidenceIds = new Set(input.draft.evidence.map(item => item.id));
+  const validIds = (value: unknown) => Array.isArray(value) && new Set(value).size === value.length &&
+    value.every(item => typeof item === 'string' && evidenceIds.has(item));
+  const validOmissions = (value: unknown) => Array.isArray(value) && value.every(item => {
+    const omission = fields(item);
+    return typeof omission.item_id === 'string' && evidenceIds.has(omission.item_id)
+      && ((omission.reason === 'user_removed' || omission.reason === 'budget') && omission.secret_rule === null
+        || omission.reason === 'secret_redaction' && typeof omission.secret_rule === 'string');
+  });
+  if (outcome.status === 'ready') {
+    const receipt = fields(outcome.receipt);
+    if (!id(response.click_id) || !id(receipt.packet_id) || !digest(receipt.packet_sha256)
+        || receipt.draft_revision !== input.viewed_revision || receipt.destination !== client.destination
+        || receipt.context_enabled !== input.draft.context_enabled || !count(receipt.attachment_bytes)
+        || !count(receipt.attachment_budget_bytes) || receipt.attachment_bytes > receipt.attachment_budget_bytes
+        || !validIds(receipt.included_item_ids) || !validOmissions(receipt.omissions)) throw invalid();
+  } else if (outcome.status !== 'blocked' || response.click_id !== null || !reasons.includes(string(outcome.reason))
+      || !validIds(outcome.pin_ids) || !validOmissions(outcome.omissions)
+      || !(outcome.required_bytes === null || count(outcome.required_bytes))
+      || !(outcome.attachment_budget_bytes === null || count(outcome.attachment_budget_bytes))) throw invalid();
+  return value as BrowserPreview;
+}
+
+function turnObservation(value: unknown, address: BrowserTurnAddress): TurnObservation {
+  const row = fields(value), turn = snapshotOf(row.turn, address);
+  if ((row.status !== 'turn' && row.status !== 'turn_read') || !turn) throw invalid();
+  const events = array(row.events).map(event => ownerEvent(event, address, turn.receipt.owner_id));
+  if (events.some(event => event === undefined)) throw invalid();
+  return { turn, events: events.filter(event => event !== undefined), gap: row.gap === true };
+}
+
+export function composerApi(project: string, invoke: ComposerCall) {
+  const operation = async (op: ComposerOperation, request: Request) => browserResult(await invoke(project, op, request));
+  return {
+    async capabilities() {
+      const result = await invoke(project, 'workbench.capabilities', {});
+      if (result.kind === 'failed' && result.envelope.error.code === 'workbench_helper_unavailable') return null;
+      const row = fields(browserResult(result));
+      if (row.status !== 'capabilities' || !id(row.owner_generation) || !Array.isArray(row.clients)) throw invalid();
+      const clients = row.clients.flatMap(item => {
+        const client = capability(item);
+        return client ? [client] : [];
+      });
+      if (new Set(clients.map(client => client.id)).size !== clients.length) throw invalid();
+      return { generation: row.owner_generation, clients };
+    },
+    async prepare(selection: WindowScopeSelection, conversation: string, revision: string, client: ComposerClient,
+        folder: string, edit: EditMode, owner: string,
+        input: { prompt: string; context: boolean; evidence: EvidenceDraft[] }, check: () => void) {
+      const scope = fields(await operation('workbench.scope', selection));
+      check();
+      if (!digest(scope.identity) || !matches(scope.project_ids, selection.project_ids) || !matches(scope.index_ids, selection.index_ids)
+          || fields(scope.selection).catalog_revision !== selection.expected_catalog_revision) throw invalid();
+      const draft: TurnDraft = {
+        revision, read_scope_id: scope.identity, destination: client.destination, prompt: input.prompt,
+        history: [], skill: null, attachment_budget_bytes: null,
+        context_enabled: input.context, evidence: input.context ? input.evidence : [],
+      };
+      const request: BrowserPrepareTurn = {
+        selection, conversation_id: conversation, draft, viewed_revision: revision, adapter_id: client.id,
+        working_directory: folder, history: { kind: 'fresh' }, turn_kind: edit === 'read_only' ? 'read_only' : 'work', edit_mode: edit,
+      };
+      const value = await operation('workbench.prepare_turn', request);
+      check();
+      return preview(value, request, client, owner);
+    },
+    async send(address: BrowserTurnAddress): Promise<BrowserTurnConfirmation> {
+      const request: BrowserConfirmTurn = { conversation_id: address.conversation_id, click_id: address.click_id };
+      const reply = await invoke(project, 'workbench.admission.claim', request);
+      if (reply.kind === 'transport' || reply.kind === 'no_session') return { status: 'unknown' };
+      if (reply.kind === 'failed') return reply.envelope.error.class === 'unavailable' ? { status: 'unknown' }
+        : { status: 'refused', code: reply.envelope.error.code };
+      const result = browserResult(reply);
+      const row = fields(result);
+      if (row.status === 'unknown' || (row.status === 'refused' && typeof row.code === 'string')
+          || (row.status === 'turn' && phases.some(phase => phase === row.phase) && stops.some(stop => stop === row.stop_status))) {
+        return result as BrowserTurnConfirmation;
+      }
+      throw invalid();
+    },
+    async decide(request: BrowserPermissionDecision) {
+      const reply = await invoke(project, 'workbench.permission.decide', request);
+      if (reply.kind === 'failed') {
+        const code = reply.envelope.error.code;
+        const explanation = code === 'workbench_permission_stale' ? 'This permission is no longer pending.'
+          : code === 'workbench_permission_choice_refused' ? 'The helper refused this choice.'
+          : code === 'workbench_permission_relay_unavailable' ? 'The helper could not confirm delivery.'
+          : 'The permission answer was refused.';
+        throw Error(explanation + ' (' + code + ')');
+      }
+      const result = fields(browserResult(reply));
+      if (result.status !== 'permission_relayed' || result.permission_id !== request.permission_id) throw invalid();
+    },
+    async read(address: BrowserTurnAddress) { return turnObservation(await operation('workbench.turn.read', address), address); },
+    async stop(address: BrowserTurnAddress) { return turnObservation(await operation('workbench.turn.stop', address), address); },
+  };
+}
