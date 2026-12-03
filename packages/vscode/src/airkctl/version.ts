@@ -39,7 +39,7 @@ const strings = (value: unknown) => Array.isArray(value) && value.every(item => 
 const u32s = (value: unknown) => Array.isArray(value) && value.every(item => Number.isSafeInteger(item) && item >= 0 && item <= 0xffff_ffff);
 const optionalString = (value: unknown) => value === undefined || value === null || typeof value === 'string';
 
-/** Parse `airkctl version --output json`. Unknown fields are ignored (forward
+/** Parse `airk version --output json`. Unknown fields are ignored (forward
  * compatibility); a malformed or oversized document is refused. */
 export function parseVersionDocument(stdout: string): VersionDocument {
     if (Buffer.byteLength(stdout, 'utf8') > MAX_VERSION_DOCUMENT_BYTES) { throw new VersionDocumentInvalid('version_document_oversize'); }

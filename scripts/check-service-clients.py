@@ -2,10 +2,10 @@
 """Exercise an approved native runtime in private, disposable project scopes.
 
 U110 (split-plan §2.1, contracts §2.11): HTTPS MCP and the JSON API take no
-credential. HTTPS clients discover the endpoint record (`airkctl agents
+credential. HTTPS clients discover the endpoint record (`airk agents
 endpoint`, cross-checked with the owner-private `<control>/http-1/endpoint.json`)
 and the AIRK CA, and every read names the fixture index (`index_ids`). CLI
-results compared against HTTPS take the same open read path (`airkctl tools
+results compared against HTTPS take the same open read path (`airk tools
 call <tool> --index <id>`). The report has no credential fields.
 
 On Windows, AIRK_PRIVATE_CENSUS_EXPECTED_SID opts an explicit
@@ -35,7 +35,7 @@ import sys
 
 # U93 (split plan §5.1): a split `airk` is service-only. The pre-split operations it
 # still serves (runtime …, the private workers) sit behind this private-role selector;
-# every user command belongs to `airkctl`.
+# every user command belongs to `airk`.
 INTERIM_SELECTOR = ("__airk_role", "setup-interim")
 
 TOOLS = {"airk_" + name for name in (
@@ -303,7 +303,7 @@ def scope_refusal(envelope, *, configured=True):
     assert "read_scope" not in body and "hits" not in body, envelope
     message = error.get("message")
     assert isinstance(message, str), envelope
-    recovery = ("airkctl agents connect --scope", "--index", "--set") if configured else ("list_scopes",)
+    recovery = ("airk agents connect --scope", "--index", "--set") if configured else ("list_scopes",)
     assert all(action in message for action in recovery), envelope
     return error
 
@@ -742,7 +742,7 @@ def file_sha256(path):
 
 
 def paired_images(runtime):
-    """(airk, airkctl) of a classified split pair, named by split_receipts.IMAGES for its own OS."""
+    """(airk, airk) of a classified split pair, named by split_receipts.IMAGES for its own OS."""
     metadata = json.loads((runtime / "airk-runtime.json").read_bytes())
     images = runtime_builder().split_receipts().IMAGES[metadata["os"]]
     service, cli = runtime / images["airk"], runtime / images["airkctl"]
@@ -753,17 +753,17 @@ def paired_images(runtime):
 
 
 def split_cli(binary, cli=None):
-    """The split pair's airkctl beside `binary` (its airk service image), else None.
+    """The split pair's airk beside `binary` (its airk service image), else None.
 
     A pre-split runtime has one image for user commands and the service. An
-    explicit `cli` must be exactly the pair's own airkctl; it never selects another.
+    explicit `cli` must be exactly the pair's own airk; it never selects another.
     """
     root = runtime_root(binary.parent)
     metadata = root / "airk-runtime.json"
     value = json.loads(metadata.read_bytes()) if metadata.is_file() else None
-    if not (isinstance(value, dict) and value.get("schema") == 3):
+    if not (isinstance(value, dict) and value.get("schema") == runtime_builder().split_receipts().PAIR_METADATA):
         if cli is not None:
-            raise ValueError("A pre-split runtime has no separate airkctl image")
+            raise ValueError("A pre-split runtime has no separate airk image")
         return None
     if classify_runtime(root)["topology"] != "split_pair":
         raise ValueError("Unsupported split pair runtime")
@@ -771,7 +771,7 @@ def split_cli(binary, cli=None):
     if not service.samefile(binary):
         raise ValueError("--binary must name the split pair's airk service image")
     if cli is not None and not Path(cli).resolve(strict=True).samefile(paired):
-        raise ValueError("--airkctl must name the split pair's own airkctl image")
+        raise ValueError("--airkctl must name the split pair's own airk image")
     return paired
 
 
@@ -821,7 +821,7 @@ def original_split_pair_payload(runtime):
     identity = {key: metadata[key] for key in ("version", "os", "arch")}
     files = manifest.get("files") if isinstance(manifest, dict) else None
     if (set(manifest) != {"schema", "version", "os", "arch", "files"}
-            or manifest["schema"] != 1 or {key: manifest[key] for key in identity} != identity
+            or manifest["schema"] != runtime_builder().split_receipts().INSTALL_MANIFEST or {key: manifest[key] for key in identity} != identity
             or not isinstance(files, dict) or not 4 <= len(files) <= 2048):
         raise ValueError("Original pair inventory does not match full metadata")
     images = runtime_builder().split_receipts().IMAGES[metadata["os"]]
@@ -863,7 +863,7 @@ def split_fixture_payload(pair, destination):
     manifest = json.loads((pair / "airk-install.json").read_bytes())
     files = manifest.get("files") if isinstance(manifest, dict) else None
     identity = {key: metadata[key] for key in ("version", "os", "arch")}
-    if (set(manifest) != {"schema", "version", "os", "arch", "files"} or manifest["schema"] != 1
+    if (set(manifest) != {"schema", "version", "os", "arch", "files"} or manifest["schema"] != runtime_builder().split_receipts().INSTALL_MANIFEST
             or {key: manifest[key] for key in identity} != identity
             or not isinstance(files, dict) or not 4 <= len(files) <= 2048):
         raise ValueError("Split pair inventory does not match its pair metadata")
@@ -910,9 +910,9 @@ def classify_runtime(runtime):
     if not isinstance(metadata, dict):
         raise ValueError("Fixture runtime metadata must be an object")
     schema = metadata.get("schema")
-    if type(schema) is not int or schema not in (1, 2, 3):
+    if type(schema) is not int or schema not in (1, 2, runtime_builder().split_receipts().PAIR_METADATA):
         raise ValueError("Unsupported fixture executable topology")
-    if schema == 3:
+    if schema == runtime_builder().split_receipts().PAIR_METADATA:
         # split_receipts owns the exact pair metadata contract; the pair gate
         # owns which versions are split products. Neither approves state.
         builder = runtime_builder()
@@ -926,7 +926,7 @@ def classify_runtime(runtime):
         authority = "catalog"
         input_owner = "native_administrative"
         migration_path = "reviewed_catalog"
-        evidence = {"kind": "current_schema_3_pair_contract"}
+        evidence = {"kind": "current_schema_4_pair_contract"}
     elif schema == 2:
         version = metadata.get("version")
         if (not isinstance(version, str)
@@ -1012,11 +1012,11 @@ class Fixture:
         # A split pair's airk is the same single service image; HTTPS only.
         self.single_image = self.compatibility["topology"] in ("single_image", "split_pair")
         if self.compatibility["topology"] == "split_pair":
-            # User commands run on the pair's airkctl; service start/exit
+            # User commands run on the pair's airk; service start/exit
             # observations, private roles and U93 operations stay on airk.
             self.binary, self.cli = paired_images(self.runtime)
         if cli is not None and (self.cli is None or not Path(cli).resolve(strict=True).samefile(self.cli)):
-            raise ValueError("--airkctl must name this split pair's own airkctl image")
+            raise ValueError("--airkctl must name this split pair's own airk image")
         self.install = owner / "install"
         if self.managed_installation:
             self.control = owner / "state" / "control"
@@ -1072,7 +1072,7 @@ class Fixture:
         return False
 
     def user_command(self, *args):
-        """A user command: the split pair's airkctl, else the pre-split image's own CLI."""
+        """A user command: the split pair's airk, else the pre-split image's own CLI."""
         return [str(self.cli or self.binary), *map(str, args)]
 
     def service_command(self, *args, selector=True):
@@ -1424,7 +1424,7 @@ class Fixture:
             json.dump(draft, stream)
         try:
             prepared = json.loads(self.run("service", "requests", "--runtime-dir", self.control,
-                                          "prepare-configuration", "--project", self.projects[project]["binding"],
+                                          "prepare-configuration", "--service-project", self.projects[project]["binding"],
                                           "--file", path).stdout)
         finally:
             path.unlink()
@@ -1480,7 +1480,7 @@ class Fixture:
         return ("--index", self.scopes[name]["index_id"])
 
     def open_call(self, name, tool, arguments, *, workspace=None, deadline=None):
-        """One `airkctl tools call` on the open read path: --index, or --workspace alone."""
+        """One `airk tools call` on the open read path: --index, or --workspace alone."""
         selector = ("--workspace", workspace) if workspace is not None else self.open_selector(name)
         deadline = min(deadline if deadline is not None else float("inf"), time.monotonic() + 90)
         result = self.run(*self.open_service(), "tools", "call", tool, *selector, "--args", json.dumps(arguments),
@@ -1792,13 +1792,13 @@ def mixed_mcp_clients(fixture, project):
 
 
 def airkctl_session_smoke(fixture):
-    """One real `airkctl session` (session/2, contracts §3.7) against the owned service.
+    """One real `airk session` (session/2, contracts §3.7) against the owned service.
 
-    hello and a control health relay, then end of input. airkctl is the client
+    hello and a control health relay, then end of input. airk is the client
     under test; the service identity it relays must be the observed airk instance.
     Frames are a 4-byte big-endian length then JSON; events are recorded, not replied to.
     """
-    assert fixture.cli is not None, "The session smoke needs the split pair's airkctl"
+    assert fixture.cli is not None, "The session smoke needs the split pair's airk"
     child = subprocess.Popen(fixture.user_command("--service-runtime-dir", fixture.control, "session"),
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              cwd=fixture.runtime, env=fixture.environment,
@@ -1825,7 +1825,7 @@ def airkctl_session_smoke(fixture):
         deadline = time.monotonic() + 60
         while True:
             frame = frames.get(timeout=remaining(deadline, 60))
-            assert frame is not None and "invalid_frame" not in frame, f"airkctl session closed or framed invalidly: {frame}"
+            assert frame is not None and "invalid_frame" not in frame, f"airk session closed or framed invalidly: {frame}"
             if "event" in frame:
                 events.append(frame["event"].get("kind"))
                 continue
@@ -1837,7 +1837,7 @@ def airkctl_session_smoke(fixture):
                                   "i2_contracts": [1]}})
         hello = reply(hello_id)
         assert hello["status"] == "hello" and hello["protocol"] == 2, hello
-        assert hello["executable_sha256"] == file_sha256(fixture.cli), "Session hello names another airkctl image"
+        assert hello["executable_sha256"] == file_sha256(fixture.cli), "Session hello names another airk image"
         send(health_id, {"control": {"method": "health"}})
         relayed = reply(health_id)
         assert relayed["status"] == "control", relayed
@@ -1864,7 +1864,7 @@ def airkctl_session_smoke(fixture):
         child.stdin.close()
         child.wait(timeout=30)
         errors = child.stderr.read()
-        assert child.returncode == 0, f"airkctl session did not exit cleanly ({child.returncode}): {errors[-4096:]!r}"
+        assert child.returncode == 0, f"airk session did not exit cleanly ({child.returncode}): {errors[-4096:]!r}"
     finally:
         if child.poll() is None:
             child.kill()  # Only this owned airkctl child; the service is never signaled.

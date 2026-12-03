@@ -637,7 +637,7 @@ fn agent_frames() -> Vec<Value> {
         .enumerate()
         .map(|(index, (method, tail, stdin, request, outcome))| {
             let id = format!("{:032x}", index + 0x80);
-            let mut argv = vec!["airkctl", "workbench", "agent"];
+            let mut argv = vec!["airk", "workbench", "agent"];
             argv.extend(tail);
             json!({
                 "method":method,
@@ -700,7 +700,7 @@ fn workbench_lifecycle_semantic_cases() {
     });
     agent.push(json!({
         "method":"list",
-        "argv":["airkctl","workbench","agent","list"],
+        "argv":["airk","workbench","agent","list"],
         "stdin":null,
         "request":{"protocol":1,"id":"00000000000000000000000000000086","request":{"list":{}}},
         "reply":refused,
@@ -886,8 +886,8 @@ fn launch_workbench(input: std::process::Stdio, output: std::process::Stdio) -> 
     };
 
     FixtureChild(
-        Command::new(env!("CARGO_BIN_EXE_airkctl"))
-            .args(["workbench", "open"])
+        Command::new(env!("CARGO_BIN_EXE_airk"))
+            .args(["workbench", "owner-stdio"])
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
             .stdin(input)
             .stdout(output)
@@ -1184,8 +1184,8 @@ fn workbench_hidden_console_fixture() {
     detached.close();
 
     let process = FixtureChild(
-        Command::new(env!("CARGO_BIN_EXE_airkctl"))
-            .args(["workbench", "open"])
+        Command::new(env!("CARGO_BIN_EXE_airk"))
+            .args(["workbench", "owner-stdio"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -1261,8 +1261,8 @@ fn standalone_owner_prepares_and_holds_without_starting_an_agent() {
     std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
     std::fs::write(&executable, b"provider executable path fixture").unwrap();
     let process = FixtureChild(
-        Command::new(env!("CARGO_BIN_EXE_airkctl"))
-            .args(["workbench", "open"])
+        Command::new(env!("CARGO_BIN_EXE_airk"))
+            .args(["workbench", "owner-stdio"])
             .env("APPDATA", scratch.path())
             .env("LOCALAPPDATA", scratch.path())
             .env("USERPROFILE", scratch.path())

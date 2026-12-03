@@ -209,7 +209,7 @@ impl<'a> NativeProducer<'a> {
             // The fresh managed Genesis owner holds actual ServiceLease and
             // provider/worker exclusions. This fixed candidate probe starts no
             // service, including for an externally supervised reservation.
-            return Ok(policy.saved_executable());
+            return policy.saved_executable();
         }
         let intent = self
             .intent

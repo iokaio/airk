@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 /// Refuse anything other than a regular, unlinked file with exactly one name:
 /// symlinks, reparse points (Windows) and hard-link aliases are rejected.
 pub fn safe_file(path: &Path) -> Result<()> {
-    // One implementation (U90): moved to `airk-ipc` for `airkctl`'s records.
+    // One implementation (U90): moved to `airk-ipc` for `airk`'s records.
     airk_ipc::private_record::require_regular_unlinked(path)
 }
 

@@ -36,7 +36,7 @@ fn cli_call(
         }
     }
 }
-/// U110: `airkctl tools call <tool> --index <id>`, the open read of the
+/// U110: `airk tools call <tool> --index <id>`, the open read of the
 /// fixture's one index: the service path every tokenless HTTPS MCP read
 /// takes, so complete MCP results compare with it directly. Reads through
 /// the reviewed scoped session (`cli_call`) carry that session's own scope

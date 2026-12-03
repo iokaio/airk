@@ -20,7 +20,7 @@ function memento(initial: Record<string, unknown> = {}) {
     return { values, get: <T>(key: string) => values.get(key) as T | undefined, update: async (key: string, value: unknown) => { if (value === undefined) { values.delete(key); } else { values.set(key, value); } } };
 }
 const ready = () => ['session/2', 'tools/1', 'window-scope/1'];
-const base = () => ({ command: '/install/airkctl', installDir: '/install', root: '/src/demo' });
+const base = () => ({ command: '/install/airk', installDir: '/install', root: '/src/demo' });
 const workspace = 'be'.repeat(32);
 
 /** Set 1 holds idx 1 and 2, set 2 holds idx 5; idx 6 is in no set until `createSet` gives it set 9.

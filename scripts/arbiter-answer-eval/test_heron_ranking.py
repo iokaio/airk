@@ -81,7 +81,7 @@ class SecondHint(unittest.TestCase):
         from heron_4b_notebook import bind_settled_publication, same_candidate
         from inspect import signature
         signature(bind_settled_publication).bind("cli", "control", {}, "name", "path", "hash", wait_seconds=90)
-        bins = {n: "a" * 64 for n in ("airk.exe", "airkctl.exe", "agent-hooks-test.exe", "airk-service-fixture.exe")}
+        bins = {n: "a" * 64 for n in ("airk.exe", "airk.exe", "agent-hooks-test.exe", "airk-service-fixture.exe")}
         seal = {k: "fixed" for k in ("cargo_lock_sha256", "admin_assets_sha256", "features", "ort_inputs", "model")}
         seal["bins"] = bins
         same_candidate(seal, {**seal, "pid": 172})

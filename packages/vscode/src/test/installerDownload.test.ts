@@ -19,7 +19,7 @@ async function fixture(){
     const target='x86_64-pc-windows-msvc',name='airk-1.8.35-x86_64-pc-windows-msvc-installer.exe';
     const manifestName='airk-1.8.35-x86_64-pc-windows-msvc-installer.manifest.json';
     const payload=Buffer.from('inert signed-installer observation');
-    const manifest={schema:'airk-standalone-installer/1',commit:publication.commit,version:'1.8.35',target,artifact:name,artifact_sha256:sha(payload),payload:{'payload/service/airk.exe':'ab'.repeat(32),'payload/bin/airkctl.exe':'cd'.repeat(32)}};
+    const manifest={schema:'airk-standalone-installer/1',commit:publication.commit,version:'1.8.35',target,artifact:name,artifact_sha256:sha(payload),payload:{'payload/service/airk.exe':'ab'.repeat(32),'payload/bin/airk.exe':'cd'.repeat(32)}};
     const manifestRaw=json(manifest);publication.assets[name]=sha(payload);publication.assets[manifestName]=sha(manifestRaw);
     const releaseRaw=json(publication),prefix='https://github.com/iokaio/airk/releases/download/v1.8.35/';
     const asset=(name:string,raw:Buffer)=>({name,size:raw.length,digest:'sha256:'+sha(raw),browser_download_url:prefix+name});

@@ -4,7 +4,7 @@ use super::*;
 #[test]
 fn startup_failure_uses_i2_without_constructing_the_parser() {
     for output in ["json", "text"] {
-        let args = ["airkctl", "--output", output, "status"].map(OsString::from);
+        let args = ["airk", "--output", output, "status"].map(OsString::from);
         let mut stderr = Vec::new();
         assert_eq!(startup_failure(&args, &mut stderr, "thread unavailable"), 8);
         if output == "json" {
@@ -14,7 +14,7 @@ fn startup_failure_uses_i2_without_constructing_the_parser() {
             assert_eq!(line["retryable"], false);
             assert_eq!(line["message"], "thread unavailable");
         } else {
-            assert_eq!(stderr, b"airkctl: thread unavailable\n");
+            assert_eq!(stderr, b"airk: thread unavailable\n");
         }
     }
 }
@@ -31,7 +31,7 @@ fn run_line(arguments: &[&str]) -> (u8, String, String) {
         full_responses: false,
         window: None,
     };
-    let mut line = vec![OsString::from("airkctl")];
+    let mut line = vec![OsString::from("airk")];
     line.extend(arguments.iter().map(OsString::from));
     // Parser/output unit fixtures never discover or start the user's real
     // installation. Install-reader and admission suites retain those proofs.
@@ -51,11 +51,11 @@ fn version_answers_locally_in_both_formats() {
     let (code, stdout, stderr) = run_line(&["--version"]);
     assert_eq!(
         (code, stdout.as_str(), stderr.as_str()),
-        (0, &*format!("airkctl {VERSION}\n"), "")
+        (0, &*format!("airk {VERSION}\n"), "")
     );
     let (code, stdout, _) = run_line(&["version"]);
     assert_eq!(code, 0);
-    assert!(stdout.starts_with(&format!("airkctl {VERSION} (AIRK Service)\n")));
+    assert!(stdout.starts_with(&format!("airk {VERSION} (AIRK Service)\n")));
     let (code, stdout, _) = run_line(&["--output", "json", "version"]);
     assert_eq!(code, 0);
     let document: Value = serde_json::from_str(&stdout).unwrap();
@@ -143,7 +143,7 @@ fn unserved_commands_and_argument_errors_keep_their_classes() {
             "."
         ])
         .2,
-        "airkctl: MCP arguments must be a JSON object\n"
+        "airk: MCP arguments must be a JSON object\n"
     );
 }
 
@@ -151,7 +151,7 @@ fn unserved_commands_and_argument_errors_keep_their_classes() {
 fn a_missing_installation_or_service_exits_three() {
     // run_line injects NotFound through the existing thread-local discovery
     // seam, so both branches run even on an installed development host.
-    let (code, _, stderr) = run_line(&["status"]);
+    let (code, _, stderr) = run_line(&["tools", "list"]);
     assert_eq!(code, 3);
     assert!(stderr.contains("--service-runtime-dir"), "{stderr}");
     let fixture = tempfile::tempdir().unwrap();
@@ -172,36 +172,77 @@ fn a_missing_installation_or_service_exits_three() {
 }
 
 #[test]
-fn parse_project_conflicts_are_refused_before_the_service() {
-    let first = "ab".repeat(32);
-    let second = "cd".repeat(32);
-    let (code, _, stderr) = run_line(&[
+fn cutover_uses_one_settings_tree_and_one_registration_flag() {
+    for retired in [
+        &["usage", "set", "--mode", "off"][..],
+        &["agents", "settings"],
+        &["agents", "settings-apply"],
+        &["agents", "record-disclosure"],
+    ] {
+        assert!(
+            Cli::try_parse_from(std::iter::once("airk").chain(retired.iter().copied())).is_err()
+        );
+    }
+    let binding = "ab".repeat(32);
+    for command in [
+        vec![
+            "service",
+            "prepare-configuration",
+            "--runtime-dir",
+            "fixture",
+        ],
+        vec!["service", "prepare-storage", "--runtime-dir", "fixture"],
+        vec![
+            "service",
+            "requests",
+            "prepare-configuration",
+            "--file",
+            "draft.json",
+        ],
+        vec!["service", "requests", "prepare"],
+    ] {
+        let argv = std::iter::once("airk").chain(command).collect::<Vec<_>>();
+        let good = Cli::try_parse_from(argv.iter().copied().chain(["--service-project", &binding]))
+            .unwrap();
+        assert_eq!(good.service_project.unwrap().to_string(), binding);
+        assert!(Cli::try_parse_from(argv.into_iter().chain(["--project", &binding])).is_err());
+    }
+}
+
+#[test]
+fn catalog_project_and_service_binding_have_distinct_syntax() {
+    let binding = "ab".repeat(32);
+    let project = "prj_11111111111111111111111111111111";
+    let parsed = Cli::try_parse_from([
+        "airk",
         "--service-project",
-        &first,
+        &binding,
         "parse",
         "q",
         "--project",
-        &second,
-    ]);
-    assert_eq!(
-        (code, stderr.as_str()),
-        (2, "airkctl: conflicting project selections\n")
-    );
+        project,
+    ])
+    .unwrap();
+    assert!(parsed.service_project.is_some());
+    assert!(parsed.project.is_some());
+    let (code, _, stderr) = run_line(&["parse", "q", "--project", &binding]);
+    assert_eq!(code, ExitClass::Usage.code());
+    assert!(stderr.contains("--project"), "{stderr}");
 }
 
 #[test]
 fn plain_drops_only_the_verbatim_drive_prefix() {
     assert_eq!(
-        plain(PathBuf::from(r"\\?\D:\tools\airkctl.exe")),
-        PathBuf::from(r"D:\tools\airkctl.exe")
+        plain(PathBuf::from(r"\\?\D:\tools\airk.exe")),
+        PathBuf::from(r"D:\tools\airk.exe")
     );
     assert_eq!(
-        plain(PathBuf::from(r"\\?\UNC\server\share\airkctl.exe")),
-        PathBuf::from(r"\\?\UNC\server\share\airkctl.exe")
+        plain(PathBuf::from(r"\\?\UNC\server\share\airk.exe")),
+        PathBuf::from(r"\\?\UNC\server\share\airk.exe")
     );
     assert_eq!(
-        plain(PathBuf::from("/usr/local/bin/airkctl")),
-        PathBuf::from("/usr/local/bin/airkctl")
+        plain(PathBuf::from("/usr/local/bin/airk")),
+        PathBuf::from("/usr/local/bin/airk")
     );
 }
 
@@ -243,13 +284,13 @@ fn cli_reference() -> String {
         .unwrap();
     let title = |name: &str| {
         if name.is_empty() {
-            "airkctl".to_owned()
+            CLI_NAME.to_owned()
         } else {
-            format!("airkctl {name}")
+            format!("{CLI_NAME} {name}")
         }
     };
     let mut text = String::from(
-        "# AIRK CLI reference\n\n<!-- Generated from airkctl's parser by `cargo test -p airkctl --lib cli_reference`; do not edit. Set AIRK_WRITE_CLI_REFERENCE=1 to regenerate. -->\n\nEvery public `airkctl` command and subcommand, exactly as `airkctl <command> --help` prints it. `airk` itself is the service and takes no commands. For concepts and workflows, see [Running AIRK headless](headless-cli.md) and [the CLI guide](cli.md).\n\n## Contents\n\n",
+        "# AIRK CLI reference\n\n<!-- Generated from the client parser by `cargo test -p airkctl --lib cli_reference`; do not edit. Set AIRK_WRITE_CLI_REFERENCE=1 to regenerate. -->\n\nEvery public `airk` command and subcommand, exactly as `airk <command> --help` prints it. For concepts and workflows, see [Running AIRK headless](headless-cli.md) and [the CLI guide](cli.md).\n\n## Contents\n\n",
     );
     for name in catalog.keys() {
         let title = title(name);
@@ -305,7 +346,7 @@ fn set_create_indexes_are_checked_before_the_service() {
             ]);
             assert_eq!(
                 (code, stderr.as_str()),
-                (2, "airkctl: invalid --index: not-an-index\n")
+                (2, "airk: invalid --index: not-an-index\n")
             );
             let index = "idx_01010101010101010101010101010101";
             let (code, _, stderr) = run_line(&[
@@ -324,7 +365,7 @@ fn set_create_indexes_are_checked_before_the_service() {
                 (code, stderr.as_str()),
                 (
                     2,
-                    "airkctl: --index idx_01010101010101010101010101010101 is named twice\n"
+                    "airk: --index idx_01010101010101010101010101010101 is named twice\n"
                 )
             );
         },
@@ -353,7 +394,7 @@ fn open_agent_arguments_are_checked_before_the_service() {
         (code, stderr.as_str()),
         (
             2,
-            "airkctl: --index, --set and --workspace cannot be combined with a project selection\n"
+            "airk: --index, --set and --workspace cannot be combined with a project selection\n"
         )
     );
     let mut too_many = vec!["--service-runtime-dir", missing, "tools", "call", "search"];
@@ -441,16 +482,16 @@ fn open_agent_arguments_are_checked_before_the_service() {
 fn u110_connect_and_scope_default_arguments_parse() {
     for args in [
         &[
-            "airkctl",
+            "airk",
             "agents",
             "connect",
             "--client",
             "codex",
-            "--project",
+            "--project-folder",
             "/work/app",
         ][..],
         &[
-            "airkctl",
+            "airk",
             "scope",
             "default",
             "--workspace",
@@ -462,19 +503,19 @@ fn u110_connect_and_scope_default_arguments_parse() {
             "--set",
             "prj_34343434343434343434343434343434",
         ],
-        &["airkctl", "scope", "default", "--workspace", "/work/app"],
-        &["airkctl", "scope", "defaults"],
+        &["airk", "scope", "default", "--workspace", "/work/app"],
+        &["airk", "scope", "defaults"],
     ] {
         assert!(Cli::try_parse_from(args).is_ok(), "{args:?}");
     }
-    assert!(Cli::try_parse_from(["airkctl", "scope", "default"]).is_err());
+    assert!(Cli::try_parse_from(["airk", "scope", "default"]).is_err());
 }
 
 #[test]
 fn portable_recovery_parser_accepts_only_original_request_not_pid_or_location_overrides() {
     assert!(
         Cli::try_parse_from([
-            "airkctl",
+            "airk",
             "service",
             "setup",
             "--resume",
@@ -484,7 +525,7 @@ fn portable_recovery_parser_accepts_only_original_request_not_pid_or_location_ov
     );
     for args in [
         vec![
-            "airkctl",
+            "airk",
             "service",
             "setup",
             "--resume",
@@ -493,7 +534,7 @@ fn portable_recovery_parser_accepts_only_original_request_not_pid_or_location_ov
             "1234",
         ],
         vec![
-            "airkctl",
+            "airk",
             "service",
             "setup",
             "--resume",
@@ -502,7 +543,7 @@ fn portable_recovery_parser_accepts_only_original_request_not_pid_or_location_ov
             "/other",
         ],
         vec![
-            "airkctl",
+            "airk",
             "service",
             "setup",
             "--resume",
@@ -518,7 +559,7 @@ fn portable_recovery_parser_accepts_only_original_request_not_pid_or_location_ov
 #[test]
 fn portable_setup_records_explicit_alias_opt_out_only_on_a_fresh_request() {
     let cli = Cli::try_parse_from([
-        "airkctl",
+        "airk",
         "service",
         "setup",
         "--portable",
@@ -538,7 +579,7 @@ fn portable_setup_records_explicit_alias_opt_out_only_on_a_fresh_request() {
     ));
     assert!(
         Cli::try_parse_from([
-            "airkctl",
+            "airk",
             "service",
             "setup",
             "--resume",
@@ -554,12 +595,12 @@ fn manual_setup_command_accepts_every_supported_client_and_scope_without_edit_fl
     for client in ["claude", "codex", "vscode"] {
         for user in [false, true] {
             let mut arguments = vec![
-                "airkctl",
+                "airk",
                 "agents",
                 "manual",
                 "--client",
                 client,
-                "--project",
+                "--project-folder",
                 "/work/app",
             ];
             if user {
@@ -568,7 +609,7 @@ fn manual_setup_command_accepts_every_supported_client_and_scope_without_edit_fl
             assert!(Cli::try_parse_from(&arguments).is_ok(), "{arguments:?}");
         }
     }
-    assert!(Cli::try_parse_from(["airkctl", "agents", "manual", "--client", "unknown"]).is_err());
+    assert!(Cli::try_parse_from(["airk", "agents", "manual", "--client", "unknown"]).is_err());
 }
 
 #[test]
@@ -625,7 +666,7 @@ fn agents_connect_removed_selection_file_is_a_usage_error_before_installation_or
         window: None,
     };
     let arguments = [
-        "airkctl",
+        "airk",
         "--output",
         "json",
         "agents",
@@ -634,7 +675,7 @@ fn agents_connect_removed_selection_file_is_a_usage_error_before_installation_or
         "claude",
         "--selection-file",
         "missing-selection.json",
-        "--project",
+        "--project-folder",
         "missing-project",
     ]
     .map(OsString::from)

@@ -19,7 +19,7 @@ export interface WorkbenchTurn { id: string; at: number; input: string; format: 
     /** (U105) The explicitly named indexes and index sets this read was sent with (`--index`/`--set`), as the user named them. */
     selection?: OpenSelection }
 /** (U105) An explicit open read selection: indexes and index sets named by id, exact name or unique
- * case-insensitive name, read whole as a union (`airkctl tools call --index … --set …`). */
+ * case-insensitive name, read whole as a union (`airk tools call --index … --set …`). */
 export interface OpenSelection { indexes: string[]; sets: string[] }
 /** Native ToolSelection::Open bounds (airk-core service.rs; index_catalog MAX_SELECTION, MAX_LABEL_BYTES). */
 export const OPEN_SELECTION_MAX=32,OPEN_SELECTION_NAME_BYTES=256;

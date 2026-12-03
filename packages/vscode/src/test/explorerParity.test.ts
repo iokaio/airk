@@ -16,14 +16,14 @@ const source = (name: string) => fs.readFileSync(path.join(root, 'src', name), '
 test('former Service Console commands are retired to the admin pages; their Explorer routes still parse', () => {
     // Plan §8.5: indexing, storage, service and recovery commands become admin links.
     for (const [name, target] of Object.entries(COMMAND_ROUTES)) {
-        // Start and Connect are retained guidance ids (plan §8.1): they run airkctl, not a console route.
+        // Start and Connect are retained guidance ids (plan §8.1): they run airk, not a console route.
         assert.equal(contributed.has(`airk.${name}`), ['serviceStart', 'serviceConnect'].includes(name), `airk.${name} is retired or guidance only`);
         const route = parseRoute(target.route);
         assert.ok(route, `${name} → ${target.route} is a manifest route`);
         assert.equal(FEATURES[routeKey(route!)], 'implemented', `${name} lands on an implemented screen`);
         if (target.action) { assert.ok((MANAGE_ACTIONS as readonly string[]).includes(target.action), `${name} runs an allowlisted console action`); }
     }
-    assert.ok(contributed.has('airk.openAdmin'), 'management opens through airkctl admin open');
+    assert.ok(contributed.has('airk.openAdmin'), 'management opens through airk open');
 });
 
 test('the Service Console view is gone: no view, setting, focus command or HTML renderer remains', () => {

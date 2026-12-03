@@ -201,7 +201,7 @@ NATIVE_TESTS_SPEC.loader.exec_module(native_tests)
 SOURCE = {"sha256": "1" * 64, "files": 4}
 # The section 9.5 Linux program layout: the two images by reviewed path, the root legal files under
 # notices/, and the runtime's notices/ tree as it is; pair metadata never enters the program folder.
-SPLIT_FIXED = {"bin/airkctl", "service/airk", "notices/LICENSE", "notices/NOTICE", "notices/THIRD_PARTY_NOTICES.md"}
+SPLIT_FIXED = {"bin/airk", "service/airksvc", "notices/LICENSE", "notices/NOTICE", "notices/THIRD_PARTY_NOTICES.md"}
 
 
 def split_layout(payload):
@@ -257,7 +257,7 @@ def service_package(base, airk=FAKE_AIRK):
     """A split package built from the packager's own layout, inventory, roster and template code."""
     stage = base / "package"
     layout = stage / "payload"
-    for name, data in (("service/airk", airk), ("bin/airkctl", b"fictional airkctl\n"),
+    for name, data in (("service/airksvc", airk), ("bin/airk", b"fictional airk\n"),
                        ("notices/LICENSE", b"fictional license\n")):
         (layout / name).parent.mkdir(parents=True, exist_ok=True)
         (layout / name).write_bytes(data)
@@ -267,7 +267,7 @@ def service_package(base, airk=FAKE_AIRK):
     values = {"VERSION": SPLIT_VERSION, "ARCHIVE_NAME": "fixture.tar.gz", "DIRECTORY_NAME": "fixture",
               "PAYLOAD_FILE_COUNT": count, "PAYLOAD_SUMS_SHA256": package.native.sha256(stage / "payload.sha256"),
               "INVENTORY_SHA256": package.native.sha256(layout / "payload-inventory.json"),
-              "AIRK_SHA256": inventory["files"]["service/airk"]["sha256"]}
+              "AIRK_SHA256": inventory["files"]["service/airksvc"]["sha256"]}
     (stage / "install.sh").write_bytes(package.render_template("install.sh.in", values).encode())
     return stage, values
 
@@ -281,31 +281,31 @@ class ServiceLayoutNames(unittest.TestCase):
                "notices/THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md", "notices/inventory.json": "notices/inventory.json"}
 
     def test_each_platform_places_both_images_and_notices_and_keeps_pair_metadata_out(self):
-        cases = {"linux": ({"airk": "8" * 64, "airkctl": "9" * 64}, {"service/airk": "airk", "bin/airkctl": "airkctl"}),
-                 "windows": ({"airk.exe": "8" * 64, "airkctl.exe": "9" * 64},
-                             {"service/airk.exe": "airk.exe", "bin/airkctl.exe": "airkctl.exe"}),
-                 "macos": ({"AIRK.app/Contents/MacOS/airk": "8" * 64, "AIRK.app/Contents/MacOS/airkctl": "9" * 64,
+        cases = {"linux": ({"airksvc": "8" * 64, "airk": "9" * 64}, {"service/airksvc": "airksvc", "bin/airk": "airk"}),
+                 "windows": ({"airksvc.exe": "8" * 64, "airk.exe": "9" * 64},
+                             {"service/airksvc.exe": "airksvc.exe", "bin/airk.exe": "airk.exe"}),
+                 "macos": ({"AIRK.app/Contents/MacOS/airksvc": "8" * 64, "AIRK.app/Contents/MacOS/airk": "9" * 64,
                             "AIRK.app/Contents/Info.plist": "a" * 64},
-                           {"AIRK.app/Contents/MacOS/airk": "AIRK.app/Contents/MacOS/airk",
-                            "AIRK.app/Contents/MacOS/airkctl": "AIRK.app/Contents/MacOS/airkctl",
+                           {"AIRK.app/Contents/MacOS/airksvc": "AIRK.app/Contents/MacOS/airksvc",
+                            "AIRK.app/Contents/MacOS/airk": "AIRK.app/Contents/MacOS/airk",
                             "AIRK.app/Contents/Info.plist": "AIRK.app/Contents/Info.plist"})}
         for os_name, (images, placed) in cases.items():
             with self.subTest(os_name=os_name):
                 self.assertEqual(package.layout_names({**self.COMMON, **images}, os_name), {**self.NOTICES, **placed})
         with self.assertRaisesRegex(ValueError, "outside the service layout"):
-            package.layout_names({"AIRK.app/Contents/MacOS/airk": "8" * 64}, "windows")
+            package.layout_names({"AIRK.app/Contents/MacOS/airksvc": "8" * 64}, "windows")
 
     def test_linux_cuda_projection_preserves_siblings_and_rejects_roster_changes(self):
-        image = {"airk": "a" * 64, "airkctl": "b" * 64}
+        image = {"airksvc": "a" * 64, "airk": "b" * 64}
         native = {"airk-cuda-runtime.json": "c" * 64, "libonnxruntime_providers_cuda.so": "d" * 64}
         files = {**self.COMMON, **image, **native}
         self.assertEqual(package.layout_names(files, cuda_files=native),
-                         {**self.NOTICES, "service/airk": "airk", "bin/airkctl": "airkctl",
+                         {**self.NOTICES, "service/airksvc": "airksvc", "bin/airk": "airk",
                           "service/airk-cuda-runtime.json": "airk-cuda-runtime.json",
                           "service/libonnxruntime_providers_cuda.so": "libonnxruntime_providers_cuda.so"})
         for roster in ({"airk-cuda-runtime.json": native["airk-cuda-runtime.json"]},
                        {"libonnxruntime_providers_cuda.so": native["libonnxruntime_providers_cuda.so"]},
-                       {**native, "airk": image["airk"]}, {**native, "NOTICE": files["NOTICE"]},
+                       {**native, "airksvc": image["airksvc"]}, {**native, "NOTICE": files["NOTICE"]},
                        {**native, "airk-install.json": files["airk-install.json"]},
                        {**native, "airk-cuda-runtime.json": "f" * 64}, {**native, "../escape": "a" * 64}):
             with self.subTest(roster=roster), self.assertRaises(ValueError):
@@ -364,14 +364,14 @@ class LinuxServiceInstaller(unittest.TestCase):
         self.assertEqual({name for name in members if not name.startswith("payload/")},
                          {"install.sh", "README.txt", "payload.sha256"})
         self.assertEqual(inventory["schema"], "airk-service-payload/1")
-        self.assertEqual(inventory["executables"], {"airk": "service/airk", "airkctl": "bin/airkctl"})
+        self.assertEqual(inventory["executables"], {"airk": "service/airksvc", "airkctl": "bin/airk"})
         self.assertEqual(inventory["signing"], {"platform": "linux", "signed": False, "integrity": "record-sha256"})
         self.assertEqual(inventory["admin_assets"], original["admin_assets"])
         self.assertEqual((inventory["version"], inventory["target"], inventory["channel"]),
                          (SPLIT_VERSION, package.TARGET, "stable"))
-        self.assertEqual(inventory["files"]["service/airk"]["sha256"], original["airk_sha256"])
-        self.assertEqual(inventory["files"]["bin/airkctl"]["sha256"], original["airkctl_sha256"])
-        for name in ("install.sh", "payload/service/airk", "payload/bin/airkctl"):
+        self.assertEqual(inventory["files"]["service/airksvc"]["sha256"], original["airk_sha256"])
+        self.assertEqual(inventory["files"]["bin/airk"]["sha256"], original["airkctl_sha256"])
+        for name in ("install.sh", "payload/service/airksvc", "payload/bin/airk"):
             self.assertEqual(members[name].mode, 0o755, name)
         self.assertEqual(members["payload/notices/LICENSE"].mode, 0o644)
         inventory_sha256 = hashlib.sha256(inventory_bytes).hexdigest()
@@ -385,13 +385,13 @@ class LinuxServiceInstaller(unittest.TestCase):
         self.assertIn('"requested_by":"install-sh"', shell)
         # Every package check runs before the first native execution.
         first_native = shell.index('run_setup "$image" --plan')
-        for check in ("sha256sum --check --strict --status payload.sha256", '"$airk_sha256" payload/service/airk',
+        for check in ("sha256sum --check --strict --status payload.sha256", '"$airk_sha256" payload/service/airksvc',
                       '"$inventory_sha256" payload/payload-inventory.json', "-links +1"):
             self.assertLess(shell.index(check), first_native, check)
         self.assertLess(shell.index("--prepare"), shell.index("place ||"))
         for absent in ("sudo", "curl ", ".bashrc", ".profile", "@VERSION@", "runtime-source"):
             self.assertNotIn(absent, shell)
-        self.assertIn("airkctl service uninstall --yes", readme)
+        self.assertIn("airk service uninstall --yes", readme)
         self.assertIn("unsigned", readme)
         self.assertIn("gh attestation verify " + receipt["artifact"], readme)
 
@@ -478,7 +478,7 @@ class LinuxServiceInstaller(unittest.TestCase):
                 base.mkdir()
                 stage, _ = service_package(base)
                 if case == "bytes":
-                    (stage / "payload/bin/airkctl").write_bytes(b"changed airkctl\n")
+                    (stage / "payload/bin/airk").write_bytes(b"changed airk\n")
                 elif case == "inventory":
                     (stage / "payload/payload-inventory.json").write_text("{}\n")
                 elif case == "extra":
@@ -549,14 +549,14 @@ class LinuxServiceInstaller(unittest.TestCase):
         self.assertEqual(operation["payload_inventory_sha256"], values["INVENTORY_SHA256"])
         self.assertEqual(operation["expires_unix_ms"] - operation["created_unix_ms"], 600000)
         self.assertFalse(json.loads(Path(str(log) + ".plan.json").read_bytes())["options"]["start"])
-        for name, mode in (("service/airk", 0o755), ("bin/airkctl", 0o755), ("notices/LICENSE", 0o644),
+        for name, mode in (("service/airksvc", 0o755), ("bin/airk", 0o755), ("notices/LICENSE", 0o644),
                            ("payload-inventory.json", 0o644)):
             self.assertEqual((program / name).read_bytes(), (stage / "payload" / name).read_bytes(), name)
             self.assertEqual((program / name).stat().st_mode & 0o777, mode, name)
-        link = self.base / "home/.local/bin/airkctl"
-        self.assertEqual(os.readlink(link), str(program / "bin/airkctl"))
+        link = self.base / "home/.local/bin/airk"
+        self.assertEqual(os.readlink(link), str(program / "bin/airk"))
         self.assertEqual((program / "airkctl-link-owner.txt").read_text(),
-                         f"airk-airkctl-link/1\n{link}\n{program / 'bin/airkctl'}\n")
+                         f"airk-airkctl-link/1\n{link}\n{program / 'bin/airk'}\n")
 
 
 if __name__ == "__main__":

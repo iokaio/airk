@@ -8,14 +8,14 @@ Core `runtime_metadata`; managed catalog origin formats stay owned by Store.
   helper. Managed origins remain schema 1 with the exact helper identity.
 - Metadata schema 2 describes one in-process engine. Managed origins remain
   schema 2 without a helper field.
-- Split metadata schema 3 describes the service and its stateless CLI. It
+- Split metadata schema 4 describes the airksvc service and its airk client. It
   still has one in-process engine and uses the unchanged schema-2 managed
   origin, with no helper identity or new persisted format. Packaging schema
   numbers are not catalog-origin schema numbers.
-- Schema-3 admission requires the approved inventory's CLI entry at the
+- Schema-4 admission requires the approved inventory's CLI entry at the
   Core-owned relative path to match the metadata digest. The actual CLI bytes
   are checked by Host engine identity verification, alongside the service.
-  Modified/missing CLI files refuse; no origin is rewritten to accept them.
+  Modified or missing images are refused. The approved install manifest selects the service path for the managed origin.
 - Catalog predecessor qualification remains version-independent from the
   current installer image, but validates the native metadata target and hashes
   both declared service/CLI images (or the legacy helper for schema 1) before

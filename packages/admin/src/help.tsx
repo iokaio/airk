@@ -66,7 +66,7 @@ function callProblem(result: CallResult): Problem | null {
     case 'ok':
       return null;
     case 'no_session':
-      return { code: 'no_session', sentence: 'No session. Open AIRK Admin again with airkctl admin open.' };
+      return { code: 'no_session', sentence: 'No session. Open AIRK Admin again with airk open.' };
     case 'transport':
       return { code: 'transport', sentence: result.message };
     case 'failed': {

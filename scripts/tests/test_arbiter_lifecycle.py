@@ -112,7 +112,7 @@ class AcquisitionTests(unittest.TestCase):
                 "airkctl_sha256": hashlib.sha256(b"client").hexdigest(),
                 "i1_protocol": 1, "i2_contract": 1, "admin_inventory_sha256": "c" * 64}
             (runtime / "airk.exe").write_bytes(b"service")
-            (runtime / "airkctl.exe").write_bytes(b"client")
+            (runtime / "airk.exe").write_bytes(b"client")
             (runtime / "airk-runtime.json").write_text(json.dumps(metadata), encoding="utf-8")
             (runtime / "notice.txt").write_bytes(b"notice")
             inventory = {path.name: LIFECYCLE.sha256(path) for path in runtime.iterdir()}

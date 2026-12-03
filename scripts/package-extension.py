@@ -4,7 +4,7 @@
 The VSIX carries the compiled extension host, its webview bundles, the pinned
 jsonc-parser closure, media and legal files. It contains no native runtime and
 no executable content of any kind; the service is installed separately and the
-extension reaches it only through airkctl. Pre-split platform VSIXs remain
+extension reaches it only through airk. Pre-split platform VSIXs remain
 verifiable through the explicit `platform=` path of verify_vsix (release tooling
 for versions before split_receipts.SPLIT_VERSION).
 """

@@ -5,7 +5,7 @@
 //! drain, exact-image process audits (`legacy_processes`), login registration
 //! (`service_manager`), the remove-only legacy trust retirement
 //! (`http_endpoint::legacy_trust` over `airk_process::cert_trust`), and the
-//! installed `airkctl` for the start
+//! installed `airk` for the start
 //! (U94: one start implementation).
 use super::plan::Host;
 pub(crate) mod program_files;
@@ -242,7 +242,7 @@ pub(crate) async fn drain_service(
         .context("service_drain_unproven: the service reported no executable digest")?;
     ensure!(
         images.contains(&image),
-        "service_drain_unproven: the service at {} runs an image ({image}) this installation did not place; stop it with its own airkctl, then retry",
+        "service_drain_unproven: the service at {} runs an image ({image}) this installation did not place; stop it with its own airk, then retry",
         control.display()
     );
     match exchange(control, ControlMethod::Shutdown, Some(observation.instance)).await? {
@@ -272,7 +272,7 @@ pub(crate) async fn drain_service(
 }
 
 /// Wait for every process running exactly one of `images` (except this
-/// process) to exit by itself; open `airkctl` sessions keep `airkctl.exe`
+/// process) to exit by itself; open `airk` sessions keep `airk.exe`
 /// locked on Windows (§9.6.2). Nothing is terminated.
 pub(crate) fn await_sessions(images: &[PathBuf]) -> Result<String> {
     let own = std::process::id();
@@ -324,7 +324,7 @@ fn session_wait(open: &[String], incomplete: Option<&str>, expired: bool) -> Ses
         (true, None, _) => SessionWait::Done,
         (_, _, false) => SessionWait::Observe,
         (false, _, true) => SessionWait::Refuse(format!(
-            "installation_files_in_use: programs still use AIRK; update the AIRK extension in VS Code (an extension older than 1.8.30 does not release AIRK during setup) or close VS Code, end open airkctl sessions, and retry: {}",
+            "installation_files_in_use: programs still use AIRK; update the AIRK extension in VS Code (an extension older than 1.8.30 does not release AIRK during setup) or close VS Code, end open airk sessions, and retry: {}",
             open.join(", ")
         )),
         (true, Some(detail), true) => {
@@ -449,7 +449,7 @@ pub(crate) fn retire_legacy_trust(state: &Path) -> Result<(String, Vec<String>)>
     Ok((report.summary(), report.residue))
 }
 
-/// Start the installed service through the installed `airkctl` (U94).
+/// Start the installed service through the installed `airk` (U94).
 /// Returns the `Health` line it printed.
 pub(crate) fn start(airkctl: &Path) -> Result<String> {
     let output = std::process::Command::new(airkctl)
@@ -520,7 +520,7 @@ mod session_wait_tests {
 
     #[test]
     fn an_incomplete_scan_is_observed_again_until_the_deadline() {
-        let open = vec!["airkctl.exe (process 7)".to_string()];
+        let open = vec!["airk.exe (process 7)".to_string()];
         assert_eq!(session_wait(&[], None, false), SessionWait::Done);
         assert_eq!(session_wait(&[], None, true), SessionWait::Done);
         assert_eq!(

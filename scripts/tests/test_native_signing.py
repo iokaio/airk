@@ -186,7 +186,7 @@ class SigningContracts(unittest.TestCase):
     def test_explicit_apple_keychain_reaches_signer_and_notary(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            source = root / "target/aarch64-apple-darwin/release/airk"
+            source = root / "target/aarch64-apple-darwin/release/airksvc"
             source.parent.mkdir(parents=True)
             source.write_bytes(b"fictional executable")
             (root / "Cargo.lock").write_bytes(b"fictional lock")
@@ -199,7 +199,7 @@ class SigningContracts(unittest.TestCase):
             def run(command, **kwargs):
                 if command[0] == "/usr/bin/codesign":
                     self.assertIn("--force", command)
-                    self.assertEqual(command[-1], (output / "airk").resolve())
+                    self.assertEqual(command[-1], (output / "airksvc").resolve())
                     self.assertEqual(source.read_bytes(), b"fictional executable")
                     command[-1].write_bytes(b"fictional Developer ID signed executable")
                 if "notarytool" in command:
@@ -220,7 +220,7 @@ class SigningContracts(unittest.TestCase):
             receipt = json.loads((output / "signing.json").read_text())
             self.assertEqual(source.read_bytes(), b"fictional executable")
             self.assertEqual(receipt["source_sha256"], signing.digest(source))
-            self.assertEqual(receipt["binary_sha256"], signing.digest(output / "airk"))
+            self.assertEqual(receipt["binary_sha256"], signing.digest(output / "airksvc"))
             self.assertNotEqual(receipt["source_sha256"], receipt["binary_sha256"])
             self.assertEqual(receipt["notarization"]["status"], "Accepted")
             self.assertNotIn("keychain", receipt)
@@ -229,7 +229,7 @@ class SigningContracts(unittest.TestCase):
         identity = "4d8496dcab73794378194d040d9177fb28a0f982"
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            source = root / "target/aarch64-apple-darwin/release/airk"
+            source = root / "target/aarch64-apple-darwin/release/airksvc"
             source.parent.mkdir(parents=True)
             source.write_bytes(b"fictional executable")
             (root / "Cargo.lock").write_bytes(b"fictional lock")
@@ -250,7 +250,7 @@ class SigningContracts(unittest.TestCase):
             details = "Authority=Developer ID Application: Fixture\nflags=0x10000(runtime)\nTeamIdentifier=ABCDEFGHIJ\nTimestamp=fixture\n"
             with patch.object(signing.platform, "system", return_value="Darwin"), patch.object(signing, "run") as run, \
                     patch.object(signing.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", details)):
-                signing.verify(output / "airk", receipt)
+                signing.verify(output / "airksvc", receipt)
                 requirement = run.call_args.args[0][run.call_args.args[0].index("-R") + 1]
                 self.assertTrue(requirement.startswith("=anchor apple generic"))
                 self.assertTrue(requirement.endswith(f'certificate leaf = H"{identity}"'))
@@ -300,16 +300,16 @@ REVIEWED_AZURE_SIGNING = {
 
 
 class SplitPairSigning(unittest.TestCase):
-    """Split versions (1.8.24+) sign the airk + airkctl pair; names are the reviewed §9.5 images."""
-    PAIRS = {"x86_64-pc-windows-msvc": ("airk.exe", "airkctl.exe"),
-             "aarch64-apple-darwin": ("AIRK.app/Contents/MacOS/airk", "AIRK.app/Contents/MacOS/airkctl")}
+    """Split versions (1.8.24+) sign the airksvc + airk pair; names are the reviewed §9.5 images."""
+    PAIRS = {"x86_64-pc-windows-msvc": ("airksvc.exe", "airk.exe"),
+             "aarch64-apple-darwin": ("AIRK.app/Contents/MacOS/airksvc", "AIRK.app/Contents/MacOS/airk")}
 
     def pair(self, root, target, version="1.8.24"):
         source, output = root / "source", root / "signed"
         runtime = output / "runtime"
         source.mkdir(); runtime.mkdir(parents=True)
-        original = {"schema": 1, "version": version, "files": {"LICENSE": "a" * 64}}
-        signed = {"schema": 1, "version": version, "files": {"LICENSE": "a" * 64}}
+        original = {"schema": 2, "version": version, "files": {"LICENSE": "a" * 64}}
+        signed = {"schema": 2, "version": version, "files": {"LICENSE": "a" * 64}}
         components = {}
         for name in self.PAIRS[target]:
             for parent, body in [(source, b"original " + name.encode()), (runtime, b"signed " + name.encode())]:
@@ -332,9 +332,9 @@ class SplitPairSigning(unittest.TestCase):
 
     def test_split_signing_names_are_both_images(self):
         builder = signing.pair_package().runtime_builder()
-        self.assertEqual(builder.signing_names("windows", "1.8.24"), ("airk.exe", "airkctl.exe"))
+        self.assertEqual(builder.signing_names("windows", "1.8.24"), ("airksvc.exe", "airk.exe"))
         self.assertEqual(builder.signing_names("macos", "1.8.24"),
-                         ("AIRK.app/Contents/MacOS/airk", "AIRK.app/Contents/MacOS/airkctl"))
+                         ("AIRK.app/Contents/MacOS/airksvc", "AIRK.app/Contents/MacOS/airk"))
 
     def test_read_verified_pair_accepts_split_windows_and_macos_pairs_and_refuses_one_image(self):
         for target in self.PAIRS:
@@ -357,10 +357,10 @@ class SplitPairSigning(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             target = "x86_64-pc-windows-msvc"
             source, output, runtime, receipt = self.pair(Path(temporary), target)
-            pair = {"schema": 3, "version": "1.8.24", "os": "windows", "arch": "x86_64",
-                    "airk_sha256": signing.digest(source / "airk.exe"),
-                    "airkctl_sha256": signing.digest(source / "airkctl.exe"),
-                    "i1_protocol": 1, "i2_contract": 1, "admin_inventory_sha256": "3" * 64}
+            pair = {"schema": 4, "version": "1.8.24", "os": "windows", "arch": "x86_64",
+                    "airk_sha256": signing.digest(source / "airksvc.exe"),
+                    "airkctl_sha256": signing.digest(source / "airk.exe"),
+                    "i1_protocol": 1, "i2_contract": 2, "admin_inventory_sha256": "3" * 64}
             # prepare_pair stages an exact copy; only the two images have been re-signed since.
             (runtime / "airk-install.json").write_bytes((source / "airk-install.json").read_bytes())
             for parent in (source, runtime):
@@ -379,13 +379,13 @@ class SplitPairSigning(unittest.TestCase):
                     patch.object(signing, "verify", return_value={}), patch("builtins.print"):
                 signing.finish_pair(source, output, target, components, "fixture", "b" * 64)
             recorded = json.loads((runtime / "airk-runtime.json").read_text(encoding="utf-8"))
-            self.assertEqual(recorded["airk_sha256"], signing.digest(runtime / "airk.exe"))
-            self.assertEqual(recorded["airkctl_sha256"], signing.digest(runtime / "airkctl.exe"))
+            self.assertEqual(recorded["airk_sha256"], signing.digest(runtime / "airksvc.exe"))
+            self.assertEqual(recorded["airkctl_sha256"], signing.digest(runtime / "airk.exe"))
             self.assertNotIn("embed_sha256", recorded)
             self.assertEqual(json.loads((runtime / "airk-build.json").read_text(encoding="utf-8"))["runtime"], recorded)
             written = json.loads((output / "signing.json").read_text(encoding="utf-8"))
             self.assertEqual(written["schema"], "airk-service-pair-signing/1")
-            self.assertEqual(set(written["components"]), {"airk.exe", "airkctl.exe"})
+            self.assertEqual(set(written["components"]), {"airksvc.exe", "airk.exe"})
             self.assertEqual(written["install_manifest_sha256"], signing.digest(runtime / "airk-install.json"))
 
 
@@ -470,18 +470,18 @@ class LocalPairSigning(unittest.TestCase):
                 self.assertEqual(actual, runtime)
                 self.assertEqual(observed["schema"], "airk-service-pair-signing-local/1")
                 self.assertEqual(observed["provenance"], "local")
-                self.assertEqual({call.args[0].name for call in verify.call_args_list}, {"airk.exe", "airkctl.exe"})
+                self.assertEqual({call.args[0].name for call in verify.call_args_list}, {"airksvc.exe", "airk.exe"})
                 self.assertEqual(verify.call_count, 2)
 
     def test_local_pair_rejects_mixed_origins_wrong_client_policy_and_lost_timestamp(self):
         mutations = [
-            lambda r: r["components"]["airk.exe"].update(schema="airk-native-signing/1"),
+            lambda r: r["components"]["airksvc.exe"].update(schema="airk-native-signing/1"),
             lambda r: r.update(provenance="hosted"),
-            lambda r: r["components"]["airk.exe"]["local_signing"]["client"].update(dlib_sha256="1" * 64),
-            lambda r: r["components"]["airk.exe"]["azure"].update(publisher="unreviewed publisher"),
-            lambda r: r["components"]["airk.exe"]["verification"].update(timestamp_present=False),
-            lambda r: r["components"]["airk.exe"].update(commit="c" * 40),
-            lambda r: r["components"]["airk.exe"].update(source_sha256="d" * 64),
+            lambda r: r["components"]["airksvc.exe"]["local_signing"]["client"].update(dlib_sha256="1" * 64),
+            lambda r: r["components"]["airksvc.exe"]["azure"].update(publisher="unreviewed publisher"),
+            lambda r: r["components"]["airksvc.exe"]["verification"].update(timestamp_present=False),
+            lambda r: r["components"]["airksvc.exe"].update(commit="c" * 40),
+            lambda r: r["components"]["airksvc.exe"].update(source_sha256="d" * 64),
         ]
         for change in mutations:
             with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
@@ -494,7 +494,7 @@ class LocalPairSigning(unittest.TestCase):
                     verify.assert_not_called()
 
     def test_local_pair_still_rejects_changed_images_and_unrelated_payload(self):
-        for name in ("airk.exe", "airkctl.exe", "LICENSE"):
+        for name in ("airksvc.exe", "airk.exe", "LICENSE"):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
                 source, output, runtime, receipt = self.pair(Path(directory))
                 (runtime / name).write_bytes(b"changed bytes")
@@ -528,10 +528,10 @@ class LocalPairSigning(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source, output, runtime, receipt = self.pair(Path(directory))
             target = receipt["target"]
-            pair = {"schema": 3, "version": "1.8.24", "os": "windows", "arch": "x86_64",
-                    "airk_sha256": signing.digest(source / "airk.exe"),
-                    "airkctl_sha256": signing.digest(source / "airkctl.exe"),
-                    "i1_protocol": 1, "i2_contract": 1, "admin_inventory_sha256": "3" * 64}
+            pair = {"schema": 4, "version": "1.8.24", "os": "windows", "arch": "x86_64",
+                    "airk_sha256": signing.digest(source / "airksvc.exe"),
+                    "airkctl_sha256": signing.digest(source / "airk.exe"),
+                    "i1_protocol": 1, "i2_contract": 2, "admin_inventory_sha256": "3" * 64}
             (runtime / "airk-install.json").write_bytes((source / "airk-install.json").read_bytes())
             for parent in (source, runtime):
                 (parent / "airk-runtime.json").write_text(json.dumps(pair), encoding="utf-8")
@@ -543,7 +543,7 @@ class LocalPairSigning(unittest.TestCase):
                  "source_install_sha256": before["airk-install.json"]}), encoding="utf-8")
             (output / "signing.json").unlink()
             with patch.object(signing, "pair_package", return_value=package), \
-                    patch.object(package, "validate_runtime", side_effect=lambda root, *_: (package.inventory(root), ("airk.exe", "airkctl.exe"))), \
+                    patch.object(package, "validate_runtime", side_effect=lambda root, *_: (package.inventory(root), ("airksvc.exe", "airk.exe"))), \
                     patch.object(signing, "verify", side_effect=lambda _path, component, _tool: component["verification"]) as verify, patch("builtins.print"):
                 signing.finish_pair(source, output, target, receipt["components"], "a" * 40, "b" * 64, local=True)
             self.assertEqual(verify.call_count, 2)
@@ -553,7 +553,7 @@ class LocalPairSigning(unittest.TestCase):
             self.assertEqual(written["source_install_sha256"], before["airk-install.json"])
             self.assertEqual(written["install_manifest_sha256"], signing.digest(runtime / "airk-install.json"))
             actual = json.loads((runtime / "airk-runtime.json").read_bytes())
-            for name, field in (("airk.exe", "airk_sha256"), ("airkctl.exe", "airkctl_sha256")):
+            for name, field in (("airksvc.exe", "airk_sha256"), ("airk.exe", "airkctl_sha256")):
                 self.assertEqual(actual[field], signing.digest(runtime / name))
             self.assertEqual(json.loads((runtime / "airk-build.json").read_bytes())["runtime"], actual)
             self.assertEqual(package.inventory(source), before)
@@ -565,7 +565,7 @@ class LocalPairSigning(unittest.TestCase):
                 (output / "signing.json").unlink()
                 def sign(original, destination, target, commit, lock_digest, **options):
                     self.assertEqual(options, {"dlib": "checked-client", "signtool": Path("signtool-fixture")})
-                    if failed and original.name == "airkctl.exe":
+                    if failed and original.name == "airk.exe":
                         raise RuntimeError("second signature refused")
                     destination.parent.mkdir()
                     destination.write_bytes(b"new signed " + original.read_bytes())
@@ -575,7 +575,7 @@ class LocalPairSigning(unittest.TestCase):
                 adapter = SimpleNamespace(provision=Mock(return_value="checked-client"), sign=Mock(side_effect=sign),
                                           signtool_path=Mock(return_value=Path("signtool-fixture")))
                 specification = SimpleNamespace(loader=SimpleNamespace(exec_module=Mock()))
-                package = SimpleNamespace(runtime_builder=lambda: SimpleNamespace(signing_names=lambda *_: ("airk.exe", "airkctl.exe")))
+                package = SimpleNamespace(runtime_builder=lambda: SimpleNamespace(signing_names=lambda *_: ("airksvc.exe", "airk.exe")))
                 args = SimpleNamespace(output=output, runtime_dir=source, target=receipt["target"], signtool="signtool")
                 # Load receipt validators before injecting only the adapter import.
                 validators = signing.signing_receipts()
@@ -597,9 +597,9 @@ class LocalPairSigning(unittest.TestCase):
                         signing.sign_local_pair(args)
                         finish.assert_called_once()
                         self.assertEqual(finish.call_args.kwargs, {"local": True})
-                        self.assertEqual(set(finish.call_args.args[3]), {"airk.exe", "airkctl.exe"})
+                        self.assertEqual(set(finish.call_args.args[3]), {"airksvc.exe", "airk.exe"})
                         self.assertEqual(verify.call_count, 2)
-                        for name in ("airk.exe", "airkctl.exe"):
+                        for name in ("airksvc.exe", "airk.exe"):
                             self.assertEqual((runtime / name).read_bytes(), (output / (name + ".signature") / name).read_bytes())
                     adapter.provision.assert_called_once_with()
                     run.assert_called_once_with(["git", "rev-parse", "HEAD"])

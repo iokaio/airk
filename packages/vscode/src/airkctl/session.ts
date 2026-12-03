@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The window's `airkctl session --owner-watch` child, session protocol 2
+//! The window's `airk session --owner-watch` child, session protocol 2
 //! (contracts §3.7–§3.8; native owner crates/airkctl/src/cli/session.rs).
 //!
 //! Frames are a 4-byte big-endian length followed by UTF-8 JSON. Replies are
@@ -243,7 +243,7 @@ export interface InvokeResult {
 /** A non-success `invoked` result, carried complete (I2 read-parity rule). */
 export class AirkctlCommandError extends Error {
     constructor(readonly argv: readonly string[], readonly result: InvokeResult) {
-        super(result.error?.message ?? `airkctl ${argv[0] ?? ''} exited with ${result.class}`);
+        super(result.error?.message ?? `airk ${argv[0] ?? ''} exited with ${result.class}`);
         this.name = 'AirkctlCommandError';
     }
     get code(): string { return this.result.error?.code ?? this.result.class; }
@@ -281,10 +281,10 @@ export type SessionGate = () => void;
 const restartDelay = (failures: number) => Math.min(30_000, 500 * 2 ** Math.max(0, failures - 1));
 
 /**
- * One `airkctl session` child per window. It starts lazily on first use,
+ * One `airk session` child per window. It starts lazily on first use,
  * multiplexes up to eight requests by id and restarts after an unexpected
  * exit only on the next use, with backoff. It never sees a bearer token:
- * `agents credential` and `admin url|open` are one-shots (contracts §3.8).
+ * `agents credential` and `admin url` or `open` are one-shots (contracts §3.8).
  */
 export class AirkctlSession {
     private image?: SessionImage;
@@ -344,7 +344,7 @@ export class AirkctlSession {
         return { dispose: () => { this.listeners.delete(listener); } };
     }
 
-    /** Run one allowlisted `airkctl` command; the complete three channels return. */
+    /** Run one allowlisted `airk` command; the complete three channels return. */
     async invoke(argv: readonly string[], options: { stdin?: string; deadlineMs?: number; signal?: AbortSignal } = {}): Promise<InvokeResult> {
         const deadline = Math.max(1, Math.min(options.deadlineMs ?? 60_000, invokeDeadlineLimitFor(argv)));
         const outcome = await this.exchange({ invoke: { argv: [...argv], ...(options.stdin === undefined ? {} : { stdin: options.stdin }), deadline_ms: deadline } }, 'invoke', deadline, options.signal);

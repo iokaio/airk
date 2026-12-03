@@ -1,4 +1,4 @@
-# `airkctl` contract module (I2)
+# `airk` contract module (I2)
 
 The private Workbench owner protocol shares `feedback_form` and
 `feedback_prepare` with the VS Code owner. A browser helper accepts
@@ -7,7 +7,7 @@ returns `feedback_review_pending` or `feedback_review_finished`. Only the
 VS Code panel owner accepts `feedback_submit`. See the
 [project helper contract](../workbench/CONTRACT.md#project-helper-feedback).
 
-Owner of the I2 contract between `airkctl` and its callers: the VS Code
+Owner of the I2 contract between `airk` and its callers: the VS Code
 extension, scripts and users (split plan §4.2; draft in
 [contracts](../../../../docs/split/contracts.md) §3).
 
@@ -172,7 +172,7 @@ read authority when an editor changes its active file.
 
 ## Workbench lifecycle
 
-`workbench-lifecycle/1` is an additive I2 capability served by `airkctl
+`workbench-lifecycle/1` is an additive I2 capability served by `airk
 workbench open`. Its private owner channel reuses the four-byte big-endian
 length and JSON codec, canonical AIRK frame IDs, and the I2 request, reply and
 event bounds. Existing `session` protocol 2, W4 and Admin authority keep their
@@ -475,7 +475,7 @@ owner's turn buffer.
 
 ### Client picker read
 
-`airkctl workbench clients` returns
+`airk workbench clients` returns
 `{schema:"airk.workbench.clients/1",clients:[...]}` as one JSON line.
 Each row has `adapter_id`, `adapter_version`, `destination`, nullable
 `executable`, `available`, `edit_modes`, nullable `status_label`,
@@ -488,7 +488,7 @@ write folder stays advisory when enforcement is unverified.
 
 ### Coordinator command frames
 
-The exact command prefix is `airkctl workbench agent`. It opens a private
+The exact command prefix is `airk workbench agent`. It opens a private
 coordinator-only channel to the original parent process owner. The endpoint
 selector has no authority. The broker verifies the OS peer in the live
 exclusive coordinator domain. Child runs use separate containment and inherit
@@ -594,7 +594,7 @@ The editor checks consent again after asynchronous image verification and
 before spawning a one-shot. A gated discovery invalidates its retained
 editor session.
 
-Browser handoff runs through `airkctl admin open`. The CLI requests entry on
+Browser handoff runs through `airk admin open`. The CLI requests entry on
 the verified local listener and passes the resulting short-lived proof URL to
 the OS handler. The editor receives no proof or credential. The cookie and
 clean bookmark redirect follow the
@@ -638,7 +638,7 @@ clean bookmark redirect follow the
 - The session `control` relay forwards exactly the operation-table rows
   (`fixtures/split/i3/admin_operations.json`) that list the `session`
   surface (contracts §3.8, U103); others are `session_command_refused`.
-- `airkctl` depends only on `airk-core`, `airk-process` and `airk-ipc` (U27).
+- `airk` depends only on `airk-core`, `airk-process` and `airk-ipc` (U27).
 - Exact-entry removal requires `agents-entry-remove/1` from the
   verified CLI. It conflicts with `--connection-id`, refuses missing, duplicate,
   changed or out-of-scope selected rows, and never falls back to all entries.
@@ -892,7 +892,7 @@ regenerated from the parser.
 `airk workbench` and its browser/VS Code counterparts. Decision 19 names the
 two shipped executables. The only public CLI is `airk`, and `airksvc` owns
 the resident service and short-lived native roles. The first renamed
-release drops the installed `airkctl` name. [Binary decision](../../../../docs/Workbench-v2/cli-parity.md#binary-names-and-executables-decision-19)
+release drops the installed `airk` name. [Binary decision](../../../../docs/Workbench-v2/cli-parity.md#binary-names-and-executables-decision-19)
 
 Capability strings, route selectors and frame sketches below are proposed. The Workbench host,
 1E events, service handlers and generated consumer types must agree before
@@ -953,7 +953,7 @@ process handles.
 
 ### Project diagnostic logs
 
-`airkctl service logs --project-binding <binding>` uses the live native
+`airk service logs --project-binding <binding>` uses the live native
 project log read. It requires the one-shot local owner, returns its full JSON
 page, and has no local-ring fallback. Existing unscoped and retained exports
 have their previous routes. Decision 32 moves the command to the top level
@@ -991,7 +991,7 @@ or capability on their own.
 | `read_work`, `trail_query` | 1D records packet supplies the admitted read operations, complete authorized result, native continuations and witness availability. 1E supplies events through its existing scoped stream plans. Conversation prose is private, even with the MCP full-text setting on. |
 | `record_policy_*`, `record_remove_*`, `transfer_*`, `saved_query_*` | Phase 4 owners supply reviewed read/preview/apply contracts, transfer manifest and saved-query ownership. Use existing Admin registration where it serves the exact native operation. |
 
-On `--json` (alias of `--output json`), a one-shot success emits the full
+With `--output json`, a one-shot success emits the full
 typed result as UTF-8 JSON on stdout. A foreground streaming command emits
 bounded NDJSON with the typed snapshots, events, cursors, gaps and final
 outcome in observation order. Prompts, terminal controls and progress

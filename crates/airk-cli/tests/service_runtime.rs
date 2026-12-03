@@ -1203,13 +1203,13 @@ fn command() -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let mut command = Command::new(env!("CARGO_BIN_EXE_airk"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_airksvc"));
         command.creation_flags(0x08000000);
         command
     }
     #[cfg(not(windows))]
     {
-        Command::new(env!("CARGO_BIN_EXE_airk"))
+        Command::new(env!("CARGO_BIN_EXE_airksvc"))
     }
 }
 
@@ -1439,7 +1439,7 @@ fn qualified_process_fixture(
 }
 
 /// U105: an open read of the fixture's Index through the service pipe (the
-/// path `airkctl tools call --index` and HTTPS MCP take). Direct worker
+/// path `airk tools call --index` and HTTPS MCP take). Direct worker
 /// connections are not a client entry point under an activated catalog.
 async fn connect_qualified(
     root: &Path,
@@ -4445,7 +4445,7 @@ fn metadata_relay_and_stdin_rpc_preserve_closed_projects_and_frame_bounds() -> R
             },
         ))?;
     // The trusted console is retired (split Phase 4); its relay checks run
-    // through `airkctl service rpc`, which applies the same relay filter.
+    // through `airk service rpc`, which applies the same relay filter.
     {
         let call = |method: Method| -> Result<Response> {
             let output = common::ctl::Ctl::new()
@@ -4584,7 +4584,7 @@ fn metadata_relay_and_stdin_rpc_preserve_closed_projects_and_frame_bounds() -> R
     Ok(())
 }
 
-/// One `airkctl` command line run in process (`airkctl::cli::run`): exit
+/// One `airk` command line run in process (`airkctl::cli::run`): exit
 /// code, stdout and stderr.
 fn airkctl(arguments: &[&str]) -> (u8, String, String) {
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
@@ -4596,7 +4596,7 @@ fn airkctl(arguments: &[&str]) -> (u8, String, String) {
         full_responses: false,
         window: None,
     };
-    let line = std::iter::once("airkctl")
+    let line = std::iter::once("airk")
         .chain(arguments.iter().copied())
         .map(std::ffi::OsString::from)
         .collect();
@@ -4617,7 +4617,7 @@ fn health_identity(mut health: Value) -> Value {
     health
 }
 
-/// `airkctl service health|shutdown` print what `airk service health|shutdown
+/// `airk service health|shutdown` print what `airk service health|shutdown
 /// --runtime-dir` printed (split step 3b.1a).
 #[test]
 fn airkctl_service_health_and_shutdown_print_what_airk_printed() -> Result<()> {
@@ -4633,7 +4633,7 @@ fn airkctl_service_health_and_shutdown_print_what_airk_printed() -> Result<()> {
     // Process, account and build-environment facts of the run that answered.
     parity.mask_json_fields(&["process_id", "user", "rustc", "source_files"]);
     // The pre-split `airk service health|shutdown --runtime-dir` (as before
-    // split Phase 4.2 moved `control` to airkctl).
+    // split Phase 4.2 moved `control` to airk).
     let old = parity.old("health", || {
         command()
             .args(["service", "health", "--runtime-dir"])
@@ -4670,7 +4670,7 @@ fn airkctl_service_health_and_shutdown_print_what_airk_printed() -> Result<()> {
     let stopping: Value = serde_json::from_str(&stopping.stdout)?;
     if !parity.capturing() {
         // The recorded run stopped this service through `airk`; this run
-        // stops it through airkctl, which prints the same document.
+        // stops it through airk, which prints the same document.
         let stopped = control(&root, "shutdown")?.to_string();
         assert_eq!(
             serde_json::from_str::<Value>(&parity.canonical(&stopped))?,
@@ -4699,7 +4699,7 @@ impl Drop for ShutdownOnDrop {
     }
 }
 
-/// `airkctl service start` starts the verified `airk` image as the private
+/// `airk service start` starts the verified `airk` image as the private
 /// `service-detached` role through a single-use start request and waits for
 /// its health; a second start reports the running service (split step 3b.1d).
 #[test]
@@ -4708,7 +4708,7 @@ fn airkctl_service_start_runs_the_private_role_until_healthy() -> Result<()> {
     let owner = tempfile::tempdir()?;
     let root = owner.path().join("runtime");
     let dir = root.to_str().context("runtime path")?.to_owned();
-    let airk = Path::new(env!("CARGO_BIN_EXE_airk"));
+    let airk = Path::new(env!("CARGO_BIN_EXE_airksvc"));
     let version = env!("CARGO_PKG_VERSION");
     let _guard = ShutdownOnDrop(dir.clone());
     let first = airkctl::start::start(airk, &root, version)
@@ -4764,7 +4764,7 @@ fn an_installed_first_start_creates_the_index_catalog_and_serves_admin() -> Resu
     let owner = tempfile::tempdir()?;
     let root = owner.path().join("runtime");
     let dir = root.to_str().context("runtime path")?.to_owned();
-    let airk = Path::new(env!("CARGO_BIN_EXE_airk"));
+    let airk = Path::new(env!("CARGO_BIN_EXE_airksvc"));
     let version = env!("CARGO_PKG_VERSION");
     let _guard = ShutdownOnDrop(dir.clone());
     airkctl::start::start(airk, &root, version)
@@ -4852,7 +4852,7 @@ fn an_installed_first_start_creates_the_index_catalog_and_serves_admin() -> Resu
     Ok(())
 }
 
-/// M19 stop and restart through `airkctl`'s lifecycle and start logic on a
+/// M19 stop and restart through `airk`'s lifecycle and start logic on a
 /// live service, with the ledger observed directly (split U85, 3b.1e).
 #[test]
 fn airkctl_lifecycle_stops_restarts_and_settles_the_ledger() -> Result<()> {
@@ -4862,7 +4862,7 @@ fn airkctl_lifecycle_stops_restarts_and_settles_the_ledger() -> Result<()> {
     let owner = tempfile::tempdir()?;
     let root = owner.path().join("runtime");
     let dir = root.to_str().context("runtime path")?.to_owned();
-    let airk = Path::new(env!("CARGO_BIN_EXE_airk"));
+    let airk = Path::new(env!("CARGO_BIN_EXE_airksvc"));
     let version = env!("CARGO_PKG_VERSION");
     let _guard = ShutdownOnDrop(dir.clone());
     let started = |root: &Path| -> Result<airk_core::identity::Incarnation> {
@@ -4911,7 +4911,7 @@ fn airkctl_lifecycle_stops_restarts_and_settles_the_ledger() -> Result<()> {
     Ok(())
 }
 
-/// `airkctl service logs` prints what `airk service logs` printed, from the
+/// `airk service logs` prints what `airk service logs` printed, from the
 /// running service (recent pages over IPC) and from the files after it stopped;
 /// `--output-file` is the U79 name of `--output` (split U86/U88/U89, 3b.1f-2).
 #[test]
@@ -4952,7 +4952,7 @@ fn airkctl_service_logs_print_what_airk_printed() -> Result<()> {
                 .chain(case.iter().copied())
                 .collect();
             let (code, stdout, stderr) = airkctl(&line);
-            ensure!(code == 0, "airkctl {case:?}: {stderr}");
+            ensure!(code == 0, "airk {case:?}: {stderr}");
             let stdout = parity.canonical(&stdout);
             ensure!(
                 stdout == old.stdout,
@@ -5022,7 +5022,7 @@ fn mask_log_text_times(text: &str) -> String {
         .collect()
 }
 
-/// `airkctl service status` reports a running service with its health, saved
+/// `airk service status` reports a running service with its health, saved
 /// Stop and pending lifecycle record, and a stopped one as not running (U87,
 /// split 3b.1f-3).
 #[test]
@@ -5068,7 +5068,7 @@ fn airkctl_service_status_reports_running_and_stopped() -> Result<()> {
     Ok(())
 }
 
-/// One `airkctl` command line run in process with `input` on stdin.
+/// One `airk` command line run in process with `input` on stdin.
 fn airkctl_with_input(arguments: &[&str], input: &[u8]) -> (u8, String, String) {
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let mut stdin = input;
@@ -5080,7 +5080,7 @@ fn airkctl_with_input(arguments: &[&str], input: &[u8]) -> (u8, String, String) 
         full_responses: false,
         window: None,
     };
-    let line = std::iter::once("airkctl")
+    let line = std::iter::once("airk")
         .chain(arguments.iter().copied())
         .map(std::ffi::OsString::from)
         .collect();
@@ -5092,7 +5092,7 @@ fn airkctl_with_input(arguments: &[&str], input: &[u8]) -> (u8, String, String) 
     )
 }
 
-/// The raw job-error ring's records, read through airkctl, in canonical
+/// The raw job-error ring's records, read through airk, in canonical
 /// space (observation time masked; the parity test's substitutions).
 fn raw_records(parity: &Parity, dir: &str) -> Result<Vec<Value>> {
     let (code, stdout, stderr) = airkctl(&["service", "logs", "--runtime-dir", dir, "--raw"]);
@@ -5104,11 +5104,11 @@ fn raw_records(parity: &Parity, dir: &str) -> Result<Vec<Value>> {
         .collect()
 }
 
-/// `airkctl service record-error` records what `airk service record-error`
+/// `airk service record-error` records what `airk service record-error`
 /// recorded, through M14 while the service runs and through the private
 /// `record-error` role while it is down (U75, split 3b.2). The `airk` side is
 /// recorded (U95): its answers and the raw record it wrote; the ring is read
-/// through airkctl, which holds `airk`'s own records only while capturing.
+/// through airk, which holds `airk`'s own records only while capturing.
 #[test]
 fn airkctl_record_error_matches_airk_running_and_stopped() -> Result<()> {
     use std::io::Write as _;
@@ -5197,7 +5197,7 @@ fn airkctl_record_error_matches_airk_running_and_stopped() -> Result<()> {
         Ok(airkctl::record::Recorded::ServiceDown)
     ));
     airkctl::record::by_role(
-        Path::new(env!("CARGO_BIN_EXE_airk")),
+        Path::new(env!("CARGO_BIN_EXE_airksvc")),
         &root,
         "service_setup",
         input,
@@ -5218,7 +5218,7 @@ fn an_automatic_start_honors_a_saved_stop() -> Result<()> {
     let owner = tempfile::tempdir()?;
     let root = owner.path().join("runtime");
     let dir = root.to_str().context("runtime path")?.to_owned();
-    let airk = Path::new(env!("CARGO_BIN_EXE_airk"));
+    let airk = Path::new(env!("CARGO_BIN_EXE_airksvc"));
     let version = env!("CARGO_PKG_VERSION");
     let _guard = ShutdownOnDrop(dir.clone());
     let error =
@@ -5231,7 +5231,7 @@ fn an_automatic_start_honors_a_saved_stop() -> Result<()> {
     };
     ensure!(line.code == "service_start_failed", "{}", line.code);
     ensure!(
-        line.message.contains("airkctl service start"),
+        line.message.contains("airk service start"),
         "{}",
         line.message
     );

@@ -136,9 +136,17 @@ fn airk_envelopes_preserve_only_qualified_result_ranges() {
             .contains("visible bytes")
     );
 
+    // These names are deliberately rejected by the foreground CLI classifier.
+    for retired in ["airkctl", "airksvc"] {
+        input["tool_input"]["command"] = json!(format!(
+            "{retired} --output json tools call search_passages --index test"
+        ));
+        assert!(translate_claude(&input).unwrap().tool_evidence.is_none());
+    }
+
     body["read"] = json!({"status":"content","publication":{"ref":"publication"}});
     input["tool_input"]["command"] = json!(
-        "airkctl tools call read_indexed_range --output json --index test --args '{\"path\":\"src/work.rs\"}'"
+        "airk tools call read_indexed_range --output json --index test --args '{\"path\":\"src/work.rs\"}'"
     );
     input["tool_response"] = capture(&body);
     let read = translate_claude(&input).unwrap();
@@ -163,7 +171,7 @@ fn airk_envelopes_preserve_only_qualified_result_ranges() {
 
     input["tool_response"] = capture(&body);
     input["tool_input"]["command"] =
-        json!("airkctl --output json tools call read_indexed_range | other");
+        json!("airk --output json tools call read_indexed_range | other");
     assert!(translate_claude(&input).unwrap().tool_evidence.is_none());
 }
 

@@ -124,7 +124,7 @@ test('Allow GPU use from the reset notice sends exactly allow_gpu true after con
 test('all native manual variants render and Copy exactly, including changed ports and escaped server names',live,async()=>{
  await reset();for(const entry of manual){await browser.evaluate(`window.manualEntries=[${JSON.stringify(entry)}];window.mountManual()`);await browser.observed(`!!document.getElementById('au-tab-${entry.client}')`);await browser.evaluate(`document.getElementById('au-tab-${entry.client}').click()`);await browser.observed(`document.querySelector('.au-snippet pre')?.textContent===${JSON.stringify(entry.text)}`);await browser.evaluate(`document.querySelector('.au-snippet button').click()`);await browser.observed(`window.copied===${JSON.stringify(entry.text)}`);assert.equal(await browser.evaluate(`document.querySelector('.au-snippet figcaption').textContent.startsWith(${JSON.stringify(entry.file)})`),true);
   // Local trust plan C: no client tab carries a certificate or trust step.
-  const shown=await browser.evaluate(`document.getElementById('root').textContent`);for(const forbidden of ['NODE_EXTRA_CA_CERTS','CODEX_CA_CERTIFICATE','airkctl service trust','CA certificate','https://'])assert.equal(shown.includes(forbidden),false,entry.client+': '+forbidden);}
+  const shown=await browser.evaluate(`document.getElementById('root').textContent`);for(const forbidden of ['NODE_EXTRA_CA_CERTS','CODEX_CA_CERTIFICATE','airk service trust','CA certificate','https://'])assert.equal(shown.includes(forbidden),false,entry.client+': '+forbidden);}
 });
 
 test('a rejected clipboard write reports failure and preserves the native entry for manual selection',live,async()=>{

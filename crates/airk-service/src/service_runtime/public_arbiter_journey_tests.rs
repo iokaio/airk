@@ -182,7 +182,7 @@ async fn actual_public_arbiter_control() -> Result<()> {
         ensure!(!control.join("ready.json").try_exists()?, "private fixture record is not public admission");
         let runtime = path("RUNTIME")?;
         let image = runtime.join("airk.exe");
-        let cli = runtime.join("airkctl.exe");
+        let cli = runtime.join("airk.exe");
         let expected_image: Sha256Digest = input("SERVICE_SHA256")?.parse()?;
         let expected_cli: Sha256Digest = input("CLI_SHA256")?.parse()?;
         let expected_install: Sha256Digest = input("INSTALL_SHA256")?.parse()?;

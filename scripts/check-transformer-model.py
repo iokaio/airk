@@ -16,7 +16,7 @@ spec.loader.exec_module(clients)
 
 def embedded_custom_input(fixture, base):
     """Copy verified build inputs for explicit custom-input rejection tests only."""
-    # A split pair's airkctl reads the catalog from the owned service's control endpoint.
+    # A split pair's airk reads the catalog from the owned service's control endpoint.
     scope = ("--service-runtime-dir", fixture.control) if fixture.cli is not None else ()
     catalog = json.loads(fixture.run(*scope, "model-catalog").stdout)
     manifest = catalog["bundled_model"]["manifest"]

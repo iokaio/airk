@@ -188,7 +188,7 @@ def validate_plan(plan, *, reader=read_json_pin, hasher=digest):
                 require(Path(config['transcript_dir']).is_relative_to(Path(plan['output_root'])), 'transcript outside private run')
                 for path in [config['fixture_ready'], config['index_bindings'],
                              str(Path(config['runtime_pair']) / 'airk-runtime.json'),
-                             str(Path(config['runtime_pair']) / 'airkctl.exe')]:
+                             str(Path(config['runtime_pair']) / 'airk.exe')]:
                     require(path in pins, 'scope/runtime input omitted from seals')
             if request.get('kind') == 'start':
                 private_path(request['args_file'], exists=True)

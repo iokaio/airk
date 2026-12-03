@@ -269,13 +269,13 @@ pub fn native_command() -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let mut command = Command::new(env!("CARGO_BIN_EXE_airk"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_airksvc"));
         command.creation_flags(0x08000000);
         command
     }
     #[cfg(not(windows))]
     {
-        Command::new(env!("CARGO_BIN_EXE_airk"))
+        Command::new(env!("CARGO_BIN_EXE_airksvc"))
     }
 }
 
@@ -287,7 +287,7 @@ pub fn installed_runtime_fixture(owner: &Path) -> anyhow::Result<(PathBuf, PathB
 
 /// U93: the pre-split operations (`runtime`, `setup`, `uninstall`, `host`,
 /// `service legacy`, the process-fixture workers) are reached only through
-/// `airk __airk_role setup-interim` until Phase 7; other arguments pass as is.
+/// `airksvc __airk_role setup-interim` until Phase 7; other arguments pass as is.
 pub fn interim<'a>(args: &[&'a str]) -> Vec<&'a str> {
     let pre_split = matches!(
         args.first().copied(),
@@ -1196,12 +1196,12 @@ impl Service {
         self.job(JobKind::Inspect);
         // The service authenticates the native engine image. The test harness
         // has a different image, so exercise the actual CLI preparation path
-        // (`airkctl service prepare-configuration`) rather than weakening that
+        // (`airk service prepare-configuration`) rather than weakening that
         // identity check for in-process fixtures.
         let prepared = ctl::Ctl::new()
             .args(["service", "prepare-configuration", "--runtime-dir"])
             .arg(&self.control)
-            .arg("--project")
+            .arg("--service-project")
             .arg(self.project.binding.to_string())
             .input(serde_json::to_vec(&draft).unwrap())
             .output()
@@ -1295,7 +1295,7 @@ pub fn bind_data(control: &Path, data: &Path) -> anyhow::Result<()> {
 }
 
 /// A foreground service on a private control root with no project: the
-/// service an `airkctl` command needs when the pre-split `airk` command ran
+/// service an `airk` command needs when the pre-split `airk` command ran
 /// offline (model catalog, Explorer drafts). Dropping it stops the child.
 pub struct BareService {
     child: Child,
@@ -1443,7 +1443,7 @@ pub fn http_fixture(root: &Path, data: &Path, collection: &str) -> Arc<Service> 
     service
 }
 
-/// An `airkctl` invocation (in process) for this scope's fixture: its control
+/// An `airk` invocation (in process) for this scope's fixture: its control
 /// root and project binding, or, without a fixture, a control root that does
 /// not exist so the command is refused as the absent installation was.
 pub fn command(root: &Path, data: &Path, collection: &str) -> ctl::Ctl {
@@ -1501,7 +1501,7 @@ pub fn scoped_command(root: &Path, data: &Path, collection: &str) -> ctl::Ctl {
         .as_ref()
         .expect("scoped read requires explicit reviewed fixture");
     // The reviewed scope is read through this fixture's window selection over
-    // its Index and Project, the `airkctl session` route.
+    // its Index and Project, the `airk session` route.
     let window = service
         .window()
         .unwrap_or_else(|error| panic!("reviewed fixture window selection failed: {error:#}"));

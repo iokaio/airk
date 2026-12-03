@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // U105/U107 Workbench and Explorer parity for open index/set selection: the
-// exact `airkctl tools call` argv an explicit selection sends through the
+// exact `airk tools call` argv an explicit selection sends through the
 // window session, the unchanged default path, input validation, the
 // "Max results per index" control, and complete rendering of the result.
 // Expected argv, frames and values are written out here, never derived from
@@ -20,7 +20,7 @@ import type { LaunchSpec } from '../model';
 
 const idx = (n: number) => 'idx_' + n.toString(16).padStart(2, '0').repeat(16);
 const prj = (n: number) => 'prj_' + n.toString(16).padStart(2, '0').repeat(16);
-const base = { command: '/install/airkctl', installDir: '/install', root: '/src/app' };
+const base = { command: '/install/airk', installDir: '/install', root: '/src/app' };
 const success = (body: unknown) => ({ exitCode: 0, class: 'success' as const, stdout: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(body) }], isError: false }), stderr: '' });
 
 test('an explicit selection sends --index/--set through the session invoke; the default paths are unchanged', async () => {

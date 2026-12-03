@@ -5,7 +5,7 @@ Uses the existing Developer ID Application identity; no Installer certificate,
 VSIX, installed service, source directory or OS trust store is touched.
 
 Split versions (split_receipts.split_version) package the AIRK Service pair in the
-split plan section 9.5 layout: payload/AIRK.app (airk and airkctl in Contents/MacOS),
+split plan section 9.5 layout: payload/AIRK.app (airksvc and airk in Contents/MacOS),
 payload/notices/ and payload/payload-inventory.json (`airk-service-payload/1`), beside
 installers/macos/Install AIRK.command.in, which verifies the payload and hands every other
 step to airk's private setup role. The notices sit beside the bundle, not inside it: the
@@ -75,7 +75,7 @@ def installer_files(version, target, manifest_sha256, executable_sha256):
     }
 
 
-SERVICE_IMAGES = {"airk": "AIRK.app/Contents/MacOS/airk", "airkctl": "AIRK.app/Contents/MacOS/airkctl"}
+SERVICE_IMAGES = {"airk": "AIRK.app/Contents/MacOS/airksvc", "airkctl": "AIRK.app/Contents/MacOS/airk"}
 SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -217,7 +217,7 @@ def package_installer(args):
     signed = args.signed_dir.resolve(strict=True)
     descriptor = package.bounded_json(source / "airk-runtime.json", 4096)
     split = split_version(descriptor.get("version", "0.0.0"))
-    if (descriptor.get("schema") != (3 if split else 2)
+    if (descriptor.get("schema") != (package.runtime_builder().split_receipts().PAIR_METADATA if split else 2)
             or not package.runtime_builder().single_image_version(descriptor.get("version", ""))):
         raise ValueError("Standalone installer requires the native single-executable setup runtime")
     commit = run(["git", "rev-parse", "HEAD"]).strip()

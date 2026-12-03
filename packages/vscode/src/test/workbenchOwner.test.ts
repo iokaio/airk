@@ -96,7 +96,7 @@ function hostHandler(request: any): unknown | undefined {
 function factory(handler: (request: any, owner: FakeOwner) => unknown | undefined = hostHandler,
     timeoutMs = 1500, capabilities = ['workbench-owner-broker/1']) {
     const children: FakeOwner[] = [];
-    const image = { path: '/verified/airkctl', sha256: 'a'.repeat(64), version: 'fixture' };
+    const image = { path: '/verified/airk', sha256: 'a'.repeat(64), version: 'fixture' };
     const session = new AirkctlSession({ clientVersion: 'fixture', launch: () => {
         const child = new FakeOwner((request, owner) => {
             if (request.hello?.protocol === 2) return {

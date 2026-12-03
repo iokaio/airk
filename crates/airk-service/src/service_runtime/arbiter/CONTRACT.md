@@ -1102,7 +1102,7 @@ entry 35.
 
 ## An unresolvable configuration/3 is a typed migration refusal (24 November 2026)
 
-- **Case.** A configuration/3 saved by a legacy Configure (`airkctl arbiter
+- **Case.** A configuration/3 saved by a legacy Configure (`airk arbiter
   configure --legacy`) may name a selected profile that the compiled
   catalog cannot resolve, such as the evaluation fixture's private CUDA
   profile. The device operations migrate /3 to the device configuration
@@ -1116,7 +1116,7 @@ entry 35.
   already names (`fixtures/split/arbiter/device_cases.json`), not the
   catch-all `arbiter_unavailable`. No new wire code. Its message says the
   saved configuration/3 cannot be migrated and to read it with
-  `airkctl arbiter status-legacy` (the retained Status/2 read). Other migration failures keep `arbiter_unavailable`.
+  `airk arbiter status-legacy` (the retained Status/2 read). Other migration failures keep `arbiter_unavailable`.
 - **Holds:** `failure_tests::status_device_of_an_unresolvable_configuration3_is_the_typed_migration_refusal`
   (writes a /3 naming an unresolvable profile, calls the StatusDevice reply
   `device_status`, asserts the code and that the saved bytes are unchanged;

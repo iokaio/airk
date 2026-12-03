@@ -6,7 +6,7 @@
 # AIRK.app, notices/ and payload-inventory.json in the program folder and hands
 # every other step to the bundled airk's private setup role through one
 # airk-setup-operation/1 file. Interactive login startup uses SMAppService and
-# may require System Settings approval. When ~/.local/bin exists it adds one receipt-owned airkctl
+# may require System Settings approval. When ~/.local/bin exists it adds one receipt-owned airk
 # link there; no shell startup file is edited.
 set -euo pipefail
 umask 077
@@ -22,8 +22,8 @@ roster_sha256='@@PAYLOAD_SUMS_SHA256@@'
 airk_sha256='@@AIRK_SHA256@@'
 file_count='@@PAYLOAD_FILE_COUNT@@'
 requirement='=anchor apple generic and certificate leaf[subject.OU] = "@@TEAM_ID@@" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
-airk_relative='AIRK.app/Contents/MacOS/airk'
-airkctl_relative='AIRK.app/Contents/MacOS/airkctl'
+airk_relative='AIRK.app/Contents/MacOS/airksvc'
+airkctl_relative='AIRK.app/Contents/MacOS/airk'
 
 fail() { printf 'AIRK installer: %s\n' "$*" >&2; exit 1; }
 
@@ -341,27 +341,27 @@ fi
 if [ "$completion_required" = true ]; then
 if ! run_setup "$image"; then
     setup_failure
-    fail 'AIRK Service files are installed, but setup did not complete. Run "airkctl service status"; preserve the reported recovery folder and check service status before recovery.'
+    fail 'AIRK Service files are installed, but setup did not complete. Run "airk service status"; preserve the reported recovery folder and check service status before recovery.'
 fi
 /bin/cat "$work/setup.out"
 
 fi
 
-# ---------- airkctl on PATH: one receipt-owned link, no shell startup edits ----------
+# ---------- airk on PATH: one receipt-owned link, no shell startup edits ----------
 airkctl="$program/$airkctl_relative"
-link="$home/.local/bin/airkctl"
+link="$home/.local/bin/airk"
 receipt="$program/airkctl-link-owner.txt"
 if [[ -d $home/.local/bin && ! -L $home/.local/bin ]]; then
     if [[ -L $link && "$(/usr/bin/readlink "$link")" == "$airkctl" ]]; then
         [[ -f $receipt ]] || printf '%s already links to %s; it is not claimed by this installation.\n' "$link" "$airkctl"
     elif [[ -e $link || -L $link ]]; then
-        printf '%s exists and was left unchanged. airkctl is %s\n' "$link" "$airkctl"
+        printf '%s exists and was left unchanged. airk is %s\n' "$link" "$airkctl"
     else
         printf 'airk-airkctl-link/1\n%s\n%s\n' "$link" "$airkctl" > "$receipt"
-        /bin/ln -s "$airkctl" "$link" || { /bin/rm -f "$receipt"; printf 'airkctl is %s\n' "$airkctl"; }
+        /bin/ln -s "$airkctl" "$link" || { /bin/rm -f "$receipt"; printf 'airk is %s\n' "$airkctl"; }
     fi
 else
-    printf 'airkctl is %s (add its folder to PATH yourself; no shell startup file was changed).\n' "$airkctl"
+    printf 'airk is %s (add its folder to PATH yourself; no shell startup file was changed).\n' "$airkctl"
 fi
 # Display the native completion note; it records the actual saved alias and
 # canonical absolute client path, including no-alias recovery.

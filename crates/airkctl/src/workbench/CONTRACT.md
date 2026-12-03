@@ -2,7 +2,7 @@
 
 The lightweight client owns the temporary Workbench agent host. Under
 decision 19 its installed host entry is `airk workbench open`. The source
-crate is `airkctl`, and the built binary uses that name until the rename
+crate is `airk`, and the built binary uses that name until the rename
 lands. Browser page helpers and VS Code panels enter through the same host.
 The VS Code UI ships inside the VSIX and reaches the service through the
 client and this host. The foreground terminal on Windows, Linux and macOS
@@ -14,7 +14,7 @@ messages and their negotiation. [Workbench decisions](../../../../docs/Workbench
 
 ## Local scoring controls
 
-`airkctl workbench scoring` forwards each operation to the authenticated
+`airk scoring` forwards each operation to the authenticated
 native owner pipe. Status presents the service's scoring status in full.
 Provision, import, cancel, recover and remove carry the explicit expected
 configuration revision and profile digest. The client has no model loader
@@ -173,7 +173,7 @@ of teardown.
 
 ### Client account and profile
 
-The explicit Windows client picker actions and `airkctl workbench clients`
+The explicit Windows client picker actions and `airk workbench clients`
 invoke two fixed status commands: `claude --safe-mode auth status --json`
 and `codex login status`. Each runs in its own atomically assigned Windows
 job with closed stdin, capped private output and a three-second deadline.
@@ -573,12 +573,12 @@ The claim carries neither a process credential nor its transfer deadline.
 
 - **VS Code via I2 (`workbench_admission_claim`).** The scope-owning native
   launcher uses the private framed stdio channel to its separate
-  `airkctl workbench open` process. Both pipes must identify the same live
+  `airk workbench owner-stdio` process. Both pipes must identify the same live
   retained launcher under the host's user SID. This operation is outside
   the public `SessionMethod` envelope. The VSIX requests confirmation and
   receives status through its ordinary I2 channel.
 - **Browser via I3 (`workbench.admission.claim`).** The user starts
-  `airkctl workbench open` in a catalog project or supplies its ID with
+  `airk workbench owner-stdio` in a catalog project or supplies its ID with
   `--project`. The helper opens and keeps the same-account I1 connection.
   The service registers one live helper per project. Its private browser
   Hello reports the host's exact generation and zero lease milliseconds.
@@ -649,7 +649,7 @@ leg remains with the 1E owner.
 
 ## Standalone feedback
 
-The foreground `airkctl feedback` command owns its interactive review state.
+The foreground `airk feedback` command owns its interactive review state.
 It freezes one title and Markdown body, the public-visibility notice and the
 release tracker. Before delivery, it requires live, separate confirmation
 against that review and approval of any displayed redactions. Terminal input

@@ -246,7 +246,7 @@ class WindowsInstallerContracts(unittest.TestCase):
 class SplitWindowsInstaller(unittest.TestCase):
     """Split versions stage the §9.5 layout from the signed pair and compile airk-service.iss."""
     # Reviewed, checked-in expectations (split plan §9.5; scripts/signing-identity.json).
-    LAYOUT = {"bin/airkctl.exe", "service/airk.exe", "notices/LICENSE", "notices/NOTICE",
+    LAYOUT = {"bin/airk.exe", "service/airk.exe", "notices/LICENSE", "notices/NOTICE",
               "notices/THIRD_PARTY_NOTICES.md", "notices/inventory.json", "notices/dep-1.0/LICENSE",
               "notices/inno-setup/LICENSE.txt", "payload-inventory.json"}
     SIGNING = {"platform": "windows", "publisher": "CN=Ioka LLC, O=Ioka LLC, L=Mapleton, S=Utah, C=US",
@@ -255,7 +255,7 @@ class SplitWindowsInstaller(unittest.TestCase):
 
     def fixture(self, root):
         runtime = root / "runtime"
-        files = {"airk.exe": b"MZ fictional signed service", "airkctl.exe": b"MZ fictional signed CLI",
+        files = {"airk.exe": b"MZ fictional signed service", "airk.exe": b"MZ fictional signed CLI",
                  "LICENSE": b"license", "NOTICE": b"notice", "THIRD_PARTY_NOTICES.md": b"third party",
                  "notices/inventory.json": b"[]", "notices/dep-1.0/LICENSE": b"dependency license",
                  "airk-install.json": b"{}", "airk-runtime.json": b"{}", "airk-build.json": b"{}"}
@@ -313,7 +313,7 @@ class SplitWindowsInstaller(unittest.TestCase):
             layout = Path(context["layout"])
             self.assertEqual(set(windows.package.inventory(layout)), self.LAYOUT)
             self.assertEqual((layout / "service/airk.exe").read_bytes(), (runtime / "airk.exe").read_bytes())
-            self.assertEqual((layout / "bin/airkctl.exe").read_bytes(), (runtime / "airkctl.exe").read_bytes())
+            self.assertEqual((layout / "bin/airk.exe").read_bytes(), (runtime / "airk.exe").read_bytes())
             self.assertEqual((layout / "notices/inno-setup/LICENSE.txt").read_text(), "Fictional compiler license")
             self.assertEqual(context["installer_source_sha256"],
                              windows.signer.digest(windows.ROOT / "installers/windows/airk-service.iss"))
@@ -321,7 +321,7 @@ class SplitWindowsInstaller(unittest.TestCase):
             self.assertEqual({key: value for key, value in inventory.items() if key != "files"},
                              {"schema": "airk-service-payload/1", "version": "1.8.24", "channel": "stable",
                               "target": "x86_64-pc-windows-msvc",
-                              "executables": {"airkctl": "bin/airkctl.exe", "airk": "service/airk.exe"},
+                              "executables": {"airkctl": "bin/airk.exe", "airk": "service/airk.exe"},
                               "admin_assets": self.ADMIN, "signing": self.SIGNING})
             self.assertEqual(set(inventory["files"]), self.LAYOUT - {"payload-inventory.json"})
             self.assertEqual(inventory["files"]["service/airk.exe"]["sha256"], native["payload"]["airk.exe"])
@@ -343,7 +343,7 @@ class SplitWindowsInstaller(unittest.TestCase):
                 "/DAirkArtifact=airk-1.8.24-x86_64-pc-windows-msvc-installer",
                 f"/DAirkUninstallers={output / 'work/uninstallers'}", f"/DAirkPayload={context['layout']}",
                 f"/DAirkInventorySHA={files['payload-inventory.json']}",
-                f"/DAirkBinarySHA={files['service/airk.exe']}", f"/DAirkCtlBinarySHA={files['bin/airkctl.exe']}"})
+                f"/DAirkBinarySHA={files['service/airk.exe']}", f"/DAirkCtlBinarySHA={files['bin/airk.exe']}"})
 
     def test_record_publishes_the_payload_roster_and_refuses_a_changed_layout(self):
         with tempfile.TemporaryDirectory() as temporary:

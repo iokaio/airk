@@ -145,7 +145,7 @@ class NativeGoalClient:
                 if self.output.is_relative_to(source) or any(parent.exists() and parent.samefile(source) for parent in self.output.parents):
                     raise ValueError('native evaluation metadata must stay outside frozen source roots')
         self.metadata_bytes=(self.pair/'airk-runtime.json').read_bytes();metadata=json.loads(self.metadata_bytes)
-        self.images={name:self.pair/(name+'.exe') for name in ('airk','airkctl')}
+        self.images={name:self.pair/(name+'.exe') for name in ('airk','airk')}
         self.pins={name:digest(path) for name,path in self.images.items()}
         if any(self.pins[name]!=metadata[name+'_sha256'] for name in self.images):raise ValueError('matched runtime image hash differs')
         self.source_bytes=Path(__file__).read_bytes();self.output.mkdir(parents=True)

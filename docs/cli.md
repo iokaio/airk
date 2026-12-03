@@ -10,24 +10,24 @@ The 1.8.8 working build supplies optional [evidence guidance](evidence-guidance.
 from returned metadata. Advice is bounded and inert; CLI/MCP/Workbench and
 complete/selected exports retain applicable reasons without additional reads.
 
-Since split Phase 4, `airk` is the service only and `airkctl` is the command-line client. `airk` with no arguments starts the installed service in the background (through the `airkctl` installed beside it) or says it is already running; with any other arguments it says that `airk` takes no commands and reports whether the service is running. This guide explains how the `airkctl` commands fit together. The [CLI reference](cli-reference.md) documents every public command and option exactly as `airkctl <command> --help` prints them; it is generated from the parser, and a test keeps it current. [Running AIRK headless](headless-cli.md) maps each VS Code feature to its command.
+Since split Phase 4, `airk` is the service only and `airk` is the command-line client. `airk` with no arguments starts the installed service in the background (through the `airk` installed beside it) or says it is already running; with any other arguments it says that `airksvc` takes no commands and reports whether the service is running. This guide explains how the `airk` commands fit together. The [CLI reference](cli-reference.md) documents every public command and option exactly as `airk <command> --help` prints them; it is generated from the parser, and a test keeps it current. [Running AIRK headless](headless-cli.md) maps each VS Code feature to its command.
 
 For each command's purpose, implementation, tests and guarded behavior, see the [CLI developer guide](cli-developer-guide.md). The [MCP developer guide](mcp-developer-guide.md) covers the corresponding agent interface. In the unpublished 1.8.14 implementation, `rk tools list`, `tools help`, `tools call` and `tools shell` use the public HTTPS tool catalog and its shared alias and argument validation. Historical `airk_<operation>` aliases remain accepted. The selected native backend retains the same reviewed scope; public routing neither grants access nor attaches an unrelated Explorer window. Scoped diagnostics explicitly report unavailable process/work context where exposing project-wide information would exceed that scope. Native management commands provide their separately authorized lifecycle observations.
 
 ## Run commands with rk
 
 The 1.9.0 installer offers `rk` as the default shortcut for the canonical
-`airkctl` executable. For example, `rk service status` and
-`airkctl service status` run the same CLI operation with the same arguments,
-output and exit status. Help and executable identities may still say `airkctl`.
+`airk` executable. For example, `rk service status` and
+`airk service status` run the same CLI operation with the same arguments,
+output and exit status. Help and executable identities may still say `airk`.
 If `rk` already exists anywhere on PATH, interactive setup offers a different
 alias name or no alias. Unattended setup automatically selects the first
 available name: `rk`, then `rk1`, `rk2`, and so on. The installed
 `airkctl-aliases.txt` records the selected alias. Windows uses a `.cmd` launcher;
 macOS and Linux use a shell launcher. Examples below use the default `rk`;
-substitute the selected name, or use `airkctl` when you chose no alias. The
-canonical `airkctl` remains available with every choice. Earlier payloads may
-only provide `airkctl`.
+substitute the selected name, or use `airk` when you chose no alias. The
+canonical `airk` remains available with every choice. Earlier payloads may
+only provide `airk`.
 
 For an explicit choice, the Linux installer and macOS `Install AIRK.command`
 accept `--cli-alias NAME` or `--no-cli-alias`. The Windows installer accepts
@@ -41,9 +41,9 @@ installation's command directory is on that terminal's `PATH`:
 
 | Platform | Default installed shortcut | Example |
 |---|---|---|
-| Windows (PowerShell or Command Prompt) | `rk.cmd` beside `airkctl.exe` in the installed `bin` directory | `rk --help` |
-| macOS | `~/.local/bin/rk` forwards to the installed `airkctl` | `rk --help` |
-| Linux | `~/.local/bin/rk` forwards to the installed `airkctl` | `rk --help` |
+| Windows (PowerShell or Command Prompt) | `rk.cmd` beside `airk.exe` in the installed `bin` directory | `rk --help` |
+| macOS | `~/.local/bin/rk` forwards to the installed `airk` | `rk --help` |
+| Linux | `~/.local/bin/rk` forwards to the installed `airk` | `rk --help` |
 
 On Windows, the installer uses its owned `bin` PATH integration. On macOS and
 Linux, setup does not edit your shell profile. If `~/.local/bin` is not already
@@ -75,8 +75,8 @@ Portable packages do not register PATH. From the extracted package's root:
 
 The portable shortcut selects its packaged matching client, including the app
 bundle layout on macOS. You can also invoke the canonical client directly:
-`.\runtime\airkctl.exe --help` on Windows, `./runtime/airkctl --help` on Linux,
-or `./runtime/AIRK.app/Contents/MacOS/airkctl --help` on macOS. CLI help works
+`.\runtime\airk.exe --help` on Windows, `./runtime/airk --help` on Linux,
+or `./runtime/AIRK.app/Contents/MacOS/airk --help` on macOS. CLI help works
 without starting the service; service commands still need their normal setup
 and runtime prerequisites. See [native installation](service-installation.md)
 for setup, portable registration and recovery.
@@ -142,7 +142,7 @@ References add `--order index|path|code_first`, `--include-files`, `--include-co
 
 ## Conventions
 
-- Ordinary one-shot commands print JSON on stdout. Help, text/CSV/Markdown exports and interactive `tools shell` have their own output formats. `airkctl session` is a framed protocol stream for one editor window.
+- Ordinary one-shot commands print JSON on stdout. Help, text/CSV/Markdown exports and interactive `tools shell` have their own output formats. `airk session` is a framed protocol stream for one editor window.
 - A failure exits non-zero and writes a message to stderr. Add `--output json` to get JSON results and a structured JSON error line instead. Query commands can return a typed busy or retry refusal while workers start; repeat the same call after the reported delay.
 - Source files are never modified. Commands that change AIRK state (registering, configuring, pausing, purging) say so in their help.
 - Agents can read the same help through MCP: `rk tools call airk_help --args '{"command":"search"}'`.
@@ -158,8 +158,8 @@ not interchangeable.
 
 There are two ways to reach a service:
 
-- **Installed service.** `airkctl` finds the installation from its install record. Start the service with `airk` (no arguments) or `rk service start`; `rk service status` and `rk service stop` report and stop it. Select a project with `--root <folder>`, plus `--data-dir` and `--collection` when they are not the defaults.
-- **A service you start yourself** (development, tests, external supervisors). The private role `airk __airk_role service-foreground --runtime-dir <control>` runs the service in the foreground; it replaces `airk serve --runtime-dir` and is not a user interface. Then add `--service-runtime-dir <control> --service-project <binding> --root … --data-dir … --collection …` to project commands.
+- **Installed service.** `airk` finds the installation from its install record. Start the service with `airk` (no arguments) or `rk service start`; `rk service status` and `rk service stop` report and stop it. Select a project with `--root <folder>`, plus `--data-dir` and `--collection` when they are not the defaults.
+- **A service you start yourself** (development, tests, external supervisors). The private role `airksvc __airk_role service-foreground --runtime-dir <control>` runs the service in the foreground; it replaces `airk serve --runtime-dir` and is not a user interface. Then add `--service-runtime-dir <control> --service-project <binding> --root … --data-dir … --collection …` to project commands.
 
 ## Reviewed index and Project setup in 1.8.8
 
@@ -247,7 +247,7 @@ rk projects
 
 Then queue indexing with `rk <scope> index`. Run `rk <scope> watch on` to keep the index current, and check progress with `rk <scope> tools call airk_status --args '{}'`.
 
-On macOS and Linux, keep the data directory private to your account (for example `mkdir -m 700`). AIRK creates new storage directories with mode 0700 and never changes the permissions of an existing one. If other accounts may be able to read a project's storage, the pre-split `runtime inventory` reports a `storage_not_private` warning for it (reachable only through the interim setup role until its `airkctl` replacement); registration is not refused. The source folder and the data directory must not contain each other. To remove a project's index and settings, leaving the sources untouched, run `rk <scope> configure --stdin` with `{"operation":"unregister"}`.
+On macOS and Linux, keep the data directory private to your account (for example `mkdir -m 700`). AIRK creates new storage directories with mode 0700 and never changes the permissions of an existing one. If other accounts may be able to read a project's storage, the pre-split `runtime inventory` reports a `storage_not_private` warning for it (reachable only through the interim setup role until its `airk` replacement); registration is not refused. The source folder and the data directory must not contain each other. To remove a project's index and settings, leaving the sources untouched, run `rk <scope> configure --stdin` with `{"operation":"unregister"}`.
 
 ## Command families
 
@@ -273,7 +273,7 @@ source/index state; blocked cleanup leaves a resumable incomplete transaction.
 | Other | `version`, `model-catalog`, `session` | Version document, model catalog, and the per-window framed session |
 | Usage | `usage report`, `policy`, `configure`, `clear`, `feedback`, `import`, `calibrate` | Local usage reporting |
 
-The pre-split `runtime …`, `setup`, `uninstall`, `host` and `service legacy …` operations are not `airkctl` commands. Until the Phase 7 setup role and installer replace them (U93, a non-shippable interim), they are reachable only as `airk __airk_role setup-interim <arguments>`. Some were renamed: `runtime http-*` became `airkctl agents …` (`runtime http-trust` and `http-issuer-rotation`, and their later `airkctl service trust|issuer-rotation`, were removed with loopback TLS by local trust plan C on 23 November 2026), `setup` enrollment became `agents connect`, `runtime lifecycle` became `service stop|restart`, and `runtime inspect|diagnose` became `service status`. `mcp`, `bridge`, `service session`, `service console`, `explorer-assistance` and `runtime launch` are retired.
+The pre-split `runtime …`, `setup`, `uninstall`, `host` and `service legacy …` operations are not `airk` commands. Until the Phase 7 setup role and installer replace them (U93, a non-shippable interim), they are reachable only as `airksvc __airk_role setup-interim <arguments>`. Some were renamed: `runtime http-*` became `airk agents …` (`runtime http-trust` and `http-issuer-rotation`, and their later `airk service trust|issuer-rotation`, were removed with loopback TLS by local trust plan C on 23 November 2026), `setup` enrollment became `agents connect`, `runtime lifecycle` became `service stop|restart`, and `runtime inspect|diagnose` became `service status`. `mcp`, `bridge`, `service session`, `service console`, `explorer-assistance` and `runtime launch` are retired.
 
 ## Explorer Assistance from the CLI
 
@@ -287,4 +287,4 @@ In VS Code these tools send proposals to an open Explorer window's Suggestions I
 
 ## Tests
 
-`crates/airk-cli/tests/cli_commands.rs` exercises the query, management and Explorer commands through `airkctl` against a private service started with the `service-foreground` role. For commands that need an installed runtime, a login manager, legacy state or an editor, it names the native test or qualification script that covers them, and it fails if any command in the reference has no listed test.
+`crates/airk-cli/tests/cli_commands.rs` exercises the query, management and Explorer commands through `airk` against a private service started with the `service-foreground` role. For commands that need an installed runtime, a login manager, legacy state or an editor, it names the native test or qualification script that covers them, and it fails if any command in the reference has no listed test.

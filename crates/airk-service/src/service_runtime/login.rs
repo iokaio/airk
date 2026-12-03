@@ -19,7 +19,7 @@ fn unsupported() -> LoginStartupStatus {
         registered: false,
         command: None,
         detail: Some(
-            "login startup is managed on Windows and macOS in this build; start the service with `airkctl service start`"
+            "login startup is managed on Windows and macOS in this build; start the service with `airk service start`"
                 .into(),
         ),
     }

@@ -1,6 +1,6 @@
 # VS Code Workbench search probe
 
-This Phase 2 probe starts one owner-private, debug `airk`/`airkctl` pair and an
+This Phase 2 probe starts one owner-private, debug `airksvc`/`airk` pair and an
 isolated VS Code editor. It copies `fixtures/workbench-v2/workspace`, admits and
 indexes only `exporter` and `importer`, leaves `payments` unindexed, and runs the
 actual `WorkbenchSearchPanel` plus `AirkctlSession` code from `out/`.
@@ -13,7 +13,7 @@ starts no agent CLI and writes all state, logs and editor profiles under its fre
 `--run-root`.
 
 The packet/Send leg is explicitly a **fixture seam** until the I2 owner exposes
-native 1B preparation and the `airkctl workbench open` owner channel. It binds one
+native 1B preparation and the `airk workbench open` owner channel. It binds one
 independently named draft to the live search source, consumes only the committed
 native admission fixture, compares the frozen attachment bytes with the receipt,
 and starts one local fake client only on Send. It does not claim production packet

@@ -230,7 +230,7 @@ impl CatalogOperation {
 
     /// U98: what a typed confirmation of this operation must equal, or `None`
     /// when the operation creates, renames, adds or completes a reviewed
-    /// change and needs no text. The admin pages and `airkctl` share this
+    /// change and needs no text. The admin pages and `airk` share this
     /// one rule.
     pub fn confirmation_target(&self) -> Option<ConfirmationTarget> {
         match self {

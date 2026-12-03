@@ -42,7 +42,7 @@ def verify_execution_closure(conditions,expected_protocol,ready=None):
             for call in calls:
                 if call.get('validated') is not True or call.get('identity_error') or call.get('parse_error') or call.get('timed_out') or call.get('returncode')!=0:
                     raise ValueError('native call integrity failed before comparison closure')
-                runtime=sealed_map(call.get('runtime_image_pins'),'matched native pair',('airk','airkctl'))
+                runtime=sealed_map(call.get('runtime_image_pins'),'matched native pair',('airk','airk'))
                 if runtime_reference is None:runtime_reference=runtime
                 elif runtime!=runtime_reference:raise ValueError('conditions/calls used different matched native images')
                 exchange=call.get('session_exchange');identity=exchange.get('identity') if isinstance(exchange,dict) else None

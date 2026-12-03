@@ -86,13 +86,17 @@ pub fn detaching(root: &Path) -> Result<bool> {
 }
 
 impl Managed {
-    pub(super) fn saved_executable(&self) -> PathBuf {
-        self.source.join(main_name())
+    pub(super) fn saved_executable(&self) -> Result<PathBuf> {
+        Ok(self.source.join(self.approved_inventory()?.service_path()))
     }
     pub(super) fn saved_executable_sha256(&self) -> &str {
         &self.executable_sha256
     }
     pub fn metadata_approval(&self) -> Result<Approval> {
+        self.approved_inventory()?;
+        Ok(self.approval.clone())
+    }
+    fn approved_inventory(&self) -> Result<InstallManifest> {
         ensure!(
             self.source.canonicalize()? == self.source,
             "managed payload was redirected"
@@ -100,10 +104,10 @@ impl Managed {
         let inventory = approved_inventory_metadata(&self.source, &self.approval)?;
         ensure!(
             inventory.version == self.approval.version
-                && inventory.files[main_name()] == self.executable_sha256,
+                && inventory.files[inventory.service_path()] == self.executable_sha256,
             "managed payload version or executable identity changed"
         );
-        Ok(self.approval.clone())
+        Ok(inventory)
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn verify(&self) -> Result<(PathBuf, Approval)> {
@@ -125,12 +129,12 @@ impl Managed {
         let (_, inventory) = manifest_checked(&self.source, &self.approval.manifest_sha256, check)?;
         ensure!(
             inventory.version == self.approval.version
-                && inventory.files[main_name()] == self.executable_sha256,
+                && inventory.files[inventory.service_path()] == self.executable_sha256,
             "managed payload version or executable identity changed"
         );
         verify_topology_checked(&self.source, &inventory, false, check)?;
         Ok((
-            self.source.join(main_name()),
+            self.source.join(inventory.service_path()),
             self.approval.clone(),
             inventory,
         ))
@@ -258,7 +262,8 @@ pub async fn configure(
     );
     let (_, inventory) = manifest(&source, approved)?;
     verify_topology(&source, &inventory, false)?;
-    self_test(&source.join(main_name()))?;
+    let service_path = inventory.service_path();
+    self_test(&source.join(service_path))?;
     let policy = Managed {
         schema: 1,
         install,
@@ -269,7 +274,7 @@ pub async fn configure(
             version: inventory.version,
             verification_basis: basis,
         },
-        executable_sha256: inventory.files[main_name()].clone(),
+        executable_sha256: inventory.files[service_path].clone(),
         lifecycle,
     };
     let prior = read(root)?;

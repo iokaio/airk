@@ -24,7 +24,8 @@ _SPEC = importlib.util.spec_from_file_location(
 standalone = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(standalone)
 
-PAIR_METADATA = 3
+PAIR_METADATA = 4
+INSTALL_MANIFEST = 2
 BUILD_RECEIPT = 2
 ADMIN_ASSETS = "airk-admin-assets/1"
 NATIVE_CANDIDATE = "airk-native-candidate/3"
@@ -37,7 +38,7 @@ INSTALLER_LOCAL = "airk-standalone-installer-local/1"
 HOSTED_PAIR_SIGNING = "airk-service-pair-signing/1"
 HOSTED_NATIVE_SIGNING = "airk-native-signing/1"
 
-# The first package version whose payload is the split pair (airk + airkctl), whose VSIX is
+# The first package version whose payload is the split pair (airk + airk), whose VSIX is
 # universal and whose receipts use the schemas below. U46 keeps interim split builds on 1.8.x
 # from 1.8.24; every earlier version keeps its pre-split decoder unchanged.
 SPLIT_VERSION = (1, 8, 24)
@@ -51,9 +52,9 @@ def split_version(version):
 
 
 TARGETS = tuple(standalone.TARGETS)
-IMAGES = {"windows": {"airk": "airk.exe", "airkctl": "airkctl.exe"},
-          "linux": {"airk": "airk", "airkctl": "airkctl"},
-          "macos": {"airk": "AIRK.app/Contents/MacOS/airk", "airkctl": "AIRK.app/Contents/MacOS/airkctl"}}
+IMAGES = {"windows": {"airk": "airksvc.exe", "airkctl": "airk.exe"},
+          "linux": {"airk": "airksvc", "airkctl": "airk"},
+          "macos": {"airk": "AIRK.app/Contents/MacOS/airksvc", "airkctl": "AIRK.app/Contents/MacOS/airk"}}
 PAIR_FILES = ("airk-runtime.json", "airk-build.json", "airk-install.json")
 BUILD_RECEIPT_BYTES = 16_384
 INVENTORY_LIMIT = 4096
@@ -252,7 +253,7 @@ def _distinct_images(document, where=""):
 
 
 def validate_pair_metadata(document, where=""):
-    """`airk-runtime.json` schema 3: schema-2 keys plus airkctl, interfaces and admin inventory; exact key set."""
+    """`airk-runtime.json` schema 4: the renamed role paths, both digests, interfaces and Admin inventory."""
     _schema(document, PAIR_METADATA, where)
     _fields(document, where, ("schema", "version", "os", "arch", "airk_sha256", "airkctl_sha256",
                               "i1_protocol", "i2_contract", "admin_inventory_sha256"))
@@ -659,7 +660,7 @@ def validate_standalone_installer_local(document):
 
 
 VALIDATORS = {
-    "pair_metadata_3": validate_pair_metadata,
+    "pair_metadata_4": validate_pair_metadata,
     "build_receipt_2": validate_build_receipt,
     "admin_assets_1": validate_admin_assets,
     "native_candidate_3": validate_native_candidate,

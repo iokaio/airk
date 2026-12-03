@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Management › Usage and Management › Activity (U103): read in the Explorer
-// through the window's airkctl session. Usage is `airkctl usage report` for the
+// through the window's airk session. Usage is `airk usage report` for the
 // selected index; Activity is this window's session status and job events and
-// the service's recent log records (`airkctl service logs`). Each shows its
+// the service's recent log records (`airk service logs`). Each shows its
 // complete native outcome; full activity and usage are in the native Management views.
 import { useEffect, useState } from 'preact/hooks';
 import type { ScreenProps } from './workspaces';
@@ -12,7 +12,7 @@ import { AdminButton } from './adminLinks';
 import { Notice, noticeKey } from './notices';
 import { SharedPilotPane } from './pilotPane';
 
-/** One `airkctl` command's complete outcome as the host returns it (liveStatus.ts `CommandOutcome`). */
+/** One `airk` command's complete outcome as the host returns it (liveStatus.ts `CommandOutcome`). */
 export interface CommandOutcomeView { ok?: boolean; argv?: string[]; class?: string; exitCode?: number; result?: unknown; stdout?: string; stderr?: string; error?: { code?: string; message?: string } }
 export const USAGE_DAYS = [7, 30, 90] as const;
 const ROW_LIMIT = 48;
@@ -51,7 +51,7 @@ export function UsageScreen(props: ScreenProps) {
         <article class="card">
             <div class="section-head"><h2>Usage{project ? ` · ${project.name}` : ''}</h2>
                 <AdminButton page="usage" label="Usage settings" ghost disabled={!props.state.trusted} choose={false} /></div>
-            <p>Local usage recorded for the selected index (<code>airkctl usage report</code>). Estimates are local and never leave this computer.</p>
+            <p>Local usage recorded for the selected index (<code>airk usage report</code>). Estimates are local and never leave this computer.</p>
             {!project && <p>Select an index of this window in Overview to read its usage.</p>}
             <div class="actions">
                 <label>Period <select value={String(days)} disabled={disabled} onChange={event => { const next = Number(event.currentTarget.value); setDays(next); void read(next); }}>

@@ -82,7 +82,7 @@ chore.
 5. **Old installs migrate automatically.**
    - Saved `https://127.0.0.1` endpoints (the endpoint record, agent configs,
      VS Code settings) are recognised as "needs reconnect" and repaired by
-     the service, `airkctl agents connect` and the extension.
+     the service, `airk agents connect` and the extension.
    - The OS-trusted AIRK CA is removed on upgrade.
 6. **Order:** phase A, then B, then C, one version bump and one installer at
    the end (D). L7 starts after D.
@@ -141,7 +141,7 @@ Deletion evidence follows the assignment's rule. First lift the
 module-level `#![allow(dead_code)]` in `catalog_admission.rs`,
 `catalog_authority.rs` and `catalog_coordinator.rs`, so the compiler shows
 what is dead. Predecessor cleanup and legacy-entry recognition (installer
-`http_cleanup.rs`, `airkctl` recognition of `Bearer` and `headersHelper`
+`http_cleanup.rs`, `airk` recognition of `Bearer` and `headersHelper`
 entries, VS Code `airk.httpCredential`) stay as compatibility duties with
 reviewed rows.
 
@@ -161,14 +161,14 @@ regenerated contracts checked.
     `HttpConnectionInfo` drops `ca_certificate_file` and `credential_file`.
 - **Removed:**
   - `airk-endpoint` `tls.rs`, issuer rotation and trust receipts;
-  - `airkctl` trust and rotation commands;
+  - `airk` trust and rotation commands;
   - the setup `ApplyTrust` and `RemoveTrust` steps and the installers'
     `/TRUST`, except that **upgrade removes the old CA from the OS store**;
   - the `https.trust_status` Admin row;
   - `rcgen` and `x509-parser`, and `rustls` and `tokio-rustls` outside
     `airk-service`'s model downloads.
 - **Clients:**
-  - `airkctl`: recognition, admin URL, and launch environment variables
+  - `airk`: recognition, admin URL, and launch environment variables
     (no CA bundle);
   - `airk-cli` launch;
   - the test HTTP helpers;

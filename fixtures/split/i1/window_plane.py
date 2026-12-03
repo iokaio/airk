@@ -2,7 +2,7 @@
 """Generate the I1 window-plane sequences W1-W8 (split C3b).
 
 Each case is a timed transcript over three channels: `session` (editor window
-to its `airkctl session`, I2 frames), `pipe` (that session, `airkctl` or the
+to its `airk session`, I2 frames), `pipe` (that session, `airk` or the
 admin handler to the service, I1 ControlRequest/ControlResponse) and `mcp`
 (an agent's Explorer tool call on `/mcp`; the bearer is not shown). `at_ms` is
 the injected manual clock. Expectations are reviewed statements of

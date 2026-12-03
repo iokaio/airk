@@ -56,7 +56,7 @@ use std::{
 fn binary() -> PathBuf {
     std::env::var_os("AIRK_CATALOG_CANDIDATE_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| env!("CARGO_BIN_EXE_airk").into())
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_airksvc").into())
 }
 
 fn fixture_candidate(base: &Path, inference: bool) -> Result<PathBuf> {
@@ -280,6 +280,8 @@ struct Fixture {
     owner: tempfile::TempDir,
     candidate: PathBuf,
     control: PathBuf,
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    isolated_i4: Option<common::i4_fixture::I4Fixture>,
     session: SessionScope,
     /// The CLI's session-routed window, reused while it lives and its scope
     /// is unchanged (see `Fixture::session_window`).
@@ -294,6 +296,8 @@ struct FixtureSeed {
     control: PathBuf,
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     evidence_sources: bool,
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    isolated_i4: Option<common::i4_fixture::I4Fixture>,
 }
 
 struct FixtureTopology {
@@ -497,8 +501,7 @@ async fn bearer_scoring_status_matches_the_owner_channel() -> Result<()> {
             "{}",
             serde_json::to_string(&applied)?
         );
-        let (code, stdout, stderr) =
-            airkctl_full(&fixture, &["workbench", "scoring", "status"]).await?;
+        let (code, stdout, stderr) = airkctl_full(&fixture, &["scoring", "status"]).await?;
         ensure!(code == 0, "{stderr}");
         let cli: Status = serde_json::from_str(&stdout)?;
         assert!(!cli.search_enabled && !cli.screen_context_enabled);
@@ -591,11 +594,10 @@ async fn workbench_role_fixture_searches_preserve_complete_cli_i2_and_native_res
         let args = json!({"query":query,"mode":"lexical","limit":24});
         let indexes = members.map(|index| fixture.indexes[index]);
         let mut argv = vec![
-            "workbench".to_owned(),
             "search".into(),
             "--args".into(),
             args.to_string(),
-            "--json".into(),
+            "--output=json".into(),
         ];
         for index in indexes {
             argv.extend(["--index".into(), index.to_string()]);
@@ -654,7 +656,7 @@ async fn workbench_preview_i2_accepts_only_inline_stdin() -> Result<()> {
     let destination = "claude";
     let invoke = i2.call(json!({"invoke":{
         "argv":["workbench","preview","--prompt-file",private,"--scope-id",scope,
-            "--destination",destination,"--json"],"deadline_ms":15000
+            "--destination",destination,"--output=json"],"deadline_ms":15000
     }}))?;
     assert_eq!(invoke["status"], "invoked", "{invoke}");
     assert_eq!(invoke["exit_code"], 1, "{invoke}");
@@ -668,7 +670,13 @@ async fn workbench_preview_i2_accepts_only_inline_stdin() -> Result<()> {
     let direct = Ctl::new()
         .args(["workbench", "preview", "--prompt-file"])
         .arg(private)
-        .args(["--scope-id", &scope, "--destination", destination, "--json"])
+        .args([
+            "--scope-id",
+            &scope,
+            "--destination",
+            destination,
+            "--output=json",
+        ])
         .output()?;
     assert!(
         direct.status.success(),
@@ -680,7 +688,7 @@ async fn workbench_preview_i2_accepts_only_inline_stdin() -> Result<()> {
 
     let stdin = "inline prompt chosen by the I2 caller";
     let invoke = i2.call(json!({"invoke":{
-        "argv":["workbench","preview","--scope-id",scope,"--destination",destination,"--json"],
+        "argv":["workbench","preview","--scope-id",scope,"--destination",destination,"--output=json"],
         "stdin":stdin,"deadline_ms":15000
     }}))?;
     assert_eq!(invoke["exit_code"], 0, "{invoke}");
@@ -727,7 +735,6 @@ async fn workbench_projection_preserves_refusals_and_help_continuations() -> Res
     ] {
         let args_text = args.to_string();
         let argv = [
-            "workbench",
             command,
             "--args",
             &args_text,
@@ -735,7 +742,7 @@ async fn workbench_projection_preserves_refusals_and_help_continuations() -> Res
             &index,
             "--index",
             &second_index,
-            "--json",
+            "--output=json",
         ];
         let local = Ctl::new()
             .arg("--service-runtime-dir")
@@ -790,7 +797,6 @@ async fn workbench_projection_preserves_refusals_and_help_continuations() -> Res
         let args = json!({"tool":"airk_code_facts","max_bytes":4096,"start_line":start_line});
         let args_text = args.to_string();
         let argv = [
-            "workbench",
             "help",
             "--args",
             &args_text,
@@ -808,8 +814,8 @@ async fn workbench_projection_preserves_refusals_and_help_continuations() -> Res
             command
         };
         let human = ctl().output()?;
-        let json = ctl().arg("--json").output()?;
-        let json_argv = [argv.as_slice(), &["--json"]].concat();
+        let json = ctl().arg("--output=json").output()?;
+        let json_argv = [argv.as_slice(), &["--output=json"]].concat();
         let invoke = i2.call(json!({"invoke":{"argv":json_argv,"deadline_ms":15000}}))?;
         let remote = mcp.call_mcp(id, "airk_help", args)?;
         assert!(
@@ -928,7 +934,7 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
                 _ => unreachable!("fixture uses the two agent-code reads"),
             };
             let invoked_alias = session.call(json!({"invoke":{
-                "argv":["workbench",alias,"--args",args.to_string(),"--json"],
+                "argv":[alias, "--args",args.to_string(),"--output=json"],
                 "deadline_ms":15000
             }}))?;
             ensure!(
@@ -960,11 +966,10 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
                 &body(&open)?,
             )?;
             let mut argv = vec![
-                "workbench".to_owned(),
                 alias.into(),
                 "--args".into(),
                 args.to_string(),
-                "--json".into(),
+                "--output=json".into(),
             ];
             for index in &indexes {
                 argv.extend(["--index".into(), index.to_string()]);
@@ -1297,6 +1302,18 @@ impl Fixture {
             Some((image, control)) => (image.to_path_buf(), control.to_path_buf()),
             None => (fixture_candidate(&base, helper)?, base.join("control")),
         };
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        let isolated_i4 = match std::env::var_os("AIRK_ISOLATED_FIXTURE_CLIENT") {
+            Some(client) if !helper && installed.is_none() => Some(
+                common::i4_fixture::I4Fixture::prepare(&base, Path::new(&client))?,
+            ),
+            _ => None,
+        };
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        let (candidate, control) = match &isolated_i4 {
+            Some(installation) => (installation.airk.clone(), installation.control.clone()),
+            None => (candidate, control),
+        };
         airk_cli::local_ipc::prepare_root(&control)?;
         Self::seed_catalog(
             FixtureSeed {
@@ -1305,6 +1322,8 @@ impl Fixture {
                 control,
                 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
                 evidence_sources: installed.is_some(),
+                #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+                isolated_i4,
             },
             FixtureTopology {
                 dedicated_is_indexed,
@@ -1325,6 +1344,8 @@ impl Fixture {
             control,
             #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
             evidence_sources,
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            isolated_i4,
         } = seed;
         let FixtureTopology {
             dedicated_is_indexed,
@@ -1502,6 +1523,8 @@ impl Fixture {
             owner,
             candidate,
             control,
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            isolated_i4,
             session,
             cli_window: std::sync::Mutex::new(None),
             registrations,
@@ -1525,7 +1548,12 @@ impl Fixture {
         // The private foreground service role (split Phase 4; was `airk serve`).
         command
             .args(["__airk_role", "service-foreground", "--runtime-dir"])
-            .arg(&self.control)
+            .arg(&self.control);
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        if let Some(installation) = &self.isolated_i4 {
+            command.arg("--fixture-i4-root").arg(&installation.root);
+        }
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::from(fs::File::create(&log)?));
@@ -5541,7 +5569,7 @@ fn ctl_outcome(
 }
 
 /// Complete CURRENT CLI results equal the actual service's canonical handlers,
-/// with reads routed through the session's window (the `airkctl session`
+/// with reads routed through the session's window (the `airk session`
 /// route). The nine command and refusal cases of the combined session
 /// survive; its three `--project-ids/--index-ids` narrowing rows went with the
 /// removed `--combined-session` selector. The old U95 fixture stays
@@ -5567,7 +5595,7 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
     ];
     let lines: Vec<Vec<&str>> = vec![
         vec!["tools", "list"],
-        vec!["tools", "list", "--json"],
+        vec!["tools", "list", "--output=json"],
         vec!["tools", "help", "airk_search"],
         vec!["tools", "call", "airk_search", "--args", &lexical],
         vec![
@@ -5638,7 +5666,7 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
                 ),
                 _ => unreachable!("independent nine-case input table"),
             };
-            // airkctl answers help in process for an unselected call; a
+            // airk answers help in process for an unselected call; a
             // session-routed help names no selection.
             let selection = if tool == "help" {
                 airk_core::service::ToolSelection::Unselected
@@ -5664,7 +5692,7 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
                         Some(if refused { 1 } else { 0 }),
                         &serde_json::to_vec(&result)?,
                         &[],
-                        "airkctl: ",
+                        "airk: ",
                         case == 7,
                     )?;
                     if refused {
@@ -5682,7 +5710,7 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
                 _ => anyhow::bail!("unexpected canonical control response for {line:?}"),
             }
         };
-        let arguments: Vec<std::ffi::OsString> = std::iter::once("airkctl")
+        let arguments: Vec<std::ffi::OsString> = std::iter::once("airk")
             .chain(full.iter().copied())
             .map(Into::into)
             .collect();
@@ -5702,7 +5730,7 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
         })
         .await?;
         let current = if line.as_slice() == ["tools", "list"]
-            || line.as_slice() == ["tools", "list", "--json"]
+            || line.as_slice() == ["tools", "list", "--output=json"]
         {
             // Current catalog proof uses raw complete output BEFORE stable(),
             // historical timing masks or the U107/U108 projection can touch it.
@@ -5717,13 +5745,7 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
             };
             json!({"exit":new.0,"message":"","stdout":stdout})
         } else {
-            ctl_outcome(
-                Some(i32::from(new.0)),
-                &new.1,
-                &new.2,
-                "airkctl: ",
-                case == 7,
-            )?
+            ctl_outcome(Some(i32::from(new.0)), &new.1, &new.2, "airk: ", case == 7)?
         };
         if case == 0 {
             validate_current_catalog_text(
@@ -5794,14 +5816,14 @@ async fn pipe_read(
     }
 }
 
-/// One in-process `airkctl` run on the fixture's control root with full
+/// One in-process `airk` run on the fixture's control root with full
 /// responses: (exit code, stdout, stderr).
 async fn airkctl_full(f: &Fixture, line: &[&str]) -> Result<(u8, String, String)> {
     airkctl_routed(f, None, line).await
 }
 
 /// As `airkctl_full`, with reads that name no selection routed through
-/// `window` as an `airkctl session` routes them.
+/// `window` as an `airk session` routes them.
 async fn airkctl_routed(
     f: &Fixture,
     window: Option<&pipe::Window>,
@@ -5809,7 +5831,7 @@ async fn airkctl_routed(
 ) -> Result<(u8, String, String)> {
     let mut route = window.map(pipe::Window::route);
     let control = f.control.to_str().context("control root is not UTF-8")?;
-    let arguments: Vec<std::ffi::OsString> = ["airkctl", "--service-runtime-dir", control]
+    let arguments: Vec<std::ffi::OsString> = ["airk", "--service-runtime-dir", control]
         .into_iter()
         .chain(line.iter().copied())
         .map(Into::into)
@@ -5844,7 +5866,7 @@ fn refusal_code(refused: &Value) -> String {
     refused["code"].as_str().unwrap_or_default().to_owned()
 }
 
-/// U105 (open-agent-access step 5): `airkctl tools call --index/--set
+/// U105 (open-agent-access step 5): `airk tools call --index/--set
 /// [--connection]` and M3 `ToolSelection::Open` are one service path. The
 /// list tool and an open read return the same complete result through both;
 /// a set expands to its member indexes read whole. (U110 removed the
@@ -5858,7 +5880,7 @@ async fn open_reads_keep_cli_and_pipe_results_and_expand_sets() -> Result<()> {
         .await?
         .map_err(|refused| anyhow::anyhow!("list refused: {refused}"))?;
     let (code, stdout, stderr) = airkctl_full(&f, &["tools", "call", "list_scopes"]).await?;
-    ensure!(code == 0, "airkctl list_scopes failed: {stderr}");
+    ensure!(code == 0, "airk list_scopes failed: {stderr}");
     let from_cli: Value = serde_json::from_str(&stdout)?;
     assert_eq!(from_cli, listed, "list_scopes CLI and pipe differ");
     let list = body(&listed)?;
@@ -5908,7 +5930,7 @@ async fn open_reads_keep_cli_and_pipe_results_and_expand_sets() -> Result<()> {
         ],
     )
     .await?;
-    ensure!(code == 0, "airkctl open read failed: {stderr}");
+    ensure!(code == 0, "airk open read failed: {stderr}");
     let from_cli: Value = serde_json::from_str(&stdout)?;
     let (left, right) = (
         stable(logical_comparison_copy(&body(&from_cli)?)?)?,
@@ -5976,7 +5998,7 @@ fn listed_tools(reply: &Value) -> Result<Vec<String>> {
 /// session. Reads name their scope (`index_ids`/`index_set_ids`) or a
 /// `workspace` whose stored default applies; otherwise `scope_required`.
 /// Workspace defaults set through the CLI apply to the next MCP call, and
-/// MCP, the pipe and `airkctl tools call --workspace` return the same result.
+/// MCP, the pipe and `airk tools call --workspace` return the same result.
 #[tokio::test]
 async fn agent_reads_use_the_configured_scope_or_a_workspace_default() -> Result<()> {
     let f = Fixture::new(true)?;
@@ -7608,28 +7630,16 @@ async fn workbench_settings_commands_apply_only_through_the_owner() -> Result<()
             .args(argv)
             .output()
     };
-    let first = document(call(&["workbench", "settings", "show", "--json"])?)?;
-    assert_eq!(first, document(call(&["agents", "settings"])?)?);
+    let first = document(call(&["settings", "show", "--output=json"])?)?;
     assert_eq!(
         first,
-        document(call(&["workbench", "records", "settings"])?)?
-    );
-    assert_eq!(
-        first,
-        document(call(&[
-            "workbench",
-            "records",
-            "settings",
-            "show",
-            "--json"
-        ])?)?
+        document(call(&["settings", "show", "--output=json"])?)?
     );
     assert_eq!(value(&first, "workbench.childLimit"), &json!(4));
 
     let mut session = AgentParitySession::start(&fixture)?;
-    let show = session.call(
-        json!({"invoke":{"argv":["workbench","settings","show","--json"],"deadline_ms":15000}}),
-    )?;
+    let show = session
+        .call(json!({"invoke":{"argv":["settings","show","--output=json"],"deadline_ms":15000}}))?;
     assert_eq!(show["exit_code"], 0, "{show}");
     assert_eq!(
         serde_json::from_str::<SettingsDocument>(
@@ -7668,7 +7678,7 @@ async fn workbench_settings_commands_apply_only_through_the_owner() -> Result<()
         vec!["records", "settings", "disclosure"],
         vec!["records", "settings", "disclosure", "--full-text", "true"],
     ] {
-        let argv: Vec<_> = ["workbench", "--json"].into_iter().chain(tail).collect();
+        let argv: Vec<_> = ["--output=json"].into_iter().chain(tail).collect();
         let result = session.call(json!({"invoke":{"argv":argv,"deadline_ms":15000}}))?;
         assert_eq!(result["exit_code"], 1, "{result}");
         assert_eq!(
@@ -7680,13 +7690,12 @@ async fn workbench_settings_commands_apply_only_through_the_owner() -> Result<()
 
     for accepted in [None, Some("7")] {
         let mut argv = vec![
-            "workbench",
             "settings",
             "child-limit",
             "8",
             "--expected-revision",
             &first.revision,
-            "--json",
+            "--output=json",
         ];
         if let Some(accepted) = accepted {
             argv.extend(["--accept-caution-for", accepted]);
@@ -7706,7 +7715,6 @@ async fn workbench_settings_commands_apply_only_through_the_owner() -> Result<()
     }
 
     let accepted = call(&[
-        "workbench",
         "settings",
         "child-limit",
         "8",
@@ -7714,7 +7722,7 @@ async fn workbench_settings_commands_apply_only_through_the_owner() -> Result<()
         "8",
         "--expected-revision",
         &first.revision,
-        "--json",
+        "--output=json",
     ])?;
     assert!(std::str::from_utf8(&accepted.stderr)?.contains("model use and cost"));
     let raised = document(accepted)?;
@@ -7724,14 +7732,13 @@ async fn workbench_settings_commands_apply_only_through_the_owner() -> Result<()
         &json!(8)
     );
     let stale = call(&[
-        "workbench",
         "settings",
         "tool",
         "related",
         "on",
         "--expected-revision",
         &first.revision,
-        "--json",
+        "--output=json",
     ])?;
     assert_eq!(stale.status.code(), Some(1));
     assert_eq!(
@@ -7739,13 +7746,12 @@ async fn workbench_settings_commands_apply_only_through_the_owner() -> Result<()
         "settings_revision_changed"
     );
     let mut current = document(call(&[
-        "workbench",
         "settings",
         "child-limit",
         "4",
         "--expected-revision",
         &raised.revision,
-        "--json",
+        "--output=json",
     ])?)?;
     assert_eq!(value(&current, "workbench.childLimit"), &json!(4));
     assert_eq!(
@@ -7760,14 +7766,13 @@ async fn workbench_settings_commands_apply_only_through_the_owner() -> Result<()
     ] {
         for (state, expected) in [("on", true), ("off", false)] {
             current = document(call(&[
-                "workbench",
                 "settings",
                 "tool",
                 name,
                 state,
                 "--expected-revision",
                 &current.revision,
-                "--json",
+                "--output=json",
             ])?)?;
             assert_eq!(value(&current, key), &json!(expected));
         }
@@ -7782,7 +7787,6 @@ async fn workbench_settings_commands_apply_only_through_the_owner() -> Result<()
         ("review-note", "reviewNote", None),
     ] {
         let mut argv = vec![
-            "workbench",
             "records",
             "settings",
             "set",
@@ -7791,7 +7795,7 @@ async fn workbench_settings_commands_apply_only_through_the_owner() -> Result<()
             &current.revision,
             "--retention",
             "until_removed",
-            "--json",
+            "--output=json",
         ];
         if let Some(capture) = capture {
             argv.extend(["--capture", capture]);
@@ -7811,7 +7815,7 @@ async fn workbench_settings_commands_apply_only_through_the_owner() -> Result<()
 
     const WARNING: &str =
         "Local programs running as you can read saved records when full text is enabled.";
-    let original = call(&["workbench", "records", "settings", "disclosure", "--json"])?;
+    let original = call(&["records", "settings", "disclosure", "--output=json"])?;
     assert!(original.status.success());
     assert_eq!(
         serde_json::from_slice::<Value>(&original.stdout)?,
@@ -7819,13 +7823,12 @@ async fn workbench_settings_commands_apply_only_through_the_owner() -> Result<()
     );
     for (arg, expected) in [("true", true), ("false", false)] {
         let change = call(&[
-            "workbench",
             "records",
             "settings",
             "disclosure",
             "--full-text",
             arg,
-            "--json",
+            "--output=json",
         ])?;
         assert!(
             change.status.success(),
@@ -7840,12 +7843,12 @@ async fn workbench_settings_commands_apply_only_through_the_owner() -> Result<()
         if expected {
             assert!(std::str::from_utf8(&change.stderr)?.contains(WARNING));
         }
-        let native = call(&["agents", "record-disclosure"])?;
+        let native = call(&["records", "settings", "disclosure"])?;
         assert_eq!(
             serde_json::from_slice::<Value>(&native.stdout)?,
             expected_doc
         );
-        let read = document(call(&["workbench", "settings", "show", "--json"])?)?;
+        let read = document(call(&["settings", "show", "--output=json"])?)?;
         assert!(
             !read
                 .entries
@@ -7885,10 +7888,10 @@ async fn workbench_tools_require_their_own_settings_across_cli_session_and_mcp()
         ),
     ];
     let (status, cli_catalog, stderr) =
-        airkctl_full(&fixture, &["tools", "list", "--json"]).await?;
+        airkctl_full(&fixture, &["tools", "list", "--output=json"]).await?;
     assert_eq!(status, 0, "{stderr}");
     let session_catalog = session.call(json!({"invoke":{
-        "argv":["tools","list","--json"],"deadline_ms":15000
+        "argv":["tools","list","--output=json"],"deadline_ms":15000
     }}))?;
     assert_eq!(session_catalog["exit_code"], 0, "{session_catalog}");
     let session_catalog = session_catalog["stdout"]
@@ -8233,6 +8236,141 @@ async fn enabled_explicit_tools_do_not_trigger_hook_reads() -> Result<()> {
 }
 
 #[tokio::test]
+async fn one_tree_cli_keeps_reads_and_controls_inside_the_catalog_scope() -> Result<()> {
+    let fixture = Fixture::new(true)?;
+    let _service = fixture.start().await?;
+    let project = fixture.projects[0].to_string();
+    let index = fixture.indexes[0].to_string();
+    let other = fixture.indexes[2].to_string();
+    let window = pipe::open_window(
+        &fixture.control,
+        "CLI scope cutover",
+        fixture.indexes[..2].to_vec(),
+        vec![fixture.projects[0]],
+    )
+    .await?;
+
+    // Project 0 only admits the api subtree. The catalog status read requires
+    // the whole corpus, while lexical search can use the admitted subset.
+    let (code, _, stderr) = airkctl_routed(
+        &fixture,
+        Some(&window),
+        &["--output=json", "index", "status", "--index", &index],
+    )
+    .await?;
+    assert_ne!(code, 0);
+    assert_eq!(
+        serde_json::from_str::<Value>(&stderr)?["code"],
+        "scoped_read_unavailable"
+    );
+
+    let (code, narrowed, stderr) = airkctl_routed(
+        &fixture,
+        Some(&window),
+        &[
+            "--output=json",
+            "search",
+            "boundaryneedle",
+            "--mode",
+            "lexical",
+            "--verification",
+            "off",
+            "--index",
+            &index,
+        ],
+    )
+    .await?;
+    assert_eq!(code, 0, "{stderr}");
+    let narrowed = body(&serde_json::from_str::<Value>(&narrowed)?)?;
+    let members = narrowed["members"].as_array().context("narrowed members")?;
+    assert_eq!(members.len(), 1, "{narrowed}");
+    assert_eq!(members[0]["index_id"], index, "{narrowed}");
+
+    let outside_args = json!({"index_ids":[other]}).to_string();
+    for argv in [
+        vec!["index", "status", "--index", &other],
+        vec!["tools", "call", "airk_status", "--index", &other],
+        vec![
+            "tools",
+            "call",
+            "airk_status",
+            "--index",
+            &index,
+            "--args",
+            &outside_args,
+        ],
+        vec!["index", "resume", "--index", &index],
+    ] {
+        let (code, _, stderr) = airkctl_routed(
+            &fixture,
+            Some(&window),
+            &[&["--output=json"][..], argv.as_slice()].concat(),
+        )
+        .await?;
+        assert_ne!(code, 0, "{argv:?}");
+        let refusal: Value = serde_json::from_str(&stderr)?;
+        assert_eq!(
+            refusal["code"], "scoped_read_unavailable",
+            "{argv:?}: {refusal}"
+        );
+    }
+    for argv in [
+        ["index", "resume", "--project", &project],
+        ["records", "list", "--project", &project],
+    ] {
+        let (code, _, stderr) =
+            airkctl_full(&fixture, &[&["--output=json"][..], &argv].concat()).await?;
+        assert_ne!(code, 0, "{argv:?}");
+        let refusal: Value = serde_json::from_str(&stderr)?;
+        assert_eq!(
+            refusal["code"], "workbench_single_index_required",
+            "{refusal}"
+        );
+        assert!(refusal["message"].as_str().unwrap().contains("--index"));
+    }
+    let response = airk_cli::service_runtime::request(
+        &fixture.control,
+        ControlMethod::Projects {
+            after: None,
+            revision: None,
+            limit: 8,
+        },
+    )
+    .await?;
+    let ControlResponse::Projects { page } = response else {
+        anyhow::bail!(
+            "fixture project observations unavailable: {}",
+            serde_json::to_string(&response)?
+        );
+    };
+    assert!(page.after.is_none());
+    for registration in &fixture.registrations[..2] {
+        assert!(
+            page.projects
+                .iter()
+                .any(|row| row.registration.binding == registration.binding && row.paused)
+        );
+    }
+
+    let root = Path::new(&fixture.registrations[2].root).join("api");
+    let root = root.to_str().context("test scope root")?;
+    let project = fixture.projects[2].to_string();
+    let (inferred, _, stderr) = airkctl_full(
+        &fixture,
+        &["--root", root, "--output=json", "index", "status"],
+    )
+    .await?;
+    assert_eq!(inferred, 0, "{stderr}");
+    let (explicit, _, stderr) = airkctl_full(
+        &fixture,
+        &["--project", &project, "--output=json", "index", "status"],
+    )
+    .await?;
+    assert_eq!(explicit, 0, "{stderr}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn workbench_terminal_observes_the_live_window_scope_for_each_member_count() -> Result<()> {
     use airk_core::{
         combined_reads::SelectedScopeObservation,
@@ -8366,8 +8504,7 @@ async fn workbench_scoring_cli_preserves_status_and_enforces_acquisition_binding
             serde_json::to_string(&response)?
         );
     };
-    let (code, stdout, stderr) =
-        airkctl_full(&fixture, &["workbench", "scoring", "status"]).await?;
+    let (code, stdout, stderr) = airkctl_full(&fixture, &["scoring", "status"]).await?;
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(
         serde_json::from_str::<Value>(&stdout)?,
@@ -8401,7 +8538,6 @@ async fn workbench_scoring_cli_preserves_status_and_enforces_acquisition_binding
         let (code, stdout, stderr) = airkctl_full(
             &fixture,
             &[
-                "workbench",
                 "scoring",
                 "provision",
                 "--expected-revision",
@@ -8458,8 +8594,7 @@ async fn scoring_intents_preserve_ordinary_search_without_a_model_or_predecessor
     let _service = fixture.start().await?;
 
     let read_status = || async {
-        let (code, stdout, stderr) =
-            airkctl_full(&fixture, &["workbench", "scoring", "status"]).await?;
+        let (code, stdout, stderr) = airkctl_full(&fixture, &["scoring", "status"]).await?;
         ensure!(code == 0, "{stderr}");
         let status: Status = serde_json::from_str(&stdout)?;
         assert!(status.ordinary_retrieval);
@@ -8471,15 +8606,7 @@ async fn scoring_intents_preserve_ordinary_search_without_a_model_or_predecessor
         let index = fixture.indexes[0].to_string();
         let (code, stdout, stderr) = airkctl_full(
             &fixture,
-            &[
-                "workbench",
-                "search",
-                "--index",
-                &index,
-                "--args",
-                args,
-                "--json",
-            ],
+            &["search", "--index", &index, "--args", args, "--output=json"],
         )
         .await?;
         ensure!(code == 0, "{stderr}");
@@ -8543,7 +8670,7 @@ async fn workbench_settings_owner_pipe_preserves_admin_boundary() -> Result<()> 
     use airk_core::agent_assist::settings::{SettingChange, SettingsApply, SettingsDocument};
     let fixture = Fixture::new(true)?;
     let _service = fixture.start().await?;
-    let (code, stdout, stderr) = airkctl_full(&fixture, &["agents", "settings"]).await?;
+    let (code, stdout, stderr) = airkctl_full(&fixture, &["settings", "show"]).await?;
     assert_eq!(code, 0, "{stderr}");
     let first: SettingsDocument = serde_json::from_str(&stdout)?;
     let request = SettingsApply {
@@ -9149,7 +9276,7 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
     let mut mcp = McpSession::start_configured(&fixture, &index)?;
     let expected_locator = serde_json::to_value(&locator)?;
     let decision = id(1).to_string();
-    let no_scope = ["workbench", "decision", "open", &decision, "--json"];
+    let no_scope = ["records", "show", "decision", &decision, "--output=json"];
     for args in [
         no_scope.to_vec(),
         [&["--service-project", &project][..], &no_scope[..]].concat(),
@@ -9160,10 +9287,11 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
         let error: Value = serde_json::from_slice(&refused.stderr)?;
         assert_eq!(error["code"], "workbench_record_scope_required");
     }
-    let no_project_bypass = [&["--service-project", &project][..], &no_scope[..]].concat();
+    let outside_binding = fixture.registrations[0].binding.to_string();
+    let no_project_bypass = [&["--service-project", &outside_binding][..], &no_scope[..]].concat();
     let refused = i2.call(json!({"invoke":{"argv":no_project_bypass,"deadline_ms":15000}}))?;
     assert_eq!(refused["exit_code"], 1, "{refused}");
-    assert_eq!(refused["error"]["code"], "workbench_record_scope_required");
+    assert_eq!(refused["error"]["code"], "scoped_read_unavailable");
 
     let mut owner_results = Vec::new();
     for (n, class, command, title, key, text) in [
@@ -9186,7 +9314,7 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
         (
             3,
             "review_note",
-            "note",
+            "review-note",
             "Review note",
             "text",
             "Hold sign-off pending validation.",
@@ -9194,7 +9322,7 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
         (
             4,
             "selected_evidence",
-            "evidence",
+            "selected-evidence",
             "Selected evidence",
             "excerpt",
             "Original isolated source.",
@@ -9202,7 +9330,7 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
     ] {
         let request = json!({"ref":{"class":class,"id":id(n)}});
         let reference_id = id(n).to_string();
-        let argv = ["workbench", command, "open", &reference_id, "--json"];
+        let argv = ["records", "show", command, &reference_id, "--output=json"];
         let open = record_cli_envelope(owner(&argv)?, 0)?;
         let record = &open["structuredContent"]["result"]["record"];
         assert_eq!(open["structuredContent"]["result"]["status"], "found");
@@ -9223,17 +9351,16 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
         let class_flag = class.replace('_', "-");
         let shown = record_cli_envelope(
             owner(&[
-                "workbench",
-                "record",
+                "records",
                 "show",
                 &class_flag,
                 &reference_id,
-                "--json",
+                "--output=json",
             ])?,
             0,
         )?;
         assert_eq!(shown, open);
-        let human = owner(&["workbench", "record", "show", &class_flag, &reference_id])?;
+        let human = owner(&["records", "show", &class_flag, &reference_id])?;
         assert!(
             human.status.success(),
             "{}",
@@ -9270,7 +9397,7 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
 
     assert_workbench_record_list_parity(&fixture, &mut i2, &mut mcp, &owner).await?;
 
-    let human = owner(&["workbench", "record", "trace", "decision", &decision])?;
+    let human = owner(&["records", "trace", "decision", &decision])?;
     assert!(
         human.status.success(),
         "{}",
@@ -9287,14 +9414,13 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
     assert!(human.contains("Source: api/policy.md (lines 2–2)"));
 
     let argv = [
-        "workbench",
-        "record",
+        "records",
         "trace",
         "decision",
         &decision,
         "--limit",
         "1",
-        "--json",
+        "--output=json",
     ];
     let mut trace = json!({"ref":{"class":"decision","id":id(1)},"view":"trace","limit":1});
     let cli_page = record_cli_envelope(owner(&argv)?, 0)?;
@@ -9346,13 +9472,13 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
     let stale_args = [&argv[..], &["--cursor", mcp_cursor.as_str()]].concat();
     trace["cursor"] = json!(cli_cursor);
     let refused_budget = [
-        "workbench",
+        "records",
+        "show",
         "decision",
-        "open",
         &decision,
         "--max-bytes",
         "4096",
-        "--json",
+        "--output=json",
     ];
     for (request_id, argv, request, code) in [
         (32, stale_args.as_slice(), trace, "cursor_expired"),
@@ -9385,8 +9511,7 @@ async fn assert_workbench_record_list_parity(
 ) -> Result<()> {
     let project = fixture.projects[2].to_string();
     let argv = [
-        "workbench",
-        "record",
+        "records",
         "list",
         "--project",
         &project,
@@ -9399,7 +9524,7 @@ async fn assert_workbench_record_list_parity(
         "--limit",
         "1",
     ];
-    let json_argv = [&argv[..], &["--json"]].concat();
+    let json_argv = [&argv[..], &["--output=json"]].concat();
     let request = json!({
         "view":"list","project_id":fixture.projects[2],"classes":["change_report","activity"],
         "retention":"days_90","limit":1
@@ -9480,7 +9605,7 @@ async fn assert_workbench_record_list_parity(
     let activity_id = activity["ref"]["id"]
         .as_str()
         .context("saved Activity ID")?;
-    let human = owner(&["workbench", "record", "show", "activity", activity_id])?;
+    let human = owner(&["records", "show", "activity", activity_id])?;
     assert!(
         human.status.success(),
         "{}",
@@ -9583,7 +9708,7 @@ fn with_scoped_record_cursor(reply: &Value) -> Result<Value> {
 }
 
 async fn workbench_policy(fixture: &Fixture, full_text: Option<bool>) -> Result<Value> {
-    let mut argv = vec!["agents", "record-disclosure"];
+    let mut argv = vec!["records", "settings", "disclosure"];
     if let Some(full_text) = full_text {
         argv.extend(["--full-text", if full_text { "true" } else { "false" }]);
     }
@@ -9670,7 +9795,7 @@ async fn workbench_policy_is_owner_only(
         assert_eq!(reply["code"], "session_command_refused", "{reply}");
     }
     let reply = session.call(json!({"invoke":{
-        "argv":["agents","record-disclosure","--full-text","true"],
+        "argv":["records","settings","disclosure","--full-text","true"],
         "deadline_ms":15000
     }}))?;
     assert_eq!(reply["code"], "session_command_refused", "{reply}");
@@ -10359,7 +10484,7 @@ async fn management_scope_window_owner_exit_releases_native_window() -> Result<(
 
     let client = std::env::var_os("AIRK_TEST_SCOPE_CLIENT")
         .map(PathBuf::from)
-        .context("AIRK_TEST_SCOPE_CLIENT needs the matching built airkctl.exe")?;
+        .context("AIRK_TEST_SCOPE_CLIENT needs the matching built airk.exe")?;
     let node = std::env::var_os("AIRK_TEST_SCOPE_NODE")
         .map(PathBuf::from)
         .context("AIRK_TEST_SCOPE_NODE needs the verified Node executable")?;
@@ -10576,11 +10701,10 @@ mod surface_closure {
         let (code, stdout, stderr) = airkctl_full(
             fixture,
             &[
-                "workbench",
                 command,
                 "--index",
                 index,
-                "--json",
+                "--output=json",
                 "--args",
                 &arguments.to_string(),
             ],
@@ -10621,7 +10745,6 @@ mod surface_closure {
             .as_str()
             .context("native source publication")?;
         let mut argv = vec![
-            "workbench",
             "citation",
             "verify",
             path,
@@ -10631,7 +10754,7 @@ mod surface_closure {
             revision,
             "--known-hash",
             &hash,
-            "--json",
+            "--output=json",
         ];
         let (code, stdout, stderr) = airkctl_full(&fixture, &argv).await?;
         assert_eq!(code, 0, "{stderr}\n{stdout}");
@@ -10703,6 +10826,7 @@ mod surface_closure {
                 candidate: i4.airk.clone(),
                 control: i4.control.clone(),
                 evidence_sources: false,
+                isolated_i4: None,
             },
             FixtureTopology {
                 dedicated_is_indexed: true,
@@ -11204,7 +11328,7 @@ mod surface_closure {
             {"request":request,"response":preview},
             {"request":execute,"response":receipt}
         ]);
-        let argv = ["workbench", "result", "export", "retained", "--json"];
+        let argv = ["result", "export", "retained", "--output", "json"];
         for format in ["json", "markdown"] {
             let export = json!({"schema":"airk.workbench.export-request/1","kind":"evidence",
                 "format":format,"selection":{"mode":"complete"},"pages":pages});
@@ -11426,7 +11550,7 @@ mod surface_closure {
         .await?;
         let record_pages = [json!({"request":input,"response":record})];
 
-        let argv = ["workbench", "result", "export", "retained", "--json"];
+        let argv = ["result", "export", "retained", "--output=json"];
         for (kind, pages, filter) in [
             ("catalog", catalog_pages.as_slice(), "primary"),
             ("evidence", evidence.as_slice(), "probe"),
@@ -11669,18 +11793,15 @@ mod surface_closure {
         assert_eq!(browser_project["project_id"], json!(project));
         assert_eq!(browser_project["members"][0]["index_id"], json!(index));
         for output in ["json", "text"] {
-            let (code, stdout, stderr) = airkctl_full(
-                &fixture,
-                &["workbench", "project", &project_id, "--output", output],
-            )
-            .await?;
+            let (code, stdout, stderr) =
+                airkctl_full(&fixture, &["project", &project_id, "--output", output]).await?;
             assert_eq!(code, 0, "{stderr}");
             assert_eq!(serde_json::from_str::<Value>(&stdout)?, browser_project);
         }
         let missing =
             QueryProjectId::from_identity(Incarnation::from_bytes([0xfa; 16])).to_string();
         let (code, stdout, stderr) =
-            airkctl_full(&fixture, &["workbench", "project", &missing, "--json"]).await?;
+            airkctl_full(&fixture, &["project", &missing, "--output=json"]).await?;
         assert_ne!(code, 0);
         assert!(stdout.is_empty());
         assert_eq!(

@@ -1139,7 +1139,7 @@ effect.
 **Report.** The service reports the reset as `gpu_opt_in: "default_reset"`
 inside `configuration` of every `Resources` response: the `service.resources`
 read and the replies to `service.allow_gpu` and `service.configure_resources`,
-on the pipe, airkctl and Admin surfaces. That read returns the supervisor's
+on the pipe, airk and Admin surfaces. That read returns the supervisor's
 cached snapshot. It initializes no GPU and loads no model. The report clears
 when an accepted request states the GPU choice: `SetGpuAllowed` with either
 value, or a replacement with `allow_gpu: true`. A replacement that leaves GPU
@@ -1530,7 +1530,7 @@ Caps below 128 KiB that would refuse or cut a full reply are marked **cuts**.
 | Service IPC default frame | `airk-core/src/service.rs:34`, `:1305` (`MAX_FRAME_BYTES`) | 65,536 | **cuts** for any Answer path on a default method. The worker query reply of an Answer now uses `MAX_ANSWER_REPLY_FRAME_BYTES` (147,456; `query_reply_frame`) at the worker's write and the frontend's read (change-log entry 53); before, an Answer reply above 64 KiB failed its frame, the worker dropped the stream and the caller saw `scoped_observation_unavailable` |
 | Service tools-call and Arbiter frames | `airk-core/src/service.rs:1278`, `:1295`, `:1300` | 4,194,304 | Fits |
 | Host session response frame | `airk-host/src/session_protocol.rs:32` | 16,777,216 | Fits |
-| airkctl rpc request limit | `airkctl/src/cli.rs:2912` | 65,536 | Request side only |
+| airk rpc request limit | `airkctl/src/cli.rs:2912` | 65,536 | Request side only |
 | VS Code stdio session response | `packages/vscode/src/airkctl/session.ts:30` | 16,777,216 | Fits |
 
 **L2 outcome (22 November 2026).** Raised for Answer only, through
@@ -1660,11 +1660,11 @@ with it):
   remaining gaps are the parts' gaps, as today.
 - **Timing** is the L2c record: `queue_ms`, `run_ms`, `wait_ms`, `reused`.
 
-**Status by handle and the airkctl session.** A Continue with a short
+**Status by handle and the airk session.** A Continue with a short
 `wait_ms` is the status call: its `state`, `stage`, `part` and `round` come
 from the table, so a client that receives no progress notifications (the
-airkctl session carries only the heartbeat) can show stages by polling. The
-airkctl `admin_call_request` limit of 125,000 ms (Admin Search inside
+airk session carries only the heartbeat) can show stages by polling. The
+airk `admin_call_request` limit of 125,000 ms (Admin Search inside
 Explorer) is not changed by this.
 
 Worked examples:

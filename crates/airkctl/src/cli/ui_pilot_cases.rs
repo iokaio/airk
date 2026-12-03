@@ -20,7 +20,7 @@ fn ui_pilot_cli_semantic_cases() {
                 .iter()
                 .map(|value| value.as_str().unwrap())
                 .collect::<Vec<_>>();
-            Cli::try_parse_from(std::iter::once("airkctl").chain(args.iter().copied())).unwrap();
+            Cli::try_parse_from(std::iter::once("airk").chain(args.iter().copied())).unwrap();
             let mut stdin = std::io::empty();
             let mut stdout = Vec::new();
             let mut stderr = Vec::new();
@@ -43,6 +43,7 @@ fn ui_pilot_cli_semantic_cases() {
             } else {
                 let selection = Selection {
                     control: Some(PathBuf::from("fixture-control")),
+                    catalog_project: None,
                     project: None,
                     root: PathBuf::from("."),
                     data_dir: None,

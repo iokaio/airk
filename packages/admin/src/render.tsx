@@ -115,7 +115,7 @@ export function Outcome(props: { state: CallState<string>; receiptOnly?: boolean
   const file = `airk-${s.operation}-${stamp}.json`;
   switch (r.kind) {
     case 'no_session':
-      return <p class="error">No session. Open with <code>airkctl admin open</code>.</p>;
+      return <p class="error">No session. Open with <code>airk open</code>.</p>;
     case 'transport':
       if (preparationAdmissionRefused(r)) {
         const prepared = preparationOf(r);
@@ -127,7 +127,7 @@ export function Outcome(props: { state: CallState<string>; receiptOnly?: boolean
       return (
         <div class="outcome failed">
           <p class="error">{r.status === null
-            ? 'The service response was not received. If the service stopped, start it with airkctl service start.'
+            ? 'The service response was not received. If the service stopped, start it with airk service start.'
             : <Text value={r.message} />}</p>
           <p class="error">If this request changes state, its outcome is unknown. Read its original receipt when available, or inspect Activity and status. Do not repeat the change. A lost response cannot provide a new receipt handle.</p>
         </div>

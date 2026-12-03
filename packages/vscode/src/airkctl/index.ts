@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The typed `airkctl` facade: the extension's only runtime channel to the
+//! The typed `airk` facade: the extension's only runtime channel to the
 //! AIRK Service (I2) and its only process starter (plan §4.4, §8, §10.3).
 //! Features receive this facade; none of them spawns, opens a pipe, socket or
 //! HTTP connection, or reads service credentials or state.
@@ -22,10 +22,12 @@ export const DOWNLOAD_URL = 'https://airk.ioka.io/index.html';
 export const RELEASES_URL = 'https://github.com/iokaio/airk/releases';
 
 /** Commands the session refuses (contracts §3.8): one-shots only. */
-const ONE_SHOT_ONLY = [['agents', 'credential'], ['admin', 'url'], ['admin', 'open'], ['service', 'uninstall'], ['tools', 'shell'], ['service', 'rpc']];
+const ONE_SHOT_ONLY = [['agents', 'credential'], ['admin', 'url'], ['service', 'uninstall'], ['tools', 'shell'], ['service', 'rpc']];
 export function sessionRefuses(argv: readonly string[]): boolean {
-    if (argv[0] === 'records' && argv[1] === 'owner') { return true; }
-    if (argv[0] === 'workbench' && argv[1] === 'records' && argv[2] === 'owner') { return true; }
+    if (argv[0] === 'open' || argv[0] === 'scoring') { return true; }
+    if (argv[0] === 'records' && ['owner', 'settings'].includes(argv[1])) { return true; }
+    if (argv[0] === 'settings' && ['apply', 'child-limit', 'tool'].includes(argv[1])) { return true; }
+    if (argv[0] === 'workbench' && (argv.length < 2 || ['owner-stdio', 'child-mcp', 'agent', 'send', '--web', '--console'].includes(argv[1]))) { return true; }
     return ONE_SHOT_ONLY.some(([first, second]) => argv[0] === first && argv.slice(1).includes(second));
 }
 
@@ -92,7 +94,7 @@ export class Airkctl {
     }
     /**
      * One observation of the replacement notice. While setup replaces or
-     * removes the installed files, release the installed `airkctl` (end the
+     * removes the installed files, release the installed `airk` (end the
      * session; no command runs) so the installer never waits on this window;
      * once the notice is gone or expired, verify and reconnect.
      */
@@ -101,7 +103,7 @@ export class Airkctl {
             const program = await this.notice();
             if (program !== undefined && this.replacing === undefined) {
                 this.replacing = program;
-                this.options.log?.(`AIRK Service is being updated (${program}); releasing airkctl.`);
+                this.options.log?.(`AIRK Service is being updated (${program}); releasing airk.`);
                 this.forget();
                 this.publish({ extensionVersion: this.options.clientVersion, replacing: program });
             } else if (program === undefined && this.replacing !== undefined) {
@@ -179,11 +181,11 @@ export class Airkctl {
         const status = await this.direct(['service', 'status', '--output', 'json'], { timeoutMs: 15_000 });
         if (status.class === 'success') {
             try { observed.status = { value: JSON.parse(status.stdout) as ServiceStatus }; }
-            catch { observed.status = { error: { code: 'service_status_malformed', message: 'airkctl service status returned malformed JSON.', retryable: false } }; }
+            catch { observed.status = { error: { code: 'service_status_malformed', message: 'airk service status returned malformed JSON.', retryable: false } }; }
         } else if (status.class === 'service_missing') {
             observed.status = { value: { schema: 'airkctl-service-status/1', installation: { state: 'complete' }, service: { state: 'not_running' } } };
         } else {
-            observed.status = { error: status.error ?? { code: status.class, message: status.stderr.slice(-4096) || `airkctl exited with ${status.class}`, retryable: false } };
+            observed.status = { error: status.error ?? { code: status.class, message: status.stderr.slice(-4096) || `airk exited with ${status.class}`, retryable: false } };
         }
         this.session.bind({ path: verification.airkctl, sha256: verification.sha256, version: verification.record.version,
             installId: verification.pointer.install_id });
@@ -199,7 +201,7 @@ export class Airkctl {
     }
 
     /**
-     * One `airkctl` one-shot on the verified image: the token-returning and
+     * One `airk` one-shot on the verified image: the token-returning and
      * pipe-only commands the session refuses (`agents credential`, `admin
      * open|url`), the version handshake and status. The image is re-verified
      * (cached by file identity) before every execution.
@@ -238,7 +240,7 @@ export class Airkctl {
         }
         const klass = result.timedOut || result.overflow ? 'internal' : exitClass(result.exitCode);
         const { stderr, error } = splitErrorLine(result.stderr.toString('utf8'));
-        this.options.log?.(`airkctl ${argv.slice(0, 2).join(' ')}: ${klass}`);
+        this.options.log?.(`airk ${argv.slice(0, 2).join(' ')}: ${klass}`);
         return { exitCode: result.exitCode ?? 8, class: klass, stdout: result.stdout.toString('utf8'), stderr, ...(error ? { error } : {}) };
     }
     private installationChanged(epoch: number): never {
@@ -254,14 +256,14 @@ export class Airkctl {
         try { return JSON.parse(result.stdout); } catch { throw new AirkctlCommandError(full, { ...result, class: 'internal' }); }
     }
 
-    /** `airkctl service start`: the explicit Start that clears a saved Stop. */
+    /** `airk service start`: the explicit Start that clears a saved Stop. */
     async start(): Promise<InvokeResult> {
         const result = await this.oneShot(['service', 'start']);
         await this.check();
         return result;
     }
-    /** `airkctl admin open [--page … prefill]` owns the browser proof exchange. */
-    openAdmin(args: readonly string[] = []): Promise<InvokeResult> { return this.oneShot(['admin', 'open', ...args]); }
+    /** `airk open [--page … prefill]` owns the browser proof exchange. */
+    openAdmin(args: readonly string[] = []): Promise<InvokeResult> { return this.oneShot(['open', ...args]); }
 
     dispose(): void {
         if (this.noticeTimer !== undefined) { clearInterval(this.noticeTimer); this.noticeTimer = undefined; }
@@ -269,7 +271,7 @@ export class Airkctl {
     }
 }
 
-/** `airkctl` is not executed in this state; `reason` is the state kind or gate. */
+/** `airk` is not executed in this state; `reason` is the state kind or gate. */
 export class AirkctlUnavailable extends Error {
     constructor(readonly reason: string) { super(`AIRK Service is unavailable: ${reason}`); this.name = 'AirkctlUnavailable'; }
 }

@@ -11,7 +11,7 @@ installation:
 
 - `InstallPointer` (`airk-install-pointer/1`): the fixed per-user pointer to
   the chosen program folder (U39), written last; at most 4 KiB.
-- `InstallRecord` (`airk-install-record/1`): the record in the program folder,
+- `InstallRecord` (`airk-install-record/2`): the record in the program folder,
   naming both executables with digests, the admin asset digests, the chosen
   locations, signing facts and the installing operation; at most 64 KiB.
 - `SetupOperation` (`airk-setup-operation/1`): one owner-private request the
@@ -25,14 +25,14 @@ installation:
   operation bytes (`operation_sha256`), records each phase as a separate
   step with an outcome code and bounded detail, lists retired items and
   leftovers (U14), and carries a failure and a `closed` flag. Written by the
-  setup role (`airk-cli` `setup_role`); read by `airkctl` and later
+  setup role (`airk-cli` `setup_role`); read by `airk` and later
   installers.
 - `ReplacementNotice` (`airk-install-replacing/1`, 1.8.30): `replacing.json`
   beside the pointer, at most 4 KiB, lifetime at most ten minutes, decoded
   against the caller's clock. The setup role writes it before it stops an
   installed service it will replace or remove, keeps it through file
   placement and removes it when the operation completes or fails. While one
-  decodes, the extension ends its `airkctl session`, runs no `airkctl` and
+  decodes, the extension ends its `airk session`, runs no `airk` and
   reconnects after it is gone (so an upgrade does not need the editor
   closed); an expired or undecodable notice is not in force.
 
@@ -52,7 +52,7 @@ installation:
   fixture bytes; older closed readers refuse the new value. Portable requests
   place an installation with login startup disabled (no trust option since
   local trust plan C) and no
-  automatic start. Generic `airkctl` requests do not imply portable ownership.
+  automatic start. Generic `airk` requests do not imply portable ownership.
   Adapters additionally prove the full approved payload inventory and reject
   every extra program file before adopting an already extracted portable
   candidate. Portable ownership never grants Inno, PATH or login ownership.
@@ -65,7 +65,25 @@ installation:
   `restarts_old_service: false`. The receipt shape and phase vocabulary stay
   the same.
 - No filesystem, ownership, link or signature check lives here; readers
-  (`airkctl`, the setup role, the extension) do those and share the fixtures.
+  (`airk`, the setup role, the extension) do those and share the fixtures.
+
+## Renamed installation layout
+
+Decision 44 uses the existing record `schema` as the installation-layout
+discriminator. `airk-install-record/2` binds the service under
+`executables.airk` to `service/airksvc.exe` on standalone Windows,
+`service/airksvc` on standalone Linux or `AIRK.app/Contents/MacOS/airksvc`
+on macOS. The client under `executables.airkctl` is `bin/airk.exe`,
+`bin/airk` or `AIRK.app/Contents/MacOS/airk` respectively. A portable
+Windows or Linux payload puts the matching pair at its root. The pointer
+and setup-operation schemas retain their current values.
+
+Normal discovery and execution admit the current layout. A
+`airk-install-record/1` record with the earlier executable names belongs
+to the predecessor and is used only for detection in the existing clean-break
+path. Complete the predecessor's owned uninstall after consent and explicitly
+start a fresh catalog. Preserve the original pointer binding, bytes and
+digest meanings for that uninstall. A basename alone establishes no role.
 
 ## Separate private setup recovery metadata
 
@@ -166,7 +184,7 @@ has a 256 KiB raw-byte bound before parsing.
   must retain the same original ownership proof until every effect is settled.
 
 These definitions and independent fixtures land before service writer/read
-consumers. `fixtures/split/i4/setup_recovery.json` covers exact bytes, ordered
+consumers. `fixtures/split/i4/setup_recovery_2.json` covers exact bytes, ordered
 publication states, fresh/moved layouts, malformed/foreign identities and
 successful versus incomplete/failed/purged removal. Its retained SHA-256 of
 `i4_cases.json` proves that the preexisting I4 fixture bytes are unchanged.
@@ -237,7 +255,7 @@ under its installation lock. The snapshot alone grants no effect authority.
   exit or a stage tag alone never permit clearing the active owner. Preserve
   the original receipt/artifacts and reconcile rather than replay or guess.
 
-The contract-only cases in `fixtures/split/i4/setup_active.json` are independent
+The contract-only cases in `fixtures/split/i4/setup_active_2.json` are independent
 inputs for competing prepares, interruption positions, root replacement,
 prebound moved/staged program roots, startup refusal and terminal settlement.
 No active owner writer, wrapper handoff, startup adapter or automatic cleanup

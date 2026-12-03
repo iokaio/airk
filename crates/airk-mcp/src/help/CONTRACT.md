@@ -250,7 +250,7 @@ checks.
 Browser Admin submits an authenticated, unselected `search.call` for
 `airk_help`. VS Code Management Help submits the same tool and arguments
 through the verified I2 session without a Window scope. The contemporary CLI
-uses `airkctl tools call airk_help`. The executable rename keeps this
+uses `airk tools call airk_help`. The executable rename keeps this
 operation and moves general commands to the top-level client tree.
 
 These adapters retain the complete native result and display its version,

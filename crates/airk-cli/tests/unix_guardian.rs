@@ -41,7 +41,7 @@ fn fixture_command(name: &str) -> Result<Command> {
 #[test]
 fn guardian_keeps_direct_pipes_and_drains_after_worker_death() -> Result<()> {
     let mut command = fixture_command("guardian_scenarios_fixture")?;
-    command.env("AIRK_GUARDIAN_MAIN", env!("CARGO_BIN_EXE_airk"));
+    command.env("AIRK_GUARDIAN_MAIN", env!("CARGO_BIN_EXE_airksvc"));
     let mut child = Owned(command.spawn()?);
     let until = Instant::now() + Duration::from_secs(90);
     while !matches!(child.0.try_wait(), Ok(Some(_))) {

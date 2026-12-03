@@ -45,7 +45,7 @@
   },
   {
    "name": "one_shot_url",
-   "rule": "`airkctl admin url` prints the code only as the URL fragment",
+   "rule": "`airk admin url` prints the code only as the URL fragment",
    "transcript": [
     {"at_ms": 0, "channel": "pipe", "send": {"protocol": 1, "expected_instance": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1", "method": {"admin_launch_code": {}}}},
     {"at_ms": 0, "channel": "pipe", "reply": {"status": "admin_launch_code", "code": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE", "port": 41234, "expires_in_ms": 60000}},
@@ -177,7 +177,7 @@
   },
   {
    "name": "refused_on_session_relay",
-   "rule": "Never relayed by `airkctl session` (\u00a73.8)",
+   "rule": "Never relayed by `airk session` (\u00a73.8)",
    "transcript": [
     {"at_ms": 0, "channel": "session", "send": {"id": "01010101010101010101010101010101", "request": {"control": {"method": {"admin_launch_code": {}}}}}},
     {"at_ms": 0, "channel": "session", "reply": {"id": "01010101010101010101010101010101", "outcome": {"status": "failed", "code": "session_command_refused", "retryable": false}}},

@@ -3,13 +3,13 @@
 //! Phase 2 step 2.6 and Phase 6 step 6.3; contract `airk-core/src/agent_assist/CONTRACT.md`
 //! decision A7).
 //!
-//! - Claude Code: `settings.json`, one group per event, each running `"<airkctl>" hook claude-code`.
-//! - Codex: `hooks.json`, the same group shape, each running `"<airkctl>" hook codex` (with a
+//! - Claude Code: `settings.json`, one group per event, each running `"<airk>" hook claude-code`.
+//! - Codex: `hooks.json`, the same group shape, each running `"<airk>" hook codex` (with a
 //!   PowerShell form in `commandWindows`).
 //! - GitHub Copilot (CLI and VS Code): the `hooks` key of its `settings.json`, one entry per event,
-//!   each running `"<airkctl>" hook copilot <event>` (bash and PowerShell forms).
+//!   each running `"<airk>" hook copilot <event>` (bash and PowerShell forms).
 //!
-//! Every command is one stable line naming the installed `airkctl`, because Codex trusts a hook by
+//! Every command is one stable line naming the installed `airk`, because Codex trusts a hook by
 //! its hash. `agents connect` writes them; `disconnect` removes exactly AIRK's entries; `status`
 //! reports which are present and current. AIRK changes only entries whose commands are all its
 //! own; any other hook, and the rest of the file, is left as it was, layout included. Pure
@@ -79,7 +79,7 @@ const CODEX_EVENTS: [HookEvent; 7] = [
 ];
 
 /// Copilot's camelCase events. No `preToolUse`: Copilot denies the tool call when that hook fails
-/// (a missing `airkctl` would block every tool), and AIRK adds nothing before a tool.
+/// (a missing `airk` would block every tool), and AIRK adds nothing before a tool.
 const COPILOT_EVENTS: [HookEvent; 6] = [
     event("sessionStart", "SessionStart", None, 5, 600),
     event("subagentStart", "SubagentStart", None, 5, 600),
@@ -92,7 +92,7 @@ const COPILOT_EVENTS: [HookEvent; 6] = [
 impl HookFlavor {
     pub(crate) const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Copilot];
 
-    /// The adapter name `airkctl hook` takes.
+    /// The adapter name `airk hook` takes.
     pub(crate) fn adapter(self) -> &'static str {
         match self {
             Self::Claude => "claude-code",
@@ -203,9 +203,7 @@ impl HookShell {
             Self::Posix => path.rsplit('/').next(),
             Self::PowerShell => path.rsplit(['/', '\\']).next(),
         };
-        if !basename
-            .is_some_and(|name| name.eq_ignore_ascii_case("airkctl.exe") || name == "airkctl")
-        {
+        if !basename.is_some_and(|name| name.eq_ignore_ascii_case("airk.exe") || name == "airk") {
             return false;
         }
         let mut chars = path.chars();

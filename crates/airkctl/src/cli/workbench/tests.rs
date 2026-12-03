@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::ffi::OsString;
 
 fn invoke(args: &[&str], input: &[u8], native_owner: bool) -> (u8, Vec<u8>, Vec<u8>) {
-    let argv = std::iter::once("airkctl")
+    let argv = std::iter::once("airk")
         .chain(args.iter().copied())
         .map(OsString::from)
         .collect();
@@ -35,7 +35,8 @@ fn workbench_preview_uses_core_bytes_with_no_owner_or_send() {
         "1111111111111111111111111111111111111111111111111111111111111111",
         "--destination",
         "fixture-route",
-        "--json",
+        "--output",
+        "json",
     ];
     let (exit, stdout, stderr) = invoke(&argv, "two lines\r\nΩ".as_bytes(), true);
     assert_eq!(exit, 0, "{}", String::from_utf8_lossy(&stderr));
@@ -108,8 +109,11 @@ fn workbench_full_draft_preview_preserves_the_canonical_packet() {
         assert!(attachment.contains("Edited excerpt"));
         assert!(!attachment.contains("Retained bytes"));
     }
-    let (exit, stdout, stderr) =
-        invoke(&["workbench", "preview", "--draft", "--json"], b"{}", false);
+    let (exit, stdout, stderr) = invoke(
+        &["workbench", "preview", "--draft", "--output", "json"],
+        b"{}",
+        false,
+    );
     assert_ne!(exit, 0);
     assert!(stdout.is_empty());
     assert_eq!(
@@ -122,10 +126,10 @@ fn workbench_full_draft_preview_preserves_the_canonical_packet() {
 fn workbench_project_requires_the_direct_owner_for_bearer_reads() {
     let (code, stdout, stderr) = invoke(
         &[
-            "workbench",
             "project",
             "prj_11111111111111111111111111111111",
-            "--json",
+            "--output",
+            "json",
         ],
         &[],
         false,
@@ -141,14 +145,7 @@ fn workbench_project_requires_the_direct_owner_for_bearer_reads() {
 #[test]
 fn workbench_public_reads_and_private_commands_have_distinct_i2_admission() {
     let (exit, _, stderr) = invoke(
-        &[
-            "workbench",
-            "search",
-            "query",
-            "--index",
-            "fixture",
-            "--json",
-        ],
+        &["search", "query", "--index", "fixture", "--output", "json"],
         &[],
         false,
     );
@@ -156,7 +153,7 @@ fn workbench_public_reads_and_private_commands_have_distinct_i2_admission() {
     let refusal: Value = serde_json::from_slice(&stderr).unwrap();
     assert_eq!(refusal["class"], "service_missing");
 
-    let (exit, stdout, stderr) = invoke(&["workbench", "--json"], &[], false);
+    let (exit, stdout, stderr) = invoke(&["workbench", "--output", "json"], &[], false);
     assert_eq!(exit, 1);
     assert!(stdout.is_empty());
     let refusal: Value = serde_json::from_slice(&stderr).unwrap();
@@ -168,7 +165,8 @@ fn workbench_preview_file_cannot_supply_send_authority() {
     let (exit, stdout, stderr) = invoke(
         &[
             "workbench",
-            "--json",
+            "--output",
+            "json",
             "send",
             "--preview-file",
             "not-read.json",
@@ -184,9 +182,9 @@ fn workbench_preview_file_cannot_supply_send_authority() {
 }
 
 #[test]
-fn workbench_json_alias_preserves_typed_parse_refusals() {
+fn json_output_preserves_typed_parse_refusals() {
     let (exit, stdout, stderr) = invoke(
-        &["workbench", "search", "query", "--args", "{}", "--json"],
+        &["search", "query", "--args", "{}", "--output", "json"],
         &[],
         true,
     );
@@ -357,14 +355,7 @@ fn workbench_exports_retain_catalog_and_management_subset_fields() {
     for format in ["json", "markdown"] {
         let (code, stdout, stderr) = invoke(
             &[
-                "workbench",
-                "result",
-                "export",
-                "catalog",
-                "--filter",
-                " RENder ",
-                "--format",
-                format,
+                "result", "export", "catalog", "--filter", " RENder ", "--format", format,
             ],
             finished.to_string().as_bytes(),
             true,
@@ -395,7 +386,7 @@ fn workbench_exports_retain_catalog_and_management_subset_fields() {
         }]
     });
     let (code, stdout, stderr) = invoke(
-        &["workbench", "result", "export", "retained", "--json"],
+        &["result", "export", "retained", "--output", "json"],
         continuation_only.to_string().as_bytes(),
         true,
     );
@@ -412,14 +403,7 @@ fn workbench_exports_retain_catalog_and_management_subset_fields() {
         "selection":"complete","complete":true,"omitted_observations":0,
         "observations":[{"id":"a","result":{"private":"unselected"}},failed]});
     let (code, stdout, stderr) = invoke(
-        &[
-            "workbench",
-            "result",
-            "export",
-            "management",
-            "--select",
-            "b",
-        ],
+        &["result", "export", "management", "--select", "b"],
         complete.to_string().as_bytes(),
         true,
     );
@@ -435,13 +419,7 @@ fn workbench_exports_retain_catalog_and_management_subset_fields() {
     crossed["pages"][1]["output"]["envelope"]["result"]["page"]["namespace"] = json!("namespace-B");
     let (code, stdout, stderr) = invoke(
         &[
-            "workbench",
-            "result",
-            "export",
-            "catalog",
-            "--filter",
-            "render",
-            "--json",
+            "result", "export", "catalog", "--filter", "render", "--output", "json",
         ],
         crossed.to_string().as_bytes(),
         true,
@@ -460,7 +438,7 @@ fn workbench_console_routes_keep_one_shots_and_remove_chat() {
     use clap::Parser;
 
     let parse =
-        |args: &[&str]| Cli::try_parse_from(std::iter::once("airkctl").chain(args.iter().copied()));
+        |args: &[&str]| Cli::try_parse_from(std::iter::once("airk").chain(args.iter().copied()));
     for argv in [&["workbench"][..], &["workbench", "--console"][..]] {
         let Command::Workbench {
             launch,
@@ -489,36 +467,30 @@ fn workbench_console_routes_keep_one_shots_and_remove_chat() {
         panic!("browser entry parsed as a one-shot");
     };
     assert!(launch.web);
-    assert!(launch.project.is_some());
+    assert!(launch.project.is_none());
     assert!(parse(&["workbench", "--console", "--web"]).is_err());
     assert!(parse(&["workbench", "--web", "--adapter", "claude"]).is_err());
     assert!(parse(&["workbench", "chat"]).is_err());
 
-    let Command::Workbench {
-        action: Some(crate::workbench::Command::Open { project }),
-        ..
-    } = parse(&[
-        "workbench",
-        "open",
-        "--project",
-        "prj_11111111111111111111111111111111",
-    ])
-    .unwrap()
-    .command
-    else {
-        panic!("existing host route changed");
-    };
-    assert!(project.is_some());
+    assert!(parse(&["workbench", "open"]).is_err());
+    assert!(parse(&["workbench", "owner-stdio"]).is_ok());
+    assert!(parse(&["workbench", "child-mcp"]).is_ok());
+    assert!(parse(&["records", "show", "decision", "invalid-id"]).is_err());
+    assert!(parse(&["settings", "project", "roots"]).is_ok());
+    assert!(parse(&["index", "pause", "--index", "docs"]).is_ok());
+    assert!(parse(&["search", "--args", "{}"]).is_ok());
+    assert!(parse(&["find", "name"]).is_ok());
+    assert!(parse(&["related", "path"]).is_ok());
 
     let (exit, stdout, stderr) = invoke(
-        &["workbench", "--console", "search", "q", "--json"],
+        &["workbench", "--console", "search", "q", "--output", "json"],
         &[],
         true,
     );
-    assert_eq!(exit, 2);
+    assert_eq!(exit, 5);
     assert!(stdout.is_empty());
     let outcome: Value = serde_json::from_slice(&stderr).unwrap();
-    assert_eq!(outcome["code"], "usage");
+    assert_eq!(outcome["code"], "not_yet_served");
 }
 
 #[test]
@@ -529,8 +501,8 @@ fn workbench_console_non_terminal_input_refuses_with_one_shot_guidance() {
         return;
     }
     for argv in [
-        &["workbench", "--json"][..],
-        &["workbench", "--console", "--json"][..],
+        &["workbench", "--output", "json"][..],
+        &["workbench", "--console", "--output", "json"][..],
     ] {
         let (exit, stdout, stderr) = invoke(argv, b"untrusted piped input\n", true);
         assert_eq!(exit, 2);

@@ -380,7 +380,7 @@ fn assert_escaped_installation_refused(
     let mut escaped_logs = original.clone();
     escaped_logs.locations.logs = outside_logs.to_str().unwrap().into();
     let mut escaped_image = original.clone();
-    escaped_image.executables.airkctl.path = "other/airkctl.exe".into();
+    escaped_image.executables.airkctl.path = "other/airk.exe".into();
     let mut wrong_signer = original.clone();
     wrong_signer.signing = Signing::Windows {
         publisher: "another publisher".into(),
@@ -395,10 +395,7 @@ fn assert_escaped_installation_refused(
             escaped_logs,
             "I4 fixture record escapes its disposable layout",
         ),
-        (
-            escaped_image,
-            "I4 fixture record escapes its disposable layout",
-        ),
+        (escaped_image, "I4 fixture record: install_file_malformed"),
         (
             wrong_signer,
             "I4 fixture recording refuses images outside the admitted test layout",
@@ -489,7 +486,7 @@ fn normal_airk_rejects_the_fixture_option_before_opening_state() -> anyhow::Resu
     let parent = tempfile::tempdir()?;
     let control = parent.path().join("unopened-control");
     let root = parent.path().join("unopened-i4");
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_airk"))
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_airksvc"))
         .creation_flags(0x08000000)
         .args(["__airk_role", "service-foreground", "--runtime-dir"])
         .arg(&control)

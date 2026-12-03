@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The `airkctl` command line (split plan §6): argument parsing, the I1 calls
+//! The `airk` command line (split plan §6): argument parsing, the I1 calls
 //! and the I2 output and exit classes. `main` runs it over the process streams;
 //! tests run the same code in process with captured streams.
 //!
@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 mod read_context;
 pub use read_context::InvocationReadContext;
 
-const CLI_NAME: &str = "airkctl";
+const CLI_NAME: &str = "airk";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Capabilities of the served operations of this build (contracts §3.5); an
 /// unserved operation's capability is absent. `window-scope/1`: W4 and
@@ -58,7 +58,7 @@ pub struct Io<'a> {
     pub stderr: &'a mut dyn Write,
     /// `AIRK_MCP_RESPONSE_MODE=full`, as the pre-split CLI read it.
     pub full_responses: bool,
-    /// The `airkctl session` window whose W4 grant a read with no explicit
+    /// The `airk session` window whose W4 grant a read with no explicit
     /// selection uses (window_plane.json `scope_select_in_memory_grant`).
     /// `None` outside a session.
     pub window: Option<&'a mut WindowRoute>,
@@ -107,6 +107,9 @@ struct Cli {
     /// A registered project binding.
     #[arg(long, global = true)]
     service_project: Option<ProjectBinding>,
+    /// Catalog project ID, including its prj_ prefix.
+    #[arg(long, global = true)]
+    project: Option<airk_core::index_catalog::QueryProjectId>,
     /// The project folder (default: the current folder).
     #[arg(long, global = true, default_value = ".")]
     root: PathBuf,
@@ -123,27 +126,21 @@ struct Cli {
 enum Command {
     /// Open the AIRK project picker or a saved browser screen.
     Open {
-        #[arg(long, default_value = "/admin")]
-        path: String,
+        /// Open an exact saved Admin route.
+        #[arg(long, conflicts_with = "page")]
+        path: Option<String>,
+        #[command(flatten)]
+        page: AdminPage,
     },
     /// Replace the browser HTTP access token and invalidate browser cookies.
-    #[command(alias = "rotate-token")]
     Rotate,
     /// Review and submit a public bug report, feature request or feedback.
     Feedback,
-    /// List, read and manage saved Workbench records.
-    Records {
-        #[command(subcommand)]
-        action: crate::workbench::RecordsEntry,
-    },
     /// Open the interactive Workbench or run a scoped Workbench operation.
     ///
     /// With no subcommand, opens the console. Use --web for the browser.
     /// Console JSON events use stdout and the interactive screen uses stderr.
     Workbench {
-        /// Emit complete JSON results and typed JSON errors.
-        #[arg(long, global = true)]
-        json: bool,
         #[command(flatten)]
         launch: crate::workbench::ConsoleOptions,
         #[command(subcommand)]
@@ -154,7 +151,7 @@ enum Command {
         #[command(subcommand)]
         action: arbiter::Command,
     },
-    /// Print the version document: airkctl, its contracts and the installation.
+    /// Print the version document: airk, its contracts and the installation.
     Version,
     /// The unified tools: list, help and call.
     Tools {
@@ -163,8 +160,8 @@ enum Command {
     },
     /// Acknowledge an existing reviewed index mapping and prepare its reserved storage.
     ///
-    /// In an authority-1 catalog, --root/--data-dir/--collection must exactly match an existing ready index. New indexes use the reviewed index setup: `airkctl library setup` (or the admin pages' Index library); init creates no index or grant.
-    /// Authority-zero services retain their legacy registration behavior. For a service on an explicit control directory (the `service-foreground` role), use `airkctl service register --runtime-dir <control>` instead.
+    /// In an authority-1 catalog, --root/--data-dir/--collection must exactly match an existing ready index. New indexes use the reviewed index setup: `airk library setup` (or the admin pages' Index library); init creates no index or grant.
+    /// Authority-zero services retain their legacy registration behavior. For a service on an explicit control directory (the `service-foreground` role), use `airk service register --runtime-dir <control>` instead.
     Init,
     /// Print the offline model catalog and the CPU choice for this host.
     ModelCatalog,
@@ -205,13 +202,23 @@ enum Command {
         #[command(subcommand)]
         action: ExplorerCommand,
     },
-    /// Read one project setting view; read-only.
+    /// Read global and project settings, or apply an owner settings request.
     Settings {
-        #[arg(value_parser = ["extraction_policy", "vector_selection", "vector_status", "roots", "scan_limits", "quota_policy", "quota_status"])]
-        view: String,
-        #[arg(long)]
-        validate_file: Option<PathBuf>,
+        #[command(subcommand)]
+        action: crate::workbench::SettingsCommand,
     },
+    /// Read records and manage their retention or disclosure.
+    Records {
+        #[command(subcommand)]
+        action: crate::workbench::RecordsCommand,
+    },
+    /// Inspect and manage the Workbench scoring model.
+    Scoring {
+        #[command(subcommand)]
+        action: crate::workbench::ScoringCommand,
+    },
+    #[command(flatten)]
+    General(Box<crate::workbench::GeneralCommand>),
     /// Apply a guarded project configuration draft from --file or --stdin (JSON with an "operation").
     Configure {
         #[arg(long, required_unless_present = "stdin", conflicts_with = "stdin")]
@@ -224,24 +231,18 @@ enum Command {
         #[command(subcommand)]
         action: UsageCommand,
     },
-    /// Queue indexing for the project (full rebuilds need a reviewed maintenance preview).
+    /// Queue indexing, inspect publication status or control indexing.
+    #[command(args_conflicts_with_subcommands = true)]
     Index {
         #[arg(long)]
         full: bool,
+        #[command(subcommand)]
+        action: Option<crate::workbench::IndexCommand>,
     },
     /// Queue the explicit model setup job for the project.
     SetupModel,
     /// Queue an inspection of the project's configuration and index.
     Inspect,
-    /// Pause work for the project.
-    Pause,
-    /// Resume work paused with `pause`.
-    Resume,
-    /// Turn native source watching on or off for the project (on keeps the index current after edits), or print its watch status.
-    Watch {
-        #[arg(value_parser = ["on", "off", "status"])]
-        mode: String,
-    },
     /// Print the project's live indexing progress: the running job's phase and counts, pending and queued jobs, and pause state.
     Progress,
     /// Read, retry or cancel one job by its ID.
@@ -286,16 +287,6 @@ enum Command {
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
 enum AdminCommand {
-    /// Open AIRK Admin in this computer's default browser.
-    ///
-    /// Needs a local graphical session (refused over SSH).
-    Open {
-        /// The service's control directory (default: --service-runtime-dir, else the installation's).
-        #[arg(long)]
-        runtime_dir: Option<PathBuf>,
-        #[command(flatten)]
-        page: AdminPage,
-    },
     /// Print the local AIRK Admin bookmark.
     Url {
         /// The service's control directory (default: --service-runtime-dir, else the installation's).
@@ -318,36 +309,11 @@ struct AdminPage {
     /// Open the index library from an index action.
     #[arg(long = "show-index", requires = "page")]
     _show_index: Option<String>,
-    /// Open this project space (`prj_…`).
-    #[arg(long = "show-set", requires = "page")]
-    show_set: Option<airk_core::index_catalog::QueryProjectId>,
 }
 
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
 enum AgentsCommand {
-    /// Read the canonical agent settings and revision.
-    Settings {
-        #[arg(long)]
-        runtime_dir: Option<PathBuf>,
-        /// Read a named profile or repository section instead of the global view.
-        #[arg(long, default_value = "")]
-        section: String,
-    },
-    /// Apply revision-checked agent settings from a JSON request on standard input.
-    SettingsApply {
-        #[arg(long)]
-        runtime_dir: Option<PathBuf>,
-    },
-    /// Read or change the Workbench loopback saved-record policy from the owner CLI.
-    RecordDisclosure {
-        /// The service's control directory.
-        #[arg(long)]
-        runtime_dir: Option<PathBuf>,
-        /// Local programs running as you can read saved records when full text is enabled.
-        #[arg(long, action = clap::ArgAction::Set)]
-        full_text: Option<bool>,
-    },
     /// Read the local HTTPS endpoint agents use (URL and TLS issuer); no token is needed (U110).
     Endpoint {
         /// The service's control directory (default: --service-runtime-dir, else the installation's).
@@ -364,7 +330,11 @@ enum AgentsCommand {
         #[arg(long)]
         user: bool,
         /// The project folder (default: the current directory).
-        #[arg(long)]
+        #[arg(
+            id = "agent-project-folder",
+            long = "project-folder",
+            value_name = "PROJECT"
+        )]
         project: Option<PathBuf>,
         #[arg(long, default_value = "airk")]
         server_key: String,
@@ -375,7 +345,7 @@ enum AgentsCommand {
         #[arg(long)]
         runtime_dir: Option<PathBuf>,
         /// A project folder to check (repeatable; default: the current directory).
-        #[arg(long = "project")]
+        #[arg(long = "project-folder")]
         projects: Vec<PathBuf>,
         /// Leave this user's agent configuration files out.
         #[arg(long)]
@@ -397,7 +367,11 @@ enum AgentsCommand {
         #[arg(long)]
         user: bool,
         /// The project folder (default: the current directory).
-        #[arg(long)]
+        #[arg(
+            id = "agent-project-folder",
+            long = "project-folder",
+            value_name = "PROJECT"
+        )]
         project: Option<PathBuf>,
         #[arg(long, default_value = "airk")]
         server_key: String,
@@ -406,7 +380,7 @@ enum AgentsCommand {
         #[arg(long = "scope")]
         configured_scope: Option<String>,
         /// Unused since U110 (no credential helper is written).
-        #[arg(long)]
+        #[arg(long = "client-executable")]
         airkctl: Option<PathBuf>,
     },
     /// Rewrite AIRK entries that name another endpoint or still carry legacy credential
@@ -420,17 +394,17 @@ enum AgentsCommand {
         #[arg(long)]
         connection_id: Option<airk_core::identity::Incarnation>,
         /// A project folder to check (repeatable; default: the current directory).
-        #[arg(long = "project")]
+        #[arg(long = "project-folder")]
         projects: Vec<PathBuf>,
         /// Leave this user's agent configuration files out.
         #[arg(long)]
         no_user: bool,
         /// Unused since U110 (no credential helper is written).
-        #[arg(long)]
+        #[arg(long = "client-executable")]
         airkctl: Option<PathBuf>,
     },
     /// AIRK's hooks in a client's user-level configuration: install (also done by connect), repair
-    /// (rewrite existing entries to the installed airkctl and current limits; the installer runs
+    /// (rewrite existing entries to the installed airk and current limits; the installer runs
     /// it), remove or status. Without --client, install is Claude Code's and the others run for
     /// Claude Code, Codex and Copilot.
     Hooks {
@@ -442,7 +416,7 @@ enum AgentsCommand {
         /// settings.json, read by its CLI and VS Code).
         #[arg(long, value_parser = ["claude", "codex", "copilot"])]
         client: Option<String>,
-        /// Write this airkctl's own path instead of the installed airkctl's (a development build).
+        /// Write this airk's own path instead of the installed airk's (a development build).
         #[arg(long)]
         development: bool,
     },
@@ -484,7 +458,7 @@ enum AgentsCommand {
         #[arg(long = "entry", value_parser = parse_agent_entry, conflicts_with = "connection_id")]
         entries: Vec<crate::agents::config::Entry>,
         /// A project folder to check (repeatable; default: the current directory).
-        #[arg(long = "project")]
+        #[arg(long = "project-folder")]
         projects: Vec<PathBuf>,
         /// Leave this user's agent configuration files out.
         #[arg(long)]
@@ -588,7 +562,7 @@ enum UsageCommand {
     /// Delete recorded usage for the project.
     Clear,
     /// Set the recording mode: disabled, aggregates_only or diagnostic_events.
-    #[command(name = "configure", alias = "set")]
+    #[command(name = "configure")]
     Set {
         #[arg(long, value_parser = ["disabled", "aggregates_only", "diagnostic_events"])]
         mode: String,
@@ -627,17 +601,13 @@ enum UsageCommand {
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
 enum RequestsCommand {
-    /// Save a configuration request for a project from a draft --file, without submitting it.
+    /// Save a configuration request for --service-project from a draft --file, without submitting it.
     PrepareConfiguration {
-        #[arg(long)]
-        project: ProjectBinding,
         #[arg(long)]
         file: PathBuf,
     },
-    /// Save a job request (--kind index, inspect, reconcile, vectors, model_setup, verify, recover or maintain).
+    /// Save a job request for --service-project (--kind index, inspect, reconcile, vectors, model_setup, verify, recover or maintain).
     Prepare {
-        #[arg(long)]
-        project: ProjectBinding,
         #[arg(long, default_value = "index", value_parser = ["index", "inspect", "reconcile", "vectors", "model_setup", "verify", "recover", "maintain"])]
         kind: String,
     },
@@ -704,8 +674,8 @@ enum ServiceCommand {
     /// Remove this AIRK Service installation through its signed setup step: stop the service,
     /// remove login startup, the certificate trust an older HTTPS build added, and the install pointer and record.
     ///
-    /// Index data, service state, cache and logs are kept unless --purge-indexes. airkctl hands
-    /// the work to setup and exits; `airkctl service status` and the printed receipt report the
+    /// Index data, service state, cache and logs are kept unless --purge-indexes. airk hands
+    /// the work to setup and exits; `airk service status` and the printed receipt report the
     /// outcome. On Windows, Settings > Apps > AIRK Service also removes the program files.
     Uninstall {
         /// Confirm the uninstall without an interactive prompt.
@@ -768,19 +738,15 @@ enum ServiceCommand {
     },
     /// Print the canonical registration for --root/--data-dir/--collection, including its binding. Read-only.
     PrepareRegistration,
-    /// Prepare a guarded configuration request for a project; submit it with `requests retry`.
+    /// Prepare a guarded configuration request for --service-project; submit it with `requests retry`.
     PrepareConfiguration {
         #[arg(long)]
         runtime_dir: PathBuf,
-        #[arg(long)]
-        project: ProjectBinding,
     },
-    /// Create the reserved index storage for an already reserved project (owner-only on Unix).
+    /// Create reserved index storage for --service-project (owner-only on Unix).
     PrepareStorage {
         #[arg(long)]
         runtime_dir: PathBuf,
-        #[arg(long)]
-        project: ProjectBinding,
     },
     /// Saved client requests: list, prepare, retry or forget by nonce.
     Requests {
@@ -890,20 +856,13 @@ enum ScopeCommand {
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
 enum ToolsCommand {
-    /// List the connection's unified tools; --json includes complete schemas and annotations.
+    /// List the connection's unified tools; --output json includes complete schemas and annotations.
     ///
     /// Agents on the HTTPS endpoint see read tools that take index_ids, index_set_ids or workspace,
     /// plus list_scopes (U110).
-    List {
-        #[arg(long)]
-        json: bool,
-    },
+    List,
     /// Show a tool's description, input schema, defaults and argument template.
-    Help {
-        tool: String,
-        #[arg(long)]
-        json: bool,
-    },
+    Help { tool: String },
     /// Invoke an MCP tool and print its unchanged result envelope as JSON.
     ///
     /// --index and --set read whole indexes and index sets (id, exact name or unique
@@ -1012,7 +971,7 @@ fn fail(cx: &mut Context, line: &ErrorLine) -> u8 {
             "{}",
             serde_json::to_string(line).unwrap_or_else(|_| "{}".into())
         ),
-        Output::Text => writeln!(cx.io.stderr, "airkctl: {}", line.message),
+        Output::Text => writeln!(cx.io.stderr, "{CLI_NAME}: {}", line.message),
     };
     line.class.code()
 }
@@ -1059,6 +1018,7 @@ fn print_json(cx: &mut Context, value: &Value) -> u8 {
 struct Selection {
     control: Option<PathBuf>,
     project: Option<ProjectBinding>,
+    catalog_project: Option<airk_core::index_catalog::QueryProjectId>,
     /// `--root`, `--data-dir` and `--collection` for a project named by its folder.
     root: PathBuf,
     data_dir: Option<PathBuf>,
@@ -1109,7 +1069,7 @@ fn version(cx: &mut Context) -> u8 {
         },
         Output::Text => writeln!(
             cx.io.stdout,
-            "airkctl {VERSION} ({PRODUCT})\nI2 contract {I2_CONTRACT}; I1 protocol {}\ninstallation: {}",
+            "airk {VERSION} ({PRODUCT})\nI2 contract {I2_CONTRACT}; I1 protocol {}\ninstallation: {}",
             document.i1_protocol,
             match document.installation.state {
                 InstallationState::Complete => "complete",
@@ -1123,14 +1083,11 @@ fn version(cx: &mut Context) -> u8 {
 }
 
 fn catalog(cx: &mut Context, selection: &Selection, action: ToolsCommand) -> u8 {
-    let (detail, json) = match action {
-        ToolsCommand::List { json } => (
-            ToolsCatalogDetail::List {
-                schemas: json || cx.output == Output::Json,
-            },
-            json,
-        ),
-        ToolsCommand::Help { tool, json } => (ToolsCatalogDetail::Help { tool }, json),
+    let detail = match action {
+        ToolsCommand::List => ToolsCatalogDetail::List {
+            schemas: cx.output == Output::Json,
+        },
+        ToolsCommand::Help { tool } => ToolsCatalogDetail::Help { tool },
         ToolsCommand::Call { .. } | ToolsCommand::Shell => {
             unreachable!("calls and the console are not catalog reads")
         }
@@ -1153,13 +1110,13 @@ fn catalog(cx: &mut Context, selection: &Selection, action: ToolsCommand) -> u8 
         ControlResponse::Failure { code } if code == "unknown_tool" => {
             let name = help.unwrap_or_default();
             let mut line = crate::service::refusal(&ControlResponse::Failure { code });
-            line.message = format!("Unknown MCP tool '{name}'. Use 'airkctl tools list'.");
+            line.message = format!("Unknown MCP tool '{name}'. Use 'airk tools list'.");
             return fail(cx, &line);
         }
         ControlResponse::ToolCallFailed { message } => return operation_failed(cx, message),
         other => return fail(cx, &crate::service::refusal(&other)),
     };
-    if json || cx.output == Output::Json {
+    if cx.output == Output::Json {
         let result = writeln!(cx.io.stdout, "{document}");
         return written(cx, result);
     }
@@ -1196,7 +1153,7 @@ fn resolve_call(
     tool: &str,
 ) -> Result<(PathBuf, ToolSelection), u8> {
     let explicit = selection.tool_selection();
-    if !matches!(explicit, ToolSelection::Unselected) || matches!(tool, "airk_help" | "help") {
+    if matches!(tool, "airk_help" | "help") {
         return Ok((control(cx, selection)?, explicit));
     }
     if let Some(route) = cx.io.window.as_deref() {
@@ -1205,6 +1162,9 @@ fn resolve_call(
             lease: route.lease.clone(),
         };
         return Ok((control(cx, selection)?, routed));
+    }
+    if !matches!(explicit, ToolSelection::Unselected) {
+        return Ok((control(cx, selection)?, explicit));
     }
     let (control, registration) = project_for(cx, selection)?;
     Ok((
@@ -1363,7 +1323,7 @@ fn running(
                     ExitClass::IncompatiblePair,
                     "pair_mismatch",
                     false,
-                    "This airkctl is not the installation's airkctl; use the installed one.",
+                    "This airk is not the installation's airk; use the installed one.",
                 ));
             }
             crate::start::start_with(&found.airk, control, VERSION, mode).map(|_| ())
@@ -1496,10 +1456,11 @@ fn registration_command(cx: &mut Context, selection: Selection, action: ServiceC
                 Err(line) => fail(cx, &line),
             }
         }
-        ServiceCommand::PrepareConfiguration {
-            runtime_dir,
-            project,
-        } => {
+        ServiceCommand::PrepareConfiguration { runtime_dir } => {
+            let project = match required_service_project(cx, &selection) {
+                Ok(project) => project,
+                Err(code) => return code,
+            };
             let draft = match read_draft(cx, None) {
                 Ok(draft) => draft,
                 Err(line) => return fail(cx, &line),
@@ -1509,13 +1470,16 @@ fn registration_command(cx: &mut Context, selection: Selection, action: ServiceC
                 Err(line) => fail(cx, &line),
             }
         }
-        ServiceCommand::PrepareStorage {
-            runtime_dir,
-            project,
-        } => match crate::registration::prepare_storage(&runtime_dir, VERSION, project) {
-            Ok(registration) => json_line(cx, &registration),
-            Err(line) => fail(cx, &line),
-        },
+        ServiceCommand::PrepareStorage { runtime_dir } => {
+            let project = match required_service_project(cx, &selection) {
+                Ok(project) => project,
+                Err(code) => return code,
+            };
+            match crate::registration::prepare_storage(&runtime_dir, VERSION, project) {
+                Ok(registration) => json_line(cx, &registration),
+                Err(line) => fail(cx, &line),
+            }
+        }
         _ => ExitClass::Internal.code(),
     }
 }
@@ -1567,7 +1531,16 @@ fn project_control(
         Ok(found) => found,
         Err(code) => return code,
     };
-    match crate::service::request(&control, method(registration.binding), VERSION) {
+    index_control_request(cx, &control, method(registration.binding), None)
+}
+
+fn index_control_request(
+    cx: &mut Context,
+    control: &Path,
+    method: ControlMethod,
+    instance: Option<airk_core::identity::Incarnation>,
+) -> u8 {
+    match crate::service::request_fenced(control, method, VERSION, instance) {
         Ok(response) => print_control(cx, &response),
         Err(mut line) => {
             if line.class == ExitClass::Internal {
@@ -1626,7 +1599,7 @@ fn job(cx: &mut Context, selection: Selection, kind: airk_core::service::JobKind
     };
     let _ = writeln!(
         cx.io.stderr,
-        "Saved CLI request {nonce}; use 'airkctl service requests --runtime-dir <control> list/retry' for uncertain outcomes."
+        "Saved CLI request {nonce}; use 'airk service requests --runtime-dir <control> list/retry' for uncertain outcomes."
     );
     let response = match crate::journal::submit(&control, VERSION, nonce) {
         Ok(response) => response,
@@ -1959,10 +1932,7 @@ fn explorer_command(cx: &mut Context, selection: Selection, action: ExplorerComm
 impl AgentsCommand {
     fn runtime_dir(&self) -> Option<PathBuf> {
         match self {
-            AgentsCommand::Settings { runtime_dir, .. }
-            | AgentsCommand::SettingsApply { runtime_dir }
-            | AgentsCommand::RecordDisclosure { runtime_dir, .. }
-            | AgentsCommand::Endpoint { runtime_dir }
+            AgentsCommand::Endpoint { runtime_dir }
             | AgentsCommand::Manual { runtime_dir, .. }
             | AgentsCommand::List { runtime_dir, .. }
             | AgentsCommand::Connect { runtime_dir, .. }
@@ -2006,7 +1976,7 @@ fn project_folders(projects: &[PathBuf]) -> Result<Vec<PathBuf>, ErrorLine> {
         .collect()
 }
 
-/// The `airkctl` that written credential helpers name (U92): this executable.
+/// The `airk` that written credential helpers name (U92): this executable.
 fn this_airkctl() -> Result<PathBuf, ErrorLine> {
     std::env::current_exe()
         .and_then(|path| path.canonicalize())
@@ -2016,32 +1986,25 @@ fn this_airkctl() -> Result<PathBuf, ErrorLine> {
 
 /// `admin open|url` (split Phase 5): A1 over the owner pipe.
 fn admin_command(cx: &mut Context, selection: Selection, action: AdminCommand) -> u8 {
-    let (AdminCommand::Open { runtime_dir, page } | AdminCommand::Url { runtime_dir, page }) =
-        &action;
+    let AdminCommand::Url { runtime_dir, page } = action;
     let screen = page.page.as_deref();
-    let project = page.show_set;
-    let control = match runtime_dir.clone().or(selection.control) {
+    let project = selection.catalog_project;
+    let control = match runtime_dir.or(selection.control) {
         Some(control) => control,
         None => match installed(cx) {
             Ok(verified) => PathBuf::from(&verified.record.locations.state),
             Err(code) => return code,
         },
     };
-    match action {
-        AdminCommand::Url { .. } => match crate::admin::url(&control, VERSION, project, screen) {
-            Ok(url) => match cx.output {
-                Output::Json => json_line(cx, &serde_json::json!({ "url": url })),
-                Output::Text => {
-                    let result = writeln!(cx.io.stdout, "{url}");
-                    written(cx, result)
-                }
-            },
-            Err(line) => fail(cx, &line),
+    match crate::admin::url(&control, VERSION, project, screen) {
+        Ok(url) => match cx.output {
+            Output::Json => json_line(cx, &serde_json::json!({ "url": url })),
+            Output::Text => {
+                let result = writeln!(cx.io.stdout, "{url}");
+                written(cx, result)
+            }
         },
-        AdminCommand::Open { .. } => match crate::admin::open(&control, VERSION, project, screen) {
-            Ok(_) => 0,
-            Err(line) => fail(cx, &line),
-        },
+        Err(line) => fail(cx, &line),
     }
 }
 
@@ -2095,32 +2058,17 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
         |projects: &[PathBuf], user: bool| -> Result<(Vec<PathBuf>, PathBuf, bool), ErrorLine> {
             let airkctl = match &helper {
                 Some(path) if path.is_absolute() => plain(path.clone()),
-                Some(_) => return Err(crate::registration::failed("--airkctl must be absolute")),
+                Some(_) => {
+                    return Err(crate::registration::failed(
+                        "--client-executable must be absolute",
+                    ));
+                }
                 None => this_airkctl()?,
             };
             Ok((project_folders(projects)?, airkctl, user))
         };
     let result = match &action {
         AgentsCommand::Endpoint { .. } => crate::agents::endpoint(&control, VERSION),
-        AgentsCommand::Settings { section, .. } => agent_settings(
-            &control,
-            ControlMethod::AgentSettings {
-                section: section.clone(),
-            },
-        ),
-        AgentsCommand::SettingsApply { .. } => {
-            let request = bounded(cx.io.stdin, airk_core::service::MAX_FRAME_BYTES as u64)
-                .and_then(|bytes| {
-                    serde_json::from_slice(&bytes)
-                        .map_err(|error| crate::registration::failed(&error.to_string()))
-                });
-            request.and_then(|request| {
-                agent_settings(&control, ControlMethod::AgentSettingsApplyOwner { request })
-            })
-        }
-        AgentsCommand::RecordDisclosure { full_text, .. } => {
-            record_disclosure(&control, *full_text)
-        }
         AgentsCommand::Manual {
             client,
             user,
@@ -2415,6 +2363,32 @@ fn settings_command(
         },
         None => UsageDocumentRead::Settings { view },
     };
+    if cx.io.window.is_some() {
+        return fail(cx, &scope_selection::catalog_scope_error());
+    }
+    if selection.catalog_project.is_some() {
+        let scope =
+            match scope_selection::catalog(cx, &selection, &crate::workbench::ReadScope::default())
+            {
+                Ok(scope) => scope,
+                Err(error) => return fail(cx, &error),
+            };
+        let [index] = scope.indexes.as_slice() else {
+            return fail(cx, &workbench::single_index_required());
+        };
+        return match crate::service::request_fenced(
+            &scope.control,
+            ControlMethod::UsageDocument {
+                project: index.backing.binding,
+                read,
+            },
+            VERSION,
+            Some(scope.instance),
+        ) {
+            Ok(response) => usage_document_response(cx, response),
+            Err(error) => fail(cx, &error),
+        };
+    }
     usage_document(cx, &selection, read)
 }
 
@@ -2488,6 +2462,18 @@ fn import_preview(cx: &mut Context, file: &Path, collection: &str) -> u8 {
     }
 }
 
+fn required_service_project(cx: &mut Context, selection: &Selection) -> Result<ProjectBinding, u8> {
+    if selection.catalog_project.is_some() {
+        return Err(usage(
+            cx,
+            "This service command takes --service-project for its registration.",
+        ));
+    }
+    selection
+        .project
+        .ok_or_else(|| usage(cx, "This service command requires --service-project."))
+}
+
 /// `service requests …` (step 3c.3c), printing what `airk service requests`
 /// printed.
 fn requests(
@@ -2496,6 +2482,17 @@ fn requests(
     runtime_dir: Option<PathBuf>,
     action: RequestsCommand,
 ) -> u8 {
+    let project = if matches!(
+        &action,
+        RequestsCommand::PrepareConfiguration { .. } | RequestsCommand::Prepare { .. }
+    ) {
+        match required_service_project(cx, &selection) {
+            Ok(project) => Some(project),
+            Err(code) => return code,
+        }
+    } else {
+        None
+    };
     let control = match runtime_dir.or(selection.control) {
         Some(control) => control,
         None => match installed(cx) {
@@ -2508,7 +2505,9 @@ fn requests(
         written(cx, result)
     };
     match action {
-        RequestsCommand::PrepareConfiguration { project, file } => {
+        RequestsCommand::PrepareConfiguration { file } => {
+            let project =
+                project.expect("preparation registration checked before service discovery");
             let draft = match read_draft(cx, Some(&file)) {
                 Ok(draft) => draft,
                 Err(line) => return fail(cx, &line),
@@ -2540,7 +2539,9 @@ fn requests(
             },
             Err(error) => fail(cx, &error),
         },
-        RequestsCommand::Prepare { project, kind } => {
+        RequestsCommand::Prepare { kind } => {
+            let project =
+                project.expect("preparation registration checked before service discovery");
             let Ok(kind) = serde_json::from_value(serde_json::json!(kind)) else {
                 return usage(cx, "unknown job kind");
             };
@@ -2639,6 +2640,19 @@ fn call(
     arguments: Map<String, Value>,
     projection: ReadProjection,
 ) -> u8 {
+    if cx.io.window.is_some()
+        && (selection.project.is_some() || selection.catalog_project.is_some())
+        && !matches!(tool.as_str(), "airk_help" | "help")
+    {
+        return scope_selection::window_read(
+            cx,
+            selection,
+            tool,
+            arguments,
+            &crate::workbench::ReadScope::default(),
+            projection,
+        );
+    }
     let (control, selection) = match resolve_call(cx, selection, &tool) {
         Ok(resolved) => resolved,
         Err(code) => return code,
@@ -2657,7 +2671,23 @@ fn open_call(
     open: ToolSelection,
     projection: ReadProjection,
 ) -> u8 {
-    if selection.project.is_some() {
+    if cx.io.window.is_some() {
+        let ToolSelection::Open {
+            index_ids,
+            index_set_ids,
+            workspace,
+        } = open
+        else {
+            return fail(cx, &scope_selection::catalog_scope_error());
+        };
+        let scope = crate::workbench::ReadScope {
+            indexes: index_ids,
+            sets: index_set_ids,
+            workspace,
+        };
+        return scope_selection::window_read(cx, selection, tool, arguments, &scope, projection);
+    }
+    if selection.project.is_some() || selection.catalog_project.is_some() {
         return usage(
             cx,
             "--index, --set and --workspace cannot be combined with a project selection",
@@ -2775,26 +2805,35 @@ fn tool_call_response(cx: &mut Context, response: ControlResponse, local_help: b
     }
 }
 
-fn evidence(cx: &mut Context, mut selection: Selection, command: EvidenceCommand) -> u8 {
-    if let EvidenceCommand::Parse {
-        project: Some(project),
-        ..
-    } = &command
-    {
-        if selection
-            .project
-            .is_some_and(|selected| selected != *project)
-        {
-            return usage(cx, "conflicting project selections");
+fn evidence(cx: &mut Context, selection: Selection, mut command: EvidenceCommand) -> u8 {
+    let mut merged = match &mut command {
+        EvidenceCommand::Search { input, .. } => Some(("airk_search", std::mem::take(input))),
+        EvidenceCommand::Find { input, .. } => Some(("airk_find_code", std::mem::take(input))),
+        EvidenceCommand::Related { input, .. } => {
+            Some(("airk_related_code", std::mem::take(input)))
         }
-        selection.project = Some(*project);
+        _ => None,
+    };
+    if let Some((tool, input)) = &mut merged
+        && (input.args.is_some() || input.args_file.is_some())
+    {
+        let arguments =
+            match crate::tools::read_arguments(input.args.as_deref(), input.args_file.as_deref()) {
+                Ok(arguments) => arguments,
+                Err(error) => return usage(cx, &format!("{error:#}")),
+            };
+        return workbench::scoped_read(
+            cx,
+            selection,
+            tool,
+            arguments,
+            std::mem::take(&mut input.scope),
+        );
     }
     let (tool, arguments) = match crate::evidence::query(command) {
         Ok(query) => query,
         Err(error) => return usage(cx, &format!("{error:#}")),
     };
-    // The pre-split CLI passed the mapped arguments through the same bounded
-    // reader as `tools call --args`.
     let arguments = match serde_json::to_string(&arguments)
         .map_err(anyhow::Error::from)
         .and_then(|text| crate::tools::read_arguments(Some(&text), None))
@@ -2802,13 +2841,19 @@ fn evidence(cx: &mut Context, mut selection: Selection, command: EvidenceCommand
         Ok(arguments) => arguments,
         Err(error) => return usage(cx, &format!("{error:#}")),
     };
-    call(
-        cx,
-        &selection,
-        tool.into(),
-        arguments,
-        ReadProjection::Legacy,
-    )
+    if let Some((_, input)) = merged {
+        workbench::scoped_read(cx, selection, tool, arguments, input.scope)
+    } else if selection.catalog_project.is_some() {
+        workbench::scoped_read(cx, selection, tool, arguments, Default::default())
+    } else {
+        call(
+            cx,
+            &selection,
+            tool.into(),
+            arguments,
+            ReadProjection::Legacy,
+        )
+    }
 }
 
 /// The compact JSON line `airk service health|shutdown` printed.
@@ -2928,7 +2973,7 @@ fn installed(cx: &mut Context) -> Result<Box<crate::install::Verified>, u8> {
                 ExitClass::IncompatiblePair,
                 "pair_mismatch",
                 false,
-                "This airkctl is not the installation's airkctl; use the installed one.",
+                "This airk is not the installation's airk; use the installed one.",
             ),
         ));
     }
@@ -3570,14 +3615,27 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
 
 fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
     match command {
-        Command::Open { path } => {
+        Command::Open { path, page } => {
             let root = match window_control(cx, &selection) {
                 Ok(root) => root,
                 Err(code) => return code,
             };
-            match crate::admin::endpoint(&root, VERSION)
-                .and_then(|endpoint| crate::admin::open_path(&root, &endpoint, &path))
-            {
+            let opened = if let Some(path) = path {
+                if selection.catalog_project.is_some() {
+                    return usage(cx, "--path cannot be combined with --project.");
+                }
+                crate::admin::endpoint(&root, VERSION)
+                    .and_then(|endpoint| crate::admin::open_path(&root, &endpoint, &path))
+            } else {
+                crate::admin::open(
+                    &root,
+                    VERSION,
+                    selection.catalog_project,
+                    page.page.as_deref(),
+                )
+                .map(|_| ())
+            };
+            match opened {
                 Ok(()) => 0,
                 Err(error) => fail(cx, &error),
             }
@@ -3593,7 +3651,6 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
             }
         }
         Command::Feedback => feedback::run(cx),
-        Command::Records { action } => workbench::records_entry(cx, selection, action),
         Command::Workbench { launch, action, .. } => {
             workbench::enter(cx, selection, launch, action)
         }
@@ -3639,36 +3696,29 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
                 Err(line) => fail(cx, &line),
             }
         }
-        Command::Settings {
-            view,
-            validate_file,
-        } => settings_command(cx, selection, view, validate_file),
+        Command::Settings { action } => workbench::settings::run(cx, selection, action),
+        Command::Records { action } => workbench::records(cx, selection, action),
+        Command::Scoring { action } => workbench::scoring(cx, &selection, action),
+        Command::General(action) => workbench::general(cx, selection, *action),
         Command::Configure { file, stdin: _ } => configure_command(cx, selection, file),
         Command::Usage { action } => usage_command(cx, selection, action),
-        Command::Index { full: true } => usage(
+        Command::Index {
+            action: Some(action),
+            ..
+        } => workbench::index(cx, selection, action),
+        Command::Index {
+            full: true,
+            action: None,
+        } => usage(
             cx,
             "full rebuilds require a guarded maintenance preview and separate approval; use Service Console or typed service RPC",
         ),
-        Command::Index { full: false } => job(cx, selection, airk_core::service::JobKind::Index),
+        Command::Index {
+            full: false,
+            action: None,
+        } => job(cx, selection, airk_core::service::JobKind::Index),
         Command::SetupModel => job(cx, selection, airk_core::service::JobKind::ModelSetup),
         Command::Inspect => job(cx, selection, airk_core::service::JobKind::Inspect),
-        Command::Pause => project_control(cx, selection, |project| ControlMethod::Pause {
-            project,
-            paused: true,
-        }),
-        Command::Resume => project_control(cx, selection, |project| ControlMethod::Pause {
-            project,
-            paused: false,
-        }),
-        Command::Watch { mode } if mode == "status" => {
-            project_control(cx, selection, |project| ControlMethod::Watch { project })
-        }
-        Command::Watch { mode } => project_control(cx, selection, move |project| {
-            ControlMethod::ConfigureWatch {
-                project,
-                enabled: mode == "on",
-            }
-        }),
         Command::Progress => {
             project_control(cx, selection, |project| ControlMethod::Progress { project })
         }
@@ -3734,16 +3784,9 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
 /// The output mode, read before parsing so an argument error can honor it.
 fn requested_output(arguments: &[OsString]) -> Output {
     let mut iterator = arguments.iter().filter_map(|argument| argument.to_str());
-    let mut workbench = false;
     while let Some(argument) = iterator.next() {
         if argument == "--" {
             break;
-        }
-        if argument == "workbench" {
-            workbench = true;
-        }
-        if workbench && argument == "--json" {
-            return Output::Json;
         }
         if argument == "--output" {
             if iterator.next() == Some("json") {
@@ -3756,7 +3799,7 @@ fn requested_output(arguments: &[OsString]) -> Output {
     Output::Text
 }
 
-/// Run one `airkctl` command line (the program name first) and return its
+/// Run one `airk` command line (the program name first) and return its
 /// I2 exit code.
 /// Every visible command's long help keyed by its path (`""` is the root):
 /// the catalog the service embeds for `airk_help command=…` (contracts C11a).
@@ -3771,9 +3814,9 @@ pub fn help_catalog() -> std::collections::BTreeMap<String, String> {
             .color(clap::ColorChoice::Never)
             .term_width(100)
             .bin_name(if name.is_empty() {
-                "airkctl".into()
+                CLI_NAME.into()
             } else {
-                format!("airkctl {name}")
+                format!("{CLI_NAME} {name}")
             });
         catalog.insert(name.clone(), command.render_long_help().to_string());
         for child in command
@@ -3835,7 +3878,7 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
                 ErrorKind::InvalidSubcommand => not_yet_served(&mut cx),
                 ErrorKind::MissingSubcommand
                 | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
-                    usage(&mut cx, "a command is required; run `airkctl version`")
+                    usage(&mut cx, "a command is required; run `airk version`")
                 }
                 _ => {
                     let rendered = error.render().to_string();
@@ -3850,15 +3893,15 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
             };
         }
     };
-    cx.output =
-        if cli.output == "json" || matches!(&cli.command, Command::Workbench { json: true, .. }) {
-            Output::Json
-        } else {
-            Output::Text
-        };
+    cx.output = if cli.output == "json" {
+        Output::Json
+    } else {
+        Output::Text
+    };
     let selection = Selection {
         control: cli.service_runtime_dir,
         project: cli.service_project,
+        catalog_project: cli.project,
         root: cli.root,
         data_dir: cli.data_dir,
         collection: cli.collection,
@@ -3869,10 +3912,32 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
     if !native_owner && matches!(&cli.command, Command::Feedback) {
         return feedback::interactive_required(&mut cx);
     }
-    if !native_owner
-        && (matches!(&cli.command, Command::Workbench { action, .. } if action.as_ref().is_none_or(crate::workbench::Command::needs_native_owner))
-            || matches!(&cli.command, Command::Records { action } if action.needs_native_owner()))
-    {
+    let requires_owner = match &cli.command {
+        Command::Workbench { action, .. } => action
+            .as_ref()
+            .is_none_or(crate::workbench::Command::needs_native_owner),
+        Command::General(action) => matches!(
+            action.as_ref(),
+            crate::workbench::GeneralCommand::Project { .. }
+        ),
+        Command::Scoring { .. } => true,
+        Command::Settings { action } => matches!(
+            action,
+            crate::workbench::SettingsCommand::Apply
+                | crate::workbench::SettingsCommand::ChildLimit { .. }
+                | crate::workbench::SettingsCommand::Tool { .. }
+        ),
+        Command::Records { action } => matches!(
+            action,
+            crate::workbench::RecordsCommand::Owner
+                | crate::workbench::RecordsCommand::Settings {
+                    action: crate::workbench::RecordSettingsCommand::Set { .. }
+                        | crate::workbench::RecordSettingsCommand::Disclosure { .. },
+                }
+        ),
+        _ => false,
+    };
+    if !native_owner && requires_owner {
         return fail(
             &mut cx,
             &ErrorLine::new(

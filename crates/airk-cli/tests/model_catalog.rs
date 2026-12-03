@@ -10,7 +10,7 @@ fn model_catalog_never_opens_collection_state_and_selects_shared_fp16() -> Resul
     let directory = tempfile::tempdir()?;
     let missing_root = directory.path().join("not-a-workspace");
     let missing_state = directory.path().join("not-created");
-    // airkctl asks the service for the catalog (M10); the service has no project.
+    // airk asks the service for the catalog (M10); the service has no project.
     let service = common::BareService::start();
     let output = common::ctl::Ctl::new()
         .arg("--service-runtime-dir")

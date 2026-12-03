@@ -14,8 +14,8 @@ use std::{
 fn directory(program: &OpenedDirectory, target: &Path) -> Result<Option<OpenedDirectory>> {
     endpoint::require_protected_parent_handle(program.as_file())?;
     ensure!(
-        target.is_absolute() && target.file_name() == Some(OsStr::new("airkctl.exe")),
-        "CLI alias target must be the canonical airkctl.exe"
+        target.is_absolute() && target.file_name() == Some(OsStr::new("airk.exe")),
+        "CLI alias target must be the canonical airk.exe"
     );
     let bin_path = target.parent().context("CLI target has no parent")?;
     ensure!(

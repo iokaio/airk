@@ -16,10 +16,10 @@ use std::{path::Path, time::Duration};
 /// How long an unknown epoch outcome is retried, as the CLI did.
 const EPOCH_BUDGET: Duration = Duration::from_secs(15);
 
-/// The guidance `airk` added to a source-change refusal, naming `airkctl`.
+/// The guidance `airk` added to a source-change refusal, naming `airk`.
 pub fn refusal_guidance(code: &str) -> Option<&'static str> {
     (code == "source_change_review_required").then_some(
-        "Review the Index's sources or retirement in Indexing, or prepare a CatalogSourceMutationDraft through 'airkctl service rpc'",
+        "Review the Index's sources or retirement in Indexing, or prepare a CatalogSourceMutationDraft through 'airk service rpc'",
     )
 }
 

@@ -47,7 +47,7 @@ pub(super) fn validate_alias(alias: &str) -> Result<()> {
     ensure!(
         !matches!(
             lower.as_str(),
-            "airk" | "airkctl" | "con" | "prn" | "aux" | "nul"
+            "airk" | "airkctl" | "airksvc" | "con" | "prn" | "aux" | "nul"
         ) && !(lower.len() == 4
             && (lower.starts_with("com") || lower.starts_with("lpt"))
             && lower.as_bytes()[3].is_ascii_digit()),
@@ -73,10 +73,10 @@ pub(super) fn launcher(target: &Path) -> Result<Vec<u8>> {
     #[cfg(windows)]
     {
         ensure!(
-            target.is_absolute() && target.file_name() == Some(std::ffi::OsStr::new("airkctl.exe")),
-            "CLI target must be canonical airkctl.exe"
+            target.is_absolute() && target.file_name() == Some(std::ffi::OsStr::new("airk.exe")),
+            "CLI target must be canonical airk.exe"
         );
-        Ok(b"@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset \"ERRORLEVEL=\"\r\n\"%~dp0airkctl.exe\" %*\r\nexit /b %errorlevel%\r\n".to_vec())
+        Ok(b"@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset \"ERRORLEVEL=\"\r\n\"%~dp0airk.exe\" %*\r\nexit /b %errorlevel%\r\n".to_vec())
     }
     #[cfg(not(windows))]
     {

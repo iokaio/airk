@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! U105/U110 open agent reads (`docs/split/open-agent-access.md` step 5,
 //! contracts §2.9): M3 `ToolSelection::Open` and the `list_scopes` tool.
-//! `airkctl tools call --index/--set` reaches [`response`] over the pipe; the
+//! `airk tools call --index/--set` reaches [`response`] over the pipe; the
 //! HTTPS local agent session reaches the same function in process (step 6),
 //! so both read through one path.
 //!
@@ -574,9 +574,9 @@ fn scope_required(workspace: Option<&str>) -> ControlResponse {
     // one (user decision, 27 November 2026).
     let message = match workspace {
         Some(workspace) => format!(
-            "This agent connection has no configured scope, and no default scope is stored for {workspace:?} or a folder containing it. Ask the user to run airkctl agents connect --scope <index set or index> for this agent, or to apply a search scope for that folder in the AIRK Explorer. From the CLI, pass --index or --set."
+            "This agent connection has no configured scope, and no default scope is stored for {workspace:?} or a folder containing it. Ask the user to run airk agents connect --scope <index set or index> for this agent, or to apply a search scope for that folder in the AIRK Explorer. From the CLI, pass --index or --set."
         ),
-        None => "This agent connection has no configured scope. Ask the user to run airkctl agents connect --scope <index set or index> for this agent, or to apply a search scope for its folder in the AIRK Explorer. From the CLI, pass --index or --set.".to_owned(),
+        None => "This agent connection has no configured scope. Ask the user to run airk agents connect --scope <index set or index> for this agent, or to apply a search scope for its folder in the AIRK Explorer. From the CLI, pass --index or --set.".to_owned(),
     };
     ControlResponse::ToolResult {
         result: airk_mcp::unified::failure(

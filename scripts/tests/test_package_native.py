@@ -290,9 +290,9 @@ class ArchiveContracts(unittest.TestCase):
 
 SPLIT_VERSION = "1.8.24"
 # Reviewed literal expectations (split_receipts.IMAGES is the code under test's roster).
-SPLIT_IMAGES = {"x86_64-unknown-linux-gnu": ("airk", "airkctl"),
-                "x86_64-pc-windows-msvc": ("airk.exe", "airkctl.exe"),
-                "aarch64-apple-darwin": ("AIRK.app/Contents/MacOS/airk", "AIRK.app/Contents/MacOS/airkctl")}
+SPLIT_IMAGES = {"x86_64-unknown-linux-gnu": ("airksvc", "airk"),
+                "x86_64-pc-windows-msvc": ("airksvc.exe", "airk.exe"),
+                "aarch64-apple-darwin": ("AIRK.app/Contents/MacOS/airksvc", "AIRK.app/Contents/MacOS/airk")}
 ADMIN_BLOCK = {"bundle_sha256": "4" * 64, "inventory_sha256": "3" * 64, "node": "v24.15.0", "npm": "11.6.2",
                "locks": {"packages/admin/package-lock.json": "9" * 64}}
 
@@ -331,7 +331,7 @@ def split_runtime(root, target, source, version=SPLIT_VERSION, admin=ADMIN_BLOCK
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
     digests = [package.sha256(root / name) if (root / name).is_file() else "0" * 64 for name in SPLIT_IMAGES[target]]
-    pair = {"schema": 3, "version": version, "os": os_name, "arch": arch, "airk_sha256": digests[0],
+    pair = {"schema": 4, "version": version, "os": os_name, "arch": arch, "airk_sha256": digests[0],
             "airkctl_sha256": digests[1], "i1_protocol": 1, "i2_contract": 1,
             "admin_inventory_sha256": admin["inventory_sha256"]}
     imports = {"schema": 1, "command": ["inspect", "airk"], "stdout": "fixture imports\n", "external_onnxruntime_imports": False}
@@ -348,7 +348,7 @@ def split_runtime(root, target, source, version=SPLIT_VERSION, admin=ADMIN_BLOCK
 def seal_split(root, pair, build):
     (root / "airk-runtime.json").write_text(json.dumps(pair), encoding="utf-8")
     (root / "airk-build.json").write_text(json.dumps(build), encoding="utf-8")
-    install = {"schema": 1, "version": pair["version"], "os": pair["os"], "arch": pair["arch"]}
+    install = {"schema": 2, "version": pair["version"], "os": pair["os"], "arch": pair["arch"]}
     (root / "airk-install.json").unlink(missing_ok=True)
     install["files"] = package.inventory(root)
     (root / "airk-install.json").write_text(json.dumps(install), encoding="utf-8")
@@ -417,7 +417,7 @@ class SplitPairContracts(unittest.TestCase):
 
     def test_split_pair_refuses_a_missing_image_including_airkctl_without_airk(self):
         target = "x86_64-pc-windows-msvc"
-        for present, missing in ((("airkctl.exe",), "airk.exe"), (("airk.exe",), "airkctl.exe")):
+        for present, missing in ((("airk.exe",), "airksvc.exe"), (("airksvc.exe",), "airk.exe")):
             with self.subTest(missing=missing), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 split_runtime(root, target, self.source, images=present)
@@ -471,7 +471,7 @@ class SplitPairContracts(unittest.TestCase):
             receipt = package.split_candidate(common, files, executables, root, {"schema": 1, "profile": "fixture"})
             self.assertEqual(receipt["schema"], "airk-native-candidate/3")
             self.assertNotIn("vsix_target", receipt)
-            self.assertEqual((receipt["airk_sha256"], receipt["airkctl_sha256"]), (files["airk.exe"], files["airkctl.exe"]))
+            self.assertEqual((receipt["airk_sha256"], receipt["airkctl_sha256"]), (files["airksvc.exe"], files["airk.exe"]))
             self.assertEqual(receipt["admin_assets"], {"inventory_sha256": "3" * 64, "bundle_sha256": "4" * 64})
             self.assertEqual((receipt["i1_protocol"], receipt["i2_contract"]), (1, 1))
             with self.assertRaises(ValueError):
@@ -504,7 +504,7 @@ class LocalSigningAdmission(unittest.TestCase):
                     with patch.object(sys, "argv", argv), \
                             patch.object(package, "source_packaging_metadata", return_value={"version": "1.8.24", "rustc": "rustc fixture"}), \
                             patch.object(package, "runtime_builder", return_value=SimpleNamespace(source_identity=lambda: "fixture")), \
-                            patch.object(package, "validate_runtime", return_value=({}, ("airk.exe", "airkctl.exe"))), \
+                            patch.object(package, "validate_runtime", return_value=({}, ("airksvc.exe", "airk.exe"))), \
                             patch.object(package, "capture", return_value="a" * 40), \
                             patch.object(package.importlib.util, "spec_from_file_location", return_value=specification), \
                             patch.object(package.importlib.util, "module_from_spec", return_value=signer), self.assertRaises(ReachedSigning):

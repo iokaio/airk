@@ -100,7 +100,7 @@ fn modern_managed_origin_binds_exact_main_without_a_helper() -> Result<()> {
     );
     layout::initialize_managed(&root, Some(&state), RuntimeChannel::Stable, &reservation)?;
     verify_origin(&authority, &policy, &reservation.origin)?;
-    let main = policy.saved_executable();
+    let main = policy.saved_executable()?;
     let original = fs::read(&main)?;
     fs::write(&main, b"changed modern provider")?;
     assert!(verify_origin(&authority, &policy, &reservation.origin).is_err());
@@ -133,11 +133,11 @@ fn split_schema3_managed_origin_keeps_schema2_single_engine_and_binds_the_cli() 
     layout::initialize_managed(&root, Some(&state), RuntimeChannel::Stable, &reservation)?;
     verify_origin(&authority, &policy, &reservation.origin)?;
     let cli = if cfg!(windows) {
-        "airkctl.exe"
+        "airk.exe"
     } else if cfg!(target_os = "macos") {
-        "AIRK.app/Contents/MacOS/airkctl"
+        "AIRK.app/Contents/MacOS/airk"
     } else {
-        "airkctl"
+        "airk"
     };
     let original = fs::read(policy.source.join(cli))?;
     let retained = serde_json::to_value(&reservation.origin)?;
@@ -305,7 +305,7 @@ fn uninitialized_external_policy_refuses_before_callback_or_election() -> Result
     replace_json(&root, POLICY, &policy)?;
     let original_policy = fs::read(root.join(POLICY))?;
     let original_layout = fs::read(root.join("runtime-layout.json"))?;
-    let original_provider = fs::read(policy.saved_executable())?;
+    let original_provider = fs::read(policy.saved_executable()?)?;
     let called = std::cell::Cell::new(0);
     let error = tokio::runtime::Runtime::new()?
         .block_on(ensure_checked(&authority, None, || {
@@ -321,7 +321,7 @@ fn uninitialized_external_policy_refuses_before_callback_or_election() -> Result
     assert_eq!(called.get(), 0);
     assert_eq!(fs::read(root.join(POLICY))?, original_policy);
     assert_eq!(fs::read(root.join("runtime-layout.json"))?, original_layout);
-    assert_eq!(fs::read(policy.saved_executable())?, original_provider);
+    assert_eq!(fs::read(policy.saved_executable()?)?, original_provider);
     assert!(!state.join("control").exists());
     assert!(!root.join("selected.json").exists());
     assert!(!root.join("bootstrap.json").exists());
@@ -471,7 +471,7 @@ fn settled_missing_policy_recovers_saved_snapshot_and_stop_metadata_without_star
     drop(registry);
     drop(lease);
     let saved = snapshot::identity(&root)?;
-    assert_eq!(saved.executable, policy.saved_executable());
+    assert_eq!(saved.executable, policy.saved_executable()?);
     assert_eq!(saved.approval, policy.approval);
     let called = std::cell::Cell::new(0);
     let result = tokio::runtime::Runtime::new()?.block_on(
@@ -830,7 +830,7 @@ fn settled_managed_detach_preserves_reservation_and_external_owner_and_retries()
     )?;
     let layout_before = fs::read(root.join("runtime-layout.json"))?;
     let genesis_before = fs::read(origin.control.join("index-catalog-genesis.json"))?;
-    let provider_before = fs::read(policy.saved_executable())?;
+    let provider_before = fs::read(policy.saved_executable()?)?;
     let lease = ServiceLease::acquire(&origin.control)?;
     let runtime = tokio::runtime::Runtime::new()?;
     for _ in 0..2 {
@@ -846,7 +846,7 @@ fn settled_managed_detach_preserves_reservation_and_external_owner_and_retries()
             fs::read(origin.control.join("index-catalog-genesis.json"))?,
             genesis_before
         );
-        assert_eq!(fs::read(policy.saved_executable())?, provider_before);
+        assert_eq!(fs::read(policy.saved_executable()?)?, provider_before);
         assert!(require_unmanaged(&root).is_err());
         let error = runtime
             .block_on(ensure_running_locked(&authority))
@@ -895,7 +895,7 @@ fn settled_managed_detach_rejects_crossed_policy_and_resumes_missing_provider() 
     replace_json(&root, DETACH, &policy)?;
     fs::remove_file(root.join(POLICY))?;
     let retained = policy.source.join("retained-provider-main");
-    fs::rename(policy.saved_executable(), &retained)?;
+    fs::rename(policy.saved_executable()?, &retained)?;
     let before = fs::read(&retained)?;
     let reply = runtime.block_on(detach(&root))?;
     assert_eq!(reply["detached"], true);

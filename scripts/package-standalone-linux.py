@@ -3,7 +3,7 @@
 
 Split versions (split_receipts.split_version) package the AIRK Service pair: the
 `airk-native-candidate/3` runtime is placed in the split plan section 9.5 layout
-(bin/airkctl, service/airk, notices/) with `payload-inventory.json`
+(bin/airk, service/airksvc, notices/) with `payload-inventory.json`
 (`airk-service-payload/1`, setup_role CONTRACT.md) and installers/linux/install.sh.in,
 which verifies the payload and hands everything else to airk's private setup role.
 Earlier versions keep the pre-split CLI installer (installers/linux/presplit/).
@@ -24,9 +24,9 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGET = "x86_64-unknown-linux-gnu"
 MAX_INSTALLER_FILES = 2052
 MAX_INSTALLER_BYTES = 4_294_967_296 + (1 << 20)
-EXECUTABLE_ENTRIES = frozenset({"install.sh", "runtime/airk", "payload/service/airk", "payload/bin/airkctl"})
+EXECUTABLE_ENTRIES = frozenset({"install.sh", "runtime/airk", "payload/service/airksvc", "payload/bin/airk"})
 INVENTORY_SCHEMA = "airk-service-payload/1"
-SERVICE_IMAGES = {"airk": "service/airk", "airkctl": "bin/airkctl"}
+SERVICE_IMAGES = {"airk": "service/airksvc", "airkctl": "bin/airk"}
 PAIR_METADATA = frozenset({"airk-install.json", "airk-runtime.json", "airk-build.json"})
 LEGAL = frozenset({"LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"})
 # I4 `Signing::Linux` (docs/split/contracts.md section 5.3): unsigned, integrity from the record digest.
@@ -113,7 +113,7 @@ def candidate(directory):
     if (receipt["commit"] != native.capture("git", "rev-parse", "HEAD")
             and receipt["tree"] != native.capture("git", "rev-parse", "HEAD^{tree}")):
         raise ValueError("Native candidate source revision differs")
-    native.verify_archive(archive, receipt["payload"], ("airk", "airkctl") if split else "airk")
+    native.verify_archive(archive, receipt["payload"], ("airksvc", "airk") if split else "airk")
     return receipt, archive
 
 
@@ -129,10 +129,10 @@ def stage_runtime(archive, receipt, destination, *, cuda=None):
             path.parent.mkdir(parents=True, exist_ok=True)
             with zipped.open(info) as source, path.open("xb") as output:
                 shutil.copyfileobj(source, output, 1 << 20)
-            path.chmod(0o755 if name in ("airk", "airkctl") else 0o644)
+            path.chmod(0o755 if name in ("airksvc", "airk") else 0o644)
     options = {"cuda": cuda} if cuda is not None else {}
     files, executables = native.validate_runtime(destination, receipt["version"], TARGET, receipt["source"], **options)
-    expected = ("airk", "airkctl") if split_receipts().split_version(receipt["version"]) else ("airk",)
+    expected = ("airksvc", "airk") if split_receipts().split_version(receipt["version"]) else ("airk",)
     if files != receipt["payload"] or executables != expected or files.get("airk-install.json") != receipt.get("install_manifest_sha256"):
         raise ValueError("Staged Linux runtime differs from native candidate")
     return files
@@ -199,8 +199,8 @@ def write_installer(stage, archive, inventory, directory_name, *, runtime_source
 
 # Runtime image name -> section 9.5 program path, per platform. macOS keeps the signed AIRK.app
 # as it is (both images in Contents/MacOS); see layout_names.
-LAYOUT_IMAGES = {"linux": {"airk": "service/airk", "airkctl": "bin/airkctl"},
-                 "windows": {"airk.exe": "service/airk.exe", "airkctl.exe": "bin/airkctl.exe"},
+LAYOUT_IMAGES = {"linux": {"airksvc": "service/airksvc", "airk": "bin/airk"},
+                 "windows": {"airksvc.exe": "service/airksvc.exe", "airk.exe": "bin/airk.exe"},
                  "macos": {}}
 
 
@@ -256,7 +256,7 @@ def payload_inventory(layout, version, admin_assets, target=TARGET, executables=
     """`airk-service-payload/1` over every placed file (setup_role CONTRACT.md); the macOS
     packager passes its own executables and signing claim."""
     files = {}
-    for item in sorted(layout.rglob("*")):
+    for item in sorted(layout.rglob("*"), key=lambda path: path.relative_to(layout).parts):
         if item.is_symlink() or not (item.is_file() or item.is_dir()):
             raise ValueError("Linked or special service layout entry")
         if item.is_file():
@@ -380,7 +380,7 @@ def package_service(receipt, archive, native_directory, output, stage, publish, 
         if runtime != runtime.resolve(strict=True):
             raise ValueError("Verified runtime directory is redirected")
         runtime_files, executable = native.validate_runtime(runtime, receipt["version"], TARGET, receipt["source"], **options)
-        if (runtime_files != receipt["payload"] or executable != ("airk", "airkctl")
+        if (runtime_files != receipt["payload"] or executable != ("airksvc", "airk")
                 or runtime_files["airk-install.json"] != receipt["install_manifest_sha256"]):
             raise ValueError("Verified runtime differs from the original native archive")
         inventory, count, runtime_sources = verified_runtime_layout(
@@ -390,7 +390,7 @@ def package_service(receipt, archive, native_directory, output, stage, publish, 
     values = {"VERSION": receipt["version"], "ARCHIVE_NAME": archive_name, "DIRECTORY_NAME": directory_name,
               "PAYLOAD_FILE_COUNT": count, "PAYLOAD_SUMS_SHA256": native.sha256(stage / "payload.sha256"),
               "INVENTORY_SHA256": native.sha256(stage / "payload/payload-inventory.json"),
-              "AIRK_SHA256": inventory["files"]["service/airk"]["sha256"]}
+              "AIRK_SHA256": inventory["files"]["service/airksvc"]["sha256"]}
     (stage / "install.sh").write_text(render_template("install.sh.in", values), encoding="utf-8", newline="\n")
     (stage / "README.txt").write_text(render_template("README.txt.in", values), encoding="utf-8", newline="\n")
     (stage / "install.sh").chmod(0o755)

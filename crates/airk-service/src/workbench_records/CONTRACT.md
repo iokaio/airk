@@ -44,7 +44,7 @@ establish exact provenance, the response discloses partial or unavailable
 coverage. An observed open of the same location removes that lead.
 
 The verified owner can inspect and change the saved-work loopback setting
-with airkctl agents record-disclosure. Omit flags to read. Pass
+with airk records settings disclosure. Omit flags to read. Pass
 --full-text true or --full-text false to change it. Every response includes the
 local-program warning. [Persisted setting](READ_POLICY_CONTRACT.md)
 
@@ -81,7 +81,7 @@ available. Command, console and vendor text are omitted.
 
 The verified I1 owner submits `WorkbenchRecordsOwner` with one closed
 `request` action. The browser and MCP cannot call this method. CLI and
-VS Code use the same private method. `airkctl workbench records owner
+VS Code use the same private method. `airk records owner
 --json` reads the request JSON on stdin. In VS Code open the same JSON in
 the editor and choose **AIRK: Run Workbench Record Request**. File operands
 are explicit absolute local paths. Export publishes a new private file

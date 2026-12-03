@@ -112,7 +112,12 @@ def production_roster(root, native):
     parser = read_json(root, "crates/airk-mcp/src/help/cli_commands.json")
     if native["cliCommands"] != parser:
         raise ValueError("Native Help command reference differs from the emitted client parser")
-    cli = [path for path in parser if path.split(" ", 1)[0] in {"workbench", "records"}]
+    workbench_cli_roots = {
+        "citation", "feedback", "find", "help", "index", "project", "records", "related",
+        "result", "scoring", "search", "settings", "trail", "workbench",
+    }
+    cli = [path for path in parser if path.split(" ", 1)[0] in workbench_cli_roots
+           or path in {"service", "service status"}]
     return {
         "vscode_command": commands, "vscode_screen": view, "vscode_action": actions,
         "management_command": management_commands, "management_screen": management_screens,

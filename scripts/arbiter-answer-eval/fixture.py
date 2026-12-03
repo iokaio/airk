@@ -362,7 +362,7 @@ def image_sha256(entry):
 def image_pins(image):
     record = read_json(image / "images.json")
     service = {"path": str(image / "airk-service-fixture.exe"), "sha256": image_sha256(record["service"])}
-    cli = {"path": str(image / "airkctl.exe"), "sha256": image_sha256(record["cli"])}
+    cli = {"path": str(image / "airk.exe"), "sha256": image_sha256(record["cli"])}
     pin(service)
     pin(cli)
     return {"label": record["label"], "images_json": {"path": str(image / "images.json"),

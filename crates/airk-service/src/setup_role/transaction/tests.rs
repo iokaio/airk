@@ -23,7 +23,7 @@ fn fixture(fresh: bool) -> Result<Fixture> {
     let authority = root.join("install-pointer");
     airk_ipc::endpoint::prepare_root(&authority)?;
     let literal: Value = serde_json::from_str(include_str!(
-        "../../../../../fixtures/split/i4/i4_cases.json"
+        "../../../../../fixtures/split/i4/i4_records_2.json"
     ))?;
     let mut record: Value = serde_json::from_str(literal["records"][0]["text"].as_str().unwrap())?;
     for role in ["program", "data", "state", "cache", "logs"] {
@@ -34,6 +34,8 @@ fn fixture(fresh: bool) -> Result<Fixture> {
     }
     if cfg!(unix) {
         record["signing"] = json!({"platform":"linux","signed":false,"integrity":"record-sha256"});
+        record["executables"]["airk"]["path"] = json!("service/airksvc");
+        record["executables"]["airkctl"]["path"] = json!("bin/airk");
     }
     let original_record: InstallRecord = serde_json::from_value(record)?;
     let mut pointer: Value =
@@ -288,6 +290,14 @@ fn headless_upgrade_alias_opt_out(
     let mut f = fixture(false)?;
     f.original.record.version = "1.8.211".into();
     f.original.record.installed_by.installer = installer;
+    if installer == Installer::Portable {
+        for executable in [
+            &mut f.original.record.executables.airk,
+            &mut f.original.record.executables.airkctl,
+        ] {
+            executable.path = executable.path.rsplit_once('/').unwrap().1.to_owned();
+        }
+    }
     f.original.pointer.version = f.original.record.version.clone();
     let predecessor = canonical(&f.original.record);
     f.original.pointer.record_sha256 = files::digest_bytes(&predecessor);
@@ -859,8 +869,8 @@ fn moved_program_retains_original_inventory_before_any_cleanup_and_resumes_witho
     assert_eq!(prior.record, f.original.record);
     let bytes = serde_json::to_vec(&json!({
         "schema":"airk-service-payload/1","version":"1.9.0","channel":"stable","target":"x86_64-pc-windows-msvc",
-        "executables":{"airk":"airk.exe","airkctl":"airkctl.exe"},
-        "files":{"airk.exe":{"sha256":"11".repeat(32),"bytes":7},"airkctl.exe":{"sha256":"22".repeat(32),"bytes":3}},
+        "executables":{"airk":"airk.exe","airkctl":"airk.exe"},
+        "files":{"airk.exe":{"sha256":"11".repeat(32),"bytes":7},"airk.exe":{"sha256":"22".repeat(32),"bytes":3}},
         "admin_assets":f.original.record.admin_assets,"signing":f.original.record.signing,
     }))?;
     let inventory = Path::new(&prior.record.locations.program).join("payload-inventory.json");
@@ -870,7 +880,7 @@ fn moved_program_retains_original_inventory_before_any_cleanup_and_resumes_witho
     assert_eq!(first.executables.airk, "airk.exe");
     std::fs::remove_file(&inventory)?;
     let resumed = owner.prior_inventory(&root, expected)?;
-    assert_eq!(resumed.executables.airkctl, "airkctl.exe");
+    assert_eq!(resumed.executables.airkctl, "airk.exe");
     assert!(
         owner
             .prior_inventory(

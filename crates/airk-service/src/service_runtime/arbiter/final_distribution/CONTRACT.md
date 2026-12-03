@@ -91,7 +91,7 @@ Clean local layout:
 ```
 
 The archive may contain descriptors outside `models/<manifest>`. Import uses
-`airkctl arbiter import --expected-revision N --profile SHA --directory ABSOLUTE`
+`airk arbiter import --expected-revision N --profile SHA --directory ABSOLUTE`
 against that exact child directory. The service independently trusts only its
 matching compiled qualified catalog and native Store custody, never this archive
 or a caller-supplied profile. No public upload, publication, cache/state copy or

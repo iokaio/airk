@@ -559,6 +559,6 @@ test('Agents shows and copies native manual bytes, and typed automatic refusal o
  f.release('agents.read',{folder:'/work/a & b',entries:[],manual:[manual]});await f.flush();tree=f.render();
  const section=nodes(tree).find(node=>node.type==='details'&&nodes(node).some(child=>child.type==='summary'&&text(child)==='Set up manually'));
  assert.equal(section.props.open,true);assert.match(text(section),/cannot safely edit this file/);assert.match(text(section),/Other accounts/);
- assert.match(text(tree),/parent grants foreign mutation/);assert.match(text(section),/airkctl agents endpoint/);
+ assert.match(text(tree),/parent grants foreign mutation/);assert.match(text(section),/airk agents endpoint/);
  assert.doesNotMatch(text(tree),/Claude Code connected/);
 });

@@ -850,7 +850,7 @@ test('A7 explicit Open source navigation uses native empty Project attribution w
     ((answer.source_verification as Value).origins as Value[])[0].project_ids=[];
     ((info.source_verification as Value).origins as Value[])[0].project_ids=[];
     try{
-        (f.provider as any).host.openSelectionSpec=(selection:{indexes:string[];sets:string[]},label:string)=>openSelectionSpec({command:'/fixture/airkctl',root:'/fixture/source',installDir:'/fixture/runtime'},selection,label);
+        (f.provider as any).host.openSelectionSpec=(selection:{indexes:string[];sets:string[]},label:string)=>openSelectionSpec({command:'/fixture/airk',root:'/fixture/source',installDir:'/fixture/runtime'},selection,label);
         await f.state.message({type:'openSelection',indexes:[answerIndex],sets:[]});await tick();
         f.respond(async tool=>({payload:tool==='airk_answer'?answer:info}));
         await f.state.message({type:'answer',question:'Explicit named-index answer',budget:DEFAULT_BUDGET});

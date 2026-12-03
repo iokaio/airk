@@ -549,7 +549,7 @@ def main():
 
     def command(collection, *command_args, check=True, timeout=60):
         selected = scopes[collection]["selection"]
-        selected_client = ("airkctl", "--service-runtime-dir", control) if split else ("airk", "--service-install-dir", install)
+        selected_client = ("airk", "--service-runtime-dir", control) if split else ("airk", "--service-install-dir", install)
         if split:
             # U110 commands select their whole index per call. Tool catalog needs no scope.
             exact = ("exec", name, *selected_client, *command_args,
@@ -563,7 +563,7 @@ def main():
 
     def rpc(method, deadline=None):
         def invoke(exact, until):
-            arguments = ["docker", "exec", "-i", name, "airkctl" if split else "airk", "service", "rpc", "--runtime-dir", control, "--stdin"]
+            arguments = ["docker", "exec", "-i", name, "airk", "service", "rpc", "--runtime-dir", control, "--stdin"]
             record = {"transport": "metadata", "command": arguments, "input": exact}; records.append(record)
             response = subprocess.run(arguments, input=exact, text=True, capture_output=True,
                                       check=False, timeout=clients.remaining(until, 60))
@@ -575,10 +575,10 @@ def main():
     def ready():
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
-            location = docker("exec", name, "airk", *(["__airk_role", "setup-interim"] if split else []), "runtime", "location", check=False)
+            location = docker("exec", name, "/usr/lib/airk/airksvc" if split else "airk", *(["__airk_role", "setup-interim"] if split else []), "runtime", "location", check=False)
             if location.returncode == 0:
                 control = json.loads(location.stdout)["user_paths"]["state"] + "/control"
-                health = docker("exec", name, "airkctl" if split else "airk", "service", "health", "--runtime-dir", control, check=False)
+                health = docker("exec", name, "airk", "service", "health", "--runtime-dir", control, check=False)
                 if health.returncode == 0:
                     return control
             time.sleep(0.2)
@@ -623,18 +623,18 @@ def main():
         volume_created = True
         start()
         image_runtime = json.loads(docker("exec", name, "cat", "/usr/lib/airk/airk-runtime.json").stdout)
-        assert image_runtime["schema"] in (1, 2, 3), "Unknown container runtime format"
-        split = image_runtime["schema"] == 3
+        assert image_runtime["schema"] in (1, 2, 4), "Unknown container runtime format"
+        split = image_runtime["schema"] == 4
         control = ready()
         print("Native container service is healthy.", flush=True)
         docker("exec", name, "mkdir", "-p", "/data/indexes")
-        install = json.loads(docker("exec", name, "airk", *(["__airk_role", "setup-interim"] if split else []), "runtime", "location").stdout)["install_dir"]
-        modern = image_runtime["schema"] in (2, 3)
+        install = json.loads(docker("exec", name, "/usr/lib/airk/airksvc" if split else "airk", *(["__airk_role", "setup-interim"] if split else []), "runtime", "location").stdout)["install_dir"]
+        modern = image_runtime["schema"] in (2, 4)
         for collection in ("project-a", "project-b"):
             scopes[collection] = reviewed_fixture(rpc, collection)
             scopes[collection]["open_read"] = split
             binding = scopes[collection]["registration"]["binding"]
-            accepted_command = ("exec", name, "airkctl" if split else "airk", "--service-runtime-dir", control, "--service-project", binding, "index")
+            accepted_command = ("exec", name, "airk", "--service-runtime-dir", control, "--service-project", binding, "index")
             indexed = docker(*accepted_command)
             records.append({"transport": "administrative_cli", "input": accepted_command, "stdout": indexed.stdout, "stderr": indexed.stderr})
             accepted = json.loads(indexed.stdout)
@@ -693,12 +693,12 @@ def main():
             else:
                 check_stdio(name, install, scope, cli_read, catalog, records)
         assertions("project-a"); assertions("project-b")
-        pin = json.loads(docker("exec", name, "airk", *(["__airk_role", "setup-interim"] if split else []), "runtime", "inspect", "--install-dir", install).stdout)
+        pin = json.loads(docker("exec", name, "/usr/lib/airk/airksvc" if split else "airk", *(["__airk_role", "setup-interim"] if split else []), "runtime", "inspect", "--install-dir", install).stdout)
         assert pin["managed_policy"]["lifecycle"] == "external"
         if modern:
-            assert docker("exec", name, "airk", *(["__airk_role", "setup-interim"] if split else []), "--version").stdout.strip() == "airk " + pin["approval"]["version"]
+            assert docker("exec", name, "/usr/lib/airk/airksvc" if split else "airk", *(["__airk_role", "setup-interim"] if split else []), "--version").stdout.strip() == ("airksvc " if split else "airk ") + pin["approval"]["version"]
             if split:
-                assert docker("exec", name, "airkctl", "--version").stdout.strip() == "airkctl " + pin["approval"]["version"]
+                assert docker("exec", name, "airk", "--version").stdout.strip() == "airk " + pin["approval"]["version"]
             for obsolete in ("/usr/lib/airk/airk-embed", install + "/airk-launcher"):
                 assert docker("exec", name, "test", "!", "-e", obsolete, check=False).returncode == 0, "Modern container resurrected a retired executable"
         else:

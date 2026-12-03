@@ -158,7 +158,7 @@ export class SystemInstaller {
         const payload=known.manifest.payload;
         const prefix=offer.target.endsWith('apple-darwin')?'payload/AIRK.app/Contents/MacOS/':'payload/';
         const servicePath=prefix+(offer.target.endsWith('apple-darwin')?'airk':offer.target.endsWith('windows-msvc')?'service/airk.exe':'service/airk');
-        const cliPath=prefix+(offer.target.endsWith('apple-darwin')?'airkctl':offer.target.endsWith('windows-msvc')?'bin/airkctl.exe':'bin/airkctl');
+        const cliPath=prefix+(offer.target.endsWith('apple-darwin')?'airkctl':offer.target.endsWith('windows-msvc')?'bin/airk.exe':'bin/airk');
         if (!payload || typeof payload!=='object' || Array.isArray(payload)) {throw new Error('Installer payload identity is absent.');}
         const serviceSha256=Reflect.get(payload,servicePath),cliSha256=Reflect.get(payload,cliPath);
         if (typeof serviceSha256!=='string' || !/^[a-f0-9]{64}$/.test(serviceSha256) || typeof cliSha256!=='string' || !/^[a-f0-9]{64}$/.test(cliSha256)) {throw new Error('Installer pair image identity is absent.');}

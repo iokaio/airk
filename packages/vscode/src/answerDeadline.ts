@@ -12,7 +12,7 @@ export function transportDeadlineFor(tool: unknown): number {
     return isAnswerTool(tool) ? ANSWER_TRANSPORT_DEADLINE_MS : READ_TRANSPORT_DEADLINE_MS;
 }
 
-/** The Invoke deadline ceiling of one airkctl argv: Answer's for `tools call airk_answer`. */
+/** The Invoke deadline ceiling of one airk argv: Answer's for `tools call airk_answer`. */
 export function invokeDeadlineLimitFor(argv: readonly string[]): number {
     return argv[0] === 'tools' && argv[1] === 'call' && isAnswerTool(argv[2]) ? ANSWER_TRANSPORT_DEADLINE_MS : READ_TRANSPORT_DEADLINE_MS;
 }

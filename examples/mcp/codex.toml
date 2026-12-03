@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Template only: use the URL that `airkctl agents connect` or `airkctl agents
+# Template only: use the URL that `airk agents connect` or `airk agents
 # endpoint` reports. Codex does not substitute an environment variable into
 # this URL field. No token is needed (U110).
 [mcp_servers.airk]

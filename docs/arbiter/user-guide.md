@@ -77,8 +77,8 @@ stage enrollment does not grant an agent access to an index.
 ## Check support before enabling a stage
 
 ```console
-airkctl arbiter --help
-airkctl arbiter status
+airk arbiter --help
+airk arbiter status
 ```
 
 Inspect the actual catalog, configuration revision, task support, requirements
@@ -117,13 +117,13 @@ uppercase placeholders with the actual observed revision, profile SHA-256 and
 file paths; do not run these examples unchanged:
 
 ```console
-airkctl arbiter initialize
-airkctl arbiter configure --file "CONFIGURE_REQUEST_JSON"
-airkctl arbiter provision --expected-revision REVISION --profile PROFILE_SHA256
-airkctl arbiter import --expected-revision REVISION --profile PROFILE_SHA256 --directory "ORIGINAL_ABSOLUTE_BUNDLE_PATH"
-airkctl arbiter cancel --expected-revision REVISION --stage focus
-airkctl arbiter recover --expected-revision REVISION --stage context
-airkctl arbiter remove --expected-revision REVISION --profile PROFILE_SHA256
+airk arbiter initialize
+airk arbiter configure --file "CONFIGURE_REQUEST_JSON"
+airk arbiter provision --expected-revision REVISION --profile PROFILE_SHA256
+airk arbiter import --expected-revision REVISION --profile PROFILE_SHA256 --directory "ORIGINAL_ABSOLUTE_BUNDLE_PATH"
+airk arbiter cancel --expected-revision REVISION --stage focus
+airk arbiter recover --expected-revision REVISION --stage context
+airk arbiter remove --expected-revision REVISION --profile PROFILE_SHA256
 ```
 
 Initialize creates disabled stage state. If retained legacy configuration exists,

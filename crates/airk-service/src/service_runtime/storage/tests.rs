@@ -88,7 +88,7 @@ fn code(error: anyhow::Error) -> String {
 fn inventory_lists_the_five_locations_in_order_with_their_rules() -> Result<()> {
     let (_base, locations) = fixture()?;
     write(&locations.program, "service/airk.exe", b"12345")?;
-    write(&locations.program, "bin/airkctl.exe", b"123")?;
+    write(&locations.program, "bin/airk.exe", b"123")?;
     write(&locations.cache, "a/b.bin", b"1")?;
     fs::create_dir_all(&locations.state)?;
     fs::create_dir_all(&locations.logs)?;

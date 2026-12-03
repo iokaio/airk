@@ -25,7 +25,7 @@ Exact (Join-Path $compile 'receipt.json') 'E0A1C67B9BC2FF5C67FC61F9B18C2D5AB7DD5
 Exact $control '04456BCBF3DE77E4C44B4D34B1ADDF4508693F2BAB6D5864329C746839787C6A'
 $job=(Get-Content $owner -Raw|ConvertFrom-Json).job
 if($job.exit_code -ne 1 -or $job.owned_job_final_active_processes -ne 0 -or !$job.owned_descendants_settled -or $job.owned_job_forced_termination){throw 'Owned stock failure has not settled'}
-$native=@{'airk.exe'='83066297a152122b2ba83daf7fdf21b3c428b2b3024b6c73947efd8ef5bec6fd';'airkctl.exe'='05e7a16235f4b337b2ec6670fa936873fa6746671dfee196e6ac7730abe7d945'}
+$native=@{'airk.exe'='83066297a152122b2ba83daf7fdf21b3c428b2b3024b6c73947efd8ef5bec6fd';'airk.exe'='05e7a16235f4b337b2ec6670fa936873fa6746671dfee196e6ac7730abe7d945'}
 foreach($name in $native.Keys){Exact (Join-Path (Join-Path $campaign 'windows-fresh-cpu-product-r2/runtime') $name) $native[$name]}
 $roster=[Collections.Generic.List[object]]::new()
 $dirs=0

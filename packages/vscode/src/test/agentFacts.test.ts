@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Step 5.2: the agent facts for people. Expected requests, argv and view fields are written out here
 // from the Rust contracts (`airk.agent.tests/1`, `airk.agent.related/1`, `airk.agent.map/1`, the
-// `airkctl agents sessions` document), never derived from the code under test. Recorded replies stand in
+// `airk agents sessions` document), never derived from the code under test. Recorded replies stand in
 // for a live service: they prove request shape, mapping and rendering, not that a running service
 // serves these tools.
 import { strict as assert } from 'node:assert';
@@ -156,7 +156,7 @@ test('typed refusals, wrong schemas and tracked sessions map without inventing r
     assert.equal(wrong.error?.code, 'unexpected_reply'); assert.match(wrong.cuts[0], /not airk\.agent\.tests\/1; only the complete native response is shown/);
     // Tracked sessions: what each was given, working state and the last event, plus the sub-agent under its parent.
     const sessions = sessionsView(sessionsOutcome() as never);
-    assert.equal(sessions.headline, '2 tracked sessions'); assert.equal(sessions.source, 'airkctl agents sessions');
+    assert.equal(sessions.headline, '2 tracked sessions'); assert.equal(sessions.source, 'airk agents sessions');
     assert.deepEqual(sessions.sections[0].rows, [
         { title: 'Claude Code · s-1', tags: ['AIRK holds working state'], lines: ['folder D:/src/app', 'last event 2023-11-14T22:13:20.000Z (1700000000)', 'given: map, tests:src/App/Widget.cs'] },
         { title: 'Claude Code · s-1 · sub-agent a7', tags: ['no working state'], lines: ['folder D:/src/app', 'last event 2023-11-14T22:15:00.000Z (1700000100)', 'given: nothing yet'] },
@@ -194,8 +194,8 @@ test('a Workbench turn is recognized from its recorded request and reply alone',
     assert.match(text, /Note: One linked test project has no catalog command\./); assert.match(text, /Complete original request/); assert.match(text, /"examination_truncated": true/);
 });
 
-// ---- Transport: the real session client, evidence client and mapper, with only the airkctl child faked.
-const spec: LaunchSpec = { command: '/install/airkctl', root: '/src/app', dataDir: '/data', collection: 'app', name: 'app', service: { installDir: '/install', project } };
+// ---- Transport: the real session client, evidence client and mapper, with only the airk child faked.
+const spec: LaunchSpec = { command: '/install/airk', root: '/src/app', dataDir: '/data', collection: 'app', name: 'app', service: { installDir: '/install', project } };
 const envelope = (body: unknown, isError = false) => ({ content: [{ type: 'text', text: JSON.stringify(body) }], isError });
 function sessionClient(answers: Array<{ class: 'success' | 'refused'; body: unknown; isError?: boolean }>) {
     const seen: string[][] = [];

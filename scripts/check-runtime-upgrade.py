@@ -21,6 +21,8 @@ import threading
 import time
 import uuid
 
+from split_receipts import INSTALL_MANIFEST, PAIR_METADATA
+
 # The Darwin-only exit contract is also tested on Windows, whose signal module
 # does not expose SIGKILL. This is the native Darwin signal number, not an exit
 # cause inferred from an arbitrary negative process status.
@@ -32,8 +34,12 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def runtime_binary(runtime, platform=sys.platform):
-    name = "AIRK.app/Contents/MacOS/airk" if platform == "darwin" else "airk.exe" if platform == "win32" else "airk"
+def runtime_binary(runtime, platform=sys.platform, *, paired_fixture=False):
+    metadata_path = runtime / "airk-runtime.json"
+    metadata = json.loads(metadata_path.read_bytes()) if metadata_path.is_file() else {}
+    split_pair = paired_fixture or metadata.get("schema") == PAIR_METADATA
+    stem = "airksvc" if split_pair else "airk"
+    name = f"AIRK.app/Contents/MacOS/{stem}" if platform == "darwin" else f"{stem}.exe" if platform == "win32" else stem
     path = runtime / name
     if not path.is_file() or path.is_symlink() or getattr(path.lstat(),"st_file_attributes",0)&0x400:
         raise RuntimeError("Expected the platform's actual sealed runtime main")
@@ -47,14 +53,14 @@ def prepare_candidate_runtime(source, owner):
     It is not an installed split-product upgrade journey; that remains separate.
     """
     metadata = json.loads((source / 'airk-runtime.json').read_bytes())
-    if metadata.get('schema') != 3:
+    if metadata.get('schema') != PAIR_METADATA:
         return source, None, None
     spec = importlib.util.spec_from_file_location('upgrade_split_fixture', Path(__file__).with_name('check-service-clients.py'))
     clients = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(clients)
     destination = owner / ('split-candidate-' + uuid.uuid4().hex)
     fixture = clients.split_fixture_payload(source, destination)
-    main, cli = runtime_binary(fixture), runtime_binary(fixture).with_name('airkctl.exe' if sys.platform == 'win32' else 'airkctl')
+    main, cli = clients.paired_images(fixture)
     if digest(main) != metadata['airk_sha256'] or digest(cli) != metadata['airkctl_sha256']:
         raise RuntimeError('Interim upgrade fixture changed the approved split images')
     provenance = {'pair_root': str(source), 'pair_manifest_sha256': digest(source / 'airk-install.json'),
@@ -451,23 +457,24 @@ def check_upgrade_inputs(runtime, previous_runtime, interrupted_runtime=None, cl
         host_os = "windows" if sys.platform == "win32" else "macos" if sys.platform == "darwin" else "linux"
         machine = platform.machine().lower()
         host_arch = "x86_64" if machine in ("amd64", "x86_64") else "aarch64" if machine in ("arm64", "aarch64") else None
-        if (install.get("schema") != 1 or not isinstance(version, str)
+        expected_install_schema = INSTALL_MANIFEST if native.get("schema") == PAIR_METADATA else 1
+        if (install.get("schema") != expected_install_schema or not isinstance(version, str)
                 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
                 or install.get("files") != {name: value for name, value in files.items() if name != "airk-install.json"}
-                or native.get("schema") not in (1, 2, 3)
+                or native.get("schema") not in (1, 2, 3, PAIR_METADATA)
                 or host_arch is None or install.get("os") != host_os or install.get("arch") != host_arch
                 or any(native.get(key) != install.get(key) for key in ("version", "os", "arch"))):
             raise RuntimeError("Upgrade input has inconsistent version or sealed file inventory: " + str(canonical))
         main = runtime_binary(canonical, sys.platform)
         if files.get(main.relative_to(canonical).as_posix()) != native.get("airk_sha256"):
             raise RuntimeError("Upgrade input main differs from runtime metadata: " + str(canonical))
-        if native["schema"] == 3:
+        if native["schema"] == PAIR_METADATA:
             spec = importlib.util.spec_from_file_location("upgrade_split_preflight", Path(__file__).with_name("check-service-clients.py"))
             clients = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(clients)
             if clients.classify_runtime(canonical)["topology"] != "split_pair":
                 raise RuntimeError("Upgrade input split metadata differs")
-            cli = main.with_name("airkctl.exe" if sys.platform == "win32" else "airkctl")
+            _, cli = clients.paired_images(canonical)
             if files.get(cli.relative_to(canonical).as_posix()) != native.get("airkctl_sha256"):
                 raise RuntimeError("Upgrade input CLI differs from its matched-pair metadata")
         if native["schema"] == 1:
@@ -478,7 +485,7 @@ def check_upgrade_inputs(runtime, previous_runtime, interrupted_runtime=None, cl
             "install_manifest_sha256": files["airk-install.json"], "sealed_files": len(install["files"]),
             "main_sha256": files[main.relative_to(canonical).as_posix()]}
     if clean_break and (not clean_break_required(observations["predecessor"]["version"], observations["candidate"]["version"])
-            or observations["candidate"]["runtime_schema"] not in (2, 3)):
+            or observations["candidate"]["runtime_schema"] not in (2, PAIR_METADATA)):
         raise RuntimeError("Clean-break input preflight requires an actual pre-1.8.16 predecessor and supported native runtime")
     result = {"passed": True, "check_inputs_only": True, "runtime_executed": False, "inputs": observations,
             "scope": "Accessible canonical fixture roots and bounded complete sealed-file/version census; native activation verification remains separate."}
@@ -1202,7 +1209,7 @@ def run_clean_break(args, new, old):
     temporary = owned_temporary(fixture_parent(args.fixture_base))
     root = Path(temporary.name)
     new, candidate_cli, candidate_provenance = prepare_candidate_runtime(new, root)
-    binary = runtime_binary(new)
+    binary = runtime_binary(new, paired_fixture=candidate_cli is not None)
     install, old_state = root / "install", root / "state"
     old_control = old_state / "control"
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -1616,7 +1623,7 @@ def main():
     new = args.runtime.resolve(strict=True)
     old = args.previous_runtime.resolve(strict=True)
     binary, old_binary = runtime_binary(new),runtime_binary(old)
-    if json.loads((old / "airk-runtime.json").read_bytes()).get("schema") == 3:
+    if json.loads((old / "airk-runtime.json").read_bytes()).get("schema") in (3, PAIR_METADATA):
         parser.error("This historical connected-stdio migration fixture requires a pre-split predecessor; qualify split-to-split upgrades through installed-product journeys")
     boundary = clean_break_required(json.loads((old / "airk-install.json").read_text(encoding="utf-8"))["version"],
                                     json.loads((new / "airk-install.json").read_text(encoding="utf-8"))["version"])
@@ -1645,7 +1652,7 @@ def main():
     temporary = owned_temporary(parent)
     root = Path(temporary.name)
     new, candidate_cli, candidate_provenance = prepare_candidate_runtime(new, root)
-    binary = runtime_binary(new)
+    binary = runtime_binary(new, paired_fixture=candidate_cli is not None)
     environment.update(isolated_git_environment(root))
     install, state = root / "install", root / "state"
     source, data = root / "source", root / "data"

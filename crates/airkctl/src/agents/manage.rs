@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `agents list`, `connect`, `repair` and `remove` (split steps 3e.6–3e.8):
 //! the command layer over `config`. The service supplies the M15a endpoint
-//! URL; `airkctl` reads and writes the files as the invoking user (§6.4). The
+//! URL; `airk` reads and writes the files as the invoking user (§6.4). The
 //! service never writes them. U110: no connection is enrolled or consulted.
 use super::config::{self, Agent, Class, Observations, Platform, Scope, Target, UserEnv};
 use crate::contract::{ErrorLine, ExitClass};
@@ -131,7 +131,7 @@ pub fn agent(client: super::Client) -> Agent {
 pub struct Inputs<'a> {
     pub control: &'a Path,
     pub version: &'a str,
-    /// The installed `airkctl`: the command Claude Code's hooks run (decision A7).
+    /// The installed `airk`: the command Claude Code's hooks run (decision A7).
     pub airkctl: &'a Path,
     /// Project folders to check (absolute).
     pub projects: Vec<PathBuf>,
@@ -323,7 +323,7 @@ fn hook_file(
     Ok(folder.join(file))
 }
 
-/// The `airkctl` hook entries may name: the verified installation's own, at its stable path, so an
+/// The `airk` hook entries may name: the verified installation's own, at its stable path, so an
 /// upgrade in place keeps every entry valid. A development build writes itself only when asked.
 fn hook_airkctl(inputs: &Inputs<'_>, development: bool) -> Result<PathBuf, ErrorLine> {
     if development {
@@ -332,7 +332,7 @@ fn hook_airkctl(inputs: &Inputs<'_>, development: bool) -> Result<PathBuf, Error
     match crate::install::discover() {
         crate::install::Discovery::Verified(verified) => Ok(verified.airkctl),
         _ => Err(refused(
-            "Hook entries name only the installed airkctl, and no verified AIRK installation was found.              Install AIRK, or pass --development to write this airkctl's path.",
+            "Hook entries name only the installed airk, and no verified AIRK installation was found.              Install AIRK, or pass --development to write this airk's path.",
         )),
     }
 }
@@ -412,7 +412,7 @@ pub(crate) fn hooks_at(
     let observed = config::read_config(file).map_err(refused)?;
     let text = observed.as_deref().unwrap_or_default();
     if action == "remove" {
-        // Removal never needs an installation: an entry may name a deleted airkctl.
+        // Removal never needs an installation: an entry may name a deleted airk.
         if !config::hooks::status(flavor, text, "", &config::hooks::Wanted::compiled())
             .map_err(refused)?
             .iter()

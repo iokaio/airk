@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from unittest import mock
 import unittest
 
+sys.path.insert(0, str(Path(__file__).parents[1]))
 SPEC = importlib.util.spec_from_file_location("runtime_upgrade", Path(__file__).parents[1] / "check-runtime-upgrade.py")
 UPGRADE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(UPGRADE)
@@ -460,7 +461,7 @@ class UpgradeFixtureOwnershipTests(unittest.TestCase):
         return path
 
     def test_split_candidate_routing_keeps_private_roles_on_service_and_reads_on_cli(self):
-        service, cli, old = Path('candidate-airk'), Path('candidate-airkctl'), Path('old-airk')
+        service, cli, old = Path('candidate-airksvc'), Path('candidate-airk'), Path('old-airk')
         self.assertEqual(UPGRADE.routed_candidate_command(service, ('runtime', 'stage'), service, cli),
                          (service, ('__airk_role', 'setup-interim', 'runtime', 'stage')))
         self.assertEqual(UPGRADE.routed_candidate_command(service, ('tools', 'call', 'airk_status'), service, cli),
@@ -476,16 +477,22 @@ class UpgradeFixtureOwnershipTests(unittest.TestCase):
             old = self.input_runtime(root / 'old', '1.8.11', 1)
             new = self.input_runtime(root / 'new', '1.8.207', 2)
             metadata = json.loads((new / 'airk-runtime.json').read_bytes())
-            metadata.update(schema=3, i1_protocol=1, i2_contract='airkctl/1', admin_inventory_sha256='a' * 64)
-            cli = UPGRADE.runtime_binary(new).with_name('airkctl.exe' if sys.platform == 'win32' else 'airkctl')
+            metadata.update(schema=4, i1_protocol=1, i2_contract=1, admin_inventory_sha256='a' * 64)
+            cli = UPGRADE.runtime_binary(new)
+            service = cli.with_name('airksvc.exe' if sys.platform == 'win32' else 'airksvc')
+            cli.rename(service)
             cli.write_bytes(b'inert matched CLI')
             metadata['airkctl_sha256'] = UPGRADE.digest(cli)
             (new / 'airk-runtime.json').write_text(json.dumps(metadata))
             manifest = json.loads((new / 'airk-install.json').read_bytes())
+            manifest['schema'] = 2
             manifest['files'] = {item.relative_to(new).as_posix(): UPGRADE.digest(item)
                                  for item in new.rglob('*') if item.is_file() and item.name != 'airk-install.json'}
             (new / 'airk-install.json').write_text(json.dumps(manifest))
-            clients = SimpleNamespace(classify_runtime=mock.Mock(return_value={'topology': 'split_pair'}))
+            clients = SimpleNamespace(
+                classify_runtime=mock.Mock(return_value={'topology': 'split_pair'}),
+                paired_images=mock.Mock(return_value=(service, cli)),
+            )
             loader = SimpleNamespace(loader=SimpleNamespace(exec_module=lambda module: None))
             with mock.patch.object(UPGRADE.importlib.util, 'spec_from_file_location', return_value=loader), \
                     mock.patch.object(UPGRADE.importlib.util, 'module_from_spec', return_value=clients), \
@@ -496,7 +503,7 @@ class UpgradeFixtureOwnershipTests(unittest.TestCase):
                     for item in path.rglob('*') if item.is_file()}, bounded_json=lambda path, *args: json.loads(path.read_bytes()))
                 with mock.patch.object(UPGRADE, 'runtime_package_tools', return_value=package):
                     result = UPGRADE.check_upgrade_inputs(new, old, clean_break=True)
-                    self.assertEqual(result['inputs']['candidate']['runtime_schema'], 3)
+                    self.assertEqual(result['inputs']['candidate']['runtime_schema'], 4)
                     manifest['files'][cli.relative_to(new).as_posix()] = 'b' * 64
                     (new / 'airk-install.json').write_text(json.dumps(manifest))
                     with self.assertRaisesRegex(RuntimeError, 'sealed file inventory'):

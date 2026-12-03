@@ -202,7 +202,7 @@ pub(super) fn console(cx: &mut Context, selection: Selection, launch: ConsoleOpt
     if cx.output == super::super::Output::Json && io::stdout().is_terminal() {
         return usage(
             cx,
-            "Redirect --json stdout to a separate sink for the interactive Workbench.",
+            "Redirect --output json stdout to a separate sink for the interactive Workbench.",
         );
     }
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

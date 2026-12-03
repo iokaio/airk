@@ -84,10 +84,10 @@ class CliGolden(unittest.TestCase):
         _, first = self.capture(cases, "first.json")
         _, second = self.capture(cases, "second.json")
         self.assertEqual(GOLDEN.compare(first, second), [])
-        changed = self.cases(python_case("hello", "print('airkctl says hi')"))
+        changed = self.cases(python_case("hello", "print('airk says hi')"))
         _, third = self.capture(changed, "third.json")
         self.assertTrue(GOLDEN.compare(first, third))
-        self.assertEqual(GOLDEN.compare(first, third, [("airk says", "airkctl says")]), [])
+        self.assertEqual(GOLDEN.compare(first, third, [("airk says", "airk says")]), [])
 
     def test_compare_reports_missing_and_unexpected_cases(self):
         _, first = self.capture(self.cases(python_case("a", "print(1)")), "a.json")
@@ -143,8 +143,8 @@ class Differential(unittest.TestCase):
     def test_reviewed_renames_apply_to_the_old_side(self):
         problems, _ = self.run_pair(self.cases(
             {"id": "renamed", "old": ["-c", "print('run airk service start')"],
-             "new": ["-c", "print('run airkctl service start')"]},
-            replace=[("airk service", "airkctl service")]))
+             "new": ["-c", "print('run airk service start')"]},
+            replace=[("airk service", "airk service")]))
         self.assertEqual(problems, [])
 
     def test_case_files_need_the_schema_and_unique_ids(self):

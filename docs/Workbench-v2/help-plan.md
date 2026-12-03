@@ -119,7 +119,7 @@ flows are deferred by the phase plan. Their required operations, such as
 record transfer and reopen, still have guides where they ship.
 
 Use exact open, parent and leaf paths from the verified client parser.
-At the inspected pre-cutover base, the `airkctl` parser declares
+At the inspected pre-cutover base, the `airk` parser declares
 `workbench`, `workbench open`, `workbench agent` and its `start`, `send`,
 `read`, `wait`, `stop` and `list` leaves. The retained Help catalog has
 no exact `workbench` command keys at that base. Regenerate it from the
@@ -129,7 +129,7 @@ including authority refusals. Map every added command and interactive
 action to its task, including the `airk workbench` console. Release guides,
 skills, examples, generated references and citations use `airk` for the
 client and all Workbench commands and `airksvc` for the resident service.
-Use `airkctl` only in historical descriptions and source paths.
+Use `airk` only in historical descriptions and source paths.
 [CLI parser](../../crates/airkctl/src/cli.rs) ·
 [Workbench CLI owner](../../crates/airkctl/src/workbench.rs)
 

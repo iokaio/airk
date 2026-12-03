@@ -837,12 +837,12 @@ def main():
             parser.error("--model-dir must contain one catalog-pinned MiniLM profile")
         provisioner.provision(model, profile=profile)
     binary = args.binary.resolve(strict=True)
-    # A split pair: model-catalog is an airkctl user command; airk answers
+    # A split pair: model-catalog is an airk user command; airk answers
     # --version only behind the U93 interim selector.
     cli = clients.split_cli(binary, args.airkctl)
     if corpus:
         if cli:
-            # Split airkctl answers model-catalog only from a running service; the offline
+            # Split airk answers model-catalog only from a running service; the offline
             # service-image smoke names the selected profile, as package-native.py reads it.
             smoke = json.loads(subprocess.check_output(
                 [str(binary), "--verify-model-smoke"], text=True, encoding="utf-8", timeout=120))

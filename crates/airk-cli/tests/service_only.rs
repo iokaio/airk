@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `airk` is service-only (split plan §5.1, Phase 4). Every case runs a copy
-//! of `airk` alone in an empty folder, so no sibling `airkctl` exists and no
+//! of `airk` alone in an empty folder, so no sibling `airk` exists and no
 //! installation, service or user state is touched.
 use std::process::Command;
 
 fn lone_airk() -> (tempfile::TempDir, std::path::PathBuf) {
     let folder = tempfile::tempdir().unwrap();
-    let name = if cfg!(windows) { "airk.exe" } else { "airk" };
+    let name = if cfg!(windows) {
+        "airksvc.exe"
+    } else {
+        "airksvc"
+    };
     let copy = folder.path().join(name);
-    std::fs::copy(env!("CARGO_BIN_EXE_airk"), &copy).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_airksvc"), &copy).unwrap();
     (folder, copy)
 }
 
@@ -28,10 +32,10 @@ fn user_style_arguments_are_refused_and_name_airkctl() {
         assert!(output.stdout.is_empty(), "{arguments:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains("airk takes no commands"),
+            stderr.contains("airksvc runs the AIRK service"),
             "{arguments:?}: {stderr}"
         );
-        assert!(stderr.contains("airkctl"), "{arguments:?}: {stderr}");
+        assert!(stderr.contains("airk --help"), "{arguments:?}: {stderr}");
         assert!(stderr.contains("unknown"), "{arguments:?}: {stderr}");
     }
 }
@@ -79,7 +83,7 @@ fn a_bare_private_role_selector_is_refused() {
 fn the_interim_selector_reaches_only_the_pre_split_operations() {
     let (_folder, airk) = lone_airk();
     // U93: runtime/setup/uninstall/host/service legacy remain behind it;
-    // a command airkctl owns is not among them.
+    // a command airk owns is not among them.
     let help = Command::new(&airk)
         .args(["__airk_role", "setup-interim", "--help"])
         .output()

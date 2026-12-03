@@ -143,7 +143,7 @@ impl Fixture {
     fn command(&self) -> common::ctl::Ctl {
         common::scoped_command(&self.root, &self.data, COLLECTION)
     }
-    /// U110: the open read of this fixture's one index (`airkctl tools call
+    /// U110: the open read of this fixture's one index (`airk tools call
     /// --index`), the service path an HTTPS MCP read takes.
     fn open_command(&self) -> common::ctl::Ctl {
         let mut command = common::ctl::Ctl::new();
@@ -387,7 +387,7 @@ fn command_value(fixture: &Fixture, args: &[&str]) -> Result<(bool, Value)> {
     output_value(fixture.command().args(args))
 }
 
-/// U110: `airkctl tools call <tool> --index <fixture index> --args <args>`,
+/// U110: `airk tools call <tool> --index <fixture index> --args <args>`,
 /// the open read an HTTPS MCP read of the same scope takes.
 fn open_value(fixture: &Fixture, tool: &str, args: &Value) -> Result<(bool, Value)> {
     let mut line = vec!["tools".to_owned(), "call".to_owned(), tool.to_owned()];

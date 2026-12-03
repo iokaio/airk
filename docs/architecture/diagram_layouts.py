@@ -7,7 +7,7 @@ def figures(D):
     d.box(60,195,660,120,'People',['Choose scope; inspect evidence; manage indexes.'],TEAL,'#edf9f7')
     d.box(1100,195,440,120,'External AI agents',['Ask for bounded evidence.'],TEAL,'#edf9f7')
     d.box(60,450,660,180,'Shared browser + editor UI',['Management and Search','Guided evidence, Review, Strategies / Planner','Editor-only workspace actions stay guarded.'])
-    d.box(780,450,330,180,'airkctl',['Commands / diagnostics','Session / tool shell','Setup and recovery'])
+    d.box(780,450,330,180,'airk',['Commands / diagnostics','Session / tool shell','Setup and recovery'])
     d.box(1170,450,370,180,'HTTPS / MCP',['Authenticated evidence','Connection scope','Complete native results'])
     d.box(160,805,1280,140,'AIRK service',['Owns reads, index jobs, publication, management and local inference.','Original citations, gaps, continuations and errors remain inspectable.'],TEAL,'#edf9f7')
     d.arrow([(390,315),(390,450)]);d.arrow([(720,255),(945,255),(945,450)]);d.arrow([(1320,315),(1320,450)])
@@ -16,10 +16,10 @@ def figures(D):
 
     d=D(2,'Two executables; one resident service','The shared UI is a client. Owners inside the service run in that one process.')
     d.box(60,195,425,140,'VS Code window',['Extension host + shared UI','One window-owned helper'])
-    d.box(595,195,425,140,'airkctl session',['I2 framed stdio protocol 2','Exits with its editor owner'])
+    d.box(595,195,425,140,'airk session',['I2 framed stdio protocol 2','Exits with its editor owner'])
     d.box(1130,195,410,140,'Browser / AI agents',['Browser: I3 Admin','Agents: HTTPS evidence'])
     d.arrow([(485,265),(595,265)],'I2',(540,245),both=True)
-    d.box(595,415,425,110,'airkctl one-shots',['Commands exit when finished.'])
+    d.box(595,415,425,110,'airk one-shots',['Commands exit when finished.'])
     d.group(60,650,1480,310,'ONE RESIDENT airk PROCESS PER USER + INSTALLATION','#f4f8fc',BLUE)
     d.box(90,725,320,155,'HTTPS / Admin',['I3 / native Admin','MCP evidence ingress'])
     d.box(455,725,320,155,'Service / catalog',['I1 local control','Grants, jobs, lifecycle'])
@@ -28,12 +28,12 @@ def figures(D):
     d.arrow([(807,335),(807,375),(430,375),(430,600),(615,600),(615,725)])
     d.arrow([(807,525),(807,600),(700,600),(700,725)])
     d.arrow([(1335,335),(1335,570),(250,570),(250,725)],'HTTPS',(1300,550))
-    d.text(95,930,'Matched pair: airk + airkctl. No resident process per AI agent or model.',22,MUTED)
+    d.text(95,930,'Matched pair: airksvc + airk. No resident process per AI agent or model.',22,MUTED)
     yield '02-processes-and-planes',d
 
     d=D(3,'Native components and dependency direction','Selected production dependencies; all 19 crate owners and direct edges are explained in the guide.')
     d.box(60,190,960,115,'airk executable to airk-service',['Thin entry and resident composition; private setup / login roles.'])
-    d.box(1130,190,410,115,'airkctl',['User CLI + I2 session'])
+    d.box(1130,190,410,115,'airk',['User CLI + I2 session'])
     for x,title,line in [(60,'airk-https','HTTP / Admin adapters'),(450,'airk-frontend','Scope / combined reads'),(840,'airk-supervisor','Worker lifetime'),(1230,'Service owners','Catalog / inference / setup')]:
         d.box(x,445,310,125,title,[line]);d.arrow([(540,305),(540,375),(x+155,375),(x+155,445)])
     d.box(450,685,700,115,'airk-mcp to airk-kernel',['Canonical handlers to publication, gathering and queries'])

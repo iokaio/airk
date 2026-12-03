@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The only place the extension starts a process (plan §4.4 "one spawning
 //! module"). Reviewed roster, pinned by src/test/explorerBoundaries.test.ts:
-//! the verified `airkctl` (one-shots and `session`), Windows PowerShell for
+//! the verified `airk` (one-shots and `session`), Windows PowerShell for
 //! the Authenticode and ACL observation and macOS `codesign` before the first
-//! `airkctl` execution. Explicit bootstrap additionally runs its verified official
+//! `airk` execution. Explicit bootstrap additionally runs its verified official
 //! installer and fixed OS archive/mount/ACL tools. None is another AIRK transport.
 import { spawn } from 'node:child_process';
 import type { ErrorLine, ExitClass } from '../generated/i2';
@@ -99,7 +99,7 @@ export const spawnBounded: Spawner = (file, args, options) => new Promise(resolv
     child.stdin!.end(options.input ?? '');
 });
 
-/** The environment every `airkctl` child receives: the caller's, with the
+/** The environment every `airk` child receives: the caller's, with the
  * client marker and JSON error lines. */
 export function airkctlEnvironment(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
     return { ...base, AIRK_CLIENT: 'vscode', AIRK_ERROR_FORMAT: 'json' };

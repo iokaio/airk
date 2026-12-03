@@ -8,7 +8,7 @@ phases require before their transports.
 
 Workbench v2 retires the legacy service hook session file and clear operation.
 Hook output stays empty and qualified receipts belong to the Workbench trail.
-`airkctl agents sessions --index <id>` lists retained Workbench trail sessions.
+`airk agents sessions --index <id>` lists retained Workbench trail sessions.
 Add `--clear --session <id>` for a removal preview and use the returned review
 with `--review <id>` to apply that exact Activity removal. Historical decisions
 below describe the former hook session store. Existing legacy files are left
@@ -108,13 +108,13 @@ Rules:
 
 The native operation is `airk_covering_tests`, a read in the evidence plane
 with the same scope, admission and usage accounting as `airk_file_info`.
-It is reachable from `airkctl tools call` for people and tools. It is not in
+It is reachable from `airk tools call` for people and tools. It is not in
 `MCP_TOOLS`: the agent surface changes only in Phase 4.
 
 ## Decision A4: the neutral hook event and reply, `airk.agent.hook/1`
 
-- A client hook runs `airkctl hook <client>` (one stable command line for
-  every event; Claude Code: `"<airkctl>" hook claude-code`, the path in forward
+- A client hook runs `airk hook <client>` (one stable command line for
+  every event; Claude Code: `"<airk>" hook claude-code`, the path in forward
   slashes because Claude Code on Windows runs hook commands through Git Bash).
   The adapter reads the client's JSON on standard input (at most 1 MiB),
   translates it into `HookEvent`, sends the I1 control method `AgentHook`, and
@@ -173,7 +173,7 @@ list. An unbound I1 vendor session cannot create a Workbench trail row.
   between two prompts and 60 a session.
 - A fact is never added twice, except once after a compaction: the
   before-compaction event marks earlier additions as possibly forgotten.
-- `airkctl agents sessions` lists the records (key, folder, last event,
+- `airk agents sessions` lists the records (key, folder, last event,
   whether working state is held, facts given); `--clear` clears all, or one
   with `--client` and `--session`.
 
@@ -276,7 +276,7 @@ streams, argv and receipt objects are outside persisted state and traces.
   (`gitdir: <main>/.git/worktrees/<n>`) and uses the same rule.
 - "Not indexed" is an ordinary reply, and so is a folder under one of the
   user's silent folders (`agent-silent-folders.json`, owner-private in the
-  control folder, written by `airkctl agents silence`).
+  control folder, written by `airk agents silence`).
 
 ## Decision A7: the hook entries AIRK owns in a client's configuration
 
@@ -286,7 +286,7 @@ streams, argv and receipt objects are outside persisted state and traces.
   `PreToolUse` (matcher `*`), `PostToolUse` (matcher `*`), `PreCompact` and
   `SessionEnd`, each with one command hook running the stable command, with
   the client time limits 5, 5, 3, 3, 10, 3 and 3 seconds.
-- A group is AIRK's when every hook in it runs a command naming `airkctl` and
+- A group is AIRK's when every hook in it runs a command naming `airk` and
   ending in ` hook claude-code`. `agents connect --client claude` and `agents
   hooks install` add or repair AIRK's groups; `agents hooks remove` removes only
   them (and an event key, or the `hooks` object, left empty by that); `agents
@@ -298,19 +298,19 @@ streams, argv and receipt objects are outside persisted state and traces.
 At the user's direction, so that an upgrade never leaves hooks pointing at a
 stale program:
 
-- Hook entries name only the verified installation's own `airkctl`. Use the
+- Hook entries name only the verified installation's own `airk`. Use the
   absolute executable path resolved by the I4 reader from the program root and
   the record's relative executable path. The Windows path is
-  `{app}\bin\airkctl.exe` and has no version in it. Without a verified installation, `install`
+  `{app}\bin\airk.exe` and has no version in it. Without a verified installation, `install`
   and `repair` refuse unless `--development` asks to write the running
-  `airkctl`'s path. `agents connect --client claude` reports a refused hook
+  `airk`'s path. `agents connect --client claude` reports a refused hook
   edit beside its MCP result instead of failing.
 - `agents hooks repair` rewrites AIRK's existing groups to the current command
   and changes nothing where AIRK has none, so it never adds hooks for a user
   who did not connect. The Windows installer runs it after setup completes an
   install or upgrade.
 - `agents hooks remove` needs no installation (an entry may name a deleted
-  program). The Windows installer runs it before removal, and `airkctl service
+  program). The Windows installer runs it before removal, and `airk service
   uninstall` runs it before handing the uninstall to setup, reporting the
   outcome beside its result.
 - All of these are best effort: a refused or failed edit is logged or
@@ -329,7 +329,7 @@ From the delivery probes of `docs/arbiter/back-to-rust.md` section 5.10
   `agent-sessions.json` key naming `claude-code` reads as before. Each
   client's family (`claude`, `codex`, `copilot`) selects its
   `map.clientCap.*`.
-- `airkctl hook <client> [event]`. Codex sends Claude Code's field names
+- `airk hook <client> [event]`. Codex sends Claude Code's field names
   (`session_id`, `cwd`, `hook_event_name`, `source`, `tool_name`,
   `tool_input`, `agent_id`, `agent_type`) and takes the same
   `hookSpecificOutput.additionalContext` output on the same five events.
@@ -347,8 +347,8 @@ From the delivery probes of `docs/arbiter/back-to-rust.md` section 5.10
   `new` is a startup.
 - A7 for the two clients, user level only, nothing in a repository:
   Codex in `CODEX_HOME/hooks.json` (else `~/.codex/hooks.json`), the same
-  group shape as Claude Code, each handler with `command` (`"<airkctl>" hook
-  codex`, forward slashes) and `commandWindows` (`& "<airkctl>" hook codex`:
+  group shape as Claude Code, each handler with `command` (`"<airk>" hook
+  codex`, forward slashes) and `commandWindows` (`& "<airk>" hook codex`:
   Codex runs Windows hooks through PowerShell, where a quoted program needs
   the call operator), `SessionEnd` at most 3 seconds (Codex's ceiling), and
   `additionalContextLimit` on `SessionStart` and `SubagentStart` set to the
@@ -358,18 +358,18 @@ From the delivery probes of `docs/arbiter/back-to-rust.md` section 5.10
   `powershell` and `timeoutSec`, for `sessionStart`, `subagentStart`,
   `userPromptSubmitted`, `postToolUse`, `preCompact` and `sessionEnd`. No
   `preToolUse`: Copilot denies the tool call when that hook fails, so a
-  missing `airkctl` would block every tool.
-- An entry is AIRK's when every command field in it names `airkctl` and runs
+  missing `airk` would block every tool.
+- An entry is AIRK's when every command field in it names `airk` and runs
   ` hook <adapter>` as a whole word. Codex skips a new or changed hook until
   the user trusts it (`/hooks` in Codex), and trust is tied to the hook's
-  hash, so each command is one stable line naming the installed `airkctl` at
+  hash, so each command is one stable line naming the installed `airk` at
   its version-free path; `install` reports this beside a changed Codex file.
   A repair that changes a Codex limit or path needs the user's trust again.
 - `agents connect --client codex` installs Codex's entries and `--client
   vscode` Copilot's, beside the MCP entry. `agents hooks <action> --client
   claude|codex|copilot` acts on one client; without `--client`, `install` is
   Claude Code's (as before) and `repair`, `remove` and `status` run for all
-  three, each result under `clients`. `airkctl service uninstall` includes
+  three, each result under `clients`. `airk service uninstall` includes
   these results in its response. Windows setup selects each client separately
   so it can log which client and action failed and continue with the others.
 - `map.clientCap.codex` now defaults to 0 (no cut), since the installed
@@ -396,9 +396,9 @@ The [D8 writer contract](../../../airkctl/src/agents/config/CONTRACT.md) applies
 
 | Client | Example entry for session start (one array element) |
 | --- | --- |
-| Claude Code | `{"hooks":[{"type":"command","command":"\"C:/AIRK/bin/airkctl.exe\" hook claude-code","timeout":5}]}` |
-| Codex | `{"hooks":[{"type":"command","command":"\"C:/AIRK/bin/airkctl.exe\" hook codex","commandWindows":"& \"C:\\AIRK\\bin\\airkctl.exe\" hook codex","timeout":5,"additionalContextLimit":7500}]}` |
-| Copilot | `{"type":"command","bash":"\"C:/AIRK/bin/airkctl.exe\" hook copilot sessionStart","powershell":"& \"C:\\AIRK\\bin\\airkctl.exe\" hook copilot sessionStart","timeoutSec":5}` |
+| Claude Code | `{"hooks":[{"type":"command","command":"\"C:/AIRK/bin/airk.exe\" hook claude-code","timeout":5}]}` |
+| Codex | `{"hooks":[{"type":"command","command":"\"C:/AIRK/bin/airk.exe\" hook codex","commandWindows":"& \"C:\\AIRK\\bin\\airk.exe\" hook codex","timeout":5,"additionalContextLimit":7500}]}` |
+| Copilot | `{"type":"command","bash":"\"C:/AIRK/bin/airk.exe\" hook copilot sessionStart","powershell":"& \"C:\\AIRK\\bin\\airk.exe\" hook copilot sessionStart","timeoutSec":5}` |
 
 ## Decision A8: the session map, `airk.agent.map/1`
 
@@ -426,7 +426,7 @@ section 6.10, "The session map" and "Map size").
 - Delivery: the session-start hook adds it once per session as fact
   `map` (A5), again after a compaction, and not on resume; a sub-agent
   start adds the focused map. The `airk_session_map` operation serves the
-  same map to the CLI (`airkctl tools call airk_session_map`); it is not
+  same map to the CLI (`airk tools call airk_session_map`); it is not
   on MCP (A13).
 
 ## Decision A9: the `find_code` reply, `airk.agent.find/1`
@@ -577,12 +577,12 @@ and no replacement notice. `MCP_TOOLS` (`airk-core/src/tool_names.rs`) is
 exactly `find_code` and `related_code`, native `airk_find_code` and
 `airk_related_code`; their public and operation names are the same, so they
 need no rename row. Every other operation, the seven included, stays in the
-native catalog for the CLI (`airkctl tools call`), Explorer and Workbench,
+native catalog for the CLI (`airk tools call`), Explorer and Workbench,
 and an MCP call to any of them is refused as an unknown tool.
 
 The MCP server instructions, the only AIRK text an MCP client places in an
 agent's context, become one short statement of what the two tools return.
-`airkctl agents connect` writes only MCP and hook configuration; no product
+`airk agents connect` writes only MCP and hook configuration; no product
 code installs a skill (checked 28 November 2026). The one skill file in the
 tree, `crates/airkctl/skills/airk-tools/SKILL.md`, still describes the seven
 dropped tools; only the study harness (`scripts/arbiter-answer-eval/`) reads

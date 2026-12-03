@@ -13,7 +13,7 @@ fn startup_refuses_before_finalized_inno_custody_and_sibling_receipt_but_accepts
     airk_ipc::endpoint::prepare_root(&program).unwrap();
     let root = airk_process::directory::OpenedDirectory::open(&program).unwrap();
     let fixture: Value = serde_json::from_str(include_str!(
-        "../../../../../fixtures/split/i4/i4_cases.json"
+        "../../../../../fixtures/split/i4/i4_records_2.json"
     ))
     .unwrap();
     let mut record: InstallRecord =
@@ -80,12 +80,12 @@ fn startup_refuses_before_finalized_inno_custody_and_sibling_receipt_but_accepts
 
 #[test]
 fn seal_accepts_the_split_layout_without_runtime_pair_metadata_and_refuses_changed_images() {
-    // The Windows split payload ships bin\airkctl.exe and service\airk.exe with
+    // The Windows split payload ships bin\airk.exe and service\airk.exe with
     // no airk-runtime.json; the I4 record is the pair identity (1.8.202 failed here).
     let temporary = tempfile::tempdir().unwrap();
     let program = temporary.path().join("program");
     let fixture: Value = serde_json::from_str(include_str!(
-        "../../../../../fixtures/split/i4/i4_cases.json"
+        "../../../../../fixtures/split/i4/i4_records_2.json"
     ))
     .unwrap();
     let mut record: InstallRecord =

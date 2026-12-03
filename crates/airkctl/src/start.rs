@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `airkctl service start` (split step 3b.1d; `docs/split/contracts.md`
+//! `airk service start` (split step 3b.1d; `docs/split/contracts.md`
 //! §3.10.2 and §5.7): start the install record's verified `airk` image as the
 //! private `service-detached` role, admitted by an owner-private single-use
 //! start request, and wait for its `Health` as the service's own on-demand
@@ -191,7 +191,7 @@ pub fn start_with(
         if let Some(status) = launched.exited() {
             break Err(failed(if mode == StartMode::Automatic {
                 format!(
-                    "the AIRK service exited ({status}) before it was ready; if it was stopped explicitly, run `airkctl service start`"
+                    "the AIRK service exited ({status}) before it was ready; if it was stopped explicitly, run `airk service start`"
                 )
             } else {
                 format!("the AIRK service exited ({status}) before it was ready")

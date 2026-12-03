@@ -106,6 +106,6 @@ unchanged.
   query reap (125 s or 605 s), the IPC ToolsCall response wait (ceiling +
   10 s), the frontend worker-reply wait (ceiling + 5 s), the HTTPS gateway
   (Answer's ceiling before the body names a tool, narrowed per call), the
-  airkctl Invoke envelope (`MAX_ANSWER_INVOKE_DEADLINE_MS` 605,000 for
+  airk Invoke envelope (`MAX_ANSWER_INVOKE_DEADLINE_MS` 605,000 for
   `tools call airk_answer`) and the extension's Rust-emitted
   `ANSWER_TRANSPORT_DEADLINE_MS`.

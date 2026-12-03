@@ -251,7 +251,7 @@ function LoginStartup(): JSX.Element {
     <Panel title="Start at sign-in">
       <p>
         Starts AIRK Service when you sign in to Windows. Removing it while the service was started at sign-in is
-        refused (<code>login_startup_in_use</code>); stop the service and use <code>airkctl service login uninstall</code>.
+        refused (<code>login_startup_in_use</code>); stop the service and use <code>airk service login uninstall</code>.
         Other platforms report that this is not managed here.
       </p>
       <div class="row">
@@ -477,7 +477,7 @@ export function Service(props: { onLifecycle: (action: 'stop' | 'restart') => vo
           Both actions stop the service and end this management session. Stop for restart records the restart
           request. This page does not start a replacement service. After the service stops, {props.editor
             ? <>use <strong>Start AIRK Service</strong> in Explorer and reconnect to management.</>
-            : <>run <code>airkctl service start</code>, then <code>airkctl admin open</code> for a fresh browser session.</>}
+            : <>run <code>airk service start</code>, then <code>airk open</code> for a fresh browser session.</>}
         </p>
         <div class="actions">
           <Confirm phrase="restart service" action="Stop for restart" danger disabled={blocked} onConfirm={() => void lifecycleCall('restart')} />
@@ -593,7 +593,7 @@ export function Logs(props: { target?: LogTarget; space?: string } = {}): JSX.El
       </>}
       {showingRequest && <Outcome state={logs} />}
       {!space && <><p>Complete and raw logs are local reads:</p>
-        <Command text="airkctl service logs --all" /></>}
+        <Command text="airk service logs --all" /></>}
     </Panel>
   );
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! M2 `ToolsCatalog` (split step 3a.1; `docs/split/contracts.md` §2): the
 //! catalog documents the pre-split `airk tools list --json` and
-//! `tools help --json` print, served to `airkctl` over I1.
+//! `tools help --json` print, served to `airk` over I1.
 use airk_core::service::{ControlResponse, ToolsCatalogDetail};
 use airk_mcp::remote::Tool;
 use anyhow::Result;

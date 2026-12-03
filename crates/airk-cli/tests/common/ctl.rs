@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! In-process `airkctl` invocations for integration tests (split Phase 4).
+//! In-process `airk` invocations for integration tests (split Phase 4).
 //!
 //! `Ctl` has the part of `std::process::Command`'s shape the tests use
 //! (`arg`, `args`, `env`, `env_remove`, `output`, `status`, `get_args`), so a
@@ -13,7 +13,7 @@
 //! directory: every path argument must be absolute. Standard input is the
 //! bytes given to `input` (empty otherwise). Every run, including `output`,
 //! happens on its own thread, so a caller inside an async runtime does not
-//! nest airkctl's own runtime in it.
+//! nest airk's own runtime in it.
 use std::{
     ffi::{OsStr, OsString},
     io,
@@ -76,7 +76,7 @@ impl Ctl {
         self
     }
     /// Route reads that name no explicit selection through this window, as
-    /// an `airkctl session` does (`Io::window`).
+    /// an `airk session` does (`Io::window`).
     pub fn window(&mut self, window: super::pipe::Window) -> &mut Self {
         self.window = Some(window);
         self
@@ -98,7 +98,7 @@ impl Ctl {
     }
     /// The full command line `airkctl::cli::run` receives.
     pub fn command_line(&self) -> Vec<OsString> {
-        let mut line = vec![OsString::from("airkctl")];
+        let mut line = vec![OsString::from("airk")];
         if self.variable("AIRK_ERROR_FORMAT") == Some(OsStr::new("json"))
             && !self.args.iter().any(|argument| argument == "--output")
         {
@@ -118,7 +118,7 @@ impl Ctl {
             scope
                 .spawn(move || run(line, full, input, no_installation, window))
                 .join()
-                .map_err(|_| io::Error::other("airkctl run panicked"))
+                .map_err(|_| io::Error::other("airk run panicked"))
         })
     }
     pub fn status(&mut self) -> io::Result<ExitStatus> {
@@ -130,7 +130,7 @@ impl Ctl {
         if Instant::now() >= deadline {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
-                "airkctl read deadline exhausted",
+                "airk read deadline exhausted",
             ));
         }
         let (line, full, input) = (
@@ -147,7 +147,7 @@ impl Ctl {
         let wait = deadline.saturating_duration_since(Instant::now());
         receiver
             .recv_timeout(wait)
-            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "airkctl read deadline exhausted"))
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "airk read deadline exhausted"))
     }
 }
 

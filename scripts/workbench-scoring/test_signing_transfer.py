@@ -46,7 +46,7 @@ class SigningTransferTests(unittest.TestCase):
         signer = signing_transfer.script("sign-native")
         package = signer.pair_package()
         fixture = json.loads((root / "fixtures/split/receipts/build_receipt_2.json").read_bytes())["base"]
-        names = ("airk.exe", "airkctl.exe")
+        names = ("airksvc.exe", "airk.exe")
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
             local = work / "local"
@@ -64,7 +64,7 @@ class SigningTransferTests(unittest.TestCase):
                 (local / name).write_bytes(b"original receipt")
             source = package.inventory(local)
             merged = {**source, **{name: signer.digest(airk / name) for name in names}}
-            signer.write_signed_pair_metadata(airk, fixture, {"schema": 1, "files": source}, names, merged)
+            signer.write_signed_pair_metadata(airk, fixture, {"schema": 2, "files": source}, names, merged)
             install = json.loads((airk / "airk-install.json").read_bytes())
             self.assertEqual(install["files"]["dxil.dll"], source["dxil.dll"])
             self.assertFalse((airk / "dxil.dll").exists())

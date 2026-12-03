@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Windows VERSIONINFO for `airk.exe` (Explorer Properties > Details, support
+//! Windows VERSIONINFO for `airksvc.exe` (Explorer Properties > Details, support
 //! diagnostics). Values come from this package's Cargo metadata, so every
 //! version bump updates them. Other targets get nothing: macOS reads the
 //! bundle's Info.plist and Linux ELF has no standard version resource.
@@ -21,7 +21,7 @@ fn main() {
                 "airk_ort_collect_final_graph_metadata_v1",
             ] {
                 println!(
-                    "cargo:rustc-link-arg-bin=airk=-Wl,--undefined={name},--export-dynamic-symbol={name}"
+                    "cargo:rustc-link-arg-bin=airksvc=-Wl,--undefined={name},--export-dynamic-symbol={name}"
                 );
             }
         }
@@ -30,8 +30,8 @@ fn main() {
         return;
     }
     let output = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
-    let script = output.join("airk-version.rc");
-    std::fs::write(&script, version_resource("airk.exe", "AIRK Service"))
+    let script = output.join("airksvc-version.rc");
+    std::fs::write(&script, version_resource("airksvc.exe", "AIRK Service"))
         .expect("write the Windows version resource script");
     embed_resource::compile(&script, embed_resource::NONE)
         .manifest_optional()

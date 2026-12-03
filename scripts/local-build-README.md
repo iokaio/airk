@@ -38,7 +38,7 @@ The copied dependency closure contains only public Python sources and the pinned
 
 ## Use the local developer API
 
-The local endpoint is plain HTTP on 127.0.0.1 and takes no token (U110). The examples read the owner-private `http-1/endpoint.json` that a running native service publishes in its control directory; `airkctl agents endpoint --output json` prints the same endpoint record. Every read names its scope: an index or index set (id or name), or an absolute workspace folder whose Explorer-applied default applies.
+The local endpoint is plain HTTP on 127.0.0.1 and takes no token (U110). The examples read the owner-private `http-1/endpoint.json` that a running native service publishes in its control directory; `airk agents endpoint --output json` prints the same endpoint record. Every read names its scope: an index or index set (id or name), or an absolute workspace folder whose Explorer-applied default applies.
 
 ```text
 python examples/local_http_client.py --control-dir <absolute-service-control-dir>

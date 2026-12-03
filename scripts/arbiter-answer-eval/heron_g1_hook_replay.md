@@ -23,7 +23,7 @@ Use the checked Windows execution procedure in CONTRIBUTING.md. Start the fixtur
 python -B scripts/arbiter-answer-eval/heron_g1_hook_replay.py --inputs-only --baseline $baseline --snapshot $snapshot
 ```
 
-For a live comparison, supply the fixture directory containing ready.json, its sealed airkctl executable and a fresh child path under an existing private output parent. The driver uses the ordinary Heron checked snapshot copy and publication request. It verifies that the returned publication and cover-only settings digest match the copied root. The fixture owner retains responsibility for stopping the fixture and cleaning its index data.
+For a live comparison, supply the fixture directory containing ready.json, its sealed airk executable and a fresh child path under an existing private output parent. The driver uses the ordinary Heron checked snapshot copy and publication request. It verifies that the returned publication and cover-only settings digest match the copied root. The fixture owner retains responsibility for stopping the fixture and cleaning its index data.
 
 ```powershell
 python -B scripts/arbiter-answer-eval/heron_g1_hook_replay.py --baseline $baseline --snapshot $snapshot --fixture $fixture --airkctl $airkctl --output $output

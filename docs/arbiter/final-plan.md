@@ -261,7 +261,7 @@ target directory and incremental setting. Preserve original failed attempts.
 | Owner | Files/outcome | Scheduling rule |
 | --- | --- | --- |
 | Primary/native integration | Ledger, contracts, shared Rust owners, runtime custody, final review and all Cargo processes | One Cargo owner per host/target; Windows and Mac Neo may build concurrently. Hand off each target only after its compiler descendants exit. |
-| Transport/config | airkctl agent configuration and I2, open-read adapters, affected harnesses and real-transport tests | Contract decisions first; coordinate shared Core/Service edits with primary. |
+| Transport/config | airk agent configuration and I2, open-read adapters, affected harnesses and real-transport tests | Contract decisions first; coordinate shared Core/Service edits with primary. |
 | UI | Explorer/Admin Service, Agents and rail, generated consumers, behavior tests and Help | Can implement against frozen Rust fixtures while native work proceeds; do not handwrite DTOs/config builders. |
 | Data/evaluation | Rights, splits, labels, native alignment, rubrics, evaluator and untouched FINAL reservation | Keep scoring/labels independent of model implementation; honor D03. |
 | MiniLM | Existing encoder trainer/exporters, original controls, U8/S8 and regeneration evidence | No Cargo outside primary; one GPU-heavy experiment at a time unless measured safe concurrency is frozen. |
@@ -471,7 +471,7 @@ identified recipe repair, never hidden truncation or an invented model gain.
 4. Agents always offers “Set up manually” with the Rust-provided target path,
    full entry and Copy button. On automatic refusal, open it, explain the typed
    reason plainly, and retain raw detail. Explain that a port change requires a
-   fresh entry and point to Copy/`airkctl agents endpoint`.
+   fresh entry and point to Copy/`airk agents endpoint`.
 5. Give all twelve rail destinations a distinct destination-keyed icon:
    Overview, Search, Indexes, Activity, Agents, Service, Code, Documents,
    Evidence, Review, Strategies and Help. Remove the Explore evidence group.

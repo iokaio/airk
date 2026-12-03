@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read-only index library for the Explorer's Indexing page (U97). Each read is
-//! one native catalog `ControlMethod` relayed through the window's `airkctl`
+//! one native catalog `ControlMethod` relayed through the window's `airk`
 //! session (I1 metadata relay). Nothing here prepares, applies or retries a
 //! catalog change; management is in AIRK Admin (U6). The complete native
 //! response is returned unchanged so the page can show and copy every field.

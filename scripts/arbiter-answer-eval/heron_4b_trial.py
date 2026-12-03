@@ -29,7 +29,7 @@ def native(args):
     require(checked(seal)["pid"] == ready["pid"] and os.path.isfile(args.airkctl), "stale host")
     guard_receipt(args.airkctl, after=True)
     binary = file_hash(args.airkctl)
-    require(binary == load(seal)["bins"]["airkctl.exe"].lower(), "unsealed native client")
+    require(binary == load(seal)["bins"]["airk.exe"].lower(), "unsealed native client")
     shared = None
     for arm in ARMS:
         p = ready["profiles"][arm]

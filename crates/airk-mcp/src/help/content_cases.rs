@@ -135,7 +135,7 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
                 "scope_required",
             ],
         ),
-        ("scope-default", vec!["airkctl scope default --workspace"]),
+        ("scope-default", vec!["airk scope default --workspace"]),
         ("connect-repair", vec!["agents repair"]),
         ("scope-which-index", vec!["scope_required", "MCP roots"]),
         (
@@ -154,7 +154,13 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
         ),
         (
             "workbench-local-scoring",
-            vec!["fresh install", "Download", "Cancel", "adapter", "ordinary order"],
+            vec![
+                "fresh install",
+                "Download",
+                "Cancel",
+                "adapter",
+                "ordinary order",
+            ],
         ),
         (
             "model-enrollment",

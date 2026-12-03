@@ -2,7 +2,7 @@
 use super::*;
 use airk_core::install_record::{InstallPointer, InstallRecord};
 
-const CASES: &str = include_str!("../../../../fixtures/split/i4/i4_cases.json");
+const CASES: &str = include_str!("../../../../fixtures/split/i4/i4_records_2.json");
 
 pub(super) fn verified() -> Verified {
     let cases: Value = serde_json::from_str(CASES).unwrap();
@@ -15,7 +15,7 @@ pub(super) fn verified() -> Verified {
         pointer,
         record,
         airk: PathBuf::from("airk"),
-        airkctl: PathBuf::from("airkctl"),
+        airkctl: PathBuf::from("airk"),
     }
 }
 

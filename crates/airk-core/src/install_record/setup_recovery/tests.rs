@@ -2,7 +2,7 @@
 use super::*;
 use serde_json::Value;
 
-const FIXTURE: &str = include_str!("../../../../../fixtures/split/i4/setup_recovery.json");
+const FIXTURE: &str = include_str!("../../../../../fixtures/split/i4/setup_recovery_2.json");
 const LEGACY: &[u8] = include_bytes!("../../../../../fixtures/split/i4/i4_cases.json");
 
 fn fixture() -> Value {

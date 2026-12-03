@@ -308,7 +308,7 @@ def run(args):
     ready, seal = load(ready_path), load(seal_path)
     binary = sha(args.airkctl.read_bytes())
     require(ready["pid"] == seal["pid"] and ready["revision"] == ready["publication"]
-            and binary == seal["bins"]["airkctl.exe"].lower() and binary != PIN["old_airkctl"],
+            and binary == seal["bins"]["airk.exe"].lower() and binary != PIN["old_airkctl"],
             "native fixture does not match new candidate seal")
     publication = prepare_indexed(args, home, output, output.name, PROFILE)
     root = output / "work"

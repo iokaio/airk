@@ -18,7 +18,7 @@ use std::{
     thread::JoinHandle,
 };
 
-// The log layout is shared with `airkctl` (U86): `airk_core::service_logs`.
+// The log layout is shared with `airk` (U86): `airk_core::service_logs`.
 const DIRECTORY: &str = airk_core::service_logs::LOG_DIRECTORY;
 const OWNER: &str = airk_core::service_logs::LOG_OWNER;
 const FILES: [&str; 21] = airk_core::service_logs::LOG_FILES;

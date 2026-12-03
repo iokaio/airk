@@ -4,7 +4,7 @@ The native Admin slot and proof use validated opaque tokens with redacted
 Debug. The native owner wire remains unchanged.
 
 Owner: Core. Recorded primary contract decision for the authorized P6 work:
-the editor uses its persistent native `airkctl session` as a private Admin
+the editor uses its persistent native `airk session` as a private Admin
 client. The private wire fields `cookie` and `csrf` remain native slot
 proofs. The service uses the same operation table, confirmations, drain policy
 and typed public projection as I3. Browser custody belongs to the service

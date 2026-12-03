@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Local reads of the service's log rings for `airkctl service logs`
+//! Local reads of the service's log rings for `airk service logs`
 //! (U86/U88/U89; split step 3b.1f-2): the same ownership proof, preflight and
 //! bounded reads the service performs, over the shared layout and parser in
 //! `airk_core::service_logs`. The rings of an installation's control root

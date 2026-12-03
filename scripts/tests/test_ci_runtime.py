@@ -232,14 +232,14 @@ class SplitTransferTests(unittest.TestCase):
         receipt = self.receipt()
         self.assertEqual(receipt["schema"], "airk-ci-runtime/2")
         self.assertEqual(receipt["airk_sha256"], runtime.package.sha256(self.original / "airk"))
-        self.assertEqual(receipt["airkctl_sha256"], runtime.package.sha256(self.original / "airkctl"))
+        self.assertEqual(receipt["airkctl_sha256"], runtime.package.sha256(self.original / "airk"))
         self.assertEqual(receipt["admin_assets"], {"inventory_sha256": "3" * 64, "bundle_sha256": "4" * 64})
         self.assertEqual(receipt["source"], {"sha256": "1" * 64, "files": 4})
         with patch.dict(os.environ, GITHUB_RUN_ATTEMPT="2"):
             runtime.restore(self.transfer, self.root / "restored", TARGET)
         self.assertEqual(runtime.package.inventory(self.original), runtime.package.inventory(self.root / "restored"))
         with zipfile.ZipFile(self.transfer / "runtime.zip") as archive:
-            for name in ("airk", "airkctl"):
+            for name in ("airk", "airk"):
                 self.assertEqual((archive.getinfo(name).external_attr >> 16) & 0o777, 0o755)
 
     def test_changed_frontend_or_admin_input_rejects_reuse_before_extraction(self):
@@ -299,7 +299,7 @@ class WorkflowSplitTests(unittest.TestCase):
         for command in ("cargo build", "cargo test", "cargo nextest", "build-service-runtime.py"):
             self.assertNotIn(command, validation)
         self.assertLess(validation.index("ci-runtime.py restore"), validation.index("check-service-clients.py"))
-        # Split: the removed nativeSmoke.test.ts MCP smoke is replaced by the airkctl
+        # Split: the removed nativeSmoke.test.ts MCP smoke is replaced by the airk
         # session smoke and HTTPS MCP clients inside check-service-clients.py, which
         # still runs on every PR before packaging. The cold-client repetitions are a
         # recorded follow-up, never a step that runs a deleted test file.

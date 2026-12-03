@@ -2,7 +2,7 @@
 
 > **Superseded again on 27 November 2026.** Agents no longer name a scope: a
 > read uses the connection's configured scope (`X-AIRK-Scope`, written by
-> `airkctl agents connect --scope`), else the workspace default of the client's
+> `airk agents connect --scope`), else the workspace default of the client's
 > open folder, and MCP offers no `list_scopes` and no scope arguments. The CLI
 > keeps per-call `--index`, `--set` and `--workspace`. See
 > [agent integration](../agent-integration.md).
@@ -16,7 +16,7 @@
 > names `index_ids`/`index_set_ids` or passes `workspace`, which resolves to the
 > service-stored workspace default of the most specific containing folder, else
 > refuses `scope_required`. `list_indexes` is renamed `list_scopes` and adds
-> `workspace_defaults`/`workspace_default`. `airkctl agents connect` writes only
+> `workspace_defaults`/`workspace_default`. `airk agents connect` writes only
 > the URL and `X-AIRK-Response-Mode`; `agents default` and `--open` no longer
 > matter for agents. Still current from this document: id/name resolution,
 > descriptions, whole-index reads, set expansion and `limit_per_index`. See
@@ -33,7 +33,7 @@ Line citations are from that trace; verify them before editing.
   working unchanged.
 - Each open connection has a service-stored **default scope** (indexes and index
   sets) and an **agent choice** flag, `off` by default. The Explorer's applied
-  search scope and `airkctl agents default` set them; a change takes effect on
+  search scope and `airk agents default` set them; a change takes effect on
   the next call.
 - Choice `off` (amended by U109): never outside the assigned set. A call naming
   nothing reads the whole default scope (the assigned set); a call may name
@@ -43,7 +43,7 @@ Line citations are from that trace; verify them before editing.
 - Choice `on`: read tools accept `index_ids` and `index_set_ids` (ids or exact
   names, union, at most 32 each), and `list_indexes` lists every index and set
   with id, name, description and indexed paths (a set lists its member indexes).
-- `airkctl tools call --index/--set/--connection` reaches the same service path
+- `airk tools call --index/--set/--connection` reaches the same service path
   (parity with MCP).
 - Indexes and sets gain an optional, user-editable description. An absent
   description is generated at list time from the name and source paths.
@@ -125,7 +125,7 @@ Line citations are from that trace; verify them before editing.
   (indexes, projects, memberships, sources), paginated under `MAX_PAGE_BYTES`.
 - Name resolution: `idx_`/`prj_` ids, else exact name; ambiguous or unknown
   names refuse.
-- `airkctl tools call --index/--set/--connection` → `ToolSelection::Open`;
+- `airk tools call --index/--set/--connection` → `ToolSelection::Open`;
   session value options; help catalog and `docs/cli-reference.md`.
 
 ## 6. Defaults path
@@ -136,8 +136,8 @@ Line citations are from that trace; verify them before editing.
   `session` surface so the Explorer can relay it; `AgentConnectionInfo`
   reports defaults and choice; `HttpEnroll` accepts `Open` (choice off, empty
   default).
-- `airkctl agents default --connection-id … [--index …] [--set …]
-  [--agent-choice off|on]`; `airkctl agents connect --open` enrolls a new open
+- `airk agents default --connection-id … [--index …] [--set …]
+  [--agent-choice off|on]`; `airk agents connect --open` enrolls a new open
   connection and writes the entry.
 
 ## 7. HTTPS admission

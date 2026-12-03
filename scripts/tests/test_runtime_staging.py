@@ -36,7 +36,7 @@ class LocalStagingTests(unittest.TestCase):
                 (root / name).write_text("retained legal fixture " + name)
             images = root / "images"
             images.mkdir()
-            for name in ("airk.exe", "airkctl.exe"):
+            for name in ("airk.exe", "airk.exe"):
                 (images / name).write_bytes(b"signed image fixture " + name.encode())
             observations = {"source": dict(base["source"]), "static": dict(base["static_ort"]), "admin": dict(base["admin_assets"])}
             calls = []
@@ -53,9 +53,9 @@ class LocalStagingTests(unittest.TestCase):
                 observations["static"] = dict(tested_build["static_ort"])
                 original_files = package.inventory(images)
                 if drift == "consume-missing":
-                    (images / "airkctl.exe").unlink()
+                    (images / "airk.exe").unlink()
                 elif drift == "consume-mixed":
-                    (images / "airkctl.exe").write_bytes(b"client from another build")
+                    (images / "airk.exe").write_bytes(b"client from another build")
                 elif drift == "consume-source":
                     observations["source"]["sha256"] = "f" * 64
                 elif drift == "consume-admin":
@@ -89,7 +89,7 @@ class LocalStagingTests(unittest.TestCase):
                 if consume:
                     raise AssertionError("consume mode must never invoke Cargo")
                 calls.append(("cargo", profile))
-                return images / "airk.exe", images / "airkctl.exe"
+                return images / "airk.exe", images / "airk.exe"
             def metadata_command(command, **kwargs):
                 if command[:2] == ["git", "rev-parse"]:
                     return "a" * 40
@@ -100,7 +100,7 @@ class LocalStagingTests(unittest.TestCase):
                 self.assertEqual(command[1:], ["__airk_role", "setup-interim", "--version"]
                                  if Path(command[0]).stem == "airk" else ["--version"])
                 if drift == "metadata-image":
-                    (Path(command[0]).parent / "airkctl.exe").write_bytes(b"changed after import probe")
+                    (Path(command[0]).parent / "airk.exe").write_bytes(b"changed after import probe")
                 elif drift == "metadata-static":
                     observations["static"]["build_receipt_sha256"] = "f" * 64
                 return Path(command[0]).stem + " 1.8.35"
@@ -195,11 +195,11 @@ class LocalStagingTests(unittest.TestCase):
                 if consume:
                     self.assertEqual(package.inventory(images), original_files, "original tested pair remains unchanged")
                     self.assertEqual(receipt["input_runtime"]["images"],
-                        {name: original_files[name] for name in ("airk.exe", "airkctl.exe")})
+                        {name: original_files[name] for name in ("airk.exe", "airk.exe")})
                     self.assertEqual(receipt["runtime_build"]["profile"], "release")
                 layout = receipt_path.parent / "layout"
                 self.assertEqual((layout / "notices/dependencies/static-ORT-LICENSE").read_text(), "actual retained static notice")
-                for name, key in [("service/airk.exe", "airk_sha256"), ("bin/airkctl.exe", "airkctl_sha256")]:
+                for name, key in [("service/airk.exe", "airk_sha256"), ("bin/airk.exe", "airkctl_sha256")]:
                     actual = hashlib.sha256((layout / name).read_bytes()).hexdigest()
                     self.assertEqual(actual, receipt["runtime_build"]["runtime"][key])
                     self.assertEqual(actual, receipt["files"][name]["sha256"])
@@ -280,7 +280,7 @@ class ContainerDriverTests(unittest.TestCase):
             inventory.write_text("{}")
             images = root / "images"
             images.mkdir()
-            for name in ("airk", "airkctl"):
+            for name in ("airk", "airk"):
                 (images / name).write_bytes(b"Linux image fixture " + name.encode())
             source = dict(base["source"])
             inputs = dict(base["static_ort"], target="x86_64-unknown-linux-gnu")
@@ -294,7 +294,7 @@ class ContainerDriverTests(unittest.TestCase):
                     source["sha256"] = "f" * 64
             def pair(profile):
                 calls.append(["cargo-pair", profile])
-                return images / "airk", images / "airkctl"
+                return images / "airk", images / "airk"
             def probe(command, **kwargs):
                 calls.append(command)
                 if command[0] == "rustc":
@@ -308,7 +308,7 @@ class ContainerDriverTests(unittest.TestCase):
             def model_smoke(staging, *args):
                 metadata = json.loads((staging / "airk-runtime.json").read_text())
                 self.assertEqual(metadata["schema"], 3)
-                self.assertEqual(metadata["airkctl_sha256"], hashlib.sha256((staging / "airkctl").read_bytes()).hexdigest())
+                self.assertEqual(metadata["airkctl_sha256"], hashlib.sha256((staging / "airk").read_bytes()).hexdigest())
                 return base["embedded_model_smoke"]
             for owner, key, value in [
                 (container, "ROOT", root),
@@ -342,15 +342,15 @@ class ContainerDriverTests(unittest.TestCase):
             self.assertIn(["cargo-pair", "release"], calls)
             self.assertIn(["cli-closure", {"unified": True}], calls)
             staged = output / "runtime"
-            self.assertEqual((staged / "airkctl").read_bytes(), b"Linux image fixture airkctl")
+            self.assertEqual((staged / "airk").read_bytes(), b"Linux image fixture airk")
             metadata = json.loads((staged / "airk-runtime.json").read_text())
             self.assertEqual(metadata["schema"], 3)
-            self.assertEqual(metadata["airkctl_sha256"], hashlib.sha256((staged / "airkctl").read_bytes()).hexdigest())
+            self.assertEqual(metadata["airkctl_sha256"], hashlib.sha256((staged / "airk").read_bytes()).hexdigest())
             build = json.loads((staged / "airk-build.json").read_text())
             self.assertEqual(build["schema"], 2)
             self.assertEqual(build["runtime"], metadata)
             pin = hashlib.sha256((staged / "airk-install.json").read_bytes()).hexdigest()
-            self.assertEqual((output / "airk-container").read_text(), '#!/bin/sh\nexec /usr/lib/airk/airk __airk_role setup-interim runtime container-host --source /usr/lib/airk --approved-sha256 ' + pin + ' "$@"\n')
+            self.assertEqual((output / "airk-container").read_text(), '#!/bin/sh\nexec /usr/lib/airk/airksvc __airk_role setup-interim runtime container-host --source /usr/lib/airk --approved-sha256 ' + pin + ' "$@"\n')
             self.assertIn([str(staged / "airk"), "__airk_role", "setup-interim", "runtime", "self-test"], calls)
 
     def test_current_version_driver_stages_pair_and_current_receipts_with_fixed_approval(self):

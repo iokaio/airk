@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Functional tests of the command workflows (through `airkctl`) and of the
-//! pre-split operations kept behind `airk __airk_role setup-interim` (U93).
-//! Parser coverage moved with the user CLI to `airkctl`'s help-catalog and
+//! Functional tests of the command workflows (through `airk`) and of the
+//! pre-split operations kept behind `airksvc __airk_role setup-interim` (U93).
+//! Parser coverage moved with the user CLI to `airk`'s help-catalog and
 //! CLI-reference drift tests (split Phase 4).
 use anyhow::{Context, Result, ensure};
 mod common;
@@ -16,7 +16,7 @@ use std::{
 fn airk() -> Command {
     // Only Windows adjusts the process (no console window).
     #[cfg_attr(not(windows), allow(unused_mut))]
-    let mut command = Command::new(env!("CARGO_BIN_EXE_airk"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_airksvc"));
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -25,7 +25,7 @@ fn airk() -> Command {
     command
 }
 
-/// An in-process `airkctl` run (split Phase 4) for a command `airkctl` serves.
+/// An in-process `airk` run (split Phase 4) for a command `airk` serves.
 fn ctl_run(args: &[&str]) -> Result<Output> {
     Ok(common::ctl::Ctl::new().args(args).output()?)
 }
@@ -34,13 +34,13 @@ fn ctl_json_ok(args: &[&str]) -> Result<Value> {
     let output = ctl_run(args)?;
     ensure!(
         output.status.success(),
-        "airkctl {} failed: {}{}",
+        "airk {} failed: {}{}",
         args.join(" "),
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout)
     );
     serde_json::from_slice(&output.stdout)
-        .with_context(|| format!("airkctl {} printed no JSON", args.join(" ")))
+        .with_context(|| format!("airk {} printed no JSON", args.join(" ")))
 }
 
 fn replacement_json(owner: &Path, args: &[&str]) -> Result<Value> {
@@ -403,7 +403,7 @@ fn installed_init_acknowledges_only_existing_reviewed_mapping() -> Result<()> {
     let original = b"# Existing reviewed init source\n";
     fs::write(source.path().join("original.md"), original)?;
     let service = common::Service::reviewed(source.path(), data.path(), "init-existing");
-    // `init` is an airkctl command after the split (Phase 4); its library
+    // `init` is an airk command after the split (Phase 4); its library
     // entry runs against the fixture's control root.
     let airkctl::registration::Init::Registered(project) = airkctl::registration::init(
         &service.control,
@@ -547,7 +547,7 @@ fn installed_query_scope_calls_and_shell_retain_canonical_authority() -> Result<
             ])
             .output()?;
         // A fresh reviewed grant cannot be inferred from registration alone.
-        // airkctl has no private-installation override: the installed route
+        // airk has no private-installation override: the installed route
         // is the folder-resolved project (M1) on the installation's control root.
         let installed = common::ctl::Ctl::new()
             .arg("--service-runtime-dir")
@@ -992,7 +992,7 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
 fn explorer_commands_write_results_only_to_new_output_files() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let out = |name: &str| directory.path().join(name).to_string_lossy().into_owned();
-    // airkctl runs the Explorer operations in the service (M11); a bare
+    // airk runs the Explorer operations in the service (M11); a bare
     // service without projects stands in for the pre-split offline run.
     let service = common::BareService::start();
     let control = service.control.to_string_lossy().into_owned();

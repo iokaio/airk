@@ -54,11 +54,11 @@ type Opener = (options: McpStdioOptions, handshakeTimeout: number) => Promise<{ 
 /** Opens the window's evidence transport for one reviewed selection. */
 export type EvidenceTransportFactory = (spec: LaunchSpec, client: 'airk-explorer' | 'airk-workbench') => ToolTransport;
 let defaultTransport: EvidenceTransportFactory | undefined;
-/** Installed by the composition root: reads go through the window's `airkctl session` (plan §8.1). */
+/** Installed by the composition root: reads go through the window's `airk session` (plan §8.1). */
 export function setEvidenceTransport(factory: EvidenceTransportFactory | undefined): void { defaultTransport = factory; }
 
 /**
- * Explorer evidence uses the window's `airkctl session` (`tools call`) for its bound scope.
+ * Explorer evidence uses the window's `airk session` (`tools call`) for its bound scope.
  * This client keeps a bounded queue, with three calls outstanding by default;
  * native admission independently enforces the configured service capacity.
  */
@@ -157,7 +157,7 @@ export class EvidenceClient {
                 if (error instanceof McpSessionError && error.code === 'rpc') { throw new EvidenceFailure(explorerError('TOOL_ERROR', error.message)); }
                 if (error instanceof ToolCallError && error.code === 'overloaded') { throw new EvidenceFailure(explorerError('RATE_LIMITED')); }
                 if (error instanceof ToolCallError && error.code === 'timeout') { throw new EvidenceFailure(explorerError('REQUEST_TIMEOUT')); }
-                // The complete airkctl result (exit class, stdout, stderr, error line) stays with the failure.
+                // The complete airk result (exit class, stdout, stderr, error line) stays with the failure.
                 if (error instanceof ToolCallError && error.code === 'rpc') {
                     const scoped = windowScopeError(error.result?.error?.code);
                     throw new EvidenceFailure(scoped ?? explorerError('TOOL_ERROR', error.message), error.result ? { ...error.result } : undefined);
@@ -191,7 +191,7 @@ export class EvidenceClient {
         if (this.session && !this.session.closed) { return this.session; }
         if (!this.opening) {
             // An injected test opener speaks MCP over stdio; production reads use the
-            // window session's `airkctl tools call` with the reviewed selection named.
+            // window session's `airk tools call` with the reviewed selection named.
             const open = this.options.open, client = this.options.clientName ?? EXPLORER_CLIENT_NAME;
             const transport = this.options.transport ?? defaultTransport;
             const connected: Promise<{ session: McpStdioSession|ToolTransport }> = open

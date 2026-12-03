@@ -108,6 +108,6 @@ test('tracked sessions read on open and on refresh, and only when the host is re
     assert.equal(h.sent.length, 2);
     const down = h.render<VNode>(h.exports.TrackedSessions, { state: h.state({ connection: 'connecting' }) });
     assert.equal(button(down, 'Refresh sessions').props.disabled, true);
-    assert.match(textOf(ready), /review a removal.*airkctl agents sessions --index/, 'the legacy surface points to reviewed removal');
+    assert.match(textOf(ready), /review a removal.*airk agents sessions --index/, 'the legacy surface points to reviewed removal');
     h.sent.forEach(message => assert.ok(parseWebviewMessage(message)));
 });

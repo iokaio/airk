@@ -94,8 +94,8 @@ class ServiceInstallerSource(unittest.TestCase):
         start = text.index("procedure MaintainClientHookEntries")
         maintenance = text[start:text.index("\nend;", text.index("procedure MaintainHookEntries", start))]
         self.assertIn("'agents hooks ' + Action + ' --client ' + Client", maintenance)
-        self.assertIn("Log('airkctl ' + Args + ' could not start')", maintenance)
-        self.assertIn("else if Code <> 0 then\n    Log('airkctl ' + Args", maintenance)
+        self.assertIn("Log('airk ' + Args + ' could not start')", maintenance)
+        self.assertIn("else if Code <> 0 then\n    Log('airk ' + Args", maintenance)
         self.assertEqual(
             re.findall(r"MaintainClientHookEntries\(Action, '([^']+)'\);", maintenance),
             ["claude", "codex", "copilot"],

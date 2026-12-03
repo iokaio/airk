@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Read-only index library (U97): the exact native catalog methods relayed
-// through the window's airkctl session, and complete responses and errors.
+// through the window's airk session, and complete responses and errors.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { LIBRARY_PAGE_BYTES, LIBRARY_PAGE_LIMIT, libraryMethod, readLibrary } from '../indexLibrary';

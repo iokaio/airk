@@ -6,17 +6,18 @@ use serde_json::json;
 fn split_fixture() -> Result<(tempfile::TempDir, PathBuf, PathBuf, String)> {
     let owner = tempfile::tempdir()?;
     let root = owner.path().canonicalize()?;
-    let main = root.join(crate::install_files::main_name());
-    let cli = main.with_file_name(if cfg!(windows) {
-        "airkctl.exe"
+    let old = std::path::Path::new(crate::install_files::main_name());
+    let main = root.join(old.with_file_name(if cfg!(windows) {
+        "airksvc.exe"
     } else {
-        "airkctl"
-    });
+        "airksvc"
+    }));
+    let cli = main.with_file_name(if cfg!(windows) { "airk.exe" } else { "airk" });
     fs::create_dir_all(main.parent().unwrap())?;
     fs::write(&main, b"inert split service image")?;
     fs::write(&cli, b"inert split CLI image")?;
     let receipt = format!(
-        r#"{{"schema":3,"version":"{}","os":"{}","arch":"{}","airk_sha256":"{}","airkctl_sha256":"{}","i1_protocol":1,"i2_contract":1,"admin_inventory_sha256":"{}"}}"#,
+        r#"{{"schema":4,"version":"{}","os":"{}","arch":"{}","airk_sha256":"{}","airkctl_sha256":"{}","i1_protocol":1,"i2_contract":1,"admin_inventory_sha256":"{}"}}"#,
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,
@@ -122,7 +123,7 @@ fn split_runtime_round_trip_retains_full_metadata_and_refuses_a_lossy_public_vie
         digest_file(&cli)?
     );
     assert_eq!(serde_json::to_string(&pair)?, receipt);
-    let duplicate = receipt.replacen("\"schema\":3", "\"schema\":3,\"schema\":3", 1);
+    let duplicate = receipt.replacen("\"schema\":4", "\"schema\":4,\"schema\":4", 1);
     assert!(serde_json::from_str::<RuntimePair>(&duplicate).is_err());
     pair.version = "0.0.0".into();
     assert!(
@@ -134,7 +135,7 @@ fn split_runtime_round_trip_retains_full_metadata_and_refuses_a_lossy_public_vie
     pair.split = None;
     assert!(
         serde_json::to_vec(&pair).is_err(),
-        "schema three cannot serialize a lossy legacy projection"
+        "schema four cannot serialize a lossy legacy projection"
     );
     assert!(pair.validate_target(env!("CARGO_PKG_VERSION")).is_err());
     Ok(())

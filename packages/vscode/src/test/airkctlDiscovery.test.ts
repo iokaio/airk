@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Discovery and verification of the installed `airkctl` (plan §8.2, §8.3;
+// Discovery and verification of the installed `airk` (plan §8.2, §8.3;
 // contracts §3.5, §3.6, §5.2–§5.4). Expectations come from the shared,
 // independently reviewed fixtures in fixtures/split/i2 and fixtures/split/i4,
 // and from the rows of the contracts' tables, never from the code under test.
@@ -20,6 +20,7 @@ import type { VersionDocument } from '../generated/i2';
 const repo = path.resolve(__dirname, '../../../..');
 const json = (relative: string) => JSON.parse(fs.readFileSync(path.join(repo, relative), 'utf8'));
 const i4 = json('fixtures/split/i4/i4_cases.json') as { pointers: { name: string; text: string; expect: string }[]; records: { name: string; text: string; pointer: string; expect: string }[] };
+const currentRecords = json("fixtures/split/i4/i4_records_2.json").records as typeof i4.records;
 const outcome = (run: () => unknown) => { try { run(); return 'ok'; } catch (error) { if (error instanceof InstallRefusal) { return error.code; } throw error; } };
 
 test('I4 pointer cases: every reviewed pointer decodes or refuses as the fixture states', () => {
@@ -28,8 +29,8 @@ test('I4 pointer cases: every reviewed pointer decodes or refuses as the fixture
 });
 
 test('I4 record cases: every reviewed record decodes or refuses against its pointer', () => {
-    assert.ok(i4.records.length >= 12, 'zero or missing record cases is a failure');
-    for (const item of i4.records) {
+    assert.ok(currentRecords.length >= 12, 'zero or missing record cases is a failure');
+    for (const item of currentRecords) {
         const pointer = decodePointer(Buffer.from(item.pointer, 'utf8'));
         assert.equal(outcome(() => decodeRecord(Buffer.from(item.text, 'utf8'), pointer)), item.expect, item.name);
     }
@@ -79,13 +80,13 @@ function fakeHost(platform: 'win32' | 'linux', fake: Fake, developmentMode = fal
     };
 }
 function windowsInstall(): Fake {
-    const valid = i4.records.find(item => item.name === 'valid record')!;
+    const valid = currentRecords.find(item => item.name === 'valid record')!;
     const pointer = decodePointer(Buffer.from(valid.pointer, 'utf8'));
     const files: Fake['files'] = new Map();
     const add = (file: string, value: Fake['files'] extends Map<string, infer V> ? V : never) => files.set(path.win32.normalize(file).toLowerCase(), value);
     add(pointerPath('C:\\Users\\fixture', 'win32'), { kind: 'file', bytes: Buffer.from(valid.pointer, 'utf8') });
     add(path.win32.join(pointer.program, 'install-record.json'), { kind: 'file', bytes: Buffer.from(valid.text, 'utf8') });
-    add(path.win32.join(pointer.program, 'bin', 'airkctl.exe'), { kind: 'file', size: 4_000_000, sha256: '1'.repeat(64) });
+    add(path.win32.join(pointer.program, 'bin', 'airk.exe'), { kind: 'file', size: 4_000_000, sha256: '1'.repeat(64) });
     return { files, hashes: 0 };
 }
 
@@ -102,18 +103,18 @@ test('a signed Windows installation verifies, and the result is cached by file i
     const first = await verifier.verify();
     assert.equal(first.state, 'verified');
     assert.equal(first.state === 'verified' && first.signature, 'signed');
-    assert.equal(first.state === 'verified' && first.airkctl.toLowerCase(), 'c:\\users\\fixture\\appdata\\local\\programs\\airk\\bin\\airkctl.exe');
+    assert.equal(first.state === 'verified' && first.airkctl.toLowerCase(), 'c:\\users\\fixture\\appdata\\local\\programs\\airk\\bin\\airk.exe');
     await verifier.verify();
     assert.equal(fake.hashes, 1, 'an unchanged file identity is not hashed again');
-    fake.files.get('c:\\users\\fixture\\appdata\\local\\programs\\airk\\bin\\airkctl.exe')!.mtime = 2;
+    fake.files.get('c:\\users\\fixture\\appdata\\local\\programs\\airk\\bin\\airk.exe')!.mtime = 2;
     await verifier.verify();
     assert.equal(fake.hashes, 2, 'a changed file identity is verified again');
 });
 
 test('verification refuses before any execution: digest, ACL, link, signature', async () => {
-    const digest = windowsInstall(); digest.files.get('c:\\users\\fixture\\appdata\\local\\programs\\airk\\bin\\airkctl.exe')!.sha256 = '9'.repeat(64);
+    const digest = windowsInstall(); digest.files.get('c:\\users\\fixture\\appdata\\local\\programs\\airk\\bin\\airk.exe')!.sha256 = '9'.repeat(64);
     assert.deepEqual(await stateOf(digest), ['unverified', 'installation_digest_mismatch']);
-    const size = windowsInstall(); size.files.get('c:\\users\\fixture\\appdata\\local\\programs\\airk\\bin\\airkctl.exe')!.size = 5;
+    const size = windowsInstall(); size.files.get('c:\\users\\fixture\\appdata\\local\\programs\\airk\\bin\\airk.exe')!.size = 5;
     assert.deepEqual(await stateOf(size), ['unverified', 'installation_digest_mismatch']);
     const shared = windowsInstall();
     shared.observation = { user: USER, acl: [], signature: { status: 'Valid', subject: SIGNING_IDENTITY.windows.publisher, ekus: [SIGNING_IDENTITY.windows.identity_eku] } };
@@ -122,7 +123,7 @@ test('verification refuses before any execution: digest, ACL, link, signature', 
     assert.deepEqual(await stateOf(linked), ['unverified', 'installation_link']);
     const notSigned = async (owned: readonly string[]): Promise<WindowsObservation> => ({ user: USER, acl: owned.map(file => ({ path: file, owner: USER, allowed: [USER] })), signature: { status: 'NotSigned', subject: '', ekus: [] } });
     const paths = await new AirkctlVerifier({ ...fakeHost('win32', windowsInstall()), windows: notSigned }).verify();
-    assert.equal(paths.state === 'unverified' && paths.code, 'installation_signature', 'an unsigned airkctl is refused in production');
+    assert.equal(paths.state === 'unverified' && paths.code, 'installation_signature', 'an unsigned airk is refused in production');
     const development = await new AirkctlVerifier({ ...fakeHost('win32', windowsInstall(), true), windows: notSigned }).verify();
     assert.equal(development.state === 'verified' && development.signature, 'unsigned_development', 'accepted only in development or test mode');
     async function stateOf(fake: Fake) { const result = await new AirkctlVerifier(fakeHost('win32', fake)).verify(); return [result.state, result.state === 'unverified' ? result.code : undefined]; }
@@ -141,9 +142,9 @@ test('the Windows ACL and Authenticode rules match the reviewed policy', () => {
 
 test('Linux rests on the owner-private record digest; group- or other-writable files are refused', async () => {
     const home = '/home/fixture', program = '/home/fixture/.local/lib/airk-service';
-    const record = { schema: 'airk-install-record/1', install_id: '0d'.repeat(16), version: '1.9.0', channel: 'stable', target: 'x86_64-unknown-linux-gnu',
+    const record = { schema: 'airk-install-record/2', install_id: '0d'.repeat(16), version: '1.9.0', channel: 'stable', target: 'x86_64-unknown-linux-gnu',
         contracts: { i1_protocol: 1, i2_contract: 1, i3_admin: 1, i4_record: 1, state: 'airk-state/1' },
-        executables: { airkctl: { path: 'bin/airkctl', sha256: '1'.repeat(64), bytes: 10 }, airk: { path: 'service/airk', sha256: '2'.repeat(64), bytes: 20 } },
+        executables: { airkctl: { path: 'bin/airk', sha256: '1'.repeat(64), bytes: 10 }, airk: { path: 'service/airksvc', sha256: '2'.repeat(64), bytes: 20 } },
         admin_assets: { inventory_sha256: '3'.repeat(64), bundle_sha256: '4'.repeat(64) },
         locations: { program, data: '/home/fixture/.local/share/airk-service', state: '/home/fixture/.local/state/airk-service', cache: '/home/fixture/.cache/airk-service', logs: '/home/fixture/.local/state/airk-service/logs' },
         signing: { platform: 'linux', signed: false, integrity: 'record-sha256' },
@@ -154,7 +155,7 @@ test('Linux rests on the owner-private record digest; group- or other-writable f
     const make = (mode = 0o600): Fake => ({ hashes: 0, files: new Map([
         [pointerPath(home, 'linux'), { kind: 'file' as const, bytes: Buffer.from(pointerText), mode }],
         [`${program}/install-record.json`, { kind: 'file' as const, bytes: Buffer.from(recordText) }],
-        [`${program}/bin/airkctl`, { kind: 'file' as const, size: 10, sha256: '1'.repeat(64) }],
+        [`${program}/bin/airk`, { kind: 'file' as const, size: 10, sha256: '1'.repeat(64) }],
     ]) });
     const verified = await new AirkctlVerifier(fakeHost('linux', make())).verify();
     assert.equal(verified.state === 'verified' && verified.signature, 'digest_only');
@@ -183,7 +184,7 @@ test('compatibility matrix rows decide from the contract and capabilities, never
     assert.equal(row2.compatible, false);
     assert.equal(!row2.compatible && row2.reason, 'unsupported_contract');
     assert.deepEqual(!row2.compatible && row2.airkctl, { version: '1.9.0', contracts: [2] });
-    // Row 3: extension {1,2}, airkctl 1 → compatible on 1.
+    // Row 3: extension {1,2}, airk 1 → compatible on 1.
     assert.deepEqual(compatibility(doc({ capabilities: superset }), { ...EXTENSION_REQUIREMENTS, supported: [1, 2] }), { compatible: true, contract: 1, disabled: [] });
     // Row 4: a required capability is missing.
     const row4 = compatibility(doc({ capabilities: superset.filter(item => item !== 'window-scope/1') }), { ...EXTENSION_REQUIREMENTS, required: ['session/2', 'window-scope/1'] });
@@ -291,10 +292,11 @@ test('every plan §8.3 state is derived, and only verified states execute airkct
 test('approved Portable I4 record retains literal canonical bytes and refuses unknown installers',()=>{
     const portable=json('fixtures/split/i4/portable_cases.json') as {record:string;pointer:string;legacy_i4_sha256:string};
     assert.equal(createHash('sha256').update(fs.readFileSync(path.join(repo,'fixtures/split/i4/i4_cases.json'))).digest('hex'),portable.legacy_i4_sha256);
-    const pointer=decodePointer(Buffer.from(portable.pointer,'utf8'));
-    const record=decodeRecord(Buffer.from(portable.record,'utf8'),pointer);
+    const current=json('fixtures/split/i4/portable_records_2.json') as {record:string;pointer:string};
+    const pointer=decodePointer(Buffer.from(current.pointer,'utf8'));
+    const record=decodeRecord(Buffer.from(current.record,'utf8'),pointer);
     assert.equal(record.installed_by.installer,'portable');
-    assert.equal(canonical(record),portable.record);
+    assert.equal(canonical(record),current.record);
     const foreign={...record,installed_by:{...record.installed_by,installer:'unreviewed'}};
     const foreignBytes=Buffer.from(canonical(foreign),'utf8');
     assert.equal(outcome(()=>decodeRecord(foreignBytes,{...pointer,record_sha256:createHash('sha256').update(foreignBytes).digest('hex')})),'install_file_malformed');

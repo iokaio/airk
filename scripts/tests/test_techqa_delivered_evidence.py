@@ -99,7 +99,7 @@ class PairedDeliveredEvidence(unittest.TestCase):
 
     def test_installed_command_replay_refuses_fixture_incomplete_or_crossed_calls(self):
         installed = runpy.run_path(str(ROOT/"scripts/arbiter/analysis/public_source_admission/installed_techqa_answer.py"))
-        native = Path("installed")/"airkctl.exe"
+        native = Path("installed")/"airk.exe"
         command, stdout = Path("commands/a.command.json"), Path("commands/a.stdout")
         argv = [str(native),"--output","json","--service-runtime-dir","control","arbiter","status"]
         original = {"argv":argv,"state":"observed","exit_code":0,"pid":11,"start_ns":5,"end_ns":8,

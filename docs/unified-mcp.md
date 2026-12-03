@@ -35,7 +35,7 @@ records defaults, legacy conflicts and per-step plan selection.
 
 
 
-Tool names are unique within this server; the client may add its own server namespace. Repeating `airk_` on every tool adds no distinction between reading evidence and proposing a form. Verbs and descriptions carry that distinction. Previously saved `airk_*` and `airk_explorer_*` calls remain callable compatibility aliases; they are omitted from discovery so agents see one catalog. From 1.9 nine public names changed (see [Public tool names](#public-tool-names)); their earlier public spellings are not callable. Native `airkctl tools` exposes eighteen read-only aliases including `airk_parse`; Explorer retains its seventeen direct evidence operations.
+Tool names are unique within this server; the client may add its own server namespace. Repeating `airk_` on every tool adds no distinction between reading evidence and proposing a form. Verbs and descriptions carry that distinction. Previously saved `airk_*` and `airk_explorer_*` calls remain callable compatibility aliases; they are omitted from discovery so agents see one catalog. From 1.9 nine public names changed (see [Public tool names](#public-tool-names)); their earlier public spellings are not callable. Native `airk tools` exposes eighteen read-only aliases including `airk_parse`; Explorer retains its seventeen direct evidence operations.
 
 
 
@@ -122,7 +122,7 @@ renamed tool is not callable and is not an alias.
 Every other public tool, including `file_info`, keeps its name.
 
 - The rename changes the public name layer only. Native names, CLI commands
-  (`airkctl search`, `read`, `refs` and the rest), Rust types, schema
+  (`airk search`, `read`, `refs` and the rest), Rust types, schema
   identifiers and receipts are unchanged. The feature is still called Answer.
   Each operation keeps one canonical handler.
 - `airk-core::tool_names::RENAMED_PUBLIC_TOOLS` is the single owner of the
@@ -171,7 +171,7 @@ replies already carry publication tokens, readiness and coverage, and a wider
 `relationships`, `imports`, `document_facts`, `parse`, `diagnostics`, `help`,
 `projects`, `query_scope`, `list_scopes` and the Explorer drafting and handoff
 tools)
-stays in `airkctl`, Admin and Workbench. Over MCP it is absent from
+stays in `airk`, Admin and Workbench. Over MCP it is absent from
 `tools/list`, and a call to it, by public or native name, is refused
 `UNKNOWN_TOOL`. `airk-core::tool_names::MCP_TOOLS` owns the list, and the MCP
 bridge (`airk-mcp::remote`) applies it; the CLI reads the complete catalog
@@ -181,7 +181,7 @@ had deferred narrowing to a free-choice comparison.
 The schemas MCP advertises carry no scope argument (`project`, `project_ids`,
 `index_ids`, `index_set_ids`, `workspace`, `member_availability`,
 `origin_publication`): a read uses its connection's configured scope, the
-`X-AIRK-Scope` header that `airkctl agents connect --scope` writes, else the
+`X-AIRK-Scope` header that `airk agents connect --scope` writes, else the
 workspace default of the client's open folder
 ([agent setup](agent-integration.md)). An agent is never asked to list or
 choose a scope.

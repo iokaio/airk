@@ -2,7 +2,7 @@
 //! Standalone installation and uninstall through the native owners. The
 //! interim setup enrollment (scope review, reviewed grant, connection and
 //! client launch) was removed with the credential (local trust plan B):
-//! agents connect with `airkctl agents connect`, which writes the endpoint
+//! agents connect with `airk agents connect`, which writes the endpoint
 //! URL only.
 use airk_core::identity::{Sha256Digest, framed_digest};
 use anyhow::{Result, bail, ensure};
@@ -66,7 +66,7 @@ pub fn reconnect_instruction(client_references: &Value, installed_cli: Option<&P
     let command =
         installed_cli.map_or_else(|| "airk".to_owned(), |cli| format!("\"{}\"", cli.display()));
     format!(
-        "Reconnect every coding agent that used the replaced installation: an agent entry that starts one of {} or connects to {} no longer works. Run airkctl agents connect --client claude (or codex or vscode) from the agent's working folder, or airkctl agents repair to rewrite existing entries; the installed {command} needs no agent setup of its own. In VS Code, use AIRK Explorer > Reconnect.",
+        "Reconnect every coding agent that used the replaced installation: an agent entry that starts one of {} or connects to {} no longer works. Run airk agents connect --client claude (or codex or vscode) from the agent's working folder, or airk agents repair to rewrite existing entries; the installed {command} needs no agent setup of its own. In VS Code, use AIRK Explorer > Reconnect.",
         client_references["executables"],
         client_references["http_endpoint"]
             .as_str()

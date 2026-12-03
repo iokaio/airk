@@ -58,7 +58,7 @@ fn record_locations_are_normalized_like_the_control_root() {
         logs: text(&root.join("logs")),
     };
     let normalized = installed(&locations).unwrap();
-    // The control root as `airkctl service start` passes it (the record's
+    // The control root as `airk service start` passes it (the record's
     // text) normalizes to the same state folder.
     let control = normal(Path::new(&locations.state)).unwrap();
     assert_eq!(

@@ -74,9 +74,9 @@ def main(args):
     if not control.is_relative_to(fixture.parent):
         raise ValueError("The service must be owned by this private product fixture")
     seal = read(fixture.parent / "native-receipt.json")
-    cli = canonical(fixture.parent / "matched" / "airkctl.exe")
+    cli = canonical(fixture.parent / "matched" / "airk.exe")
     if (ready["pid"] != seal["pid"]
-            or hashlib.sha256(cli.read_bytes()).hexdigest() != seal["bins"]["airkctl.exe"].lower()):
+            or hashlib.sha256(cli.read_bytes()).hexdigest() != seal["bins"]["airk.exe"].lower()):
         raise ValueError("Private transport seal mismatch")
     campaign = fixture.parents[3]
     db_path = control / "service-1.4.sqlite3"

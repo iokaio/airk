@@ -36,7 +36,7 @@ $runtime = Get-AirkCheckedPath (Resolve-Path $Airkctl).Path $private
 $sealPath = Join-Path (Split-Path $fixturePath -Parent) 'native-receipt.json'
 $seal = Get-Content -Raw -LiteralPath $sealPath | ConvertFrom-Json
 $runtimeHash = (Get-FileHash -LiteralPath $runtime).Hash
-if ($runtimeHash -ne $seal.bins.'airkctl.exe') { throw 'airkctl differs from the sealed native pair' }
+if ($runtimeHash -ne $seal.bins.'airk.exe') { throw 'airk differs from the sealed native pair' }
 $spec = Get-Content -LiteralPath $rosterPath -Raw | ConvertFrom-Json
 $rows = @($spec.tasks | Where-Object id -CEQ $Task)
 if ($spec.schema -ne 'airk.private.heron-matched-inputs/1' -or $rows.Count -ne 1 -or

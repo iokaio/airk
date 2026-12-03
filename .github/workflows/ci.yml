@@ -258,7 +258,7 @@ jobs:
       - name: airkctl unit and contract tests
         if: steps.resume.outputs.restored != 'true'
         run: python scripts/ci-metrics.py run --name airkctl-tests -- cargo nextest run --profile ci -p airkctl --locked --target ${{ matrix.target }}
-      - name: Clippy for the airkctl CLI on hosts without workspace Clippy
+      - name: Clippy for the airk CLI on hosts without workspace Clippy
         if: ${{ steps.resume.outputs.restored != 'true' && matrix.os != 'ubuntu-24.04' && !inputs.qualification }}
         run: python scripts/ci-metrics.py run --name airkctl-clippy -- cargo clippy -p airkctl --all-targets --locked --target ${{ matrix.target }} -- -D warnings
       - name: Native platform ownership and retrieval regressions
@@ -360,7 +360,7 @@ jobs:
       - name: Record runner capacity before native validation
         run: python scripts/ci-diagnostics.py --output artifacts/ci/runner-before.json
       # Split harness row (split plan 10.5.2): `airk` is service-only. Every harness below runs user
-      # commands on the pair's airkctl (matrix.airkctl) and keeps service start, process-exit
+      # commands on the pair's airk (matrix.airkctl) and keeps service start, process-exit
       # and U93 interim runtime operations on airk (matrix.executable). check-service-clients.py
       # and check-service-install.py take the runtime directory and resolve both images from its
       # pair metadata; the --binary harnesses also receive --airkctl, verified against the pair.
@@ -410,7 +410,7 @@ jobs:
         if: ${{ inputs.qualification }}
         run: npm test --prefix packages/vscode
       # packages/vscode/src/test/nativeSmoke.test.ts was removed in split Phase 6. Its native
-      # coverage now runs in "Native direct clients" above: the airkctl session/2 smoke (hello,
+      # coverage now runs in "Native direct clients" above: the airk session/2 smoke (hello,
       # control health relay, clean exit), three concurrent HTTPS MCP clients reconnected twice,
       # and full MCP/JSON API catalog parity. Native direct clients also owns the fresh
       # sequential/concurrent four-HTTPS-client first-status checks; routine CI adds two passes.

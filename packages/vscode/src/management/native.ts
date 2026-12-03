@@ -188,7 +188,7 @@ export class ManagementNative implements vscode.Disposable {
             () => this.adminCall(screen, 'agents.endpoint', { agent_endpoint: {} }),
             () => this.adminCall(screen, 'agents.settings', { agent_settings: { section: '' } }));
         if (screen === 'agents' && folders.length) calls.push(() => this.agents.list(folders));
-        if (screen === 'records') calls.push(() => this.command(screen, 'workbench.records.settings', ['workbench', 'records', 'settings', 'show']));
+        if (screen === 'records') calls.push(() => this.command(screen, 'workbench.records.settings', ['settings', 'show']));
         if (screen === 'scoring') calls.push(() => this.scoringStatus());
         if (screen === 'help') {
             const local = { title: 'AIRK Workbench Help', screens: ['Indexes and sources', 'Jobs and logs', 'Service and recovery',
@@ -246,14 +246,14 @@ export class ManagementNative implements vscode.Disposable {
     }
 
     scoringStatus(): Promise<NativeObservation> {
-        return this.command('scoring', 'workbench.scoring_status', ['workbench', 'scoring', 'status'], {});
+        return this.command('scoring', 'workbench.scoring_status', ['scoring', 'status'], {});
     }
 
     changeScoring(message: ScoringChange, directory?: string, confirmedOffer?: string): Promise<NativeObservation> {
         if (message.type === 'scoring-setting') {
             if (message.enabled) {
                 if (!confirmedOffer) throw Error('An exact scoring download must be confirmed by the owner.');
-                return this.command('scoring', 'workbench.scoring.enable', ['workbench', 'scoring', 'enable',
+                return this.command('scoring', 'workbench.scoring.enable', ['scoring', 'enable',
                     '--expected-revision', message.expectedRevision, '--profile-sha256', confirmedOffer,
                     ...(message.setting === 'screen-context' ? ['--screen-context'] : [])], {});
             }
@@ -261,9 +261,9 @@ export class ManagementNative implements vscode.Disposable {
                 expected_revision: message.expectedRevision,
                 changes: [{ key: SCORING_KEYS[message.setting], value: message.enabled }],
             });
-            return this.command('scoring', 'agents.settings_apply', ['agents', 'settings-apply'], { input });
+            return this.command('scoring', 'agents.settings_apply', ['settings', 'apply'], { input });
         }
-        return this.command('scoring', 'workbench.scoring.' + message.action, ['workbench', 'scoring', message.action,
+        return this.command('scoring', 'workbench.scoring.' + message.action, ['scoring', message.action,
             '--expected-revision', message.expectedRevision, '--profile-sha256', message.profileSha256,
             ...(directory ? [directory] : [])], {});
     }
@@ -287,7 +287,7 @@ export class ManagementNative implements vscode.Disposable {
     applyRecordSettings(recordClass: string, expectedRevision: string, capture?: string, retention?: string): Promise<NativeObservation> {
         const cliClass = CLI_CLASSES[recordClass];
         if (!cliClass) return Promise.reject(new Error('Unknown record class.'));
-        return this.command('records', 'workbench.records.settings.set', ['workbench', 'records', 'settings', 'set', cliClass,
+        return this.command('records', 'workbench.records.settings.set', ['records', 'settings', 'set', cliClass,
             '--expected-revision', expectedRevision, ...(capture ? ['--capture', capture] : []), ...(retention ? ['--retention', retention] : [])]);
     }
 
@@ -302,7 +302,7 @@ export class ManagementNative implements vscode.Disposable {
     }
 
     recordDisclosure(enabled: boolean): Promise<NativeObservation> {
-        return this.command('records', 'workbench.records.settings.disclosure', ['workbench', 'records', 'settings', 'disclosure', '--full-text', String(enabled)]);
+        return this.command('records', 'workbench.records.settings.disclosure', ['records', 'settings', 'disclosure', '--full-text', String(enabled)]);
     }
 
     dispose(): void { void this.admin.close().catch(error => console.error('AIRK management close failed', error)); }

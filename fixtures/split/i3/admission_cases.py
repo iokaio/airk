@@ -593,7 +593,7 @@ NEVER = [
     {"item": "window_leases", "methods": ["WindowOpen", "WindowRenew", "WindowClose", "AssistanceDrain",
                                           "HandoffPublish"], "reason": "W1-W3, W7-W8 carry a window lease."},
     {"item": "uninstall_and_setup_role", "methods": [], "reason": "Installer and setup role only."},
-    {"item": "raw_relay", "methods": [], "reason": "`airkctl service rpc` is an owner-pipe raw relay."},
+    {"item": "raw_relay", "methods": [], "reason": "`airk service rpc` is an owner-pipe raw relay."},
 ]
 
 

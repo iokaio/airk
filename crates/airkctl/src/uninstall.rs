@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `airkctl service uninstall` (U20; `docs/split/contracts.md` §3.10.5): a
+//! `airk service uninstall` (U20; `docs/split/contracts.md` §3.10.5): a
 //! thin launcher. It writes one owner-private `airk-setup-operation/1` file
 //! in a fresh owner-only folder, starts the verified installed `airk` as the
-//! private `setup` role and exits, so no open `airkctl` holds the installed
+//! private `setup` role and exits, so no open `airk` holds the installed
 //! files. Setup owns all removal logic and records it in its receipt.
 use crate::contract::{ErrorLine, ExitClass};
 use crate::install::Verified;

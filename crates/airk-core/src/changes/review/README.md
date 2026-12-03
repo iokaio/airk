@@ -6,7 +6,7 @@ staged and unstaged observations. It returns a sorted page of changed paths
 and preserves rename and dirty-buffer metadata from the supplied input.
 It never opens a path or applies the patch.
 
-Use `airkctl tools call review_changes --index INDEX --args-file REQUEST.json`.
+Use `airk tools call review_changes --index INDEX --args-file REQUEST.json`.
 The request object has a `view` of `changes`, `impact` or `tests`, an optional
 page `offset`, and an `input` object. For manual paths use
 `{"format":"paths","text":"src/api.ts\nsrc/api_spec.ts"}`. For a Git diff use

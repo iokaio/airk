@@ -155,6 +155,6 @@ export function BrowserFeedback({ project }: { project: string }) {
       {(receipt || problem) && !busy ? <button type="button" onClick={open}>Open a new feedback form</button> : null}
     </>}
     {problem ? <div role="alert"><p>{messages[problem] ?? 'Feedback request failed.'} {problem}</p>
-      {problem === 'workbench_helper_unavailable' ? <p>Start the helper in your project folder with <code>airkctl workbench open --project {project}</code>.</p> : null}</div> : null}
+      {problem === 'workbench_helper_unavailable' ? <p>Start the helper in your project folder with <code>airk workbench --web --project {project}</code>.</p> : null}</div> : null}
   </section>;
 }

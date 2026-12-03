@@ -174,7 +174,7 @@ class ResearchNoticeContracts(unittest.TestCase):
             PACKAGE.verify_archive(archive,files,images)
             layout = folder / "layout"
             with patch.object(LOCAL,"admin_digests",return_value={}):
-                inventory = LOCAL.stage(layout,runtime / "airk.exe",runtime / "airkctl.exe","1.8.207",
+                inventory = LOCAL.stage(layout,runtime / "airk.exe",runtime / "airk.exe","1.8.207",
                                         LOCAL.windows_signing(),verified_notices=runtime / "notices")
             for name, digest in EXPECTED.items():
                 installed = "notices/dependencies/" + name

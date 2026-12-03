@@ -101,13 +101,13 @@ STARTS = {
     ("crates/airk-process/src/bounded_command.rs", "spawn"):
         "primitive: std spawn without error dialogs; callers build the command",
     ("crates/airk-installer/src/manual_start.rs", "airkctl"):
-        "external: the verified paired airkctl for service status/start and the "
+        "external: the verified paired airk client for service status/start and the "
         "explicit browser open and token rotation commands (Workbench decision 25)",
     ("crates/airkctl/src/admin.rs", "browse"):
         "external: the desktop default handler (ShellExecuteW, open or xdg-open) "
         "receives a single-use browser entry URL under Workbench decision 25",
     ("crates/airk-service/src/setup_role/effects.rs", "start"):
-        "external: the installed airkctl `service start` from the setup role's start step "
+        "external: the installed airk `service start` from the setup role's start step "
         "(U94: one start implementation); setup waits for it",
     ("crates/airk-service/src/setup_role/mac_login.rs", "checked"):
         "external: /usr/bin/codesign --verify --strict on the exact C10/I4/hash-"
@@ -130,11 +130,11 @@ STARTS = {
         "five-second bounded rev-parse/ls-files/check-ignore observations only; "
         "GIT_ overrides refuse, fsmonitor and optional locks disabled (config CONTRACT)",
     ("crates/airkctl/src/portable.rs", "invoke_plan"):
-        "one-shot: full C7/C10/inventory-verified candidate airk private setup --plan "
+        "one-shot: full C7/C10/inventory-verified candidate airksvc private setup --plan "
         "with the original private request, awaited under its bounded operation "
         "lifetime; read-only review, not admitted Complete (I2 portable contract)",
     ("crates/airkctl/src/uninstall.rs", "admit_removal"):
-        "one-shot: retained verified recovery airk private --admit-removal, bounded "
+        "one-shot: retained verified recovery airksvc private --admit-removal, bounded "
         "and awaited; exact original operation/I4 Active owner must be observed "
         "before detached removal or Inno handoff (setup/R10 contracts)",
     ("crates/airkctl/src/uninstall.rs", "spawn_inno"):
@@ -142,7 +142,7 @@ STARTS = {
         "EXE/DAT custody, exact admitted original operation and retained native "
         "recovery image; returns pending, wrapper owns tracked cleanup and lease",
     ("crates/airkctl/src/uninstall/recovery_child.rs", "launch"):
-        "one-shot: detached verified airk private setup Complete for original "
+        "one-shot: detached verified airksvc private setup Complete for original "
         "portable/removal requests; surviving owner replaces uninstall.spawn_setup "
         "process primitive; exact child observation never kills admitted effects "
         "on timeout, original custody/receipt remains authoritative (I2/R10)",
@@ -188,11 +188,11 @@ STARTS = {
     ("crates/airk-ingest/src/provider_process.rs", "spawn_limited"):
         "primitive: provider start in a Windows job or Unix process group with limits",
     ("crates/airkctl/src/record.rs", "by_role"):
-        "one-shot: `airkctl service record-error` while the service is down (U75) runs the "
-        "install record's verified `airk` as the private `record-error` role and awaits it",
+        "one-shot: `airk service record-error` while the service is down (U75) runs the "
+        "install record's verified `airksvc` as the private `record-error` role and awaits it",
     ("crates/airkctl/src/start.rs", "launch"):
-        "service: `airkctl service start` (split 3b.1d) starts the install record's verified "
-        "`airk` as the private `service-detached` role, admitted by a single-use owner-private "
+        "service: `airk service start` (split 3b.1d) starts the install record's verified "
+        "`airksvc` as the private `service-detached` role, admitted by a single-use owner-private "
         "start request; the single-instance lease refuses a second resident",
     ("crates/airk-process/src/child_group.rs", "spawn"):
         "primitive: Unix owned process group start",

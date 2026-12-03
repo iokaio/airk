@@ -16,7 +16,7 @@ mod startup_math;
 
 #[derive(Parser)]
 #[command(
-    name = "airk",
+    name = "airksvc",
     version,
     about = "Artifact Indexing and Retrieval Kernel — native service client",
     long_about = "Artifact Indexing and Retrieval Kernel: local, read-only code and document retrieval through a native service. Run `airk --help` (not -h) for the full guide.",
@@ -79,7 +79,7 @@ enum Command {
     #[command(hide = true)]
     SourceWorker,
     /// Standalone installation of a reviewed native payload. Agents connect with
-    /// `airkctl agents connect` (the endpoint URL only; no enrollment).
+    /// `airk agents connect` (the endpoint URL only; no enrollment).
     Setup {
         #[command(flatten)]
         standalone: StandaloneSetupArgs,
@@ -292,7 +292,7 @@ async fn run() -> Result<()> {
         return Ok(());
     }
     // §5.1 (U94): no arguments starts the installed service; any other
-    // arguments explain that airkctl is the CLI. Nothing else is parsed.
+    // arguments explain that airk is the CLI. Nothing else is parsed.
     let outcome = airk_cli::manual_start::run(&std::env::current_exe()?, arguments.len() > 1);
     if outcome.code == 0 {
         println!("{}", outcome.message);
@@ -388,7 +388,7 @@ async fn run_setup(cli: &Cli, options: &StandaloneSetupArgs, io: &CliIo) -> Resu
         io,
         &json!({"native_installed":installed_cli.is_some(),"client_enrolled":false,"install_dir":install,
         "cli_executable":installed_cli,"commands":{"setup":["setup"],"uninstall":["uninstall"]},
-        "next":"Connect a coding agent with airkctl agents connect --client claude (or codex or vscode): it writes the local endpoint URL, and agents name their scope per call or use a workspace default (airkctl scope default). The executable directory is not added to PATH automatically.",
+        "next":"Connect a coding agent with airk agents connect --client claude (or codex or vscode): it writes the local endpoint URL, and agents name their scope per call or use a workspace default (airk scope default). The executable directory is not added to PATH automatically.",
         "replaced_installation":replaced_installation,"reconnect":reconnect}),
     )
 }

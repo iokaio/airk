@@ -157,32 +157,32 @@ overrides survive typed frontend observation, structured views and full/selected
 exports. New input catalogs/tool-help schemas grow intentionally; ordinary default
 evidence payloads gain no placeholder field or source/model/index work.
 
-Audit dated November 1, 2026, for the 1.8.7 candidate. Equivalent read requests must retain complete native data through each interface. Workbench wraps reads in bounded plans; `airkctl tools call airk_<operation>` returns the native MCP result envelope. The tools shell uses that same call path and pretty-prints its text content. Dedicated CLI aliases below are convenience argument builders; their documented defaults can differ. Use `tools help` and `tools call --args-file` for the complete native input schema.
+Audit dated November 1, 2026, for the 1.8.7 candidate. Equivalent read requests must retain complete native data through each interface. Workbench wraps reads in bounded plans; `airk tools call airk_<operation>` returns the native MCP result envelope. The tools shell uses that same call path and pretty-prints its text content. Dedicated CLI aliases below are convenience argument builders; their documented defaults can differ. Use `tools help` and `tools call --args-file` for the complete native input schema.
 
-Since split Phase 4 the CLI is `airkctl`; the aliases below keep their names and arguments.
+Since split Phase 4 the CLI is `airk`; the aliases below keep their names and arguments.
 
 | Native operation | Workbench command | Dedicated CLI alias, where present |
 |---|---|---|
-| search | `/search` | `airkctl search` |
-| symbols | `/symbols` | `airkctl symbol` |
-| references | `/refs` | `airkctl refs` |
-| read_file | `/read` | `airkctl read` |
-| outline | `/outline` | `airkctl outline` |
-| list_files | `/files` | `airkctl files` |
-| file_info | `/info` | `airkctl info` |
-| imports | `/imports` | `airkctl imports` |
-| code_facts | `/code-facts` | `airkctl code-facts` |
-| document_facts | `/facts` | `airkctl facts` |
-| context | `/context` | `airkctl context` |
-| relationships | `/relationships` | `airkctl relationships` |
-| status | `/status` | `airkctl status` |
-| diagnostics | `/diagnostics` | `airkctl tools call airk_diagnostics` |
-| capabilities | `/capabilities` | `airkctl tools call airk_capabilities` |
-| help | `/help` | `airkctl tools call airk_help` |
+| search | `/search` | `airk search` |
+| symbols | `/symbols` | `airk symbol` |
+| references | `/refs` | `airk refs` |
+| read_file | `/read` | `airk read` |
+| outline | `/outline` | `airk outline` |
+| list_files | `/files` | `airk files` |
+| file_info | `/info` | `airk info` |
+| imports | `/imports` | `airk imports` |
+| code_facts | `/code-facts` | `airk code-facts` |
+| document_facts | `/facts` | `airk facts` |
+| context | `/context` | `airk context` |
+| relationships | `/relationships` | `airk relationships` |
+| status | `/status` | `airk status` |
+| diagnostics | `/diagnostics` | `airk tools call airk_diagnostics` |
+| capabilities | `/capabilities` | `airk tools call airk_capabilities` |
+| help | `/help` | `airk tools call airk_help` |
 
-The two agent tools (back-to-rust Phase 4, `airk-core/src/agent_assist/CONTRACT.md` decisions A9 to A13), `find_code` and `related_code`, are the only operations offered on MCP. Their one implementation is the kernel's (`Kernel::find_code`, `Kernel::related_code`); people reach the same reads with `airkctl tools call airk_find_code` and `airkctl tools call airk_related_code`, the path Explorer and Workbench use for every read. They have no Workbench command or dedicated alias yet (Phase 5). Transport parity: `cargo nextest run --profile ci -p airk-cli --test mcp --locked --timings -E 'test(find_code_and_related_code_read_alike)'` compares complete HTTPS MCP replies with the open `tools call` and checks the scoped session read.
+The two agent tools (back-to-rust Phase 4, `airk-core/src/agent_assist/CONTRACT.md` decisions A9 to A13), `find_code` and `related_code`, are the only operations offered on MCP. Their one implementation is the kernel's (`Kernel::find_code`, `Kernel::related_code`); people reach the same reads with `airk tools call airk_find_code` and `airk tools call airk_related_code`, the path Explorer and Workbench use for every read. They have no Workbench command or dedicated alias yet (Phase 5). Transport parity: `cargo nextest run --profile ci -p airk-cli --test mcp --locked --timings -E 'test(find_code_and_related_code_read_alike)'` compares complete HTTPS MCP replies with the open `tools call` and checks the scoped session read.
 
-`airkctl parse --execute '/status'` and Workbench execute the same native `airk_parse` handler. `airkctl tools call airk_parse --args-file request.json` accepts an explicit bounded plan. This is a read-only composition layer, not an agent or management runner.
+`airk parse --execute '/status'` and Workbench execute the same native `airk_parse` handler. `airk tools call airk_parse --args-file request.json` accepts an explicit bounded plan. This is a read-only composition layer, not an agent or management runner.
 
 ## Shared implementation and data
 
@@ -224,7 +224,7 @@ Workbench requests full responses with explicit rich facts unless compact is cho
 The Answer loop fetches structure around a located passage: the definition a
 line sits in, the calls inside a body and the places that call it. Two
 additive, opt-in `code_facts` inputs serve it through the one canonical page
-(`CurrentRead::native_facts_page_with_options`), so MCP, `airkctl code-facts`
+(`CurrentRead::native_facts_page_with_options`), so MCP, `airk code-facts`
 (`--path`, `--start-line`, `--end-line`, `--minimal`), Workbench and Parse
 steps (`/code-facts ... --start-line N --end-line M --minimal`) return the
 same records:

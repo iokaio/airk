@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `airkctl library` (split completion M4; U6, U97, U98): the index library
+//! `airk library` (split completion M4; U6, U97, U98): the index library
 //! through the same catalog `ControlMethod`s the admin pages call, each
-//! answer printed complete as one compact JSON line. `airkctl index` keeps
+//! answer printed complete as one compact JSON line. `airk index` keeps
 //! its pre-split meaning (queue indexing for a project), so the management
 //! group is named after the admin page.
 //!
 //! Index setup is the reviewed native flow: `setup` prints the service's
 //! draft (`CatalogIndexSetupDraft`), and `setup-apply --draft-file` applies
 //! exactly that draft; `setup --apply` does both in one run. The request
-//! identity is generated here from `RequestEpoch`, as every keyed `airkctl`
+//! identity is generated here from `RequestEpoch`, as every keyed `airk`
 //! request is, and stays in the printed draft so a later apply or receipt
 //! read can name it.
 //!

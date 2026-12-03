@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The I2 contract between `airkctl` and its callers (split plan §4.2 I2,
+//! The I2 contract between `airk` and its callers (split plan §4.2 I2,
 //! `docs/split/contracts.md` §3): exit classes, the stderr error line, the
 //! version document and the editor session (protocol 2) frames.
 //!
@@ -30,9 +30,9 @@ pub use schema::document as schema_document;
 pub const I2_CONTRACT: u32 = 1;
 /// Every I2 contract version this build can serve.
 pub const I2_CONTRACTS_SUPPORTED: &[u32] = &[1];
-/// Schema of the `airkctl version --output json` document.
+/// Schema of the `airk version --output json` document.
 pub const VERSION_SCHEMA: &str = "airkctl-version/1";
-/// `airkctl service status --output json` (U87).
+/// `airk service status --output json` (U87).
 pub const STATUS_SCHEMA: &str = "airkctl-service-status/1";
 /// Native validation of the receipt that produced the current verified I4 record.
 pub const SETUP_RECEIPT_OBSERVATION_SCHEMA: &str = "airkctl-setup-receipt/1";
@@ -94,7 +94,7 @@ pub enum ExitClass {
     Usage,
     /// Not installed, not running and not startable, or a saved explicit Stop.
     ServiceMissing,
-    /// `airk`/`airkctl` version, protocol or record digest mismatch, or an
+    /// `airksvc`/`airk` version, protocol or record digest mismatch, or an
     /// incomplete installation; detected before any mutation.
     IncompatiblePair,
     /// `not_yet_served`, or a required contract or capability is absent.
@@ -103,7 +103,7 @@ pub enum ExitClass {
     OutcomeUnknown,
     /// Install pointer or record ownership, link or integrity check failed.
     InstallationUnverified,
-    /// A bug or I/O failure inside `airkctl`; mutating callers treat it as
+    /// A bug or I/O failure inside `airk`; mutating callers treat it as
     /// [`ExitClass::OutcomeUnknown`].
     Internal,
 }
@@ -216,7 +216,7 @@ impl ErrorLine {
     }
 }
 
-/// `airkctl version --output json`. Local only: it never starts or contacts
+/// `airk version --output json`. Local only: it never starts or contacts
 /// the service. Readers ignore unknown fields (forward-compatible handshake).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct VersionDocument {
@@ -230,12 +230,12 @@ pub struct VersionDocument {
     pub i1_protocol: u32,
     /// Served operations of this exact pair; an unserved one is absent.
     pub capabilities: Vec<String>,
-    /// SHA-256 of this `airkctl` executable, when it could be read.
+    /// SHA-256 of this `airk` executable, when it could be read.
     pub executable_sha256: Option<String>,
     pub installation: Installation,
 }
 
-/// `airkctl service status --output json` (U87; split step 3b.1f-3): this
+/// `airk service status --output json` (U87; split step 3b.1f-3): this
 /// user's installation and the service's state. Readers ignore unknown fields.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ServiceStatus {
@@ -253,7 +253,7 @@ pub enum ServiceState {
     Unknown,
     /// Nothing answers at the control directory.
     NotRunning,
-    /// A service answers but refuses this `airkctl` (another version,
+    /// A service answers but refuses this `airk` (another version,
     /// protocol or user); `code` is the I2 refusal code.
     Incompatible { code: String },
     /// The service answers `Health` for this pair.

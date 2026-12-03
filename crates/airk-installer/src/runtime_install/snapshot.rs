@@ -43,15 +43,23 @@ pub(super) fn identity(root: &Path) -> Result<SavedRuntime> {
         );
         return Ok(SavedRuntime {
             selection,
-            executable: policy.saved_executable(),
+            executable: policy.saved_executable()?,
             approval: policy.approval.clone(),
             executable_sha256: policy.saved_executable_sha256().into(),
         });
     }
-    let (approval, executable_sha256) = stop_identity(root)?;
+    let manifest = payload_path(
+        root,
+        &format!("runtimes/{}/airk-install.json", selection.active),
+    )?;
+    let directory = manifest
+        .parent()
+        .context("snapshot runtime parent missing")?;
+    let (approval, executable_sha256, service_path) =
+        saved_payload_identity(directory, &selection.active)?;
     let executable = payload_path(
         root,
-        &format!("runtimes/{}/{}", selection.active, main_name()),
+        &format!("runtimes/{}/{service_path}", selection.active),
     )?;
     Ok(SavedRuntime {
         selection,

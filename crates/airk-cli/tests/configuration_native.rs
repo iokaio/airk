@@ -176,7 +176,7 @@ fn shared_quota_configuration_rejects_a_stale_project_preview_and_preserves_lega
         .arg(&service.control)
         .args([
             "prepare-configuration",
-            "--project",
+            "--service-project",
             &service.project.binding.to_string(),
             "--file",
         ])

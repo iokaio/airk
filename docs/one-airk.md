@@ -1,9 +1,9 @@
 # One AIRK: executable, MCP endpoint and upgrade lifecycle
 
 > **Split Phase 4 (later change; the dated decisions below are unchanged).**
-> `airk` is now the service only and `airkctl` is the command-line client.
-> Commands this plan names as `airk …` are `airkctl …` where they survive;
-> `airk service session` is replaced by `airkctl session`, and `airk mcp`,
+> `airk` is now the service only and `airk` is the command-line client.
+> Commands this plan names as `airk …` are `airk …` where they survive;
+> `airk service session` is replaced by `airk session`, and `airk mcp`,
 > `bridge` and `service console` are retired. See the
 > [split plan](split/split-plan.md).
 
@@ -1102,7 +1102,7 @@ incomplete result and resumable evidence. Preserve unknown/unrelated files and
 original scopes; never call their preservation clean migration success.
 The scoped developer `setup-local-test.py` helper controls only one Codex file:
 it verifies the approved runtime pair, reads the endpoint and manual entry
-through `airkctl agents`, and with `--apply-config` asks `airkctl agents connect`
+through `airk agents`, and with `--apply-config` asks `airk agents connect`
 to write the project entry. It enrolls nothing and performs no launcher or
 runtime cleanup; that is the installer flow above.
 

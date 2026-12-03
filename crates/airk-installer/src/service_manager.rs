@@ -1616,7 +1616,7 @@ pub fn macos_i4_login(bundle: &Path, channel: &str, action: &str) -> Result<MacL
                 error: *mut i64,
             ) -> i32;
         }
-        let main = bundle.join("Contents/MacOS/airk");
+        let main = bundle.join("Contents/MacOS/airksvc");
         let target = format!(
             "gui/{}/io.iokaio.airk.service.{channel}",
             crate::local_ipc::current_user()?
@@ -1697,15 +1697,19 @@ fn verify_split_mac_job(text: &str, main: &Path, bundle: &Path, channel: &str) -
     // This verifies a macOS observation, including in tests on other hosts.
     // Build its POSIX path without importing the test host's separator rules.
     let bundle = bundle.to_str().context("Mac bundle path is not UTF-8")?;
+    let bundle = bundle.trim_end_matches('/');
+    ensure!(
+        main == Path::new(&format!("{bundle}/Contents/MacOS/airksvc")),
+        "login_startup_ownership_unproven: expected the current service image"
+    );
     let plist = PathBuf::from(format!(
-        "{}/Contents/Library/LaunchAgents/io.iokaio.airk.service.{channel}.plist",
-        bundle.trim_end_matches('/'),
+        "{bundle}/Contents/Library/LaunchAgents/io.iokaio.airk.service.{channel}.plist"
     ));
     crate::runtime_install::macos_login::verify_job_scope(
         text,
         main,
         &plist,
-        &["airk", "__airk_role", "service-login-current"],
+        &["airksvc", "__airk_role", "service-login-current"],
     )
 }
 

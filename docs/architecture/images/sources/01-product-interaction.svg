@@ -22,7 +22,7 @@
 <text x="95" y="567" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">Editor-only workspace actions stay guarded.</text>
 <rect x="780" y="450" width="330" height="180" rx="12" fill="#eef5fc" stroke="#2563a6" stroke-width="1.7"/>
 <path d="M798 466 V614" stroke="#2563a6" stroke-width="4"/>
-<text x="815" y="484" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="26" fill="#172b46" font-weight="600" text-anchor="start">airkctl</text>
+<text x="815" y="484" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="26" fill="#172b46" font-weight="600" text-anchor="start">airk</text>
 <text x="815" y="513" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">Commands / diagnostics</text>
 <text x="815" y="540" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">Session / tool shell</text>
 <text x="815" y="567" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">Setup and recovery</text>

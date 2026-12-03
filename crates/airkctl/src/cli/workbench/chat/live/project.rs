@@ -127,5 +127,5 @@ fn project_list(projects: &[QueryProject], more: bool) -> String {
 fn empty_catalog_explains_the_same_recovery_command() {
     let body = project_list(&[], false);
     assert!(body.contains("Configure a project and its indexed scope"));
-    assert!(body.contains("airkctl service start"));
+    assert!(body.contains("airk service start"));
 }

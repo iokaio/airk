@@ -43,7 +43,7 @@ class WorkbenchEvidenceTests(unittest.TestCase):
             root = Path(directory)
             runtime = root / 'runtime'; runtime.mkdir()
             owner = root / 'owner'; owner.mkdir()
-            cli = runtime / 'airkctl.exe'; cli.write_bytes(b'inert fixture; never executed')
+            cli = runtime / 'airk.exe'; cli.write_bytes(b'inert fixture; never executed')
             node = root / 'node'; node.write_bytes(b'inert node fixture; never executed')
             (runtime / 'airk-runtime.json').write_text(json.dumps({'schema': 3, 'version': '1.9.0'}))
             (runtime / 'airk-build.json').write_text(json.dumps({'source': 'original-artifact-source'}))
@@ -90,7 +90,7 @@ class WorkbenchEvidenceTests(unittest.TestCase):
             setup = SimpleNamespace(reviewed_fixture=reviewed_fixture)
             clients = SimpleNamespace(owned_client_fixture=owned, Fixture=Fixture,
                                       observe_publication=observe_publication, tool_value=lambda value: value)
-            package = SimpleNamespace(validate_runtime=lambda *_: ({'airkctl.exe': 'exact-original'}, None))
+            package = SimpleNamespace(validate_runtime=lambda *_: ({'airk.exe': 'exact-original'}, None))
             def run(argv, **_):
                 request = json.loads(Path(argv[-1]).read_bytes())
                 self.assertEqual(request['answer_request']['schema'], 'airk.arbiter.context.request/3')

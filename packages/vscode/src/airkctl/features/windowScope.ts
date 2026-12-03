@@ -6,7 +6,7 @@
 //! a choice is granted with `scope_select` and dropped with `scope_release`.
 //! (U104) The scope is a union: every member of the checked index sets plus
 //! every checked index. Applying an index that is in no index set first
-//! creates a visible index set named after it (`airkctl library set-create
+//! creates a visible index set named after it (`airk library set-create
 //! --index`), and the checked indexes can be saved as a new named index set;
 //! nothing here creates an index or changes an agent grant. The last choice is remembered per
 //! workspace and applied again after a reconnect only after the catalog is
@@ -58,8 +58,8 @@ export interface ScopeSession {
     scopeSelect(selection: WindowSelection): Promise<SessionOutcome>;
     scopeRelease(): Promise<SessionOutcome>;
 }
-/** (U104) Creates a visible index set with full-source memberships (`airkctl library set-create --index … --yes`).
- * (U105) Sets or clears an index's or index set's description (`airkctl library describe … --yes`). */
+/** (U104) Creates a visible index set with full-source memberships (`airk library set-create --index … --yes`).
+ * (U105) Sets or clears an index's or index set's description (`airk library describe … --yes`). */
 export interface ScopeLibrary {
     createSet(name: string, index_ids: readonly string[]): Promise<Record<string, unknown>>;
     describe?(kind: DescriptionKind, id: string, text: string | undefined): Promise<Record<string, unknown>>;

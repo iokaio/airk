@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Contracts of scripts/setup-local-test.py: verified runtime pair, native endpoint and
-manual entry, loopback HTTP smoke, and `airkctl agents connect` only on request. Mocked; no service."""
+manual entry, loopback HTTP smoke, and `airk agents connect` only on request. Mocked; no service."""
 import contextlib
 import hashlib
 import importlib.util
@@ -41,8 +41,8 @@ class RuntimeInventoryTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.runtime = Path(self.temporary.name).resolve() / 'runtime'
         self.runtime.mkdir()
-        self.main = self.write(PREFIX + 'airk' + SUFFIX, b'fictional main image')
-        self.cli = self.write(PREFIX + 'airkctl' + SUFFIX, b'fictional matched cli')
+        self.main = self.write(PREFIX + 'airksvc' + SUFFIX, b'fictional main image')
+        self.cli = self.write(PREFIX + 'airk' + SUFFIX, b'fictional matched cli')
         self.seal()
 
     def write(self, name, data):
@@ -55,12 +55,13 @@ class RuntimeInventoryTests(unittest.TestCase):
         return hashlib.sha256(path.read_bytes()).hexdigest()
 
     def seal(self, pair=None, manifest=None, files=None):
-        pair = {'schema': 3, 'version': '1.8.207', 'os': HOST_OS, 'arch': HOST_ARCH,
+        pair = {'schema': 4, 'version': '1.8.207', 'os': HOST_OS, 'arch': HOST_ARCH,
                 'airk_sha256': self.digest(self.main), 'airkctl_sha256': self.digest(self.cli), **(pair or {})}
         self.write('airk-runtime.json', json.dumps(pair).encode())
-        listed = {PREFIX + 'airk' + SUFFIX: self.digest(self.main), PREFIX + 'airkctl' + SUFFIX: self.digest(self.cli),
+        listed = {self.main.relative_to(self.runtime).as_posix(): self.digest(self.main),
+                  self.cli.relative_to(self.runtime).as_posix(): self.digest(self.cli),
                   'airk-runtime.json': self.digest(self.runtime / 'airk-runtime.json'), **(files or {})}
-        body = {'schema': 1, 'version': pair['version'], 'os': pair['os'], 'arch': pair['arch'], 'files': listed,
+        body = {'schema': 2, 'version': pair['version'], 'os': pair['os'], 'arch': pair['arch'], 'files': listed,
                 **(manifest or {})}
         raw = json.dumps(body).encode()
         self.write('airk-install.json', raw)
@@ -96,9 +97,11 @@ class RuntimeInventoryTests(unittest.TestCase):
             self.verify()
 
     def test_single_image_and_pre_open_read_pairs_are_refused(self):
-        self.seal(pair={'schema': 2})
-        with self.assertRaisesRegex(ValueError, 'matched airk/airkctl'):
-            self.verify()
+        for schema in (2, 3):
+            with self.subTest(schema=schema):
+                self.seal(pair={'schema': schema})
+                with self.assertRaisesRegex(ValueError, 'matched airksvc/airk'):
+                    self.verify()
         self.seal(pair={'version': '1.8.205'})
         with self.assertRaisesRegex(ValueError, 'current matched'):
             self.verify()
@@ -137,12 +140,12 @@ class NativeCommandTests(unittest.TestCase):
                           subprocess.CompletedProcess(['x'], 0, ' ' * (setup.LIMIT + 1), '')):
             with self.subTest(code=completed.returncode), mock.patch.object(setup.subprocess, 'run', return_value=completed), \
                     self.assertRaises(ValueError):
-                setup.native_json(Path('airkctl'), ['agents', 'endpoint'])
+                setup.native_json(Path('airk'), ['agents', 'endpoint'])
 
     def test_submitted_native_timeout_retains_uncertainty_and_is_not_replayed(self):
         error = subprocess.TimeoutExpired(['native-connect'], 125, output=b'partial output', stderr=b'partial error')
         with mock.patch.object(setup.subprocess, 'run', side_effect=error) as run:
-            result = setup.native_outcome(Path('airkctl'), ['agents', 'connect'])
+            result = setup.native_outcome(Path('airk'), ['agents', 'connect'])
         run.assert_called_once()
         self.assertEqual(result['transport_outcome'], 'uncertain')
         self.assertIsNone(result['exit_code'])
@@ -151,7 +154,7 @@ class NativeCommandTests(unittest.TestCase):
     def test_unreadable_completed_native_output_is_uncertain_even_after_zero_exit(self):
         completed = subprocess.CompletedProcess(['native-connect'], 0, 'partial JSON {', '')
         with mock.patch.object(setup.subprocess, 'run', return_value=completed) as run:
-            outcome = setup.native_outcome(Path('airkctl'), ['agents', 'connect'])
+            outcome = setup.native_outcome(Path('airk'), ['agents', 'connect'])
         run.assert_called_once()
         self.assertEqual(outcome['exit_code'], 0)
         self.assertEqual(outcome['transport_outcome'], 'uncertain')
@@ -161,7 +164,7 @@ class NativeCommandTests(unittest.TestCase):
         refusal = {'code': 'agent_config_edit_refused', 'native': {'reason': 'automatic_policy'}}
         completed = subprocess.CompletedProcess(['native-connect'], 4, '', json.dumps(refusal))
         with mock.patch.object(setup.subprocess, 'run', return_value=completed):
-            self.assertEqual(setup.native_outcome(Path('airkctl'), ['agents', 'connect']),
+            self.assertEqual(setup.native_outcome(Path('airk'), ['agents', 'connect']),
                              {'exit_code': 4, 'result': refusal})
 
 
@@ -251,7 +254,7 @@ class ActualHttpSmokeTests(unittest.TestCase):
 
 
 class SetupFlowTests(unittest.TestCase):
-    """setup() drives only `airkctl agents endpoint|manual|connect`; Python never edits configuration."""
+    """setup() drives only `airk agents endpoint|manual|connect`; Python never edits configuration."""
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -262,7 +265,7 @@ class SetupFlowTests(unittest.TestCase):
         self.config = self.root / '.codex' / 'config.toml'
         self.config.parent.mkdir()
         self.config.write_bytes(b'# keep every unrelated byte\n[mcp_servers.other]\nurl = "https://example.invalid/mcp"\n')
-        self.cli = self.root / 'runtime' / ('airkctl' + SUFFIX)
+        self.cli = self.root / 'runtime' / ('airk' + SUFFIX)
         self.cli.parent.mkdir()
         self.cli.write_bytes(b'fictional matched CLI')
         self.identity = {'cli': self.cli, 'cli_sha256': hashlib.sha256(self.cli.read_bytes()).hexdigest(),
@@ -283,7 +286,7 @@ class SetupFlowTests(unittest.TestCase):
             self.assertEqual(arguments[:4], ['--output', 'json', '--service-runtime-dir', self.control.resolve()])
             if arguments[4:] == ['agents', 'endpoint']:
                 return {**self.endpoint, 'manual': [self.manual]}
-            self.assertEqual(arguments[4:], ['agents', 'manual', '--client', 'codex', '--project', self.root])
+            self.assertEqual(arguments[4:], ['agents', 'manual', '--client', 'codex', '--project-folder', self.root])
             return manual or self.manual
         http = mock.Mock()
         http.read_endpoint.return_value = persisted or self.endpoint
@@ -308,7 +311,7 @@ class SetupFlowTests(unittest.TestCase):
         edit.assert_not_called()
         probe.assert_called_once_with(self.endpoint, self.control.resolve(), '1.8.207', self.root, scope=self.scope)
         self.assertEqual([call[4:] for call in self.calls],
-                         [['agents', 'endpoint'], ['agents', 'manual', '--client', 'codex', '--project', str(self.root)]])
+                         [['agents', 'endpoint'], ['agents', 'manual', '--client', 'codex', '--project-folder', str(self.root)]])
         self.assertEqual(result['status'], 'manual_configuration_ready')
         self.assertEqual(result['manual'], self.manual)
         self.assertEqual(result['endpoint'], self.endpoint)
@@ -329,7 +332,7 @@ class SetupFlowTests(unittest.TestCase):
         self.assertEqual(edit.call_args.args[0], self.cli)
         self.assertEqual(edit.call_args.args[1],
                          ['--output', 'json', '--service-runtime-dir', self.control.resolve(),
-                          'agents', 'connect', '--client', 'codex', '--project', self.root])
+                          'agents', 'connect', '--client', 'codex', '--project-folder', self.root])
 
     def test_no_native_call_names_the_removed_enrollment_flow(self):
         outcome = {'exit_code': 0, 'result': {}}
@@ -376,7 +379,7 @@ class SetupFlowTests(unittest.TestCase):
 
     def test_modified_airkctl_never_runs(self):
         self.identity['cli_sha256'] = 'c' * 64
-        with self.assertRaisesRegex(ValueError, 'airkctl identity differs'):
+        with self.assertRaisesRegex(ValueError, 'airk identity differs'):
             self.run_setup()
         self.assertEqual(self.calls, [])
 

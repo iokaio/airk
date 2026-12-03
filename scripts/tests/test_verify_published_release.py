@@ -19,8 +19,8 @@ VERSION = "1.8.24"
 COMMIT = "c0" * 20
 TREE = "7e" * 20
 # Reviewed split plan §9.5 placements; checked in, not derived from the verifier.
-CASES = {"linux-x64": ("x86_64-unknown-linux-gnu", {"airk": "service/airk", "airkctl": "bin/airkctl"}, "tar.gz"),
-         "win32-x64": ("x86_64-pc-windows-msvc", {"airk.exe": "service/airk.exe", "airkctl.exe": "bin/airkctl.exe"}, "exe")}
+CASES = {"linux-x64": ("x86_64-unknown-linux-gnu", {"airksvc": "service/airksvc", "airk": "bin/airk"}, "tar.gz"),
+         "win32-x64": ("x86_64-pc-windows-msvc", {"airksvc.exe": "service/airksvc.exe", "airk.exe": "bin/airk.exe"}, "exe")}
 
 
 def sha(data):
@@ -43,7 +43,7 @@ def release_set(root, platform, channel="stable", vsix_extra=None, member_change
     pair = {name: b"fictional " + name.encode() for name in placements}
     pair.update({"LICENSE": b"license", "NOTICE": b"notice", "THIRD_PARTY_NOTICES.md": b"third party",
                  "airk-runtime.json": b"{}", "airk-build.json": b"{}"})
-    pair["airk-install.json"] = json.dumps({"schema": 1, "files": {name: sha(data) for name, data in pair.items()}}).encode()
+    pair["airk-install.json"] = json.dumps({"schema": 2, "files": {name: sha(data) for name, data in pair.items()}}).encode()
     native = root / f"airk-{VERSION}-{target}.zip"
     write_zip(native, pair)
     images = list(placements)
@@ -103,7 +103,7 @@ class PublishedSplitRelease(unittest.TestCase):
                     result = published.verify(release_set(Path(temporary), platform, channel), VERSION, platform, COMMIT)
                     self.assertEqual(result["failed"], [])
                     self.assertIn("the VSIX contains no native code", result["passed"])
-                    self.assertIn("both images (airk and airkctl) match the native manifest", result["passed"])
+                    self.assertIn("both images (airksvc and airk) match the native manifest", result["passed"])
                     self.assertEqual(result["installer_sha256"] is not None, channel == "stable")
                     if channel == "stable":
                         self.assertIn("installer places both tested images", result["passed"])
@@ -113,7 +113,7 @@ class PublishedSplitRelease(unittest.TestCase):
     def test_native_vsix_changed_installer_member_and_missing_installer_fail(self):
         for name, build, expected in (
                 ("native VSIX", dict(vsix_extra={"extension/native/airk.exe": b"MZ"}), "the VSIX contains no native code"),
-                ("tar member", dict(member_change={"payload/bin/airkctl": b"replaced"}),
+                ("tar member", dict(member_change={"payload/bin/airk": b"replaced"}),
                  "installer archive files match the installer manifest"),
                 ("extra member", dict(member_change={"payload/extra": b"unlisted"}),
                  "installer archive files match the installer manifest")):
@@ -142,6 +142,23 @@ class PublishedSplitRelease(unittest.TestCase):
                 self.assertIn(expected, result["failed"])
                 self.assertIn(f"{path.name} matches release.json", result["failed"])
 
+    def test_installer_refuses_swapped_or_missing_role_digests(self):
+        for platform, (target, places, _) in CASES.items():
+            service, cli = ["payload/" + place for place in places.values()]
+            for defect in ("swap", "missing service", "missing client"):
+                with self.subTest(platform=platform, defect=defect), tempfile.TemporaryDirectory() as temporary:
+                    root = release_set(Path(temporary), platform)
+                    path = root / f"airk-{VERSION}-{target}-installer.manifest.json"
+                    manifest = json.loads(path.read_text())
+                    roster = manifest["payload"]
+                    if defect == "swap":
+                        roster[service], roster[cli] = roster[cli], roster[service]
+                    else:
+                        del roster[service if defect == "missing service" else cli]
+                    path.write_text(json.dumps(manifest))
+                    result = published.verify(root, VERSION, platform)
+                    self.assertIn("installer places both tested images", result["failed"])
+
     def test_pair_image_drift_from_its_manifest_fails(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = release_set(Path(temporary), "linux-x64", "preview")
@@ -150,7 +167,7 @@ class PublishedSplitRelease(unittest.TestCase):
             manifest["airkctl_sha256"] = "1" * 64
             path.write_text(json.dumps(manifest))
             result = published.verify(root, VERSION, "linux-x64")
-            self.assertIn("both images (airk and airkctl) match the native manifest", result["failed"])
+            self.assertIn("both images (airksvc and airk) match the native manifest", result["failed"])
 
 
 if __name__ == "__main__":

@@ -54,7 +54,7 @@ Use one canonical path per screen. A catalog project space is the existing `Quer
 | A project in Admin | `/admin/spaces/<project>/manage/<view>`, for example `/admin/spaces/prj_01010101010101010101010101010101/manage/activity` |
 | Workbench in that project | `/admin/spaces/<project>/workbench/<view>`, with `search`, `compose` and `records` as initial screen names |
 
-Allowlist screen paths in the Rust router. The UI uses path navigation and browser back and forward. Explicit deep links may use typed durable record or conversation IDs in allowlisted path segments. They carry no path to the filesystem, secret, packet, private body or authority. Use the protected installation endpoint descriptor to keep the existing port reuse across restarts. If the installation has to move port, `airkctl admin url` or `open` resolves the current endpoint with the same project path. [Catalog project model](../../crates/airk-core/src/index_catalog.rs)
+Allowlist screen paths in the Rust router. The UI uses path navigation and browser back and forward. Explicit deep links may use typed durable record or conversation IDs in allowlisted path segments. They carry no path to the filesystem, secret, packet, private body or authority. Use the protected installation endpoint descriptor to keep the existing port reuse across restarts. If the installation has to move port, `airk admin url` or `open` resolves the current endpoint with the same project path. [Catalog project model](../../crates/airk-core/src/index_catalog.rs)
 
 An allowed shell path loads the app even when its project ID no longer resolves. The app then calls the scoped `project.describe` operation over admitted POST. This reports catalogued, not found, unindexed, or partial catalog state. Confirm publication and retrieval readiness from the canonical scoped read.
 
@@ -133,7 +133,7 @@ It has no editing action for these settings.
 
 ## Agent host and two tabs
 
-The user runs `airkctl workbench open` (later `airk workbench open`). The helper resolves the selected project through the native catalog, authenticates to the service over the private same-user transport, and registers the exact retained connection, service instance and `hello.owner_id` for that project. Insist on one live registration per project. Refuse a competing registration until the first connection and owner settle. The helper can open that project's ordinary Workbench URL directly. A page with no helper still supports search and records and shows the command when the user opens agent chat.
+The user runs `airk workbench open` (later `airk workbench open`). The helper resolves the selected project through the native catalog, authenticates to the service over the private same-user transport, and registers the exact retained connection, service instance and `hello.owner_id` for that project. Insist on one live registration per project. Refuse a competing registration until the first connection and owner settle. The helper can open that project's ordinary Workbench URL directly. A page with no helper still supports search and records and shows the command when the user opens agent chat.
 
 Both tabs of an admitted project can observe the same helper and live turns. They have no separate page identity, lease or exclusive privilege. Closing or refreshing a tab ends only its HTTP subscription. A live helper continues until the user stops the turn or ends the helper. The host serializes conflicting active turns per conversation and duplicate confirmations use the original click identity. Stop targets the exact conversation, click and helper generation. A stale tab receives current status or an owner-ended refusal and cannot target a replacement turn on the old identity. Project A cannot act on Project B's helper by naming its IDs.
 
@@ -228,7 +228,7 @@ The wb-browser owner updates `packages/admin` and the shared components in
   policy. Place the CLI or VS Code instruction next to any read-only policy
   state. Do not keep a hidden HTTP write path behind those controls.
 - Keep agent chat unavailable when the project has no registered helper.
-  Show `airkctl workbench open` beside that state. Bound every displayed
+  Show `airk workbench open` beside that state. Bound every displayed
   turn and Stop action to the live helper generation. A reconnect only
   reads status. Search and records remain usable without the helper.
 

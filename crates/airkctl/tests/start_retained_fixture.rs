@@ -41,7 +41,7 @@ fn start_retained_fixture_pair() -> Result<()> {
     );
     let airk = pair.join("airk.exe");
     verified_image(&airk, "AIRK_TEST_FIXTURE_MAIN_SHA256")?;
-    verified_image(&pair.join("airkctl.exe"), "AIRK_TEST_FIXTURE_CLI_SHA256")?;
+    verified_image(&pair.join("airk.exe"), "AIRK_TEST_FIXTURE_CLI_SHA256")?;
     let start = airkctl::start::start(&airk, &control, env!("CARGO_PKG_VERSION"))
         .map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))?;
     ensure!(start.started, "fixture already running");

@@ -743,6 +743,33 @@ pub struct InstallManifest {
     pub files: BTreeMap<String, String>,
 }
 
+impl InstallManifest {
+    fn service_path(&self) -> &'static str {
+        if self.schema == airk_core::runtime_metadata::SPLIT_INSTALL_MANIFEST_SCHEMA {
+            return if cfg!(windows) {
+                "airksvc.exe"
+            } else if cfg!(target_os = "macos") {
+                "AIRK.app/Contents/MacOS/airksvc"
+            } else {
+                "airksvc"
+            };
+        }
+        main_name()
+    }
+
+    #[cfg(unix)]
+    fn cli_path(&self) -> Option<&'static str> {
+        if self.schema != airk_core::runtime_metadata::SPLIT_INSTALL_MANIFEST_SCHEMA {
+            return None;
+        }
+        Some(if cfg!(target_os = "macos") {
+            "AIRK.app/Contents/MacOS/airk"
+        } else {
+            "airk"
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Approval {
@@ -1097,7 +1124,8 @@ fn standalone_launcher_name(os: &str, version: &str) -> Result<Option<&'static s
 /// Call only with the inventory from the same completed approved payload check.
 /// Recheck the selected image at its use boundary; its own file cannot grant approval.
 fn launcher_image(directory: &Path, inventory: &InstallManifest) -> Result<PathBuf> {
-    let name = standalone_launcher_name(&inventory.os, &inventory.version)?.unwrap_or(main_name());
+    let name = standalone_launcher_name(&inventory.os, &inventory.version)?
+        .unwrap_or_else(|| inventory.service_path());
     let expected = inventory
         .files
         .get(name)
@@ -1329,8 +1357,10 @@ fn manifest_metadata(root: &Path, approved: &str) -> Result<(Vec<u8>, InstallMan
     );
     let manifest: InstallManifest = serde_json::from_slice(&bytes)?;
     ensure!(
-        manifest.schema == 1
-            && manifest.os == std::env::consts::OS
+        matches!(
+            manifest.schema,
+            1 | airk_core::runtime_metadata::SPLIT_INSTALL_MANIFEST_SCHEMA
+        ) && manifest.os == std::env::consts::OS
             && manifest.arch == std::env::consts::ARCH,
         "runtime payload does not match the native host architecture"
     );
@@ -1347,7 +1377,7 @@ fn manifest_metadata(root: &Path, approved: &str) -> Result<(Vec<u8>, InstallMan
         (4..=MAX_FILES).contains(&manifest.files.len()),
         "invalid payload file count"
     );
-    for name in [main_name(), "airk-runtime.json", "LICENSE"] {
+    for name in [manifest.service_path(), "airk-runtime.json", "LICENSE"] {
         ensure!(
             manifest.files.contains_key(name),
             "offline payload is missing {name}"
@@ -1356,6 +1386,28 @@ fn manifest_metadata(root: &Path, approved: &str) -> Result<(Vec<u8>, InstallMan
     let pair: runtime_pair::RuntimePair =
         serde_json::from_slice(&read_bounded(&root.join("airk-runtime.json"), 4096)?)?;
     pair.validate_target(&manifest.version)?;
+    let layout_schema = airk_core::runtime_metadata::SPLIT_INSTALL_MANIFEST_SCHEMA;
+    match &pair.split {
+        Some(split) => ensure!(
+            manifest.schema == layout_schema
+                && manifest
+                    .files
+                    .get(split.cli_relative_path()?)
+                    .is_some_and(|hash| hash == &split.airkctl_sha256.to_string())
+                && !manifest.files.contains_key(if cfg!(windows) {
+                    "airkctl.exe"
+                } else if cfg!(target_os = "macos") {
+                    "AIRK.app/Contents/MacOS/airkctl"
+                } else {
+                    "airkctl"
+                }),
+            "split runtime pair differs from its install layout"
+        ),
+        None => ensure!(
+            manifest.schema == 1,
+            "legacy pair has the current install layout"
+        ),
+    }
     if pair.is_single_executable() {
         ensure!(
             !manifest.files.contains_key(helper_name())
@@ -1482,7 +1534,7 @@ fn manifest_with_hasher_checked(
         ensure!(total <= MAX_PAYLOAD, "runtime payload exceeds disk budget");
         // Keep every listed path/leaf/size/budget check here. Images are hashed
         // once at the final pair checkpoint rather than earlier AND there.
-        if name != main_name() && name != helper_name() {
+        if name != manifest.service_path() && name != helper_name() {
             ensure!(
                 hash(&file)? == *expected,
                 "runtime payload digest mismatch: {name}"
@@ -1495,14 +1547,14 @@ fn manifest_with_hasher_checked(
     // counts ALL manifest-owned image reads, with no hidden pair rehash.
     check()?;
     let (_, _, pair) =
-        runtime_pair::read_installed_pair(&root.join(main_name()), &manifest.version)?;
-    let main = payload_path(root, main_name())?;
+        runtime_pair::read_installed_pair(&root.join(manifest.service_path()), &manifest.version)?;
+    let main = payload_path(root, manifest.service_path())?;
     safe_file(&main)?;
     let main_hash = hash(&main)?;
     ensure!(
-        main_hash == manifest.files[main_name()],
+        main_hash == manifest.files[manifest.service_path()],
         "runtime payload digest mismatch: {}",
-        main_name()
+        manifest.service_path()
     );
     ensure!(
         main_hash == pair.airk_sha256,
@@ -1692,7 +1744,7 @@ fn owned_inventory_checked(
         manifest.version == approval.version,
         "runtime approval version mismatch"
     );
-    Ok((directory.join(main_name()), approval, manifest))
+    Ok((directory.join(manifest.service_path()), approval, manifest))
 }
 
 pub fn selected(root: &Path) -> Result<(Selection, PathBuf, Approval)> {
@@ -2236,7 +2288,7 @@ fn approved_inventory_metadata(directory: &Path, approval: &Approval) -> Result<
     let pair: runtime_pair::RuntimePair = serde_json::from_slice(&bytes)?;
     pair.validate_target(&inventory.version)?;
     ensure!(
-        pair.airk_sha256 == inventory.files[main_name()]
+        pair.airk_sha256 == inventory.files[inventory.service_path()]
             && (pair.is_single_executable() || pair.embed_sha256 == inventory.files[helper_name()]),
         "runtime executable pair digest mismatch"
     );
@@ -2332,7 +2384,7 @@ fn selected_verified_checked<'a>(
         selection.active == approval.manifest_sha256,
         "runtime selection identity mismatch"
     );
-    let main_sha256 = inventory.files[main_name()].clone();
+    let main_sha256 = inventory.files[inventory.service_path()].clone();
     Ok(VerifiedSelection {
         authority,
         selection,
@@ -2449,10 +2501,14 @@ fn stop_identity(root: &Path) -> Result<(Approval, String)> {
     .parent()
     .context("shutdown runtime parent missing")?
     .to_path_buf();
-    saved_payload_identity(&directory, &selection.active)
+    let (approval, hash, _) = saved_payload_identity(&directory, &selection.active)?;
+    Ok((approval, hash))
 }
 
-fn saved_payload_identity(directory: &Path, identity: &str) -> Result<(Approval, String)> {
+fn saved_payload_identity(
+    directory: &Path,
+    identity: &str,
+) -> Result<(Approval, String, &'static str)> {
     let approval: Approval =
         serde_json::from_slice(&read_bounded(&directory.join("approval.json"), 4096)?)?;
     let bytes = read_bounded(&directory.join("airk-install.json"), MAX_MANIFEST)?;
@@ -2463,17 +2519,20 @@ fn saved_payload_identity(directory: &Path, identity: &str) -> Result<(Approval,
     let inventory: InstallManifest = serde_json::from_slice(&bytes)?;
     ensure!(
         approval.schema == 1
-            && inventory.schema == 1
+            && matches!(
+                inventory.schema,
+                1 | airk_core::runtime_metadata::SPLIT_INSTALL_MANIFEST_SCHEMA
+            )
             && approval.manifest_sha256 == identity
             && approval.version == inventory.version,
         "shutdown approval identity mismatch"
     );
     let hash = inventory
         .files
-        .get(main_name())
+        .get(inventory.service_path())
         .context("shutdown executable identity missing")?;
     digest(hash)?;
-    Ok((approval, hash.clone()))
+    Ok((approval, hash.clone(), inventory.service_path()))
 }
 
 async fn wait_quiescent(root: &Path) -> Result<()> {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Agent entries through `airkctl agents …` (plan §6.4, §8.1, §8.4; U12,
-//! U28, U92), workspace defaults through `airkctl scope …` (U110) and the
+//! Agent entries through `airk agents …` (plan §6.4, §8.1, §8.4; U12,
+//! U28, U92), workspace defaults through `airk scope …` (U110) and the
 //! no-service removal sweep. The extension writes no agent
-//! entry itself: with a service every edit is an `airkctl agents` command;
+//! entry itself: with a service every edit is an `airk agents` command;
 //! without one it only removes recognized entries (./recognizer.ts) and
 //! records what it removed so Explorer can list it.
 import * as fs from 'node:fs/promises';
@@ -29,7 +29,7 @@ export async function inputCredential(_airkctl: Airkctl, input: unknown): Promis
     return RETIRED_CREDENTIAL_PLACEHOLDER;
 }
 
-const projectArgs = (projects: readonly string[]) => projects.flatMap(project => ['--project', project]);
+const projectArgs = (projects: readonly string[]) => projects.flatMap(project => ['--project-folder', project]);
 /** What the `agents` wrappers need of the facade: the window session's JSON command runner. */
 export interface AgentsRunner { readonly session: { json(argv: readonly string[]): Promise<unknown> } }
 /** `agents list` for the window's folders: the complete native report. */
@@ -122,7 +122,7 @@ export function agentActionErrors(result: unknown): string[] {
 /** (U110) `agents connect`: write the client's entry for `project` with only the endpoint URL and the
  * `X-AIRK-Response-Mode` header (no credential, no connection). */
 export function connectArgv(client: Client, project: string): string[] {
-    return ['agents', 'connect', '--client', client, '--project', project];
+    return ['agents', 'connect', '--client', client, '--project-folder', project];
 }
 export function connectAgent(airkctl: AgentsRunner, client: Client, project: string): Promise<unknown> {
     return airkctl.session.json(connectArgv(client, project));

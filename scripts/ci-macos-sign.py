@@ -134,7 +134,7 @@ def verify_signed_output(output, paired, sha1):
         if receipt.get("schema") != "airk-service-pair-signing/1" or not isinstance(components, dict) or not 1 <= len(components) <= 8:
             raise ValueError("Invalid signed-pair certificate audit input")
         if any(not isinstance(name, str) or not re.fullmatch(
-                r"AIRK\.app/Contents/MacOS/(?:airk|airkctl|airk-embed|airk-launcher-image|libonnxruntime\.dylib)", name)
+                r"AIRK\.app/Contents/MacOS/(?:airksvc|airk|airk-embed|airk-launcher-image|libonnxruntime\.dylib)", name)
                 for name in components):
             raise ValueError("Invalid signed-pair certificate audit component")
         paths = ["runtime/" + name for name in components] + ["runtime/AIRK.app"]
@@ -187,7 +187,7 @@ def qualify_signed_runtime(output, paired, target):
     if descriptor.get("schema") == 1 and not modern:
         return None
     split = receipts.split_version(version)
-    if descriptor.get("schema") != (3 if split else 2):
+    if descriptor.get("schema") != (receipts.PAIR_METADATA if split else 2):
         raise ValueError("Unsupported signed runtime schema for installation probes")
     if not modern or "apple" not in target:
         raise ValueError("Signed single-image probes require a modern Mac runtime")
@@ -240,15 +240,15 @@ def qualify_signed_runtime(output, paired, target):
 
 
 def qualify_signed_pair(output, runtime, version, target, package, builder, files):
-    """Split pair (schema 3): execute the signed service image's embedded-model probe and the
-    nested signed airkctl's --version inside the sealed app. Installation belongs to the setup
+    """Split pair (schema 4): execute the signed service image's embedded-model probe and the
+    nested signed airk client's --version inside the sealed app. Installation belongs to the setup
     role through the installer (Install AIRK.command); check-service-install.py still drives the
     pre-split `airk` user commands (ci.yml harness row), so it is not run on a split pair here."""
-    cli = "AIRK.app/Contents/MacOS/airkctl"
+    cli = "AIRK.app/Contents/MacOS/airk"
     report = {"schema": "airk-macos-post-sign-validation/1", "target": target, "version": version,
               "install_manifest_sha256": package.sha256(runtime / "airk-install.json"),
-              "executable_sha256": files["AIRK.app/Contents/MacOS/airk"], "airkctl_sha256": files[cli],
-              "scope": "signed embedded-model and nested airkctl execution; installation, GUI approval and agent trust are separate",
+              "executable_sha256": files["AIRK.app/Contents/MacOS/airksvc"], "airkctl_sha256": files[cli],
+              "scope": "signed embedded-model and nested airk execution; installation, GUI approval and agent trust are separate",
               "stages": []}
     receipt = output / "post-sign-validation.json"
     def save():
@@ -263,8 +263,8 @@ def qualify_signed_pair(output, runtime, version, target, package, builder, file
         environment = {key: value for key, value in os.environ.items() if key not in SECRET_NAMES}
         result = subprocess.run([str(runtime / cli), "--version"], cwd=ROOT, env=environment, capture_output=True,
                                 text=True, encoding="utf-8", errors="replace", timeout=30)
-        if result.returncode or result.stdout.strip() != "airkctl " + version:
-            raise RuntimeError("Signed nested airkctl did not report its version")
+        if result.returncode or result.stdout.strip() != "airk " + version:
+            raise RuntimeError("Signed nested airk did not report its version")
         report["stages"].append("signed_airkctl_version_passed")
         stage = "signed_payload_inventory"
         if package.inventory(runtime) != files:

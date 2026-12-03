@@ -4,16 +4,16 @@
 > management of the service are being reworked under the
 > [split plan](split/split-plan.md) (Phases 6–7); this page still describes the
 > pre-split installation. What is true now: `airk` is the service only and
-> `airkctl` is the CLI. `airk` with no arguments, or `airkctl service start`,
-> starts the installed service; `airkctl service stop`, `restart` and `status`
+> `airk` is the CLI. `airksvc` with no arguments, or `airk service start`,
+> starts the installed service; `airk service stop`, `restart` and `status`
 > replace `runtime lifecycle` and `runtime inspect|diagnose`. Agent connection
-> commands moved to `airkctl agents …`. Since local trust plan C (23 November
+> commands moved to `airk agents …`. Since local trust plan C (23 November
 > 2026) the service serves loopback over plain HTTP, so `runtime http-trust`,
-> `runtime http-issuer-rotation` and their `airkctl service trust` and
+> `runtime http-issuer-rotation` and their `airk service trust` and
 > `service issuer-rotation` successors are removed; see the
 > [local HTTP API](local-http-api.md). The other pre-split `runtime …`, `setup`,
 > `uninstall`, `host` and `service legacy …` commands on this page are
-> reachable only as `airk __airk_role setup-interim <arguments>` until Phase 7.
+> reachable only as `airksvc __airk_role setup-interim <arguments>` until Phase 7.
 
 **Current installer policy (10 November 2026):** installations through 1.9.0
 inclusive must fully uninstall the owned predecessor and start with an empty
@@ -44,7 +44,7 @@ installed or qualified on any host.** It is the split replacement for the
 pre-split installer flow described in the rest of this page
 ([split plan](split/split-plan.md) §9; contracts §5.5–§5.7).
 
-- **Setup role.** `airk __airk_role setup --operation <file> [--plan |
+- **Setup role.** `airksvc __airk_role setup --operation <file> [--plan |
   --prepare]` (U33) consumes one owner-private `airk-setup-operation/1` file
   and records every phase in `<state>/setup/<operation_id>.json`
   (`airk-setup-receipt/1`). It retires receipt-proven pre-split installations
@@ -53,7 +53,7 @@ pre-split installer flow described in the rest of this page
   `payload-inventory.json`, writes the install record and then the install
   pointer, registers login startup (Windows Task Scheduler, Linux systemd user
   unit; macOS records `login_unsupported`), starts the service through the
-  installed `airkctl`. On an upgrade from an HTTPS build its
+  installed `airk`. On an upgrade from an HTTPS build its
   `legacy_trust_retired` phase, run in the user's session, removes the AIRK CA
   the old setup installed and the old TLS files
   ([upgrading from an HTTPS build](local-http-api.md#upgrading-from-an-https-build));
@@ -61,13 +61,13 @@ pre-split installer flow described in the rest of this page
   record, and retires an old installation's CA the same way; index data
   is deleted only on an explicit purge. Details:
   [`setup_role/CONTRACT.md`](../crates/airk-service/src/setup_role/CONTRACT.md).
-- **Login startup** runs `airk __airk_role service-login --install-id <id>`,
+- **Login startup** runs `airksvc __airk_role service-login --install-id <id>`,
   admitted only for the pointer's installation and the record's exact image.
-- **`airkctl service uninstall --yes [--purge-indexes]`** writes an
+- **`airk service uninstall --yes [--purge-indexes]`** writes an
   uninstall operation, starts the setup role and exits (U20).
 - **Windows installer** `installers/windows/airk-service.iss`: per user, no
-  elevation, default `%LOCALAPPDATA%\AIRK Service\program` (`bin\airkctl.exe`,
-  `service\airk.exe`, `notices\`), a data-location page (index data and state;
+  elevation, default `%LOCALAPPDATA%\AIRK Service\program` (`bin\airk.exe`,
+  `service\airksvc.exe`, `notices\`), a data-location page (index data and state;
   cache and logs), a disclosure page listing earlier AIRK installations found
   by `setup --plan`, a preflight (`--prepare`) before files are replaced
   (it refuses while VS Code runs a pre-split AIRK extension: update the
@@ -88,7 +88,7 @@ pre-split installer flow described in the rest of this page
   ```
 
   Use the downloaded installer's filename. The usual upgrade and keep-data
-  checks apply. After setup, `airkctl service setup-receipt --output json`
+  checks apply. After setup, `airk service setup-receipt --output json`
   reports `cli_alias_path_check_skipped`. Use the switch by itself among
   alias options. Recovery with `/AIRKOPERATION` uses the original choice.
 - **Recovering from a failed install (from 1.8.204).** A later installer no
@@ -108,9 +108,9 @@ pre-split installer flow described in the rest of this page
   the build stops unless `-Unsigned` is passed; an unsigned installer is a
   labeled packaging check that setup refuses at placement.
 
-**Known blockers before a Windows installation works:** `airkctl` refuses a
+**Known blockers before a Windows installation works:** `airk` refuses a
 record that names a Windows signature until Authenticode verification lands
-(step 3b.1c-sig), so `airkctl service start` (and therefore setup's start
+(step 3b.1c-sig), so `airk service start` (and therefore setup's start
 step) fails on Windows; the local signing adapter (U70) is missing; the
 service does not yet use the record's data, cache and log locations (U89).
 
@@ -555,7 +555,7 @@ project lease, and that project reports a typed stuck-owner status. Other
 projects keep running, and an explicit service restart recovers. The
 temporary processes are:
 
-- one window helper per VS Code window (`airkctl session` after split Phase 6);
+- one window helper per VS Code window (`airk session` after split Phase 6);
 - CLI and installer one-shots;
 - at most one PDF parser child;
 - a user-opened `tools shell`.
@@ -611,7 +611,7 @@ its limits without claiming that every ancestor or ACL was audited.
 The service listens on `http://127.0.0.1:<port>` only, binding the saved IPv4
 loopback port and preferring 57421 only for initial selection. If that port is
 occupied it holds a newly bound ephemeral listener and publishes the actual
-endpoint; clients must use the returned URL (`airkctl agents endpoint`). The old
+endpoint; clients must use the returned URL (`airk agents endpoint`). The old
 port is not assumed safe or available. Namespace, installation/user identity,
 service instance and generation remain native-bound.
 
@@ -634,7 +634,7 @@ receipt in phase `installed`; Windows CurrentUser Root, macOS login keychain,
 where macOS may ask; Linux never had OS trust), report an interrupted receipt
 (`prepared`, `remove_prepared`) as residue without acting on it (its files are
 kept), and otherwise delete the old TLS files by exact name. Agent configurations still naming `https://` are
-listed as `https_endpoint_mismatch` and rewritten by `airkctl agents repair`; see
+listed as `https_endpoint_mismatch` and rewritten by `airk agents repair`; see
 [upgrading from an HTTPS build](local-http-api.md#upgrading-from-an-https-build).
 Client formats, remote/container limits and actual connection checks are
 documented in [agent integration](agent-integration.md).

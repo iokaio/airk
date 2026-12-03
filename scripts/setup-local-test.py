@@ -2,10 +2,10 @@
 """Connect this checkout's Codex project file to the running AIRK service.
 
 Verify one explicitly approved runtime pair, read the service's endpoint and the
-exact manual entry through the pair's `airkctl`, smoke-test the loopback HTTP endpoint
+exact manual entry through the pair's `airk`, smoke-test the loopback HTTP endpoint
 with an explicit per-call read scope and, only with --apply-config, ask
-`airkctl agents connect` to write the project entry. The entry names the live
-endpoint URL only; configuration edits belong to airkctl's safe writer, never
+`airk agents connect` to write the project entry. The entry names the live
+endpoint URL only; configuration edits belong to the airk client's safe writer, never
 to this script. No index, default, enrollment, agent execution, publication,
 private-state export or user-level configuration change.
 """
@@ -100,14 +100,14 @@ def verify_runtime(runtime, approved):
     """Verify the approved inventory and return the matched pair's identities.
 
     Every listed file must match its sealed digest and no unlisted file may
-    exist. Only a current schema-3 airk/airkctl pair for this host is accepted.
+    exist. Only a current schema-4 airksvc/airk pair for this host is accepted.
     """
     runtime = runtime.resolve(strict=True)
     require(re.fullmatch(r'[a-f0-9]{64}', approved or '') is not None, 'Explicit approved runtime SHA-256 required')
     raw = read_config(runtime / 'airk-install.json')
     require(raw is not None and hashlib.sha256(raw).hexdigest() == approved, 'Runtime inventory approval differs')
     manifest = json.loads(raw)
-    require(manifest.get('schema') == 1 and isinstance(manifest.get('files'), dict)
+    require(manifest.get('schema') == 2 and isinstance(manifest.get('files'), dict)
             and 1 <= len(manifest['files']) <= 2048, 'Invalid runtime inventory')
     for name, expected in manifest['files'].items():
         require(isinstance(name, str) and name and '\\' not in name and ':' not in name
@@ -121,25 +121,25 @@ def verify_runtime(runtime, approved):
     actual = {item.relative_to(runtime).as_posix() for item in runtime.rglob('*') if item.is_file()}
     require(actual == set(manifest['files']) | {'airk-install.json'}, 'Unlisted runtime files preserved; approval refused')
     pair = json.loads(read_config(runtime / 'airk-runtime.json'))
-    require(pair.get('schema') == 3, 'A current matched airk/airkctl runtime pair is required')
+    require(pair.get('schema') == 4, 'A current matched airksvc/airk runtime pair is required')
     clients = local_module('local_setup_pair_contract', 'check-service-clients.py')
     require(clients.classify_runtime(runtime)['topology'] == 'split_pair', 'Invalid matched runtime pair')
     require(pair['version'] == manifest['version'] and pair['os'] == manifest['os']
             and pair['arch'] == manifest['arch'], 'Runtime metadata identity differs')
     require(re.fullmatch(r'\d+\.\d+\.\d+', pair['version']) is not None
             and tuple(map(int, pair['version'].split('.'))) >= FIRST_OPEN_READ_VERSION,
-            'Setup requires a current matched airk/airkctl pair')
+            'Setup requires a current matched airksvc/airk pair')
     host_os = {'win32': 'windows', 'darwin': 'macos', 'linux': 'linux'}.get(sys.platform)
     host_arch = {'amd64': 'x86_64', 'x86_64': 'x86_64', 'arm64': 'aarch64', 'aarch64': 'aarch64'}.get(platform.machine().lower())
     require(pair['os'] == host_os and pair['arch'] == host_arch, 'Selected runtime does not match this client host')
     suffix = '.exe' if pair['os'] == 'windows' else ''
     prefix = 'AIRK.app/Contents/MacOS/' if pair['os'] == 'macos' else ''
-    require(manifest['files'].get(prefix + 'airk' + suffix) == pair['airk_sha256'], 'Main executable identity differs')
-    require(manifest['files'].get(prefix + 'airkctl' + suffix) == pair['airkctl_sha256'], 'Matched airkctl executable identity differs')
+    require(manifest['files'].get(prefix + 'airksvc' + suffix) == pair['airk_sha256'], 'Main executable identity differs')
+    require(manifest['files'].get(prefix + 'airk' + suffix) == pair['airkctl_sha256'], 'Matched airk executable identity differs')
     forbidden = {'airk-embed' + suffix, 'airk-launcher' + suffix, 'airk-service' + suffix, 'airk-index' + suffix,
                  'airk-source' + suffix, 'onnxruntime.dll', 'libonnxruntime.so', 'libonnxruntime.dylib'}
     require(not any(Path(name).name in forbidden for name in manifest['files']), 'Payload contains an obsolete runtime role')
-    return {'cli': runtime / (prefix + 'airkctl' + suffix), 'cli_sha256': pair['airkctl_sha256'],
+    return {'cli': runtime / (prefix + 'airk' + suffix), 'cli_sha256': pair['airkctl_sha256'],
             'version': pair['version'], 'main_sha256': pair['airk_sha256']}
 
 
@@ -196,7 +196,7 @@ def http_smoke(connection, control, version, root, collection=None, *, scope=Non
         client.close()
 
 def setup(runtime, approved, control, root, *, scope, apply_config=False, report=None):
-    """Connect this checkout's Codex project file through `airkctl agents connect`.
+    """Connect this checkout's Codex project file through `airk agents connect`.
 
     Explicit index/set scope or the existing workspace default is required; this
     creates no index, default or credential, and Python never edits configuration.
@@ -216,14 +216,14 @@ def setup(runtime, approved, control, root, *, scope, apply_config=False, report
     identity = verify_runtime(runtime, approved)
     cli = identity['cli']
     with cli.open('rb') as stream:
-        require(hashlib.file_digest(stream, 'sha256').hexdigest() == identity['cli_sha256'], 'Matched airkctl identity differs')
+        require(hashlib.file_digest(stream, 'sha256').hexdigest() == identity['cli_sha256'], 'Matched airk identity differs')
     version = identity['version']
     prefix = ['--output', 'json', '--service-runtime-dir', control]
     endpoint_view = native_json(cli, [*prefix, 'agents', 'endpoint'])
     endpoint = {key: value for key, value in endpoint_view.items() if key != 'manual'}
     require(endpoint == http.read_endpoint(control) and endpoint['executable_sha256'] == identity['main_sha256'],
             'Native endpoint differs from the approved running image or persisted endpoint')
-    manual = native_json(cli, [*prefix, 'agents', 'manual', '--client', 'codex', '--project', root])
+    manual = native_json(cli, [*prefix, 'agents', 'manual', '--client', 'codex', '--project-folder', root])
     require(manual.get('client') == 'codex' and manual.get('scope') == 'project'
             and manual.get('format') == 'toml' and Path(manual.get('file', '')) == root / '.codex' / 'config.toml'
             and isinstance(manual.get('text'), str), 'Native manual entry target differs')
@@ -234,7 +234,7 @@ def setup(runtime, approved, control, root, *, scope, apply_config=False, report
     outcome = None
     status = 'manual_configuration_ready'
     if apply_config:
-        outcome = native_outcome(cli, [*prefix, 'agents', 'connect', '--client', 'codex', '--project', root])
+        outcome = native_outcome(cli, [*prefix, 'agents', 'connect', '--client', 'codex', '--project-folder', root])
         if outcome.get('transport_outcome') == 'uncertain':
             status = 'configuration_outcome_unknown'
         elif outcome['exit_code'] == 0:
@@ -261,13 +261,13 @@ def setup(runtime, approved, control, root, *, scope, apply_config=False, report
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--runtime-dir', type=Path, required=True, help='Explicit verified runtime distribution (current matched airk/airkctl pair)')
+    parser.add_argument('--runtime-dir', type=Path, required=True, help='Explicit verified runtime distribution (current matched airksvc/airk pair)')
     parser.add_argument('--approved-sha256', required=True, help='Externally approved exact airk-install.json SHA-256')
     parser.add_argument('--control-dir', type=Path, required=True, help='Existing control directory of the running service')
     parser.add_argument('--index', action='append', dest='index_ids', help='Exact Index id/name; repeat for a union')
     parser.add_argument('--index-set', action='append', dest='index_set_ids', help='Exact Index set id/name')
     parser.add_argument('--workspace-default', action='store_true', help='Use the root folder existing default instead of named indexes/sets; creates no default')
-    parser.add_argument('--apply-config', action='store_true', help='Run airkctl agents connect for the project Codex file; otherwise print the manual entry without editing')
+    parser.add_argument('--apply-config', action='store_true', help='Run airk agents connect for the project Codex file; otherwise print the manual entry without editing')
     parser.add_argument('--report', type=Path, help='Optional new evidence file under checkout artifacts/local')
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
     args = parser.parse_args()

@@ -135,7 +135,7 @@ request-local schemas, public Help conflict/refusal behavior and the three
 native pilot projections. It is not a substitute for full transport qualification.
 
 ```powershell
-cargo nextest run --profile ci -p airk-mcp -p airkctl -p airk-https --all-features --locked --timings -E '(package(airk-mcp) & (test(help::) | test(ui_pilot_help_native_cases) | test(public_help_) | test(tool_help_) | test(native_help_detail_))) | (package(airkctl) & (test(help_catalog_matches_the_embedded_airk_mcp_catalog) | test(cli_reference_documents_every_public_command) | test(ui_pilot_cli_semantic_cases))) | (package(airk-https) & test(ui_pilot_i3_semantic_cases))'
+cargo nextest run --profile ci -p airk-mcp -p airkctl -p airk-https --all-features --locked --timings -E '(package(airk-mcp) & (test(help::) | test(ui_pilot_help_native_cases) | test(public_help_) | test(tool_help_) | test(native_help_detail_))) | (package(airk) & (test(help_catalog_matches_the_embedded_airk_mcp_catalog) | test(cli_reference_documents_every_public_command) | test(ui_pilot_cli_semantic_cases))) | (package(airk-https) & test(ui_pilot_i3_semantic_cases))'
 ```
 
 After reviewing generated native outputs, use existing locked npm dependencies

@@ -49,8 +49,8 @@ def qualify(runtime, node, report, target):
     package = module('workbench_native_package', ROOT / 'scripts/package-native.py')
     runtime = runtime.resolve(strict=True)
     metadata = json.loads((runtime / 'airk-runtime.json').read_bytes())
-    if metadata.get('schema') != 3:
-        raise ValueError('A matched schema-3 airk/airkctl pair is required')
+    if metadata.get('schema') != 4:
+        raise ValueError('A matched schema-4 airksvc/airk pair is required')
     build = json.loads((runtime / 'airk-build.json').read_bytes())
     # Exact original-source identity: reuse is never relabeled as a current build.
     files, _ = package.validate_runtime(runtime, metadata['version'], target, build['source'])

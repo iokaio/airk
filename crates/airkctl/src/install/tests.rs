@@ -3,7 +3,7 @@ use super::*;
 use airk_core::install_record::canonical;
 use serde_json::{Value, json};
 
-const CASES: &str = include_str!("../../../../fixtures/split/i4/i4_cases.json");
+const CASES: &str = include_str!("../../../../fixtures/split/i4/i4_records_2.json");
 
 #[test]
 fn fixture_discovery_is_thread_local_and_restores_nested_panic() {
@@ -105,6 +105,21 @@ fn fixture(signing: Value) -> Fixture {
         airk_ipc::endpoint::prepare_root(&folder).unwrap();
     }
     let mut record = case("records", "valid record");
+    let paths = match signing["platform"].as_str() {
+        Some("linux") => Some(("service/airksvc", "bin/airk")),
+        Some("macos") => Some((
+            "AIRK.app/Contents/MacOS/airksvc",
+            "AIRK.app/Contents/MacOS/airk",
+        )),
+        _ => None,
+    };
+    if let Some((service, client)) = paths {
+        record["executables"]["airk"]["path"] = json!(service);
+        record["executables"]["airkctl"]["path"] = json!(client);
+        for image in [service, client] {
+            airk_ipc::endpoint::prepare_root(program.join(image).parent().unwrap()).unwrap();
+        }
+    }
     for (name, content) in [
         ("airkctl", b"ctl image".as_slice()),
         ("airk", b"service image"),
@@ -167,7 +182,7 @@ fn a_missing_pointer_is_not_found() {
 #[test]
 fn metadata_only_repair_observation_never_marks_a_damaged_pair_verified() {
     let installed = fixture(windows_signing());
-    std::fs::write(installed.program.join("bin/airkctl.exe"), b"damaged CLI").unwrap();
+    std::fs::write(installed.program.join("bin/airk.exe"), b"damaged CLI").unwrap();
     let image = airk_ipc::install_reader::read_metadata(&installed.pointer)
         .unwrap()
         .unwrap();
@@ -186,8 +201,8 @@ fn a_complete_installation_verifies_its_pair() {
         Discovery::Verified(verified) => verified,
         other => panic!("expected a verified installation, got {other:?}"),
     };
-    assert_eq!(verified.airk, installed.program.join("service/airk.exe"));
-    assert_eq!(verified.airkctl, installed.program.join("bin/airkctl.exe"));
+    assert_eq!(verified.airk, installed.program.join("service/airksvc.exe"));
+    assert_eq!(verified.airkctl, installed.program.join("bin/airk.exe"));
     assert_eq!(verified.record.version, "1.9.0");
 }
 
@@ -205,7 +220,7 @@ fn installed_claude_registrar_writes_the_verified_absolute_adapter_path() {
     let inputs = Inputs {
         control: &installed.program,
         version: "1.9.0",
-        airkctl: Path::new("development/airkctl.exe"),
+        airkctl: Path::new("development/airk.exe"),
         projects: Vec::new(),
         user: true,
     };
@@ -216,7 +231,7 @@ fn installed_claude_registrar_writes_the_verified_absolute_adapter_path() {
     .unwrap();
     assert_eq!(result["changed"], true);
     let saved: Value = serde_json::from_slice(&std::fs::read(settings).unwrap()).unwrap();
-    let expected = installed.program.join("bin/airkctl.exe");
+    let expected = installed.program.join("bin/airk.exe");
     assert!(expected.is_absolute());
     let command = format!(
         "\"{}\" hook claude-code",
@@ -311,8 +326,8 @@ fn the_signature_check_sees_both_verified_images() {
     assert_eq!(
         seen.into_inner(),
         vec![
-            installed.program.join("bin/airkctl.exe"),
-            installed.program.join("service/airk.exe"),
+            installed.program.join("bin/airk.exe"),
+            installed.program.join("service/airksvc.exe"),
         ]
     );
 }
@@ -320,7 +335,7 @@ fn the_signature_check_sees_both_verified_images() {
 #[test]
 fn a_changed_executable_is_refused() {
     let installed = fixture(windows_signing());
-    let airk = installed.program.join("service/airk.exe");
+    let airk = installed.program.join("service/airksvc.exe");
     private(&airk, b"service imagX");
     assert_eq!(
         code(read(&installed.pointer, accept)),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Storage inventory and purge (M22/M23, U100) and login startup (M21,
-//! U101): the I1 shapes the admin pages and `airkctl service
+//! U101): the I1 shapes the admin pages and `airk service
 //! inventory|purge-plan|purge|login` share.
 //!
 //! The inventory lists the service's own split locations (the install

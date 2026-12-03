@@ -19,7 +19,7 @@ test('the README opens with the Requires AIRK Service section', () => {
     assert.ok(section.includes(REVIEWED.download));
     assert.ok(section.includes(`(${REVIEWED.releases})`));
     for (const platform of ['**Windows:**', '**macOS:**', '**Linux:**']) { assert.ok(section.includes(platform), platform); }
-    assert.ok(section.includes('airkctl service status'));
+    assert.ok(section.includes('airk service status'));
     assert.match(section, /never installs, updates, repairs or\s+removes AIRK Service/);
 });
 

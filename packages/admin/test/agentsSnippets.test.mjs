@@ -32,7 +32,7 @@ test('U110 and local trust plan C: the Agents page source offers no credential, 
     /NODE_EXTRA_CA_CERTS/, /CODEX_CA_CERTIFICATE/, /airkctl service trust/, /trustStatus/, /https\.trust_status/, /ca_sha256/, /https:\/\/127\.0\.0\.1/]) {
     assert.doesNotMatch(source, forbidden, String(forbidden));
   }
-  assert.match(source, /airkctl scope default --workspace/);
+  assert.match(source, /airk scope default --workspace/);
   assert.match(source, /list_scopes/);
 });
 

@@ -237,8 +237,8 @@ test('Built Explorer bundles contain no host implementation copies', { skip: !fs
 // Process starts (split plan §4.4 "one spawning module"): AIRK commands use
 // src/airkctl/. Each production process start is listed with its purpose.
 const PROCESS_STARTS: Record<string,string> = {
-    'airkctl/runner.ts#spawnBounded:spawn': 'verified airkctl one-shots, and the platform verification tools run before the first airkctl execution (Windows PowerShell for Authenticode and ACLs, macOS codesign)',
-    'airkctl/session.ts#launchSession:spawn': 'the one per-window `airkctl session --owner-watch` child',
+    'airkctl/runner.ts#spawnBounded:spawn': 'verified airk one-shots, and the platform verification tools run before the first airk execution (Windows PowerShell for Authenticode and ACLs, macOS codesign)',
+    'airkctl/session.ts#launchSession:spawn': 'the one per-window `airk session --owner-watch` child',
     'uninstallHook.ts#ownedWindowsProfile:execFile': 'standalone lifecycle reads the resolved editor profile owner with Windows PowerShell',
     'workbenchSpike/view.ts#WorkbenchSpikeHost.constructor:spawn': 'Phase 0 spike, not wired into activation',
     // Not constructed by the split composition root; they leave with the Explorer

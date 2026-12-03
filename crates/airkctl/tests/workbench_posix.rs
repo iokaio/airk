@@ -103,7 +103,7 @@ impl Lifetime {
 }
 
 fn reaper_executable() -> Result<std::path::PathBuf> {
-    let cargo = Path::new(env!("CARGO_BIN_EXE_airkctl"));
+    let cargo = Path::new(env!("CARGO_BIN_EXE_airk"));
     if cargo.is_absolute() && cargo.is_file() {
         return Ok(cargo.to_owned());
     }
@@ -114,7 +114,7 @@ fn reaper_executable() -> Result<std::path::PathBuf> {
         .parent()
         .and_then(Path::parent)
         .ok_or_else(|| anyhow::anyhow!("Cargo test profile missing"))?;
-    Ok(profile.join("airkctl").canonicalize()?)
+    Ok(profile.join("airk").canonicalize()?)
 }
 
 fn job() -> Result<PosixJob> {

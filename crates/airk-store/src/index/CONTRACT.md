@@ -134,7 +134,7 @@ here first.
   select `AddScoped` and `collect`. Other targets keep their names. The rule
   is applied when a file's rows are written and when a query matches loaded
   facts, so files written before the change keep their earlier selectors and
-  are not found by such a name until re-extracted; `airkctl index --full` (or
+  are not found by such a name until re-extracted; `airk index --full` (or
   the adapter `detail-3` re-extraction) rewrites every file's rows. No column,
   record or format changed.
 - **handles.** `Artifact`: the 16 bytes of `InventoryFile.state.artifact_id`.

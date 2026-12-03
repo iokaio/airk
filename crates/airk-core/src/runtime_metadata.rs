@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Strict C7 schema-three metadata for a service and CLI in one native payload.
+//! Strict C7 metadata for a service and CLI in one native payload.
 //! Pure claims only: authenticity, filesystem checks and interface admission are adapters.
 use crate::identity::Sha256Digest;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-pub const SPLIT_RUNTIME_SCHEMA: u32 = 3;
+pub const SPLIT_RUNTIME_SCHEMA: u32 = 4;
+pub const SPLIT_INSTALL_MANIFEST_SCHEMA: u32 = 2;
 pub const MAX_RUNTIME_METADATA_BYTES: usize = 4096;
 
 /// Full existing C7 identity. The declaration order is its canonical compact encoding.
@@ -122,18 +123,18 @@ impl SplitRuntimeMetadata {
     pub fn service_relative_path(&self) -> Result<&'static str> {
         self.validate()?;
         Ok(match self.os.as_str() {
-            "windows" => "airk.exe",
-            "macos" => "AIRK.app/Contents/MacOS/airk",
-            _ => "airk",
+            "windows" => "airksvc.exe",
+            "macos" => "AIRK.app/Contents/MacOS/airksvc",
+            _ => "airksvc",
         })
     }
 
     pub fn cli_relative_path(&self) -> Result<&'static str> {
         self.validate()?;
         Ok(match self.os.as_str() {
-            "windows" => "airkctl.exe",
-            "macos" => "AIRK.app/Contents/MacOS/airkctl",
-            _ => "airkctl",
+            "windows" => "airk.exe",
+            "macos" => "AIRK.app/Contents/MacOS/airk",
+            _ => "airk",
         })
     }
 }

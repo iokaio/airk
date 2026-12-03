@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 
 export const POINTER_SCHEMA = 'airk-install-pointer/1';
-export const RECORD_SCHEMA = 'airk-install-record/1';
+export const RECORD_SCHEMA = 'airk-install-record/2';
 export const MAX_POINTER_BYTES = 4 * 1024;
 export const MAX_RECORD_BYTES = 64 * 1024;
 export const RECORD_FILE = 'install-record.json';
@@ -173,6 +173,17 @@ export function decodeRecord(bytes: Buffer, pointer: InstallPointer): InstallRec
         || locations.program !== pointer.program) { throw new InstallRefusal('install_location_relative'); }
     if (!insideProgram(record.executables.airk.path) || !insideProgram(record.executables.airkctl.path)) {
         throw new InstallRefusal('install_executable_outside_program');
+    }
+    const platform = record.signing.platform;
+    const portable = record.installed_by.installer === 'portable';
+    const [service, client] = platform === 'macos'
+        ? ['AIRK.app/Contents/MacOS/airksvc', 'AIRK.app/Contents/MacOS/airk']
+        : platform === 'windows'
+            ? [portable ? 'airksvc.exe' : 'service/airksvc.exe', portable ? 'airk.exe' : 'bin/airk.exe']
+            : [portable ? 'airksvc' : 'service/airksvc', portable ? 'airk' : 'bin/airk'];
+    if (record.executables.airk.path !== service || record.executables.airkctl.path !== client
+        || record.executables.airk.sha256 === record.executables.airkctl.sha256) {
+        throw new InstallRefusal('install_file_malformed', 'executable layout');
     }
     return record;
 }

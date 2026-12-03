@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Folder browsing for path fields (M24): the I1 listing that AIRK Admin's
-//! **Browse…** dialog and `airkctl folders` share.
+//! **Browse…** dialog and `airk folders` share.
 //!
 //! A browser page cannot learn an absolute path from a folder picker, so the
 //! service, which runs as the same account, lists folders for it. A listing

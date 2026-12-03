@@ -487,7 +487,11 @@ fn copy_payload(
             fs::set_permissions(
                 &partial,
                 fs::Permissions::from_mode(
-                    if name == main_name() || name == helper_name() || name == MAC_LAUNCHER_IMAGE {
+                    if name == inventory.service_path()
+                        || inventory.cli_path() == Some(name.as_str())
+                        || name == helper_name()
+                        || name == MAC_LAUNCHER_IMAGE
+                    {
                         0o700
                     } else {
                         0o600
@@ -529,7 +533,7 @@ fn copy_payload(
         &serde_json::to_vec(&intent.approval)?,
     )?;
     fs::remove_dir(&parts)?;
-    verify(&directory.join(main_name()))?;
+    verify(&directory.join(inventory.service_path()))?;
     ensure!(
         !parts.try_exists()?,
         "native self-test recreated staging files; preserving its output"
@@ -555,7 +559,7 @@ fn copy_payload(
     fs::remove_file(StageIntent::path(root, &intent.approval.manifest_sha256))?;
     sync_directory(root)?;
     if launcher {
-        prepare_launcher(root, &destination.join(main_name()), inventory)?;
+        prepare_launcher(root, &destination.join(inventory.service_path()), inventory)?;
     }
     Ok(intent.approval.clone())
 }

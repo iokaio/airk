@@ -122,7 +122,7 @@ test('Workbench 2 commands open the editor panel and carry the selected query th
     assert.deepEqual(f.invocations[0].slice(0, 4), ['tools', 'call', 'airk_find_code', '--args']);
     const searchArgs = JSON.parse(f.invocations[0][f.invocations[0].indexOf('--args') + 1]);
     assert.deepEqual(searchArgs.index_ids, selectedScope.index_ids); assert.deepEqual(searchArgs.project_ids, selectedScope.project_ids); assert.equal(searchArgs.member_availability, 'report');
-    assert.ok(!f.invocations[0].includes('--index') && !f.invocations[0].includes('--set'), 'search uses the exact WindowScope grant'); assert.ok(!JSON.stringify(f.invocations).match(/workbench open|agent|claude|codex|copilot/i), 'search starts no agent process');
+    assert.ok(!f.invocations[0].includes('--index') && !f.invocations[0].includes('--set'), 'search uses the exact WindowScope grant'); assert.ok(!JSON.stringify(f.invocations).match(/owner-stdio|agent|claude|codex|copilot/i), 'search starts no agent process');
     const state = f.posted.filter(value => value?.type === 'state').at(-1).state;
     assert.equal(state.query, 'settlement date'); assert.deepEqual(state.results.map((row: any) => row.relative), ['src/probe.rs', 'src/probe.rs']);
     assert.ok(state.missing.some((row: any) => row.name === 'payments'), 'unindexed fixture child remains explicit');
@@ -206,7 +206,7 @@ test('the editor copies or saves the exact native export for the chosen retained
         workspace: { fs: { writeFile: async (uri: unknown, bytes: Uint8Array) => { assert.equal(uri, target); saved.push(bytes); } } },
     });
     const airkctl = { oneShot: async (argv: string[], options: { input: string }) => {
-        assert.deepEqual(argv, ['workbench', 'result', 'export', 'retained', '--json']);
+        assert.deepEqual(argv, ['result', 'export', 'retained', '--output', 'json']);
         const request = JSON.parse(options.input);
         requests.push(request);
         return { class: 'success', stdout: request.format === 'markdown' ? markdown : json };

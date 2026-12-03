@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Executable signature checks of the installed pair (`docs/split/contracts.md`
-//! §5.4.3; split step 3b.1c-sig), shared by the `airkctl` I4 reader and the
+//! §5.4.3; split step 3b.1c-sig), shared by the `airk` I4 reader and the
 //! `airk` setup role so there is one implementation.
 //!
 //! The expected identities come from the checked-in C10 file

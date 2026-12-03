@@ -1,6 +1,6 @@
 # VS Code management screens
 
-`src/management` owns the IDE-native AIRK management view. It calls the verified `airkctl` window session and the private native Admin owner directly; it does not fetch or render service-owned UI.
+`src/management` owns the IDE-native AIRK management view. It calls the verified `airk` window session and the private native Admin owner directly; it does not fetch or render service-owned UI.
 
 The preserved browser/Explorer implementations remain in place. This view deliberately retains complete request and output envelopes, with explicit readiness, coverage, continuation, truncation, error and retry observations. Native mutations keep their original preparation and never gain a renderer retry authority.
 
@@ -14,7 +14,7 @@ Indexes and sources reads the project registry and the native catalog separately
 
 Catalog row exports use the native Workbench projector for complete and filtered JSON and Markdown. The management observation controls retain the selected request and response envelopes for troubleshooting.
 
-The agent command, request validation and webview controls live in `src/airkctl/agents`. The Agents screen uses the verified native session for workspace MCP entries, manual configuration, and hook operations. The explicit Workbench client check reports adapter and sign-in status separately from MCP connection results. Policy edits send the complete revision-checked request to the same verified owner command as `airkctl agents settings-apply`. Browser Admin exposes policy reads and directs edits to the CLI or editor.
+The agent command, request validation and webview controls live in `src/airkctl/agents`. The Agents screen uses the verified native session for workspace MCP entries, manual configuration, and hook operations. The explicit Workbench client check reports adapter and sign-in status separately from MCP connection results. Policy edits send the complete revision-checked request to the same verified owner command as `airk settings apply`. Browser Admin exposes policy reads and directs edits to the CLI or editor.
 
 Saved searches and workflow guides use the selected window's admitted
 index. The management host previews plans through the private I2 tool
@@ -28,7 +28,7 @@ npm test --prefix packages/vscode
 ```
 
 The Jobs and Service controls use the existing Admin operations and the verified
-`airkctl service status` command. The Jobs view uses the native event cursor and
+`airk service status` command. The Jobs view uses the native event cursor and
 pages through a retained saved-request snapshot. The browser Activity page uses
 the same display pager. Project diagnostics read only the selected binding
 through the window's current native scope. The log view can filter that

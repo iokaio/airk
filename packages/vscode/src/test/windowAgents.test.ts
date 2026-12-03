@@ -45,7 +45,7 @@ test('U110 Agents reads entries, the endpoint and the workspace default of each 
     const f = agents({ 'agents list': () => report, 'agents endpoint': () => endpoint, 'agents manual': argv => ({client:argv[3],scope:'project',file:'/work/app/native-target',format:'json',text:'native exact text\n'}), 'scope defaults': () => defaults }, [folder, docs, '/elsewhere'],
         { agentDefaultScope: () => ({ index_ids: [idx(5)], project_ids: [prj(1)] }), choiceInfo: names });
     const view = await f.host.read();
-    assert.deepEqual(f.calls, [['agents', 'list', '--project', folder, '--no-user'], ['agents', 'endpoint'], ['agents', 'manual', '--client', 'claude', '--project', folder], ['agents', 'manual', '--client', 'codex', '--project', folder], ['agents', 'manual', '--client', 'vscode', '--project', folder], ['scope', 'defaults']]);
+    assert.deepEqual(f.calls, [['agents', 'list', '--project-folder', folder, '--no-user'], ['agents', 'endpoint'], ['agents', 'manual', '--client', 'claude', '--project-folder', folder], ['agents', 'manual', '--client', 'codex', '--project-folder', folder], ['agents', 'manual', '--client', 'vscode', '--project-folder', folder], ['scope', 'defaults']]);
     assert.deepEqual(view.manual.map(entry=>entry.client),['claude','codex','vscode']);
     assert.ok(view.manual.every(entry=>entry.text==='native exact text\n'));
     assert.equal(view.folder, folder);
@@ -92,7 +92,7 @@ test('U110 Connect writes the URL-only entry with agents connect and stores the 
         { agentDefaultScope: () => ({ index_ids: [idx(5)], project_ids: [prj(1)] }), choiceInfo: names });
     const outcome = await f.host.connect('codex');
     assert.deepEqual(f.calls, [
-        ['agents', 'connect', '--client', 'codex', '--project', folder],
+        ['agents', 'connect', '--client', 'codex', '--project-folder', folder],
         ['scope', 'default', '--workspace', folder, '--workspace', docs, '--index', idx(5), '--set', prj(1)],
     ]);
     assert.deepEqual(outcome, { status: 'connected', client: 'codex', connected, file: '/work/app/.codex/config.toml', url, changed: true,
@@ -104,7 +104,7 @@ test('U110 Connect without an applied scope only writes the entry; a refused def
     const connected = { schema: 1, client: 'claude', scope: 'project', file: '/work/app/.mcp.json', serverKey: 'airk', url, changed: false };
     const none = agents({ 'agents connect': () => connected }, [folder], { agentDefaultScope: () => undefined });
     assert.deepEqual(await none.host.connect('claude'), { status: 'connected', client: 'claude', connected, file: '/work/app/.mcp.json', url, changed: false, scope: null });
-    assert.deepEqual(none.calls, [['agents', 'connect', '--client', 'claude', '--project', folder]]);
+    assert.deepEqual(none.calls, [['agents', 'connect', '--client', 'claude', '--project-folder', folder]]);
     const failing = agents({ 'agents connect': () => connected, 'scope default': () => { throw Object.assign(new Error('Too many entries.'), { code: 'workspace_defaults_full' }); } }, [folder],
         { agentDefaultScope: () => ({ index_ids: [idx(4)], project_ids: [] }) });
     const outcome = await failing.host.connect('claude');
@@ -115,8 +115,8 @@ test('U110 Connect without an applied scope only writes the entry; a refused def
 test('U110 Remove deletes only this folder\'s project entries for that agent, as complete native rows; no folder or service sends nothing', async () => {
     const f = agents({ 'agents list': () => report, 'agents remove': () => ({ schema: 1, actions: [], blockers: [] }) });
     assert.deepEqual(await f.host.disconnect('claude'), { removed: { schema: 1, actions: [], blockers: [] } });
-    assert.deepEqual(f.calls, [['agents', 'list', '--project', folder, '--no-user'],
-        ['agents', 'remove', '--project', folder, '--no-user', '--entry', JSON.stringify(claudeRow)]]);
+    assert.deepEqual(f.calls, [['agents', 'list', '--project-folder', folder, '--no-user'],
+        ['agents', 'remove', '--project-folder', folder, '--no-user', '--entry', JSON.stringify(claudeRow)]]);
     await assert.rejects(f.host.disconnect('codex'), (error: any) => error.code === 'agent_entry_not_listed');
     const unverified = agents({ 'agents list': () => report }, [folder], undefined, { kind: 'ready', capabilities: [] });
     await assert.rejects(unverified.host.disconnect('claude'), /verified CLI support/);
@@ -135,7 +135,7 @@ test('typed automatic refusal keeps the complete original result and native manu
  const refusal={reason:'automatic_policy',file:manual.file,detail:'parent grants foreign mutation',manual};
  const original:any={exitCode:1,class:'refused',stdout:'',stderr:'',error:{airkctl_error:1,class:'refused',code:'agent_config_manual_required',message:'Manual edit required',retryable:false,native:refusal}};
  const f=agents({'agents connect':()=>{throw new AirkctlCommandError([],original);}},[folder],{agentDefaultScope:()=>({index_ids:[idx(1)],project_ids:[]})});
- const result=await f.host.connect('claude');assert.equal(result.status,'refused');assert.strictEqual(result.connected,original);assert.strictEqual(result.refusal,refusal);assert.strictEqual(result.manual,manual);assert.deepEqual(f.calls,[['agents','connect','--client','claude','--project',folder]]);
+ const result=await f.host.connect('claude');assert.equal(result.status,'refused');assert.strictEqual(result.connected,original);assert.strictEqual(result.refusal,refusal);assert.strictEqual(result.manual,manual);assert.deepEqual(f.calls,[['agents','connect','--client','claude','--project-folder',folder]]);
 });
 test('malformed typed refusal is not treated as a safe manual fallback',async()=>{
  const original:any={exitCode:1,class:'refused',stdout:'',stderr:'',error:{native:{reason:'automatic_policy',file:folder,detail:'refused',manual:{text:5}},message:'bad'}};

@@ -514,7 +514,7 @@ impl Host {
             WorkbenchOwnerKind::BrowserPage => return Err(io::ErrorKind::PermissionDenied.into()),
         };
         let child = command
-            .args(["workbench", "open"])
+            .args(["workbench", "owner-stdio"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

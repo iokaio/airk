@@ -82,7 +82,7 @@ export type Gate =
 function OpenHint(): JSX.Element {
   return (
     <p>
-      Open the local Admin page with <code>airkctl admin open</code>.
+      Open the local Admin page with <code>airk open</code>.
     </p>
   );
 }
@@ -112,7 +112,7 @@ function Signed(props: { gate: Gate }): JSX.Element {
         <>
           <p>The service is stopping and this page has no server any more.</p>
           <p>
-            Start it again with <code>airk</code>, <code>airkctl service start</code>, or Start in the editor
+            Start it again with <code>airk service start</code> or Start in the editor
             extension. Reload this bookmark after the service starts.
           </p>
         </>
@@ -122,8 +122,8 @@ function Signed(props: { gate: Gate }): JSX.Element {
         <>
           <p>The service accepted stop for restart.</p>
           <p>
-            After it stops, run <code>airkctl service start</code> locally and reload this bookmark.
-            If the endpoint changed, run <code>airkctl admin open</code>.
+            After it stops, run <code>airk service start</code> locally and reload this bookmark.
+            If the endpoint changed, run <code>airk open</code>.
           </p>
         </>
       );

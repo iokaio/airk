@@ -13,7 +13,7 @@ fn command(root: &Path, state: &Path) -> common::ctl::Ctl {
     common::evidence_command(root, state, "tools-test")
 }
 
-/// A read with no project fixture. `airkctl` asks a service for the catalog
+/// A read with no project fixture. `airk` asks a service for the catalog
 /// and the help tool (the pre-split CLI answered them in process), so a
 /// project-less service stands in for the absent installation.
 fn offline(root: &Path, state: &Path, service: &common::BareService) -> common::ctl::Ctl {
@@ -138,7 +138,7 @@ fn tools_help_works_without_a_workspace_and_exposes_live_schemas() {
                 "call",
                 "airk_help",
                 "--args",
-                r#"{"command":"airkctl agents connect"}"#,
+                r#"{"command":"airk agents connect"}"#,
             ])
             .output()
             .unwrap(),
@@ -284,7 +284,7 @@ fn tool_calls_preserve_evidence_scope_errors_and_argument_budgets() {
     use sha2::{Digest, Sha256};
     let expected_image = format!(
         "{:x}",
-        Sha256::digest(fs::read(env!("CARGO_BIN_EXE_airk")).unwrap())
+        Sha256::digest(fs::read(env!("CARGO_BIN_EXE_airksvc")).unwrap())
     );
     assert_eq!(
         serde_json::to_value(&health).unwrap()["executable_sha256"],
@@ -1062,7 +1062,7 @@ fn current_ctl(control: &Path, selection: &[&str], arguments: &[&str]) -> anyhow
 }
 
 /// As `current_ctl`, with reads that name no selection routed through a
-/// window as an `airkctl session` routes them.
+/// window as an `airk session` routes them.
 fn current_ctl_routed(
     control: &Path,
     window: Option<&common::pipe::Window>,
@@ -1715,7 +1715,7 @@ fn control_tool_calls_answer_what_the_cli_printed() -> anyhow::Result<()> {
     ];
     let mut positive = 0;
     for (name, native, flags) in [
-        // The `airkctl session` route: reads name no selection and go through
+        // The `airk session` route: reads name no selection and go through
         // the window's W4 grant over the fixture's Index and Project.
         ("window", window.tool_selection(), vec![]),
         (
@@ -1737,7 +1737,7 @@ fn control_tool_calls_answer_what_the_cli_printed() -> anyhow::Result<()> {
     ] {
         for (tool, arguments) in &calls {
             let help = matches!(*tool, "help" | "airk_help");
-            // airkctl answers help in process for an unselected call; a
+            // airk answers help in process for an unselected call; a
             // session-routed help names no selection.
             let selected = if name == "window" && help {
                 ToolSelection::Unselected
@@ -1790,7 +1790,7 @@ fn control_tool_calls_answer_what_the_cli_printed() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `airkctl` evidence reads and tool calls print what `airk` printed, for both
+/// `airk` evidence reads and tool calls print what `airk` printed, for both
 /// selections, on the reviewed indexed fixture (split step 3a.2c).
 #[test]
 fn airkctl_reads_print_what_airk_printed() -> anyhow::Result<()> {
@@ -1986,7 +1986,7 @@ fn airkctl_reads_print_what_airk_printed() -> anyhow::Result<()> {
                 );
             }
             let help = matches!(*tool, "help" | "airk_help");
-            // airkctl answers help in process for an unselected call; a
+            // airk answers help in process for an unselected call; a
             // session-routed help names no selection.
             let selected = if routed.is_some() && help {
                 ToolSelection::Unselected
@@ -2015,7 +2015,7 @@ fn airkctl_reads_print_what_airk_printed() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Without a binding or session, `airkctl` resolves the project its
+/// Without a binding or session, `airk` resolves the project its
 /// `--root`/`--data-dir`/`--collection` name through M1 and reads it as
 /// `airk` read the bound project (split step 3c.1).
 #[test]
@@ -2149,8 +2149,8 @@ fn airkctl_resolves_the_project_its_folder_names() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `airkctl pause|resume|watch|projects` print what `airk` printed for the
-/// same project (split step 3c.2). Each `airk` call precedes the `airkctl`
+/// `airk pause|resume|watch|projects` print what `airk` printed for the
+/// same project (split step 3c.2). Each `airk` call precedes the `airk`
 /// one, so both observe the same state.
 #[test]
 fn airkctl_project_commands_print_what_airk_printed() -> anyhow::Result<()> {
@@ -2189,7 +2189,7 @@ fn airkctl_project_commands_print_what_airk_printed() -> anyhow::Result<()> {
                 .unwrap()
         });
         let mut line = vec![
-            "airkctl",
+            "airk",
             "--service-runtime-dir",
             &control,
             "--service-project",
@@ -2363,9 +2363,9 @@ fn the_request_journal_follows_its_contract_rules() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `airkctl index|inspect` and `service requests …` run the journal as
+/// `airk index|inspect` and `service requests …` run the journal as
 /// `airk` did (split step 3c.3c): the same job kind and project, the same
-/// guidance line (nonce normalized, `airk` → `airkctl`), the same listing.
+/// guidance line (nonce normalized, `airk` → `airk`), the same listing.
 #[test]
 fn airkctl_jobs_and_requests_match_airk() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
@@ -2388,7 +2388,7 @@ fn airkctl_jobs_and_requests_match_airk() -> anyhow::Result<()> {
             full_responses: false,
             window: None,
         };
-        let line = std::iter::once("airkctl")
+        let line = std::iter::once("airk")
             .chain(arguments.iter().copied())
             .map(std::ffi::OsString::from)
             .collect();
@@ -2432,12 +2432,7 @@ fn airkctl_jobs_and_requests_match_airk() -> anyhow::Result<()> {
             "{command}"
         );
         // The request nonce is a renamed hex token in canonical space.
-        let old_line = old
-            .stderr
-            .lines()
-            .last()
-            .unwrap_or_default()
-            .replace("'airk service", "'airkctl service");
+        let old_line = old.stderr.lines().last().unwrap_or_default();
         assert_eq!(
             parity.canonical(&stderr).lines().last().unwrap_or_default(),
             old_line,
@@ -2450,7 +2445,7 @@ fn airkctl_jobs_and_requests_match_airk() -> anyhow::Result<()> {
         "--runtime-dir",
         &control,
         "prepare",
-        "--project",
+        "--service-project",
         &binding,
         "--kind",
         "inspect",
@@ -2508,14 +2503,14 @@ fn airkctl_jobs_and_requests_match_airk() -> anyhow::Result<()> {
 
 /// `airk` with only these arguments.
 fn command_in(_control: &str, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_airk"))
+    Command::new(env!("CARGO_BIN_EXE_airksvc"))
         .args(arguments)
         .output()
         .unwrap()
 }
 
 /// The last stderr line without its program prefix (`Error: ` for `airk`,
-/// `airkctl: ` for `airkctl`): the message both print for a refusal.
+/// `airkctl: ` for `airk`): the message both print for a refusal.
 fn refusal_message(stderr: &[u8], prefix: &str) -> String {
     let text = String::from_utf8_lossy(stderr);
     let line = text.lines().last().unwrap_or_default();
@@ -2523,7 +2518,7 @@ fn refusal_message(stderr: &[u8], prefix: &str) -> String {
 }
 
 /// `init`, `service register`, `service prepare-registration` and `service
-/// prepare-storage` (split step 3c.4b): `airkctl` prints what `airk` printed,
+/// prepare-storage` (split step 3c.4b): `airk` prints what `airk` printed,
 /// through M4a/M4b and the existing `ReserveProject` and `Register`.
 #[test]
 fn airkctl_registration_matches_airk() -> anyhow::Result<()> {
@@ -2547,7 +2542,7 @@ fn airkctl_registration_matches_airk() -> anyhow::Result<()> {
             full_responses: false,
             window: None,
         };
-        let line = std::iter::once("airkctl")
+        let line = std::iter::once("airk")
             .chain(arguments.iter().copied())
             .map(std::ffi::OsString::from)
             .collect();
@@ -2555,7 +2550,7 @@ fn airkctl_registration_matches_airk() -> anyhow::Result<()> {
         (code, String::from_utf8(stdout).unwrap(), stderr)
     };
     let old = |arguments: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_airk"))
+        Command::new(env!("CARGO_BIN_EXE_airksvc"))
             .args(arguments)
             .output()
             .unwrap()
@@ -2627,7 +2622,7 @@ fn airkctl_registration_matches_airk() -> anyhow::Result<()> {
     )
     .map_err(|line| anyhow::anyhow!(line.message))?
     else {
-        anyhow::bail!("airkctl init was not acknowledged");
+        anyhow::bail!("airk init was not acknowledged");
     };
     assert_eq!(
         parity.canonical(&(serde_json::to_string(&project)? + "\n")),
@@ -2658,7 +2653,7 @@ fn airkctl_registration_matches_airk() -> anyhow::Result<()> {
             parity.canonical(&(serde_json::to_string(&response)? + "\n")),
             rejected.stdout
         ),
-        Ok(Init::Registered(_)) => anyhow::bail!("airkctl init registered an unmapped folder"),
+        Ok(Init::Registered(_)) => anyhow::bail!("airk init registered an unmapped folder"),
         Err(line) => assert_eq!(
             parity.canonical(&line.message),
             refusal_message(rejected.stderr.as_bytes(), "Error: ")
@@ -2666,7 +2661,7 @@ fn airkctl_registration_matches_airk() -> anyhow::Result<()> {
     }
     assert!(!absent.path().join("not-created").exists());
 
-    // prepare-registration: offline in `airk`, M4a in `airkctl`.
+    // prepare-registration: offline in `airk`, M4a in `airk`.
     let planned = fresh_parent.path().join("planned");
     let inner = fresh.path().join("inner");
     for (case, data_dir, collection) in [
@@ -2757,7 +2752,9 @@ fn airkctl_registration_matches_airk() -> anyhow::Result<()> {
             &binding,
         ];
         let before = parity.old(&format!("prepare-storage {case}"), || old(&arguments));
-        let (code, stdout, stderr) = ctl(&arguments);
+        let mut current_arguments = arguments;
+        current_arguments[4] = "--service-project";
+        let (code, stdout, stderr) = ctl(&current_arguments);
         assert_eq!(
             (code == 0, parity.canonical(&stdout)),
             (before.success, before.stdout),
@@ -2783,7 +2780,7 @@ fn airkctl_registration_matches_airk() -> anyhow::Result<()> {
 }
 
 /// `tools shell` (split step 3c.4c): the same console input through `airk`
-/// and `airkctl`, by project binding, prints the same
+/// and `airk`, by project binding, prints the same
 /// banner, help, prompts, results and `Error:` lines.
 #[test]
 fn airkctl_tools_shell_matches_airk() -> anyhow::Result<()> {
@@ -2970,7 +2967,7 @@ fn airkctl_tools_shell_matches_airk() -> anyhow::Result<()> {
 }
 
 /// `configure`, the `usage` mutations, `usage import --preview` and both
-/// `prepare-configuration` commands (split step 3c.5b): `airkctl` prints what
+/// `prepare-configuration` commands (split step 3c.5b): `airk` prints what
 /// `airk` printed through M9 and the journal (jobs compared by project and
 /// kind; nonces normalized).
 #[test]
@@ -2999,7 +2996,7 @@ fn airkctl_configuration_matches_airk() -> anyhow::Result<()> {
             full_responses: true,
             window: None,
         };
-        let line = std::iter::once("airkctl")
+        let line = std::iter::once("airk")
             .chain([
                 "--service-runtime-dir",
                 &control,
@@ -3066,7 +3063,9 @@ fn airkctl_configuration_matches_airk() -> anyhow::Result<()> {
     ];
     let (succeeded, before, stderr) = old(&mut parity, "prepare-configuration", &prepare, draft)?;
     assert!(succeeded, "{stderr}");
-    let (code, after, stderr) = ctl(&prepare, draft);
+    let mut current_prepare = prepare;
+    current_prepare[4] = "--service-project";
+    let (code, after, stderr) = ctl(&current_prepare, draft);
     assert_eq!(
         (code, parity.canonical(&after).as_str()),
         (0, before.as_str()),
@@ -3112,7 +3111,11 @@ fn airkctl_configuration_matches_airk() -> anyhow::Result<()> {
         ),
     ] {
         let (succeeded, stdout, old_stderr) = old(&mut parity, case, &arguments, "")?;
-        let (code, new_stdout, new_stderr) = ctl(&arguments, "");
+        let mut current_arguments = arguments.clone();
+        if current_arguments.starts_with(&["usage", "set"]) {
+            current_arguments[1] = "configure";
+        }
+        let (code, new_stdout, new_stderr) = ctl(&current_arguments, "");
         assert!(succeeded, "{arguments:?}: {old_stderr}");
         assert_eq!(code, 0, "{arguments:?}: {new_stderr}");
         let (before, after): (Value, Value) = (
@@ -3139,7 +3142,7 @@ fn airkctl_configuration_matches_airk() -> anyhow::Result<()> {
         "--runtime-dir",
         &control,
         "prepare-configuration",
-        "--project",
+        "--service-project",
         &binding,
         "--file",
         &draft_file,
@@ -3340,7 +3343,7 @@ fn airkctl_model_catalog_matches_airk() -> anyhow::Result<()> {
 }
 
 /// `explorer …` (split step 3d): the same operation through `airk` (into
-/// `--output`) and `airkctl` (into `--output-file`, U79, through M11) writes
+/// `--output`) and `airk` (into `--output-file`, U79, through M11) writes
 /// the same result and prints the same `{written, ok}` line, apart from the
 /// file name and the drafts' clock fields.
 #[test]
@@ -3360,7 +3363,7 @@ fn airkctl_explorer_matches_airk() -> anyhow::Result<()> {
             full_responses: false,
             window: None,
         };
-        let line = ["airkctl", "--service-runtime-dir", control.as_str()]
+        let line = ["airk", "--service-runtime-dir", control.as_str()]
             .into_iter()
             .chain(arguments.iter().copied())
             .map(std::ffi::OsString::from)
@@ -3416,7 +3419,7 @@ fn airkctl_explorer_matches_airk() -> anyhow::Result<()> {
         let old_path = out.path().join(format!("old-{index}.json"));
         let new_path = out.path().join(format!("new-{index}.json"));
         let before = parity.old(&format!("{index} {command}"), || {
-            Command::new(env!("CARGO_BIN_EXE_airk"))
+            Command::new(env!("CARGO_BIN_EXE_airksvc"))
                 .args(["explorer", command])
                 .args(extra)
                 .arg("--output")
@@ -3461,7 +3464,7 @@ fn airkctl_explorer_matches_airk() -> anyhow::Result<()> {
         }
     }
     // proposal-status reads a written draft: the one `airk` wrote while
-    // capturing; in replay (no `airk` run) the one airkctl wrote.
+    // capturing; in replay (no `airk` run) the one airk wrote.
     let draft = out.path().join(if parity.capturing() {
         "old-2.json"
     } else {
@@ -3470,7 +3473,7 @@ fn airkctl_explorer_matches_airk() -> anyhow::Result<()> {
     let old_status = out.path().join("old-status.json");
     let new_status = out.path().join("new-status.json");
     let before = parity.old("proposal-status", || {
-        Command::new(env!("CARGO_BIN_EXE_airk"))
+        Command::new(env!("CARGO_BIN_EXE_airksvc"))
             .args(["explorer", "proposal-status", "--draft"])
             .arg(&draft)
             .arg("--output")
@@ -3807,7 +3810,7 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
             value[container]["airk"]["headers"]["Authorization"] =
                 json!("Bearer retired-placeholder");
             value[container]["airk"]["headersHelper"] = json!(
-                "retired airkctl agents credential --connection-id <connection-id> --format header-json"
+                "retired airk agents credential --connection-id <connection-id> --format header-json"
             );
             serde_json::to_string_pretty(&value)?
         };
@@ -4016,7 +4019,7 @@ fn compare_isolated_hook_round_trip(
         .without_installation()
         .args(["--output", "json", "--service-runtime-dir"])
         .arg(control)
-        .args(["agents", "settings-apply"])
+        .args(["settings", "apply"])
         .input(serde_json::to_vec(&json!({
             "expected_revision": document.revision,
             "section": "",
@@ -4066,7 +4069,7 @@ fn compare_isolated_hook_round_trip(
     Ok(())
 }
 
-/// `airkctl explorer get-handoff` (M12): a handoff a window published is
+/// `airk explorer get-handoff` (M12): a handoff a window published is
 /// written to a new file; an unknown id is refused and writes nothing.
 #[test]
 fn airkctl_explorer_get_handoff_reads_a_published_handoff() -> anyhow::Result<()> {
@@ -4107,7 +4110,7 @@ fn airkctl_explorer_get_handoff_reads_a_published_handoff() -> anyhow::Result<()
             window: None,
         };
         let line = [
-            "airkctl",
+            "airk",
             "--service-runtime-dir",
             control.as_str(),
             "explorer",
@@ -4143,7 +4146,7 @@ fn airkctl_explorer_get_handoff_reads_a_published_handoff() -> anyhow::Result<()
     Ok(())
 }
 
-/// `airkctl session` on a real service (split step 3f.3): `hello` opens a
+/// `airk session` on a real service (split step 3f.3): `hello` opens a
 /// window the service lists (W1, W5), an `invoke` prints what the one-shot
 /// command printed, and end of input closes the window (W3). No frame carries
 /// the lease.

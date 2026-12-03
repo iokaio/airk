@@ -57,14 +57,14 @@ jobs:
       - run: python scripts/build-service-runtime.py --profile release --destination artifacts/runtime/${{ matrix.target }}
       # The UI-only extension (U29) starts no native image and no extension test reads a native
       # test binary; the signed pair is probed after signing below (model smoke, nested
-      # airkctl --version).
+      # airk --version).
       - name: Extension contracts (UI-only)
         run: npm test --prefix packages/vscode
       - name: Use TCP for Apple ticket requests on Mac runners
         uses: ./.github/actions/macos-ticket-network
-      # Split versions (§9.4): sign-native.py signs airk and airkctl as nested code with hardened
+      # Split versions (§9.4): sign-native.py signs airk and airk as nested code with hardened
       # runtime (signing_names), then seals and notarizes AIRK.app; the post-sign probe runs the
-      # signed model smoke and the nested airkctl --version.
+      # signed model smoke and the nested airk --version.
       - name: Sign and notarize using an isolated temporary keychain
         env:
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}

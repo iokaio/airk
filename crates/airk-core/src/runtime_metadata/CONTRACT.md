@@ -1,15 +1,18 @@
 # Split runtime metadata (C7)
 
 Owner: `airk-core::runtime_metadata`. This pure Rust owner consumes the existing
-C7 `airk-runtime.json` schema 3, without adding fields or changing its meaning.
-The independently authored `fixtures/split/receipts/pair_metadata_3.json`
-predates this native consumer. Python artifact validators remain consumers,
+C7 `airk-runtime.json`. Decision 44 gives the renamed executable layout
+its own value in the existing `schema` field. No field is added.
+The original `fixtures/split/receipts/pair_metadata_3.json` remains available
+for predecessor evidence. The current independent cases are in
+`fixtures/split/receipts/pair_metadata_4.json`. Python artifact validators remain consumers,
 checked against Rust-emitted `runtime_metadata_cases.json` semantic cases.
 
 `SplitRuntimeMetadata` requires exactly `schema`, `version`, `os`, `arch`,
 `airk_sha256`, `airkctl_sha256`, `i1_protocol`, `i2_contract` and
 `admin_inventory_sha256`. Unknown, duplicate or missing fields refuse.
-Schema is 3; version is three canonical unsigned decimal components; supported
+The current schema is 4. The product version is three canonical unsigned
+decimal components. Supported
 targets are Windows/Linux/macOS x86_64 and macOS aarch64. Both interfaces are
 integers 1–65535. Service, CLI and Admin inventory digests use the Core canonical
 lowercase SHA-256 type, and service/CLI identities must differ.
@@ -27,11 +30,22 @@ Schema 1/2 remain owned by Host and keep their exact old serialization and
 maintenance digest domain. No new persisted state, wire envelope or digest
 domain is introduced here.
 
-The fixed payload image paths are also owned here: Windows `airk.exe` and
-`airkctl.exe`, Linux `airk` and `airkctl`, and the corresponding names under
-`AIRK.app/Contents/MacOS/` on macOS. They never come from caller-supplied paths.
-Host must validate actual sibling executable bytes; metadata itself does not
-authorize execution or prove embedded Admin assets.
+The sealed C7 install manifest, `airk-install.json`, uses schema 2 for
+this layout. Its complete inventory binds the pair receipt and both paths.
+Schema 1 identifies the predecessor manifest.
+
+Schema 4 fixes the service path to `airksvc.exe` on Windows, `airksvc` on
+Linux and `AIRK.app/Contents/MacOS/airksvc` on macOS. The client paths are
+`airk.exe`, `airk` and `AIRK.app/Contents/MacOS/airk` respectively. The
+existing `airk_sha256` field still binds the service and `airkctl_sha256`
+still binds the client. Host verifies the actual sibling executable bytes
+and the admitted manifest before using either role.
+
+Schema 3 describes the predecessor layout. Its service is `airk` and its
+client is `airkctl` with platform-appropriate suffixes and bundle placement.
+Current runtime admission requires schema 4. Decision 44 reserves older
+records for existing predecessor detection and the clean-break uninstall.
+Keep predecessor fixture bytes and digest interpretation.
 
 Focused tests: `cargo nextest run --profile ci -p airk-core --no-default-features --lib --locked --timings -E 'test(runtime_metadata::tests::)'`.
 Generate the semantic fixture explicitly with

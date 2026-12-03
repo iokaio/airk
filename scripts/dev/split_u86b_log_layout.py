@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Share the log layout and ownership proof with airkctl (split U86/U89, step 3b.1f-2).
 
-`airkctl service logs` reads the service's log rings itself (U88) and must
+`airk service logs` reads the service's log rings itself (U88) and must
 prove the same ownership the service proves. This script moves, verbatim:
 
 * `canonical_location` from `crates/airk-cli/src/user_paths.rs` into
@@ -67,7 +67,7 @@ def main():
     files_end = constants.index("];\n", files_start) + 3
     files = constants[files_start:files_end]
     logs = logs[:start] + (
-        "// The log layout is shared with `airkctl` (U86): `airk_core::service_logs`.\n"
+        "// The log layout is shared with `airk` (U86): `airk_core::service_logs`.\n"
         "const DIRECTORY: &str = airk_core::service_logs::LOG_DIRECTORY;\n"
         "const OWNER: &str = airk_core::service_logs::LOG_OWNER;\n"
         "const FILES: [&str; 21] = airk_core::service_logs::LOG_FILES;\n"

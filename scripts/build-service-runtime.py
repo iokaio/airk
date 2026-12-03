@@ -70,7 +70,7 @@ def profile_arguments(profile):
 
 
 def cargo_binary(name, profile, features, package="airk-cli", environment=None):
-    """The one Cargo build owner: `airk` from airk-cli (shipping features), `airkctl` from its crate."""
+    """The one Cargo build owner: `airksvc` from airk-cli (shipping features), `airk` from its crate."""
     command = ["cargo", "build", "--locked", "-p", package, "--bin", name,
                "--no-default-features", "--message-format=json-render-diagnostics", "--timings"]
     command += profile_arguments(profile)
@@ -227,12 +227,12 @@ def stage_cuda_projection(cuda, staging):
 
 
 def cargo_pair(profile, features=PAIR_FEATURES, environment=None):
-    """Local installer builds: `airk` (shipping features) and `airkctl` in one Cargo invocation, so
+    """Local installer builds: `airksvc` (shipping features) and `airk` in one Cargo invocation, so
     the crates both share compile once. Feature unification can change the features of crates already
     in `airkctl`'s graph, never add a crate; `check_lightweight_dependencies(unified=True)` proves the
     closure of this exact resolution."""
-    command = ["cargo", "build", "--locked", "-p", "airk-cli", "--bin", "airk", "-p", "airkctl",
-               "--bin", "airkctl", "--no-default-features", "--features", features,
+    command = ["cargo", "build", "--locked", "-p", "airk-cli", "--bin", "airksvc", "-p", "airkctl",
+               "--bin", "airk", "--no-default-features", "--features", features,
                "--message-format=json-render-diagnostics", "--timings", *profile_arguments(profile)]
     result = subprocess.run(command, cwd=ROOT, text=True, encoding="utf-8",
                             stdout=subprocess.PIPE, check=True,
@@ -241,12 +241,12 @@ def cargo_pair(profile, features=PAIR_FEATURES, environment=None):
     for line in result.stdout.splitlines():
         event = json.loads(line)
         name = event.get("target", {}).get("name")
-        if event.get("reason") == "compiler-artifact" and name in ("airk", "airkctl") and event.get("executable"):
+        if event.get("reason") == "compiler-artifact" and name in ("airksvc", "airk") and event.get("executable"):
             found[name] = Path(event["executable"])
-    for name in ("airk", "airkctl"):
+    for name in ("airksvc", "airk"):
         if name not in found or not found[name].is_file():
             raise RuntimeError(f"Cargo did not produce {name}")
-    return found["airk"], found["airkctl"]
+    return found["airksvc"], found["airk"]
 
 
 def airkctl_closure(tree_output):
@@ -282,7 +282,7 @@ def check_lightweight_dependencies(unified=False, features=PAIR_FEATURES, enviro
     forbidden = sorted(name for name in dependencies
                        if name in ("tokenizers", "ort") or name.startswith(("ort-", "tract-")))
     if forbidden:
-        raise RuntimeError(f"airkctl includes inference dependencies: {forbidden}")
+        raise RuntimeError(f"airk includes inference dependencies: {forbidden}")
 
 
 def verify_static_inputs(cuda=None):
@@ -454,7 +454,7 @@ def verify_static_imports(executable, operating_system):
 
 # Byte markers that only an image linking inference code contains: the ONNX Runtime C API
 # entry symbol and the registry source paths Rust embeds in panic locations of the
-# inference crates. airkctl must contain none of them.
+# inference crates. airk must contain none of them.
 INFERENCE_MARKERS = (b"OrtGetApiBase", b"onnxruntime_c_api", b"tokenizers-0.", b"ort-sys-2.", b"tract-onnx")
 MAX_CLI_IMAGE_BYTES = 256 << 20
 
@@ -479,7 +479,7 @@ def verify_cli_imports(executable, operating_system):
     report = verify_static_imports(executable, operating_system)
     markers = scan_inference_markers(Path(executable))
     if markers:
-        raise RuntimeError(f"airkctl image contains inference code markers: {markers}")
+        raise RuntimeError(f"airk image contains inference code markers: {markers}")
     return {**report, "inference_symbols": False}
 
 
@@ -685,7 +685,8 @@ def seal_install_payload(staging, version, operating_system, architecture):
              for item in sorted(staging.rglob("*")) if item.is_file()}
     if len(files) > 2048:
         raise RuntimeError("Offline runtime inventory exceeds installer file budget")
-    manifest = {"schema": 1, "version": version, "os": operating_system,
+    schema = split_receipts().INSTALL_MANIFEST if split_pair_version(version) else 1
+    manifest = {"schema": schema, "version": version, "os": operating_system,
                 "arch": architecture, "files": files}
     (staging / "airk-install.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
@@ -694,7 +695,7 @@ def write_pair_metadata(staging, version, operating_system, architecture, admin_
     executables = runtime_executables(operating_system, version)
     if split_pair_version(version):
         i1, i2 = interface_versions()
-        manifest = {"schema": 3, "version": version, "os": operating_system, "arch": architecture,
+        manifest = {"schema": split_receipts().PAIR_METADATA, "version": version, "os": operating_system, "arch": architecture,
                     "airk_sha256": digest(staging / executables[0]), "airkctl_sha256": digest(staging / executables[1]),
                     "i1_protocol": i1, "i2_contract": i2, "admin_inventory_sha256": admin_inventory_sha256}
         split_receipts().validate_pair_metadata(manifest)
@@ -730,7 +731,7 @@ def single_image_version(version):
 
 
 def split_pair_version(version):
-    """The split pair gate (`airk` service + `airkctl` CLI); one owner in split_receipts.py."""
+    """The split pair gate (`airksvc` service + `airk` CLI); one owner in split_receipts.py."""
     return split_receipts().split_version(version)
 
 
@@ -747,7 +748,7 @@ def runtime_executables(operating_system, version):
 
 
 def service_executable(operating_system, version):
-    """The service image by name: model checks, smoke and self-test never run on airkctl."""
+    """The service image by name: model checks, smoke and self-test never run on airk."""
     if split_pair_version(version):
         return split_images(operating_system)[0]
     return runtime_executables(operating_system, version)[0]
@@ -756,7 +757,7 @@ def service_executable(operating_system, version):
 def version_command(staging, executable, version):
     """`--version` probe. The split service image parses arguments only behind the U93 interim role."""
     path = str(staging / executable)
-    if split_pair_version(version) and Path(executable).name in ("airk", "airk.exe"):
+    if split_pair_version(version) and Path(executable).stem == "airksvc":
         return [path, "__airk_role", "setup-interim", "--version"]
     return [path, "--version"]
 
@@ -811,7 +812,7 @@ def standalone_launcher_version(version):
 def launcher_name(operating_system, version):
     if operating_system == "macos" and standalone_launcher_version(version):
         return "AIRK.app/Contents/MacOS/airk-launcher-image"
-    return runtime_names(operating_system)[0]
+    return service_executable(operating_system, version)
 
 
 def int8_version(version):
@@ -838,18 +839,20 @@ def inference_assets(operating_system, architecture, version="1.8.13"):
 def macos_bundle_files(version):
     """Static signed resources; mutable install/control paths never enter the bundle."""
     entry = "login-serve" if tuple(map(int, version.split("."))) >= (1, 8, 14) else "login-foreground"
+    direct = tuple(map(int, version.split("."))) >= (1, 8, 201)
+    service = Path(service_executable("macos", version)).name if direct else "airk"
     files = {"AIRK.app/Contents/Info.plist": plistlib.dumps({
         "CFBundleIdentifier": "io.iokaio.airk.service", "CFBundleName": "AIRK Service",
-        "CFBundleExecutable": "airk", "CFBundlePackageType": "APPL",
+        "CFBundleExecutable": service, "CFBundlePackageType": "APPL",
         "CFBundleVersion": version, "CFBundleShortVersionString": version,
         "LSMinimumSystemVersion": "13.3" if int8_version(version) else "13.0", "LSBackgroundOnly": True,
     }, sort_keys=True)}
     for channel in ("stable", "preview"):
         label = "io.iokaio.airk.service." + channel
         files[f"AIRK.app/Contents/Library/LaunchAgents/{label}.plist"] = plistlib.dumps({
-            "Label": label, "BundleProgram": "Contents/MacOS/airk",
-            "ProgramArguments": (["airk", "__airk_role", "service-login-current"]
-                                 if tuple(map(int, version.split("."))) >= (1, 8, 201)
+            "Label": label, "BundleProgram": f"Contents/MacOS/{service}",
+            "ProgramArguments": ([service, "__airk_role", "service-login-current"]
+                                 if direct
                                  else ["airk", "runtime", entry, "--channel", channel]),
             "RunAtLoad": True, "KeepAlive": {"SuccessfulExit": False},
             "ThrottleInterval": 30, "ProcessType": "Background",
@@ -859,7 +862,7 @@ def macos_bundle_files(version):
 
 def arrange_macos_bundle(staging, version):
     executables = runtime_executables("macos", version)
-    sources = ("airk", "airkctl") if split_pair_version(version) else ("airk", "airk-embed")
+    sources = tuple(Path(image).name for image in executables) if split_pair_version(version) else ("airk", "airk-embed")
     for source, destination in zip(sources, executables):
         target = staging / destination
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -889,8 +892,8 @@ def sign_development_macos_bundle(staging):
             subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--options", "0",
                             "--timestamp=none", str(staging / name)], check=True)
     # The split CLI is nested code: sign it before sealing the bundle.
-    cli = staging / "AIRK.app/Contents/MacOS/airkctl"
-    if cli.exists():
+    if split_pair_version(version):
+        cli = staging / split_images("macos")[1]
         subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--options", "0",
                         "--timestamp=none", str(cli)], check=True)
     image = staging / "AIRK.app/Contents/MacOS/airk-launcher-image"
@@ -1080,10 +1083,10 @@ def main():
             shutil.copy2(main_binary, staging / main_binary.name)
             shutil.copy2(cli_binary, staging / cli_binary.name)
         else:
-            main_binary = cargo_binary("airk", args.profile, "local-inference")
+            main_binary = cargo_binary("airksvc", args.profile, "local-inference")
             shutil.copy2(main_binary, staging / main_binary.name)
             if split:
-                cli_binary = cargo_binary("airkctl", args.profile, None, package="airkctl")
+                cli_binary = cargo_binary("airk", args.profile, None, package="airkctl")
                 shutil.copy2(cli_binary, staging / cli_binary.name)
         operating_system = {"Windows": "windows", "Darwin": "macos", "Linux": "linux"}.get(platform.system())
         architecture = {"amd64": "x86_64", "x86_64": "x86_64", "arm64": "aarch64", "aarch64": "aarch64"}.get(platform.machine().lower())

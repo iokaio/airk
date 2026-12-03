@@ -79,7 +79,7 @@ class VsixContracts(unittest.TestCase):
         self.assertEqual(package.resolve_import("workbenchContracts.js", "./generated/arbiterBudget"), "generated/arbiterBudget.js")
         self.assertEqual(package.resolve_import("airkctl/session.js", "../generated/arbiterBudget"), "generated/arbiterBudget.js")
         self.assertIsNotNone(package.LOADER_NAME.fullmatch("out/generated/arbiterBudget.js"))
-        for name in ("out/workbench/index.js", "out/workbench/panel.js", "out/workbench/contracts.js", "out/workbench/model.js", "out/workbench/webview.js"):
+        for name in ("out/workbench/index.js", "out/workbench/export.js", "out/workbench/panel.js", "out/workbench/contracts.js", "out/workbench/model.js", "out/workbench/webview.js"):
             self.assertIsNotNone(package.LOADER_NAME.fullmatch(name))
         self.assertIn("out/workbench/export.js", package.update_inventory_paths())
         self.assertIsNotNone(package.LOADER_NAME.fullmatch("out/workbench/export.js"))
@@ -262,7 +262,7 @@ class VsixContracts(unittest.TestCase):
                 (root / "LICENSE").write_text("Fixture legal file", encoding="utf-8")
                 for name in ("out/fixture.js", "out/airkctl/agents/fixture.js", "out/fixture.css", "images/fixture.png",
                              "images/fixture.svg", "NOTICE", "THIRD_PARTY_NOTICES.md", "out/help-manifest.json", "out/generated/arbiterBudget.js",
-                             "out/workbench/index.js", "out/workbench/panel.js", "out/workbench/contracts.js",
+                             "out/workbench/index.js", "out/workbench/export.js", "out/workbench/panel.js", "out/workbench/contracts.js",
                              "out/workbench/model.js", "out/workbench/webview.js",
                              "out/workbench/evidencePanel.js", "out/workbench/evidenceReads.js",
                              "out/workbench/evidenceWebview.js", "out/workbench/export.js",

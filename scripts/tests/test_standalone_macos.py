@@ -200,7 +200,7 @@ class SplitServiceMacInstaller(unittest.TestCase):
                 self.assertIn("SMAppService agent", readme)
                 self.assertIn("login_consent_required", readme)
                 self.assertIn("Headless installation skips login startup", readme)
-                self.assertIn("airkctl service uninstall --yes", readme)
+                self.assertIn("airk service uninstall --yes", readme)
         target = next(iter(package.TARGETS))
         for arguments in ((SPLIT_VERSION, "unknown", *pins, 12), ("1.8.14", target, *pins, 12),
                           (SPLIT_VERSION, target, "a;whoami", pins[1], pins[2], 12),
@@ -240,7 +240,7 @@ class SplitServiceMacInstaller(unittest.TestCase):
             notices = {name for name in files if name.startswith("notices/")}
             self.assertEqual(set(inventory["files"]), bundle | legal | notices)
             self.assertEqual(inventory["executables"], {"airk": "AIRK.app/Contents/MacOS/airk",
-                                                        "airkctl": "AIRK.app/Contents/MacOS/airkctl"})
+                                                        "airkctl": "AIRK.app/Contents/MacOS/airk"})
             self.assertEqual(inventory["signing"], {"platform": "macos", "team_id": "5PX7D99PXA"})
             self.assertEqual((inventory["schema"], inventory["target"]), ("airk-service-payload/1", target))
             self.assertEqual(inventory["admin_assets"], {"inventory_sha256": build["admin_assets"]["inventory_sha256"],
@@ -251,7 +251,7 @@ class SplitServiceMacInstaller(unittest.TestCase):
             self.assertIn(f"inventory_sha256='{hashlib.sha256(placed.read_bytes()).hexdigest()}'", script)
             self.assertIn(f"file_count='{len(inventory['files']) + 1}'", script)
             if os.name != "nt":
-                self.assertEqual((contents / "payload/AIRK.app/Contents/MacOS/airkctl").stat().st_mode & 0o777, 0o755)
+                self.assertEqual((contents / "payload/AIRK.app/Contents/MacOS/airk").stat().st_mode & 0o777, 0o755)
             with self.assertRaisesRegex(ValueError, "outside the service layout"):
                 package.service_layout(runtime.resolve(), {"airk-embed": "0" * 64}, base / "refused")
 

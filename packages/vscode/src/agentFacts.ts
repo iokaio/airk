@@ -2,7 +2,7 @@
 // The four agent facts shown to people (docs/arbiter/back-to-rust.md §10.4, step 5.2): the tests that
 // cover a file or symbol (`airk_covering_tests`, `airk.agent.tests/1`), what belongs with a file or
 // symbol (`airk_related_code`, `airk.agent.related/1`), the session map (`airk_session_map`,
-// `airk.agent.map/1`) and the client sessions AIRK tracks (`airkctl agents sessions`). The Explorer and
+// `airk.agent.map/1`) and the client sessions AIRK tracks (`airk agents sessions`). The Explorer and
 // the Workbench build the same request and map the same reply through this module, so a person sees
 // exactly what an agent was given. Pure: no host, browser or Node imports. Index text only ever
 // becomes strings here; the renderer shows it as text, never as markup.
@@ -28,7 +28,7 @@ export const MAP_FOCI = ['full', 'components', 'testing'] as const;
 export type MapFocus = typeof MAP_FOCI[number];
 export const RELATED_PURPOSES = ['change', 'trace'] as const;
 export type RelatedPurpose = typeof RELATED_PURPOSES[number];
-/** `airkctl agents sessions`; the one read here that is not a tool call. */
+/** `airk agents sessions`; the one read here that is not a tool call. */
 export const SESSIONS_ARGV: readonly string[] = ['agents', 'sessions', '--output', 'json'];
 export const MAX_TARGET_BYTES = 512, MAX_CHANGE_BYTES = 1024, MAX_PATH_CHARS = 1024;
 
@@ -108,7 +108,7 @@ export interface AgentFactRow {
 export interface AgentFactSection { readonly title: string; readonly rows: readonly AgentFactRow[]; readonly empty?: string }
 export interface AgentFactView {
     readonly read: AgentFactRead;
-    /** Native tool, or `airkctl agents sessions`. */
+    /** Native tool, or `airk agents sessions`. */
     readonly source: string;
     readonly schema?: string;
     /** The arguments sent, or the argv run. */
@@ -263,7 +263,7 @@ export function agentFactFailure(request: AgentFactRequest, body: Value, nativeR
     return { read: request.read, source: request.tool, requested: request.arguments, headline: 'AIRK refused this read', facts: [], sections: [], cuts: [], error: refusal, nativeResult };
 }
 
-/** The outcome of `airkctl agents sessions`, as the host captured it (`CommandOutcome`). */
+/** The outcome of `airk agents sessions`, as the host captured it (`CommandOutcome`). */
 export interface AgentCommandOutcome {
     readonly ok: boolean; readonly argv: readonly string[]; readonly class: string; readonly exitCode: number;
     readonly result?: unknown; readonly stdout?: string; readonly stderr?: string; readonly error?: unknown;
@@ -280,7 +280,7 @@ function eventTime(value: unknown): string | undefined {
 /** The tracked sessions: what each was given, whether AIRK holds working state for it, and when it was last heard. */
 export function sessionsView(outcome: AgentCommandOutcome): AgentFactView {
     const nativeResult = outcome as unknown as Value, cuts: string[] = [];
-    const base = { read: 'sessions' as const, source: `airkctl ${outcome.argv.filter(part => part !== '--output' && part !== 'json').join(' ')}`.trim(), requested: [...outcome.argv], nativeResult };
+    const base = { read: 'sessions' as const, source: `airk ${outcome.argv.filter(part => part !== '--output' && part !== 'json').join(' ')}`.trim(), requested: [...outcome.argv], nativeResult };
     const result = obj(outcome.result);
     if (!outcome.ok) {
         const error = obj(outcome.error);

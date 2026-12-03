@@ -221,7 +221,7 @@ boundary, so extraction needs those helpers behind a test-support feature.
 ## Not changed
 
 No wire shape, digest input, persisted format, CLI help text or behavior
-changes. The binaries `airk` and `airkctl` and their names stay the same.
+changes. The binaries `airksvc` and `airk` and their names stay the same.
 CI keeps `[profile.release]`.
 
 ## Step 3a: `airk-host` extracted (12 November 2026)
@@ -420,7 +420,7 @@ platform files (`runtime_macos_login.rs`, `service_manager_{linux,macos}.rs`) an
 `service_management`, `service_runtime` and `setup_role`. `widen_visibility.py` widened 1 definition.
 
 - **Test-only edge.** `setup_role`'s I2 contract test compares its copy with
-  `airkctl::contract::I2_CONTRACT`, so `airk-service` has the same test-only `airkctl`
+  `airkctl::contract::I2_CONTRACT`, so `airk-service` has the same test-only `airk`
   dev-dependency that `airk-cli` already had.
 - **Re-exports.** 20 `pub(crate) use` re-exports in `airk-cli` lost their users, and a clean
   all-targets compile in both configurations is the evidence. Deleted: the catalog-control, https,

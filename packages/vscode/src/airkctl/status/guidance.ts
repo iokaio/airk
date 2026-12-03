@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Status and guidance per state (plan §8.1 "Status and guidance", §8.3). The
 //! retained commands only guide: Review Service opens Explorer.
-//! Start runs `airkctl service start`; Install offers explicit automatic/manual/defer
+//! Start runs `airk service start`; Install offers explicit automatic/manual/defer
 //! choices, Installation instructions opens the official page and Check again re-runs
 //! discovery. This pure module performs no setup effects.
 import type { AirkctlState } from '../index';
@@ -44,7 +44,7 @@ export function guidance(state: AirkctlState): Guidance {
         case 'refused': return { severity: 'warning', message, status: '$(warning) AIRK refused', actions: ['airk.checkAgain', 'airk.explorer.open', 'airk.showExtensionOutput'] };
         case 'ready': return {
             severity: 'none', message: state.disabled.length ? `${message} Not available with this service: ${state.disabled.map(item => item.feature).join(', ')}.` : message,
-            status: state.signature === 'unsigned_development' ? '$(beaker) AIRK (unsigned development airkctl)' : '$(search) AIRK',
+            status: state.signature === 'unsigned_development' ? '$(beaker) AIRK (unsigned development airk)' : '$(search) AIRK',
             actions: ['airk.explorer.open'],
         };
     }

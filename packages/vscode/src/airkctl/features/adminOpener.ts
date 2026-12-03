@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Open standalone AIRK Admin in the OS default browser through airkctl.
+//! Open standalone AIRK Admin in the OS default browser through airk.
 import { ADMIN_PAGES, type AdminPage } from '../../explorerContracts';
 import { AirkctlCommandError, type InvokeResult } from '../session';
 
@@ -19,7 +19,7 @@ export class AdminTargetInvalid extends Error {
     constructor(detail: string) { super(`AIRK Admin cannot open this page: ${detail}`); }
 }
 
-/** `--page <page>` and the prefill flags, in `airkctl`'s `AdminPage` order. */
+/** `--page <page>` and the prefill flags, in `airk`'s `AdminPage` order. */
 export function adminArgs(target: AdminTarget): string[] {
     if (!(ADMIN_PAGES as readonly string[]).includes(target.page)) { throw new AdminTargetInvalid(`unknown page ${String(target.page)}`); }
     const prefill = [target.forFolder, target.showIndex, target.showSet].filter(value => value !== undefined).length;
@@ -31,7 +31,7 @@ export function adminArgs(target: AdminTarget): string[] {
     return ['--page', target.page,
         ...(target.forFolder !== undefined ? ['--for-folder', target.forFolder] : []),
         ...(target.showIndex !== undefined ? ['--show-index', target.showIndex] : []),
-        ...(target.showSet !== undefined ? ['--show-set', target.showSet] : [])];
+        ...(target.showSet !== undefined ? ['--project', target.showSet] : [])];
 }
 
 export interface AdminOpenerHost {
@@ -46,7 +46,7 @@ export class AdminOpener {
         const args = adminArgs(target);
         const result = await this.host.open(args);
         if (result.class !== 'success') {
-            throw new AirkctlCommandError(['admin', 'open', ...args], { ...result, stdout: '' });
+            throw new AirkctlCommandError(['open', ...args], { ...result, stdout: '' });
         }
         this.host.log(`AIRK Admin (${target.page}) opened in the browser.`);
     }

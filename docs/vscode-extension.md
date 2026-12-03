@@ -2,14 +2,14 @@
 
 > **Split Phase 6 (first slice, on this branch).** The extension no longer
 > installs, updates or removes anything native. It finds the AIRK Service from
-> its install pointer and record (I4), verifies `airkctl` (Windows Authenticode
+> its install pointer and record (I4), verifies `airk` (Windows Authenticode
 > through a fixed PowerShell observation, macOS `codesign`, Linux record digest;
-> unsigned `airkctl` only in development and test modes), checks the version
-> handshake, and reaches the service only through `airkctl`: one `airkctl
+> unsigned `airk` only in development and test modes), checks the version
+> handshake, and reaches the service only through `airk`: one `airk
 > session --owner-watch` per window (protocol 2) and one-shot commands. Reads
-> use `airkctl tools call`; since U110 the VS Code MCP definition carries only
+> use `airk tools call`; since U110 the VS Code MCP definition carries only
 > the endpoint URL and mode header (no bearer); agent entries are listed, repaired and removed
-> with `airkctl agents …`, and without a service a removal-only recognizer
+> with `airk agents …`, and without a service a removal-only recognizer
 > sweeps the workspace's pre-split entries. Management screens moved to the
 > admin pages (**Open AIRK Admin**). **Not yet:** window-scope reads (W4),
 > Assistance drafts over the session, the UI-only VSIX packaging rework, and
@@ -244,7 +244,7 @@ through the API. Recognized manual configuration owns its policy and suppresses
 a duplicate provider definition.
 
 Since U110 this credential path is retired: `/mcp` takes no token, and
-Connect or `airkctl agents repair` rewrites entries to the URL-only form. Since
+Connect or `airk agents repair` rewrites entries to the URL-only form. Since
 23 November 2026 (local trust plan B) the credential helpers are removed and
 `airk.httpCredential` answers a fixed placeholder for an old entry. The
 rest of this paragraph is historical. This credential path needs no Code environment reload. It requires the AIRK

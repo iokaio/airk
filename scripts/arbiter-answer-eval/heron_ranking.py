@@ -171,7 +171,7 @@ def main(args):
     profiles = checked_profiles(ready)
     require(prep["fixture"] == str(args.fixture) and prep["seal_sha256"] == sha(seal_path.read_bytes())
             and ready["pid"] == seal["pid"] and prep["profiles"] == profiles
-            and sha(args.airkctl.read_bytes()) == seal["bins"]["airkctl.exe"].lower(), "native seal changed")
+            and sha(args.airkctl.read_bytes()) == seal["bins"]["airk.exe"].lower(), "native seal changed")
     dest = args.output / "comparison.json"
     guard_receipt(dest)
     require(not dest.exists(), "choose a fresh comparison directory")
@@ -199,7 +199,7 @@ def main(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepare", action="store_true")
-    for option in ("snapshot", "output", "fixture", "airkctl"):
+    for option in ("snapshot", "output", "fixture", "airk"):
         parser.add_argument("--" + option, type=Path, required=option in ("output", "fixture"))
     args = parser.parse_args()
     if not args.prepare and args.airkctl is None:

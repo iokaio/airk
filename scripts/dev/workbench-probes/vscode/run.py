@@ -144,7 +144,7 @@ const {{WorkbenchSearchPanel}}=require({json.dumps(str(root / 'packages/vscode/o
 exports.run=async()=>{{
  const request=JSON.parse(await fs.readFile({json.dumps(str(request_file))},'utf8'));
  const bytes=await fs.readFile(request.airkctl),actual=crypto.createHash('sha256').update(bytes).digest('hex');
- if(actual!==request.airkctl_sha256)throw Error('airkctl identity changed');
+ if(actual!==request.airkctl_sha256)throw Error('airk identity changed');
  const {{spawn}}=require('node:child_process');
  const session=new AirkctlSession({{clientVersion:'1.8.213',label:'Workbench VS Code integrated probe',launch:(image,label)=>spawn(image.path,['--service-runtime-dir',request.control,'session','--owner-watch',...(label?['--label',label]:[])],{{cwd:path.dirname(image.path),env:process.env,windowsHide:true,stdio:'pipe'}})}});
  session.bind({{path:request.airkctl,sha256:actual,version:'1.8.213'}});

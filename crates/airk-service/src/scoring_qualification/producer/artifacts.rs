@@ -4,7 +4,7 @@ use super::{HeldFile, ReleaseLock, read};
 use airk_core::{
     arbiter::AssetRole,
     identity::Sha256Digest,
-    runtime_metadata::SplitRuntimeMetadata,
+    runtime_metadata::{SPLIT_INSTALL_MANIFEST_SCHEMA, SplitRuntimeMetadata},
     workbench_scoring::{
         Backend, Catalog, FilePin, PUBLISHER, PackageBinding, Profile, SOURCE_REVISION, Target,
         raw_digest,
@@ -168,7 +168,7 @@ impl Pair {
         ensure!(
             version == env!("CARGO_PKG_VERSION")
                 && binding.target == Target::WindowsX64
-                && install.schema == 1
+                && install.schema == SPLIT_INSTALL_MANIFEST_SCHEMA
                 && install.version == version
                 && install.os == metadata.os
                 && install.arch == metadata.arch
@@ -662,18 +662,18 @@ mod tests {
         let client = super::super::pin(b"final signed client");
         let admin = raw_digest(b"reviewed admin bundle");
         let metadata = json!({
-            "schema":3,"version":version,"os":"windows","arch":"x86_64",
+            "schema":4,"version":version,"os":"windows","arch":"x86_64",
             "airk_sha256":service.sha256,"airkctl_sha256":client.sha256,
             "i1_protocol":1,"i2_contract":2,"admin_inventory_sha256":admin
         });
         let metadata_bytes = serde_json::to_vec(&metadata)?;
         std::fs::write(runtime.path().join(METADATA), &metadata_bytes)?;
         std::fs::write(
-            runtime.path().join("runtime/airk.exe"),
+            runtime.path().join("runtime/airksvc.exe"),
             b"final signed service",
         )?;
         std::fs::write(
-            runtime.path().join("runtime/airkctl.exe"),
+            runtime.path().join("runtime/airk.exe"),
             b"final signed client",
         )?;
         let imports =
@@ -701,9 +701,9 @@ mod tests {
         }))?;
         let build_sha256 = raw_digest(&build);
         let inventory = serde_json::to_vec(&json!({
-            "schema":1,"version":version,"os":"windows","arch":"x86_64",
+            "schema":2,"version":version,"os":"windows","arch":"x86_64",
             "files":{"airk-build.json":build_sha256,"airk-runtime.json":raw_digest(&metadata_bytes),
-                "airk.exe":service.sha256,"airkctl.exe":client.sha256,"scoring-runtime.json":manifest_sha,"scoring-notice.txt":notice.sha256}
+                "airksvc.exe":service.sha256,"airk.exe":client.sha256,"scoring-runtime.json":manifest_sha,"scoring-notice.txt":notice.sha256}
         }))?;
         let commit = "a".repeat(40);
         let tree = "b".repeat(40);
@@ -725,8 +725,8 @@ mod tests {
         let mut signed = json!({
             "schema":"airk-service-pair-signing/1","target":host,"commit":commit,"cargo_lock_sha256":lock,
             "source_install_sha256":source,"install_manifest_sha256":raw_digest(&inventory),
-            "components":{"airk.exe":component(source,service.sha256),
-                "airkctl.exe":component(source,client.sha256)}
+            "components":{"airksvc.exe":component(source,service.sha256),
+                "airk.exe":component(source,client.sha256)}
         });
         let binding = PackageBinding {
             release_tag: format!("v{version}"),
@@ -765,7 +765,7 @@ mod tests {
         )?;
         pair.recheck(&dir)?;
         drop(pair);
-        signed["components"]["airkctl.exe"]["verification"]["timestamp_present"] = json!(false);
+        signed["components"]["airk.exe"]["verification"]["timestamp_present"] = json!(false);
         assert!(
             Pair::verify(
                 &dir,

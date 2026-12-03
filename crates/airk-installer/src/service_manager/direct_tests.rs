@@ -182,9 +182,9 @@ fn a_pre_split_windows_registration_is_owned_for_removal_but_never_launched() ->
 
 #[test]
 fn split_mac_job_requires_exact_static_role_and_placed_bundle() {
-    let main = Path::new("/Applications/AIRK.app/Contents/MacOS/airk");
+    let main = Path::new("/Applications/AIRK.app/Contents/MacOS/airksvc");
     let bundle = Path::new("/Applications/AIRK.app");
-    let text = "job = {\n\tprogram = /Applications/AIRK.app/Contents/MacOS/airk\n\tpath = /Applications/AIRK.app/Contents/Library/LaunchAgents/io.iokaio.airk.service.stable.plist\n\targuments = {\n\t\tairk\n\t\t__airk_role\n\t\tservice-login-current\n\t}\n}\n";
+    let text = "job = {\n\tprogram = /Applications/AIRK.app/Contents/MacOS/airksvc\n\tpath = /Applications/AIRK.app/Contents/Library/LaunchAgents/io.iokaio.airk.service.stable.plist\n\targuments = {\n\t\tairksvc\n\t\t__airk_role\n\t\tservice-login-current\n\t}\n}\n";
     verify_split_mac_job(text, main, bundle, "stable").unwrap();
     assert!(
         verify_split_mac_job(
@@ -196,5 +196,9 @@ fn split_mac_job_requires_exact_static_role_and_placed_bundle() {
         .is_err()
     );
     assert!(verify_split_mac_job(text, Path::new("/other/airk"), bundle, "stable").is_err());
+    let previous = Path::new("/Applications/AIRK.app/Contents/MacOS/airk");
+    assert!(
+        verify_split_mac_job(&text.replace("airksvc", "airk"), previous, bundle, "stable").is_err()
+    );
     assert!(verify_split_mac_job(text, main, bundle, "preview").is_err());
 }

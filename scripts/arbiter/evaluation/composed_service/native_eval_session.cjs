@@ -58,7 +58,7 @@ function createPinnedSession(config, dependencies = {}) {
     if (rows.length !== 1 || !rows[0].window_scope_selection) throw Error('one native-emitted window scope selection required');
     const pair = path.resolve(config.runtime_pair);
     const metadata = JSON.parse(retain(path.join(pair, 'airk-runtime.json')));
-    const image = { path: path.join(pair, 'airkctl.exe'), sha256: metadata.airkctl_sha256, version: metadata.version };
+    const image = { path: path.join(pair, 'airk.exe'), sha256: metadata.airkctl_sha256, version: metadata.version };
     retain(image.path, image.sha256);
     retain(__filename);
     fs.mkdirSync(directory, { recursive: true });

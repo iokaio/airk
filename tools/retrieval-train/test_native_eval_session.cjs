@@ -17,7 +17,7 @@ function fixture(scenario = {}) {
     const directory = fs.mkdtempSync(path.join(ROOT, 'artifacts/native-session-unit-'));
     const pair = path.join(directory, 'pair');fs.mkdirSync(pair);
     const executable = Buffer.from('unit fake executable; never spawned');
-    fs.writeFileSync(path.join(pair, 'airkctl.exe'), executable);
+    fs.writeFileSync(path.join(pair, 'airk.exe'), executable);
     fs.writeFileSync(path.join(pair, 'airk-runtime.json'), JSON.stringify({ version: '1.9.0', airkctl_sha256: sha(executable) }));
     const ready = { schema: 'airk.private-arbiter-fixture/1', evaluation: true, release_qualified: false,
         control_root: directory, health: { instance: 'a'.repeat(32), catalog_clock: { namespace: 'b'.repeat(32) } } };

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Real extension adapter + framed airkctl session on an exclusively owned fixture.
+// Real extension adapter + framed airk session on an exclusively owned fixture.
 // The VS Code host is injected; native replies and WindowScope logic are real.
 'use strict';
 const assert = require('node:assert/strict');
@@ -19,7 +19,7 @@ const { setEvidenceTransport } = require(path.join(out, 'explorerEvidence'));
 const { renderExport, evidenceCards } = require(path.join(out, 'workbenchRender'));
 const {answerPartitions} = require(path.join(out,'workbenchAnswerNavigation'));
 const digest = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-assert.equal(digest(input.cli), input.cli_sha256, 'fixture must use its matched airkctl');
+assert.equal(digest(input.cli), input.cli_sha256, 'fixture must use its matched airk');
 assert.equal(path.resolve(input.control), input.control, 'absolute isolated fixture control required');
 const deliveries = [], children = [], changes = new EventEmitter();
 const native = new AirkctlSession({ clientVersion: input.version, label: 'Workbench routing qualification',

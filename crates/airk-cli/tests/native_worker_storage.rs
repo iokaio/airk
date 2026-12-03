@@ -38,7 +38,7 @@ impl Worker {
             "native-worker-{}.stderr",
             airk_kernel::service_broker::new_instance_id()?
         ));
-        let mut command = Command::new(env!("CARGO_BIN_EXE_airk"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_airksvc"));
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

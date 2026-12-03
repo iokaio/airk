@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Explorer and Workbench host over the `airkctl` facade (plan §8.1, §10.3
+//! Explorer and Workbench host over the `airk` facade (plan §8.1, §10.3
 //! "features"). Reads use the window session; management (index library,
 //! storage, service, recovery, agents) is in the admin pages, so the control
 //! source here is read-only and every management action answers with the Open
 //! AIRK Admin guidance instead of a second implementation. U103: the Explorer
 //! shows live progress, job, watch and pause state (liveStatus.ts), usage and
 //! recent activity, and runs the everyday index actions (index now, pause,
-//! resume, watch on/off, retry, cancel) as `airkctl` commands. The window
+//! resume, watch on/off, retry, cancel) as `airk` commands. The window
 //! search scope (W4), Assistance drafts and handoffs use the session's window
 //! plane when their capabilities are advertised (windowScope.ts,
 //! windowAssistance.ts). U104: Management › Agents lists and disconnects this
 //! folder's agent entries (windowAgents.ts), and the search scope creates index
-//! sets through `airkctl library set-create`. U110: the applied search scope is
-//! the workspace default of this window's folders (`airkctl scope default`), and
-//! the search scope edits descriptions through `airkctl library describe`.
+//! sets through `airk library set-create`. U110: the applied search scope is
+//! the workspace default of this window's folders (`airk scope default`), and
+//! the search scope edits descriptions through `airk library describe`.
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { AgentConfigHealth } from '../../agentConfigHealth';
@@ -42,7 +42,7 @@ import type { PilotViewContext } from '../../uiPilotContract';
 /** The Workbench side of the window search scope: prefills an inert search form under it. */
 export interface WindowScopeWorkbench { prefillWindowSearch(search: SearchDraft): Promise<void> }
 
-/** One registered project as `airkctl projects --output json` lists it. */
+/** One registered project as `airk projects --output json` lists it. */
 export interface ProjectRow { project: string; root: string; data_root: string; collection: string; name?: string }
 
 /** Parse the `projects` document; malformed rows are dropped, never invented. */
@@ -240,12 +240,12 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
         const match = file?.scheme === 'file' ? specs.find(spec => within(file.fsPath, spec.root)) : undefined;
         return (match ?? specs[0])?.service?.project;
     }
-    /** Explorer's agent-entry health is the native `airkctl agents list` report
+    /** Explorer's agent-entry health is the native `airk agents list` report
      * (findings are `AgentConfigFinding` field for field, plan §6.4). */
     async agentConfigHealth(root: string, check: () => void): Promise<AgentConfigHealth> {
         const state = this.airkctl.state;
         if (state.kind !== 'ready') { throw new Error(describe(state)); }
-        const report = await this.airkctl.session.json(['agents', 'list', '--project', root, '--no-user']) as Record<string, unknown>;
+        const report = await this.airkctl.session.json(['agents', 'list', '--project-folder', root, '--no-user']) as Record<string, unknown>;
         check();
         const list = <T>(value: unknown): T[] => Array.isArray(value) ? value as T[] : [];
         return { checked: list<string>(report.checked), findings: list(report.findings), entries: list(report.entries) };
@@ -353,7 +353,7 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
         const state = this.airkctl.state;
         if (state.kind !== 'ready') { throw new AirkctlUnavailable(state.kind); }
     }
-    /** One everyday action on an index (U103): the `airkctl` command's complete outcome, then a fresh live read. */
+    /** One everyday action on an index (U103): the `airk` command's complete outcome, then a fresh live read. */
     async workAction(action: WorkAction, binding: string, job?: string): Promise<CommandOutcome> {
         this.requireReadyState();
         if (!this.specs().some(spec => spec.service?.project === binding)) { throw Object.assign(new Error('Choose an index of this window.'), { code: 'NO_PROJECT' }); }
@@ -399,7 +399,7 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
         return this.sharedPilot(input);
     }
 
-    /** `airkctl usage report` for one index of this window (complete native document). */
+    /** `airk usage report` for one index of this window (complete native document). */
     async usage(binding: string, days: number): Promise<CommandOutcome> {
         this.requireReadyState();
         if (!this.specs().some(spec => spec.service?.project === binding)) { throw Object.assign(new Error('Choose an index of this window.'), { code: 'NO_PROJECT' }); }

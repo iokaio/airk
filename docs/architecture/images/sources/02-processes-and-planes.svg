@@ -13,7 +13,7 @@
 <text x="95" y="285" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">One window-owned helper</text>
 <rect x="595" y="195" width="425" height="140" rx="12" fill="#eef5fc" stroke="#2563a6" stroke-width="1.7"/>
 <path d="M613 211 V319" stroke="#2563a6" stroke-width="4"/>
-<text x="630" y="229" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="26" fill="#172b46" font-weight="600" text-anchor="start">airkctl session</text>
+<text x="630" y="229" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="26" fill="#172b46" font-weight="600" text-anchor="start">airk session</text>
 <text x="630" y="258" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">I2 framed stdio protocol 2</text>
 <text x="630" y="285" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">Exits with its editor owner</text>
 <rect x="1130" y="195" width="410" height="140" rx="12" fill="#eef5fc" stroke="#2563a6" stroke-width="1.7"/>
@@ -28,7 +28,7 @@
 <text x="540" y="245" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#60758b" font-weight="400" text-anchor="middle">I2</text>
 <rect x="595" y="415" width="425" height="110" rx="12" fill="#eef5fc" stroke="#2563a6" stroke-width="1.7"/>
 <path d="M613 431 V509" stroke="#2563a6" stroke-width="4"/>
-<text x="630" y="449" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="26" fill="#172b46" font-weight="600" text-anchor="start">airkctl one-shots</text>
+<text x="630" y="449" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="26" fill="#172b46" font-weight="600" text-anchor="start">airk one-shots</text>
 <text x="630" y="478" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">Commands exit when finished.</text>
 <rect x="60" y="650" width="1480" height="310" rx="18" fill="#f4f8fc" stroke="#2563a6"/>
 <text x="85" y="685" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#50647b" font-weight="600" text-anchor="start">ONE RESIDENT airk PROCESS PER USER + INSTALLATION</text>
@@ -60,5 +60,5 @@
 <polygon points="250,725 245,714 255,714" fill="#60758b"/>
 <rect x="1263.5" y="529" width="73" height="30" fill="white"/>
 <text x="1300" y="550" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#60758b" font-weight="400" text-anchor="middle">HTTPS</text>
-<text x="95" y="930" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#50647b" font-weight="400" text-anchor="start">Matched pair: airk + airkctl. No resident process per AI agent or model.</text>
+<text x="95" y="930" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#50647b" font-weight="400" text-anchor="start">Matched pair: airksvc + airk. No resident process per AI agent or model.</text>
 </svg>

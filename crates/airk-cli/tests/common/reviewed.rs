@@ -168,7 +168,7 @@ fn cli_output(
 }
 
 pub(super) fn fixture_command(owner: &Path, args: &[&str]) -> Result<Output> {
-    cli_output(Path::new(env!("CARGO_BIN_EXE_airk")), args, None, owner)
+    cli_output(Path::new(env!("CARGO_BIN_EXE_airksvc")), args, None, owner)
 }
 
 struct Rpc {
@@ -327,7 +327,7 @@ fn inventory(root: &Path, entries: &mut BTreeMap<String, String>, directory: &Pa
 fn payload(owner: &Path) -> Result<(PathBuf, String)> {
     let root = owner.join("payload");
     fs::create_dir(&root)?;
-    let current = Path::new(env!("CARGO_BIN_EXE_airk"));
+    let current = Path::new(env!("CARGO_BIN_EXE_airksvc"));
     let current_hash = airk_cli::runtime_pair::digest_file(current)?;
     if let Some(source) = std::env::var_os("AIRK_TEST_RUNTIME_DIR") {
         let source = PathBuf::from(source).canonicalize()?;

@@ -12,7 +12,7 @@
 <text x="95" y="253" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">Thin entry and resident composition; private setup / login roles.</text>
 <rect x="1130" y="190" width="410" height="115" rx="12" fill="#eef5fc" stroke="#2563a6" stroke-width="1.7"/>
 <path d="M1148 206 V289" stroke="#2563a6" stroke-width="4"/>
-<text x="1165" y="224" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="26" fill="#172b46" font-weight="600" text-anchor="start">airkctl</text>
+<text x="1165" y="224" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="26" fill="#172b46" font-weight="600" text-anchor="start">airk</text>
 <text x="1165" y="253" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">User CLI + I2 session</text>
 <rect x="60" y="445" width="310" height="125" rx="12" fill="#eef5fc" stroke="#2563a6" stroke-width="1.7"/>
 <path d="M78 461 V554" stroke="#2563a6" stroke-width="4"/>

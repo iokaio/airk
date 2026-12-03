@@ -4,7 +4,7 @@ import type { Airkctl } from '../airkctl';
 import type { WorkbenchExportFormat, WorkbenchExportKind, WorkbenchExportPage, WorkbenchExportRequest, WorkbenchExportSelection } from '../generated/i3';
 
 export async function nativeExportDocument(airkctl: Pick<Airkctl, 'oneShot'>, request: WorkbenchExportRequest): Promise<string> {
-    const outcome = await airkctl.oneShot(['workbench', 'result', 'export', 'retained', '--json'], { input: JSON.stringify(request) });
+    const outcome = await airkctl.oneShot(['result', 'export', 'retained', '--output', 'json'], { input: JSON.stringify(request) });
     if (outcome.class !== 'success') throw new Error(outcome.error?.message ?? 'The native Workbench export failed.');
     return outcome.stdout;
 }

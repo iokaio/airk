@@ -33,7 +33,7 @@ def close():
     _,pair=opened(runtime/"airk-runtime.json","1d257a194e9b7aae1cebc6b4a8e5a92f41f337135eb3b9d21e1031850abc272a")
     require(build["source"]==prior["source_identity"] and build["profile"]=="debug" and pair["schema"]==3 and
             (payload["version"],payload["os"],payload["arch"])==("1.8.207","windows","x86_64")
-            and payload["files"]["airk.exe"]==pair["airk_sha256"] and payload["files"]["airkctl.exe"]==pair["airkctl_sha256"],
+            and payload["files"]["airk.exe"]==pair["airk_sha256"] and payload["files"]["airk.exe"]==pair["airkctl_sha256"],
             "native product identity differs")
     roots=[]
     for name,sha,expected in [

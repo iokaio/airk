@@ -12,7 +12,7 @@ export { bindPreparationScope, preparationAdmissionRefused, preparationOf, recov
 const CALL_PREFIX = '/admin/api/v1/call/';
 
 export const NOT_RUNNING =
-  'The service did not answer. If it is stopped, start it with airkctl service start, then reload this bookmark.';
+  'The service did not answer. If it is stopped, start it with airk service start, then reload this bookmark.';
 
 export type CallResult = ApiResult;
 

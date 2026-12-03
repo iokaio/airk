@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Standalone Admin launches through the verified airkctl image.
+// Standalone Admin launches through the verified airk image.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { ADMIN_PAGES } from '../explorerContracts';
@@ -11,7 +11,7 @@ test('admin arguments name the page and at most one index-library prefill, in ai
     for (const page of ADMIN_PAGES) { assert.deepEqual(adminArgs({ page }), ['--page', page]); }
     assert.deepEqual(adminArgs({ page: 'index-library', forFolder: 'C:\\Users\\me\\My Docs' }), ['--page', 'index-library', '--for-folder', 'C:\\Users\\me\\My Docs']);
     assert.deepEqual(adminArgs({ page: 'index-library', showIndex: index }), ['--page', 'index-library', '--show-index', index]);
-    assert.deepEqual(adminArgs({ page: 'index-library', showSet: set }), ['--page', 'index-library', '--show-set', set]);
+    assert.deepEqual(adminArgs({ page: 'index-library', showSet: set }), ['--page', 'index-library', '--project', set]);
     for (const bad of [
         { page: 'settings' }, { page: 'overview', forFolder: '/src' }, { page: 'index-library', showIndex: set }, { page: 'index-library', showSet: index },
         { page: 'index-library', forFolder: '/src', showIndex: index }, { page: 'index-library', forFolder: '--page' }, { page: 'index-library', forFolder: '' },

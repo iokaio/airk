@@ -34,7 +34,7 @@
   "installer_source_sha256": "0101010101010101010101010101010101010101010101010101010101010101",
   "payload": {
    "runtime/airk.exe": "2222222222222222222222222222222222222222222222222222222222222222",
-   "runtime/airkctl.exe": "4444444444444444444444444444444444444444444444444444444444444444",
+   "runtime/airk.exe": "4444444444444444444444444444444444444444444444444444444444444444",
    "runtime/airk-install.json": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
    "notices/inno-setup/LICENSE.txt": "0202020202020202020202020202020202020202020202020202020202020202"
   }
@@ -51,7 +51,7 @@
   {"name": "missing uninstaller", "delete": [["uninstaller"]], "expect": "missing_field"},
   {"name": "uninstaller without local signing evidence", "delete": [["uninstaller", "local_signing"]], "expect": "missing_field"},
   {"name": "uppercase artifact digest", "set": [[["artifact_sha256"], "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"], [["signing", "binary_sha256"], "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]], "expect": "digest_invalid"},
-  {"name": "uppercase payload digest", "set": [[["payload", "runtime/airkctl.exe"], "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]], "expect": "digest_invalid"},
+  {"name": "uppercase payload digest", "set": [[["payload", "runtime/airk.exe"], "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]], "expect": "digest_invalid"},
   {"name": "outer signature of another file", "set": [[["signing", "binary_sha256"], "0505050505050505050505050505050505050505050505050505050505050505"]], "expect": "inventory_mismatch"},
   {"name": "uninstaller never acquired a signature", "set": [[["uninstaller", "binary_sha256"], "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"]], "expect": "value_invalid"},
   {"name": "other installer artifact name", "set": [[["artifact"], "airk-1.9.0-x86_64-pc-windows-msvc-installer.msi"]], "expect": "value_invalid"},

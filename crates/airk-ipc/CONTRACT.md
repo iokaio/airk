@@ -58,7 +58,7 @@ The same-user local transport between `airk` and its clients:
   no-clobber), `private_file`, the regular-unlinked-file check
   `require_regular_unlinked`, and an exclusive owner-private lock file
   (`lock`). Moved from `airk-cli` `http_endpoint` by
-  `scripts/dev/split_u90b_cert_trust.py` so `airkctl`'s offline trust
+  `scripts/dev/split_u90b_cert_trust.py` so `airk`'s offline trust
   (U75) read and wrote the HTTPS records with the service's checks; the
   error messages and on-disk bytes are unchanged. (Local trust plan C removed
   that offline trust and loopback TLS; the records serve the plain-HTTP

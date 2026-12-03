@@ -12,8 +12,8 @@
   "build_attempt": 1,
   "source": {"sha256": "5555555555555555555555555555555555555555555555555555555555555555", "files": 1834},
   "payload": {
-   "airk": "1111111111111111111111111111111111111111111111111111111111111111",
-   "airkctl": "2222222222222222222222222222222222222222222222222222222222222222",
+   "airksvc": "1111111111111111111111111111111111111111111111111111111111111111",
+   "airk": "2222222222222222222222222222222222222222222222222222222222222222",
    "airk-runtime.json": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
    "airk-build.json": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
    "airk-install.json": "9999999999999999999999999999999999999999999999999999999999999999",
@@ -38,9 +38,9 @@
   {"name": "integer run id", "set": [[["run_id"], 123456789]], "expect": "value_invalid"},
   {"name": "zero build attempt", "set": [[["build_attempt"], 0]], "expect": "value_invalid"},
   {"name": "string qualification flag", "set": [[["qualification"], "false"]], "expect": "value_invalid"},
-  {"name": "payload missing airkctl", "delete": [["payload", "airkctl"]], "expect": "inventory_mismatch"},
+  {"name": "payload missing airkctl", "delete": [["payload", "airk"]], "expect": "inventory_mismatch"},
   {"name": "payload missing build receipt", "delete": [["payload", "airk-build.json"]], "expect": "inventory_mismatch"},
   {"name": "Windows target with Linux image names", "set": [[["target"], "x86_64-pc-windows-msvc"]], "expect": "inventory_mismatch"},
-  {"name": "one digest for both images", "set": [[["airkctl_sha256"], "1111111111111111111111111111111111111111111111111111111111111111"], [["payload", "airkctl"], "1111111111111111111111111111111111111111111111111111111111111111"]], "expect": "inventory_mismatch"}
+  {"name": "one digest for both images", "set": [[["airkctl_sha256"], "1111111111111111111111111111111111111111111111111111111111111111"], [["payload", "airk"], "1111111111111111111111111111111111111111111111111111111111111111"]], "expect": "inventory_mismatch"}
  ]
 }

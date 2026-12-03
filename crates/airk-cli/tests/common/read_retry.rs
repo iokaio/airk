@@ -315,7 +315,7 @@ pub fn from_output(output: &std::process::Output, deadline: Instant) -> Option<R
 }
 
 /// One CLI invocation a deadline-bounded read can repeat unchanged: a child
-/// process (`std::process::Command`) or, for the split's `airkctl` reads, the
+/// process (`std::process::Command`) or, for the split's `airk` reads, the
 /// in-process `common::ctl::Ctl` (which implements this trait in its module).
 pub trait Invocation {
     /// The arguments after the program name.
@@ -323,7 +323,7 @@ pub trait Invocation {
     /// One run that gives up at `deadline` (`ErrorKind::TimedOut`).
     fn run_until(&self, deadline: Instant) -> std::io::Result<std::process::Output>;
     /// The public selection and grant observation of the window a
-    /// session-routed read uses (in-process `airkctl` only).
+    /// session-routed read uses (in-process `airk` only).
     fn window_scope(
         &self,
     ) -> Option<(

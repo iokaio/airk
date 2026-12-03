@@ -99,7 +99,7 @@ fn cli(control: &Path, argv: &[&str], input: &Value) -> Result<(u8, Vec<Value>)>
         window: None,
     };
     let args = [
-        "airkctl",
+        "airk",
         "--output",
         "json",
         "--service-runtime-dir",

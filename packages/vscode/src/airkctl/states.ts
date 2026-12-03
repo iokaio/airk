@@ -11,7 +11,7 @@ export type AirkctlState =
     | { readonly kind: 'gated'; readonly reason: 'workspace_untrusted' | 'native_execution_disabled' }
     | { readonly kind: 'checking' }
     /** Setup is replacing or removing the installed files (an I4 replacement
-     * notice is in force): `airkctl` is released and not run until it ends. */
+     * notice is in force): `airk` is released and not run until it ends. */
     | { readonly kind: 'updating'; readonly program: string }
     /** No install pointer. `predecessor`: only a pre-split installation exists. */
     | { readonly kind: 'not_installed'; readonly predecessor: boolean }
@@ -57,12 +57,12 @@ export function deriveState(observed: Observations): AirkctlState {
     const version = observed.version;
     if (!version) { return { kind: 'checking' }; }
     if (version.invalid || !version.document || !version.compatibility) {
-        return { kind: 'unverified', code: version.invalid ?? 'version_document_missing', detail: 'airkctl did not report a valid version document.' };
+        return { kind: 'unverified', code: version.invalid ?? 'version_document_missing', detail: 'airk did not report a valid version document.' };
     }
     const compatibility = version.compatibility;
     if (!compatibility.compatible) {
         if (compatibility.reason === 'not_installed') { return { kind: 'not_installed', predecessor: false }; }
-        if (compatibility.reason === 'installation_unverified') { return { kind: 'unverified', code: 'installation_unverified', detail: 'airkctl could not verify its installation.' }; }
+        if (compatibility.reason === 'installation_unverified') { return { kind: 'unverified', code: 'installation_unverified', detail: 'airk could not verify its installation.' }; }
         return {
             kind: 'incompatible', reason: compatibility.reason, ...(compatibility.missing ? { missing: compatibility.missing } : {}),
             extensionVersion: observed.extensionVersion, extensionContracts: compatibility.extensionContracts,
@@ -90,7 +90,7 @@ export function deriveState(observed: Observations): AirkctlState {
     }
 }
 
-/** Whether `airkctl` may be executed in this state (never before verification). */
+/** Whether `airk` may be executed in this state (never before verification). */
 export function executable(state: AirkctlState): boolean {
     return state.kind === 'ready' || state.kind === 'stopped' || state.kind === 'refused';
 }

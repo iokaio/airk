@@ -251,7 +251,7 @@ fn activated_authority_zero(control: &Path, installer: Sha256Digest) -> Result<(
 fn candidate() -> PathBuf {
     std::env::var_os("AIRK_CATALOG_CANDIDATE_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| env!("CARGO_BIN_EXE_airk").into())
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_airksvc").into())
 }
 
 fn refused(output: &Output, command: &str) -> Result<()> {
@@ -345,7 +345,7 @@ fn in_place_upgrade_commands_are_refused_before_any_state_access() -> Result<()>
             assert!(files(root.path())? == before, "{name} changed state");
         }
         if admitted {
-            // No client-side reader opens the store after the split (airkctl
+            // No client-side reader opens the store after the split (airk
             // reaches only the service), so only service startup is checked.
             let mut service = Command::new(&binary);
             service
@@ -427,7 +427,7 @@ fn files(root: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
     Ok(entries)
 }
 
-// Actual owned service and the airkctl metadata relay both retain full canonical
+// Actual owned service and the airk metadata relay both retain full canonical
 // administrative results. This fixture does not qualify production activation.
 fn exercise_native_catalog_transports(
     control: &Path,
@@ -450,7 +450,7 @@ fn exercise_native_catalog_transports(
         Ok(serde_json::from_slice(&output.stdout)?)
     };
     // The trusted console is retired (split Phase 4); its relay filter is the
-    // one `airkctl service rpc` applies, so the relay comparison runs there.
+    // one `airk service rpc` applies, so the relay comparison runs there.
     let console = |method: ControlMethod| cli(&method);
     let equal = |a: ControlResponse, b: ControlResponse| -> Result<()> {
         ensure!(

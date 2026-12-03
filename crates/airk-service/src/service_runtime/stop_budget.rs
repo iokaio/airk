@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The bounds of the service's stop and upgrade stages, and the wait that
-//! `airkctl service stop|restart` and the setup drain give a stopping service
+//! `airk service stop|restart` and the setup drain give a stopping service
 //! (L2 gap M3, service_runtime CONTRACT.md "Stop and upgrade wait").
 use std::time::Duration;
 

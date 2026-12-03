@@ -21,7 +21,7 @@ const OWNER_TEST: &str = "workbench::host::tests::scope_owner_subprocess";
 fn fixture_command() -> Result<Command> {
     let image = std::env::var_os("AIRK_TEST_WB_SCOPE_HOST_IMAGE")
         .map(PathBuf::from)
-        .context("set AIRK_TEST_WB_SCOPE_HOST_IMAGE to the matching airkctl library test image")?;
+        .context("set AIRK_TEST_WB_SCOPE_HOST_IMAGE to the matching airk library test image")?;
     let mut command = Command::new(image);
     command
         .args(["--ignored", "--exact", OWNER_TEST, "--nocapture"])
@@ -220,7 +220,7 @@ fn editor_live_turn(session: &mut AgentParitySession, address: &Value) -> Result
 }
 
 #[tokio::test]
-#[ignore = "requires the matched AIRK_TEST_WB_SCOPE_HOST_IMAGE airkctl library test image"]
+#[ignore = "requires the matched AIRK_TEST_WB_SCOPE_HOST_IMAGE airk library test image"]
 async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindings() -> Result<()> {
     use rusqlite::{Connection, params};
 

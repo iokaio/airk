@@ -107,7 +107,8 @@ fn pointers_decode_as_reviewed() {
 
 #[test]
 fn records_decode_against_their_pointer_as_reviewed() {
-    let fixture = fixture();
+    let json = include_str!("../../../../fixtures/split/i4/i4_records_2.json");
+    let fixture: Value = serde_json::from_str(json).unwrap();
     for case in cases(&fixture, "records") {
         let pointer_text = case["pointer"].as_str().unwrap();
         let pointer = InstallPointer::decode(pointer_text.as_bytes())
@@ -120,6 +121,18 @@ fn records_decode_against_their_pointer_as_reviewed() {
             "{}",
             case["name"]
         );
+    }
+}
+
+#[test]
+fn predecessor_records_are_authenticated_for_detection_only() {
+    let old = fixture();
+    for case in cases(&old, "records") {
+        let pointer = InstallPointer::decode(case["pointer"].as_str().unwrap().as_bytes()).unwrap();
+        let text = case["text"].as_str().unwrap();
+        let result = InstallRecord::decode_predecessor(text.as_bytes(), &pointer);
+        assert_eq!(outcome(result, text), case["expect"], "{}", case["name"]);
+        assert!(InstallRecord::decode(text.as_bytes(), &pointer).is_err());
     }
 }
 

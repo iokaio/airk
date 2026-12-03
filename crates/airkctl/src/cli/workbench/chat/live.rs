@@ -1570,7 +1570,7 @@ fn console_stopped_service_preserves_the_refusal_and_explains_recovery() {
     assert_eq!(guidance.code, original.code);
     assert_eq!(guidance.retryable, original.retryable);
     assert!(guidance.message.starts_with(&original.message));
-    assert!(guidance.message.contains("airkctl service start"));
+    assert!(guidance.message.contains("airk service start"));
     let unrelated = owner_error("workbench_permission_stale", "The permission expired.");
     assert_eq!(with_recovery(unrelated.clone()), unrelated);
 }

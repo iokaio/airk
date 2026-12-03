@@ -525,6 +525,12 @@ pub fn read_installed_pair(
     ensure!(bytes.len() <= 4096, "runtime pair manifest exceeds limit");
     let pair: RuntimePair = serde_json::from_slice(&bytes)?;
     pair.validate_target(expected_version)?;
+    if let Some(split) = &pair.split {
+        ensure!(
+            main == payload_root(main)?.join(split.service_relative_path()?),
+            "wrong service role for the split runtime layout"
+        );
+    }
     let helper = if pair.is_single_executable() {
         main.to_path_buf()
     } else {

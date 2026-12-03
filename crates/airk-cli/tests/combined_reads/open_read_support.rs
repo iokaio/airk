@@ -18,7 +18,7 @@ pub(super) fn open_arguments(arguments: &Value) -> Result<Value> {
 }
 
 /// The same open read through the pipe (M3 `ToolSelection::Open`, the path
-/// `airkctl tools call --index` takes): the MCP arguments' `index_ids` become
+/// `airk tools call --index` takes): the MCP arguments' `index_ids` become
 /// the selection and every other argument is sent unchanged.
 pub(super) async fn open_pipe(f: &Fixture, tool: &str, mcp_arguments: &Value) -> Result<Value> {
     let mut arguments = mcp_arguments.clone();

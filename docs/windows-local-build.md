@@ -16,12 +16,12 @@ directory and an explicit read scope:
 python scripts/setup-local-test.py --runtime-dir <verified-runtime> --approved-sha256 <inventory-sha256> --control-dir <service-control-dir> --index <index> [--index-set <set>] [--apply-config] [--report artifacts/local/<run>/agent-setup.json]
 ```
 
-It verifies the approved inventory, then runs only the pair's `airkctl agents
-endpoint` and `agents manual --client codex --project <checkout>`, and smoke-tests
+It verifies the approved inventory, then runs only the pair's `airk agents
+endpoint` and `agents manual --client codex --project-folder <checkout>`, and smoke-tests
 the HTTP endpoint with the named scope on every read (`--workspace-default`
 reads the checkout's existing workspace default instead; it creates none).
 Without `--apply-config` it prints the exact manual entry and changes nothing.
-With it, the script asks `airkctl agents connect --client codex --project
+With it, the script asks `airk agents connect --client codex --project-folder
 <checkout>` to write the project entry (the endpoint URL and the response-mode
 header only), keeps the complete native outcome, and never retries an uncertain
 one. It creates no index, selection, registration, credential or enrollment,

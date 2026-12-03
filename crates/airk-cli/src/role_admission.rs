@@ -3,7 +3,7 @@
 //! §5.7; step 3.0).
 //!
 //! A private role is selected before command parsing with
-//! `airk __airk_role <name> …`. A role starts only after its authority is
+//! `airksvc __airk_role <name> …`. A role starts only after its authority is
 //! verified, before any state is opened. A listed role whose step has not
 //! landed is refused (`role_not_available`), and a bare or unknown selector is
 //! refused (`role_admission_refused`). Phase 7 serves `setup` and

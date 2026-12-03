@@ -18,8 +18,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
 };
 
-const AIRK: &str = "service/airk.exe";
-const AIRKCTL: &str = "bin/airkctl.exe";
+const AIRK: &str = "airksvc.exe";
+const AIRKCTL: &str = "airk.exe";
 
 pub(super) fn admit(root: &Path, control: &Path) -> Result<[File; 2]> {
     let (files, locations) = airk_process::user_folders::select_i4_fixture_root(root, |root| {
@@ -40,8 +40,6 @@ fn validate_installation(root: &Path, control: &Path) -> Result<([File; 2], Loca
     for path in [
         pointer_folder.clone(),
         program.clone(),
-        program.join("service"),
-        program.join("bin"),
         state.clone(),
         root.join("data"),
         root.join("cache"),

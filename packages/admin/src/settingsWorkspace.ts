@@ -162,7 +162,7 @@ export function refusalCodeOf(result: CallResult): string | null {
 /** A sentence for a call that did not succeed, or null when it did. */
 export function problemOf(result: CallResult, verb: 'read' | 'apply'): string | null {
   switch (result.kind) {
-    case 'no_session': return 'Your admin session has ended. Run airkctl admin open to start a new one.';
+    case 'no_session': return 'Your admin session has ended. Run airk open to start a new one.';
     case 'transport': return verb === 'apply'
       ? `${result.message} The outcome of this apply is unknown; the settings below were read afterwards.`
       : result.message;

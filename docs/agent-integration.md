@@ -48,12 +48,12 @@ candidate set, and a relevance score is not a sufficiency guarantee.
 **Connect (U110).** In the Explorer's **Management → Agents**, pick the agent
 (Claude Code, Codex or VS Code / GitHub Copilot) and **Connect**; the page then
 shows its status, the endpoint with **Copy**, and this window's workspace
-default. These examples use `rk`, the shortcut for `airkctl`; see
+default. These examples use `rk`, the shortcut for `airk`; see
 [Windows, macOS, Linux and portable invocation](cli.md#run-commands-with-rk)
 for PATH prerequisites. From a terminal:
 
 ```console
-rk agents connect --client claude|codex|vscode [--user] [--project <folder>]
+rk agents connect --client claude|codex|vscode [--user] [--project-folder <folder>]
 ```
 
 Connect writes only AIRK's entry in the agent's configuration file: the
@@ -203,17 +203,17 @@ so progress cannot replace a large enough client timeout.
 ### Legacy credential entries
 
 Before U110, Claude Code's `headersHelper` and Codex's
-`mcp_servers.<id>.http_headers_helper` ran `airkctl agents credential
+`mcp_servers.<id>.http_headers_helper` ran `airk agents credential
 --connection-id <id> --format header-json`, and VS Code entries used the
 `airk.httpCredential` command input. Those fields are no longer needed: the
-endpoint ignores `Authorization`. `airkctl agents list` and Explorer report such
-entries as needing repair, and `airkctl agents repair` (or Explorer's Connect)
+endpoint ignores `Authorization`. `airk agents list` and Explorer report such
+entries as needing repair, and `airk agents repair` (or Explorer's Connect)
 rewrites them to the URL-only form, removing the VS Code credential input that
-nothing references any more. The per-window session (`airkctl session`) never
+nothing references any more. The per-window session (`airk session`) never
 returns bearer tokens.
 
 An entry that still names `https://127.0.0.1:<port>/mcp` from an HTTPS build is
-reported as `https_endpoint_mismatch`; `airkctl agents repair` (or Reconnect)
+reported as `https_endpoint_mismatch`; `airk agents repair` (or Reconnect)
 rewrites it to the current `http://` URL and strips old `headersHelper` and
 bearer fields. Reconnect the external client afterwards; see
 [upgrading from an HTTPS build](local-http-api.md#upgrading-from-an-https-build).
@@ -311,7 +311,7 @@ unverified; historical stdio formats do not qualify those fields.
 Source owners are the [extension client catalog and serializers](../packages/vscode/src/model.ts),
 [native setup (payload installation only since local trust plan B)](../crates/airk-cli/src/main.rs),
 [owned configuration locations](../packages/vscode/src/agentMigration.ts),
-[Codex and Claude configuration editors in `airkctl`](../crates/airkctl/src/agents/config/edit.rs) and
+[Codex and Claude configuration editors in `airk`](../crates/airkctl/src/agents/config/edit.rs) and
 [Claude project configuration](../packages/vscode/src/agentConfig.ts).
 The [implementation ledger](research/one-airk-implementation.md) retains the
 dated Codex TLS spike and installed-extension evidence with their original
@@ -345,15 +345,15 @@ Qualify the process which will connect. A host cannot reach a container's privat
 ### Standalone onboarding without VS Code
 
 > **Split Phase 4 (non-shippable interim).** `airk` is now the service only and
-> `airkctl` is the CLI. Guided `setup` and `uninstall` below are reachable only
-> as `airk __airk_role setup-interim setup …` and `… setup-interim uninstall …`
+> `airk` is the CLI. Guided `setup` and `uninstall` below are reachable only
+> as `airksvc __airk_role setup-interim setup …` and `… setup-interim uninstall …`
 > until the Phase 7 setup role and installer replace them; the installers are
 > being reworked under the [split plan](split/split-plan.md) (Phases 6–7).
-> Since U110 client setup is `airkctl agents connect`, which writes only the
+> Since U110 client setup is `airk agents connect`, which writes only the
 > endpoint URL; the grant and credential steps of the interim `setup` described
 > below predate U110 and are not needed for MCP access. Since 23 November 2026
 > (local trust plan B) `setup` installs a reviewed payload only and enrolls no
-> client, and `airkctl agents launch` is removed; the setup steps below that
+> client, and `airk agents launch` is removed; the setup steps below that
 > name clients, scopes, connections or launch are history.
 
 Standalone Windows, macOS and Linux installer support is implemented in source for the CLI and native
@@ -417,10 +417,10 @@ On macOS, the printed executable is the installed copy, so the disk image can
 be ejected after successful installation without editing PATH.
 
 ```console
-airk __airk_role setup-interim setup
-airk __airk_role setup-interim setup --client codex --project <native-project-id> --yes --launch
-airk __airk_role setup-interim setup --client claude --create-root <source-folder> --storage <index-storage> --name <index-name> --yes --launch
-airk __airk_role setup-interim uninstall
+airksvc __airk_role setup-interim setup
+airksvc __airk_role setup-interim setup --client codex --project <native-project-id> --yes --launch
+airksvc __airk_role setup-interim setup --client claude --create-root <source-folder> --storage <index-storage> --name <index-name> --yes --launch
+airksvc __airk_role setup-interim uninstall
 ```
 
 Without a terminal, supply `--client`, explicit `--project` or `--index` IDs and
@@ -439,7 +439,7 @@ reviewed source selections and supported preferences, then reconnect clients
 with fresh authority. Supported 1.8.16+ upgrades require the persisted state
 contract as well as the approved version. See the
 [current reset contract](upgrade-rebuild-fallback.md); its historical optional
-rebuild section is no longer current setup guidance. `airkctl service uninstall [--yes]` uses the native owner to stop/remove owned
+rebuild section is no longer current setup guidance. `airk service uninstall [--yes]` uses the native owner to stop/remove owned
 runtime files while preserving source files and index data; removing a downloaded
 installer or ejecting its image is not uninstalling the service.
 
@@ -473,11 +473,11 @@ rk tools call search_passages --workspace <abs-folder> --args '{"query":"…"}'
 
 `--index` and `--set` take ids or exact names and replace the folder's whole
 default; with neither, the default is cleared. `rk tools call --workspace`
-resolves scope exactly as an MCP read passing `workspace` does, and `airkctl
+resolves scope exactly as an MCP read passing `workspace` does, and `airk
 tools call --index/--set` reads named indexes and sets through the same read
 path. Pass `limit_per_index` in `--args`, for example
 `--args '{"query":"…","limit_per_index":5}'`. `--user` on `agents connect`
-writes the user-level file instead of the project's; `--project <folder>` names
+writes the user-level file instead of the project's; `--project-folder <folder>` names
 the project folder.
 
 ## Actual verification

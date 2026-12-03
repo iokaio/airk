@@ -42,7 +42,7 @@ fn cli_service_refusal_preserves_locked_legacy_storage() -> Result<()> {
             .args(&arguments)
             .env("AIRK_ERROR_FORMAT", "json")
             .output()?;
-        // airkctl's I2 error line (contracts §3.4): a missing service is class
+        // airk's I2 error line (contracts §3.4): a missing service is class
         // `service_missing`, exit 3, retryable; it starts and opens nothing.
         assert_eq!(output.status.code(), Some(3), "{arguments:?}: {output:?}");
         assert!(output.stdout.is_empty());
@@ -88,7 +88,7 @@ fn cli_service_refusal_preserves_locked_legacy_storage() -> Result<()> {
         .args(["status"])
         .env("AIRK_ERROR_FORMAT", "json")
         .output()?;
-    // airkctl never opens project storage, so an invalid owner file cannot
+    // airk never opens project storage, so an invalid owner file cannot
     // become a busy or storage result: the answer is the missing service.
     assert_eq!(output.status.code(), Some(3), "invalid owner: {output:?}");
     let outcome: Value = serde_json::from_slice(&output.stderr)?;
@@ -106,6 +106,6 @@ fn cli_service_refusal_preserves_locked_legacy_storage() -> Result<()> {
         .env_remove("AIRK_ERROR_FORMAT")
         .output()?;
     assert_eq!(output.status.code(), Some(3), "text refusal: {output:?}");
-    assert!(String::from_utf8_lossy(&output.stderr).starts_with("airkctl: "));
+    assert!(String::from_utf8_lossy(&output.stderr).starts_with("airk: "));
     Ok(())
 }

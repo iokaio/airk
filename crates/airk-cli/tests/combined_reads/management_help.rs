@@ -263,7 +263,7 @@ async fn compare(
 #[test]
 fn management_help_matches_the_project_free_i4_service() -> Result<()> {
     let companion = std::env::var_os("AIRK_TEST_I4_AIRKCTL")
-        .context("select the checked companion airkctl image")?;
+        .context("select the checked companion airk image")?;
     let fixture = I4Fixture::prepare(&std::env::temp_dir().canonicalize()?, Path::new(&companion))?;
     drop(ServiceRegistry::open(
         &fixture.control,
@@ -438,7 +438,7 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
         }
         cases.extend([
             json!({"command":"service status"}),
-            json!({"command":"airkctl tools call"}),
+            json!({"command":"airk tools call"}),
             json!({"tool":"find_code","max_bytes":32768}),
             json!({"tool":"related_code","max_bytes":32768}),
             json!({"tool":"airk_help","max_bytes":32768}),
@@ -456,30 +456,72 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
             json!({"topic":"commands","max_bytes":4096}),
         ]);
         let mut expected_guide = None;
+        let mut request_id = 10;
         for (offset, args) in cases.iter().enumerate() {
-            let id = 10 + offset as i64;
             let body = compare(
                 &service,
                 &host,
                 &cookie,
                 &mut i2,
                 (&mut mcp, protocol),
-                id,
+                request_id,
                 args,
             )
             .await?;
+            request_id += 1;
             if let Some(name) = args["tool"].as_str() {
-                let definition: Value = serde_json::from_str(
-                    body["content"].as_str().context("exact tool definition")?,
-                )?;
                 let advertised = offered
                     .iter()
                     .find(|tool| tool["name"] == name)
                     .context("requested public tool not advertised")?;
+                let total_lines = serde_json::to_string_pretty(advertised)?.lines().count() as u64;
+                let mut reply = body;
+                let mut start_line = 1;
+                let mut pages = Vec::new();
+                loop {
+                    assert_eq!(reply["start_line"], start_line);
+                    assert_eq!(reply["total_lines"], total_lines);
+                    let end_line = reply["end_line"].as_u64().context("last tool Help line")?;
+                    ensure!(
+                        (start_line..=total_lines).contains(&end_line),
+                        "tool Help did not advance for {name}"
+                    );
+                    pages.push(
+                        reply["content"]
+                            .as_str()
+                            .context("exact tool definition fragment")?
+                            .to_owned(),
+                    );
+                    let Some(next_line) = reply["next_line"].as_u64() else {
+                        assert_eq!(reply["truncated"], false);
+                        assert_eq!(end_line, total_lines);
+                        break;
+                    };
+                    assert_eq!(reply["truncated"], true);
+                    assert_eq!(next_line, end_line + 1);
+                    ensure!(
+                        next_line <= total_lines,
+                        "tool Help exceeded its advertised size"
+                    );
+                    reply = compare(
+                        &service,
+                        &host,
+                        &cookie,
+                        &mut i2,
+                        (&mut mcp, protocol),
+                        request_id,
+                        &json!({"tool":name,"max_bytes":args["max_bytes"],"start_line":next_line}),
+                    )
+                    .await?;
+                    request_id += 1;
+                    start_line = next_line;
+                }
+                let definition: Value = serde_json::from_str(&pages.join("\n"))?;
                 assert_eq!(
                     &definition, advertised,
                     "Help definition drifted from MCP discovery for {name}"
                 );
+                continue;
             }
             if offset == 0 {
                 let ranked = body["documents"]
@@ -528,10 +570,11 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
                         &cookie,
                         &mut i2,
                         (&mut mcp, protocol),
-                        1000 + page,
+                        request_id,
                         &json!({"topic":"commands","max_bytes":4096,"start_line":next}),
                     )
                     .await?;
+                    request_id += 1;
                     assert_eq!(reply["start_line"], next);
                 }
                 assert_eq!(reply["truncated"], false);

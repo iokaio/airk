@@ -12,7 +12,7 @@ Download first, into an empty directory, for example:
      --pattern 'airk-1.7.3-win32-x64.vsix*' --pattern 'airk-1.7.3-x86_64-pc-windows-msvc*'
 
 Split releases (1.8.24 and later; scripts/split_receipts.py) carry one universal VSIX with no
-native code, the airk + airkctl pair ZIP per target and, on stable, the AIRK Service installer:
+native code, the airksvc + airk pair ZIP per target and, on stable, the AIRK Service installer:
   gh release download v1.8.24 --dir DIR --pattern SHA256SUMS --pattern release.json \\
      --pattern 'airk-1.8.24.vsix*' --pattern 'airk-1.8.24-x86_64-pc-windows-msvc*'
 The installer is checked against its manifest, the pair and (Linux) every archive member.
@@ -46,8 +46,8 @@ inno = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(inno)
 INSTALLERS = {"win32-x64": "exe", "linux-x64": "tar.gz", "darwin-x64": "dmg", "darwin-arm64": "dmg"}
 # Split plan §9.5: where each tested image is placed inside the installer's payload/ folder.
-SERVICE_PATHS = {"win32-x64": {"airk.exe": "payload/service/airk.exe", "airkctl.exe": "payload/bin/airkctl.exe"},
-                 "linux-x64": {"airk": "payload/service/airk", "airkctl": "payload/bin/airkctl"},
+SERVICE_PATHS = {"win32-x64": {"airksvc.exe": "payload/service/airksvc.exe", "airk.exe": "payload/bin/airk.exe"},
+                 "linux-x64": {"airksvc": "payload/service/airksvc", "airk": "payload/bin/airk"},
                  "darwin-x64": {name: "payload/" + name for name in receipts.IMAGES["macos"].values()},
                  "darwin-arm64": {name: "payload/" + name for name in receipts.IMAGES["macos"].values()}}
 
@@ -187,7 +187,7 @@ def verify_split(directory, version, platform, commit, authenticode):
                       f"all {len(inventory)} pair files match their install inventory, with nothing else")
         checks.expect((inventory.get(images["airk"]), inventory.get(images["airkctl"]))
                       == (native_manifest.get("airk_sha256"), native_manifest.get("airkctl_sha256")),
-                      "both images (airk and airkctl) match the native manifest")
+                      "both images (airksvc and airk) match the native manifest")
         if authenticode and platform.startswith("win32"):
             # Extract beside the downloads; some hosts isolate the process temporary directory.
             with tempfile.TemporaryDirectory(dir=directory) as scratch:
@@ -212,7 +212,8 @@ def verify_split(directory, version, platform, commit, authenticode):
         checks.expect(manifest.get("payload_schema") == "airk-service-payload/1"
                       and manifest.get("payload_inventory_sha256") == roster.get("payload/payload-inventory.json"),
                       "installer pins its service payload inventory")
-        checks.expect(all(roster.get(placed) == inventory.get(name) for name, placed in SERVICE_PATHS[platform].items()),
+        checks.expect(all(name in inventory and placed in roster and roster[placed] == inventory[name]
+                          for name, placed in SERVICE_PATHS[platform].items()),
                       "installer places both tested images")
         if platform.startswith("linux"):
             checks.expect(manifest.get("signing") == {"platform": "Linux", "trust": "unsigned"},

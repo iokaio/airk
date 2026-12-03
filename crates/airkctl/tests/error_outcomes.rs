@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Process environment and exit semantics must run the actual airkctl executable.
+//! Process environment and exit semantics must run the actual airk executable.
 use serde_json::Value;
 use std::process::Command;
 
@@ -11,7 +11,7 @@ fn real_process_constructs_the_parser_for_offline_commands_and_errors()
         (vec!["--version"], 0),
         (vec!["--output", "json", "search"], 2),
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_airkctl"))
+        let output = Command::new(env!("CARGO_BIN_EXE_airk"))
             .args(&arguments)
             .output()?;
         assert_eq!(
@@ -38,7 +38,7 @@ fn service_refusal_is_backtrace_independent_in_the_real_process()
     let missing = directory.path().join("missing-runtime");
     for backtrace in ["0", "1", "full"] {
         for format in ["json", "text"] {
-            let output = Command::new(env!("CARGO_BIN_EXE_airkctl"))
+            let output = Command::new(env!("CARGO_BIN_EXE_airk"))
                 .arg("--service-runtime-dir")
                 .arg(&missing)
                 // Health is a nonstarting observation of this exact endpoint.
@@ -62,7 +62,7 @@ fn service_refusal_is_backtrace_independent_in_the_real_process()
                 assert_eq!(outcome["retryable"], true);
                 assert!(outcome["message"].as_str().unwrap().contains("not running"));
             } else {
-                assert!(String::from_utf8_lossy(&output.stderr).starts_with("airkctl: "));
+                assert!(String::from_utf8_lossy(&output.stderr).starts_with("airk: "));
             }
             assert!(!String::from_utf8_lossy(&output.stderr).contains("stack backtrace"));
             assert!(

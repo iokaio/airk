@@ -14,7 +14,7 @@ After native completion and the PATH update, Windows invokes the native `--seal-
 
 ## Portable packages
 
-Each of the four supported native targets has a separate portable ZIP. Its `runtime/` is the unchanged canonical C7 native candidate, preserving its complete roster. Root README.txt, manual.html and payload-inventory.json explain `airkctl service setup --portable --program <absolute runtime>` and existing service start/status/stop/uninstall. A strict portable manifest binds every packaged file except itself. The original native ZIP remains unchanged. The native CLI verifies the C7 pair, signatures and actual image bytes and passes the bounded inventory to the existing native setup owner. Portable setup does not add PATH, login startup or certificate trust.
+Each of the four supported native targets has a separate portable ZIP. Its `runtime/` is the unchanged canonical C7 native candidate, preserving its complete roster. Root README.txt, manual.html and payload-inventory.json explain `airk service setup --portable --program <absolute runtime>` and existing service start/status/stop/uninstall. A strict portable manifest binds every packaged file except itself. The original native ZIP remains unchanged. The native CLI verifies the C7 pair, signatures and actual image bytes and passes the bounded inventory to the existing native setup owner. Portable setup does not add PATH, login startup or certificate trust.
 
 A new portable setup operation accepts `--skip-path-alias-check` to record
 an explicit CLI alias probe opt-out in the native setup receipt. This includes
@@ -23,7 +23,7 @@ already omits installed alias selection by default. The flag applies only to
 the original operation and cannot be supplied with `--resume`. All existing
 payload, location, upgrade, and recovery checks still apply.
 
-From 1.9.0, portable recovery is `airkctl service setup --resume <absolute retained operation-request.json> --portable`. It uses the original request, roots and ownership; users must not edit its JSON, add location overrides, use a PID as authority or replay private native roles. Recovery preserves the original receipt on an unknown outcome. Native NTFS admission refuses extra alternate streams; wrappers do not implicitly strip streams or unblock files.
+From 1.9.0, portable recovery is `airk service setup --resume <absolute retained operation-request.json> --portable`. It uses the original request, roots and ownership; users must not edit its JSON, add location overrides, use a PID as authority or replay private native roles. Recovery preserves the original receipt on an unknown outcome. Native NTFS admission refuses extra alternate streams; wrappers do not implicitly strip streams or unblock files.
 
 All wrappers require both empty native location-problem and blocker lists before preparation/placement. Headless macOS explicitly skips login startup; the service starts once, and startup after a later login remains an explicit supported/manual action. Windows and Linux retain user-level login startup defaults, which do not request OS consent. Optional native startup support is not inferred from a placed app bundle.
 
@@ -37,7 +37,7 @@ Fresh setup publishes its own install ID. The service starts with empty catalog 
 
 Standalone Linux and macOS wrappers accept `--resume <absolute original operation-request.json>` with no location, acknowledgement or setup-option overrides. Inno accepts `/AIRKOPERATION=<absolute original operation-request.json>` for installation or its original uninstaller for removal. The exact original installer payload must match the retained inventory. Core remains the only I4 decoder: the native setup owner authenticates original custody, admitted time, roots, receipt and exact inventory/image, then projects bounded UTF-8 scalar values through `--recovery-field`. Shells consume scalars as quoted data; Inno reads fixed native-written `recovery-<field>.txt` files only after successful helper exit. No wrapper edits or reserializes the request, extends its TTL or grants authority from a PID.
 
-Native `placement-required` and `completion-required` are independent: unfinished placement resumes prepare/placement/completion; a durably placed and reverified candidate with unfinished native work skips replacement and resumes only completion; a successful native operation skips native replay and finishes only the owned PATH link or Windows PATH and EXE/DAT seal. An unfinished original trust request requiring consent refuses unattended recovery and directs the user to interactive recovery. Unix wrappers also resume original `airkctl` removal requests through `completion-required` and the same native removal owner; there is no separate OS tracked-file cleanup there.
+Native `placement-required` and `completion-required` are independent: unfinished placement resumes prepare/placement/completion; a durably placed and reverified candidate with unfinished native work skips replacement and resumes only completion; a successful native operation skips native replay and finishes only the owned PATH link or Windows PATH and EXE/DAT seal. An unfinished original trust request requiring consent refuses unattended recovery and directs the user to interactive recovery. Unix wrappers also resume original `airk` removal requests through `completion-required` and the same native removal owner; there is no separate OS tracked-file cleanup there.
 
 Windows removal resumes the exact original uninstaller and matching DAT with `/AIRKOPERATION=... /AIRKRECOVERYIMAGE=...`. The retained image must match the wrapper's pinned executable digest; native admission independently verifies original custody. A native-reconciled closed successful removal skips native replay but still performs owned PATH and Inno tracked-file/registry cleanup. A new native success never substitutes for complete outer uninstaller cleanup. Partial failure retains the original request, full native recovery runtime, uninstaller pair and wrapper diagnostic. Fresh removal uses the existing native admission path; neither recovery projection nor a file name alone authorizes removal.
 
@@ -127,11 +127,11 @@ payloads require fresh artifact packaging/qualification before delivery.
 
 ## Optional CLI shortcuts (from 1.9.0)
 
-The canonical CLI remains airkctl; shortcuts are shell launchers, never a third
+The canonical CLI remains airk; shortcuts are shell launchers, never a third
 native executable or a renamed/hard-linked CLI image. Installed aliases are
 optional native-owned files outside the static two-image payload. The installer
 offers another safe alias or no alias when PATH already resolves a foreign
-command; airkctl remains available. Native setup owns alias validation, conflict
+command; airk remains available. Native setup owns alias validation, conflict
 checks, exact target/byte receipts and conservative removal, as defined by its
 setup-role contract. Shell profiles are not edited.
 

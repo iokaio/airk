@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Management › Agents in the Explorer (U104, U110): connect a coding agent to
 //! this window's first folder, the agent entries of that folder
-//! (`airkctl agents list --no-user`), the MCP endpoint (`airkctl agents endpoint`)
-//! and the workspace defaults of this window's folders (`airkctl scope defaults`).
+//! (`airk agents list --no-user`), the MCP endpoint (`airk agents endpoint`)
+//! and the workspace defaults of this window's folders (`airk scope defaults`).
 //!
 //! U110: the MCP endpoint needs no credential, and agents choose their scope per
 //! call (`index_ids`, `index_set_ids`, `workspace`). Connect writes only the
-//! endpoint URL and the response-mode header (`airkctl agents connect`). The
+//! endpoint URL and the response-mode header (`airk agents connect`). The
 //! window's applied search scope becomes the **workspace default** of every folder
-//! of this window (`airkctl scope default --workspace <folder>…`; a cleared scope
+//! of this window (`airk scope default --workspace <folder>…`; a cleared scope
 //! clears it). Runs are serialized and the newest scope wins. A failure is
 //! reported on this screen and in the AIRK log; it never fails the scope change.
 //! Every read returns the complete native reports.
@@ -155,7 +155,7 @@ export class WindowAgents {
         const manual: AgentManualEntry[] = [], manualErrors: FailureView[] = [];
         for (const client of ['claude', 'codex', 'vscode'] as const) {
             try {
-                const entry = manualEntryOf(await this.runner.session.json(['agents', 'manual', '--client', client, '--project', folder]));
+                const entry = manualEntryOf(await this.runner.session.json(['agents', 'manual', '--client', client, '--project-folder', folder]));
                 if (!entry || entry.client !== client) throw new Error('The native manual entry is unavailable or malformed.');
                 manual.push(entry);
             } catch (error) { manualErrors.push(failure(error)); }
@@ -192,7 +192,7 @@ export class WindowAgents {
                 ...(refusal.manual ? { manual: refusal.manual } : {}), file: refusal.file, scope: null };
         }
         const answer = connected && typeof connected === 'object' ? connected as Record<string, unknown> : {};
-        this.log(`AIRK: agents connect --client ${client} --project ${folder} completed.`);
+        this.log(`AIRK: agents connect --client ${client} --project-folder ${folder} completed.`);
         const scope = this.options.scope?.agentDefaultScope();
         if (scope) { await this.followScope(scope, true); }
         return { status: 'connected', client, connected,

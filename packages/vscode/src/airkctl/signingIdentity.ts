@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The public signing identities the extension requires of `airkctl` (plan
+//! The public signing identities the extension requires of `airk` (plan
 //! §8.2, contracts §7 C10). The owner is scripts/signing-identity.json;
 //! src/test/airkctlDiscovery.test.ts fails when these values drift from it.
 export const SIGNING_IDENTITY = Object.freeze({

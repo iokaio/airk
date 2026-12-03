@@ -292,7 +292,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--keep-work", action="store_true",
                         help="leave the session's working checkout in place afterwards, for grading against a hidden check")
     parser.add_argument("--product-hooks", type=Path,
-                        help="JSON {airkctl, control}: install AIRK's own hook entries (airkctl hook claude-code) for this session")
+                        help="JSON {airkctl, control}: install AIRK's own hook entries (airk hook claude-code) for this session")
     parser.add_argument("--study-hooks", type=Path,
                         help="Gecko hook config (study_hook.py): session-start map and/or covering tests after an edit")
     parser.add_argument("--research-frozen-index", type=Path, help="eligible-source receipt for four frozen final-text tasks")

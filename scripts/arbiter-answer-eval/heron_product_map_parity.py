@@ -15,7 +15,7 @@ def main(args):
     seal, ready = load(seal_path), load(args.heron_fixture / "ready.json")
     require((Path(seal["matched"]) / args.airkctl.name).samefile(args.airkctl), "unmatched CLI")
     cli_hash = sha(args.airkctl.read_bytes())
-    require(cli_hash == seal["bins"]["airkctl.exe"], "unsealed CLI")
+    require(cli_hash == seal["bins"]["airk.exe"], "unsealed CLI")
     rows = {(row["task"], row["arm"]): row for row in prior["cases"]}
     arms = {"small-map": 0.5, "default-map": 1.0}
     tasks = ("servicewire-G1", "munarium-T1")

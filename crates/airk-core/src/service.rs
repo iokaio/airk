@@ -519,7 +519,7 @@ pub enum ControlMethod {
     },
     /// M24: the folders in `path` (folders only, links never followed), or
     /// the starting list without a path, for the admin pages' Browse dialog
-    /// and `airkctl folders`. Read-only.
+    /// and `airk folders`. Read-only.
     FolderBrowse {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,
@@ -599,7 +599,7 @@ pub enum ControlMethod {
         profile: Option<String>,
         budget_ms: u8,
     },
-    /// `airk.agent.hook/1`: one client hook event from `airkctl hook <client> <event>`
+    /// `airk.agent.hook/1`: one client hook event from `airk hook <client> <event>`
     /// (`agent_assist/CONTRACT.md` decision A4). Answered fast and never failed: an error is
     /// an empty reply.
     AgentHook {
@@ -610,7 +610,7 @@ pub enum ControlMethod {
         service_sha256: Sha256Digest,
         event: crate::agent_assist::hook::HookEvent,
     },
-    /// `airkctl agents sessions`: the tracked client sessions, after clearing one session
+    /// `airk agents sessions`: the tracked client sessions, after clearing one session
     /// (`client` and `session`) or, with `clear` and neither, every session.
     AgentSessions {
         #[serde(default)]
@@ -723,7 +723,7 @@ pub enum ControlMethod {
 
 impl ControlMethod {
     /// The metadata relay's exhaustive filter (`airk service console` and
-    /// `airkctl service rpc`): the refusal code for a method a metadata relay
+    /// `airk service rpc`): the refusal code for a method a metadata relay
     /// must not carry, `None` when it may. A new method must be considered
     /// here before a relay can expose it; no evidence credential is relayed.
     pub fn metadata_relay_refusal(&self) -> Option<&'static str> {
@@ -761,7 +761,7 @@ impl ControlMethod {
             | Self::ReleaseUpgradeAdmission { .. } => {
                 return Some("console_private_setup_forbidden");
             }
-            // M2 is an `airkctl` read (split step 3a.1); the retiring console relay
+            // M2 is an `airk` read (split step 3a.1); the retiring console relay
             // never carries its larger response frame.
             Self::ToolsCatalog { .. }
             | Self::ToolsCall { .. }

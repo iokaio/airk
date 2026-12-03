@@ -158,9 +158,9 @@ class ServerTest(unittest.TestCase):
 class HeronAdmissionTest(unittest.TestCase):
     def test_git_bash_hook_paths_use_ordinary_windows_paths_and_literal_argv(self):
         import shlex
-        product = dict(airkctl=r"\\?\D:\AIRK tools\airkctl.exe", control=r"\\?\D:\private\$user's control")
+        product = dict(airkctl=r"\\?\D:\AIRK tools\airk.exe", control=r"\\?\D:\private\$user's control")
         self.assertEqual(shlex.split(runner.product_hook_command(product)),
-                         ["D:/AIRK tools/airkctl.exe", "--service-runtime-dir", "D:/private/$user's control", "hook", "claude-code"])
+                         ["D:/AIRK tools/airk.exe", "--service-runtime-dir", "D:/private/$user's control", "hook", "claude-code"])
         self.assertEqual(runner.hook_path("//?/D:/private/control"), "D:/private/control")
         self.assertEqual(runner.hook_path(r"\\?\UNC\share\folder\control"), "//share/folder/control")
         with self.assertRaises(ValueError):

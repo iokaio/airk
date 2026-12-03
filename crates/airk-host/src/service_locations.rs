@@ -10,7 +10,7 @@
 //! `service-foreground` role (tests, development, an explicit control folder)
 //! adopts nothing and keeps the pre-split selection unchanged.
 //!
-//! State is the control root itself (`airkctl service start` and
+//! State is the control root itself (`airk service start` and
 //! `service-login` start the service at `locations.state`). Index data roots
 //! are chosen per registration by the client, which defaults them to
 //! `locations.data`; the service derives no data or cache folder of its own.
@@ -34,7 +34,7 @@ pub struct Installed {
 static ADOPTED: OnceLock<Installed> = OnceLock::new();
 
 /// The comparable form of a location: absolute, the existing prefix resolved
-/// (the same normalization `airkctl` applies to the record).
+/// (the same normalization `airk` applies to the record).
 fn normal(path: &Path) -> Result<PathBuf> {
     crate::user_paths::canonical_location(&std::path::absolute(path)?)
 }

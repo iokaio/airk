@@ -21,7 +21,7 @@ import uuid
 # (60 seconds), and error reporting. This does not change native deadlines.
 LIFECYCLE_TIMEOUT = 180 + 180 + 60 + 60
 # U93 (split plan section 5.1): a split airk serves the pre-split runtime operations
-# only behind this private-role selector; user commands belong to airkctl.
+# only behind this private-role selector; user commands belong to airk.
 INTERIM_SELECTOR = ("__airk_role", "setup-interim")
 
 
@@ -145,10 +145,10 @@ def check_installed_images(payload, installed, inventory, invoke):
             # The split pair's CLI image travels with the service image (split_receipts.IMAGES).
             cli = builder.split_images(operating_system)[1]
             if cli not in inventory["files"]:
-                raise RuntimeError("Split payload inventory lacks its airkctl image")
+                raise RuntimeError("Split payload inventory lacks its airk image")
             check_image(installed / cli, inventory["files"][cli])
-            if invoke(installed / cli, "--version", raw=True) != f"airkctl {version}":
-                raise RuntimeError("Installed airkctl lost its executable identity")
+            if invoke(installed / cli, "--version", raw=True) != f"airk {version}":
+                raise RuntimeError("Installed airk lost its executable identity")
         suffix = ".exe" if operating_system == "windows" else ""
         forbidden = [helper, "airk-launcher" + suffix, "airk-service" + suffix,
                      "airk-index" + suffix, "airk-source" + suffix]
@@ -251,7 +251,7 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
                             *, stopped_probe=None, cli=None):
     """Explicit-index reads and two independent tokenless service-owned TLS sessions.
 
-    With a split pair's `cli` (airkctl), user commands run there and the
+    With a split pair's `cli` (airk), user commands run there and the
     pre-split runtime operations run on `binary` (airk) behind the U93 selector.
     """
     reviewed = load_fixture("installation_reviewed_fixture", "check-runtime-upgrade.py")
@@ -379,14 +379,14 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime", type=Path, required=True,
-                        help="Runtime directory: a pre-split payload or a split pair (schema 3) with airk and airkctl")
+                        help="Runtime directory: a pre-split payload or a split pair (schema 4) with airksvc and airk")
     args = parser.parse_args()
     payload = args.runtime.resolve(strict=True)
     binary = payload / ("airk.exe" if os.name == "nt" else "airk")
     if not binary.is_file():
         binary = payload / "AIRK.app/Contents/MacOS/airk"
     clients = load_fixture("installed_split_pair", "check-service-clients.py")
-    # A split pair: user commands run on its airkctl; the runtime lifecycle below
+    # A split pair: user commands run on its airk; the runtime lifecycle below
     # is the U93 interim operation set of its airk. None for a pre-split payload.
     cli = clients.split_cli(binary)
     source_pair = payload if cli is not None else None

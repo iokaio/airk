@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The evidence reads of `airkctl` (split step 3a.2c): Clap arguments and the
+//! The evidence reads of `airk` (split step 3a.2c): Clap arguments and the
 //! argument-to-tool mapping, ported verbatim from the pre-split `airk` by
 //! `scripts/dev/split_3a2c_port_evidence.py` (unformatted: `#[rustfmt::skip]`).
 //! Do not edit by hand; edit the script's inputs or its reviewed EDITS and
@@ -31,7 +31,7 @@ pub struct EvidenceOptions {
 pub struct ReplyOptions {
     /// Lean/Rich reply projection; independent of retained indexing detail.
     #[arg(long,value_parser=airk_core::reply::ReplyDetail::ALL.map(|value|value.as_str()))]
-    reply_detail: Option<String>,
+    pub(crate) reply_detail: Option<String>,
 }
 
 #[derive(clap::Args, Default, serde::Serialize)]
@@ -113,9 +113,6 @@ pub enum EvidenceCommand {
         #[command(flatten)]
         reply: ReplyOptions,
         text: Option<String>,
-        /// Configured native project binding (alias for global --service-project).
-        #[arg(long)]
-        project: Option<airk_core::service::ProjectBinding>,
         #[arg(long)]
         execute: bool,
         /// Structured request file; '-' reads bounded JSON from stdin.
@@ -186,11 +183,6 @@ pub enum EvidenceCommand {
         #[arg(long, default_value_t = 8192)]
         max_bytes: usize,
     },
-    /// Print the project's publication, freshness, coverage and job status.
-    Status {
-        #[command(flatten)]
-        reply: ReplyOptions,
-    },
     /// The tests that cover an indexed file, or one symbol it defines, and the command that runs
     /// only those (`airk_covering_tests`). Static reading; runs nothing.
     Tests {
@@ -208,7 +200,10 @@ pub enum EvidenceCommand {
         #[command(flatten)]
         reply: ReplyOptions,
         /// A name, a dotted name, or a phrase.
-        query: String,
+        #[arg(required_unless_present_any = ["args", "args_file"], conflicts_with_all = ["args", "args_file"])]
+        query: Option<String>,
+        #[command(flatten)]
+        input: crate::workbench::ReadInput,
         /// Only definition, uses or text.
         #[arg(long)]
         kind: Option<String>,
@@ -228,8 +223,10 @@ pub enum EvidenceCommand {
         #[command(flatten)]
         reply: ReplyOptions,
         /// A path, a path:line, or a symbol.
-        #[arg(required_unless_present = "change", conflicts_with = "change")]
+        #[arg(required_unless_present_any = ["change", "args", "args_file"], conflicts_with_all = ["change", "args", "args_file"])]
         target: Option<String>,
+        #[command(flatten)]
+        input: crate::workbench::ReadInput,
         /// One or two sentences saying what is to be changed.
         #[arg(long)]
         change: Option<String>,
@@ -266,7 +263,10 @@ pub enum EvidenceCommand {
         reply: ReplyOptions,
         #[command(flatten)]
         filters: SearchFilters,
-        query: String,
+        #[arg(required_unless_present_any = ["args", "args_file"], conflicts_with_all = ["args", "args_file"])]
+        query: Option<String>,
+        #[command(flatten)]
+        input: crate::workbench::ReadInput,
         #[arg(long, value_enum, conflicts_with = "semantic")]
         mode: Option<SearchMode>,
         /// Use the configured local embedding model and disk-backed vector graph.
@@ -487,8 +487,7 @@ fn only_given(value: Value) -> Value {
 /// The tool and arguments one evidence read sends.
 pub fn query(command: EvidenceCommand) -> Result<(&'static str, Value)> {
     let reply_detail = match &command {
-        EvidenceCommand::Status { reply, .. }
-        | EvidenceCommand::Tests { reply, .. }
+        EvidenceCommand::Tests { reply, .. }
         | EvidenceCommand::Find { reply, .. }
         | EvidenceCommand::Related { reply, .. }
         | EvidenceCommand::Map { reply, .. }
@@ -519,26 +518,47 @@ pub fn query(command: EvidenceCommand) -> Result<(&'static str, Value)> {
         | EvidenceCommand::Info { verification, .. }
         | EvidenceCommand::Refs { verification, .. }
         | EvidenceCommand::Context { verification, .. }
-        | EvidenceCommand::Relationships { verification, .. } => serde_json::to_value(verification)?,
+        | EvidenceCommand::Relationships { verification, .. } => {
+            serde_json::to_value(verification)?
+        }
         _ => json!({}),
     };
     let (tool, mut value) = match command {
-        EvidenceCommand::Status { .. } => ("airk_status", json!({})),
         // Phase 5.1: the agent facts for people, the same reads the agent tools and hooks make.
         EvidenceCommand::Tests { path, symbol, .. } => (
             "airk_covering_tests",
             only_given(json!({"path": path, "symbol": symbol})),
         ),
-        EvidenceCommand::Find { query, kind, path, limit, detail, .. } => (
+        EvidenceCommand::Find {
+            query,
+            kind,
+            path,
+            limit,
+            detail,
+            ..
+        } => (
             "airk_find_code",
-            only_given(json!({"query": query, "kind": kind, "path": path, "limit": limit, "detail": detail})),
+            only_given(
+                json!({"query": query, "kind": kind, "path": path, "limit": limit, "detail": detail}),
+            ),
         ),
-        EvidenceCommand::Related { target, change, purpose, deadline_ms, detail, .. } => (
+        EvidenceCommand::Related {
+            target,
+            change,
+            purpose,
+            deadline_ms,
+            detail,
+            ..
+        } => (
             "airk_related_code",
-            only_given(json!({"target": target, "change": change, "purpose": purpose,
-                "deadline_ms": deadline_ms, "detail": detail})),
+            only_given(
+                json!({"target": target, "change": change, "purpose": purpose,
+                "deadline_ms": deadline_ms, "detail": detail}),
+            ),
         ),
-        EvidenceCommand::Map { focus, .. } => ("airk_session_map", only_given(json!({"focus": focus}))),
+        EvidenceCommand::Map { focus, .. } => {
+            ("airk_session_map", only_given(json!({"focus": focus})))
+        }
         EvidenceCommand::Parse {
             text,
             execute,

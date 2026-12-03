@@ -2,15 +2,15 @@
 ; AIRK Service (split plan section 9; Phase 7). Per user, no elevation.
 ; The installer only places the fixed section 9.5 layout and hands every other
 ; step to the signed airk image's private setup role (U15, U16, U33):
-;   bin\airkctl.exe, service\airk.exe, notices\, payload-inventory.json.
+;   bin\airk.exe, service\airksvc.exe, notices\, payload-inventory.json.
 ; Predecessor removal, login startup, the retirement of an older HTTPS
 ; build's certificate trust, the install record and the install pointer
 ; belong to setup, never to this script.
 ;
 ; Build through scripts/build-local-service-installer.py, which defines:
 ;   AirkVersion, AirkPayload (the staged layout), AirkOutput, AirkArtifact,
-;   AirkInventorySHA (payload-inventory.json), AirkBinarySHA (service\airk.exe),
-;   AirkCtlBinarySHA (bin\airkctl.exe), and, for a signed build,
+;   AirkInventorySHA (payload-inventory.json), AirkBinarySHA (service\airksvc.exe),
+;   AirkCtlBinarySHA (bin\airk.exe), and, for a signed build,
 ;   AirkUninstallers (the folder of the signed uninstaller).
 #ifndef AirkVersion
   #error Build through scripts/build-local-service-installer.py
@@ -45,22 +45,22 @@ CloseApplications=no
 RestartApplications=no
 ChangesEnvironment=yes
 UninstallDisplayName=AIRK Service
-UninstallDisplayIcon={app}\service\airk.exe
+UninstallDisplayIcon={app}\service\airksvc.exe
 LicenseFile={#AirkPayload}\notices\LICENSE
 
 [Files]
 ; The checked layout contains the service and its exact optional native runtime siblings.
 Source: "{#AirkPayload}\service\*"; DestDir: "{app}\service"; Flags: ignoreversion; Check: ShouldPlacePayload
-Source: "{#AirkPayload}\bin\airkctl.exe"; DestDir: "{app}\bin"; Flags: ignoreversion; Check: ShouldPlacePayload
+Source: "{#AirkPayload}\bin\airk.exe"; DestDir: "{app}\bin"; Flags: ignoreversion; Check: ShouldPlacePayload
 Source: "{#AirkPayload}\notices\*"; DestDir: "{app}\notices"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: ShouldPlacePayload
 Source: "{#AirkPayload}\payload-inventory.json"; DestDir: "{app}"; Flags: ignoreversion; Check: ShouldPlacePayload
 ; The same bytes, extracted to {tmp} for the plan and preflight that run
 ; before any file is placed.
-Source: "{#AirkPayload}\service\airk.exe"; DestName: "airk-setup.exe"; Flags: dontcopy
+Source: "{#AirkPayload}\service\airksvc.exe"; DestName: "airk-setup.exe"; Flags: dontcopy
 Source: "{#AirkPayload}\payload-inventory.json"; DestName: "setup-payload-inventory.json"; Flags: dontcopy
 
 [Icons]
-Name: "{userprograms}\AIRK Admin"; Filename: "{app}\bin\airkctl.exe"; Parameters: "admin open"; Comment: "Open the AIRK admin pages in your browser"
+Name: "{userprograms}\AIRK Admin"; Filename: "{app}\bin\airk.exe"; Parameters: "open"; Comment: "Open the AIRK admin pages in your browser"
 
 [Code]
 const
@@ -401,11 +401,11 @@ var
   Code: Integer;
 begin
   Args := 'agents hooks ' + Action + ' --client ' + Client;
-  if not Exec(ExpandConstant('{app}\bin\airkctl.exe'), Args, '', SW_HIDE,
+  if not Exec(ExpandConstant('{app}\bin\airk.exe'), Args, '', SW_HIDE,
     ewWaitUntilTerminated, Code) then
-    Log('airkctl ' + Args + ' could not start')
+    Log('airk ' + Args + ' could not start')
   else if Code <> 0 then
-    Log('airkctl ' + Args + ' exited with ' + IntToStr(Code));
+    Log('airk ' + Args + ' exited with ' + IntToStr(Code));
 end;
 
 procedure MaintainHookEntries(const Action: String);
@@ -857,7 +857,7 @@ begin
     'Where should AIRK keep its indexes, service state, cache and logs?',
     'AIRK keeps index data and service state in one folder, and cache and logs in another. ' +
     'Choose folders that only your account uses. Index data moves later only through the ' +
-    'AIRK admin Storage page or airkctl, never by this installer.' + #13#10 + #13#10 +
+    'AIRK admin Storage page or airk, never by this installer.' + #13#10 + #13#10 +
     'If VS Code is open, update the AIRK extension to {#AirkVersion} or later first, or close ' +
     'VS Code. With an up-to-date extension, open VS Code windows release AIRK while setup ' +
     'runs and reconnect when it finishes; an older extension keeps AIRK in use or sets up ' +
@@ -886,10 +886,10 @@ begin
   if ExpandConstant('{param:NOCLIALIAS|0}') <> '0' then AliasMode := 'none'
   else if AliasOption = '' then AliasMode := 'auto';
   AliasPage := CreateInputQueryPage(DataPage.ID, 'CLI shortcut',
-    'Choose an optional short command for airkctl.',
+    'Choose an optional short command for airk.',
     'Setup checks existing commands before creating the shortcut. Choose another name ' +
     'if the command is already in use, or leave this empty for no shortcut. ' +
-    'The canonical airkctl command is always available.');
+    'The canonical airk command is always available.');
   AliasPage.Add('Shortcut name (empty means no shortcut):', False);
   if AliasMode = 'none' then AliasPage.Values[0] := ''
   else if AliasMode = 'auto' then AliasPage.Values[0] := 'rk'
@@ -1051,7 +1051,7 @@ begin
   Result := '';
   if ExpandConstant('{param:AIRKOPERATION|}') <> '' then
     Result := ExpandConstant('{param:AIRKRECOVERYIMAGE|}');
-  if Result = '' then Result := InstalledBinary('service\airk.exe', '{#AirkBinarySHA}');
+  if Result = '' then Result := InstalledBinary('service\airksvc.exe', '{#AirkBinarySHA}');
   if (not FileExists(Result)) or (CompareText(GetSHA256OfFile(Result), '{#AirkBinarySHA}') <> 0) then
     RaiseException('The exact verified retained removal image is missing or changed; preserve the original recovery folder.');
 end;
@@ -1085,9 +1085,9 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then begin
     try
-      InstalledBinary('bin\airkctl.exe', '{#AirkCtlBinarySHA}');
+      InstalledBinary('bin\airk.exe', '{#AirkCtlBinarySHA}');
       { The same operation and retained image complete after placed-image checks. }
-      InstalledBinary('service\airk.exe', '{#AirkBinarySHA}');
+      InstalledBinary('service\airksvc.exe', '{#AirkBinarySHA}');
       if ((RecoveryOperation = '') or RecoveryCompletion) and
         (RunSetup(PreflightImage(SetupOperation), SetupOperation, '') <> 0) then
         RaiseException('AIRK Service files are installed, but setup did not complete:' + #13#10 +
@@ -1104,7 +1104,7 @@ begin
       { Earlier installations setup could not remove are still installed. }
       if FileExists(ExtractFileDir(SetupOperation) + '\leftovers.txt') and (not WizardSilent) then
         MsgBox(Trim(ReadText(ExtractFileDir(SetupOperation) + '\leftovers.txt')) + #13#10 + #13#10 +
-          'Details are in the setup receipt; "airkctl service status" shows the new service.',
+          'Details are in the setup receipt; "airk service status" shows the new service.',
           mbInformation, MB_OK);
     except
       FinalizationFailed := True;

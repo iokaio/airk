@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Detached process start (split U84): the primitives the service's on-demand
-//! start uses, shared with `airkctl service start`. Moved from `airk-cli`
+//! start uses, shared with `airk service start`. Moved from `airk-cli`
 //! (`native_process.rs`, `runtime_install.rs`) by
 //! `scripts/dev/split_u84c_detached_spawn.py`.
 use std::io;
@@ -206,7 +206,7 @@ pub fn new_session(command: &mut std::process::Command) {
 }
 
 /// Wait up to `timeout` for the process `pid` to exit; `true` once it has.
-/// The process need not be a child (split step 3b.1e: `airkctl` observes the
+/// The process need not be a child (split step 3b.1e: `airk` observes the
 /// service it asked to stop). On Unix a child of this process is reaped.
 pub fn wait_for_exit(pid: u32, timeout: std::time::Duration) -> io::Result<bool> {
     #[cfg(windows)]

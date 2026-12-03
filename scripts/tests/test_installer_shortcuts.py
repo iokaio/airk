@@ -20,7 +20,7 @@ class ShortcutProcess(unittest.TestCase):
     def test_cmd_preserves_arguments_streams_and_exit_status(self):
         with tempfile.TemporaryDirectory(prefix="rk space é›ª ! ",dir=ROOT / "artifacts") as directory:
             root=Path(directory);runtime=root / "runtime";runtime.mkdir()
-            shutil.copyfile(sys.executable,runtime / "airkctl.exe")
+            shutil.copyfile(sys.executable,runtime / "airk.exe")
             for dll in Path(sys.base_prefix).glob("python*.dll"):
                 shutil.copyfile(dll,runtime / dll.name)
             name,body,_=shortcuts.portable("1.9.0","x86_64-pc-windows-msvc")

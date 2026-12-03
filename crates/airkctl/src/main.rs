@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `airkctl`: the AIRK command-line client (split plan §6). The command line
+//! `airk`: the AIRK command-line client (split plan §6). The command line
 //! lives in `airkctl::cli`; this entry point runs it over the process streams.
 use std::process::ExitCode;
 

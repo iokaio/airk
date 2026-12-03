@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `airkctl service stop|restart` (U85; split step 3b.1e-3): M19 keyed by a
+//! `airk service stop|restart` (U85; split step 3b.1e-3): M19 keyed by a
 //! fresh `RequestEpoch` key, then wait for the reported process to exit;
 //! a restart then starts the installed service (`crate::start`).
 use crate::contract::{ErrorLine, ExitClass};

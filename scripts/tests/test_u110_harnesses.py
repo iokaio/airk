@@ -108,7 +108,7 @@ class TokenlessHarnessTests(unittest.TestCase):
             {"client":"vscode","scope":"project","file":".vscode/mcp.json","format":"json","text":'{"servers":{"airk":{"type":"http","url":"http://127.0.0.1:57429/mcp","headers":{"X-AIRK-Response-Mode":"terse"}}}}'},
         ]
         projected = {**endpoint,"manual":manual}
-        fixture = SimpleNamespace(cli=Path("verified-airkctl"), open_service=lambda:(),control=Path("owned"),
+        fixture = SimpleNamespace(cli=Path("verified-airk"), open_service=lambda:(),control=Path("owned"),
             run=Mock(return_value=SimpleNamespace(stdout=json.dumps(projected))))
         transport = SimpleNamespace(read_endpoint=Mock(return_value=endpoint))
         with patch.object(LOAD.clients,"http_transport",return_value=transport):

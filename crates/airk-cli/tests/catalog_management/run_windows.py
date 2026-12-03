@@ -32,7 +32,7 @@ def main():
     for name in ("TEMP", "TMP", "CARGO_HOME", "CARGO_TARGET_DIR"):
         if not Path(environment[name]).resolve().is_relative_to(root):
             raise ValueError(f"{name} must be isolated under {root}")
-    binary = Path(environment["CARGO_TARGET_DIR"]) / "debug" / "airkctl.exe"
+    binary = Path(environment["CARGO_TARGET_DIR"]) / "debug" / "airk.exe"
     if not binary.is_file():
         raise FileNotFoundError(binary)
     environment["AIRK_TEST_CATALOG_UI_CLI"] = str(binary)

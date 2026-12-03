@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Move the detached-spawn primitives into airk-process (split U84, step 3b.1b).
 
-`airkctl service start` must start `airk` detached exactly as the service's
+`airk service start` must start `airk` detached exactly as the service's
 own on-demand start does, and may link only airk-core, airk-process and
 airk-ipc. This script moves, verbatim:
 
@@ -72,7 +72,7 @@ def main():
     module = (
         "// SPDX-License-Identifier: Apache-2.0\n"
         "//! Detached process start (split U84): the primitives the service's on-demand\n"
-        "//! start uses, shared with `airkctl service start`. Moved from `airk-cli`\n"
+        "//! start uses, shared with `airk service start`. Moved from `airk-cli`\n"
         "//! (`native_process.rs`, `runtime_install.rs`) by\n"
         "//! `scripts/dev/split_u84c_detached_spawn.py`.\n"
         "use std::io;\n\n"

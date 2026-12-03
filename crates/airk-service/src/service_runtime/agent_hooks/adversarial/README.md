@@ -80,7 +80,7 @@ A rewrite *during* one hook call (between the case's read and its delivery) cann
 
 - `AIRK_ADVERSARIAL_ONLY=<id>[,<id>]` runs only those scenarios. It also runs a case file that is skipped, so a skipped control can be checked.
 - `AIRK_ADVERSARIAL_DEBUG=1` prints each scenario's enabled prompt detectors, extracted clues and replies.
-- `AIRK_ADVERSARIAL_PROBE="find --kind uses name|search --mode lexical --language csharp word"` runs those `airkctl` evidence reads on the scenario's index before the events and prints the raw replies.
+- `AIRK_ADVERSARIAL_PROBE="find --kind uses name|search --mode lexical --language csharp word"` runs those `airk` evidence reads on the scenario's index before the events and prints the raw replies.
 
 ## Switch isolation
 

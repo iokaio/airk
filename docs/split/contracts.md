@@ -32,7 +32,7 @@ the current contract sources and the [generation pilot](../simplify/contract-gen
 | C1 | Pure Core types moved from kernel/service client | §1 | — |
 | C2 | I1 method and response variants, typed `not_yet_served` arms | §2.2–2.3 | C1 |
 | C3 | I1 request journal, receipts, window plane, events, launch code | §2.4–2.8 | C2 |
-| C4 | I2 `airkctl` command, output, exit, version, session v2 (+U47 pilot) | §3 | C3 |
+| C4 | I2 `airk` command, output, exit, version, session v2 (+U47 pilot) | §3 | C3 |
 | C5 | I3 admin HTTP contract (+U47); **gated on the security review** | §4 | C3, C4 |
 | C6 | I4 install pointer and record, setup operation, role admission | §5 | C4 |
 | C7 | Artifact receipts and release catalog | §9 | C6 |
@@ -46,7 +46,7 @@ the current contract sources and the [generation pilot](../simplify/contract-gen
 | Inventory | |
 |---|---|
 | Owner | `airk-core` (new leaf modules; previous owners re-export) |
-| Consumers | Service (`usage_client`, `service_frontend`, `airk-kernel`); later `airkctl` and `airk-ipc` |
+| Consumers | Service (`usage_client`, `service_frontend`, `airk-kernel`); later `airk` and `airk-ipc` |
 | Surfaces | Rust library only; serialized forms appear inside I1 responses |
 | Authorization | None (vocabulary, not operations; conformance P1–P9 not applicable, as in `service_records/CONTRACT.md` [V]) |
 | Version / unknown fields | Field names, order, serde tags unchanged; `deny_unknown_fields` kept where present today |
@@ -58,16 +58,16 @@ the current contract sources and the [generation pilot](../simplify/contract-gen
 | Lands in | C1, as a structural move: kernel/service keep `pub use` re-exports, so no consumer changes |
 
 Option A is decided (P0 decisions): the query client, `Backend`, status cache
-and channel pool stay in the service, and `airkctl` reads through I1. C1
-therefore moves only what crosses I1 or what `airkctl` must run itself.
+and channel pool stay in the service, and `airk` reads through I1. C1
+therefore moves only what crosses I1 or what `airk` must run itself.
 
 | Type or function | From | To | Reason | Mark |
 |---|---|---|---|---|
-| `usage_page::{Part, Record, Page, page, scoped_page, assemble}` | `airk-kernel/src/usage_page.rs` (332 lines; serde, sha2, core only) | `airk_core::usage_page`; kernel `pub use` | `airkctl` reassembles paged settings/usage reads (`usage_client.rs:38,293,315`); it cannot link the kernel (U27) | [V] source; [P] destination |
+| `usage_page::{Part, Record, Page, page, scoped_page, assemble}` | `airk-kernel/src/usage_page.rs` (332 lines; serde, sha2, core only) | `airk_core::usage_page`; kernel `pub use` | `airk` reassembles paged settings/usage reads (`usage_client.rs:38,293,315`); it cannot link the kernel (U27) | [V] source; [P] destination |
 | `RootScope`, `RootResolution`, `RootObservation` result shapes | `service_frontend.rs:9-44` | `airk_core::service_resolution` | Become the M1 response; resolution behavior stays in the service | [V] location; [I] exact field set |
-| Credential record parse/verify (pure part of `http_endpoint::CredentialStore::authenticate`) | `http_endpoint` | `airk_core::service_http` | Agent credential helper (plan §6.3 exception 3) runs in `airkctl` without the service crate; the file read stays an `airkctl` adapter | [I] needs a read of the store to separate pure from I/O |
+| Credential record parse/verify (pure part of `http_endpoint::CredentialStore::authenticate`) | `http_endpoint` | `airk_core::service_http` | Agent credential helper (plan §6.3 exception 3) runs in `airk` without the service crate; the file read stays an `airk` adapter | [I] needs a read of the store to separate pure from I/O |
 | Already in Core, import path only | `NativeRead`, `SettingsView`, `ReportFormat` (re-exported by `airk_mcp::local`), `ReadAttemptBudget` | — | Class 5 | [V] |
-| Not Core | `NativeReadFailure`, `fresh_incarnation()` → `airk-ipc` (Phase 2 G4); `ReadAttemptContext` stays MCP; `refusal_guidance` text → `airkctl` rendering; `StatusReceipt` deferred (no non-service consumer under Option A) | — | No OS behavior or runtime objects in Core | [V] per dependencies.md A2/A3 |
+| Not Core | `NativeReadFailure`, `fresh_incarnation()` → `airk-ipc` (Phase 2 G4); `ReadAttemptContext` stays MCP; `refusal_guidance` text → `airk` rendering; `StatusReceipt` deferred (no non-service consumer under Option A) | — | No OS behavior or runtime objects in Core | [V] per dependencies.md A2/A3 |
 
 Golden rule for C1: the moved serializations reproduce `fixtures/wire/usage_page.json`
 byte for byte, and the existing `catalog_receipt.json` and `session_frames.json`
@@ -80,10 +80,10 @@ tests still select and pass.
 | Inventory | |
 |---|---|
 | Owner | `airk-core::service` (`ControlMethod`, `ControlResponse`, request/response records); transport `airk-ipc` after Phase 2 |
-| Consumers | `airkctl` (one-shots and session), the admin dispatcher (in-process, same handlers), `airk` composition root |
+| Consumers | `airk` (one-shots and session), the admin dispatcher (in-process, same handlers), `airk` composition root |
 | Surfaces | Owner pipe only. The operation table (§4.3) decides which methods the session relay and `/admin` may reach |
 | Authorization | Same OS user by owner/peer check [V `require_owner_private`, `caller_identity`]; per-method rules below; checkpoint admission unchanged (`runtime_upgrade_in_progress`, `service_runtime.rs:157-185` [V]) |
-| Version | `PROTOCOL_VERSION = 1` kept [P]: additions are new variants. `airk`/`airkctl` keep exact pair equality (plan §4.2): `Health.version` equals the client version and `Health.executable_sha256` equals the I4 record's `airk` digest, checked before any mutation |
+| Version | `PROTOCOL_VERSION = 1` kept [P]: additions are new variants. `airksvc`/`airk` keep exact pair equality (plan §4.2): `Health.version` equals the client version and `Health.executable_sha256` equals the I4 record's `airk` digest, checked before any mutation |
 | Unknown fields | `deny_unknown_fields` on every new record and enum, as today [V `service.rs:122,430,503`]. Unknown variant → request refused before dispatch |
 | Limits | One request per connection, request read deadline 5 s [V `service_runtime.rs:138`]; default frame ≤ `MAX_FRAME_BYTES` 65,536 both ways [V `service.rs:14`, `local_ipc.rs:257,291`]; per-method raised budgets in §2.8 |
 | Deadlines | Client deadlines 5/10/20/30 s and `registry_busy` retry ≤ 6 within 3 s [V dependencies.md A2, `service_runtime.rs:808-871`]; long reads carry `ReadAttemptBudget` |
@@ -105,32 +105,32 @@ current classes, `session_commands.rs:102` [V]).
 
 | # | Method { request fields } | Response { fields } | Wraps | Adm. | Idempotency |
 |---|---|---|---|---|---|
-| M1 [3c.1: binding and registration; 3c.4c: catalog session, served; amended] | `ResolveProject { target: Binding{project} \| Registration{root, data_root, collection} \| Catalog{request: ScopedConnectRequest} }` (absolute paths; `airkctl` supplies `data_root`, by default the install record's `locations.data`, U39) | `Resolved { registration }` | `service_frontend::saved` :444 (read-only registry lookup; `planned_registration` for a registration); `service_frontend::resolve_scoped` :287 for a catalog session (the `CatalogDetail` read and its readiness checks; the index's backing project, as the CLI resolved it before `tools shell`; a session that does not resolve answers `RegistrationRefused { message }` with the CLI's error chain, since the reason is the user's next step); the service never starts or elects another. `RootScope{root}` and the `observation`/`planned` fields land with their first caller, `runtime source-scope`'s consumer (Phase 6; no `airkctl` command, commands.md); `init` needs only M4 (3c.4) | R | Read |
+| M1 [3c.1: binding and registration; 3c.4c: catalog session, served; amended] | `ResolveProject { target: Binding{project} \| Registration{root, data_root, collection} \| Catalog{request: ScopedConnectRequest} }` (absolute paths; `airk` supplies `data_root`, by default the install record's `locations.data`, U39) | `Resolved { registration }` | `service_frontend::saved` :444 (read-only registry lookup; `planned_registration` for a registration); `service_frontend::resolve_scoped` :287 for a catalog session (the `CatalogDetail` read and its readiness checks; the index's backing project, as the CLI resolved it before `tools shell`; a session that does not resolve answers `RegistrationRefused { message }` with the CLI's error chain, since the reason is the user's next step); the service never starts or elects another. `RootScope{root}` and the `observation`/`planned` fields land with their first caller, `runtime source-scope`'s consumer (Phase 6; no `airk` command, commands.md); `init` needs only M4 (3c.4) | R | Read |
 | M2 [landed: `airk_core::service`, fixture `fixtures/split/i1/control_methods.json`] | `ToolsCatalog { detail: List{schemas: bool} \| Help{tool}, combined?: CombinedConnectRequest }` (3a.2d: a combined session's catalog, served after the session resolves) | `ToolsCatalog { document: String }`: the exact pretty JSON text `tools list --json` / `tools help --json` printed, carried as text so a client keeps the help document's field order (list documents are key-sorted values); an unknown tool → `unknown_tool` | `tools::inspect_catalog` `tools.rs:225`; `airk_mcp::unified::tools` | R | Read |
 | M3 [contract landed 3a.2a: `airk_core::service`, group `tools_call` in `fixtures/split/i1/control_methods.json`] | `ToolsCall { tool, arguments: Map, selection: Unselected \| Project{binding} \| Catalog{request: ScopedConnectRequest} \| Combined{request: CombinedConnectRequest, project_ids?, index_ids?, member_availability?} (3a.2d; the service adds the narrowing defaults to the arguments and refuses a conflicting argument): Terse \| Full, usage_client }`. Without a catalog session the help tool is answered in process before any resolution, as `main.rs:1536` does (`Unselected` serves only it; another tool fails `project binding required`). `Window{..}` with W4 (3f), `Admin` (a unit selection, `"admin"`; the calling admin session's A2 grant, resolved only by the admin plane; on the pipe `admin_scope_not_granted`; amended Phase 5b). No `read_budget`: the service runs the CLI's own call path, whose per-exchange `ReadAttemptBudget` and selection-admission retry stay inside `project_client` unchanged | `ToolResult { result: Value }` (the complete unified envelope the CLI printed) or `ToolCallFailed { message }` (the CLI's `operation_failed` message, full error chain ≤ 4,096 characters) | `tools::run_remote_selected` :391 with `public_project_backend` :435, `RemoteSession::call` (response-mode insertion, `remote::call_observed`); `Catalog` via `service_frontend::resolve_scoped` :287; status cache `project_client.rs:756` | R | Read; read-retry rules unchanged |
-| N1 [contract landed 3c.5c-1; amended] | `UsageDocument { project, catalog?: ScopedConnectRequest, read: Settings{view} \| ValidateSettingsFile{view, path} \| Report{days, format} \| ReportFile{days, format, price_scenario_path} \| Policy }`: one complete document instead of per-page scoped reads, so the CLI's pager and reassembly (`usage_client::collect_selected`) run once, in the service, unchanged, and `airkctl` mirrors nothing; paths absolute | `UsageDocument { document }` (the value `airk` printed; a CSV or Markdown report is a string) or `UsageReadFailed { message, native? }` (error chain ≤ 4,096 characters; `native` is a failed native read's complete result, which `airk` printed on stdout before its error line) | `usage_client::{settings_selected, validate_settings_file_selected, render_selected, render_file_selected}` and the `UsagePolicy` read (`main.rs:1799`) | R | Read |
-| M4a [served 3c.4b; amended] | `PlanRegistration { root, data_root, collection, storage: Planned \| Existing }` (absolute paths; `airkctl` supplies `data_root` as for M1, U39; `Planned` for `init`/`service prepare-registration`, `Existing` for `service register`, as the CLI chose) | `RegistrationPlan { registration }`, or `RegistrationRefused { message }` (full error chain ≤ 4,096 characters, as the CLI's `operation_failed` line) | `service_registration::prepare` :7 (`planned_registration`); `service_projects::registration` | R | Read |
+| N1 [contract landed 3c.5c-1; amended] | `UsageDocument { project, catalog?: ScopedConnectRequest, read: Settings{view} \| ValidateSettingsFile{view, path} \| Report{days, format} \| ReportFile{days, format, price_scenario_path} \| Policy }`: one complete document instead of per-page scoped reads, so the CLI's pager and reassembly (`usage_client::collect_selected`) run once, in the service, unchanged, and `airk` mirrors nothing; paths absolute | `UsageDocument { document }` (the value `airk` printed; a CSV or Markdown report is a string) or `UsageReadFailed { message, native? }` (error chain ≤ 4,096 characters; `native` is a failed native read's complete result, which `airk` printed on stdout before its error line) | `usage_client::{settings_selected, validate_settings_file_selected, render_selected, render_file_selected}` and the `UsagePolicy` read (`main.rs:1799`) | R | Read |
+| M4a [served 3c.4b; amended] | `PlanRegistration { root, data_root, collection, storage: Planned \| Existing }` (absolute paths; `airk` supplies `data_root` as for M1, U39; `Planned` for `init`/`service prepare-registration`, `Existing` for `service register`, as the CLI chose) | `RegistrationPlan { registration }`, or `RegistrationRefused { message }` (full error chain ≤ 4,096 characters, as the CLI's `operation_failed` line) | `service_registration::prepare` :7 (`planned_registration`); `service_projects::registration` | R | Read |
 | M4b [served 3c.4b; amended] | `PrepareStorage { project: ProjectBinding }` (the binding the CLI's `--project` named; the registry supplies the reservation) | `StoragePrepared { registration }` or `RegistrationRefused { message }`; no `created` flag (the canonical function does not observe it) | `service_registration::prepare_storage` :13 | M, X | Idempotent: a repeat finds the storage and answers the same registration |
 | M5 [served 3c.3b] | `ClientRequestPrepare { caller, key: RequestKey, request: ControlMethod (Enqueue \| ConfigureProject only) }` | `ClientRequestPrepared { nonce, project, kind, duplicate: bool }` | `request_journal::prepare_keyed` over `persist_locked` (journal owner `request_journal.rs`; epoch acquisition and key generation move to the client, §2.4) | M | Keyed (§2.4) |
 | M6 [served 3c.3b] | `ClientRequestList {}` | `ClientRequests { pending: [Pending{nonce, project, kind}], capacity }` | `request_journal::list` | R | Read |
 | M7 [served 3c.3b] | `ClientRequestSubmit { nonce }` | existing `Job { job }` or `Failure { code }` | `request_journal::saved` + `check_receipt` (crossed-receipt check kept) | M | Keyed by the saved key |
 | M8 [served 3c.3b] | `ClientRequestForget { nonce }` | `ClientRequestForgotten { nonce, existed }` | `request_journal::forget_existed` | M | Absent → `existed:false` |
-| M9 [served 3c.5b; amended] | `PrepareConfiguration { project, draft: ConfigurationDraft }`: the typed `configure --file` draft, now owned by `airk_core::service_configuration` (moved from `airk-cli`'s `Draft` by `scripts/dev/split_3c5a_configuration_draft.py`, same JSON), so `airkctl` builds the `usage` drafts without a mirror; paths are absolute | `ConfigurationPrepared { request: ConfigurationRequest }` or `ConfigurationRefused { message }` (the CLI's error chain, ≤ 4,096 characters) | `service_configuration::prepare` :175 | R | No effect |
+| M9 [served 3c.5b; amended] | `PrepareConfiguration { project, draft: ConfigurationDraft }`: the typed `configure --file` draft, now owned by `airk_core::service_configuration` (moved from `airk-cli`'s `Draft` by `scripts/dev/split_3c5a_configuration_draft.py`, same JSON), so `airk` builds the `usage` drafts without a mirror; paths are absolute | `ConfigurationPrepared { request: ConfigurationRequest }` or `ConfigurationRefused { message }` (the CLI's error chain, ≤ 4,096 characters) | `service_configuration::prepare` :175 | R | No effect |
 | M10 [served 3c.5d; amended] | `ModelCatalog {}` (the command takes no CPU argument; the kernel inspects the host) | `ModelCatalog { document: Value }` (≈4.5 KiB; the default frame), or `UsageReadFailed { message }` with the error chain | `airk_retrieval::model_catalog::inspect_catalog` :260; `bundled_assets::manifest` :72 | R | Read |
-| M11 [served 3d; amended] | `ExplorerOffline { operation: DraftSearch \| DraftStrategy \| DraftPlan \| SuggestView \| ValidateDraft \| ListTemplates \| GetTemplate \| ProposalStatus, arguments: Map, document?: Value, project?: ProjectBinding }` (`document` is the draft `proposal-status` read; `project` the `--service-project` a draft falls back to; the service supplies the clock) | `ExplorerOffline { result }` or `ExplorerOfflineFailed { message }` (error chain ≤ 4,096 characters); `airkctl` writes the result to the new `--output-file` (U79) as `airk` wrote `--output` | `airk_mcp::explorer_offline::{draft :187, validate_draft :234, list_templates :256, get_template :298, proposal_status :329}` | R | Pure |
+| M11 [served 3d; amended] | `ExplorerOffline { operation: DraftSearch \| DraftStrategy \| DraftPlan \| SuggestView \| ValidateDraft \| ListTemplates \| GetTemplate \| ProposalStatus, arguments: Map, document?: Value, project?: ProjectBinding }` (`document` is the draft `proposal-status` read; `project` the `--service-project` a draft falls back to; the service supplies the clock) | `ExplorerOffline { result }` or `ExplorerOfflineFailed { message }` (error chain ≤ 4,096 characters); `airk` writes the result to the new `--output-file` (U79) as `airk` wrote `--output` | `airk_mcp::explorer_offline::{draft :187, validate_draft :234, list_templates :256, get_template :298, proposal_status :329}` | R | Pure |
 | M12 | `ExplorerHandoff { handoff_id }` | `ExplorerHandoff { handoff: Value }` | Today `unified_mcp::call_explorer` :1049 (window pipe); after C3 reads the W8 store (P0 decision: handoffs flow through the window session) | R | Read |
-| M13 [amended U88: not added] | — (recent pages use the existing `Logs { limit }`) | `Logs { page }` | `service_logs::recent` :496 for recent; `--all`/`--raw` stay local reads in `airkctl` through `airk_core::service_logs` (U86), never over IPC | R | Read |
-| M14 [amended 3b.2: the CLI's own inputs] | `RecordClientError { operation, input }` (`input` is the `{code, detail}` JSON text, ≤ 16 KiB; request budget 128 KiB for escaping) | `ClientErrorRecorded` | `service_logs::record_client_error` `raw.rs:122`, unchanged; while the service is down `airkctl` runs the private role `record-error`, which appends through the same writer (U75). No nonce/dedup: the canonical function has none | M | Append |
+| M13 [amended U88: not added] | — (recent pages use the existing `Logs { limit }`) | `Logs { page }` | `service_logs::recent` :496 for recent; `--all`/`--raw` stay local reads in `airk` through `airk_core::service_logs` (U86), never over IPC | R | Read |
+| M14 [amended 3b.2: the CLI's own inputs] | `RecordClientError { operation, input }` (`input` is the `{code, detail}` JSON text, ≤ 16 KiB; request budget 128 KiB for escaping) | `ClientErrorRecorded` | `service_logs::record_client_error` `raw.rs:122`, unchanged; while the service is down `airk` runs the private role `record-error`, which appends through the same writer (U75). No nonce/dedup: the canonical function has none | M | Append |
 | M15a [served 3e.2; added] | `AgentEndpoint {}` (`agents endpoint`) | `AgentEndpoint { endpoint }` or `AgentRefused { message }` | `http_commands::endpoint` :139 (the service's own `Health` and `HttpEndpoint`, then `check_endpoint` against the installation binding), split as `endpoint_at(control)` | R | Read |
 | M15 [served 3e.2; amended] | `AgentConnectionInfo { connection_id }` (`agents info`) | `AgentConnectionInfo { connection }` (no token) or `AgentRefused { message }` | `http_commands::existing_connection` :156, split as `existing_connection_at(control, id)` | R | Read |
 | M16 [served 3e.4; amended] | `AgentConnectionOwnership { connection_id }` (`agents list`; the predecessor-cleanup purpose stays with the setup role) | `AgentConnectionOwnership { result: Value }` (the CLI's reply without `active`) or `AgentRefused { message }` | `http_commands::lookup_connection` :250, split as `lookup_connection_at(control, id)` without the selected-runtime and staged-selection checks | R | Read |
-| M17 [amended 3e.5: not added] | — (`service trust inspect\|install\|remove` run locally) | — | `http_commands::trust`: all three actions read only `<control>/http-1` and the OS trust store, so `airkctl` runs them offline (U75, §3.9) with the same receipt engine and OS adapter, moved to `airk_process::cert_trust` and `airk_ipc::private_record` by `scripts/dev/split_u90b_cert_trust.py` (U90). Differences from `airk runtime http-trust`: the namespace is the endpoint descriptor's own (not the registry incarnation), install no longer requires live `Health`, and the active-issuer guard checks the owner-only control root and the saved rotation phase instead of the install layout and the full rotation record | — | — |
-| M18 [contract 3e.5: `Status` only; amended] | `HttpIssuerRotation { action: Status }` (`service issuer-rotation status`) | `HttpIssuerRotation { result: Value }` or `HttpIssuerRotationRefused { message }` | `http_endpoint::rotation::output` (moved from `http_rotation.rs` by `scripts/dev/split_u90b_cert_trust.py`), the `--action status` document. Not served: `Prepare` (install lock, managed policy, pending activation, settled lifecycle and selected-runtime checks need the install record, Phase 7) and `Commit` (the service would stop and restart itself; needs the U85 restart path); `TrustNew`, `Abort` and `Finalize` change OS trust and stay local to the CLI (U75) but need `TlsIdentity` and the rotation record, which `airkctl` cannot link yet | R | Read |
-| M19 [split-native, U85; lands 3b.1e] | `Lifecycle { action: Stop \| Restart, caller: Incarnation, key: RequestKey }`; the key comes from `RequestEpoch` as every keyed mutation's does | `LifecycleAccepted { record: LifecycleRecord, service_instance, process_id }` | The existing lifecycle ledger (`airk-store` `begin_lifecycle`/`advance_lifecycle`, unchanged format) with `LifecycleRequest { caller, key, action, expected_instance: this instance, runtime: this executable's digest, manager: false }`; the drain path advances Draining → Complete (Stop) or → Starting (Restart); the next admitted start completes a pending record, including one left by a crashed predecessor. `airkctl` waits for `process_id` to exit, then Restart runs `service start`. OS-manager ownership and forced stop: Phase 7 | M, X | Keyed by `(caller, key)`; a replay returns the same record |
+| M17 [amended 3e.5: not added] | — (`service trust inspect\|install\|remove` run locally) | — | `http_commands::trust`: all three actions read only `<control>/http-1` and the OS trust store, so `airk` runs them offline (U75, §3.9) with the same receipt engine and OS adapter, moved to `airk_process::cert_trust` and `airk_ipc::private_record` by `scripts/dev/split_u90b_cert_trust.py` (U90). Differences from `airk runtime http-trust`: the namespace is the endpoint descriptor's own (not the registry incarnation), install no longer requires live `Health`, and the active-issuer guard checks the owner-only control root and the saved rotation phase instead of the install layout and the full rotation record | — | — |
+| M18 [contract 3e.5: `Status` only; amended] | `HttpIssuerRotation { action: Status }` (`service issuer-rotation status`) | `HttpIssuerRotation { result: Value }` or `HttpIssuerRotationRefused { message }` | `http_endpoint::rotation::output` (moved from `http_rotation.rs` by `scripts/dev/split_u90b_cert_trust.py`), the `--action status` document. Not served: `Prepare` (install lock, managed policy, pending activation, settled lifecycle and selected-runtime checks need the install record, Phase 7) and `Commit` (the service would stop and restart itself; needs the U85 restart path); `TrustNew`, `Abort` and `Finalize` change OS trust and stay local to the CLI (U75) but need `TlsIdentity` and the rotation record, which `airk` cannot link yet | R | Read |
+| M19 [split-native, U85; lands 3b.1e] | `Lifecycle { action: Stop \| Restart, caller: Incarnation, key: RequestKey }`; the key comes from `RequestEpoch` as every keyed mutation's does | `LifecycleAccepted { record: LifecycleRecord, service_instance, process_id }` | The existing lifecycle ledger (`airk-store` `begin_lifecycle`/`advance_lifecycle`, unchanged format) with `LifecycleRequest { caller, key, action, expected_instance: this instance, runtime: this executable's digest, manager: false }`; the drain path advances Draining → Complete (Stop) or → Starting (Restart); the next admitted start completes a pending record, including one left by a crashed predecessor. `airk` waits for `process_id` to exit, then Restart runs `service start`. OS-manager ownership and forced stop: Phase 7 | M, X | Keyed by `(caller, key)`; a replay returns the same record |
 | M20 [served 3e-m20; amended, U80] | `AbandonLifecycle { id: Sha256Digest }` | `LifecycleAbandoned { record }` | `lifecycle::abandon` :86's rule on the control-root ledger (`airk-store` `lifecycle_by_id`, `advance_lifecycle`, unchanged format); a record this instance is draining is refused `lifecycle_request_in_progress`, an unknown id `lifecycle_request_unknown` | M | Already terminal → same record [V :91-96] |
 | M21 | (U101) `LoginStartup { action: Status \| Install \| Uninstall }` | `LoginStartup { login: LoginStartupStatus }` (Windows; elsewhere `supported: false`) | `commands.rs:288-328`, `install_login_startup` :872, `stop_login` `runtime_install.rs:2634`, `ServiceManager::plan/status/start` | R / M, X | Install/uninstall converge [I] |
 | M22 | (U100) `StorageInventory {}` | `StorageInventory { inventory }`: the install record's five locations in order, sizes, reviewed purge rule each (`airk_core::storage_admin`) | `inventory::inventory` :110 | R | Read |
-| M24 | `FolderBrowse { path?, show_hidden?, after? }` | `FolderListing { listing }` (`airk_core::folder_browse`): the folders in `path` (never files; links and junctions listed, never entered, and a path through one, or with `.`/`..`, is refused), or without a path the starting list (drives, home, the installation's data location); at most 200 entries and 48 KiB per page, continued after the last name; marks for installation locations and index roots; failure codes `folder_not_found`, `folder_not_a_folder`, `folder_link_not_followed`, `folder_not_readable`, `folder_path_not_absolute`, `folder_request_invalid`. Admin row `files.browse`, `airkctl folders` | `service_runtime/folders.rs` | R | Read |
+| M24 | `FolderBrowse { path?, show_hidden?, after? }` | `FolderListing { listing }` (`airk_core::folder_browse`): the folders in `path` (never files; links and junctions listed, never entered, and a path through one, or with `.`/`..`, is refused), or without a path the starting list (drives, home, the installation's data location); at most 200 entries and 48 KiB per page, continued after the last name; marks for installation locations and index roots; failure codes `folder_not_found`, `folder_not_a_folder`, `folder_link_not_followed`, `folder_not_readable`, `folder_path_not_absolute`, `folder_request_invalid`. Admin row `files.browse`, `airk folders` | `service_runtime/folders.rs` | R | Read |
 | — | Setup review refusals (`CatalogIndexSetupDraft`, 1.8.33) | A review that refused its folders answers `Failure { code }` with `index_setup_path_missing`, `index_setup_paths_overlap`, `index_setup_storage_occupied`, `index_setup_path_redirected`, `index_setup_path_not_a_folder` or `index_setup_alias_unavailable` (`catalog_index_setup_control::setup_refusal`) instead of the generic `invalid_registry_request` | `catalog_index_setup_control.rs` | R | Read |
 | — | Setup creates the index set (`CatalogIndexSetupApply`, 1.8.34, U103) | Completing a setup also creates one index set named after the index, with a whole-source `subtree` membership for every source root, in the same registry transaction. The set ID is `QueryProjectId::from_identity(operation_id)`, so an exact retry finds it. `IndexSetupReceipt` and every persisted format are unchanged (rows in existing tables). An index that predates this has no set: `catalog.preview`/`catalog.apply` with `create_project` and `set_membership` make it readable (Admin "Make readable") | `airk-store` `catalog/setup.rs` | R | Mutation |
 | — | Installed first start (1.8.32/1.8.33) | An admitted start (`serve_admitted`) on a control root without a catalog runs fresh Genesis before the lifecycle and stop checks; an interrupted Genesis completes on the next admitted start. A root already used without a catalog fails the start with `catalog_genesis_refused`; a Genesis that could not run now fails it with `catalog_genesis_failed` | `service_runtime/first_start.rs` | — | — |
@@ -158,7 +158,7 @@ Existing methods reused unchanged: `Health`, `Shutdown`, `Register`,
    every new variant explicitly (`console_method_not_reviewed` [P]).
 4. `not_yet_served.json` lists every unserved variant; a test sends each to an
    in-process service. A handler step moves its row to its own fixture.
-5. I2 maps `not_yet_served` to exit 5; `airkctl version` omits the capability
+5. I2 maps `not_yet_served` to exit 5; `airk version` omits the capability
    until the handler lands (§3.5).
 
 ### 2.4 Request journal, acceptance and receipt recovery (C3)
@@ -179,7 +179,7 @@ stay byte-for-byte (it already lives in the service's control directory, so
 no `airk-state/1` format changes); only the writer moves into the service
 behind M5–M8.
 
-1. The client (`airkctl`, the session, or the admin handler on the browser's
+1. The client (`airk`, the session, or the admin handler on the browser's
    behalf) obtains `(namespace, epoch)` with `RequestEpoch` and generates
    `caller` and `nonce` with `airk_ipc::fresh_incarnation()`. The browser never
    holds a key: the admin handler generates it server-side (§4.1, "no durable
@@ -200,7 +200,7 @@ behind M5–M8.
 | Duplicate key, same arguments | M5 `duplicate:true`; `Enqueue` returns the same job [V] | Same request | None |
 | Same key, different arguments | M5 `client_request_key_conflict`; `Enqueue`/`ConfigureProject` `KeyConflict` [V wire spelling, `service_management.rs:500` formats `JobError` with `Debug`] | Refused; the original is unchanged | Fail closed; show the original by receipt |
 | Receipt pruned / epoch rotated | `RequestReceipt.expired:true`; submit `KeyExpired` [V spelling as above] | **Unknown** | Report unknown; never replay |
-| Journal full (64) | M5 `client_request_journal_full` | Refused | Inspect and forget (`airkctl service requests …`) |
+| Journal full (64) | M5 `client_request_journal_full` | Refused | Inspect and forget (`airk service requests …`) |
 
 Rules fixed by `request_recovery.json` [P]:
 
@@ -241,7 +241,7 @@ an injected clock.
 [contract landed 3f.1: `airk_core::service` W1–W8 and M12 variants, `WindowLease` (redacting `Debug`), `WindowScopeSelection`, `AssistanceWindow`, `AssistanceDraft`, `ToolSelection::Window`; every pipe frame of `window_plane.json` is checked by `wire_fixture_tests::window_plane_pipe_frames_are_exact_i1_frames`.]
 
 A window identity is owned by the service, not claimed by the extension. The
-lease is a secret held only in `airkctl session` memory; it never appears in a
+lease is a secret held only in `airk session` memory; it never appears in a
 session frame, on stdout or in logs [P].
 
 | # | Method { request } | Response { fields } | Rules |
@@ -339,7 +339,7 @@ Valid while `now < issued + 60000`. Unknown, expired, used, evicted, padded,
 short or empty codes all get `admin_launch_code_invalid`. A1 takes no fields
 (an unknown field is refused before dispatch). Neither the code nor its digest
 appears in logs, `Debug` output or errors; the code appears only in the A1
-reply, in the one-shot `airkctl admin url|open` URL fragment and in the §4.5
+reply, in the one-shot `airk admin url|open` URL fragment and in the §4.5
 exchange body.
 
 **A2 (amendment, Phase 5b; §4.6, U77).** `AdminScopeGrant { selection:
@@ -355,7 +355,7 @@ grant in memory to the calling session and service instance. `expires_at_ms`
 is the session's current expiry; logout, expiry, eviction and restart drop
 the grant, and a failed check leaves the previous one. The pipe has no admin
 session: `AdminScopeGrant` → `admin_session_required`; the metadata relay
-refuses it (`console_method_not_reviewed`) and `airkctl session`'s `control`
+refuses it (`console_method_not_reviewed`) and `airk session`'s `control`
 relay refuses it by method. Reads under a W4 grant are served (§2.5
 amendment, step S1b). Each stored A2 grant now carries an in-memory
 selection authority (step S2a): a fresh nonce registered live with the
@@ -404,7 +404,7 @@ absent. Every consumer refuses the new values until its step lands.
 | Descriptions | `airk_core::index_catalog` | `IndexDefinition.description`, `QueryProject.description`: `default` + `skip_serializing_if`, ≤ 1 KiB, not blank, no control characters except `
 ` | Served (step 2): loaded from `catalog_descriptions` only when that table exists |
 | `CatalogOperation::SetIndexDescription` / `SetProjectDescription` | `airk_core::catalog_management` | `{operation, id, expected_definition_revision, description: string\|null}`; no typed confirmation, no worker drain, no authority fence | Served (step 2): fenced by `expected_definition_revision` (bumps it; tombstoned index refused); the first `Some` installs the layer, `null` clears and never installs it |
-| `ControlMethod::AgentConnectionDefaults` → `ControlResponse::AgentConnectionDefaults` | `airk_core::service` | `{connection_id, expected_defaults_revision, index_ids?, index_set_ids?, agent_choice?}` (typed ids; `null` refused) → `{connection_id, open: OpenConnectionState}`; group `agent_connection_defaults` in `control_methods.json`; metadata relay `console_method_not_reviewed` | Step 5: served; I3 row `agents.connection_defaults` (surfaces pipe, airkctl, session) so the Explorer session relays it |
+| `ControlMethod::AgentConnectionDefaults` → `ControlResponse::AgentConnectionDefaults` | `airk_core::service` | `{connection_id, expected_defaults_revision, index_ids?, index_set_ids?, agent_choice?}` (typed ids; `null` refused) → `{connection_id, open: OpenConnectionState}`; group `agent_connection_defaults` in `control_methods.json`; metadata relay `console_method_not_reviewed` | Step 5: served; I3 row `agents.connection_defaults` (surfaces pipe, airk, session) so the Explorer session relays it |
 | `ControlMethod::ToolsCatalog.connection_id` | `airk_core::service` | optional `connection_id` (`default` + `skip_serializing_if`, `null` refused; cases in `control_methods.json`): the open connection's catalog, `airk_mcp::open::catalog(agent_choice)`; never with `combined` (`invalid_tool_catalog_selection`) | Step 5: served |
 | Refusal codes | `airk_core::service_http::open_refusal` | `agent_scope_choice_disabled`, `agent_default_scope_unset`, `scope_name_ambiguous`, `scope_name_unknown`; step 5 adds `agent_scope_too_large` (> 32 indexes after expansion), `agent_connection_not_open`, `agent_defaults_conflict`, `list_cursor_expired` | Step 5: used by M3 and `AgentConnectionDefaults`; the service also answers `agent_selection_capacity` (agent lease budget full) and `scoped_read_unavailable` (empty or unavailable scope) |
 
@@ -492,7 +492,7 @@ to 1 KiB. `AgentConnectionDefaults` checks named ids against the current
 catalog (live index, present set), compare-and-swaps through the credential
 store and, when the revision moved, drops that connection's agent leases;
 `HttpRevoke` drops them too, a 30 s sweep drops idle leases and service end
-closes the plane. `airkctl`: `tools call --index/--set [--connection]`
+closes the plane. `airk`: `tools call --index/--set [--connection]`
 (`list_indexes` always takes this path), `tools list|help --connection`,
 `agents connect --open`, `agents default`, `library describe`; the session
 value options include `--index`, `--set` and `--connection`.
@@ -546,7 +546,7 @@ Reviewed fixture change: `selection_authority.json` case
 | Addition | Owner | Shape | State |
 |---|---|---|---|
 | `SharedBudgets.limit_per_index` | `airk_core::combined_reads` | optional `1..=100`, `default` + `skip_serializing_if` (last field), `null` refused; absent encoding is the pre-U107 one (`fixtures/wire/combined_budgets.json`, hand-written expectations including the allocation cases) | `allocate` gives each member exactly it (refusing a total above `limit`); `per_index_cap` computes the overall cap (default members × per-index, at most 100) |
-| `limit_per_index` read argument | `airk_mcp::combined::limit_per_index_schema` | integer 1-100 on every combined (native and public catalog) and open read tool that takes `limit`, and on Workbench combined operations with `limit` (`--limit-per-index`); help/`tools help` show it from the schema; `airkctl tools call` passes it in `--args` (no flag) | The combined owner applies it and removes it before each member's native call; a one-index selection or open read applies it as `limit` |
+| `limit_per_index` read argument | `airk_mcp::combined::limit_per_index_schema` | integer 1-100 on every combined (native and public catalog) and open read tool that takes `limit`, and on Workbench combined operations with `limit` (`--limit-per-index`); help/`tools help` show it from the schema; `airk tools call` passes it in `--args` (no flag) | The combined owner applies it and removes it before each member's native call; a one-index selection or open read applies it as `limit` |
 | Refusal code | `airk_core::combined_reads::LIMIT_PER_INDEX_TOO_LARGE` | `combined_limit_per_index_too_large` | A tool error (`LimitPerIndexTooLarge`) |
 | `ComposedMember.elapsed_ms` | `airk_kernel::combined_reads` | optional milliseconds, `default` + `skip_serializing_if`: present for read members, absent for unqueried and resumed-exhausted ones; documented timing (no identity input; normalized by the parity harness, whose clock fields already include `elapsed_ms`) | Measured per member read (`MemberInput.elapsed_ms`) |
 | `ComposedMember.index_name`, `RankedReference.index_name` | `airk_kernel::combined_reads` | optional catalog display name, `default` + `skip_serializing_if`, from `CompositionRequest.index_names` (empty map: absent; the frontend fills it from the snapshot's index definitions for catalog, selection and open reads); never on `RankedOrigin`/`QualifiedOrigin`; no identity input; compared by parity harnesses | Served |
@@ -574,12 +574,12 @@ absent.
 | Addition | Owner | Shape | State |
 |---|---|---|---|
 | No `/mcp` credential | `airk-https` gateway | Any `Authorization` header is removed unread; Host, `Origin` and admin-cookie (`cookie_on_bearer_plane`) refusals are unchanged. Every request is the local agent session: reserved connection id `00000000000000000000000000000000` (never issued), an open selection of the endpoint's namespace with no stored default | Served. `credential_required`, `credential_refused` and `authentication_busy` are no longer emitted on the bearer plane. Credential issuance, revoke and the ledger stay compiled but unused until a separate removal step |
-| `ToolSelection::Open.workspace` | `airk_core::service` | optional absolute path (`default` + `skip_serializing_if`, `null` refused, `agent_workspace::validate_path`) | Served by `service_runtime::open_reads`; `airkctl tools call --workspace` |
+| `ToolSelection::Open.workspace` | `airk_core::service` | optional absolute path (`default` + `skip_serializing_if`, `null` refused, `agent_workspace::validate_path`) | Served by `service_runtime::open_reads`; `airk tools call --workspace` |
 | Scope resolution | `service_runtime::open_reads` | named `index_ids`/`index_set_ids` (ids or names, union, ≤ 32 each); else the workspace default of the most specific stored folder containing `workspace` (Windows: case-insensitive, `/` and `\` equal); else refused `scope_required` (`service_http::SCOPE_REQUIRED`), whose message names `list_scopes` and `workspace` | Served |
 | Result scope | read results | `structuredContent.read_scope` (and a JSON text copy; not on a receipt-bound multi-index body, which names its scope in `selection.scope_identity`) = `{source: "named"\|"workspace_default", workspace_folder?, index_ids}` | Served |
 | `list_scopes` | `airk_mcp::open::list_scopes_tool` | renamed from `list_indexes`; optional `workspace` argument; first page adds `workspace_defaults` (every stored default) and, with `workspace`, `workspace_default` (the match or `null`) | Served |
 | Workspace defaults file | `airk_core::agent_workspace` | `agent-workspace-defaults.json` in the service's private HTTP directory: `{schema: 1, namespace, entries: [{folder, index_ids, index_set_ids, applied_unix_ms}]}`, ≤ 256 entries, ≤ 4 MiB | New file; no existing format changes |
-| `ControlMethod::WorkspaceScopeDefault` / `WorkspaceScopeDefaults` → `ControlResponse::WorkspaceScopeDefaults` | `airk_core::service` | `{folders, index_ids, index_set_ids}` (no ids clears) / `{}` → `{entries}` | Served; `airkctl scope default --workspace <folder>… [--index id]… [--set id]…` and `airkctl scope defaults` print `{"schema":1,"entries":[…]}`. The Explorer sets the default of every folder of its window from its applied search scope |
+| `ControlMethod::WorkspaceScopeDefault` / `WorkspaceScopeDefaults` → `ControlResponse::WorkspaceScopeDefaults` | `airk_core::service` | `{folders, index_ids, index_set_ids}` (no ids clears) / `{}` → `{entries}` | Served; `airk scope default --workspace <folder>… [--index id]… [--set id]…` and `airk scope defaults` print `{"schema":1,"entries":[…]}`. The Explorer sets the default of every folder of its window from its applied search scope |
 | MCP roots | HTTPS MCP session | When a read names no selectors and no `workspace` and the client declared `roots`, the session sends `roots/list` (once per session after initialization, refreshed on `notifications/roots/list_changed`, bounded 2 s wait) and uses the first `file:` root as `workspace`; no roots leaves the call unchanged | Served. Roots are deprecated by SEP-2577 in newer MCP protocol versions; explicit `workspace` is the primary path |
 | Agent configuration | `airkctl::agents::config` | `agents connect` writes only the URL and `X-AIRK-Response-Mode: terse`; entries are recognized by URL. `agents list` classifies an entry still carrying `Authorization`, `headersHelper`, `http_headers_helper` or `bearer_token_env_var` as `https_unknown_connection` with a repair detail; `agents repair` strips those fields and the unused VS Code credential input. `--connection-id`/`--selection-file` on connect are refused; `--open` is accepted and ignored | Served |
 
@@ -600,7 +600,7 @@ narrowed read. Complete results, source bounds, original budgets, final delivery
 receipts and no-replay behavior retain their existing owners. No wire fields,
 existing digest inputs or persisted encodings change.
 
-## 3. I2 — `airkctl` command contract
+## 3. I2 — `airk` command contract
 
 ### 3.1 Inventory row
 
@@ -608,7 +608,7 @@ existing digest inputs or persisted encodings change.
 |---|---|
 | Owner | `crates/airkctl`, module `src/contract/` (arguments, output, exit classes, version, session messages, capability catalog). C4 creates the crate with this module and a binary that serves only `--version` and `version` and answers every other command with exit 5 [P] |
 | Consumers | Extension `src/airkctl/` facade (generated types), scripts, users, CI harnesses |
-| Surfaces | Process arguments, stdout/stderr, exit status; `airkctl session` frames on stdin/stdout |
+| Surfaces | Process arguments, stdout/stderr, exit status; `airk session` frames on stdin/stdout |
 | Authorization | Runs as the invoking user; reaches the service only over I1 plus the §3.10 exceptions; the session refuses token-returning and pipe-only commands (§3.8) |
 | Version | `i2_contract` integer, starting at 1; session `protocol` 2 (v1 stays with `airk service session` until it retires) |
 | Unknown fields | Version document: consumers ignore unknown fields (forward compatibility of the handshake). Session frames, error lines and every other I2 record: `deny_unknown_fields` |
@@ -655,16 +655,16 @@ Goldens require today's bytes, so I2 does not wrap native results:
 | 1 | `refused` | The service answered a typed refusal (`Failure{code}`), or a native read failed with its complete result on stdout (today's 1 [V `main.rs:1247`]) | No |
 | 2 | `usage` | Argument error (clap's existing 2) | No |
 | 3 | `service_missing` | Not installed, not running and not startable, or saved explicit Stop | No |
-| 4 | `incompatible_pair` | `airk`/`airkctl` version, protocol or record digest mismatch, or an incomplete installation | No (checked before any mutation) |
+| 4 | `incompatible_pair` | `airksvc`/`airk` version, protocol or record digest mismatch, or an incomplete installation | No (checked before any mutation) |
 | 5 | `unsupported_capability` | `not_yet_served`, or an I2 contract/capability the caller requires is absent | No |
 | 6 | `outcome_unknown` | Deadline or disconnect after a mutation was sent; recover by receipt | Maybe |
 | 7 | `installation_unverified` | Pointer/record ownership, link or integrity check failed | No |
-| 8 | `internal` | Bug or I/O failure inside `airkctl` | Unknown → treated as 6 by callers that mutate |
+| 8 | `internal` | Bug or I/O failure inside `airk` | Unknown → treated as 6 by callers that mutate |
 
 `fixtures/split/i2/exit_codes.json` maps native responses and failure points
 to codes; C8's `native_outcomes.json` cases also drive it.
 
-### 3.5 `airkctl version --output json` [P]
+### 3.5 `airk version --output json` [P]
 
 Local only: reads the I4 pointer and record, never starts or contacts the
 service, so it works when the service is down.
@@ -679,7 +679,7 @@ service, so it works when the service is down.
  "installation": {"state": "complete", "airk_version": "1.9.0", "pair": "exact", "install_id": "<32 hex>"}}
 ```
 
-`airkctl --version` prints `airkctl <version>` (build receipt check
+`airk --version` prints `airk <version>` (build receipt check
 [V build.md A.1]). Capabilities are the reviewed list of served operations of
 this exact pair; an unserved handler's capability is absent.
 
@@ -688,7 +688,7 @@ this exact pair; an unserved handler's capability is absent.
 The extension decides from contract version and capabilities, never from
 product version ordering (plan §4.2). Every row is a reviewed expectation.
 
-| # | Extension supports / requires | `airkctl` reports | Pair | Expected |
+| # | Extension supports / requires | `airk` reports | Pair | Expected |
 |---|---|---|---|---|
 | 1 | I2 {1}; requires `session/2`, `tools/1` | 1.9.1, I2 1, superset of caps | exact | Compatible (product versions differ) |
 | 2 | I2 {1} | I2 2 only | exact | Incompatible: unsupported contract version; both versions shown; no session started |
@@ -696,7 +696,7 @@ product version ordering (plan §4.2). Every row is a reviewed expectation.
 | 4 | Requires `window-scope/1` | caps lack it | exact | Incompatible: missing required capability |
 | 5 | Optional `assistance/1` | caps lack it | exact | Compatible; Assistance disabled with reason |
 | 6 | — | unknown capability strings | exact | Ignored |
-| 7 | — | I2 1; record names `airk` 1.9.0, `airkctl` 1.9.1 | mismatch | Every service command exits 4 before any I1 mutation; the test asserts the fake service received no mutating method and no journal entry |
+| 7 | — | I2 1; record names `airk` 1.9.0, `airk` 1.9.1 | mismatch | Every service command exits 4 before any I1 mutation; the test asserts the fake service received no mutating method and no journal entry |
 | 8 | — | `Health.executable_sha256` ≠ record | mismatch | Exit 4 before mutation |
 | 9 | — | malformed or oversized version document | — | `installation_unverified` state; do not execute further |
 
@@ -749,7 +749,7 @@ one read.
 - (1.8.34, U103) The `control` relay forwards exactly the methods whose row
   in the operation table (§4.3) lists the `session` surface; every other
   method is refused with `session_command_refused` before it reaches the
-  service. `airkctl` reads the checked-in table (its `NativeReadScoped` row
+  service. `airk` reads the checked-in table (its `NativeReadScoped` row
   is the `NativeRead` variant); W5 `AssistanceWindows` stays relayed under
   the window plane's own contract, and the other window-plane frames keep
   their own frames and are never relayed.
@@ -758,7 +758,7 @@ one read.
 
 ### 3.9 Offline recovery operations (U75)
 
-Run by `airkctl` while the service is down. None opens indexes, registries or
+Run by `airk` while the service is down. None opens indexes, registries or
 stores; each first verifies the pointer and record (§5).
 
 | Operation | Command [P] | Owner-private inputs | Effect | Today [V] |
@@ -777,7 +777,7 @@ The crate that owns these OS adapters under U27's edge limit is Q3.
 | # | Exception | Inputs | Contract rule [P] |
 |---|---|---|---|
 | 1 | Read the install pointer and record | §5 files | Owner, link and size checks before parsing |
-| 2 | Start `airk` detached | Record's `airk` path and digest | Verified image; owner-private start request (§5.6); explicit vs automatic mode decided by the service, so `airkctl` never reads the registry's Stop flag |
+| 2 | Start `airk` detached | Record's `airk` path and digest | Verified image; owner-private start request (§5.6); explicit vs automatic mode decided by the service, so `airk` never reads the registry's Stop flag |
 | 3 | Credential helper reads the token file | Owner-private token file | Never starts the service or enrolls; `agents launch` reuses this path to place the credential in the client's environment (P0 decision). Unused by agents since U110 (§2.11); kept until the credential machinery is removed |
 | 4 | Read logs while the service is down | Log location from the record | Bounded reads |
 | 5 | Delegate `service uninstall` | Setup operation file (§5.5) | One-shot only; hand off, then exit |
@@ -797,7 +797,7 @@ The crate that owns these OS adapters under U27's edge limit is Q3.
 
 ### 3.12 Exact agent-entry removal input (R01)
 
-The additive `airkctl agents remove --entry <JSON>` input landed before its
+The additive `airk agents remove --entry <JSON>` input landed before its
 handler and extension consumer. Each repeatable argument is one complete
 native `agents list` `entries` row (`Entry`, owned by
 `crates/airkctl/src/agents/config/classify.rs`), not a finding or a reduced
@@ -1045,7 +1045,7 @@ critical finding stops for the user.**
 | Route | Method | Session | Purpose |
 |---|---|---|---|
 | `/admin` | GET | no | 308 to `/admin/` |
-| `/admin/` | GET | no | Static shell; without a session it shows only "Open with `airkctl admin open`" and makes no data call |
+| `/admin/` | GET | no | Static shell; without a session it shows only "Open with `airk admin open`" and makes no data call |
 | `/admin/launch` | GET | no | Static entry page for the code exchange (§4.5) |
 | `/admin/assets/<name>` | GET | no | Embedded files looked up by exact name in the sealed inventory; no filesystem path, so no traversal |
 | `/admin/api/v1/session` | POST | no (code) | Exchange code → cookie + anti-forgery token |
@@ -1067,7 +1067,7 @@ One checked-in Rust table in the admin module, compared with the reviewed
 | `operation` | Stable id, for example `service.stop`, `search.call`, `storage.purge` |
 | `method` | The `ControlMethod` variant or canonical read handler it calls (one handler; no browser copy) |
 | `plane` | `management` \| `evidence` (evidence never queues behind the metadata actor, plan §4.5) |
-| `surfaces` | Subset of `pipe`, `airkctl`, `session`, `admin` |
+| `surfaces` | Subset of `pipe`, `airk`, `session`, `admin` |
 | `authorization` | `owner_pipe` \| `window_lease` \| `admin_session_csrf` |
 | `effect` | `read` \| `mutation` \| `destructive` (destructive = native draft → preview → apply-with-digest + typed confirmation) |
 | `idempotency` | `read` \| `request_key` \| `operation_digest` \| `natural` |
@@ -1090,13 +1090,13 @@ no `never_over_http` row has a route.
   (body exactly `{"http_trust":{"action":"inspect"}}`; failure 409
   `operation_failed` with `native: {message}`); `StorageInventory`,
   `StoragePurge` and `LoginStartup.*` → `not_yet_served` (Phase 7: no service
-  handler; login startup is offline in `airkctl`, U75). Every other admin
+  handler; login startup is offline in `airk`, U75). Every other admin
   row's `method` is a `ControlMethod` variant (checked by the same test).
 - **Keys.** For `Enqueue`, `ConfigureProject`, `Retry`, `PlanCreate`,
   `CatalogPolicyResume` and `Lifecycle` the admin handler reads
   `RequestEpoch` and generates `caller` and `nonce`; a body naming `caller`
   or `key` is 400 `admin_malformed_request`. `Enqueue` and
-  `ConfigureProject` go through M5 → M7 → M8 as `airkctl` sends them; the
+  `ConfigureProject` go through M5 → M7 → M8 as `airk` sends them; the
   other keyed methods carry their key directly. A lost reply is resent once
   with the same key or nonce; a second loss is 503
   `service_request_outcome_unknown` (`retryable: false`).
@@ -1120,9 +1120,9 @@ no `never_over_http` row has a route.
 - `session` is added to `catalog.policy_status`, `catalog.split_status`,
   `usage.document`, `logs.recent`, `indexes.watch`, `indexes.pause`,
   `jobs.enqueue`, `jobs.retry` and `jobs.cancel`, and a read row
-  `indexes.watch_state` (`Watch`; pipe, airkctl, session) is added. The
+  `indexes.watch_state` (`Watch`; pipe, airk, session) is added. The
   admin pages read watch state through `indexes.progress`.
-- The session column is enforced by the `airkctl` session relay (§3.8).
+- The session column is enforced by the `airk` session relay (§3.8).
 - Status: a read that the catalog refuses for lack of read authority answers
   `index_error.code = "index_read_unavailable"` with `index_state:"unknown"`
   and the index's current `work` observation (one `Progress` read), instead of
@@ -1175,7 +1175,7 @@ Two optional columns, both in the reviewed fixture:
     - `storage_target`: the location path as the inventory lists it.
   - The native digest check still decides whether the reviewed draft is
     current.
-  - `airkctl` takes the same text as `--confirm <name>` and applies the same
+  - `airk` takes the same text as `--confirm <name>` and applies the same
     comparison before it sends.
 - **New rows:**
   - `catalog.source_draft`, `catalog.source_observation`,
@@ -1283,14 +1283,14 @@ has a final visible error path instead of leaving the loading view indefinitely.
 
 ### 4.5 Launch-code exchange [P, for review]
 
-1. `airkctl admin open|url` calls A1 over the owner pipe and builds
+1. `airk admin open|url` calls A1 over the owner pipe and builds
    `https://127.0.0.1:<port>/admin/launch#c=<code>`. The code is in the
    **fragment**, so it never enters a request line, `Referer` or server log.
    Alternative for the review: `?code=` with an immediate 303 (simpler, but the
    code reaches the request line and history until replaced).
    Since U97 the fragment may continue `&route=<encoded page route>`, a page
    id and optional prefill query (`index-library?root=<folder>`,
-   `?index=<idx_…>`, `?set=<prj_…>`), built by `airkctl admin open|url --page
+   `?index=<idx_…>`, `?set=<prj_…>`), built by `airk admin open|url --page
    … [--for-folder …|--show-index …|--show-set …]`. A route only selects a
    page and prefills fields; it never starts an action.
 2. The entry page (static; no session; `script-src 'self'`) reads
@@ -1306,10 +1306,10 @@ has a final visible error path instead of leaving the loading view indefinitely.
 5. Replay → 401. A restart invalidates all codes and sessions (memory only).
 6. First navigation without a session loads only static files; every API call
    returns 401. The entry page being allowed never allows a management call.
-7. The extension's **Open AIRK Admin** runs `airkctl admin url` as a one-shot
+7. The extension's **Open AIRK Admin** runs `airk admin url` as a one-shot
    and opens it with the editor's adapter; the code passes through extension
    memory once (single use, 60 s). The review decides whether that is
-   acceptable or `airkctl admin open` must open the browser itself.
+   acceptable or `airk admin open` must open the browser itself.
 
 ### 4.6 Session, anti-forgery and admin read grant [P]
 
@@ -1367,7 +1367,7 @@ server closes each stream after 120 s (existing `STREAM_SECONDS` [V
 Bearer tokens and credential files; TLS and issuer private keys;
 `ConnectionGrant` (`Connect`, `ConnectScoped`); upgrade checkpoints
 (`PrepareUpgradeCheckpoint`, `ObserveUpgradeCheckpoint`, `UpgradeRecoveryProbe`,
-`ReleaseUpgradeAdmission`); `HttpEnroll` (credential-creating; `airkctl agents
+`ReleaseUpgradeAdmission`); `HttpEnroll` (credential-creating; `airk agents
 connect` only, the Agents page shows the command); A1; W1–W3, W7–W8 leases;
 uninstall and the setup role; certificate trust install/remove (OS dialog);
 `service rpc` raw relay.
@@ -1396,7 +1396,7 @@ proceeds:
   `/admin/api` request, launch delivery through an owner-only redirect file
   instead of process arguments, fail closed where neither is qualified), H2
   (no opening, forwarding or `asExternalUri` of an admin URL from a remote
-  extension host; `airkctl admin open` refuses without a local graphical
+  extension host; `airk admin open` refuses without a local graphical
   session), M1 (one document for launch and shell; the token stays in page
   memory and no endpoint returns it), M2 (independent token, a fresh cookie per
   exchange, exactly one cookie of the name, one uniform 401, hashed storage
@@ -1419,7 +1419,7 @@ proceeds:
 | Inventory | |
 |---|---|
 | Owner | Setup/install contract in `airk-cli` (setup role); pure record types in `airk_core::install_record` [P] |
-| Consumers | Setup role (writer), `airkctl` (reader, §3.10.1), the extension discovery (reader, plan §8.2), later installers (U50) |
+| Consumers | Setup role (writer), `airk` (reader, §3.10.1), the extension discovery (reader, plan §8.2), later installers (U50) |
 | Surfaces | Files only |
 | Authorization | Owner = current user; not writable by others (Windows: owner user or Administrators, ACEs limited to the user, SYSTEM, Administrators, as `require_owner_private` [V `local_ipc_windows.rs:282-330`]; Unix: uid match, mode without group/other write); regular single-link file, no reparse point or symlink in any component (`safe_file` [V `install_files/CONTRACT.md`]). Chosen locations (U39, U96): an existing location folder passes the same owner-private rule; on Windows the existing parent of a location that does not exist yet need only be not writable by others (`airk_ipc::endpoint::require_not_writable_by_others`: owner the user, SYSTEM or Administrators; no write-type allowed entry for another account; read-only grants accepted) |
 | Version | `schema` string per file; unknown major → refuse (exit 7) |
@@ -1471,7 +1471,7 @@ signature or integrity checks and both images report the same version
 (plan §9.6.3). Readiness of login startup, trust and the service is recorded in the
 setup receipt, not in I4, so one action's success cannot hide another's failure.
 
-### 5.4 Reader checks (`airkctl` and extension, same fixtures)
+### 5.4 Reader checks (`airk` and extension, same fixtures)
 
 1. Pointer and its folder: owner, not writable by others, no link/reparse,
    size bound, schema. 2. Record: same checks, `record_sha256` matches the
@@ -1498,9 +1498,9 @@ separately [P]:
 
 | # | Phase | Durable boundary | Interruption fixture expectation |
 |---|---|---|---|
-| 1 | `locked` | Installation operation lock held | Concurrent installer or `airkctl service start` → `installation_in_progress` |
+| 1 | `locked` | Installation operation lock held | Concurrent installer or `airk service start` → `installation_in_progress` |
 | 2 | `predecessors_retired` | Retirement receipt with leftovers | Resume continues retirement; never resets the new installation |
-| 3 | `service_drained` | Exact-image exit evidence for `airk` and open `airkctl` sessions | Resume re-observes; image-name match never authorizes termination |
+| 3 | `service_drained` | Exact-image exit evidence for `airk` and open `airk` sessions | Resume re-observes; image-name match never authorizes termination |
 | 4 | `placed` | Pair + assets verified in place | Old pointer now mismatches files → readers report incomplete (fail closed) |
 | 5 | `record_written` | Record durable | Resume writes the pointer |
 | 6 | `pointer_written` | Pointer durable | Installation discoverable |
@@ -1516,11 +1516,11 @@ created_unix_ms, expires_unix_ms (≤ 10 min)}`, canonical, owner-only; fixtures
 `replacement_notices` in `fixtures/split/i4/i4_cases.json`). It stays through
 placement and is removed when the receipt closes (complete or failed); an
 expired notice is not in force. While one is in force the extension ends its
-`airkctl session`, runs no `airkctl` and shows "AIRK Service is being
+`airk session`, runs no `airk` and shows "AIRK Service is being
 updated"; after it is gone the extension verifies the installation again and
 reconnects. This is how phase 3 drains editor sessions, so an upgrade does
 not need the editor closed. An extension older than 1.8.30 does not read the
-notice and still holds `airkctl` (`installation_files_in_use`).
+notice and still holds `airk` (`installation_files_in_use`).
 
 Upgrades replace files in place (fixed layout); changing the program folder
 writes the new copy, switches the pointer, then removes the receipt-owned old
@@ -1536,10 +1536,10 @@ nothing.
 | Role | Started by | Authority checked before any state is opened |
 |---|---|---|
 | `service-login` | Task Scheduler task / SMAppService agent / systemd unit | `--install-id` equals the pointer's; own image path and digest equal the record's `airk`; the login receipt names this registration. No dependency on an installer parent |
-| `service-detached` | `airk` with no arguments, or `airkctl service start` | `--start-request <nonce>`: owner-private file in `state/service/start/`, ≤ 30 s old, consumed atomically; `mode: explicit` clears a saved Stop, `automatic` honors it (exits `service_explicitly_stopped`) |
+| `service-detached` | `airk` with no arguments, or `airk service start` | `--start-request <nonce>`: owner-private file in `state/service/start/`, ≤ 30 s old, consumed atomically; `mode: explicit` clears a saved Stop, `automatic` honors it (exits `service_explicitly_stopped`) |
 | `service-foreground` [served, Phase 4] | Development, tests and an external supervisor (was `airk serve`) | `--runtime-dir <absolute>` `[--idle-exit-seconds 1..3600]`: the service's own admission as `serve` had it (owner-only control root for the current user, single-instance lease); reads no installation |
 | `pdf-child` (today `__airk_pdf_worker`, admission-free [V `airk-ingest/src/pdf_worker.rs:26`]) | The service | stdin/stdout are pipes, not a console; first frame `{schema:"airk-pdf-child/1", parent_instance, nonce}` within 5 s; opens no file |
-| `setup` | Installer wrapper or `airkctl service uninstall` | `--operation <path>` passes §5.5 checks; own signature or pinned digest verified; single use |
+| `setup` | Installer wrapper or `airk service uninstall` | `--operation <path>` passes §5.5 checks; own signature or pinned digest verified; single use |
 | Others kept as private roles (P0 decision) | Workers, guardian, foreground/container entries, build verification | Each gets a row in `role_admission.json` with its authority |
 
 ## 6. C9 — UI view-state and adapter contract
@@ -1688,7 +1688,7 @@ Hosted receipts keep `AZURE_SIGNING` byte-identical; local receipts use the
 
 | Inventory | |
 |---|---|
-| Owner | `airk-mcp`: `unified_explorer.json`, `explorer_templates.json`, help topics; `airkctl` command tree for the `airk_help command=` catalog |
+| Owner | `airk-mcp`: `unified_explorer.json`, `explorer_templates.json`, help topics; `airk` command tree for the `airk_help command=` catalog |
 | Consumers | Service (serves M2/M11, `/mcp`), extension build (generated copy), admin Help page |
 | Surfaces | Checked-in JSON data embedded with `include_str!` (data, not Rust source) |
 | Version | Each file carries `content_version` (integer, bumped on content change) instead of the extension version |
@@ -1705,7 +1705,7 @@ help in MCP comes from the running parser (`install_cli_help`, `main.rs:1341`).
 |---|---|---|
 | `unified_explorer.json`, `explorer_templates.json` | Hand-maintained source in `airk-mcp`; `content_version` replaces `extension_version` (served by `explorer_offline.rs:47` [V], so the explorer goldens change in a recorded, reviewed step) | `packages/vscode/src/generated/explorer_catalog.json` copied by `node scripts/sync-catalogs.cjs --check` |
 | Help topics | `airk-mcp` emits `help/topics.json` from `topics.rs` | `cargo test -p airk-mcp --lib help_topics_json` (writes observation on mismatch); extension consumes the JSON, not `topics.rs` |
-| `airk_help command=…` catalog | Generated data `airk-mcp/src/help/cli_commands.json`, produced from the current `airk` parser in C11a and from the `airkctl` tree from Phase 3; `airk-mcp` embeds it, so `airk` needs no parser | `cargo test -p airkctl --lib help_catalog` (Phase 3+; before that `-p airk-cli`) |
+| `airk_help command=…` catalog | Generated data `airk-mcp/src/help/cli_commands.json`, produced from the current `airk` parser in C11a and from the `airk` tree from Phase 3; `airk-mcp` embeds it, so `airk` needs no parser | `cargo test -p airkctl --lib help_catalog` (Phase 3+; before that `-p airk-cli`) |
 | `build-explorer.cjs` | Stops reading `topics.rs` and stops writing native catalogs (C11b) | Native Rust compilation consumes sealed Admin assets. The Node frontend build consumes the exact pure C9 and Admin bridges `packages/vscode/src/uiPilotContract.ts` and `packages/vscode/src/adminUiContract.ts`, plus generated type input `packages/vscode/src/generated/i2.ts`; all are explicit runtime-source/container inputs. No VS Code host/client classes cross into Admin. |
 
 ## 9. C7 — Artifact receipts and release catalog
@@ -1722,7 +1722,7 @@ help in MCP comes from the running parser (`install_cli_help`, `main.rs:1341`).
 | Receipt | Today [V build.md] | Split [P] |
 |---|---|---|
 | Pair metadata `airk-runtime.json` | schema 2, `airk_sha256` | schema 3: `airk_sha256`, `airkctl_sha256`, `version`, `i1_protocol`, `i2_contract`, `admin_inventory_sha256`; exact key set |
-| Build receipt `airk-build.json` | schema 1, ≤ 16 KiB | schema 2: adds `admin_assets {bundle_sha256, inventory_sha256, node, npm, locks}` and an `airkctl` import report; bound rechecked |
+| Build receipt `airk-build.json` | schema 1, ≤ 16 KiB | schema 2: adds `admin_assets {bundle_sha256, inventory_sha256, node, npm, locks}` and an `airk` import report; bound rechecked |
 | Admin inventory `admin-assets.json` | none | `airk-admin-assets/1`: `files[{name, sha256, bytes, content_type}]`, `bundle_sha256`, toolchain; produced by one `scripts/build-admin-assets.py` |
 | Native candidate | `airk-native-candidate/2` (`vsix_target`) | `/3`: both image hashes, admin inventory, no `vsix_target` |
 | CI runtime seal | `airk-ci-runtime/1` | `/2`: binds both executables and the admin digest; `restore` re-verifies against `source_identity()` including frontend inputs |
@@ -1926,9 +1926,9 @@ Only genuine gaps found by this review; none reopens a U decision.
 | # | Question | Proposal |
 |---|---|---|
 | Q1 | plan §6.2 says every command accepts `--output json` and surviving commands keep their arguments, but ten commands already use `--output <FILE>` (nine `explorer` commands, `service logs`) [V `docs/cli-reference.md`]. Overloading one flag with a format or a path is ambiguous for a file named `json`. | Global `--output json\|text`; rename the file flag to `--output-file` on those ten commands, with a compatibility-inventory row and reviewed golden updates. Needs the user's choice because it changes kept argument names. |
-| Q2 | U75 makes abandoning a stuck lifecycle record an offline `airkctl` operation that never opens registries, but lifecycle records and the explicit-Stop flag live in the service registry today (`lifecycle.rs:60-100` opens `ServiceRegistry`) [V]. | Keep lifecycle intent for split installs in an owner-private `state/service/lifecycle/` record written by `airkctl` and the service (a new file in new state folders, not a change to `airk-state/1` registry rows), and let the service role decide explicit vs automatic start (§5.7). Confirm before C6, since it adds a persisted file. |
-| Q3 | Offline OS operations (trust store, login manager status, quiescent issuer rotation) must run in `airkctl`, whose AIRK edges are only Core, `airk-process` and `airk-ipc` (U27); that code lives in `airk-cli` today. | Move these thin OS adapters into `airk-process` (as the P0 decision already does for process-start primitives) with reviewed boundary entries; alternative: `airkctl` starts a private `airk` maintenance role, which would add a process kind to plan §4.3. |
-| Q4 | Admin-page **Restart** (plan §7.3): the P0 decision makes restart "`airkctl` observes exit, then starts", but a browser has no `airkctl`. | The service records a restart intent and exits with a distinguished status that the login manager restarts; when no login registration exists, the page offers Stop plus the start guidance. Needs a login-manager behavior check per platform. | **Closed (C5):** the operation table admits `service.restart` on the admin surface; its Phase 5 handler restarts through the OS login manager when login startup is registered and otherwise refuses with the start guidance.
+| Q2 | U75 makes abandoning a stuck lifecycle record an offline `airk` operation that never opens registries, but lifecycle records and the explicit-Stop flag live in the service registry today (`lifecycle.rs:60-100` opens `ServiceRegistry`) [V]. | Keep lifecycle intent for split installs in an owner-private `state/service/lifecycle/` record written by `airk` and the service (a new file in new state folders, not a change to `airk-state/1` registry rows), and let the service role decide explicit vs automatic start (§5.7). Confirm before C6, since it adds a persisted file. |
+| Q3 | Offline OS operations (trust store, login manager status, quiescent issuer rotation) must run in `airk`, whose AIRK edges are only Core, `airk-process` and `airk-ipc` (U27); that code lives in `airk-cli` today. | Move these thin OS adapters into `airk-process` (as the P0 decision already does for process-start primitives) with reviewed boundary entries; alternative: `airk` starts a private `airk` maintenance role, which would add a process kind to plan §4.3. |
+| Q4 | Admin-page **Restart** (plan §7.3): the P0 decision makes restart "`airk` observes exit, then starts", but a browser has no `airk`. | The service records a restart intent and exits with a distinguished status that the login manager restarts; when no login registration exists, the page offers Stop plus the start guidance. Needs a login-manager behavior check per platform. | **Closed (C5):** the operation table admits `service.restart` on the admin surface; its Phase 5 handler restarts through the OS login manager when login startup is registered and otherwise refuses with the start guidance.
 | Q5 | Windows: the pointer lives under the `LocalAppData` Known Folder, which can be redirected; Node has no Known Folder API, and the extension must not trust `LOCALAPPDATA`. | Extension derives `<token profile>\AppData\Local` from `os.userInfo().homedir`; if the Known Folder is redirected (detected with a reviewed read-only `reg.exe query` of `User Shell Folders`), it reads the redirected path, still applying all owner checks. |
 | Q6 | U77 window grants and the admin session grant must not create agent grants, but authority-contract-1 workers require a catalog `GrantId` in `ScopedReadRef` [V `service.rs:840-848`]. | An ephemeral, in-memory broker grant kind bound to the window lease or admin session; if it needs a persisted catalog row, that is an `airk-state/1` change needing a schema-identity proof or user approval before C3b. |
 

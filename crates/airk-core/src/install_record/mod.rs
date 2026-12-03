@@ -3,7 +3,7 @@
 //! plan §4.2 I4, §9.5–§9.6; `docs/split/contracts.md` §5).
 //!
 //! Pure record definitions and pure checks only. Reading files, ownership,
-//! link and signature checks are adapters in the readers (`airkctl`, the
+//! link and signature checks are adapters in the readers (`airk`, the
 //! setup role and the extension), which share the fixtures in
 //! `fixtures/split/i4/`. Persisted bytes are canonical: one compact JSON line
 //! with fields in declaration order, then a newline.
@@ -16,7 +16,8 @@ pub mod payload_inventory;
 pub mod setup_recovery;
 
 pub const POINTER_SCHEMA: &str = "airk-install-pointer/1";
-pub const RECORD_SCHEMA: &str = "airk-install-record/1";
+pub const RECORD_SCHEMA: &str = "airk-install-record/2";
+const PREDECESSOR_RECORD_SCHEMA: &str = "airk-install-record/1";
 pub const SETUP_OPERATION_SCHEMA: &str = "airk-setup-operation/1";
 pub const MAX_POINTER_BYTES: usize = 4 * 1024;
 pub const MAX_RECORD_BYTES: usize = 64 * 1024;
@@ -280,7 +281,7 @@ pub enum StartMode {
 /// the pointer). Setup writes it before it stops the service and removes it
 /// when its operation completes or fails; the expiry covers an installer that
 /// was killed in between. While a notice decodes, editor windows release the
-/// installed `airkctl` (end their sessions, start no command) and reconnect
+/// installed `airk` (end their sessions, start no command) and reconnect
 /// once it is gone, so an upgrade never needs the editor closed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -505,11 +506,42 @@ impl InstallPointer {
 impl InstallRecord {
     /// Decode a record and check it against the pointer that named it.
     pub fn decode(bytes: &[u8], pointer: &InstallPointer) -> Result<Self, Refusal> {
+        let record = Self::decode_layout(bytes, pointer, RECORD_SCHEMA)?;
+        let (service, client) = match (&record.signing, record.installed_by.installer) {
+            (Signing::Windows { .. }, Installer::Portable) => ("airksvc.exe", "airk.exe"),
+            (Signing::Windows { .. }, _) => ("service/airksvc.exe", "bin/airk.exe"),
+            (Signing::Linux { .. }, Installer::Portable) => ("airksvc", "airk"),
+            (Signing::Linux { .. }, _) => ("service/airksvc", "bin/airk"),
+            (Signing::Macos { .. }, _) => (
+                "AIRK.app/Contents/MacOS/airksvc",
+                "AIRK.app/Contents/MacOS/airk",
+            ),
+        };
+        if record.executables.airk.path != service
+            || record.executables.airkctl.path != client
+            || record.executables.airk.sha256 == record.executables.airkctl.sha256
+        {
+            return Err(Refusal::Malformed);
+        }
+        Ok(record)
+    }
+
+    /// Authenticate the original record only to detect that a clean break is
+    /// required. The original owner must perform any executable removal.
+    pub fn decode_predecessor(bytes: &[u8], pointer: &InstallPointer) -> Result<Self, Refusal> {
+        Self::decode_layout(bytes, pointer, PREDECESSOR_RECORD_SCHEMA)
+    }
+
+    fn decode_layout(
+        bytes: &[u8],
+        pointer: &InstallPointer,
+        schema: &str,
+    ) -> Result<Self, Refusal> {
         let digest = Sha256Digest::from_bytes(Sha256::digest(bytes).into());
         if digest != pointer.record_sha256 {
             return Err(Refusal::RecordDigestMismatch);
         }
-        let record: Self = decode(bytes, MAX_RECORD_BYTES, RECORD_SCHEMA, |r: &Self| &r.schema)?;
+        let record: Self = decode(bytes, MAX_RECORD_BYTES, schema, |r: &Self| &r.schema)?;
         if record.install_id != pointer.install_id {
             return Err(Refusal::InstallIdMismatch);
         }

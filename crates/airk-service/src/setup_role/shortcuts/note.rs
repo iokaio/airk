@@ -26,7 +26,7 @@ fn body(home: &Path, target: &Path, id: Incarnation, alias: Option<&str>) -> Res
         None => "none".into(),
     };
     let text = format!(
-        "AIRK command-line client\nCanonical executable: {}\nSelected alias: {}\nShortcut: {}\nThe running native client remains airkctl.\nFor bare commands, add the executable/shortcut directory to your PATH if needed.\nNo shell profile was edited. Existing shell aliases/functions can shadow executable lookup.\n",
+        "AIRK command-line client\nCanonical executable: {}\nSelected alias: {}\nShortcut: {}\nThe running native client remains airk.\nFor bare commands, add the executable/shortcut directory to your PATH if needed.\nNo shell profile was edited. Existing shell aliases/functions can shadow executable lookup.\n",
         target.display(),
         alias.unwrap_or("none"),
         shortcut

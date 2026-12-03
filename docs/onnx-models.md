@@ -55,7 +55,7 @@ The signed export exactly recodes the unsigned weight values and uses a two-pass
 integer activation calculation to avoid AVX2 saturation. Native CPU detection
 selects the profile. Numerical admission and profile selection do not establish
 retrieval or platform qualification; campaign results remain in the release
-record. `airkctl model-catalog` reports selection and hashes without opening an
+record. `airk model-catalog` reports selection and hashes without opening an
 index. Both profiles are inputs to every platform installer.
 
 Historical `*-v1` model identities and hashes remain compatibility metadata.

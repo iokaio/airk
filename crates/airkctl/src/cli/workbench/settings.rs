@@ -19,10 +19,31 @@ const CHILD_CAUTION: &str = "More than four child starts per turn may increase m
 const DISCLOSURE_CAUTION: &str =
     "Local programs running as you can read saved records when full text is enabled.";
 
-pub(super) fn run(cx: &mut Context, selection: Selection, action: SettingsCommand) -> u8 {
+pub(in crate::cli) fn run(cx: &mut Context, selection: Selection, action: SettingsCommand) -> u8 {
     match action {
         SettingsCommand::Show => show(cx, &selection),
-        SettingsCommand::Scoring { action } => super::scoring(cx, &selection, action),
+        SettingsCommand::Project {
+            view,
+            validate_file,
+        } => super::super::settings_command(cx, selection, view, validate_file),
+        SettingsCommand::Apply => {
+            let control = match super::super::window_control(cx, &selection) {
+                Ok(control) => control,
+                Err(code) => return code,
+            };
+            let request =
+                super::super::bounded(cx.io.stdin, airk_core::service::MAX_FRAME_BYTES as u64)
+                    .and_then(|bytes| {
+                        serde_json::from_slice(&bytes)
+                            .map_err(|error| crate::registration::failed(&error.to_string()))
+                    });
+            match request.and_then(|request| {
+                agent_settings(&control, ControlMethod::AgentSettingsApplyOwner { request })
+            }) {
+                Ok(document) => json_line(cx, &document),
+                Err(error) => fail(cx, &error),
+            }
+        }
         SettingsCommand::ChildLimit {
             limit,
             expected_revision,
@@ -57,19 +78,14 @@ pub(super) fn run(cx: &mut Context, selection: Selection, action: SettingsComman
     }
 }
 
-pub(super) fn records(
-    cx: &mut Context,
-    selection: Selection,
-    action: Option<RecordSettingsCommand>,
-) -> u8 {
+pub(super) fn records(cx: &mut Context, selection: Selection, action: RecordSettingsCommand) -> u8 {
     match action {
-        None | Some(RecordSettingsCommand::Show) => show(cx, &selection),
-        Some(RecordSettingsCommand::Set {
+        RecordSettingsCommand::Set {
             class,
             expected_revision,
             capture,
             retention,
-        }) => {
+        } => {
             let mut changes = Vec::new();
             let name = class.key_segment();
             if let Some(capture) = capture {
@@ -89,7 +105,7 @@ pub(super) fn records(
             }
             apply(cx, &selection, expected_revision, changes)
         }
-        Some(RecordSettingsCommand::Disclosure { full_text }) => {
+        RecordSettingsCommand::Disclosure { full_text } => {
             if full_text == Some(true) && warn(cx, DISCLOSURE_CAUTION).is_err() {
                 return ExitClass::Internal.code();
             }

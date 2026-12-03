@@ -35,17 +35,17 @@ Each rule must have a unique `id` and at least one selector. Available selectors
 When several rules match, the lexicographically smallest rule ID is the reported reason. Canonical policy ordering makes the digest independent of rule order.
 
 ```console
-airkctl settings vector_selection
-airkctl settings vector_selection --validate-file /path/to/vector-selection.json
-airkctl configure --file /path/to/set-vector-selection.json
-airkctl index
-airkctl settings vector_status
-airkctl info generated/example.js
+airk settings vector_selection
+airk settings vector_selection --validate-file /path/to/vector-selection.json
+airk configure --file /path/to/set-vector-selection.json
+airk index
+airk settings vector_status
+airk info generated/example.js
 ```
 
 `--validate-file` checks a proposed policy without saving it. `configure` with a draft `{"operation":"vector_selection","policy":<policy>}` saves it for the next successful index; it does not start indexing. A configuration draft is limited to 16 KiB. Invalid input leaves the saved policy unchanged. The usual `--root`, `--data-dir` and `--collection` options select the collection.
 
-To remove all exclusions, save `{"version":1,"exclusions":[]}`. The `vectors` configuration operation (`{"operation":"vectors","enabled":false}` through `airkctl configure`) disables vectors for the whole collection; `"enabled":true` re-enables them with the saved exclusions.
+To remove all exclusions, save `{"version":1,"exclusions":[]}`. The `vectors` configuration operation (`{"operation":"vectors","enabled":false}` through `airk configure`) disables vectors for the whole collection; `"enabled":true` re-enables them with the saved exclusions.
 
 ## Agent Lean defaults and overrides
 
@@ -67,4 +67,4 @@ File information reports `vector_selection.eligible`, `vector_selection.excluded
 
 An excluded file remains available to lexical search, exact file reads and structural/document fact retrieval. Hybrid search can still return it through the lexical branch. Its semantic-only search contribution is removed on the next successful index.
 
-The saved enabled setting and exclusions survive `airkctl index --full`. Obsolete derived indexes require that explicit rebuild; their evidence is not read to configure the replacement. Source files are never rewritten by selection changes or rebuilding.
+The saved enabled setting and exclusions survive `airk index --full`. Obsolete derived indexes require that explicit rebuild; their evidence is not read to configure the replacement. Source files are never rewritten by selection changes or rebuilding.

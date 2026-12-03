@@ -600,7 +600,7 @@
         },
         {
           "const": "incompatible_pair",
-          "description": "`airk`/`airkctl` version, protocol or record digest mismatch, or an\nincomplete installation; detected before any mutation.",
+          "description": "`airksvc`/`airk` version, protocol or record digest mismatch, or an\nincomplete installation; detected before any mutation.",
           "type": "string"
         },
         {
@@ -620,7 +620,7 @@
         },
         {
           "const": "internal",
-          "description": "A bug or I/O failure inside `airkctl`; mutating callers treat it as\n[`ExitClass::OutcomeUnknown`].",
+          "description": "A bug or I/O failure inside `airk`; mutating callers treat it as\n[`ExitClass::OutcomeUnknown`].",
           "type": "string"
         }
       ]
@@ -1248,7 +1248,7 @@
           "type": "object"
         },
         {
-          "description": "A service answers but refuses this `airkctl` (another version,\nprotocol or user); `code` is the I2 refusal code.",
+          "description": "A service answers but refuses this `airk` (another version,\nprotocol or user); `code` is the I2 refusal code.",
           "properties": {
             "code": {
               "type": "string"
@@ -1293,7 +1293,7 @@
       ]
     },
     "ServiceStatus": {
-      "description": "`airkctl service status --output json` (U87; split step 3b.1f-3): this\nuser's installation and the service's state. Readers ignore unknown fields.",
+      "description": "`airk service status --output json` (U87; split step 3b.1f-3): this\nuser's installation and the service's state. Readers ignore unknown fields.",
       "properties": {
         "installation": {
           "$ref": "#/$defs/Installation"
@@ -2512,7 +2512,7 @@
       "type": "object"
     },
     "VersionDocument": {
-      "description": "`airkctl version --output json`. Local only: it never starts or contacts\nthe service. Readers ignore unknown fields (forward-compatible handshake).",
+      "description": "`airk version --output json`. Local only: it never starts or contacts\nthe service. Readers ignore unknown fields (forward-compatible handshake).",
       "properties": {
         "capabilities": {
           "description": "Served operations of this exact pair; an unserved one is absent.",
@@ -2529,7 +2529,7 @@
           ]
         },
         "executable_sha256": {
-          "description": "SHA-256 of this `airkctl` executable, when it could be read.",
+          "description": "SHA-256 of this `airk` executable, when it could be read.",
           "type": [
             "string",
             "null"

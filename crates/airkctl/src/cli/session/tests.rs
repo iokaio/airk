@@ -371,7 +371,7 @@ impl<F: Fn(&[String], &mut crate::cli::Io) -> u8 + Send + Sync> Invoker for Scri
             .into_iter()
             .map(|argument| argument.into_string().unwrap())
             .collect();
-        assert_eq!(arguments[0], "airkctl", "the program name comes first");
+        assert_eq!(arguments[0], "airk", "the program name comes first");
         (self.0)(&arguments[1..], io)
     }
 }
@@ -497,25 +497,17 @@ fn an_oversize_request_frame_closes_the_session() {
 
 #[test]
 fn scoring_names_are_refused_only_in_the_workbench_action_position() {
-    let read = ["workbench", "search", "scoring"].map(str::to_owned);
-    let owner = ["workbench", "--json", "scoring", "status"].map(str::to_owned);
+    let read = ["search", "scoring"].map(str::to_owned);
+    let owner = ["--output", "json", "scoring", "status"].map(str::to_owned);
     assert!(!refused_command(&read));
     assert!(refused_command(&owner));
 }
 #[test]
 fn settings_scoring_requires_native_owner_after_parsing() {
     for action in ["status", "on"] {
-        let argv = [
-            "airkctl",
-            "--output",
-            "json",
-            "workbench",
-            "settings",
-            "scoring",
-            action,
-        ]
-        .map(OsString::from)
-        .to_vec();
+        let argv = ["airk", "--output", "json", "scoring", action]
+            .map(OsString::from)
+            .to_vec();
         let mut out = Vec::new();
         let mut err = Vec::new();
         let mut io = crate::cli::Io {
@@ -549,14 +541,14 @@ fn one_shot_commands_and_budget_violations_are_refused_before_running() {
     for argv in [
         json!(["agents", "credential"]),
         json!(["--output", "json", "admin", "url"]),
-        json!(["admin", "open"]),
+        json!(["open"]),
         json!(["service", "uninstall"]),
         json!(["session"]),
         json!(["tools", "shell"]),
-        json!(["workbench", "scoring", "status"]),
-        json!(["workbench", "scoring", "remove"]),
-        json!(["workbench", "settings", "scoring", "status"]),
-        json!(["workbench", "settings", "scoring", "on"]),
+        json!(["scoring", "status"]),
+        json!(["scoring", "remove"]),
+        json!(["scoring", "on"]),
+        json!(["scoring", "off"]),
         json!(["--service-runtime-dir", "C:\\x", "service", "rpc", "health"]),
     ] {
         let invoke = frame(9, json!({"invoke": {"argv": argv, "deadline_ms": 1000}}));
@@ -633,7 +625,7 @@ fn real_command_invoker_carries_exact_agent_entries_through_the_session() {
             action.into(),
             "--runtime-dir".into(),
             root.join("missing-control").to_string_lossy().into_owned(),
-            "--project".into(),
+            "--project-folder".into(),
             root.to_string_lossy().into_owned(),
             "--no-user".into(),
         ]

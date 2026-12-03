@@ -48,7 +48,7 @@ class PortablePackage(unittest.TestCase):
                     self.assertEqual(package.native.hashlib.sha256(archive.read("runtime/"+name)).hexdigest(),digest)
                 inventory=json.loads(archive.read("payload-inventory.json"))
                 self.assertEqual(set(inventory["files"]),set(original["payload"]))
-                self.assertEqual(inventory["executables"],{"airk":"airk","airkctl":"airkctl"})
+                self.assertEqual(inventory["executables"],{"airk":"airksvc","airkctl":"airk"})
                 embedded=json.loads(archive.read("portable-manifest.json"))
                 self.assertEqual(set(embedded["files"]),set(first["payload"])-{"portable-manifest.json"})
                 for name,digest in embedded["files"].items():
@@ -62,7 +62,7 @@ class PortablePackage(unittest.TestCase):
             result=package.package(native,base / "pack")
             with zipfile.ZipFile(base / "pack/publish" / result["archive"]) as archive:
                 self.assertIn("rk", result["payload"])
-                self.assertEqual(archive.read("rk"), b'#!/bin/sh\n# SPDX-License-Identifier: Apache-2.0\ncase "$0" in\n  */*) rk_dir=${0%/*} ;;\n  *) rk_dir=. ;;\nesac\nexec "$rk_dir/runtime/airkctl" "$@"\n')
+                self.assertEqual(archive.read("rk"), b'#!/bin/sh\n# SPDX-License-Identifier: Apache-2.0\ncase "$0" in\n  */*) rk_dir=${0%/*} ;;\n  *) rk_dir=. ;;\nesac\nexec "$rk_dir/runtime/airk" "$@"\n')
                 self.assertEqual((archive.getinfo("rk").external_attr >> 16) & 0o777, 0o755)
                 self.assertNotIn("rk", json.loads(archive.read("payload-inventory.json"))["files"])
                 self.assertEqual(set(original["payload"]),set(json.loads(archive.read("payload-inventory.json"))["files"]))
@@ -71,9 +71,9 @@ class PortablePackage(unittest.TestCase):
         self.assertIsNone(package.shortcuts.portable("1.8.999", "x86_64-pc-windows-msvc"))
         name,body,executable=package.shortcuts.portable("1.9.0", "x86_64-pc-windows-msvc")
         self.assertEqual(name,"rk.cmd");self.assertFalse(executable)
-        self.assertEqual(body,b'@REM SPDX-License-Identifier: Apache-2.0\r\n@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "ERRORLEVEL="\r\n"%~dp0runtime\\airkctl.exe" %*\r\nexit /b %errorlevel%\r\n')
+        self.assertEqual(body,b'@REM SPDX-License-Identifier: Apache-2.0\r\n@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "ERRORLEVEL="\r\n"%~dp0runtime\\airk.exe" %*\r\nexit /b %errorlevel%\r\n')
         for target in ("aarch64-apple-darwin","x86_64-apple-darwin"):
-            self.assertIn(b'exec "$rk_dir/runtime/AIRK.app/Contents/MacOS/airkctl" "$@"', package.shortcuts.portable("1.9.0",target)[1])
+            self.assertIn(b'exec "$rk_dir/runtime/AIRK.app/Contents/MacOS/airk" "$@"', package.shortcuts.portable("1.9.0",target)[1])
         with self.assertRaises(ValueError): package.shortcuts.portable("1.9.0","unknown")
 
     def test_changed_archive_and_unexpected_roster_refuse_before_output(self):

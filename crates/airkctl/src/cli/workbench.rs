@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Workbench command projections over the existing CLI and native owners.
 use super::{
-    Command, Context, Output, ReadProjection, Selection, ServiceCommand, call, dispatch, fail,
-    json_line, open_call, operation_failed, print_json, usage,
+    Context, Output, ReadProjection, Selection, call, fail, json_line, open_call, operation_failed,
+    print_json, usage,
 };
 use crate::{
     contract::{ErrorLine, ExitClass},
     workbench::{
-        Command as WorkbenchCommand, ConsoleOptions, IndexCommand, OpenRecordCommand, ReadInput,
-        ReadScope, RecordCommand, RecordListInput, RecordReadInput, RecordsCommand, RecordsEntry,
+        Command as WorkbenchCommand, ConsoleOptions, GeneralCommand, IndexCommand, ReadInput,
+        ReadScope, RecordListInput, RecordReadInput, RecordsCommand,
     },
 };
 use airk_core::{
-    service::{ControlResponse, ToolSelection},
+    service::{ControlMethod, ControlResponse, ToolSelection},
     workbench_records::reads::{
         READ_WORK_TOOL, ReadRefusal, ReadWork, ReadWorkOutcome, ReadWorkResponse, WorkList,
         WorkListOutcome, WorkListView, WorkReadClass, WorkReadRef, WorkView,
@@ -25,16 +25,17 @@ use std::borrow::Cow;
 mod chat;
 mod export;
 mod record_text;
-mod settings;
+pub(super) mod settings;
 #[cfg(test)]
 mod tests;
 
 pub(super) fn enter(
     cx: &mut Context,
     selection: Selection,
-    launch: ConsoleOptions,
+    mut launch: ConsoleOptions,
     action: Option<WorkbenchCommand>,
 ) -> u8 {
+    launch.project = selection.catalog_project;
     if let Some(action) = action {
         if launch.console
             || launch.web
@@ -48,127 +49,25 @@ pub(super) fn enter(
                 "Workbench launch options cannot be combined with a subcommand.",
             );
         }
-        return run(cx, selection, action);
+        return run(cx, action);
     }
     if launch.web {
-        return open(cx, selection, launch.project, false);
+        return open(cx, selection, launch.project);
+    }
+    if launch.project.is_none() && !launch.index.is_empty() {
+        return usage(cx, "--index requires --project for the Workbench console.");
     }
     chat::console(cx, selection, launch)
 }
 
-fn run(cx: &mut Context, selection: Selection, action: WorkbenchCommand) -> u8 {
+fn run(cx: &mut Context, action: WorkbenchCommand) -> u8 {
     match action {
-        WorkbenchCommand::Open { project } => open(cx, selection, project, true),
-        WorkbenchCommand::Project { id } => {
-            let root = match super::window_control(cx, &selection) {
-                Ok(root) => root,
-                Err(code) => return code,
-            };
-            match crate::admin::describe_project(&root, super::VERSION, id) {
-                Ok(description) => match cx.output {
-                    Output::Text => print_json(cx, &description),
-                    Output::Json => json_line(cx, &description),
-                },
-                Err(error) => fail(cx, &error),
-            }
-        }
+        WorkbenchCommand::OwnerStdio => crate::workbench::open(),
         WorkbenchCommand::Clients => crate::workbench::clients(cx.io.stdout),
         WorkbenchCommand::Agent { action } => {
             crate::workbench::agent(action, cx.io.stdin, cx.io.stdout)
         }
         WorkbenchCommand::ChildMcp => crate::workbench::child_mcp(cx.io.stdin, cx.io.stdout),
-        WorkbenchCommand::Search { query, input } => {
-            native_read(cx, selection, "airk_search", input, "query", query)
-        }
-        WorkbenchCommand::Find { query, input } => {
-            native_read(cx, selection, "airk_find_code", input, "query", query)
-        }
-        WorkbenchCommand::Related { input } => {
-            native_read(cx, selection, "airk_related_code", input, "", None)
-        }
-        WorkbenchCommand::Citation { action } => citation(cx, selection, action),
-        WorkbenchCommand::Result {
-            action: crate::workbench::ResultCommand::Export { source },
-        } => export::run(cx, source),
-        WorkbenchCommand::Trail { input } => native_read(
-            cx,
-            selection,
-            airk_core::workbench_records::reads::TRAIL_QUERY_TOOL,
-            input,
-            "",
-            None,
-        ),
-        WorkbenchCommand::ReadWork { input } => {
-            native_read(cx, selection, READ_WORK_TOOL, input, "", None)
-        }
-        WorkbenchCommand::Decision {
-            action: OpenRecordCommand::Open(input),
-        } => read_record(
-            cx,
-            selection,
-            input,
-            WorkReadClass::Decision,
-            WorkView::Detail,
-            None,
-        ),
-        WorkbenchCommand::Brief {
-            action: OpenRecordCommand::Open(input),
-        } => read_record(
-            cx,
-            selection,
-            input,
-            WorkReadClass::Brief,
-            WorkView::Detail,
-            None,
-        ),
-        WorkbenchCommand::Note {
-            action: OpenRecordCommand::Open(input),
-        } => read_record(
-            cx,
-            selection,
-            input,
-            WorkReadClass::ReviewNote,
-            WorkView::Detail,
-            None,
-        ),
-        WorkbenchCommand::Evidence {
-            action: OpenRecordCommand::Open(input),
-        } => read_record(
-            cx,
-            selection,
-            input,
-            WorkReadClass::SelectedEvidence,
-            WorkView::Detail,
-            None,
-        ),
-        WorkbenchCommand::Record { action } => {
-            records_entry(cx, selection, RecordsEntry::Read(action))
-        }
-        WorkbenchCommand::Help { topic, input } => {
-            native_read(cx, selection, "airk_help", input, "topic", topic)
-        }
-        WorkbenchCommand::Index { action } => match action {
-            IndexCommand::Status { input } => {
-                native_read(cx, selection, "airk_status", input, "", None)
-            }
-            IndexCommand::Pause => dispatch(cx, Command::Pause, selection),
-            IndexCommand::Resume => dispatch(cx, Command::Resume, selection),
-            IndexCommand::Watch { mode } => dispatch(cx, Command::Watch { mode }, selection),
-        },
-        WorkbenchCommand::Service {
-            action: crate::workbench::ServiceCommand::Status,
-        } => dispatch(
-            cx,
-            Command::Service {
-                action: ServiceCommand::Status { runtime_dir: None },
-            },
-            selection,
-        ),
-        WorkbenchCommand::Scoring { action } => scoring(cx, &selection, action),
-        WorkbenchCommand::Settings { action } => settings::run(cx, selection, action),
-        WorkbenchCommand::Records { action } => {
-            records_entry(cx, selection, RecordsEntry::Manage(action))
-        }
         WorkbenchCommand::Preview {
             binding,
             prompt_file,
@@ -181,7 +80,155 @@ fn run(cx: &mut Context, selection: Selection, action: WorkbenchCommand) -> u8 {
     }
 }
 
-fn scoring(
+pub(super) fn general(cx: &mut Context, selection: Selection, action: GeneralCommand) -> u8 {
+    match action {
+        GeneralCommand::Project { id } => {
+            let Some(id) = id.or(selection.catalog_project) else {
+                return usage(cx, "Name a catalog project with --project or its ID.");
+            };
+            if selection
+                .catalog_project
+                .is_some_and(|project| project != id)
+            {
+                return fail(cx, &super::scope_selection::catalog_scope_error());
+            }
+            let root = match super::window_control(cx, &selection) {
+                Ok(root) => root,
+                Err(code) => return code,
+            };
+            match crate::admin::describe_project(&root, super::VERSION, id) {
+                Ok(description) => match cx.output {
+                    Output::Text => print_json(cx, &description),
+                    Output::Json => json_line(cx, &description),
+                },
+                Err(error) => fail(cx, &error),
+            }
+        }
+        GeneralCommand::Citation { action } => citation(cx, selection, action),
+        GeneralCommand::Result {
+            action: crate::workbench::ResultCommand::Export { source },
+        } => export::run(cx, source),
+        GeneralCommand::Trail { input } => native_read(
+            cx,
+            selection,
+            airk_core::workbench_records::reads::TRAIL_QUERY_TOOL,
+            input,
+            "",
+            None,
+        ),
+        GeneralCommand::Help { topic, input } => {
+            native_read(cx, selection, "airk_help", input, "topic", topic)
+        }
+    }
+}
+
+pub(super) fn records(cx: &mut Context, selection: Selection, action: RecordsCommand) -> u8 {
+    match action {
+        RecordsCommand::Read { input } => {
+            native_read(cx, selection, READ_WORK_TOOL, input, "", None)
+        }
+        RecordsCommand::List(input) => list_records(cx, selection, input),
+        RecordsCommand::Show { class, input } => {
+            read_record(cx, selection, input, class.into(), WorkView::Detail, None)
+        }
+        RecordsCommand::Trace {
+            class,
+            input,
+            cursor,
+        } => read_record(cx, selection, input, class.into(), WorkView::Trace, cursor),
+        RecordsCommand::Settings { action } => settings::records(cx, selection, action),
+        RecordsCommand::Owner => record_owner(cx, &selection),
+    }
+}
+
+pub(super) fn index(cx: &mut Context, selection: Selection, action: IndexCommand) -> u8 {
+    match action {
+        IndexCommand::Status { input, reply } => {
+            let mut arguments = match crate::tools::read_arguments(
+                input.args.as_deref(),
+                input.args_file.as_deref(),
+            ) {
+                Ok(arguments) => arguments,
+                Err(error) => return usage(cx, &format!("{error:#}")),
+            };
+            if let Some(detail) = reply.reply_detail {
+                if input.args.is_some() || input.args_file.is_some() {
+                    return usage(
+                        cx,
+                        "--reply-detail cannot be combined with --args or --args-file.",
+                    );
+                }
+                arguments.insert("reply_detail".into(), detail.into());
+            }
+            scoped_read(cx, selection, "airk_status", arguments, input.scope)
+        }
+        IndexCommand::Pause { scope } => {
+            index_control(cx, selection, scope, |project| ControlMethod::Pause {
+                project,
+                paused: true,
+            })
+        }
+        IndexCommand::Resume { scope } => {
+            index_control(cx, selection, scope, |project| ControlMethod::Pause {
+                project,
+                paused: false,
+            })
+        }
+        IndexCommand::Watch { mode, scope } => index_control(cx, selection, scope, |project| {
+            if mode == "status" {
+                ControlMethod::Watch { project }
+            } else {
+                ControlMethod::ConfigureWatch {
+                    project,
+                    enabled: mode == "on",
+                }
+            }
+        }),
+    }
+}
+
+fn index_control(
+    cx: &mut Context,
+    selection: Selection,
+    scope: ReadScope,
+    method: impl FnOnce(airk_core::service::ProjectBinding) -> ControlMethod,
+) -> u8 {
+    if cx.io.window.is_some() {
+        return fail(cx, &super::scope_selection::catalog_scope_error());
+    }
+    if selection.project.is_some()
+        && selection.catalog_project.is_none()
+        && scope.indexes.is_empty()
+        && scope.sets.is_empty()
+        && scope.workspace.is_none()
+    {
+        return super::project_control(cx, selection, method);
+    }
+    let resolved = match super::scope_selection::catalog(cx, &selection, &scope) {
+        Ok(resolved) => resolved,
+        Err(error) => return fail(cx, &error),
+    };
+    let [index] = resolved.indexes.as_slice() else {
+        return fail(cx, &single_index_required());
+    };
+    super::index_control_request(
+        cx,
+        &resolved.control,
+        method(index.backing.binding),
+        Some(resolved.instance),
+    )
+}
+
+pub(super) fn single_index_required() -> ErrorLine {
+    ErrorLine::new(
+        ExitClass::Refused,
+        "workbench_single_index_required",
+        false,
+        "This operation requires one admitted index. Select it with --index.",
+    )
+}
+
+pub(super) fn scoring(
     cx: &mut Context,
     selection: &Selection,
     action: crate::workbench::ScoringCommand,
@@ -383,23 +430,6 @@ fn open(
     cx: &mut Context,
     selection: Selection,
     project: Option<airk_core::index_catalog::QueryProjectId>,
-    allow_owner_stream: bool,
-) -> u8 {
-    use std::io::IsTerminal;
-    if allow_owner_stream
-        && project.is_none()
-        && !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal())
-    {
-        return crate::workbench::open();
-    }
-    web(cx, selection, project)
-}
-
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-pub(super) fn web(
-    cx: &mut Context,
-    selection: Selection,
-    project: Option<airk_core::index_catalog::QueryProjectId>,
 ) -> u8 {
     let control = match selection.control {
         Some(control) => control,
@@ -427,36 +457,8 @@ pub(super) fn web(
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-fn open(
-    cx: &mut Context,
-    selection: Selection,
-    project: Option<airk_core::index_catalog::QueryProjectId>,
-    _allow_owner_stream: bool,
-) -> u8 {
-    web(cx, selection, project)
-}
-
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-fn web(_: &mut Context, _: Selection, _: Option<airk_core::index_catalog::QueryProjectId>) -> u8 {
+fn open(_: &mut Context, _: Selection, _: Option<airk_core::index_catalog::QueryProjectId>) -> u8 {
     crate::workbench::open()
-}
-
-pub(super) fn records_entry(cx: &mut Context, selection: Selection, entry: RecordsEntry) -> u8 {
-    match entry {
-        RecordsEntry::Read(RecordCommand::List(input)) => list_records(cx, selection, input),
-        RecordsEntry::Read(RecordCommand::Show { class, input }) => {
-            read_record(cx, selection, input, class.into(), WorkView::Detail, None)
-        }
-        RecordsEntry::Read(RecordCommand::Trace {
-            class,
-            input,
-            cursor,
-        }) => read_record(cx, selection, input, class.into(), WorkView::Trace, cursor),
-        RecordsEntry::Manage(RecordsCommand::Settings { action }) => {
-            settings::records(cx, selection, action)
-        }
-        RecordsEntry::Manage(RecordsCommand::Owner) => record_owner(cx, &selection),
-    }
 }
 
 fn record_owner(cx: &mut Context, selection: &Selection) -> u8 {
@@ -655,9 +657,36 @@ fn read_record(
 }
 
 fn list_records(cx: &mut Context, selection: Selection, input: RecordListInput) -> u8 {
+    let resolved = if cx.io.window.is_none() {
+        let resolved = match super::scope_selection::catalog(cx, &selection, &input.scope) {
+            Ok(resolved) => resolved,
+            Err(error) => return fail(cx, &error),
+        };
+        if resolved.indexes.len() != 1 {
+            return fail(cx, &single_index_required());
+        }
+        Some(resolved)
+    } else {
+        None
+    };
+    let admitted = cx
+        .io
+        .window
+        .as_deref()
+        .and_then(|route| route.selection.as_ref());
+    let projects = resolved
+        .as_ref()
+        .map(|scope| &scope.grant)
+        .or(admitted)
+        .map(|scope| scope.project_ids.as_slice());
+    let project = match (selection.catalog_project, projects) {
+        (Some(project), _) => project,
+        (None, Some([project])) => *project,
+        _ => return fail(cx, &super::scope_selection::catalog_scope_error()),
+    };
     let request = WorkList {
         view: WorkListView::List,
-        project_id: input.project,
+        project_id: project,
         classes: (!input.classes.is_empty())
             .then(|| input.classes.into_iter().map(WorkReadClass::from).collect()),
         retention: input.retention.map(Into::into),
@@ -665,7 +694,21 @@ fn list_records(cx: &mut Context, selection: Selection, input: RecordListInput) 
         max_bytes: input.max_bytes,
         cursor: input.cursor,
     };
-    read_work(cx, selection, input.scope, request)
+    let arguments = match serde_json::to_value(request) {
+        Ok(Value::Object(arguments)) => arguments,
+        _ => return operation_failed(cx, "Could not encode the Workbench record request.".into()),
+    };
+    match resolved {
+        Some(scope) => super::scope_selection::catalog_read(cx, scope, READ_WORK_TOOL, arguments),
+        None => super::scope_selection::window_read(
+            cx,
+            &selection,
+            READ_WORK_TOOL.into(),
+            arguments,
+            &input.scope,
+            ReadProjection::Workbench,
+        ),
+    }
 }
 
 fn read_work(
@@ -694,6 +737,7 @@ pub(super) fn required_window_read(
         Err(_) => return usage(cx, "Invalid required recipe window scope."),
     };
     if selection.project.is_some()
+        || selection.catalog_project.is_some()
         || cx
             .io
             .window
@@ -714,7 +758,7 @@ pub(super) fn required_window_read(
     call(cx, selection, tool, arguments, ReadProjection::Workbench)
 }
 
-fn scoped_read(
+pub(super) fn scoped_read(
     cx: &mut Context,
     selection: Selection,
     tool: &str,
@@ -722,17 +766,42 @@ fn scoped_read(
     scope: ReadScope,
 ) -> u8 {
     let projection = ReadProjection::Workbench;
-    if scope.indexes.is_empty() && scope.sets.is_empty() && scope.workspace.is_none() {
-        if tool == READ_WORK_TOOL && (cx.io.window.is_none() || selection.project.is_some()) {
-            return fail(
-                cx,
-                &ErrorLine::new(
-                    ExitClass::Refused,
-                    "workbench_record_scope_required",
-                    false,
-                    "Select one index with --index, --set or --workspace, or use an admitted I2 window.",
-                ),
-            );
+    if cx.io.window.is_some() {
+        return super::scope_selection::window_read(
+            cx,
+            &selection,
+            tool.into(),
+            arguments,
+            &scope,
+            projection,
+        );
+    }
+    let no_open_selectors =
+        scope.indexes.is_empty() && scope.sets.is_empty() && scope.workspace.is_none();
+    if tool == READ_WORK_TOOL && no_open_selectors && selection.catalog_project.is_none() {
+        return fail(
+            cx,
+            &ErrorLine::new(
+                ExitClass::Refused,
+                "workbench_record_scope_required",
+                false,
+                "Select one index with --index, --set or --workspace, select its catalog project with --project, or use an admitted I2 window.",
+            ),
+        );
+    }
+    if selection.catalog_project.is_some() || no_open_selectors && selection.project.is_none() {
+        let resolved = match super::scope_selection::catalog(cx, &selection, &scope) {
+            Ok(resolved) => resolved,
+            Err(error) => return fail(cx, &error),
+        };
+        if tool == READ_WORK_TOOL && resolved.indexes.len() != 1 {
+            return fail(cx, &single_index_required());
+        }
+        return super::scope_selection::catalog_read(cx, resolved, tool, arguments);
+    }
+    if no_open_selectors {
+        if tool == READ_WORK_TOOL {
+            return fail(cx, &super::scope_selection::catalog_scope_error());
         }
         return call(cx, &selection, tool.into(), arguments, projection);
     }
@@ -748,6 +817,9 @@ pub(super) fn read_response(cx: &mut Context, response: ControlResponse) -> u8 {
     let result = match response {
         ControlResponse::ToolResult { result } => result,
         ControlResponse::ToolCallFailed { message } => return operation_failed(cx, message),
+        ControlResponse::Failure { code } if code == "workbench_single_index_required" => {
+            return fail(cx, &single_index_required());
+        }
         other => return fail(cx, &crate::service::refusal(&other)),
     };
     let body = native_body(&result);

@@ -350,7 +350,7 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
                 if(!current())return;
                 turn.envelope=result.rawPayload??result.payload;if(result.rawPayload)this.metadata.remember(result.rawPayload,result.payload);
             }else{
-                // `airkctl agents sessions` is not index-scoped; its complete command outcome is the retained reply.
+                // `airk agents sessions` is not index-scoped; its complete command outcome is the retained reply.
                 if(!this.host.agentSessions)throw new Error('Tracked sessions are not available in this window.');
                 const outcome=await this.host.agentSessions();
                 if(!current())return;

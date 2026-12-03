@@ -85,7 +85,7 @@ The stop runs its stages in this order, each at its own bound
    quarantined; the owners are polled every 100 ms.
 
 The worst case is therefore about 60.25 s with the arbiter, and 45.25 s
-without it. `airkctl service stop|restart` (`airkctl::lifecycle::EXIT`) and
+without it. `airk service stop|restart` (`airkctl::lifecycle::EXIT`) and
 the setup drain (`setup_role::effects::EXIT`) wait 90 s for the process to
 exit, the worst case with a 29 s margin. Both waits are the same constant
 value.
@@ -275,7 +275,7 @@ report `member_deadline_exhausted` if member work exceeds its actual deadline.
 - Every `/mcp` and JSON API request is the built-in local agent session: the
   gateway validates only that the endpoint's catalog is ready in its
   namespace (`http_backend::validate` of the open selection) and reads
-  through `open_reads::response`, as `airkctl tools call --index/--set`
+  through `open_reads::response`, as `airk tools call --index/--set`
   does over the pipe.
 - Removed control methods: `HttpEnroll`, `HttpRevoke`,
   `AgentConnectionInfo`, `AgentConnectionOwnership`,

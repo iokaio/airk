@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 const SOURCE: &str = include_str!("docs.md");
 // Current installed names. Update both here when the executable rename lands.
-const EXECUTABLES: [(&str, &str); 2] = [("{{client}}", "airkctl"), ("{{service}}", "airk")];
+const EXECUTABLES: [(&str, &str); 2] = [("{{client}}", "airk"), ("{{service}}", "airksvc")];
 
 fn rendered_source() -> &'static str {
     static RENDERED: OnceLock<String> = OnceLock::new();

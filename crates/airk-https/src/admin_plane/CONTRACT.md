@@ -269,7 +269,7 @@ runtime contract.
 
 - **Workspace defaults** (`scope.defaults` and `scope.default`) are service-wide
   management. The owner pipe and authenticated local Admin use the same native
-  read and write as `airkctl scope defaults` and `airkctl scope default`. The result
+  read and write as `airk scope defaults` and `airk scope default`. The result
   includes every folder, ordered whole-index and set IDs, and the applied time.
   An empty selection clears the specified folders. Project and W4 subtree
   restrictions belong to their temporary selection. The browser refreshes the
@@ -355,7 +355,7 @@ runtime contract.
     this correction neither increases capacity nor silently discards custody.
   - **Keyed mutation methods** (`Enqueue`, `ConfigureProject`, `Retry`,
     `PlanCreate`, `CatalogPolicyResume`, `Lifecycle`, `CatalogSplitRecover`). `Enqueue` and
-  `ConfigureProject` are journaled as `airkctl` journals them: M5
+  `ConfigureProject` are journaled as `airk` journals them: M5
   `ClientRequestPrepare`, M7 `ClientRequestSubmit` by nonce, M8
   `ClientRequestForget` once a job is the answer (a refusal keeps the
   journal entry for `requests.submit`/`requests.forget`). The other keyed
@@ -383,9 +383,9 @@ runtime contract.
   `Lifecycle` method. The answer is the complete `LifecycleAccepted`
   record (state `accepted`); the service then drains and exits, which ends
   every admin session. The service cannot start itself again: a restart is
-  completed by the client that starts the service (`airkctl service start`
+  completed by the client that starts the service (`airk service start`
   or the login start-up entry), and the page needs a new launch code from
-  `airkctl admin open`. No note is added to the result, which stays the
+  `airk open`. No note is added to the result, which stays the
   complete native record.
 - **Destructive rows** (`confirm`; U98): `catalog.apply`,
   `catalog.split_apply` and `recovery.plan_execute` are served after the typed

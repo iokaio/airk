@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Find and verify the installed `airkctl` before its first execution (plan
+//! Find and verify the installed `airk` before its first execution (plan
 //! §8.2, contracts §5.4). Steps: read the pointer at its fixed per-user path
 //! and the record it names, require owner-private files and folders with no
 //! links or redirects, then check the executable's size and SHA-256 against the
@@ -35,7 +35,7 @@ export interface VerifyHost {
     readonly home: string;
     /** Effective uid on Unix. */
     readonly uid?: number;
-    /** Unsigned `airkctl` is accepted only in development or test mode (plan §8.2). */
+    /** Unsigned `airk` is accepted only in development or test mode (plan §8.2). */
     readonly developmentMode: boolean;
     lstat(file: string): Promise<FileFacts | undefined>;
     realpath(file: string): Promise<string>;
@@ -165,9 +165,9 @@ export class AirkctlVerifier {
         const exe = await this.regular(airkctl);
         const key = JSON.stringify([pointerFacts, recordFacts, exe, pointer.record_sha256]);
         if (this.cache?.key === key) { return this.cache.result; }
-        if (exe.size !== record.executables.airkctl.bytes) { throw new Unverified('installation_digest_mismatch', 'airkctl size differs from the install record'); }
+        if (exe.size !== record.executables.airkctl.bytes) { throw new Unverified('installation_digest_mismatch', 'airk size differs from the install record'); }
         const sha256 = await this.host.sha256(airkctl);
-        if (sha256 !== record.executables.airkctl.sha256) { throw new Unverified('installation_digest_mismatch', 'airkctl SHA-256 differs from the install record'); }
+        if (sha256 !== record.executables.airkctl.sha256) { throw new Unverified('installation_digest_mismatch', 'airk SHA-256 differs from the install record'); }
         const signature = await this.signature(record, airkctl, [pointerFile, api.dirname(pointerFile), recordFile, pointer.program, airkctl]);
         const result = { state: 'verified' as const, pointer, record, airkctl, sha256, signature, identity: key };
         this.cache = { key, result };

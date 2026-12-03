@@ -7,7 +7,7 @@ Inno passes the reviewed operation, places the payload, and completes that same
 operation. The package does not install VS Code or a VSIX.
 
 After native setup succeeds, the package adds its owned `bin` directory to the
-current user's `PATH`, making the canonical `airkctl.exe` available in new
+current user's `PATH`, making the canonical `airk.exe` available in new
 terminals. The optional CLI alias is a native-owned `.cmd` in that directory.
 It preserves the raw other entries and the existing `REG_SZ`/`REG_EXPAND_SZ`
 registry value type. Literal existing directory entries are compared without
@@ -29,9 +29,9 @@ Use `/CLIALIAS=name` for a specific name, `/NOCLIALIAS=1` for no alias, or
 `/AUTOCLIALIAS=1` for the default automatic choice. These options are mutually
 exclusive; an explicitly selected occupied name refuses installation. Existing
 commands remain untouched. `/AIRKOPERATION` recovery reuses the saved choice and
-rejects alias overrides. The canonical `airkctl` works with every choice.
+rejects alias overrides. The canonical `airk` works with every choice.
 
-For example, `rk service status` and `airkctl service status` are equivalent;
+For example, `rk service status` and `airk service status` are equivalent;
 substitute the selected name if setup records a different alias. These installed
 choices do not change portable packages' local `.\rk.cmd` launcher.
 
@@ -80,4 +80,4 @@ contract tests. These do not execute the Pascal script or change a registry.
 Actual Inno compilation, registry/type/Unicode round-trips, signed setup/uninstall and hosted signing/publication remain
 separate qualification gates. Standalone installers initially use the stable
 channel; preview native archives remain separate downloads.
-For a CUDA candidate, pass the same six explicit native environment, projection and execution-receipt path/digest arguments to each `package-standalone-windows.py` stage (`prepare`, `build` and `record`). Each stage rechecks the original and signed Windows pair against the native projection. The DLLs, product descriptor and CUDA-specific notices remain siblings of `service/airk.exe`. The installer inventory binds each file to the bytes staged from the signed pair. The existing signing requirements apply to the installer and its uninstaller.
+For a CUDA candidate, pass the same six explicit native environment, projection and execution-receipt path/digest arguments to each `package-standalone-windows.py` stage (`prepare`, `build` and `record`). Each stage rechecks the original and signed Windows pair against the native projection. The DLLs, product descriptor and CUDA-specific notices remain siblings of `service/airksvc.exe`. The installer inventory binds each file to the bytes staged from the signed pair. The existing signing requirements apply to the installer and its uninstaller.

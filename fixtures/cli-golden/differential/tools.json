@@ -1,11 +1,11 @@
 {
   "schema": "airk-differential-cases/1",
-  "note": "Split step 3a.1: pre-split `airk tools list|help` (offline) against `airkctl tools list|help` served by M2 from the live fixture service. Error cases are excluded: I2 error lines differ by design and are covered by airkctl tests.",
+  "note": "Split step 3a.1: pre-split `airk tools list|help` (offline) against `airk tools list|help` served by M2 from the live fixture service. Error cases are excluded: I2 error lines differ by design and are covered by airkctl tests.",
   "service": true,
   "replace": [
     {
       "old": "airk tools ",
-      "new": "airkctl tools "
+      "new": "airk tools "
     }
   ],
   "cases": [

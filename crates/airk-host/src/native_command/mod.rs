@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded native command adapter: one contained child, a fixed deadline and
 //! capped input and output. Callers own each command's meaning.
-//! Moved to `airk-process` (`bounded_command`, split U90) so `airkctl` runs
+//! Moved to `airk-process` (`bounded_command`, split U90) so `airk` runs
 //! the same bounded commands; re-exported for existing callers.
 #[cfg(any(windows, target_os = "macos", test))]
 pub use airk_process::bounded_command::execute_native_observation;

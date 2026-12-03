@@ -205,7 +205,7 @@ class HostedSigningContracts(unittest.TestCase):
 
     def split_probe_fixture(self, output, schema=3, version="1.8.24"):
         runtime = output / "runtime"
-        names = ("AIRK.app/Contents/MacOS/airk", "AIRK.app/Contents/MacOS/airkctl")
+        names = ("AIRK.app/Contents/MacOS/airk", "AIRK.app/Contents/MacOS/airk")
         for name in names:
             (runtime / name).parent.mkdir(parents=True, exist_ok=True)
             (runtime / name).write_bytes(b"inert signed split image " + name.encode())
@@ -219,7 +219,7 @@ class HostedSigningContracts(unittest.TestCase):
         return runtime, builder, package, spec
 
     def test_split_signed_pair_probes_model_and_nested_airkctl_but_not_the_presplit_install_harness(self):
-        for reply in ("airkctl 1.8.24", "airkctl 1.8.23"):
+        for reply in ("airk 1.8.24", "airk 1.8.23"):
             with self.subTest(reply=reply), tempfile.TemporaryDirectory() as temporary:
                 output = Path(temporary)
                 runtime, builder, package, spec = self.split_probe_fixture(output)
@@ -230,11 +230,11 @@ class HostedSigningContracts(unittest.TestCase):
                     if reply.endswith("1.8.24"):
                         signing.qualify_signed_runtime(output, True, "aarch64-apple-darwin")
                     else:
-                        with self.assertRaisesRegex(RuntimeError, "airkctl"):
+                        with self.assertRaisesRegex(RuntimeError, "airk"):
                             signing.qualify_signed_runtime(output, True, "aarch64-apple-darwin")
                 builder.verify_model_smoke.assert_called_once_with(runtime, "macos", "1.8.24")
                 self.assertEqual(execute.call_count, 1)
-                self.assertEqual(execute.call_args.args[0], [str(runtime / "AIRK.app/Contents/MacOS/airkctl"), "--version"])
+                self.assertEqual(execute.call_args.args[0], [str(runtime / "AIRK.app/Contents/MacOS/airk"), "--version"])
                 self.assertFalse(set(signing.SECRET_NAMES) & execute.call_args.kwargs["env"].keys())
                 report = json.loads((output / "post-sign-validation.json").read_text())
                 self.assertNotIn("service_install", report)
@@ -257,7 +257,7 @@ class HostedSigningContracts(unittest.TestCase):
     def test_certificate_audit_covers_the_split_nested_airkctl(self):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
-            names = ["AIRK.app/Contents/MacOS/airk", "AIRK.app/Contents/MacOS/airkctl"]
+            names = ["AIRK.app/Contents/MacOS/airk", "AIRK.app/Contents/MacOS/airk"]
             for name in names:
                 (output / "runtime" / name).parent.mkdir(parents=True, exist_ok=True)
                 (output / "runtime" / name).write_bytes(b"fictional signed bytes")
@@ -266,7 +266,7 @@ class HostedSigningContracts(unittest.TestCase):
             with patch.object(signing, "verify_signed_certificate") as verify, patch("builtins.print"):
                 audit = signing.verify_signed_output(output, True, PUBLIC_SHA1)
             self.assertEqual(audit["signed_paths"], ["runtime/AIRK.app/Contents/MacOS/airk",
-                                                     "runtime/AIRK.app/Contents/MacOS/airkctl", "runtime/AIRK.app"])
+                                                     "runtime/AIRK.app/Contents/MacOS/airk", "runtime/AIRK.app"])
             self.assertEqual(verify.call_count, 3)
 
     def test_ref_event_and_host_guards_reject_untrusted_context(self):

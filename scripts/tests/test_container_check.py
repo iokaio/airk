@@ -309,7 +309,7 @@ class ContainerCheckTests(unittest.TestCase):
                 path, expected = args[-2:]
                 self.assertEqual(hashlib.sha256(json.dumps(selection_inputs[path],separators=(",",":")).encode()).hexdigest(), expected)
                 del selection_inputs[path]
-            elif args[0] == "exec" and args[2] in ("airk", "airkctl"):
+            elif args[0] == "exec" and args[2] in ("airk", "airk"):
                 command = args[3:]
                 if command[:2] == ("__airk_role", "setup-interim"):
                     self.assertTrue(split)
@@ -340,7 +340,7 @@ class ContainerCheckTests(unittest.TestCase):
                     self.assertEqual(command[-1], "index")
                     output = json.dumps({"job":{"id":binding}})
                 elif split and "--service-runtime-dir" in command:
-                    self.assertEqual(args[2], "airkctl")
+                    self.assertEqual(args[2], "airk")
                     tail = command[command.index("--service-runtime-dir")+2:]
                     if tail == ("tools", "list", "--json"):
                         output = json.dumps({"tools":tool_catalog(smoke.clients.TOOLS)})

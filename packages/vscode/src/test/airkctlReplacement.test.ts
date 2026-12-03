@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The I4 replacement notice (1.8.30): while setup replaces or removes the
-// installed files, the extension releases the installed `airkctl` and
+// installed files, the extension releases the installed `airk` and
 // reconnects once the notice is gone. Decoding expectations come from the
 // shared, independently reviewed fixtures/split/i4/i4_cases.json.
 import { strict as assert } from 'node:assert';
@@ -66,13 +66,13 @@ test('a window releases airkctl while a notice is in force and re-checks once it
         assert.equal(airkctl.state.kind, 'updating');
         await assert.rejects(airkctl.oneShot(['service', 'status']), (error: unknown) => error instanceof AirkctlUnavailable && error.reason === 'updating');
         await assert.rejects(airkctl.session.json(['projects']));
-        assert.equal(airkctl.session.launches, 0, 'no airkctl process starts while setup replaces it');
+        assert.equal(airkctl.session.launches, 0, 'no airk process starts while setup replaces it');
         assert.equal((await airkctl.check()).kind, 'updating', 'Check again keeps the window released');
         files.delete(noticeFile);
         await airkctl.poll();
         assert.equal(airkctl.state.kind, 'not_installed', 'the window verifies the installation again (none in this fixture)');
         assert.deepEqual(states, ['updating', 'updating', 'not_installed']);
-        assert.ok(lines.some(line => line.includes('releasing airkctl')) && lines.some(line => line.includes('reconnecting')));
+        assert.ok(lines.some(line => line.includes('releasing airk')) && lines.some(line => line.includes('reconnecting')));
     } finally { airkctl.dispose(); }
 });
 

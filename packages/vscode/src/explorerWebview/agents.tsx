@@ -4,8 +4,8 @@
 // one-line endpoint status with the URL and Copy, and a short note on scope:
 // agents choose indexes per call, or use the workspace default this window's
 // applied search scope sets for its folders. No credential or connection is
-// involved. Entries come from `airkctl agents list --no-user`, the endpoint from
-// `airkctl agents endpoint` and the defaults from `airkctl scope defaults`; the
+// involved. Entries come from `airk agents list --no-user`, the endpoint from
+// `airk agents endpoint` and the defaults from `airk scope defaults`; the
 // complete native reports are kept in the collapsed Details. Native text is
 // rendered as escaped Preact text.
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -121,9 +121,9 @@ export function AgentsScreen(props: ScreenProps) {
             {manual ? <><p>Merge this entry into <code class="path">{manual.file}</code>. Keep any other servers and settings in that file.</p>
                 <button type="button" class="ghost" onClick={() => copy(manual.text)}>Copy complete entry</button>
                 {copied && <span role="status"> {copied}</span>}<pre>{manual.text}</pre></>
-                : <p role="status">{busy ? 'Reading the manual entry...' : 'No native manual entry is available. Refresh the Agents view or run airkctl agents manual --client <agent> --project <folder>.'}</p>}
+                : <p role="status">{busy ? 'Reading the manual entry...' : 'No native manual entry is available. Refresh the Agents view or run airk agents manual --client <agent> --project-folder <folder>.'}</p>}
             {view?.manualErrors?.map((failure, at) => <p key={at} role="status">{failure.message}</p>)}
-            <p class="muted">If the service changes port, copy a fresh entry here or run <code>airkctl agents endpoint</code>.</p>
+            <p class="muted">If the service changes port, copy a fresh entry here or run <code>airk agents endpoint</code>.</p>
         </details>
         <article class="card">
             <p class="agent-endpoint" role="status">{endpoint

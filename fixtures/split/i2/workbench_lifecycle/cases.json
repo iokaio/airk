@@ -2,7 +2,7 @@
   "agent_frames": [
     {
       "argv": [
-        "airkctl",
+        "airk",
         "workbench",
         "agent",
         "start",
@@ -51,7 +51,7 @@
     },
     {
       "argv": [
-        "airkctl",
+        "airk",
         "workbench",
         "agent",
         "send",
@@ -98,7 +98,7 @@
     },
     {
       "argv": [
-        "airkctl",
+        "airk",
         "workbench",
         "agent",
         "read",
@@ -153,7 +153,7 @@
     },
     {
       "argv": [
-        "airkctl",
+        "airk",
         "workbench",
         "agent",
         "wait",
@@ -221,7 +221,7 @@
     },
     {
       "argv": [
-        "airkctl",
+        "airk",
         "workbench",
         "agent",
         "stop",
@@ -263,7 +263,7 @@
     },
     {
       "argv": [
-        "airkctl",
+        "airk",
         "workbench",
         "agent",
         "list"
@@ -303,7 +303,7 @@
     },
     {
       "argv": [
-        "airkctl",
+        "airk",
         "workbench",
         "agent",
         "list"

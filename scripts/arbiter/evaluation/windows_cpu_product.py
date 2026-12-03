@@ -217,7 +217,7 @@ def launch(args):
         files=[p for p in (OUT/"runtime").rglob("*") if p.is_file()]
         c["guard_many"](guard,files,True)
         result["files"]=[b.pin(p) for p in files]
-        require((OUT/"runtime/airk.exe").is_file() and (OUT/"runtime/airkctl.exe").is_file(),"split product missing")
+        require((OUT/"runtime/airk.exe").is_file() and (OUT/"runtime/airk.exe").is_file(),"split product missing")
         result["custody_before"] = custody_before
         require(len(checked_stages)==1,"original guarded stock staging child was not observed")
         result["custody_after"] = [custody_tree("target"),custody_tree("product")]

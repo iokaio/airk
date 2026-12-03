@@ -41,7 +41,7 @@ The public signing identities live in one reviewed file, `scripts/signing-identi
 
 ## Current split runtime signing contract
 
-The split runtime has the `airk` service and the lightweight `airkctl` client.
+The split runtime has the `airk` service and the lightweight `airk` client.
 Its schema-3 pair metadata and schema-2 build receipt bind both images and the
 sealed Admin bundle. The service embeds the selected default MiniLM/tokenizer
 assets and statically linked CPU ORT. On Mac both images stay inside

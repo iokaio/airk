@@ -3,7 +3,7 @@
 //!
 //! What must be typed is the shared core rule
 //! (`CatalogOperation::confirmation_target`, `plan_confirmation_text`), so
-//! the admin pages and `airkctl` cannot disagree. The current display name
+//! the admin pages and `airk` cannot disagree. The current display name
 //! is read through the same canonical handlers as every other read; the
 //! browser's text must equal it exactly before anything is sent. The native
 //! digest check still decides whether the reviewed draft is current.

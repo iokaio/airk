@@ -72,7 +72,7 @@ AIRK MCP was unavailable: deferred discovery exposed no AIRK tools, `.mcp.json` 
 
 ### R07. Installed `airk` cannot find its paired CLI on Windows/Linux
 
-[manual_start.rs:29](../../crates/airk-installer/src/manual_start.rs#L29) always looks for `airkctl` beside the running `airk`. The [Windows inventory](../../installers/windows/airk-service.iss#L50) and [Linux installer](../../installers/linux/install.sh.in#L218) put them in `service/` and `bin/` respectively. `main.rs` passes the actual current executable to this resolver.
+[manual_start.rs:29](../../crates/airk-installer/src/manual_start.rs#L29) always looks for `airk` beside the running `airk`. The [Windows inventory](../../installers/windows/airk-service.iss#L50) and [Linux installer](../../installers/linux/install.sh.in#L218) put them in `service/` and `bin/` respectively. `main.rs` passes the actual current executable to this resolver.
 
 **Impact:** running installed `airk` with no arguments reports a missing CLI/reinstall instruction instead of starting or observing the service. The macOS sibling layout avoids this specific defect.
 
@@ -98,7 +98,7 @@ The [Windows uninstall prompt](../../installers/windows/airk-service.iss#L690) p
 
 [uninstall.rs:142](../../crates/airkctl/src/uninstall.rs#L142) launches the installed native setup role on every platform. On Windows, [setup_role/mod.rs:930](../../crates/airk-service/src/setup_role/mod.rs#L930) deliberately leaves program-file removal to Inno. The CLI path never invokes that uninstaller.
 
-**Impact:** `airkctl service uninstall --yes` can remove the installation pointer/record while leaving executables, user PATH integration and Windows uninstall registration behind.
+**Impact:** `airk service uninstall --yes` can remove the installation pointer/record while leaving executables, user PATH integration and Windows uninstall registration behind.
 
 **Recommendation:** delegate to the verified Windows uninstaller or a complete owned platform removal handoff, carrying the index-deletion choice and honest failure/receipt state. **Regression:** platform launcher selection and the complete removal ownership chain; operation-JSON validation alone cannot establish uninstall completion. Source-confirmed.
 
@@ -114,11 +114,11 @@ The [Windows uninstall prompt](../../installers/windows/airk-service.iss#L690) p
 
 ### R12. The container build and smoke path were not migrated to the split pair
 
-[build-service-container.py:184](../../scripts/build-service-container.py#L184) builds/stages only `airk`, then calls metadata production that now requires `airkctl` and the admin inventory. The Docker COPY/input roster omits `split_receipts.py` and its `standalone-installer-contract.py` dependency. The same driver still emits retired `airk runtime container-host` and `airk runtime self-test` commands; [check-container.py](../../scripts/check-container.py#L514) retains old CLI commands and schema 1/2 assumptions.
+[build-service-container.py:184](../../scripts/build-service-container.py#L184) builds/stages only `airk`, then calls metadata production that now requires `airk` and the admin inventory. The Docker COPY/input roster omits `split_receipts.py` and its `standalone-installer-contract.py` dependency. The same driver still emits retired `airk runtime container-host` and `airk runtime self-test` commands; [check-container.py](../../scripts/check-container.py#L514) retains old CLI commands and schema 1/2 assumptions.
 
 **Impact:** current container CI cannot produce and qualify the split image. Fixing only the first missing import will expose the next failure.
 
-**Recommendation:** correct the entire container boundary in one reviewed change: Python import closure, two executables, admin seal, schema-3 metadata, supported role entrypoint, and `airkctl` smoke commands. Preserve the fixed approval pin and narrow copy roster. **Regression:** fixture-driven execution of the current-version container driver and recipe import checks before any Docker/native build. Source-confirmed; Docker was not run.
+**Recommendation:** correct the entire container boundary in one reviewed change: Python import closure, two executables, admin seal, schema-3 metadata, supported role entrypoint, and `airk` smoke commands. Preserve the fixed approval pin and narrow copy roster. **Regression:** fixture-driven execution of the current-version container driver and recipe import checks before any Docker/native build. Source-confirmed; Docker was not run.
 
 ### R13. Local installer success receipts do not establish frozen consumed inputs
 

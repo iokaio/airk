@@ -64,7 +64,7 @@ fn derived_worker_refuses_pending_helper_activation_before_opening_collection() 
     drop(registry);
     let before = inventory(&data)?;
     let stderr_path = base.join("stderr");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_airk"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_airksvc"));
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

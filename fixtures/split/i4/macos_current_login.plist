@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>BundleProgram</key>
-	<string>Contents/MacOS/airk</string>
+	<string>Contents/MacOS/airksvc</string>
 	<key>KeepAlive</key>
 	<dict>
 		<key>SuccessfulExit</key>
@@ -15,7 +15,7 @@
 	<string>Background</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>airk</string>
+		<string>airksvc</string>
 		<string>__airk_role</string>
 		<string>service-login-current</string>
 	</array>

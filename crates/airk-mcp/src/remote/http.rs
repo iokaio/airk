@@ -31,7 +31,7 @@ pub(super) struct ReadResponsePreference(pub crate::response::ResponseMode);
 
 /// The header that names an agent connection's scope (user decision, 27
 /// November 2026): an index set or index, by id or name, written into the
-/// agent's MCP configuration by `airkctl agents connect --scope`.
+/// agent's MCP configuration by `airk agents connect --scope`.
 pub const SCOPE_HEADER: &str = "x-airk-scope";
 /// The longest scope name the header carries, in UTF-8 bytes.
 pub const MAX_SCOPE_BYTES: usize = 256;

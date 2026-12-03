@@ -70,7 +70,7 @@ impl Scope {
         }
     }
     /// The M3 open selection reading this same scope through the pipe
-    /// (`airkctl tools call --index/--set` takes the same service path).
+    /// (`airk tools call --index/--set` takes the same service path).
     pub fn open_selection(&self) -> airk_core::service::ToolSelection {
         airk_core::service::ToolSelection::Open {
             index_ids: self.index_ids.clone(),
@@ -78,7 +78,7 @@ impl Scope {
             workspace: None,
         }
     }
-    /// The `airkctl tools call` selector arguments naming this scope.
+    /// The `airk tools call` selector arguments naming this scope.
     pub fn cli_arguments(&self) -> Vec<String> {
         self.index_ids
             .iter()

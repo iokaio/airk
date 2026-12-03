@@ -100,7 +100,7 @@ export async function catalogExports(browser, fixture) {
           assert.deepEqual(call.input,capture);
           assert.equal(call.status,200,JSON.stringify(call.output));
           assert.deepEqual(bytes,Buffer.from(call.output.result.document,'utf8'));
-          const cli = await terminal(fixture,['workbench','result','export','retained','--json'],{...capture,pages:cliPages});
+          const cli = await terminal(fixture,['result','export','retained','--output','json'],{...capture,pages:cliPages});
           assert.deepEqual(bytes,cli);
           const key = scope+'-'+format;
           if (expected.has(key)) assert.deepEqual(bytes,expected.get(key));

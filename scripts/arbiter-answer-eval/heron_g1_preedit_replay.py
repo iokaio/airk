@@ -204,7 +204,7 @@ def main(args):
     ready, seal = load(ready_path), load(seal_path)
     binary = sha(args.airkctl.read_bytes())
     require(ready["pid"] == seal["pid"] and ready["revision"] == ready["publication"]
-            and binary == seal["bins"]["airkctl.exe"].lower() and binary != PIN["old_airkctl"], "unsealed candidate")
+            and binary == seal["bins"]["airk.exe"].lower() and binary != PIN["old_airkctl"], "unsealed candidate")
     profiles = ready["profiles"]
     for profile in (EARLY, LATE):
         p = profiles[profile]

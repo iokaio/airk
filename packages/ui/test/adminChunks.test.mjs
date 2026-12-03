@@ -33,7 +33,7 @@ class Child extends EventEmitter {
   event(event) { const body = Buffer.from(JSON.stringify({ event })), prefix = Buffer.alloc(4); prefix.writeUInt32BE(body.length); this.stdout.write(Buffer.concat([prefix, body])); }
   kill() { this.exitCode = 1; this.emit('exit'); return true; }
 }
-const image = { path: process.platform === 'win32' ? 'C:\\verified\\airkctl.exe' : '/verified/airkctl', sha256: 'a'.repeat(64), version: '1.9.0' };
+const image = { path: process.platform === 'win32' ? 'C:\\verified\\airk.exe' : '/verified/airk', sha256: 'a'.repeat(64), version: '1.9.0' };
 function session(answer, options = {}, gate = () => {}) {
   let child;
   const owner = new actual.AirkctlSession({ clientVersion: image.version, ...options, launch: () => child = new Child((frame, me) => {

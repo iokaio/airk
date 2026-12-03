@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `airkctl tools list|help` (split step 3a.1): text rendered from the M2
+//! `airk tools list|help` (split step 3a.1): text rendered from the M2
 //! catalog documents exactly as the pre-split `airk tools list|help` printed
-//! it, with `airk tools` guidance renamed to `airkctl tools`. JSON output is the
+//! it, with `airk tools` guidance renamed to `airk tools`. JSON output is the
 //! service's document text, unchanged.
 use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value, json};
@@ -47,7 +47,7 @@ pub fn list_text(document: &Value) -> Option<String> {
         text.push_str(tool["description"].as_str().unwrap_or_default());
         text.push('\n');
     }
-    text.push_str("\nUse: airkctl tools help <tool>\nOr in the tools console: help <tool>\n");
+    text.push_str("\nUse: airk tools help <tool>\nOr in the tools console: help <tool>\n");
     Some(text)
 }
 
@@ -93,7 +93,7 @@ pub fn help_text(tool: &Value, name: &str) -> Option<String> {
     text.push_str(&serde_json::to_string_pretty(&template).ok()?);
     text.push('\n');
     text.push_str(&format!(
-        "\nSave arguments as query.json, then run with your collection options:\n  airkctl tools call {name} --args-file query.json\nInside the tools console:\n  call {name} --args-file query.json\n  call {name} {}\n",
+        "\nSave arguments as query.json, then run with your collection options:\n  airk tools call {name} --args-file query.json\nInside the tools console:\n  call {name} --args-file query.json\n  call {name} {}\n",
         Value::Object(template)
     ));
     if airk_core::tool_names::operation(name) == "search" {

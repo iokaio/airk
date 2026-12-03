@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // U110: the window's applied search scope becomes the workspace default of
-// every folder of the window (`airkctl scope default --workspace <folder>…`;
+// every folder of the window (`airk scope default --workspace <folder>…`;
 // a cleared scope clears it). Runs are serialized with the newest scope
 // winning, an unchanged automatic scope is not sent again, and a failure is
 // reported on the Agents view without rejecting. The native JSON is recorded

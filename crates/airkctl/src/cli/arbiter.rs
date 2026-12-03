@@ -305,7 +305,7 @@ mod tests {
         };
         let digest = "ab".repeat(32);
         let cli = Cli::try_parse_from([
-            "airkctl",
+            "airk",
             "arbiter",
             "import",
             "--expected-revision",
@@ -349,7 +349,7 @@ mod tests {
         );
         assert!(
             Cli::try_parse_from([
-                "airkctl",
+                "airk",
                 "arbiter",
                 "import",
                 "--expected-revision",
@@ -365,7 +365,7 @@ mod tests {
         let digest = "11".repeat(32);
         for command in ["provision", "remove"] {
             let cli = Cli::try_parse_from([
-                "airkctl",
+                "airk",
                 "arbiter",
                 command,
                 "--expected-revision",
@@ -383,9 +383,9 @@ mod tests {
             assert_eq!(value["profile"], digest);
         }
         assert!(
-            Cli::try_parse_from(["airkctl", "arbiter", "provision", "--profile", &digest]).is_err()
+            Cli::try_parse_from(["airk", "arbiter", "provision", "--profile", &digest]).is_err()
         );
-        let cli = Cli::try_parse_from(["airkctl", "arbiter", "status"]).unwrap();
+        let cli = Cli::try_parse_from(["airk", "arbiter", "status"]).unwrap();
         let super::super::Command::Arbiter { action } = cli.command else {
             panic!("wrong command")
         };
@@ -415,12 +415,12 @@ mod stage_tests {
     fn cancel_and_recover_require_an_explicit_native_stage() {
         for command in ["cancel", "recover"] {
             assert!(
-                Cli::try_parse_from(["airkctl", "arbiter", command, "--expected-revision", "7"])
+                Cli::try_parse_from(["airk", "arbiter", command, "--expected-revision", "7"])
                     .is_err()
             );
             for stage in ["focus", "context"] {
                 let cli = Cli::try_parse_from([
-                    "airkctl",
+                    "airk",
                     "arbiter",
                     command,
                     "--expected-revision",
@@ -439,7 +439,7 @@ mod stage_tests {
             }
             assert!(
                 Cli::try_parse_from([
-                    "airkctl",
+                    "airk",
                     "arbiter",
                     command,
                     "--expected-revision",
@@ -455,7 +455,7 @@ mod stage_tests {
     fn initialize_retains_the_exact_reviewed_legacy_digest_or_explicit_absence() {
         let digest = "ab".repeat(32);
         let cli = Cli::try_parse_from([
-            "airkctl",
+            "airk",
             "arbiter",
             "initialize",
             "--expected-legacy-configuration",
@@ -576,7 +576,7 @@ mod legacy_device_management_tests {
             ("recover", vec!["--stage", "context"]),
         ] {
             let mut args = vec![
-                "airkctl",
+                "airk",
                 "arbiter",
                 command,
                 "--expected-revision",

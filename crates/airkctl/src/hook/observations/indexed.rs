@@ -34,7 +34,7 @@ fn cli_operation(client: HookClient, input: &Value) -> Option<&str> {
         return None;
     }
     let mut words = command.split_ascii_whitespace();
-    if !matches!(words.next()?, "airkctl" | "airkctl.exe" | "rk" | "rk.cmd") {
+    if !matches!(words.next()?, "airk" | "airk.exe" | "rk" | "rk.cmd") {
         return None;
     }
     let first = words.next()?;

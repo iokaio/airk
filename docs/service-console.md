@@ -1,9 +1,9 @@
 # Trusted service console
 
 > **Split Phase 4.** `airk service console` is retired from `airk`; its
-> replacement is `airkctl session` plus `airkctl` one-shots. On this branch the
+> replacement is `airk session` plus `airk` one-shots. On this branch the
 > extension still opens the console until split Phase 6 moves it. Lifecycle
-> commands are now `airkctl service start`, `stop`, `restart`, `status` and
+> commands are now `airk service start`, `stop`, `restart`, `status` and
 > `abandon-lifecycle` (formerly `runtime start`, `runtime lifecycle`,
 > `runtime inspect|diagnose` and `runtime abandon-lifecycle`). The text below
 > describes the pre-split console.

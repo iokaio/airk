@@ -9,8 +9,8 @@ listener.
 ## Opening the pages
 
 ```console
-airkctl admin open    # opens the pages in your default browser
-airkctl admin url     # prints a one-time sign-in URL (a secret; valid for 60 seconds, once)
+airk open    # opens the pages in your default browser
+airk admin url     # prints a one-time sign-in URL (a secret; valid for 60 seconds, once)
 ```
 
 `admin open` writes an owner-only redirect file and opens it, so the sign-in
@@ -20,7 +20,7 @@ restart ends every session.
 
 ## How sign-in works
 
-`airkctl` asks the service, over its owner-only control pipe, for a single-use
+`airk` asks the service, over its owner-only control pipe, for a single-use
 code. The page exchanges it once for the session cookie `airk_admin`
 (`HttpOnly; SameSite=Strict; Path=/`) and an anti-forgery token that every call
 carries. The cookie has no `__Host-` prefix and no `Secure` attribute, because
@@ -59,14 +59,14 @@ recovery. Actual CLI/schema definitions remain authoritative for control inputs.
 
 ## What works in this version
 
-Reads go through the same service handlers as `airkctl`: service health and
+Reads go through the same service handlers as `airk`: service health and
 resources, the index list, workers, events, requests, jobs, recovery plans,
 logs and agent connection details.
 
-Ordinary changes run as `airkctl` runs them: indexing, configuration, retry,
+Ordinary changes run as `airk` runs them: indexing, configuration, retry,
 pause and resume, plan creation, policy resume, stop and restart. The
 service generates each request's identity (never the browser), journals it
-where `airkctl` journals it, and the reply carries `request: {nonce, state}`.
+where `airk` journals it, and the reply carries `request: {nonce, state}`.
 If the service's answer is lost twice the page reports the outcome as unknown
 instead of retrying. After **Restart** the service exits and every admin
 session ends; open the pages again once it is running.
@@ -105,27 +105,27 @@ page holds only a review token.
 Removing or retiring something asks you to type the target's name (the original index's name for a split). A wrong
 name is refused and nothing is sent.
 
-The page can be opened on a route: `airkctl admin open --page index-library
+The page can be opened on a route: `airk open --page index-library
 --for-folder <folder>` prefills a new index for that folder. In VS Code, **Create an index for this folder** opens setup within Explorer. The **Open Admin Console** button in the Explorer header opens this standalone console in the default browser.
 
 **Usage** shows whether usage recording is on and what it keeps, then the
 report for a chosen index and period (1, 7, 14 or 30 days): calls and
 failures, per-client and per-operation tables, a daily history with bars,
 estimates labelled as estimates ("not available" when the service has none)
-and recording health. Changing the recording mode is an `airkctl` command,
+and recording health. Changing the recording mode is an `airk` command,
 shown ready to copy.
 
 **Agents** shows your MCP endpoint (`http://127.0.0.1:<port>/mcp` and its
 state), how to connect
 an agent automatically (Explorer **Management → Agents** → **Connect**, or
-`airkctl agents connect`), how agents choose their scope (per call with
+`airk agents connect`), how agents choose their scope (per call with
 `index_ids`, `index_set_ids` or `workspace`; `list_scopes`; the workspace
 default an Explorer window's applied search scope stores), and how to configure
 one by hand: ready-to-copy entries for Claude Code (`.mcp.json`), Codex
 (`config.toml`), VS Code / Copilot (`mcp.json`) and any other MCP client (URL,
 Streamable HTTP); no certificate trust step is needed. The snippets contain
 only the endpoint URL and the `X-AIRK-Response-Mode` header, the same entries
-`airkctl agents connect` writes; no token, credential or connection id is
+`airk agents connect` writes; no token, credential or connection id is
 involved (U110).
 
 **Activity** loads the recent events as a table (local time, what happened,
@@ -151,11 +151,11 @@ location's path. Indexes are removed in the Index library, never here.
 
 **Service** › **Start at sign-in** (Windows, U101) shows, turns on or turns
 off login startup. Turning it off is refused while the service itself was
-started at sign-in; stop it and run `airkctl service login uninstall`.
+started at sign-in; stop it and run `airk service login uninstall`.
 
 **Search** under the chosen scope is served: the service holds the scope as
 an in-memory read authority, revoked on sign-out, expiry and re-selection,
-and searches through the same canonical handlers as `airkctl` and VS Code.
+and searches through the same canonical handlers as `airk` and VS Code.
 
 **Not yet served** (the API answers `not_yet_served`): the live event
 stream. Indexed evidence is always shown as text.

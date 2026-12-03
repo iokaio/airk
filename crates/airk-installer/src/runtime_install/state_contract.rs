@@ -125,12 +125,12 @@ fn required_with(
     // managed provider into an owned payload copied beneath this installation.
     let (main, approval) = if let Some(policy) = managed::read(root)? {
         require_managed_selection(root, &policy.approval)?;
-        (policy.saved_executable(), policy.metadata_approval()?)
+        (policy.saved_executable()?, policy.approval.clone())
     } else if let Some(selected) = activation::selection(root)? {
         let directory = root.join("runtimes").join(&selected.active);
-        let (approval, _) = saved_payload_identity(&directory, &selected.active)?;
-        approved_inventory_metadata(&directory, &approval)?;
-        (directory.join(main_name()), approval)
+        let (approval, _, _) = saved_payload_identity(&directory, &selected.active)?;
+        let inventory = approved_inventory_metadata(&directory, &approval)?;
+        (directory.join(inventory.service_path()), approval)
     } else {
         return Ok(false);
     };

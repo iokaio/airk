@@ -265,7 +265,7 @@ class LocalServiceInstallerWrapper(unittest.TestCase):
             @staticmethod
             def cargo_pair(profile):
                 calls.append("cargo-pair-" + profile)
-                return Path("/fictional/airk.exe"), Path("/fictional/airkctl.exe")
+                return Path("/fictional/airk.exe"), Path("/fictional/airk.exe")
 
             @staticmethod
             def check_lightweight_dependencies(unified=False):

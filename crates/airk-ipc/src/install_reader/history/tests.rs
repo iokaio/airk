@@ -39,7 +39,7 @@ fn only_exact_settled_private_history_and_successful_receipt_prove_full_inventor
     let authority = OpenedDirectory::open(&base.join("authority")).unwrap();
     let setup = OpenedDirectory::open(&base.join("state/setup")).unwrap();
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../../fixtures/split/i4/setup_active.json"
+        "../../../../../fixtures/split/i4/setup_active_2.json"
     ))
     .unwrap();
     let row = fixture["decode_cases"]
@@ -76,6 +76,10 @@ fn only_exact_settled_private_history_and_successful_receipt_prove_full_inventor
         for image in ["candidate", "prior"] {
             value["target"]["publication"][image]["record"]["signing"] =
                 serde_json::json!({"platform":"linux","signed":false,"integrity":"record-sha256"});
+            value["target"]["publication"][image]["record"]["executables"]["airk"]["path"] =
+                serde_json::json!("service/airksvc");
+            value["target"]["publication"][image]["record"]["executables"]["airkctl"]["path"] =
+                serde_json::json!("bin/airk");
         }
         value
     };

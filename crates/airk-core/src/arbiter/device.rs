@@ -445,14 +445,14 @@ impl DeviceConfiguration {
 /// cannot resolve (for example a private evaluation-only profile written by a
 /// legacy Configure), so it cannot be migrated to the device configuration.
 /// Migration refuses and keeps the saved bytes. The service renders it as
-/// `arbiter_configuration_migration_refused`; `airkctl arbiter status-legacy`
+/// `arbiter_configuration_migration_refused`; `airk arbiter status-legacy`
 /// still reads that configuration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LegacyProfileUnresolved;
 impl std::fmt::Display for LegacyProfileUnresolved {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(
-            "legacy selected profile unresolved: the saved configuration/3 cannot be migrated; read it with `airkctl arbiter status-legacy`",
+            "legacy selected profile unresolved: the saved configuration/3 cannot be migrated; read it with `airk arbiter status-legacy`",
         )
     }
 }

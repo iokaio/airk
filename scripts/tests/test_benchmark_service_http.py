@@ -331,7 +331,7 @@ class ProducerTests(unittest.TestCase):
     def test_owned_modern_configuration_has_exact_scope_control_and_no_launch_args(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
-            binary, cli, control = root / "airk", root / "airkctl", root / "control"
+            binary, cli, control = root / "airk", root / "airk", root / "control"
             binary.write_bytes(b"approved-main"); cli.write_bytes(b"approved-cli"); control.mkdir()
             (root / "airk-runtime.json").write_text(json.dumps({"version": "1.8.207"}))
             selected = {"index_id": "idx_fixture", "namespace": "native"}

@@ -40,10 +40,10 @@ use plan::{Action, Host, INVENTORY_FILE, Mode};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-/// The `airkctl` I2 contract this `airk` pairs with (`airkctl::contract::I2_CONTRACT`).
+/// The `airk` I2 contract this `airk` pairs with (`airkctl::contract::I2_CONTRACT`).
 const I2_CONTRACT: u32 = 1;
 /// The I4 record version this writer emits.
-const I4_RECORD: u32 = 1;
+const I4_RECORD: u32 = 2;
 /// The persisted state contract the service keeps (U26).
 const STATE_CONTRACT: &str = "airk-state/1";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -243,6 +243,7 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     };
     let existing = match &owner {
         Some(owner) => owner.existing(&pointer_path)?,
+        None if !plan::removes(operation.kind) => files::read_installation_for_placement()?,
         None => files::read_installation()?,
     };
     let (own_path, own_digest) = own_image()?;
@@ -1164,6 +1165,7 @@ impl Setup {
     }
 
     fn verify_payload(&self) -> Result<&'static str> {
+        self.candidate_image()?;
         let program = self.program();
         files::no_links(&program)?;
         for (relative, listed) in &self.inventory.files {
@@ -1206,9 +1208,9 @@ impl Setup {
         };
         airk_installer::service_manager::check_executable_identity(
             &airkctl,
-            &format!("airkctl {VERSION}"),
+            &format!("airk {VERSION}"),
         )
-        .context("pair_mismatch: the placed airkctl reports another version")?;
+        .context("pair_mismatch: the placed airk reports another version")?;
         Ok(signatures)
     }
 
@@ -1492,7 +1494,7 @@ impl Setup {
             plan::program_file(&self.program(), &installed.record.executables.airkctl.path);
         match effects::start(&airkctl) {
             Ok(health) => {
-                self.record(SetupPhase::Started, "started", "airkctl service start")?;
+                self.record(SetupPhase::Started, "started", "airk service start")?;
                 self.record(SetupPhase::Healthy, "healthy", health)
             }
             Err(error) => {
@@ -1612,7 +1614,7 @@ impl Setup {
     }
 
     /// The record, then (macOS, Linux) the placed files and the owned
-    /// `airkctl` link: there `airkctl service uninstall` is the uninstaller.
+    /// `airk` link: there `airk service uninstall` is the uninstaller.
     fn remove_record(&mut self) -> Result<()> {
         let program = self
             .owner
@@ -1741,12 +1743,12 @@ impl Setup {
         Ok(format!("{removed} program files removed; {link}"))
     }
 
-    /// Remove the `airkctl` link named by the installer's link receipt when
-    /// it still points at this installation's `airkctl`, then the receipt.
+    /// Remove the `airk` link named by the installer's link receipt when
+    /// it still points at this installation's `airk`, then the receipt.
     fn remove_link(&mut self, program: &Path, airkctl: &Path) -> String {
         let receipt = program.join(plan::LINK_RECEIPT);
         if std::fs::symlink_metadata(&receipt).is_err() {
-            return "no airkctl link was owned".into();
+            return "no airk link was owned".into();
         }
         let link = files::read_bounded(&receipt, 4096, false)
             .ok()
@@ -1755,10 +1757,10 @@ impl Setup {
         let Some(Ok(link)) = link else {
             self.leave(
                 receipt.display().to_string(),
-                "the airkctl link receipt does not name this installation's airkctl, so it and its link were left",
+                "the airk link receipt does not name this installation's airk, so it and its link were left",
                 false,
             );
-            return "the airkctl link receipt was left".into();
+            return "the airk link receipt was left".into();
         };
         let observed = match std::fs::symlink_metadata(&link) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -1771,20 +1773,20 @@ impl Setup {
         };
         let outcome = match plan::link_action(&observed, airkctl) {
             plan::LinkAction::Remove => match std::fs::remove_file(&link) {
-                Ok(()) => "the airkctl link was removed",
+                Ok(()) => "the airk link was removed",
                 Err(error) => {
                     self.leave(
                         link.display().to_string(),
-                        format!("the airkctl link could not be removed: {error}"),
+                        format!("the airk link could not be removed: {error}"),
                         false,
                     );
-                    return "the airkctl link was left".into();
+                    return "the airk link was left".into();
                 }
             },
-            plan::LinkAction::AlreadyGone => "the airkctl link was already absent",
+            plan::LinkAction::AlreadyGone => "the airk link was already absent",
             plan::LinkAction::Leave(reason) => {
                 self.leave(link.display().to_string(), reason, false);
-                "the airkctl link was left"
+                "the airk link was left"
             }
         };
         let _ = std::fs::remove_file(&receipt);
@@ -2343,7 +2345,7 @@ pub(crate) fn start_gate(control: &Path) -> Result<Option<airk_ipc::private_reco
 }
 
 /// U101: the login registration of this user's installation, as the service
-/// manages it for the admin Service page and `airkctl service login`. The
+/// manages it for the admin Service page and `airk service login`. The
 /// identity (`ServiceManager::for_installation`) and the register/unregister
 /// effects are the ones the setup transaction uses; changes hold the setup
 /// lock, so they never interleave with a setup or removal.

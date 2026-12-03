@@ -74,18 +74,18 @@ impl Editable {
 }
 
 fn command(project: &Path, action: &str, selectors: &[Value]) -> std::process::Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_airkctl"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_airk"));
     command
         .args(["--output", "json", "agents", action, "--runtime-dir"])
         .arg(project.join("missing-control"))
-        .arg("--project")
+        .arg("--project-folder")
         .arg(project)
         .arg("--no-user")
         .env_remove("AIRK_ERROR_FORMAT");
     for selector in selectors {
         command.arg("--entry").arg(selector.to_string());
     }
-    command.output().expect("actual airkctl process")
+    command.output().expect("actual airk process")
 }
 
 fn listed(project: &Path) -> Vec<Value> {
@@ -349,7 +349,7 @@ fn hook_action(
     client: Option<&str>,
     action: &str,
 ) -> Result<Value> {
-    let mut ctl = Command::new(env!("CARGO_BIN_EXE_airkctl"));
+    let mut ctl = Command::new(env!("CARGO_BIN_EXE_airk"));
     // D8 rejects inherited Git controls. The child exercises the local fixture policy.
     for (key, _) in std::env::vars_os() {
         if key.to_string_lossy().starts_with("GIT_") {
@@ -569,7 +569,7 @@ fn run_hook(
 ) -> Result<std::process::Output> {
     use std::{io::Write, process::Stdio};
 
-    let mut command = Command::new(env!("CARGO_BIN_EXE_airkctl"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_airk"));
     command
         .arg("--service-runtime-dir")
         .arg(control)

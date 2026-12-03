@@ -30,7 +30,7 @@ class FourBAdmissionTests(unittest.TestCase):
         self.proof_path = root / "proof.json"
         self.task = root / "task.json"
         self.args = SimpleNamespace(study_4b_proof=self.proof_path, snapshots=root / "snapshots",
-                                    series=root / "series", airkctl=root / "airkctl",
+                                    series=root / "series", airkctl=root / "airk",
                                     heron_fixture=root / "fixture")
         task_id = "servicewire-rank-a17"
         tree = digest(b"source tree")

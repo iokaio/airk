@@ -713,7 +713,7 @@ impl ServerHandler for Bridge {
         if !airk_core::tool_names::on_mcp(&request.name) {
             let refused = crate::unified::failure(
                 "UNKNOWN_TOOL",
-                "Use the tools/list catalog. Other AIRK operations are available through airkctl.",
+                "Use the tools/list catalog. Other AIRK operations are available through airk.",
             );
             return Ok(serde_json::from_value::<CallToolResult>(refused)
                 .expect("static unknown-tool envelope")

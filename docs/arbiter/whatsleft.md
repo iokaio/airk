@@ -341,7 +341,7 @@ other P0–P11 item has been accepted:
   `final-gate-preparation-r1/run-final-native-gates.py` records the prepared
   sequence, including the separate ignored vector-performance cases. Confirm
   selectors against live source and report nonzero selected counts.
-- A current matched shipping `airk`/`airkctl` pair, then the documented
+- A current matched shipping `airksvc`/`airk` pair, then the documented
   `check-service-clients.py --runtime-dir ... --files 16 --model` preflight.
   The older R104 pair was reused only as a private fixture client distribution;
   it is not the current qualified shipping pair.

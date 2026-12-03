@@ -16,12 +16,12 @@ mod topics;
 type CliCatalog = BTreeMap<String, String>;
 static CLI: OnceLock<CliCatalog> = OnceLock::new();
 
-/// `airkctl`'s command help (contracts C11a): generated from its parser by
+/// `airk`'s command help (contracts C11a): generated from its parser by
 /// `AIRK_WRITE_CLI_HELP=1 cargo test -p airkctl --lib help_catalog` and
 /// embedded here, so a service without a parser answers `help command=…`.
 fn embedded_cli_help() -> CliCatalog {
     serde_json::from_str(include_str!("help/cli_commands.json"))
-        .expect("embedded airkctl help catalog is valid JSON")
+        .expect("embedded airk help catalog is valid JSON")
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -32,7 +32,7 @@ pub struct HelpArgs {
     pub question: Option<String>,
     /// Omit for overview and the topic catalog; use topics to list available guidance.
     pub topic: Option<String>,
-    /// Exact airkctl command path, e.g. service status, tools call or usage report. Never executed.
+    /// Exact airk command path, e.g. service status, tools call or usage report. Never executed.
     pub command: Option<String>,
     /// Known MCP tool name or its single airk_ compatibility alias, e.g. search or airk_search; returns the selected catalog's current description and input schema. Exact catalog names take precedence.
     pub tool: Option<String>,
@@ -195,11 +195,7 @@ fn answer_with_catalog(
         }) {
             return Err("invalid_cli_command_path");
         }
-        let name = words
-            .strip_prefix(&["airkctl"])
-            .or_else(|| words.strip_prefix(&["airk"]))
-            .unwrap_or(&words)
-            .join(" ");
+        let name = words.strip_prefix(&["airk"]).unwrap_or(&words).join(" ");
         catalog
             .ok_or("cli_help_not_supplied_by_native_host")?
             .get(&name)
@@ -242,9 +238,9 @@ fn answer_with_catalog(
                     .keys()
                     .map(|name| {
                         if name.is_empty() {
-                            "airkctl".into()
+                            "airk".into()
                         } else {
-                            format!("airkctl {name}")
+                            format!("airk {name}")
                         }
                     })
                     .collect::<Vec<_>>()
@@ -347,7 +343,7 @@ pub fn reply(args: HelpArgs) -> CallToolResult {
 }
 fn error(code: &str) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(json!({"schema":1,"version":env!("CARGO_PKG_VERSION"),
-        "error":{"code":code},"guidance":"Call airk_help with no arguments for the topic catalog; use airkctl tools list and airkctl --help for native command discovery."}).to_string())])
+        "error":{"code":code},"guidance":"Call airk_help with no arguments for the topic catalog; use airk tools list and airk --help for native command discovery."}).to_string())])
 }
 /// `detail` belongs to Explorer guidance, not native topic/CLI/tool selectors.
 /// This validation is shared by public unified dispatch and native CLI help.
@@ -415,11 +411,30 @@ mod tests {
                 .into_iter()
                 .find(|tool| tool.name == name)
                 .expect("published Workbench tool");
-            let reply = answer(args(json!({"tool":name,"max_bytes":32768}))).unwrap();
-            assert_eq!(reply["topic"], "tools");
-            assert_eq!(reply["tool"], name);
-            assert_eq!(reply["truncated"], false);
-            let content: Value = serde_json::from_str(reply["content"].as_str().unwrap()).unwrap();
+            let mut start_line = 1;
+            let mut pages = Vec::new();
+            loop {
+                let reply = answer(args(json!({
+                    "tool":name, "max_bytes":32768, "start_line":start_line
+                })))
+                .unwrap();
+                assert_eq!(reply["topic"], "tools");
+                assert_eq!(reply["tool"], name);
+                assert_eq!(reply["start_line"], start_line);
+                let end_line = reply["end_line"].as_u64().unwrap();
+                assert!(end_line >= start_line, "{name} did not advance");
+                pages.push(reply["content"].as_str().unwrap().to_owned());
+                let Some(next_line) = reply["next_line"].as_u64() else {
+                    assert_eq!(reply["truncated"], false);
+                    assert_eq!(reply["end_line"], reply["total_lines"]);
+                    break;
+                };
+                assert_eq!(reply["truncated"], true);
+                assert_eq!(next_line, end_line + 1);
+                assert!(next_line <= reply["total_lines"].as_u64().unwrap());
+                start_line = next_line;
+            }
+            let content: Value = serde_json::from_str(&pages.join("\n")).unwrap();
             assert_eq!(content, serde_json::to_value(expected).unwrap());
         }
     }
@@ -588,7 +603,7 @@ mod tests {
             read["content"]
                 .as_str()
                 .unwrap()
-                .contains("airkctl agents hooks")
+                .contains("airk agents hooks")
         );
     }
     #[test]

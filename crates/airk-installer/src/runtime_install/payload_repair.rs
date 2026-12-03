@@ -169,14 +169,14 @@ pub(super) fn saved_identity(root: &Path) -> Result<Option<snapshot::SavedRuntim
     } else {
         root.join("runtimes").join(&intent.selection.active)
     };
-    let (approval, executable_sha256) =
+    let (approval, executable_sha256, service_path) =
         saved_payload_identity(&directory, &intent.selection.active)?;
     ensure!(approval == intent.approval, "saved repair approval changed");
     Ok(Some(snapshot::SavedRuntime {
         executable: root
             .join("runtimes")
             .join(&intent.selection.active)
-            .join(main_name()),
+            .join(service_path),
         selection: intent.selection,
         approval,
         executable_sha256,

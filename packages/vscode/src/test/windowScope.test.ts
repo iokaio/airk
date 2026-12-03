@@ -54,7 +54,7 @@ function memento(initial: Record<string, unknown> = {}) {
     return { values, get: <T>(key: string) => values.get(key) as T | undefined, update: async (key: string, value: unknown) => { if (value === undefined) { values.delete(key); } else { values.set(key, value); } } };
 }
 const ready = () => ['session/2', 'tools/1', 'window-scope/1'];
-const base = () => ({ command: '/install/airkctl', installDir: '/install', root: '/src/demo' });
+const base = () => ({ command: '/install/airk', installDir: '/install', root: '/src/demo' });
 
 test('scope choices page both kinds at one catalog revision and continue the index page at that revision', async () => {
     const s = session(() => 7), scope = new WindowScope(s.fake, ready, memento(), base);
@@ -190,7 +190,7 @@ test('reads under the window scope name no selection and report scoped_read_unav
 });
 
 test('a scoped_read_unavailable read says the search scope is out of date with its native code', async () => {
-    const spec = { command: '/install/airkctl', root: '/src', dataDir: '', collection: 'window-scope', name: 'scope', service: { installDir: '/install', project: 'ef'.repeat(32) }, windowScope: { key: 'ef'.repeat(32), label: 'Set 1' } };
+    const spec = { command: '/install/airk', root: '/src', dataDir: '', collection: 'window-scope', name: 'scope', service: { installDir: '/install', project: 'ef'.repeat(32) }, windowScope: { key: 'ef'.repeat(32), label: 'Set 1' } };
     for (const transport of [
         { closed: false, close() {}, request: async () => { throw new ToolCallError('rpc', 'scoped_read_unavailable: changed', { exitCode: 1, class: 'refused', stdout: '', stderr: '', error: { airkctl_error: 1, class: 'refused', code: 'scoped_read_unavailable', message: 'changed', retryable: false } }); } },
         { closed: false, close() {}, request: async () => ({ isError: true, content: [{ type: 'text', text: JSON.stringify({ error: { code: 'scoped_read_unavailable', message: 'changed' } }) }] }) },

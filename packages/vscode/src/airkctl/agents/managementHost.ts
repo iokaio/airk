@@ -22,7 +22,7 @@ export class AgentManagementHost {
     }
 
     applySettings(body: unknown): Promise<NativeObservation> {
-        return this.agentCommand('agents.settings_apply', ['agents', 'settings-apply'], settingsApplyInput(body));
+        return this.agentCommand('agents.settings_apply', ['settings', 'apply'], settingsApplyInput(body));
     }
 
     private async agentCommand(operation: string, argv: readonly string[], stdin?: string, reviewedList?: NativeObservation): Promise<NativeObservation> {
@@ -52,7 +52,7 @@ export class AgentManagementHost {
             case 'agent-connect':
                 return this.agentCommand('agents.connect', connectArgv(message.client, message.project));
             case 'agent-manual':
-                return this.agentCommand('agents.manual', ['agents', 'manual', '--client', message.client, '--project', message.project]);
+                return this.agentCommand('agents.manual', ['agents', 'manual', '--client', message.client, '--project-folder', message.project]);
             case 'agent-repair':
                 if (!folders.length) throw new Error('Open a workspace folder to repair its agent entries.');
                 return this.agentCommand('agents.repair', repairArgv(folders));

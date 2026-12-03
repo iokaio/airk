@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Project status shared by Overview and the Explorer shell. The everyday index
 // actions (index now, pause/resume, watch on/off, retry and cancel a job) run
-// here as `airkctl` commands (U103); setup, sources, policy, sets, storage and
+// here as `airk` commands (U103); setup, sources, policy, sets, storage and
 // the service stay.
 import { useState } from 'preact/hooks';
 import { Notice, noticeKey } from './notices';
@@ -46,7 +46,7 @@ export function workActionChoices(project: Pick<ProjectSummary, 'paused' | 'watc
 }
 
 interface ActionOutcome { ok?: boolean; argv?: string[]; class?: string; exitCode?: number; error?: { code?: string; message?: string }; result?: unknown; stdout?: string; stderr?: string }
-/** Everyday actions on the selected index, each one `airkctl` command; the complete native
+/** Everyday actions on the selected index, each one `airk` command; the complete native
  * outcome (refused or not) stays available below the buttons. */
 export function WorkActions(props: { project: ProjectSummary; disabled?: boolean }) {
     const [busy, setBusy] = useState(false), [outcome, setOutcome] = useState<{ label: string; value?: ActionOutcome; failure?: string }>();

@@ -57,7 +57,7 @@ impl Window {
             lease: self.lease.clone(),
         }
     }
-    /// The in-process `airkctl` session route reading through this window.
+    /// The in-process `airk` session route reading through this window.
     pub fn route(&self) -> airkctl::cli::WindowRoute {
         airkctl::cli::WindowRoute {
             window_id: self.window_id,
@@ -309,7 +309,7 @@ impl RemoteTools for PipeTools {
         tool: String,
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> RemoteFuture<'_> {
-        // As `airkctl tools call` sends it: no caller read allowance, so the
+        // As `airk tools call` sends it: no caller read allowance, so the
         // service owns the read's lifetime and retry credit.
         Box::pin(self.forward(tool, arguments, None))
     }

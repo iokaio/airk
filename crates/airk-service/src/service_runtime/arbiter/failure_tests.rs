@@ -212,7 +212,7 @@ fn legacy_status_still_routes_a_valid_current_device_configuration_to_device_sta
 /// keeps refusing, and leaves the saved bytes as they are, but the refusal is
 /// the typed `arbiter_configuration_migration_refused` of Core's
 /// `initialization_unresolved_current3` case, not the catch-all
-/// `arbiter_unavailable`; `airkctl arbiter status-legacy` reads that state.
+/// `arbiter_unavailable`; `airk arbiter status-legacy` reads that state.
 #[cfg(feature = "local-inference")]
 #[test]
 fn status_device_of_an_unresolvable_configuration3_is_the_typed_migration_refusal() -> Result<()> {

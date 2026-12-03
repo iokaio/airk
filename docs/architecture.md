@@ -25,7 +25,7 @@ Release state and qualification evidence are in the
 | Crate | Responsibility | AIRK dependencies |
 |---|---|---|
 | airk-core | Artifact, query, fact and citation contracts; transport-neutral service, catalog and read contracts; storage and embedding traits | None |
-| airk-process | Native owned-process containment and confirmed descendant cleanup, bounded native commands, per-user folders, detached spawn and the remove-only OS certificate-trust adapter that retires the CA an HTTPS build installed (local trust plan C), so `airkctl` and the service share one implementation; no indexing or service policy | None |
+| airk-process | Native owned-process containment and confirmed descendant cleanup, bounded native commands, per-user folders, detached spawn and the remove-only OS certificate-trust adapter that retires the CA an HTTPS build installed (local trust plan C), so `airk` and the service share one implementation; no indexing or service policy | None |
 | airk-ingest | Ignore-aware discovery, hashing, native grammars, document extraction and chunking | core, process |
 | airk-store | Content-addressed sources and extractions; authenticated SQLite catalogs, FTS5, postings and graph records; the service registry and index catalog; usage ledgers, durable intents, locks, quotas, relocation and current-object cleanup; Windows optional-asset deletion reuses Process opened-object mutation and default-stream proof | core, process (Windows raw cleanup only) |
 | airk-retrieval | Local ONNX and word-vector inference, the embedded qualified model catalog, mutable DiskANN algorithms and retrieval primitives; process supplies the host's usable physical-core observation for explicit execution fits | core, process |
@@ -33,7 +33,7 @@ Release state and qualification evidence are in the
 | airk-mcp | MCP schemas, the official SDK transport, canonical read handlers and result conversion | core, kernel |
 | airk-ipc | Same-user local transport: owner-only endpoints and peer checks, the length-prefixed JSON frame codec and the I1 control request ([contract](../crates/airk-ipc/CONTRACT.md)); process owns descriptor-relative private record publication | core, process |
 | airk-cli | The `airk` executable: the native service and its workers, local HTTPS ingress, installation and lifecycle, process adapters and the private roles (`service-foreground`, and the interim `setup-interim` until Phase 7). It has no user command tree | core, process, ipc, kernel, mcp, store, retrieval |
-| airkctl | The split's command-line client ([split plan](split/split-plan.md) §6). It carries every user command and owns the I2 contract: exit classes, the error line, the version document and session protocol 2. It reaches the service only over the local control endpoint, apart from the narrow exceptions in split plan §6.3. It may depend only on core, process and airk-ipc (U27) | core, process, ipc |
+| airk | The split's command-line client ([split plan](split/split-plan.md) §6). It carries every user command and owns the I2 contract: exit classes, the error line, the version document and session protocol 2. It reaches the service only over the local control endpoint, apart from the narrow exceptions in split plan §6.3. It may depend only on core, process and airk-ipc (U27) | core, process, ipc |
 
 Rules:
 
@@ -72,7 +72,7 @@ sealed main executable directly.
 Exactly one `airk` process stays resident per installation: the service. Project owners, cleanup owners and the source watcher run inside it.
 The temporary processes are:
 
-- one window helper per VS Code window (`airkctl session` after the split;
+- one window helper per VS Code window (`airk session` after the split;
   the extension moves to it in split Phase 6);
 - CLI and installer one-shots;
 - at most one isolated PDF parser child;
@@ -164,7 +164,7 @@ reads.
   selection and guarded request preparation. It never owns a running index
   job, and native service and index ownership is independent of extension
   disposal. Each window reaches native code through one window helper
-  (`airkctl session` after split Phase 6), which exits with the window's
+  (`airk session` after split Phase 6), which exits with the window's
   extension host.
 
 ## Compatibility boundary

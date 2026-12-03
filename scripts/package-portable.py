@@ -28,7 +28,7 @@ shortcuts = module("portable_shortcuts", "installer_shortcuts.py")
 def instructions(version, target):
     windows = target.endswith("windows-msvc")
     mac = target.endswith("apple-darwin")
-    cli = "runtime/AIRK.app/Contents/MacOS/airkctl" if mac else "runtime/airkctl" + (".exe" if windows else "")
+    cli = "runtime/AIRK.app/Contents/MacOS/airk" if mac else "runtime/airk" + (".exe" if windows else "")
     prefix = "& " if windows else ""
     recovery = (f'\nTo resume a retained setup operation, use the matching verified CLI:\n'
                 f'{prefix}"{cli}" service setup --resume "<absolute retained operation-request.json>" --portable\n'
@@ -96,7 +96,7 @@ def package(native_dir, output, channel="stable"):
     expected_sums = f"{native.sha256(archive)}  {archive.name}\n{native.sha256(native_dir / 'manifest.json')}  manifest.json\n"
     if (native_dir / "SHA256SUMS").read_text(encoding="utf-8") != expected_sums:
         raise ValueError("Native candidate checksum roster differs")
-    images = ("AIRK.app/Contents/MacOS/airk", "AIRK.app/Contents/MacOS/airkctl") if target.endswith("apple-darwin") else ("airk.exe","airkctl.exe") if target.endswith("windows-msvc") else ("airk","airkctl")
+    images = ("AIRK.app/Contents/MacOS/airksvc", "AIRK.app/Contents/MacOS/airk") if target.endswith("apple-darwin") else ("airksvc.exe", "airk.exe") if target.endswith("windows-msvc") else ("airksvc", "airk")
     for name in receipt["payload"]:
         layouts.safe_name(name)
     native.verify_archive(archive, receipt["payload"], images)
@@ -191,7 +191,7 @@ def verify(publish_dir, native_receipt, native_manifest_sha256, published=False,
             raise ValueError("Invalid portable file digest")
     if {name.removeprefix("runtime/"):digest for name,digest in payload.items() if name.startswith("runtime/")}!=native_receipt["payload"]:
         raise ValueError("Portable canonical native runtime differs")
-    images=("AIRK.app/Contents/MacOS/airk","AIRK.app/Contents/MacOS/airkctl") if target.endswith("apple-darwin") else ("airk.exe","airkctl.exe") if target.endswith("windows-msvc") else ("airk","airkctl")
+    images = ("AIRK.app/Contents/MacOS/airksvc", "AIRK.app/Contents/MacOS/airk") if target.endswith("apple-darwin") else ("airksvc.exe", "airk.exe") if target.endswith("windows-msvc") else ("airksvc", "airk")
     with zipfile.ZipFile(archive) as bounded:
         if len(bounded.infolist())!=len(expected_names) or sum(info.file_size for info in bounded.infolist())>native.MAX_PAYLOAD_BYTES+(16<<20):
             raise ValueError("Portable archive exceeds total payload budget")

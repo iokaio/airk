@@ -18,7 +18,7 @@ recovery display gaps. Explorer retirement remains blocked by the open rows.
   distinct scopes.
 
 Commands use the names on this base. The resident service is `airk` and the
-CLI is `airkctl`. Decision 18 applies to every user operation. Administrative
+CLI is `airk`. Decision 18 applies to every user operation. Administrative
 changes retain their owner check, revision, review handle, and original outcome
 where the native operation issues them. The browser's read-only agent policy is
 a recorded owner boundary. [Decision 18](decisions.md) ·
@@ -114,7 +114,7 @@ that the route is reachable. It does not establish the complete task workflow.
 | [241. Setup lifecycle role](phase0/surface-inventory.md#L241) | Readiness and manual setup guidance | Install and setup commands | Service setup and internal role flags | Contract | Use separate setup qualification for coordinated cleanup and clean break. |
 | [242. PDF child](phase0/surface-inventory.md#L242) | PDF citation viewer where indexed | Native source opening | facts and read | Contract | PDF child is native extraction, not a UI action. Verify page locations and process drain. |
 | [243. One-shot CLI and silent hook roles](phase0/surface-inventory.md#L243) | User-facing management actions | Verified runner and agent wiring | CLI and hook commands | Contract | Production clients invoke the same native owner. Verify finite execution and no cross-project writes. |
-| [244. Per-window owner-watch session](phase0/surface-inventory.md#L244) | Separate browser helper | Verified airkctl session | Typed session and terminal host | Transport case T1 | T1 passed framed I2 native Admin. Verify window owner-watch loss and installed editor delivery separately. |
+| [244. Per-window owner-watch session](phase0/surface-inventory.md#L244) | Separate browser helper | Verified airk session | Typed session and terminal host | Transport case T1 | T1 passed framed I2 native Admin. Verify window owner-watch loss and installed editor delivery separately. |
 | [246. Interactive tools shell](phase0/surface-inventory.md#L246) | No shell surface expected | No shell surface expected | tools shell | Contract | User-opened terminal role. Compare exact tool replies against the one-shot CLI. |
 | [249. Legacy launchers and uninstall cleanup](phase0/surface-inventory.md#L249) | No legacy browser launcher | Surviving uninstall cleanup | service uninstall | Contract | Retire only after owner-checked cleanup and zero legacy callers. |
 
@@ -154,7 +154,7 @@ that the route is reachable. It does not establish the complete task workflow.
 Row numbers refer to the Preserve inventory above. Each of the 79 Partial,
 Gap, and Contract rows has one primary packet. Packet owners coordinate
 changes with the listed consumer layers. The CLI is currently named
-`airkctl`. Apply the existing native contracts and generated consumers.
+`airk`. Apply the existing native contracts and generated consumers.
 Dependencies are integration order. Seats can develop independent packets
 against the same reviewed native fixtures while their prerequisites land.
 Dispatch Scope, Service, Agents, and Runtime first. Keep shared controller

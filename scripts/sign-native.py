@@ -285,7 +285,7 @@ def write_signed_pair_metadata(runtime, build, install, executables, payload):
     pair["airk_sha256"] = payload[executables[0]]
     if pair["schema"] == 1:
         pair["embed_sha256"] = payload[executables[1]]
-    elif pair["schema"] == 3:
+    elif pair["schema"] == pair_package().runtime_builder().split_receipts().PAIR_METADATA:
         pair["airkctl_sha256"] = payload[executables[1]]
     install_files = {name: value for name, value in payload.items() if name != "airk-install.json"}
     for name, document in (("airk-runtime.json", pair), ("airk-build.json", {**build, "runtime": pair})):
@@ -469,12 +469,12 @@ def main():
         if args.source_file:
             parser.error("Pair and single-component inputs are mutually exclusive")
         return sign_pair(args)
-    source = args.source_file or ROOT / "target" / args.target / "release" / ("airk.exe" if windows else "airk")
+    source = args.source_file or ROOT / "target" / args.target / "release" / ("airksvc.exe" if windows else "airksvc")
     if args.source_file:
         source = source.resolve(strict=True)
-        # Split pairs (split_receipts.IMAGES) sign airkctl beside airk as nested code.
-        expected = (("airk.exe", "airk-embed.exe", "airkctl.exe") if windows
-                    else ("airk", "airk-embed", "airk-launcher-image", "libonnxruntime.dylib", "airkctl"))
+        # Split pairs (split_receipts.IMAGES) sign airksvc beside airk as nested code.
+        expected = (("airksvc.exe", "airk.exe", "airk-embed.exe") if windows
+                    else ("airksvc", "airk", "airk-embed", "airk-launcher-image", "libonnxruntime.dylib"))
         owner = source.parent
         if not windows and source.parent.name == "MacOS":
             owner = source.parents[3]

@@ -166,7 +166,7 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
         builder = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(builder)
         report = {"schema": 1, "source": "embedded", "engine": "onnxruntime-cpu/1.30.0", "dimensions": 384,
-                  "repeat_equal": True, "profile": "minilm-l6-v2-u8-v3", "legacy_identity": "a" * 64, "pipeline_digest": "b" * 64}
+                  "repeat_equal": True, "profile": "minilm-l6-v2-fp16-v1", "legacy_identity": "a" * 64, "pipeline_digest": "b" * 64}
         for field, value in ((None, None), ("schema", True), ("source", "directory"), ("engine", "onnxruntime-cpu/1.22.1"),
                              ("dimensions", 383), ("repeat_equal", 1), ("profile", "fp32"), ("profile", "minilm-l6-v2-u8-v1"), ("pipeline_digest", "incomplete")):
             candidate = {**report, **({field: value} if field else {})}
@@ -176,7 +176,7 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
                         builder.verify_model_smoke(Path("owned"), "linux", "1.9.0")
                 else:
                     self.assertEqual(builder.verify_model_smoke(Path("owned"), "linux", "1.9.0"), report)
-                self.assertEqual(probe.call_args.args[0], [str(Path("owned/airk")), "--verify-model-smoke"])
+                self.assertEqual(probe.call_args.args[0], [str(Path("owned/airksvc")), "--verify-model-smoke"])
 
     def test_static_import_inspection_fails_for_external_ort_and_requires_native_tool_success(self):
         script = Path(__file__).resolve().parents[1] / "build-service-runtime.py"
@@ -407,7 +407,7 @@ int main(int argc, char **argv) {
         self.assertEqual(resources["AIRK.app/Contents/Library/LaunchAgents/io.iokaio.airk.service.stable.plist"], expected)
         for channel in ("stable", "preview"):
             observed = plistlib.loads(resources[f"AIRK.app/Contents/Library/LaunchAgents/io.iokaio.airk.service.{channel}.plist"])
-            self.assertEqual(observed["ProgramArguments"], ["airk", "__airk_role", "service-login-current"])
+            self.assertEqual(observed["ProgramArguments"], ["airksvc", "__airk_role", "service-login-current"])
             self.assertEqual(observed["Label"], "io.iokaio.airk.service." + channel)
 
     def test_mac_sealed_login_entry_changes_only_for_direct_service_versions(self):
@@ -415,14 +415,14 @@ int main(int argc, char **argv) {
         specification = importlib.util.spec_from_file_location("service_runtime_builder", script)
         builder = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(builder)
-        for version, arguments in (("1.8.13", ["airk", "runtime", "login-foreground"]), ("1.8.14", ["airk", "runtime", "login-serve"]), ("1.8.99", ["airk", "runtime", "login-serve"]), ("1.9.0", ["airk", "__airk_role", "service-login-current"]), ("1.9.1", ["airk", "__airk_role", "service-login-current"])):
+        for version, arguments in (("1.8.13", ["airk", "runtime", "login-foreground"]), ("1.8.14", ["airk", "runtime", "login-serve"]), ("1.8.99", ["airk", "runtime", "login-serve"]), ("1.9.0", ["airksvc", "__airk_role", "service-login-current"]), ("1.9.1", ["airksvc", "__airk_role", "service-login-current"])):
             resources = builder.macos_bundle_files(version)
             for channel in ("stable", "preview"):
                 name = f"AIRK.app/Contents/Library/LaunchAgents/io.iokaio.airk.service.{channel}.plist"
                 definition = plistlib.loads(resources[name])
                 self.assertEqual(definition, {
                     "Label": f"io.iokaio.airk.service.{channel}",
-                    "BundleProgram": "Contents/MacOS/airk",
+                    "BundleProgram": "Contents/MacOS/" + arguments[0],
                     "ProgramArguments": arguments if version in ("1.9.0", "1.9.1") else arguments + ["--channel", channel],
                     "RunAtLoad": True, "KeepAlive": {"SuccessfulExit": False},
                     "ThrottleInterval": 30, "ProcessType": "Background",
@@ -437,18 +437,22 @@ int main(int argc, char **argv) {
             root = Path(temporary)
             (root / "Cargo.toml").write_text('[workspace.package]\nversion="9.8.7"\n', encoding="utf-8")
             suffix = ".exe" if sys.platform == "win32" else ""
-            main = root / f"airk{suffix}"
+            main = root / f"airksvc{suffix}"
             helper = root / f"airk-embed{suffix}"
             main.write_bytes(b"Original main build fixture.")
             helper.write_bytes(b"Original inference build fixture.")
-            cli = root / f"airkctl{suffix}"
+            cli = root / f"airk{suffix}"
             cli.write_bytes(b"Original CLI build fixture.")
             inventory = root / "admin-assets.json"
             inventory.write_text("{}", encoding="utf-8")
             destination = root / "runtime"
 
             def artifact(name, _profile, _features, package="airk-cli"):
-                return {"airk-embed": helper, "airkctl": cli}.get(name, main)
+                if package == "airkctl":
+                    self.assertEqual(name, "airk")
+                    return cli
+                self.assertEqual((package, name), ("airk-cli", "airksvc"))
+                return main
 
             def identity(arguments, **_kwargs):
                 self.assertEqual(arguments[1], "--version")
@@ -504,7 +508,7 @@ def load_builder(name):
 
 
 class SplitPairBuildTests(unittest.TestCase):
-    """Split versions (>= 1.8.24) build and inventory airk and airkctl; earlier versions are unchanged."""
+    """Split versions (>= 1.8.24) build and inventory airksvc and airk; earlier versions are unchanged."""
 
     def test_source_identity_seals_the_compiled_signer_policy(self):
         builder = load_builder("signer_source_builder")
@@ -565,17 +569,17 @@ class SplitPairBuildTests(unittest.TestCase):
 
     def test_split_roster_selects_images_by_name(self):
         builder = load_builder("split_roster_builder")
-        expected = {"windows": ("airk.exe", "airkctl.exe"), "linux": ("airk", "airkctl"),
-                    "macos": ("AIRK.app/Contents/MacOS/airk", "AIRK.app/Contents/MacOS/airkctl")}
+        expected = {"windows": ("airksvc.exe", "airk.exe"), "linux": ("airksvc", "airk"),
+                    "macos": ("AIRK.app/Contents/MacOS/airksvc", "AIRK.app/Contents/MacOS/airk")}
         for os_name, images in expected.items():
             with self.subTest(os_name=os_name):
                 self.assertEqual(builder.runtime_executables(os_name, "1.8.24"), images)
                 self.assertEqual(builder.service_executable(os_name, "1.8.24"), images[0])
                 self.assertEqual(builder.signing_names(os_name, "1.8.24"), images)
-                self.assertEqual(builder.runtime_executables(os_name, "1.8.23"), images[:1])
-        self.assertEqual(builder.version_command(Path("s"), "airk.exe", "1.8.24"),
-                         [str(Path("s/airk.exe")), "__airk_role", "setup-interim", "--version"])
-        self.assertEqual(builder.version_command(Path("s"), "airkctl.exe", "1.8.24"), [str(Path("s/airkctl.exe")), "--version"])
+                self.assertEqual(builder.runtime_executables(os_name, "1.8.23"), images[1:])
+        self.assertEqual(builder.version_command(Path("s"), "airksvc.exe", "1.8.24"),
+                         [str(Path("s/airksvc.exe")), "__airk_role", "setup-interim", "--version"])
+        self.assertEqual(builder.version_command(Path("s"), "airk.exe", "1.8.24"), [str(Path("s/airk.exe")), "--version"])
         self.assertEqual(builder.version_command(Path("s"), "airk.exe", "1.8.23"), [str(Path("s/airk.exe")), "--version"])
 
     def test_interface_versions_come_from_the_rust_owners(self):
@@ -586,23 +590,23 @@ class SplitPairBuildTests(unittest.TestCase):
         builder = load_builder("split_metadata_builder")
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "airk").write_bytes(b"service image")
-            (root / "airkctl").write_bytes(b"cli image")
+            (root / "airksvc").write_bytes(b"service image")
+            (root / "airk").write_bytes(b"cli image")
             calls = []
 
             def identity(command, **_kwargs):
                 calls.append(command[1:])
-                return ("airk" if command[1] == "__airk_role" else "airkctl") + " 1.8.24\n"
+                return ("airksvc" if command[1] == "__airk_role" else "airk") + " 1.8.24\n"
             with mock.patch.object(builder.subprocess, "check_output", side_effect=identity):
                 metadata = builder.write_pair_metadata(root, "1.8.24", "linux", "x86_64", "3" * 64)
             self.assertEqual(calls, [["__airk_role", "setup-interim", "--version"], ["--version"]])
-            self.assertEqual(metadata, {"schema": 3, "version": "1.8.24", "os": "linux", "arch": "x86_64",
+            self.assertEqual(metadata, {"schema": 4, "version": "1.8.24", "os": "linux", "arch": "x86_64",
                                         "airk_sha256": hashlib.sha256(b"service image").hexdigest(),
                                         "airkctl_sha256": hashlib.sha256(b"cli image").hexdigest(),
                                         "i1_protocol": 1, "i2_contract": 1, "admin_inventory_sha256": "3" * 64})
-            files = {"airk": metadata["airk_sha256"], "airkctl": metadata["airkctl_sha256"]}
+            files = {"airksvc": metadata["airk_sha256"], "airk": metadata["airkctl_sha256"]}
             self.assertTrue(builder.runtime_metadata_matches(metadata, "1.8.24", "linux", "x86_64", files))
-            self.assertFalse(builder.runtime_metadata_matches(metadata, "1.8.24", "linux", "x86_64", {"airk": files["airk"]}))
+            self.assertFalse(builder.runtime_metadata_matches(metadata, "1.8.24", "linux", "x86_64", {"airksvc": files["airksvc"]}))
             self.assertFalse(builder.runtime_metadata_matches({**metadata, "schema": 2}, "1.8.24", "linux", "x86_64", files))
             self.assertFalse(builder.runtime_metadata_matches({**metadata, "embed_sha256": "0" * 64}, "1.8.24", "linux", "x86_64", files))
             with mock.patch.object(builder.subprocess, "check_output", return_value="airk 1.8.24\n"):
@@ -633,7 +637,7 @@ class SplitPairBuildTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "inference dependencies"):
                 builder.check_lightweight_dependencies(unified=True)
         with tempfile.TemporaryDirectory() as temporary:
-            image = Path(temporary) / "airkctl"
+            image = Path(temporary) / "airk"
             image.write_bytes(b"\0" * (1 << 20) + b"plain cli code")
             with mock.patch.object(builder.subprocess, "run", return_value=mock.Mock(stdout="NEEDED libc.so.6")):
                 report = builder.verify_cli_imports(image, "linux")
@@ -652,15 +656,15 @@ class SplitPairBuildTests(unittest.TestCase):
         builder = load_builder("split_mac_builder")
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "airk").write_bytes(b"service")
-            (root / "airkctl").write_bytes(b"cli")
+            (root / "airksvc").write_bytes(b"service")
+            (root / "airk").write_bytes(b"cli")
             builder.arrange_macos_bundle(root, "1.8.24")
-            self.assertEqual(sorted(p.name for p in (root / "AIRK.app/Contents/MacOS").iterdir()), ["airk", "airkctl"])
-            self.assertFalse((root / "airkctl").exists())
+            self.assertEqual(sorted(p.name for p in (root / "AIRK.app/Contents/MacOS").iterdir()), ["airk", "airksvc"])
+            self.assertFalse((root / "airk").exists())
             with mock.patch.object(builder.subprocess, "run") as signing:
                 builder.sign_development_macos_bundle(root)
             targets = [call.args[0][-1] for call in signing.call_args_list]
-            self.assertEqual(targets, [str(root / "AIRK.app/Contents/MacOS/airkctl"), str(root / "AIRK.app"), str(root / "AIRK.app")])
+            self.assertEqual(targets, [str(root / "AIRK.app/Contents/MacOS/airk"), str(root / "AIRK.app"), str(root / "AIRK.app")])
             self.assertIn("--verify", signing.call_args_list[2].args[0])
 
     def test_generated_budget_bytes_invalidate_runtime_source_identity_without_admitting_neighbors(self):
@@ -862,11 +866,11 @@ class GpuServiceRuntimeBuildTests(unittest.TestCase):
         builder = self.builder()
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
-            for name in ["airk.exe", "airkctl.exe"]:
+            for name in ["airk.exe", "airksvc.exe"]:
                 (root / name).write_bytes(b"synthetic command-selection image; never executed")
             events = "\n".join(builder.json.dumps({"reason": "compiler-artifact",
                       "target": {"name": name}, "executable": str(root / (name + ".exe"))})
-                      for name in ["airk", "airkctl"])
+                      for name in ["airk", "airksvc"])
             for gpu, features in [(False, "airk-cli/local-inference"), (True, "airk-cli/gpu-cuda")]:
                 child = {"proof": "child-only"} if gpu else None
                 with self.subTest(gpu=gpu), \
@@ -891,7 +895,7 @@ class GpuServiceRuntimeBuildTests(unittest.TestCase):
     def test_gpu_unification_does_not_admit_inference_into_airkctl(self):
         builder = self.builder()
         with mock.patch.object(builder.subprocess, "check_output", return_value="0airkctl v1\n1ort v2\n"):
-            with self.assertRaisesRegex(RuntimeError, "airkctl includes inference"):
+            with self.assertRaisesRegex(RuntimeError, "airk includes inference"):
                 builder.check_lightweight_dependencies(unified=True, features="airk-cli/gpu-cuda",
                                                        environment={"proof": "child-only"})
 
@@ -1049,7 +1053,7 @@ class GpuShippingRuntimeBuildTests(unittest.TestCase):
             root = Path(temporary).resolve()
             (root / "Cargo.toml").write_text('[workspace.package]\nversion="1.9.0"\n')
             (root / "admin.json").write_text("{}")
-            for name in ["airk.exe", "airkctl.exe"]:
+            for name in ["airk.exe", "airksvc.exe"]:
                 (root / name).write_bytes(b"synthetic artifact for argv-only control; never executed")
             child = {"PATH": "original", "AIRK_STATIC_CUDA_BUILD_SHA256": "a" * 64,
                      "AIRK_APPROVED_CUDA_MANIFEST_SHA256": "d" * 64}
@@ -1064,7 +1068,7 @@ class GpuShippingRuntimeBuildTests(unittest.TestCase):
                  mock.patch.object(builder, "verify_static_inputs", side_effect=AssertionError("CPU verifier must not be called")), \
                  mock.patch.object(builder, "check_lightweight_dependencies") as tree, \
                  mock.patch.object(builder, "cargo_binary", side_effect=AssertionError("separate CPU build must not run")), \
-                 mock.patch.object(builder, "cargo_pair", return_value=(root / "airk.exe", root / "airkctl.exe")) as cargo, \
+                 mock.patch.object(builder, "cargo_pair", return_value=(root / "airk.exe", root / "airk.exe")) as cargo, \
                  mock.patch.object(builder, "qualify_staged_runtime") as qualify, \
                  mock.patch.object(sys, "argv", self.main_args(root)):
                 builder.main()

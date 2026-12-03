@@ -131,7 +131,7 @@ test('actual Reconnect sends only reviewed orphan and retired entries, preservin
     await f.run();
     const selected = [initial[2], initial[3], initial[6], initial[7], initial[10], initial[11]];
     assert.deepEqual(f.calls.filter(argv => argv[1] === 'remove'), [[
-        'agents', 'remove', '--project', '/reviewed', '--no-user',
+        'agents', 'remove', '--project-folder', '/reviewed', '--no-user',
         ...selected.flatMap(row => ['--entry', JSON.stringify(row)]),
     ]]);
     assert.deepEqual([...f.survivors.keys()].sort(), initial.filter(row => !removable(row)).map(row => row.serverKey).sort());

@@ -2,7 +2,7 @@
 
 Enable `airk-cli/test-i4-fixture` in a Windows debug build. The helper in
 `i4_fixture.rs` accepts the test's approved temporary parent and an explicit
-local `airkctl` companion. `I4Fixture::prepare` copies the images and writes
+local `airk` companion. `I4Fixture::prepare` copies the images and writes
 the canonical I4 record and pointer in a fresh owner-only layout. A test can
 prepare its catalog or cache there before calling `start`. Use the returned
 service's instance-bound `request` method for I1 operations. For CLI

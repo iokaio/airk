@@ -45,7 +45,7 @@ test('Open combined display and source follow-ups preserve empty Project attribu
 });
 test('EvidenceClient decodes projectless Open file_info while retaining exact raw metadata and unchanged request selectors',async()=>{
  const raw=fixture(),before=structuredClone(raw),requests:unknown[]=[];
- const spec:LaunchSpec={command:'/fictional/airkctl',root:'/fictional/source',dataDir:'/fictional/data',collection:'fixture',name:'Open fixture',service:{installDir:'/fictional',project:'ab'.repeat(32)}};
+ const spec:LaunchSpec={command:'/fictional/airk',root:'/fictional/source',dataDir:'/fictional/data',collection:'fixture',name:'Open fixture',service:{installDir:'/fictional',project:'ab'.repeat(32)}};
  const client=new EvidenceClient(spec,'test',{transport:()=>({closed:false,close(){},async request(_method,params){requests.push(structuredClone(params));return {isError:false,content:[{type:'text',text:JSON.stringify(raw)}],structuredContent:structuredClone(raw)};}})});
  const args={path:'fixture.py',known_hash:hash,revision:publication.token,project_ids:[],index_ids:[index]};
  try{const result=await client.call('airk_file_info',args);assert.deepEqual(requests,[{name:'airk_file_info',arguments:args}]);assert.deepEqual(result.rawPayload,raw);

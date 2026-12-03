@@ -354,7 +354,7 @@ export type ServiceState = {
 };
 
 /**
- * `airkctl service status --output json` (U87; split step 3b.1f-3): this
+ * `airk service status --output json` (U87; split step 3b.1f-3): this
  * user's installation and the service's state. Readers ignore unknown fields.
  */
 export type ServiceStatus = {
@@ -635,7 +635,7 @@ export type TurnResult = {
 };
 
 /**
- * `airkctl version --output json`. Local only: it never starts or contacts
+ * `airk version --output json`. Local only: it never starts or contacts
  * the service. Readers ignore unknown fields (forward-compatible handshake).
  */
 export type VersionDocument = {
@@ -648,7 +648,7 @@ export type VersionDocument = {
      */
     channel?: string | null;
     /**
-     * SHA-256 of this `airkctl` executable, when it could be read.
+     * SHA-256 of this `airk` executable, when it could be read.
      */
     executable_sha256?: string | null;
     i1_protocol: number;

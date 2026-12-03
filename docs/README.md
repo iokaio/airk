@@ -18,11 +18,11 @@ The Windows Claude Code Bash hook can send invocation-only `dotnet test` and pyt
 
 The [failure-link decision](../crates/airk-core/src/agent_assist/CONTRACT.md#decision-a73-prove-a-failure-link-from-a-reported-test-to-a-session-edit) describes the off-by-default Cargo library proof and shadow trace.
 
-Start with [native installation](service-installation.md), [CLI-only onboarding](agent-integration.md#standalone-onboarding-without-vs-code), the generated [CLI reference](cli-reference.md), [agent setup](agent-integration.md), [Admin pages](admin-pages.md) and [process ownership](process-model.md). AIRK Service works without VS Code; the extension is a separate client. Verified portable setup and same-request recovery use `airkctl service setup --portable --program` and `service setup --resume`. Product Help and the static Help site consume the same generated native/UI catalog.
+Start with [native installation](service-installation.md), [CLI-only onboarding](agent-integration.md#standalone-onboarding-without-vs-code), the generated [CLI reference](cli-reference.md), [agent setup](agent-integration.md), [Admin pages](admin-pages.md) and [process ownership](process-model.md). AIRK Service works without VS Code; the extension is a separate client. Verified portable setup and same-request recovery use `airk service setup --portable --program` and `service setup --resume`. Product Help and the static Help site consume the same generated native/UI catalog.
 
-Optional Arbiter source follows the [approved final execution plan](arbiter/final-plan.md) and retained [P10 boundaries](split/codex-plan.md): off by default, explicit immutable-index enrollment, supported verified profiles and in-process native ownership. The [earlier concept](arbiter/concept.md) is historical design, including its superseded sidecar proposal. Use `airkctl arbiter status` and the actual generated schemas for current controls; implemented model paths do not establish independent task/device/platform qualification. The [Arbiter operator guide](arbiter/user-guide.md) explains the approved Focus/Context stages, model roles, requirements and recovery.
+Optional Arbiter source follows the [approved final execution plan](arbiter/final-plan.md) and retained [P10 boundaries](split/codex-plan.md): off by default, explicit immutable-index enrollment, supported verified profiles and in-process native ownership. The [earlier concept](arbiter/concept.md) is historical design, including its superseded sidecar proposal. Use `airk arbiter status` and the actual generated schemas for current controls; implemented model paths do not establish independent task/device/platform qualification. The [Arbiter operator guide](arbiter/user-guide.md) explains the approved Focus/Context stages, model roles, requirements and recovery.
 
-**Agent access (U110, 15 November 2026).** Coding agents connect to `http://127.0.0.1:<port>/mcp` with no token: the endpoint strips and ignores `Authorization` and keeps its Host, `Origin` and admin-cookie checks. Since local trust plan C (23 November 2026) loopback is plain HTTP, with no AIRK CA or certificate trust step ([local HTTP API](local-http-api.md)); any local process that can reach 127.0.0.1 can read every index. `airkctl agents connect` and the Explorer/Admin snippets write only the URL and `X-AIRK-Response-Mode`. Each read names its scope (`index_ids`, `index_set_ids` or `workspace`); `list_scopes` (formerly `list_indexes`) lists indexes, index sets and the workspace defaults that Explorer windows store (`airkctl scope default|defaults`). The current native source also provides `airkctl --output json agents manual --client codex --project "<absolute project folder>"` for the exact target path, format and complete text; use `claude` or `vscode` for those clients. Merge the entry without replacing unrelated settings and regenerate it after a port change. Automatic editing keeps the existing whole-file and recovery safety policy; a refusal still leaves manual setup available. See [agent setup](agent-integration.md) and [MCP tools](mcp.md). Statements below about agent credentials, credential helpers, open connections and agent choice are dated history.
+**Agent access (U110, 15 November 2026).** Coding agents connect to `http://127.0.0.1:<port>/mcp` with no token: the endpoint strips and ignores `Authorization` and keeps its Host, `Origin` and admin-cookie checks. Since local trust plan C (23 November 2026) loopback is plain HTTP, with no AIRK CA or certificate trust step ([local HTTP API](local-http-api.md)); any local process that can reach 127.0.0.1 can read every index. `airk agents connect` and the Explorer/Admin snippets write only the URL and `X-AIRK-Response-Mode`. Each read names its scope (`index_ids`, `index_set_ids` or `workspace`); `list_scopes` (formerly `list_indexes`) lists indexes, index sets and the workspace defaults that Explorer windows store (`airk scope default|defaults`). The current native source also provides `airk --output json agents manual --client codex --project "<absolute project folder>"` for the exact target path, format and complete text; use `claude` or `vscode` for those clients. Merge the entry without replacing unrelated settings and regenerate it after a port change. Automatic editing keeps the existing whole-file and recovery safety policy; a refusal still leaves manual setup available. See [agent setup](agent-integration.md) and [MCP tools](mcp.md). Statements below about agent credentials, credential helpers, open connections and agent choice are dated history.
 
 <details>
 <summary>Historical development notices and earlier candidate checkpoints</summary>
@@ -30,7 +30,7 @@ Optional Arbiter source follows the [approved final execution plan](arbiter/fina
 The retained notices below describe their original source and artifacts, including retired commands and pre-split extension behavior.
 
 **Advanced split source checkpoint (13 November 2026).** P0 restores extracted
-component test ownership and the `airkctl` one-shot command stack. The first P1
+component test ownership and the `airk` one-shot command stack. The first P1
 correction fences automatic scope switching/reselection and retains both
 revocation obligations of an uncertain lease renewal. Exact-entry removal keeps
 reviewed agent rows across confirmation and repair, revalidates live entries and
@@ -43,10 +43,10 @@ source identities. Progress and checks: [execution ledger](simplify/one-process-
 
 **Split Phase 4 (unpublished, non-shippable interim).** `airk` is the service
 only; `airk` with no arguments starts it in the background or says it is already
-running. `airkctl` is the command-line client, with every surviving command
+running. `airk` is the command-line client, with every surviving command
 under the same names and arguments. The pre-split `runtime …`, `setup`,
 `uninstall`, `host` and `service legacy …` operations are reachable only as
-`airk __airk_role setup-interim <arguments>` until Phase 7. The installer and
+`airksvc __airk_role setup-interim <arguments>` until Phase 7. The installer and
 extension are being reworked under the [split plan](split/split-plan.md)
 (Phases 6–7). See [headless use](headless-cli.md) and the generated
 [CLI reference](cli-reference.md).
@@ -57,15 +57,15 @@ is committed but untested. No installer was rebuilt for that fix. Installer
 repair, builds and qualification are stopped at the user's direction; retained
 artifact receipts describe their original inputs.
 
-**1.8.35 split candidate (13 November 2026).** Manifests and lockfiles are synchronized at 1.8.35 for the local Windows AIRK Service installer and VSIX. The Explorer's Management › Agents connects Claude Code, Codex or VS Code / GitHub Copilot with one click through an **open** connection whose default scope is the window's search scope and follows it; agent choice is off by default, so an agent reads only, or narrows within, its assigned scope (with choice on it can list and name any index, `list_indexes`). Search scope is the union of the checked index sets and indexes, indexes and index sets have descriptions, multi-index reads take `limit_per_index` and read their indexes concurrently, the Workbench can read named indexes and sets, and `airkctl` gains `agents connect --open`, `agents default`, `tools call --index/--set/--connection` and `library describe` (U104–U109). See the [1.8.35 record](releases/release-1.8.35.md). The 1.8.34 and earlier text below is dated history.
+**1.8.35 split candidate (13 November 2026).** Manifests and lockfiles are synchronized at 1.8.35 for the local Windows AIRK Service installer and VSIX. The Explorer's Management › Agents connects Claude Code, Codex or VS Code / GitHub Copilot with one click through an **open** connection whose default scope is the window's search scope and follows it; agent choice is off by default, so an agent reads only, or narrows within, its assigned scope (with choice on it can list and name any index, `list_indexes`). Search scope is the union of the checked index sets and indexes, indexes and index sets have descriptions, multi-index reads take `limit_per_index` and read their indexes concurrently, the Workbench can read named indexes and sets, and `airk` gains `agents connect --open`, `agents default`, `tools call --index/--set/--connection` and `library describe` (U104–U109). See the [1.8.35 record](releases/release-1.8.35.md). The 1.8.34 and earlier text below is dated history.
 
 **1.8.34 split candidate (13 November 2026).** Manifests and lockfiles are synchronized at 1.8.34 for the local Windows AIRK Service installer and VSIX. A new index is readable at once (setup creates an index set named after it; older indexes get **Make readable** in AIRK Admin), AIRK Admin and the Explorer show live indexing progress, and the Explorer offers Index now, Pause/Resume, watching on/off, Retry and Cancel, usage and recent activity (U103). See the [1.8.34 record](releases/release-1.8.34.md). The 1.8.33 and earlier text below is dated history.
 
 **1.8.33 split candidate (13 November 2026).** Manifests and lockfiles are synchronized at 1.8.33 for the local Windows AIRK Service installer and VSIX. Index setup works on a new installation (the installer creates its data and cache folders; refused setups say why), path fields have a **Browse…** folder dialog served by the service, and AIRK Admin's Agents, Usage, Activity and Help pages are readable, with manual MCP configuration for each agent. See the [1.8.33 record](releases/release-1.8.33.md). The 1.8.32 and earlier text below is dated history.
 
-**1.8.32 split candidate (13 November 2026).** Manifests and lockfiles are synchronized at 1.8.32 for the local Windows AIRK Service installer and VSIX. 1.8.31 never created its index catalog: the service now creates it on its first start, so the Index library, AIRK Admin and index creation work on a new installation; `airkctl` commands also find the installed service without `--service-runtime-dir`. See the [1.8.32 record](releases/release-1.8.32.md). The 1.8.31, 1.8.30, 1.8.29, 1.8.27, 1.8.26, 1.8.25 and 1.8.24 text below is dated history.
+**1.8.32 split candidate (13 November 2026).** Manifests and lockfiles are synchronized at 1.8.32 for the local Windows AIRK Service installer and VSIX. 1.8.31 never created its index catalog: the service now creates it on its first start, so the Index library, AIRK Admin and index creation work on a new installation; `airk` commands also find the installed service without `--service-runtime-dir`. See the [1.8.32 record](releases/release-1.8.32.md). The 1.8.31, 1.8.30, 1.8.29, 1.8.27, 1.8.26, 1.8.25 and 1.8.24 text below is dated history.
 
-**1.8.31 split candidate (12 November 2026).** Manifests and lockfiles are synchronized at 1.8.31 for the local Windows AIRK Service installer and VSIX that complete index creation: the admin Index library and Usage pages, `airkctl library` and service management commands, typed confirmation for destructive steps, Storage cleanup and Windows sign-in startup, window search scopes, and a read-only Explorer Indexing view with **Open AIRK Admin**; see the [1.8.31 record](releases/release-1.8.31.md). The 1.8.30, 1.8.29, 1.8.27, 1.8.26, 1.8.25 and 1.8.24 text below is dated history.
+**1.8.31 split candidate (12 November 2026).** Manifests and lockfiles are synchronized at 1.8.31 for the local Windows AIRK Service installer and VSIX that complete index creation: the admin Index library and Usage pages, `airk library` and service management commands, typed confirmation for destructive steps, Storage cleanup and Windows sign-in startup, window search scopes, and a read-only Explorer Indexing view with **Open AIRK Admin**; see the [1.8.31 record](releases/release-1.8.31.md). The 1.8.30, 1.8.29, 1.8.27, 1.8.26, 1.8.25 and 1.8.24 text below is dated history.
 
 **1.8.30 split candidate (12 November 2026).** Manifests and lockfiles are synchronized at 1.8.30 for the rebuilt local Windows AIRK Service installer and VSIX (upgrades with VS Code open, setup's process scan, stdio agent-entry cleanup, downloads link); see the [1.8.30 record](releases/release-1.8.30.md). The 1.8.29, 1.8.27, 1.8.26, 1.8.25 and 1.8.24 text below is dated history.
 
@@ -106,11 +106,11 @@ installed acceptance. Merge and publication remain separate actions.
   reports it and other projects keep running until an explicit service
   restart.
 - **Temporary processes.** These are one window helper per VS Code window
-  (`airkctl session` after the split), CLI and installer one-shots, at most one PDF parser child and a
+  (`airk session` after the split), CLI and installer one-shots, at most one PDF parser child and a
   user-opened `tools shell`.
 - **Agents.** They connect directly to `http://127.0.0.1:<port>/mcp`. Claude
   Code and Codex receive their token from the one-shot
-  `airkctl agents credential` helper.
+  `airk agents credential` helper.
 - **Startup.** Login startup is registered on every install unless the user
   opted out, and the service never exits when idle.
 - **Replacement.** Installation through 1.9.0 inclusive captures affected agent entries.
@@ -539,4 +539,4 @@ Development payload repair now requires an exact native preview and stopped owne
 The [Explorer code review and implementation follow-up](explorer/code-review-action-plan.md) records the chronological branch audit, corrective work, local validation and remaining qualification.
 
 The [1.5.12 process changes](service-installation.md#process-lifetime-and-recognizable-names) cover client-owned MCP cleanup, distinct installed worker names and single-engine downloads.
-- [Admin pages](admin-pages.md): the local management web interface (`airkctl admin open`), its sign-in and what this version serves.
+- [Admin pages](admin-pages.md): the local management web interface (`airk open`), its sign-in and what this version serves.

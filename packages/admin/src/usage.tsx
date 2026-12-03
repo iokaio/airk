@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Usage (usage.document, N1): one index's recorded usage, read as the same
-// document `airkctl usage report --format json` and `airkctl usage policy`
+// document `airk usage report --format json` and `airk usage policy`
 // print (the kernel's UsageView, crates/airk-kernel/src/usage.rs). The page
 // explains the recording policy, summarizes calls by client, operation and day,
 // shows recording health and labels every saving as an estimate. Nothing is
@@ -95,7 +95,7 @@ function problemOf(state: CallState): { text: string; code?: string; detail?: st
   const r = state.result;
   switch (r.kind) {
     case 'no_session':
-      return { text: 'Your admin session has ended. Run airkctl admin open to start a new one.' };
+      return { text: 'Your admin session has ended. Run airk open to start a new one.' };
     case 'transport':
       return { text: r.message };
     case 'failed': {
@@ -235,7 +235,7 @@ function useIndexes(): [IndexList, (more: boolean) => void] {
           result.kind === 'failed'
             ? `The index list could not be read: ${result.envelope.error.code}.`
             : result.kind === 'no_session'
-              ? 'Your admin session has ended. Run airkctl admin open to start a new one.'
+              ? 'Your admin session has ended. Run airk open to start a new one.'
               : result.message;
         setList((current) => ({ ...current, loading: false, error: why }));
         return;
@@ -298,7 +298,7 @@ function PolicyView(props: { policy: Obj; binding: string }): JSX.Element {
       />
       <h4>Change recording</h4>
       <p class="muted">
-        Changing recording is a configuration request for this index, so it is made with airkctl on this machine.
+        Changing recording is a configuration request for this index, so it is made with airk on this machine.
       </p>
       <div class="row">
         <label class="field">
@@ -310,7 +310,7 @@ function PolicyView(props: { policy: Obj; binding: string }): JSX.Element {
           </select>
         </label>
       </div>
-      <Cmd text={`airkctl --service-project ${props.binding} usage configure --mode ${next}`} />
+      <Cmd text={`airk --service-project ${props.binding} usage configure --mode ${next}`} />
     </>
   );
 }
@@ -328,7 +328,7 @@ const STATUS_TEXT: Record<string, string> = {
 const CLIENT_NAMES: Record<string, string> = {
   unknown: 'Unknown client',
   native_scheduler: 'AIRK scheduler',
-  cli: 'airkctl',
+  cli: 'airk',
   vscode: 'VS Code',
   claude_code: 'Claude Code',
   codex: 'Codex',
@@ -749,7 +749,7 @@ export function Usage(): JSX.Element {
     <>
       <Panel title="Usage">
         <p class="muted">
-          How agents and tools used one index: the same report as <code>airkctl usage report</code>. AIRK records
+          How agents and tools used one index: the same report as <code>airk usage report</code>. AIRK records
           counts, timings and sizes only, never queries or file contents.
         </p>
         <div class="row">
@@ -875,7 +875,7 @@ export function Usage(): JSX.Element {
 
       <Panel title="Index settings documents">
         <p class="muted">
-          The settings documents <code>airkctl settings</code> reads for the same index.
+          The settings documents <code>airk settings project</code> reads for the same index.
         </p>
         <div class="row">
           <label class="field">

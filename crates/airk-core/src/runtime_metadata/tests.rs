@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 fn fixture() -> Value {
     serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/split/receipts/pair_metadata_3.json"
+        "/../../fixtures/split/receipts/pair_metadata_4.json"
     )))
     .unwrap()
 }
@@ -41,7 +41,7 @@ fn case_input(base: &Value, case: &Value) -> Value {
 #[test]
 fn runtime_metadata_independent_c7_cases_and_emitted_semantics() -> Result<()> {
     let fixture = fixture();
-    assert_eq!(fixture["cases"].as_array().unwrap().len(), 17);
+    assert_eq!(fixture["cases"].as_array().unwrap().len(), 18);
     let mut observed = Vec::new();
     for case in fixture["cases"].as_array().unwrap() {
         let input = case_input(&fixture["base"], case);
@@ -82,7 +82,7 @@ fn runtime_metadata_independent_c7_cases_and_emitted_semantics() -> Result<()> {
 fn runtime_metadata_exact_encoding_targets_and_raw_bounds() -> Result<()> {
     let metadata: SplitRuntimeMetadata = serde_json::from_value(fixture()["base"].clone())?;
     let expected = format!(
-        r#"{{"schema":3,"version":"1.9.0","os":"windows","arch":"x86_64","airk_sha256":"{}","airkctl_sha256":"{}","i1_protocol":1,"i2_contract":1,"admin_inventory_sha256":"{}"}}"#,
+        r#"{{"schema":4,"version":"1.9.0","os":"windows","arch":"x86_64","airk_sha256":"{}","airkctl_sha256":"{}","i1_protocol":1,"i2_contract":1,"admin_inventory_sha256":"{}"}}"#,
         "1".repeat(64),
         "2".repeat(64),
         "3".repeat(64)
@@ -97,7 +97,7 @@ fn runtime_metadata_exact_encoding_targets_and_raw_bounds() -> Result<()> {
     ] {
         assert!(metadata.validate_target(version, os, arch).is_err());
     }
-    let duplicate = expected.replacen("\"schema\":3", "\"schema\":3,\"schema\":3", 1);
+    let duplicate = expected.replacen("\"schema\":4", "\"schema\":4,\"schema\":4", 1);
     assert!(SplitRuntimeMetadata::decode(duplicate.as_bytes()).is_err());
     assert!(SplitRuntimeMetadata::decode(&vec![b' '; MAX_RUNTIME_METADATA_BYTES + 1]).is_err());
     Ok(())
@@ -106,19 +106,19 @@ fn runtime_metadata_exact_encoding_targets_and_raw_bounds() -> Result<()> {
 #[test]
 fn runtime_metadata_known_image_paths_never_depend_on_untrusted_paths() -> Result<()> {
     for (os, arch, service, cli) in [
-        ("windows", "x86_64", "airk.exe", "airkctl.exe"),
-        ("linux", "x86_64", "airk", "airkctl"),
+        ("windows", "x86_64", "airksvc.exe", "airk.exe"),
+        ("linux", "x86_64", "airksvc", "airk"),
         (
             "macos",
             "x86_64",
+            "AIRK.app/Contents/MacOS/airksvc",
             "AIRK.app/Contents/MacOS/airk",
-            "AIRK.app/Contents/MacOS/airkctl",
         ),
         (
             "macos",
             "aarch64",
+            "AIRK.app/Contents/MacOS/airksvc",
             "AIRK.app/Contents/MacOS/airk",
-            "AIRK.app/Contents/MacOS/airkctl",
         ),
     ] {
         let mut input = fixture()["base"].clone();

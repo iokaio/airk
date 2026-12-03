@@ -1558,7 +1558,7 @@ pub struct PersistedSession {
     pub supplied: Vec<Supplied>,
 }
 
-/// What `airkctl agents sessions` shows for one session.
+/// What `airk agents sessions` shows for one session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionSummary {

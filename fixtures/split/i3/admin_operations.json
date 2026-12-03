@@ -2372,7 +2372,7 @@
   {
    "item": "raw_relay",
    "methods": [],
-   "reason": "`airkctl service rpc` is an owner-pipe raw relay."
+   "reason": "`airk service rpc` is an owner-pipe raw relay."
   }
  ],
  "invalid_tables": [

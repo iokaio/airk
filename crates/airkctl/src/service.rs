@@ -53,7 +53,7 @@ pub fn request_fenced(
                     ExitClass::IncompatiblePair,
                     "service_rebind_required",
                     false,
-                    "The AIRK service is another version, protocol or user than this airkctl.",
+                    "The AIRK service is another version, protocol or user than this airk.",
                 );
             }
             let missing = error.chain().any(|cause| {
@@ -120,7 +120,7 @@ pub fn refusal(response: &ControlResponse) -> ErrorLine {
             "service_protocol_incompatible",
             false,
             &format!(
-                "The AIRK service speaks control protocol {protocol}; airkctl speaks {}.",
+                "The AIRK service speaks control protocol {protocol}; airk speaks {}.",
                 airk_core::service::PROTOCOL_VERSION
             ),
         ),

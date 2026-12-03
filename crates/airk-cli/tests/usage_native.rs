@@ -127,7 +127,7 @@ fn direct_usage_counts_outer_clients_once_and_exact_clear_replay_preserves_later
         .arg(&service.control)
         .args([
             "prepare-configuration",
-            "--project",
+            "--service-project",
             &service.project.binding.to_string(),
             "--file",
         ])

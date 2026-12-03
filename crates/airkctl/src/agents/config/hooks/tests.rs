@@ -2,7 +2,7 @@
 use super::{HookFlavor, Wanted, command, install, install_with, remove, status};
 use serde_json::{Value, json};
 
-const AIRKCTL: &str = r"C:\Users\person\AppData\Local\AIRK\bin\airkctl.exe";
+const AIRKCTL: &str = r"C:\Users\person\AppData\Local\AIRK\bin\airk.exe";
 
 #[test]
 fn install_writes_one_current_group_per_event_and_is_idempotent() {
@@ -23,7 +23,7 @@ fn install_writes_one_current_group_per_event_and_is_idempotent() {
     assert_eq!(value["hooks"]["PostToolUse"][1]["hooks"][0]["timeout"], 10);
     assert_eq!(
         value["hooks"]["SessionStart"][0]["hooks"][0]["command"],
-        "\"C:/Users/person/AppData/Local/AIRK/bin/airkctl.exe\" hook claude-code"
+        "\"C:/Users/person/AppData/Local/AIRK/bin/airk.exe\" hook claude-code"
     );
     let rows = status(HookFlavor::Claude, &once, AIRKCTL, &Wanted::compiled()).unwrap();
     assert!(rows.iter().all(|row| row.installed && row.current));
@@ -51,7 +51,7 @@ fn claude_bash_failure_uses_the_post_tool_command_and_timeout() {
 
 #[test]
 fn a_moved_airkctl_is_repaired_and_disconnect_leaves_other_hooks() {
-    let old = install("{}", r"D:\old\airkctl.exe").unwrap();
+    let old = install("{}", r"D:\old\airk.exe").unwrap();
     assert!(
         status(HookFlavor::Claude, &old, AIRKCTL, &Wanted::compiled())
             .unwrap()
@@ -110,11 +110,11 @@ fn codex_repair_removes_legacy_context_limits_without_changing_commands() {
     let start = &value["hooks"]["SessionStart"][0]["hooks"][0];
     assert_eq!(
         start["command"],
-        "\"C:/Users/person/AppData/Local/AIRK/bin/airkctl.exe\" hook codex"
+        "\"C:/Users/person/AppData/Local/AIRK/bin/airk.exe\" hook codex"
     );
     assert_eq!(
         start["commandWindows"],
-        "& \"C:\\Users\\person\\AppData\\Local\\AIRK\\bin\\airkctl.exe\" hook codex"
+        "& \"C:\\Users\\person\\AppData\\Local\\AIRK\\bin\\airk.exe\" hook codex"
     );
     assert_eq!(start["timeout"], 5);
     for event in ["SessionStart", "SubagentStart", "PostToolUse"] {
@@ -178,16 +178,16 @@ fn copilot_entries_are_flat_name_the_event_and_skip_the_before_tool_event() {
     let after = &value["hooks"]["postToolUse"][1];
     assert_eq!(
         after["bash"],
-        "\"C:/Users/person/AppData/Local/AIRK/bin/airkctl.exe\" hook copilot postToolUse"
+        "\"C:/Users/person/AppData/Local/AIRK/bin/airk.exe\" hook copilot postToolUse"
     );
     assert_eq!(
         after["powershell"],
-        "& \"C:\\Users\\person\\AppData\\Local\\AIRK\\bin\\airkctl.exe\" hook copilot postToolUse"
+        "& \"C:\\Users\\person\\AppData\\Local\\AIRK\\bin\\airk.exe\" hook copilot postToolUse"
     );
     assert_eq!(after["timeoutSec"], 10);
     assert_eq!(
         value["hooks"]["sessionStart"][0]["bash"],
-        "\"C:/Users/person/AppData/Local/AIRK/bin/airkctl.exe\" hook copilot sessionStart"
+        "\"C:/Users/person/AppData/Local/AIRK/bin/airk.exe\" hook copilot sessionStart"
     );
     assert!(value["hooks"].get("preToolUse").is_none());
     let events: Vec<_> = status(HookFlavor::Copilot, &once, AIRKCTL, &Wanted::compiled())
@@ -221,7 +221,7 @@ fn copilot_entries_are_flat_name_the_event_and_skip_the_before_tool_event() {
 #[test]
 fn an_entry_mixing_airk_and_another_command_is_not_airks() {
     let mixed = json!({"hooks": {"SessionStart": [{"hooks": [
-        {"type": "command", "command": "\"C:/x/airkctl.exe\" hook codex", "commandWindows": "other.exe"}
+        {"type": "command", "command": "\"C:/x/airk.exe\" hook codex", "commandWindows": "other.exe"}
     ]}]}})
     .to_string();
     assert!(
@@ -231,7 +231,7 @@ fn an_entry_mixing_airk_and_another_command_is_not_airks() {
             .all(|row| !row.installed)
     );
     // `hook codex` must be the whole adapter name: `hook codexx` is not AIRK's.
-    let near = json!({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "airkctl hook codexx"}]}]}}).to_string();
+    let near = json!({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "airk hook codexx"}]}]}}).to_string();
     assert!(
         status(HookFlavor::Codex, &near, AIRKCTL, &Wanted::compiled())
             .unwrap()
@@ -270,7 +270,7 @@ fn paths_with_shell_metacharacters_remain_literal_and_repairable() {
     let original = install_with(
         HookFlavor::Codex,
         "{}",
-        "D:/builds/$archive/airkctl.exe",
+        "D:/builds/$archive/airk.exe",
         &Wanted::compiled(),
     )
     .unwrap();
@@ -278,11 +278,11 @@ fn paths_with_shell_metacharacters_remain_literal_and_repairable() {
     let hook = &value["hooks"]["SessionStart"][0]["hooks"][0];
     assert_eq!(
         hook["command"],
-        r#""D:/builds/\$archive/airkctl.exe" hook codex"#
+        r#""D:/builds/\$archive/airk.exe" hook codex"#
     );
     assert_eq!(
         hook["commandWindows"],
-        r#"& "D:/builds/`$archive/airkctl.exe" hook codex"#
+        r#"& "D:/builds/`$archive/airk.exe" hook codex"#
     );
     let repaired =
         install_with(HookFlavor::Codex, &original, AIRKCTL, &Wanted::compiled()).unwrap();

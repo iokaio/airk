@@ -1,6 +1,6 @@
 # Native feedback
 
-Run `airkctl feedback` from an interactive console or enter `/feedback`
+Run `airk feedback` from an interactive console or enter `/feedback`
 in Workbench chat. Both show the public-visibility notice, tracker, exact
 title and Markdown, and any secret redactions. Final confirmation uses a
 fresh code. The native runner sends the reviewed Markdown on stdin to

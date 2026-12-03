@@ -10,8 +10,8 @@ become placeholders, so committed goldens carry no machine-specific paths.
 
     python scripts/dev/cli_golden.py capture --binary target/debug/airk.exe \
         --cases fixtures/cli-golden/cases.json --out fixtures/cli-golden/windows/airk.json
-    python scripts/dev/cli_golden.py compare expected.json actual.json [--replace airk=airkctl]
-    python scripts/dev/cli_golden.py differential --old airk.exe --new airkctl.exe         --cases fixtures/cli-golden/differential.json [--out report.json]
+    python scripts/dev/cli_golden.py compare expected.json actual.json [--replace OLD=NEW]
+    python scripts/dev/cli_golden.py differential --old airk.exe --new airk.exe         --cases fixtures/cli-golden/differential.json [--out report.json]
 
 `differential` (split plan P0.3b) runs every case with both binaries against the
 same fixture folders and, unless the case file sets "service": false, one live
@@ -277,7 +277,7 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     pair = commands.add_parser("differential")
     pair.add_argument("--old", required=True, type=Path, help="the old binary (today's airk)")
-    pair.add_argument("--new", required=True, type=Path, help="the new binary (airkctl)")
+    pair.add_argument("--new", required=True, type=Path, help="the new binary (airk)")
     pair.add_argument("--cases", required=True, type=Path)
     pair.add_argument("--out", type=Path, help="optional JSON report of both sides per case")
     pair.add_argument("--fixture-base", type=Path)

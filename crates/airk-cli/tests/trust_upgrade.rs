@@ -12,7 +12,7 @@
 //! - the same port now serves plain HTTP, as the next endpoint generation
 //!   chained to the old record's digest;
 //! - an agent config naming the old `https://` URL is listed as an endpoint
-//!   mismatch and `airkctl agents repair` rewrites it to the live `http://`
+//!   mismatch and `airk agents repair` rewrites it to the live `http://`
 //!   URL, stripping its old bearer and helper fields;
 //! - a receipt in phase `prepared` is reported as residue and not acted on.
 mod common;
@@ -235,7 +235,7 @@ fn an_old_https_installation_upgrades_to_plain_http_and_its_owned_ca_is_removed(
         &file,
         serde_json::to_string_pretty(&json!({"mcpServers":{"airk":{"type":"http","url":old_url,
             "headers":{"X-AIRK-Response-Mode":"terse","Authorization":"Bearer retired"},
-            "headersHelper":"retired airkctl agents credential --connection-id <connection-id> --format header-json"},
+            "headersHelper":"retired airk agents credential --connection-id <connection-id> --format header-json"},
             "other":{"command":"node","args":["x"]}}}))?,
     )?;
     let ctl = |arguments: &[&str]| -> Result<Value> {

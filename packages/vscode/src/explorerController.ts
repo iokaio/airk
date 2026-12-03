@@ -76,13 +76,13 @@ export interface ExplorerHost {
     windowContextIdentity?(): string;
     prepareWindowContext?(): Promise<void>;
     readonly onDidChangeWindowContext?: vscode.Event<void>;
-    /** U103: `airkctl usage report` for one index of this window (complete native outcome). */
+    /** U103: `airk usage report` for one index of this window (complete native outcome). */
     usage?(project: string, days: number): Promise<CommandOutcome>;
-    /** Step 5.2: `airkctl agents sessions` (read only): the client sessions AIRK tracks, as the complete command outcome. */
+    /** Step 5.2: `airk agents sessions` (read only): the client sessions AIRK tracks, as the complete command outcome. */
     agentSessions?(): Promise<CommandOutcome>;
     /** U103: this window's session status/job events and the service's recent log records. */
     activity?(): Promise<{ events: Record<string, unknown>[]; eventsOmitted: boolean; logs: CommandOutcome }>;
-    /** U103: one everyday index action as an `airkctl` command (complete native outcome, refused or not). */
+    /** U103: one everyday index action as an `airk` command (complete native outcome, refused or not). */
     workAction?(action: WorkAction, project: string, job?: string): Promise<CommandOutcome>;
     /** U104: Management › Agents: this folder's agent entries, Disconnect and the Connect hook. */
     readonly agents?: AgentsHost;
@@ -138,7 +138,7 @@ export interface HandoffPublisher {
     share(kind: 'studio' | 'planner', revision: number, content: string, publication?: string): ExplorerHandoff | Promise<ExplorerHandoff>;
 }
 /** The window search scope (U77; contracts §2.5 W4, §3.7): existing indexes and
- * index sets chosen for this window through its `airkctl` session. */
+ * index sets chosen for this window through its `airk` session. */
 export interface WindowScopeHost {
     available(): boolean;
     /** Changes with every published change. */
@@ -1361,7 +1361,7 @@ function dirtyFile(file: string): boolean {
     return vscode.workspace.textDocuments.some(document => document.uri.scheme === 'file' && fold(document.uri.fsPath) === fold(file) && document.isDirty);
 }
 
-/** This window's local folders, as `airkctl admin --for-folder` takes them. */
+/** This window's local folders, as `airk admin --for-folder` takes them. */
 function workspaceFolders(): string[] {
     return (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath);
 }

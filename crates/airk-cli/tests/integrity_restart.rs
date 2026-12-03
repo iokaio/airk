@@ -381,7 +381,7 @@ impl NativeProtocolWorker {
     fn start(root: &Path) -> Result<Self> {
         let stderr = root.join("project-worker.stderr");
         let log = fs::File::create(&stderr)?;
-        let mut command = Command::new(env!("CARGO_BIN_EXE_airk"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_airksvc"));
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

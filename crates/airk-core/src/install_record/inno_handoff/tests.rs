@@ -3,7 +3,7 @@ use super::*;
 use crate::install_record::canonical;
 use serde_json::Value;
 
-const CASES: &str = include_str!("../../../../../fixtures/split/i4/inno_handoff.json");
+const CASES: &str = include_str!("../../../../../fixtures/split/i4/inno_handoff_2.json");
 
 #[test]
 fn inno_handoff_binds_both_files_and_exact_i4_identity_in_independent_cases() {

@@ -134,7 +134,7 @@ def host_cuda_witness(cuda):
 
 def verify_native(directory, target, commit, version, signed, *, tree=None, cuda_witness=None):
     receipt, archive = candidate(directory)
-    # Split versions package the airk + airkctl pair with the admin identity (C7, no vsix_target).
+    # Split versions package the airk + airk pair with the admin identity (C7, no vsix_target).
     split = receipts.split_version(version)
     paired = split or tuple(int(part) for part in version.split(".")[:2]) >= (1, 4)
     schema = ("airk-native-candidate/3" if split else "airk-native-candidate/2" if paired
@@ -210,7 +210,7 @@ def verify_native(directory, target, commit, version, signed, *, tree=None, cuda
             pair = json.loads(zipped.read("airk-runtime.json"))
             build = json.loads(zipped.read("airk-build.json"))
             architecture = "aarch64" if target.startswith("aarch64-") else "x86_64"
-            if (install.get("schema") != 1 or install.get("version") != version or install.get("os") != os_name or install.get("arch") != architecture
+            if (install.get("schema") != (builder.split_receipts().INSTALL_MANIFEST if split else 1) or install.get("version") != version or install.get("os") != os_name or install.get("arch") != architecture
                     or not builder.runtime_metadata_matches(pair, version, os_name, architecture, payload)):
                 raise ValueError("Native pair installer platform/version differs")
             if (install.get("files") != {name: value for name, value in payload.items() if name != "airk-install.json"}
@@ -513,7 +513,7 @@ def verify_installer(directory, target, commit, version, runtime, *, published=F
         if split:
             bootstrap = mac.split_installer_files(version, target, receipt["payload_inventory_sha256"],
                                                   payload["payload.sha256"],
-                                                  payload["payload/AIRK.app/Contents/MacOS/airk"], len(service))
+                                                  payload["payload/AIRK.app/Contents/MacOS/airksvc"], len(service))
         else:
             bootstrap = mac.installer_files(version, target, receipt["runtime_install_sha256"],
                                             runtime["payload"]["AIRK.app/Contents/MacOS/airk"])
@@ -529,7 +529,7 @@ def verify_installer(directory, target, commit, version, runtime, *, published=F
         if split:
             values.update(PAYLOAD_FILE_COUNT=len(service), PAYLOAD_SUMS_SHA256=payload["payload.sha256"],
                           INVENTORY_SHA256=receipt["payload_inventory_sha256"],
-                          AIRK_SHA256=payload["payload/service/airk"])
+                          AIRK_SHA256=payload["payload/service/airksvc"])
             expected_wrappers = {}
         else:
             sums = "".join(f"{value}  runtime/{path}\n" for path, value in sorted(runtime["payload"].items()))
@@ -815,7 +815,7 @@ def assemble_split(directory, output, commit, version, tag, channel, run_id, att
              f"Signing and assembly: https://github.com/{REPOSITORY}/actions/runs/{run_id}/attempts/{attempt}\n\n"
              + ("Installers: signed Windows EXE, signed/notarized macOS DMG and unsigned Linux tar.gz. "
                 if standalone.required(version, channel) else "") +
-             "Each native ZIP holds the AIRK service (`airk`) and its command-line client (`airkctl`) for one "
+             "Each native ZIP holds the AIRK service (`airksvc`) and its command-line client (`airk`) for one "
              "OS/architecture. The VS Code extension is one universal VSIX "
              f"(airk-{version}.vsix) with no native code; it connects to a separately installed AIRK service. "
              "Windows uses Ioka LLC Azure Artifact Signing. macOS executables use Developer ID signing, accepted "

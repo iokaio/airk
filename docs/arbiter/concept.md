@@ -15,7 +15,7 @@ AIRK keeps MiniLM INT8 built into its installer and service executable for seman
 
 AIRK Arbiter is a separate, optional capability inside the same service, turned off by default. It scores bounded retrieval choices and evidence relevance, returning typed advice or abstaining. Its target catalog contains four additional models: two smaller choices and two larger choices. Users explicitly choose the indexes that may use it and a model that passes both system-requirement qualification and current resource-availability checks. The service downloads only the selected model's missing data assets and runs it inside its existing process.
 
-There is no Arbiter add-on, separate installer, additional executable, model server or required Python environment. AIRK's existing `airk` service and `airkctl` client remain the executable inventory. Model preparation, training where needed, native export, calibration and evaluation happen before a model becomes a selectable product option.
+There is no Arbiter add-on, separate installer, additional executable, model server or required Python environment. AIRK's existing `airk` service and `airk` client remain the executable inventory. Model preparation, training where needed, native export, calibration and evaluation happen before a model becomes a selectable product option.
 
 ## 1. Decisions and review boundary
 
@@ -138,9 +138,9 @@ No new crate is proposed. Add owned modules and narrow facades inside existing c
 | `airk-cli` | Service inference lifecycle, admission, provisioning, drain and management | [service inference](../../crates/airk-inference/src/service_inference.rs), [inference owner](../../crates/airk-inference/src/inference_engine/pool/owner.rs), [completion ledger](../../crates/airk-inference/src/inference_completion_ledger.rs) |
 | `airk-store` | Ownership-checked persistence, quotas and cleanup | [store filesystem contract](../../crates/airk-store/src/store_fs/CONTRACT.md); define state ownership before records |
 | `airk-mcp` | Canonical read schemas, handlers and full result conversion | [Workbench adapter](../../crates/airk-mcp/src/workbench.rs) |
-| `airkctl`, Workbench/Admin | Presentation and authorized service requests | [service tool path](../../crates/airk-service/src/service_runtime/tools_call.rs), [CLI contract](../../crates/airkctl/src/contract/CONTRACT.md) |
+| `airk`, Workbench/Admin | Presentation and authorized service requests | [service tool path](../../crates/airk-service/src/service_runtime/tools_call.rs), [CLI contract](../../crates/airkctl/src/contract/CONTRACT.md) |
 
-Core gains no inference, filesystem or scheduler implementation. `airkctl` keeps its restricted dependencies. Evidence stays on the scoped worker/read path, outside the serialized metadata actor. Extend service inference ownership; do not add a second Workbench scheduler or recursive MCP calls.
+Core gains no inference, filesystem or scheduler implementation. `airk` keeps its restricted dependencies. Evidence stays on the scoped worker/read path, outside the serialized metadata actor. Extend service inference ownership; do not add a second Workbench scheduler or recursive MCP calls.
 
 The embedding catalog validates specific MiniLM profiles. Reuse its principles and owner, not a relaxation allowing arbitrary models through its embedding contract. Arbiter has task-qualified descriptors and never silently replaces the embedding model or existing vector identities.
 

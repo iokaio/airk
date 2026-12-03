@@ -208,7 +208,7 @@ class RawHttpClientContracts(unittest.TestCase):
                 return int(body["isError"]), body
 
             def run(self, *arguments, **_):
-                raise AssertionError("unexpected airkctl command: " + repr(arguments))
+                raise AssertionError("unexpected airk command: " + repr(arguments))
 
             def service_run(self, *arguments, **_):
                 if arguments[:2] == ("runtime", "start"):

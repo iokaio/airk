@@ -298,7 +298,7 @@ function ReadOnlySettings(props: { view: SettingsView; owner: SettingsWorkspace 
   return <>
     <Panel title="Policy settings">
       <p>Change this in the CLI or VS Code. Open <strong>AIRK: Connect and Repair Agents (v2)</strong> or use{' '}
-        <code>airkctl agents settings</code> and <code>airkctl agents settings-apply</code> with the reviewed revision.</p>
+        <code>airk settings show</code> and <code>airk settings apply</code> with the reviewed revision.</p>
       <button type="button" class="secondary" disabled={view.reading} onClick={() => void owner.read()}>Refresh policy</button>
       {view.reading ? <p role="status">Reading policy…</p> : null}
       {view.readProblem ? <p role="alert">{view.readProblem}</p> : null}

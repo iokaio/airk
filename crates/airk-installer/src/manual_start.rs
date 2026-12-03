@@ -3,10 +3,10 @@
 //!
 //! With no arguments `airk` starts the installed service detached and says
 //! so, or says it is already running. With any other arguments it explains
-//! that `airk` takes no commands and that `airkctl` is the CLI, with the
+//! that `airksvc` takes no commands and that `airk` is the CLI, with the
 //! current running state, and starts nothing.
 //!
-//! One implementation of start and status exists, in `airkctl` (it verifies
+//! One implementation of start and status exists, in `airk` (it verifies
 //! the installation and admits the private `service-detached` role, contracts
 //! §5.7). `airk` resolves its verified I4 pair and renders the CLI's JSON;
 //! the rendering is pure and tested here.
@@ -23,15 +23,11 @@ pub struct Outcome {
     pub code: u8,
 }
 
-const STOP: &str = "`airkctl service stop` stops it.";
+const STOP: &str = "`airk service stop` stops it.";
 
 /// The sibling CLI of an explicit uninstalled development layout.
 pub fn sibling_airkctl(airk: &Path) -> Option<PathBuf> {
-    let name = if cfg!(windows) {
-        "airkctl.exe"
-    } else {
-        "airkctl"
-    };
+    let name = if cfg!(windows) { "airk.exe" } else { "airk" };
     airk.parent().map(|folder| folder.join(name))
 }
 
@@ -98,7 +94,7 @@ fn version(health: &Value) -> String {
         .unwrap_or_default()
 }
 
-/// The error message of an `airkctl --output json` error line, if any.
+/// The error message of an `airk --output json` error line, if any.
 fn error_message(stderr: &str) -> Option<String> {
     stderr
         .lines()
@@ -116,14 +112,14 @@ pub fn running_health(status: &Value) -> Option<&Value> {
 pub fn already_running(health: &Value) -> Outcome {
     Outcome {
         message: format!(
-            "The AIRK service is already running{}. `airkctl service status` shows details; {STOP}",
+            "The AIRK service is already running{}. `airk service status` shows details; {STOP}",
             version(health)
         ),
         code: 0,
     }
 }
 
-/// No arguments, after `airkctl service start` exited with `code`.
+/// No arguments, after `airk service start` exited with `code`.
 pub fn started(code: i32, stdout: &str, stderr: &str) -> Outcome {
     if code == 0 {
         let health = serde_json::from_str::<Value>(stdout.trim()).unwrap_or(Value::Null);
@@ -138,7 +134,7 @@ pub fn started(code: i32, stdout: &str, stderr: &str) -> Outcome {
     }
     Outcome {
         message: format!(
-            "The AIRK service did not start: {}\nIts logs: `airkctl service logs` (or `airkctl service logs --all`).",
+            "The AIRK service did not start: {}\nIts logs: `airk service logs` (or `airk service logs --all`).",
             error_message(stderr).unwrap_or_else(|| stderr.trim().to_owned())
         ),
         code: 1,
@@ -160,12 +156,12 @@ pub fn browser_client(airk: &Path, arguments: &[std::ffi::OsString]) -> anyhow::
 pub fn takes_no_commands(state: Option<&str>) -> Outcome {
     let state = match state {
         Some("running") => "The AIRK service is running.",
-        Some(_) => "The AIRK service is not running; run `airk` with no arguments to start it.",
-        None => "Its running state is unknown (`airkctl service status` reports it).",
+        Some(_) => "The AIRK service is not running; run `airk service start` to start it.",
+        None => "Its running state is unknown (`airk service status` reports it).",
     };
     Outcome {
         message: format!(
-            "airk takes no commands: it is the AIRK service. Use airkctl, the AIRK command-line client (`airkctl --help`).\n{state}"
+            "airksvc runs the AIRK service. Use the airk command-line client (`airk --help`).\n{state}"
         ),
         code: 2,
     }
@@ -175,7 +171,7 @@ fn airkctl(program: &Path) -> Command {
     Command::new(program)
 }
 
-/// Run the verified paired `airkctl` with `--output json` and `arguments`.
+/// Run the verified paired `airk` with `--output json` and `arguments`.
 fn captured_airkctl(program: &Path, arguments: &[&str]) -> std::io::Result<(i32, String, String)> {
     let output = airkctl(program)
         .args(["--output", "json"])
@@ -192,7 +188,7 @@ fn captured_airkctl(program: &Path, arguments: &[&str]) -> std::io::Result<(i32,
 fn missing(program: &Path, error: &std::io::Error) -> Outcome {
     Outcome {
         message: format!(
-            "The paired airkctl could not be run ({}: {error}); repair AIRK Service.",
+            "The paired airk could not be run ({}: {error}); repair AIRK Service.",
             program.display()
         ),
         code: 1,
@@ -244,8 +240,8 @@ mod tests {
         let running = already_running(&health);
         assert_eq!(running.code, 0);
         assert!(running.message.contains("already running (version 1.9.0)"));
-        assert!(running.message.contains("airkctl service status"));
-        assert!(running.message.contains("airkctl service stop"));
+        assert!(running.message.contains("airk service status"));
+        assert!(running.message.contains("airk service stop"));
         let started_ok = started(
             0,
             &json!({"status": "health", "observation": {"version": "1.9.0"}}).to_string(),
@@ -272,7 +268,7 @@ mod tests {
                 .message
                 .contains("did not become ready within 60 seconds")
         );
-        assert!(failed.message.contains("airkctl service logs"));
+        assert!(failed.message.contains("airk service logs"));
         for (state, says) in [
             (Some("running"), "is running"),
             (Some("not_running"), "is not running"),
@@ -280,8 +276,8 @@ mod tests {
         ] {
             let refused = takes_no_commands(state);
             assert_ne!(refused.code, 0);
-            assert!(refused.message.contains("airk takes no commands"));
-            assert!(refused.message.contains("airkctl"));
+            assert!(refused.message.contains("airksvc runs the AIRK service"));
+            assert!(refused.message.contains("airk --help"));
             assert!(refused.message.contains(says), "{}", refused.message);
         }
     }

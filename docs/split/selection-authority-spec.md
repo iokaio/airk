@@ -665,7 +665,7 @@ read, revoke and an Index fence that revokes a selection scope.
   - W4: a grant is obtainable by any caller with access to the owner pipe. The
     pipe is restricted to the installing OS user [V contracts §2.5 and the
     owner-pipe rules]. Any process running as that user can open a window.
-    The lease exists only in that `airkctl session`'s memory, and the session
+    The lease exists only in that `airk session`'s memory, and the session
     `control` relay refuses W1–W4b/W7/W8 by method [V contracts §2.5].
   - A2: a browser holding an admin session cookie. That session was created
     through the single-use launch code (A1), which only the owner pipe issues,
@@ -810,7 +810,7 @@ Owner planes:
 - `admin_plane/mod.rs`, `admin_plane/secrets.rs`: serve `granted_read`; the
   nonce; revoke on replace, logout and purge.
 
-airkctl:
+airk:
 - `airkctl/src/cli.rs`, `airkctl/src/cli/session.rs`: the `Io` seam from
   TODO(3f.3) at `session.rs:~1065`.
 
@@ -851,7 +851,7 @@ Tests:
   contains a selection ref.
 - Admin plane `tests.rs`/`tests/admin_plane.rs`: the current grant's search
   is now served; stale and no-project are refused; logout revokes.
-- `airkctl` `session/tests.rs`: `scope_select_in_memory_grant` reaches the
+- `airk` `session/tests.rs`: `scope_select_in_memory_grant` reaches the
   read.
 - A CLI/MCP/admin parity test comparing the full selection read with the
   catalog read over the same atoms, normalizing only the documented

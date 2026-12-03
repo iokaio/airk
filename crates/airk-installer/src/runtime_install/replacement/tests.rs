@@ -235,7 +235,7 @@ fn replacement_refuses_external_managed_policy_before_mutation_or_journal() -> R
     let (_owner, root, policy) = managed::tests::fixture(managed::ManagedLifecycle::External)?;
     assert_managed_replacement_refused(
         &root,
-        runtime_pair::payload_root(&policy.saved_executable())?,
+        runtime_pair::payload_root(&policy.saved_executable()?)?,
     )
 }
 
@@ -244,7 +244,7 @@ fn replacement_refuses_user_on_demand_managed_policy_before_mutation_or_journal(
     let (_owner, root, policy) = managed::tests::fixture(managed::ManagedLifecycle::UserOnDemand)?;
     assert_managed_replacement_refused(
         &root,
-        runtime_pair::payload_root(&policy.saved_executable())?,
+        runtime_pair::payload_root(&policy.saved_executable()?)?,
     )
 }
 
@@ -255,7 +255,7 @@ fn replacement_refuses_pending_managed_detach_after_policy_removal() -> Result<(
     fs::remove_file(root.join("managed-runtime.json"))?;
     assert_managed_replacement_refused(
         &root,
-        runtime_pair::payload_root(&policy.saved_executable())?,
+        runtime_pair::payload_root(&policy.saved_executable()?)?,
     )
 }
 
@@ -267,7 +267,7 @@ fn replacement_refuses_reserved_managed_origin_before_policy_publication() -> Re
     assert!(airk_host::install_layout::managed_origin(&root)?.is_some());
     assert_managed_replacement_refused(
         &root,
-        runtime_pair::payload_root(&policy.saved_executable())?,
+        runtime_pair::payload_root(&policy.saved_executable()?)?,
     )
 }
 
@@ -316,7 +316,7 @@ fn resumed_replacement_preserves_managed_prefixes_in_retired_installation() -> R
         if prefix == "state_origin" {
             fs::remove_file(root.join(airk_host::install_layout::LAYOUT))?;
         }
-        let provider = policy.saved_executable();
+        let provider = policy.saved_executable()?;
         let before = (file_snapshot(&root)?, fs::read(&provider)?);
         let retired = root.with_extension("retired");
         fs::rename(&root, &retired)?;

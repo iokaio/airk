@@ -2,7 +2,7 @@
 
 #[test]
 fn feedback_cli_refuses_redirected_invocation() {
-    let result = std::process::Command::new(env!("CARGO_BIN_EXE_airkctl"))
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_airk"))
         .args(["--output", "json", "feedback"])
         .env_remove("PATH")
         .output()
@@ -15,8 +15,8 @@ fn feedback_cli_refuses_redirected_invocation() {
 
 #[test]
 fn feedback_console_requires_a_terminal() {
-    let result = std::process::Command::new(env!("CARGO_BIN_EXE_airkctl"))
-        .args(["workbench", "--console", "--json"])
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_airk"))
+        .args(["workbench", "--console", "--output", "json"])
         .env_remove("PATH")
         .output()
         .unwrap();

@@ -92,7 +92,7 @@ The mocks were redrawn on 1 December 2026 with these changes. The [gallery](desi
 
 This is the first open decision. The browser cannot start a program, and today's rules keep one resident process.
 
-- **Recommended:** an agent host inside `airkctl`. VS Code uses the window's existing `airkctl session` helper. The browser uses a helper started by `airkctl workbench open`, which opens the page and ends with it. The service relays messages and never owns an agent process. This is Fable's design and changes the fewest rules.
+- **Recommended:** an agent host inside `airk`. VS Code uses the window's existing `airk session` helper. The browser uses a helper started by `airk workbench open`, which opens the page and ends with it. The service relays messages and never owns an agent process. This is Fable's design and changes the fewest rules.
 - **Alternative:** the service starts the CLI directly. The browser then needs no helper, but the resident service owns agent processes, which is a larger change to the one-resident-process rule and to what a service fault can leave running.
 
 ### 3.4 Selecting an agent
@@ -114,7 +114,7 @@ Start with Claude Code and Codex together, so that selection is real from the fi
 
 - **The checkbox.** The composer has **Allow sub-agents**. I recommend it start unchecked in each conversation, so that sub-agents are always a choice the person made. While it is unchecked, the coordinating agent cannot start one through Workbench.
 - **Any configured agent.** A sub-agent can run on any configured CLI, not only the coordinator's. The person can name the agent in the prompt ("use a Codex sub-agent to review the patch"), or leave the choice to the coordinator.
-- **The coordinator controls them.** The chat agent starts a sub-agent, sends it a message, reads its output and state, waits for it, and stops it. It does this through `airkctl workbench agent` commands: `start`, `send`, `read`, `wait`, `stop` and `list`. Commands cost no MCP tool slot, so the tool list stays at four. Orca gives its coordinating agent the same kind of command set.
+- **The coordinator controls them.** The chat agent starts a sub-agent, sends it a message, reads its output and state, waits for it, and stops it. It does this through `airk workbench agent` commands: `start`, `send`, `read`, `wait`, `stop` and `list`. Commands cost no MCP tool slot, so the tool list stays at four. Orca gives its coordinating agent the same kind of command set.
 - **Still set in motion by the person.** A sub-agent starts only inside a run the person started with a click, with the box checked. No screen starts one.
 - **The coordinator's run stays open while its children work.** That is how the coordinator keeps control: it can read, message, wait for and stop a child until the last one finishes. It is still one click and one run. The turn ends when the coordinator finishes or the person clicks **Stop**. No child outlives the coordinator's run, so nothing runs between turns without a coordinator.
 - **Where they appear.** Under the parent conversation, as children. The parent row carries an "N children" chip. Each child card shows its name, its agent, a state glyph, a one-line preview of what it is doing, and a footer with its root, whether it writes, and its age. The conversation panel shows the same children in a strip under the coordinator's reply.
@@ -261,7 +261,7 @@ Adopt the record from Codex's first proposal. Each element is a record class wit
 
 - Records live in one AIRK-owned store, separate from the indexes, which can be rebuilt.
 - Records use index-relative paths, content digests and a logical index name. They hold no absolute path and no machine-specific index identity.
-- `airkctl workbench export` writes one bundle of the selected record classes with a manifest of digests. `airkctl workbench import` reads it on another machine and reports which citations resolve against the indexes there.
+- `airk workbench export` writes one bundle of the selected record classes with a manifest of digests. `airk workbench import` reads it on another machine and reports which citations resolve against the indexes there.
 - A retained excerpt stays readable after import even where the index is absent. A bare locator shows as unresolved until that source is indexed.
 
 The record classes and the bundle are new persisted formats and need a recorded contract decision before implementation.
@@ -272,7 +272,7 @@ The record classes and the bundle are new persisted formats and need a recorded 
 - **One short skill for each screen,** named in the Context tab as "Screen skill". Write a skill when its screen is built, not before. Codex's catalog of 41 is a reference, not a backlog.
 - **Delivered as visible text in the turn,** so it works with every client and writes nothing into a vendor's folder. The person can read and remove it.
 - **A skill never** tells the agent to bypass a permission prompt or states a test result it did not observe. It never starts an agent on its own initiative, and never when **Allow sub-agents** is unchecked.
-- **The base block covers sub-agents.** When the box is checked, one added line tells the agent that it may start and control sub-agents with the `airkctl workbench agent` commands. When it is unchecked, the line is absent and the commands refuse.
+- **The base block covers sub-agents.** When the box is checked, one added line tells the agent that it may start and control sub-agents with the `airk workbench agent` commands. When it is unchecked, the line is absent and the commands refuse.
 
 ### 8.3 MCP tools
 
@@ -315,21 +315,21 @@ Until then the screen's context supplies document passages and record references
 | Where the UI code ships | In the extension package and again in the service | In the service only | In the service only |
 | Version skew | **The main defect.** A Marketplace update and a service install move at different times, so extension UI of one version meets a service of another. Today this is held together by a rule that the two versions stay synchronized and by a custom hot-swap loader that Neon's audit calls brittle | None for the UI | None for the UI |
 | What must stay compatible across versions | Every screen and every operation the UI calls | The page's sign-in and the frame rules | One small harness contract |
-| Data path | The window's `airkctl session`, as today | Browser requests from inside the frame, signed in by cookie | The window's `airkctl session`, as today |
+| Data path | The window's `airk session`, as today | Browser requests from inside the frame, signed in by cookie | The window's `airk session`, as today |
 | Sign-in | Already works; no cookie | **The weak point.** The Admin pages sign in with a one-time redirect and a strict same-site cookie, and check the request origin. A page framed inside a webview is a cross-site frame, so that sign-in would have to be redesigned | Already works; no cookie |
 | Editor integration | Direct | Messages relayed across two frame boundaries. Keyboard shortcuts, focus and clipboard inside nested frames are a known source of defects | Direct, as today |
 | Identical to the browser | Only by discipline and tests | Yes | Yes: the same files |
 | Work beyond today's code | Least to start, most to keep in step | A new sign-in path and a relay | Serving the bundle to the extension, and a cache |
 
-Approach A is what the extension does now: it bundles `explorerWebview.js` and reaches the service through the window's `airkctl session`, which already carries the same operations the browser calls over HTTP. The shared `ApiPort` in `packages/ui` hides the difference from the screens. Approach C keeps that proven data path and removes the duplicated UI. Approach B keeps the single UI and gives up the proven data path.
+Approach A is what the extension does now: it bundles `explorerWebview.js` and reaches the service through the window's `airk session`, which already carries the same operations the browser calls over HTTP. The shared `ApiPort` in `packages/ui` hides the difference from the screens. Approach C keeps that proven data path and removes the duplicated UI. Approach B keeps the single UI and gives up the proven data path.
 
 #### How approach C works
 
 1. **The service owns the bundle.** The release build produces one Workbench bundle and a manifest of its files with SHA-256 digests. The service embeds both, as it embeds the Admin assets today.
 2. **The browser gets it over HTTP** from the integrated host, with the existing sign-in.
-3. **The extension asks its `airkctl session` for the manifest,** over the owner-checked local channel. It then fetches the files from the service, checks each against the manifest, and stores them in its own storage folder under the bundle's digest.
+3. **The extension asks its `airk session` for the manifest,** over the owner-checked local channel. It then fetches the files from the service, checks each against the manifest, and stores them in its own storage folder under the bundle's digest.
 4. **The webview loads those files as local resources** under the strict content policy the extension uses today: no network access from the page, scripts by nonce.
-5. **The page gets an `ApiPort` backed by the `airkctl session`.** In the browser the same interface is backed by HTTP. Screens never know which.
+5. **The page gets an `ApiPort` backed by the `airk session`.** In the browser the same interface is backed by HTTP. Screens never know which.
 6. **The harness adds what a browser cannot do,** through capabilities the page asks for: open a source location in the editor, pass the current selection, report unsaved changes, and host the agent CLI for the window (section 3.3).
 7. **Open it as an editor panel,** since the layout is wide. A narrow side bar layout is deferred.
 
@@ -519,7 +519,7 @@ The assignment board, cross-repository handoff, audience redaction, workflow rec
 
 | # | Item | My recommendation |
 | --- | --- | --- |
-| 1 | **Which process starts the agent CLI** | An agent host in `airkctl`, started by the VS Code window or by `airkctl workbench open`. The service never owns an agent process |
+| 1 | **Which process starts the agent CLI** | An agent host in `airk`, started by the VS Code window or by `airk workbench open`. The service never owns an agent process |
 | 2 | **Amend the standing rules for chat.** `CLAUDE.md` and `AGENTS.md` forbid agent orchestration; the process model allows one resident process and a fixed list of temporary ones | Permit one CLI run for each turn the person starts with a click, and sub-agents on any configured CLI that the coordinating chat agent starts and controls while the person has the Allow sub-agents box checked. AIRK itself runs no planning loop, starts no agent on its own and routes no model. Add the agent and sub-agent children to the list of allowed temporary processes |
 | 3 | **Context assembled by AIRK goes to the agent's vendor.** The rule is no cloud providers. AIRK calls none, but it now builds what the CLI sends | Accept, with the exact packet shown and the destination named before the first send |
 | 4 | **An agent started from Workbench edits the workspace** | AIRK still writes nothing. The agent keeps its own permission prompts, and a new conversation starts in the client's ask-before-edit mode |
@@ -535,7 +535,7 @@ The assignment board, cross-repository handoff, audience redaction, workflow rec
 | 14 | **The 25 first-release screens** | As listed in section 10 |
 | 15 | **Paid model calls** for client probes and live-session checks | A few cents for each client in stages 0 to 3. Needs authorization when each stage starts |
 | 16 | **Allow sub-agents starts unchecked** in each conversation, and the cap on children | Unchecked, with a cap of four until use shows a need for more |
-| 17 | **Sub-agent control through `airkctl` commands,** not MCP tools | Yes. It keeps the MCP list at four |
+| 17 | **Sub-agent control through `airk` commands,** not MCP tools | Yes. It keeps the MCP list at four |
 
 ## 12. Risks
 

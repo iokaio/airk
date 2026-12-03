@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The removal-only recognizer (plan §6.4, §8.4; U12, U92, U110) against the shared
-// cases the Rust `airkctl agents` implementation is tested with
+// cases the Rust `airk agents` implementation is tested with
 // (fixtures/split/agents/config_cases.json): recognition of every entry
 // and every reviewed `remove` expectation, byte for byte.
 import { strict as assert } from 'node:assert';
@@ -79,7 +79,7 @@ test('with a service, only retired stdio entries whose folder has no index are r
             write: async (file, text) => { files.set(file, text); },
         };
         const result = await sweepWithoutService(['/w', '/y'], fsys, () => 9, retiredStdioWithoutIndex(indexed));
-        assert.equal(files.get(path.join('/y', '.mcp.json')), https.source, 'HTTPS entries are left to airkctl agents');
+        assert.equal(files.get(path.join('/y', '.mcp.json')), https.source, 'HTTPS entries are left to airk agents');
         assert.ok(result.removed.every(entry => entry.kind === 'stdio' && /no AIRK Service index/.test(entry.reason)));
         return result.removed.map(entry => entry.serverKey).sort();
     };
@@ -91,7 +91,7 @@ test('with a service, only retired stdio entries whose folder has no index are r
 });
 
 test('credential input and the endpoint URL are strict', async () => {
-    // Local trust plan B: an old entry's input gets the fixed placeholder; airkctl is never run.
+    // Local trust plan B: an old entry's input gets the fixed placeholder; airk is never run.
     const airkctl = { oneShot: async () => { throw new Error('the retired credential helper must not run'); } } as never;
     assert.equal(await inputCredential(airkctl, { connection_id: '01'.repeat(16) }), 'airk-local-session');
     await assert.rejects(inputCredential(airkctl, { connection_id: '01'.repeat(16), extra: 1 }), /invalid_http_credential_arguments/);
@@ -103,7 +103,7 @@ test('credential input and the endpoint URL are strict', async () => {
 });
 
 test('U110 agents connect and scope default argv: URL-only connect, one --workspace per folder, no selectors clears', () => {
-    assert.deepEqual(connectArgv('codex', '/work/app'), ['agents', 'connect', '--client', 'codex', '--project', '/work/app']);
+    assert.deepEqual(connectArgv('codex', '/work/app'), ['agents', 'connect', '--client', 'codex', '--project-folder', '/work/app']);
     const idx = 'idx_' + '12'.repeat(16), set = 'prj_' + '34'.repeat(16);
     assert.deepEqual(scopeDefaultArgv(['/work/app', '/work/docs'], { index_ids: [idx], project_ids: [set] }),
         ['scope', 'default', '--workspace', '/work/app', '--workspace', '/work/docs', '--index', idx, '--set', set]);

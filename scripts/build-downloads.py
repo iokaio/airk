@@ -259,8 +259,8 @@ def render_split(record):
             state = "Installer not published" if record["verified"] else "Installer not verified"
             download = f'<span class="button unavailable-download" aria-disabled="true">{state}</span>'
             provenance = ''
-        pair = (f'<a class="native-link" aria-label="Download {channel} AIRK Service and airkctl ZIP for {system} {architecture}" '
-                f'href="{base}/airk-{version}-{target}.zip">Service and airkctl ZIP</a>') if record["verified"] else ''
+        pair = (f'<a class="native-link" aria-label="Download {channel} AIRK Service and airk ZIP for {system} {architecture}" '
+                f'href="{base}/airk-{version}-{target}.zip">Service and airk ZIP</a>') if record["verified"] else ''
         if record["verified"] and publication.current(version, channel):
             pair = (f'<a class="native-link" href="{base}/{standalone.portable_artifact(version, target)}">Portable AIRK Service ZIP (manual included)</a>'
                     f'<a class="native-link" href="{base}/{standalone.portable_manifest(version, target)}">Portable build record</a>'

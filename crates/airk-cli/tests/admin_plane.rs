@@ -261,7 +261,7 @@ fn http_request(method: &str, target: &str, headers: &[(&str, &str)], body: &str
     text
 }
 
-/// `airkctl admin url`: (exit code, stdout, stderr).
+/// `airk admin url`: (exit code, stdout, stderr).
 fn admin_url(control: &Path) -> (u8, String, String) {
     management_cli(control, &["admin", "url"])
 }
@@ -276,15 +276,11 @@ fn management_cli(control: &Path, arguments: &[&str]) -> (u8, String, String) {
         full_responses: false,
         window: None,
     };
-    let arguments = [
-        "airkctl",
-        "--service-runtime-dir",
-        control.to_str().unwrap(),
-    ]
-    .into_iter()
-    .chain(arguments.iter().copied())
-    .map(std::ffi::OsString::from)
-    .collect();
+    let arguments = ["airk", "--service-runtime-dir", control.to_str().unwrap()]
+        .into_iter()
+        .chain(arguments.iter().copied())
+        .map(std::ffi::OsString::from)
+        .collect();
     let code = airkctl::cli::run(arguments, &mut io);
     (
         code,
@@ -619,7 +615,6 @@ fn compare_agent_management_transports(
             .without_installation()
             .args(["--output", "json", "--service-runtime-dir"])
             .arg(control)
-            .arg("agents")
             .args(args)
             .input(input)
             .output()
@@ -628,7 +623,7 @@ fn compare_agent_management_transports(
         let output = cli(args, input)?;
         ensure!(
             output.status.success(),
-            "{}",
+            "{args:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
         Ok(serde_json::from_slice(&output.stdout)?)
@@ -653,10 +648,12 @@ fn compare_agent_management_transports(
             deadline()?,
         )?;
         assert_eq!(editor, admin);
-        assert_eq!(
-            cli_result(&["settings", "--section", section], Vec::new())?,
-            native["document"]
-        );
+        if section.is_empty() {
+            assert_eq!(
+                cli_result(&["settings", "show"], Vec::new())?,
+                native["document"]
+            );
+        }
         Ok(native["document"].clone())
     };
     let endpoint = ControlMethod::AgentEndpoint {};
@@ -682,7 +679,10 @@ fn compare_agent_management_transports(
     // entries beside its fields rather than in the Admin envelope.
     let mut cli_endpoint = native_endpoint["endpoint"].clone();
     cli_endpoint["manual"] = native_endpoint["manual"].clone();
-    assert_eq!(cli_result(&["endpoint"], Vec::new())?, cli_endpoint);
+    assert_eq!(
+        cli_result(&["agents", "endpoint"], Vec::new())?,
+        cli_endpoint
+    );
 
     let help_args = json!({"question": "How do I connect an agent and configure its hooks?",
         "max_bytes": 32768});
@@ -756,7 +756,7 @@ fn compare_agent_management_transports(
     assert_eq!(compare_read(0xe2, "")?, before);
 
     let bytes = serde_json::to_vec(&mutation)?;
-    let applied = cli_result(&["settings-apply"], bytes.clone())?;
+    let applied = cli_result(&["settings", "apply"], bytes.clone())?;
     assert_ne!(applied["digest"], before["digest"]);
     assert_ne!(applied["revision"], before["revision"]);
     let entry = |document: &Value, key: &str| -> Result<Value> {
@@ -786,7 +786,7 @@ fn compare_agent_management_transports(
 
     let path = control.join(airk_core::agent_assist::settings::SETTINGS_FILE);
     let saved = std::fs::read(&path)?;
-    let stale = cli(&["settings-apply"], bytes)?;
+    let stale = cli(&["settings", "apply"], bytes)?;
     assert!(!stale.status.success());
     assert!(stale.stdout.is_empty());
     let line: airkctl::contract::ErrorLine = serde_json::from_slice(&stale.stderr)?;
@@ -839,7 +839,10 @@ fn compare_activity_management_transports(
             anyhow::bail!("owner roster unavailable");
         };
         assert_eq!(result, expected);
-        assert_eq!(cli(&["sessions", "--index", &index], Vec::new())?, expected);
+        assert_eq!(
+            cli(&["agents", "sessions", "--index", &index], Vec::new())?,
+            expected
+        );
         let response = browser(&serde_json::to_value(query)?)?;
         assert_eq!(response.status, 200, "{}", response.json());
         let body = response.json();
@@ -859,6 +862,7 @@ fn compare_activity_management_transports(
     let [session_id, other] = trail.sessions;
     let session_arg = session_id.to_string();
     let args = [
+        "agents",
         "sessions",
         "--index",
         &index,

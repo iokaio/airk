@@ -157,13 +157,13 @@ class ServiceClientTests(unittest.TestCase):
         """A fictional schema-3 Windows-layout pair; its images are never executed."""
         runtime = root / "runtime"
         (runtime / "notices").mkdir(parents=True)
-        files = {"airk.exe": b"fictional airk service image", "airkctl.exe": b"fictional airkctl image",
+        files = {"airk.exe": b"fictional airk service image", "airk.exe": b"fictional airk image",
                  "LICENSE": b"Original fixture license", "notices/fixture.txt": b"Original fixture notice"}
         for name, value in files.items():
             (runtime / name).write_bytes(value)
         digest = lambda path: CLIENTS.hashlib.sha256(path.read_bytes()).hexdigest()
         metadata = {"schema": 3, "version": version, "os": "windows", "arch": "x86_64",
-                    "airk_sha256": digest(runtime / "airk.exe"), "airkctl_sha256": digest(runtime / "airkctl.exe"),
+                    "airk_sha256": digest(runtime / "airk.exe"), "airkctl_sha256": digest(runtime / "airk.exe"),
                     "i1_protocol": 1, "i2_contract": 1, "admin_inventory_sha256": "e" * 64}
         (runtime / "airk-runtime.json").write_text(json.dumps(metadata), encoding="utf-8")
         (runtime / "airk-build.json").write_text(json.dumps({"runtime": metadata}), encoding="utf-8")
@@ -232,11 +232,11 @@ class ServiceClientTests(unittest.TestCase):
             self.assertEqual((compatibility["transport"], compatibility["authority"], compatibility["startup"]),
                              ("https", "catalog", "managed_install"))
             self.assertEqual(compatibility["evidence"], {"kind": "current_schema_3_pair_contract"})
-            self.assertEqual(CLIENTS.paired_images(runtime), (runtime / "airk.exe", runtime / "airkctl.exe"))
-            self.assertEqual(CLIENTS.split_cli(runtime / "airk.exe"), runtime / "airkctl.exe")
-            self.assertEqual(CLIENTS.split_cli(runtime / "airk.exe", runtime / "airkctl.exe"), runtime / "airkctl.exe")
+            self.assertEqual(CLIENTS.paired_images(runtime), (runtime / "airk.exe", runtime / "airk.exe"))
+            self.assertEqual(CLIENTS.split_cli(runtime / "airk.exe"), runtime / "airk.exe")
+            self.assertEqual(CLIENTS.split_cli(runtime / "airk.exe", runtime / "airk.exe"), runtime / "airk.exe")
             with self.assertRaisesRegex(ValueError, "--binary"):
-                CLIENTS.split_cli(runtime / "airkctl.exe")
+                CLIENTS.split_cli(runtime / "airk.exe")
             with self.assertRaisesRegex(ValueError, "--airkctl"):
                 CLIENTS.split_cli(runtime / "airk.exe", runtime / "LICENSE")
             # A pre-split payload has no separate CLI and accepts none.
@@ -266,7 +266,7 @@ class ServiceClientTests(unittest.TestCase):
                                        "airk_sha256": metadata["airk_sha256"]})
             manifest = json.loads((payload / "airk-install.json").read_text(encoding="utf-8"))
             self.assertEqual(set(manifest), {"schema", "version", "os", "arch", "files"})
-            self.assertEqual(sorted(manifest["files"]), ["LICENSE", "airk-runtime.json", "airk.exe", "airkctl.exe",
+            self.assertEqual(sorted(manifest["files"]), ["LICENSE", "airk-runtime.json", "airk.exe", "airk.exe",
                                                          "notices/fixture-provenance.json", "notices/fixture.txt"])
             self.assertFalse((payload / "airk-build.json").exists())
             for name, expected in manifest["files"].items():
@@ -361,7 +361,7 @@ class ServiceClientTests(unittest.TestCase):
                 (runtime / "airk-build.json").write_text(json.dumps(receipt))
                 if mutation != "unsealed_build":
                     manifest["files"]["airk-build.json"] = CLIENTS.file_sha256(runtime / "airk-build.json")
-                if mutation == "image": (runtime / "airkctl.exe").write_bytes(b"tampered image")
+                if mutation == "image": (runtime / "airk.exe").write_bytes(b"tampered image")
                 if mutation == "unsafe_path": manifest["files"]["../foreign"] = "f" * 64
                 manifest_path.write_text(json.dumps(manifest))
                 with self.assertRaises(ValueError): CLIENTS.original_split_pair_payload(runtime)
@@ -421,11 +421,11 @@ class ServiceClientTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "--airkctl"):
                 CLIENTS.Fixture(runtime, owner, cli=runtime / "airk.exe")
             self.assertFalse((owner / "service.stderr").exists())
-            fixture = CLIENTS.Fixture(runtime, owner, cli=runtime / "airkctl.exe")
+            fixture = CLIENTS.Fixture(runtime, owner, cli=runtime / "airk.exe")
             try:
-                self.assertEqual((fixture.binary, fixture.cli), (runtime / "airk.exe", runtime / "airkctl.exe"))
+                self.assertEqual((fixture.binary, fixture.cli), (runtime / "airk.exe", runtime / "airk.exe"))
                 self.assertTrue(fixture.single_image and fixture.managed_installation)
-                service, cli = str(runtime / "airk.exe"), str(runtime / "airkctl.exe")
+                service, cli = str(runtime / "airk.exe"), str(runtime / "airk.exe")
                 self.assertEqual(fixture.user_command("search", "x"), [cli, "search", "x"])
                 self.assertEqual(fixture.service_command("runtime", "inspect"),
                                  [service, "__airk_role", "setup-interim", "runtime", "inspect"])
@@ -465,7 +465,7 @@ class ServiceClientTests(unittest.TestCase):
                 process.assert_not_called()
                 self.assertEqual([call[0] for call in calls], [service, service, service, cli])
                 self.assertEqual(fixture.binary, fixture.install / "runtimes" / state["identity"] / "airk.exe")
-                self.assertEqual(fixture.cli, runtime / "airkctl.exe")
+                self.assertEqual(fixture.cli, runtime / "airk.exe")
             finally:
                 fixture.log.close()
 
@@ -688,8 +688,8 @@ class ServiceClientTests(unittest.TestCase):
         fixture.binary, fixture.control = Path("installed/airk"), Path("private/control")
         fixture.projects = {"usage-benchmark": {"binding": "owned", "root": "source", "data_root": "index-data/usage", "collection": "usage"}}
         fixture.arguments = Mock(side_effect=AssertionError("Owner accounting must not use evidence grant"))
-        for cli in (None, Path("pair/airkctl")):
-            # A split pair's usage management is an airkctl user command, never the airk service.
+        for cli in (None, Path("pair/airk")):
+            # A split pair's usage management is an airk user command, never the airk service.
             fixture.cli = cli
             for args in (["usage", "report"], ["usage", "clear"], ["usage", "configure", "--mode", "disabled"]):
                 command = usage.usage_command(fixture, args)
@@ -1563,7 +1563,7 @@ class TokenlessHttpsTests(unittest.TestCase):
         fixture = CLIENTS.Fixture.__new__(CLIENTS.Fixture)
         fixture.control = Path(tempfile.gettempdir()).resolve() / "owned-control"
         fixture.install = Path(tempfile.gettempdir()).resolve() / "owned-install"
-        fixture.cli = Path("airkctl") if split else None
+        fixture.cli = Path("airk") if split else None
         fixture.single_image = True
         fixture.scopes = {"fixture": {"index_id": "idx_fixture", "grant_id": "grant"}}
         return fixture
@@ -1749,14 +1749,14 @@ class TokenlessHttpsTests(unittest.TestCase):
             body = {"error": {"code": code, "message": message}, **fields}
             return {"content": [{"type": "text", "text": json.dumps(body)}], "structuredContent": body, "isError": True}
 
-        guidance = "Use airkctl agents connect --scope for the connection. The CLI accepts --index or --set."
+        guidance = "Use airk agents connect --scope for the connection. The CLI accepts --index or --set."
         refused = refusal(guidance)
         self.assertEqual(CLIENTS.scope_refusal(refused)["code"], "scope_required")
         legacy = refusal("Call list_scopes to see the available indexes.")
         self.assertEqual(CLIENTS.scope_refusal(legacy, configured=False)["code"], "scope_required")
         for wrong in (legacy, {**refused, "isError": False}, refusal(guidance, code="other"),
                       refusal(guidance, read_scope=named), refusal(guidance, hits=[]),
-                      refusal("Run airkctl agents connect --scope."),
+                      refusal("Run airk agents connect --scope."),
                       {**refused, "structuredContent": {"error": {"code": "scope_required"}}}):
             with self.subTest(wrong=wrong), self.assertRaises(AssertionError):
                 CLIENTS.scope_refusal(wrong)

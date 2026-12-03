@@ -37,7 +37,7 @@ class CurrentMacInstallTests(unittest.TestCase):
         home = Path("/Users/human")
         self.assertEqual(DRIVER.pointer_path(home), home / "Library/Application Support/AIRK/install-pointer/current.json")
         self.assertEqual(DRIVER.IMAGE, "AIRK.app/Contents/MacOS/airk")
-        self.assertEqual(DRIVER.CLI, "AIRK.app/Contents/MacOS/airkctl")
+        self.assertEqual(DRIVER.CLI, "AIRK.app/Contents/MacOS/airk")
         with self.assertRaises(ValueError):
             DRIVER.version_tuple("1.08.207")
 
@@ -82,8 +82,8 @@ class CurrentMacInstallTests(unittest.TestCase):
         self.assertEqual(census['scanned_rows'],6)
 
     def test_actual_native_and_legacy_images_use_only_basename_and_preserve_internal_spaces(self):
-        text="""201 501 /Users/Some Human/Library/Application Support/AIRK/program/AIRK.app/Contents/MacOS/airk
-202 501 /Users/Some Human/airk-builds/source with spaces/AIRK.app/Contents/MacOS/airkctl
+        text="""201 501 /Users/Some Human/Library/Application Support/AIRK/program/AIRK.app/Contents/MacOS/airksvc
+202 501 /Users/Some Human/airk-builds/source with spaces/AIRK.app/Contents/MacOS/airk
 203 501 /Users/Some Human/old application/airk-embed
 204 501 /Users/Some Human/old application/airk-launcher-image
 205 501 /Users/Some Human/old application/airk-launcher
@@ -98,7 +98,7 @@ class CurrentMacInstallTests(unittest.TestCase):
         self.assertEqual(census['other_user_airk'],[])
 
     def test_other_uid_airk_rows_are_preserved_without_blocking_or_claiming_cleanup(self):
-        text=""" 301 502 /Users/Other Human/Library/Application Support/AIRK/program/AIRK.app/Contents/MacOS/airk
+        text=""" 301 502 /Users/Other Human/Library/Application Support/AIRK/program/AIRK.app/Contents/MacOS/airksvc
 302 0 /usr/libexec/some-system-process
 303 501 /Users/tylerjensen/airk-builds/python/bin/python3.13
 """

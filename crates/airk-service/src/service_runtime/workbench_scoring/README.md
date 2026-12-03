@@ -19,8 +19,8 @@ remains available while the model is absent.
 
 For a manual test, copy the intact INT-54 export directory to the test
 machine. Use the CUDA export for a CUDA offer and the WebGPU export for a
-WebGPU offer. Read `airk workbench scoring status` on that machine, then run
-`airk workbench scoring import --expected-revision <revision> --profile-sha256 <offer> <directory>`
+WebGPU offer. Read `airk scoring status` on that machine, then run
+`airk scoring import --expected-revision <revision> --profile-sha256 <offer> <directory>`
 with the reported values. If the export has no compiler file, the service
 reconstructs the exact compiler from the pinned tokenizer and verifies it
 against the embedded profile. The graph, weights, tokenizer and notice must

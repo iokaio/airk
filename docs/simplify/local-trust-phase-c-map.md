@@ -30,8 +30,8 @@ marked *(inf)* are inferences, not verified in source.
 | `airk-installer` `replacement.rs`, `managed.rs:522`, `retirement.rs:749` | `ClientReferences.ca_sha256`, trust removal through `trust::remove_owned` | stop writing; repoint to the legacy retirer |
 | `airk-installer` `http_cleanup.rs`; core `service_http_cleanup.rs:46,128-134` | predecessor snapshot embeds the old descriptor | re-check after phase B |
 | `airk-cli/src/runtime_commands.rs:36-62` | `HttpIssuerRotation`, `HttpTrust` | remove |
-| `airkctl` `cli.rs`, `trust.rs`, `rotation.rs` | `service trust`, `service issuer-rotation` | remove; regenerate the CLI reference |
-| `airkctl` `admin.rs:20`, `agents/config` (`recognize.rs:111-125`, `classify.rs:199-218`, `manage.rs:168`), `contract/agent_entry.rs:37-47` | admin URL `https`; recognizer accepts only `https`; `HttpsTrustMissing` | admin URL `http`; recognizer accepts both, `https` is `HttpsEndpointMismatch` and repaired; remove `HttpsTrustMissing` |
+| `airk` `cli.rs`, `trust.rs`, `rotation.rs` | `service trust`, `service issuer-rotation` | remove; regenerate the CLI reference |
+| `airk` `admin.rs:20`, `agents/config` (`recognize.rs:111-125`, `classify.rs:199-218`, `manage.rs:168`), `contract/agent_entry.rs:37-47` | admin URL `https`; recognizer accepts only `https`; `HttpsTrustMissing` | admin URL `http`; recognizer accepts both, `https` is `HttpsEndpointMismatch` and repaired; remove `HttpsTrustMissing` |
 | core `agent_manual*`, `toml.rs:858`, `edit.rs` | URL from the endpoint | follows `LoopbackMcpUrl` |
 | test TLS clients: `airk-cli/tests/common/http.rs`, `tests/admin_plane.rs`, `tests/common/parity.rs`, `tests/tools.rs` | rustls clients, trust tests | plain HTTP; delete the trust tests |
 
@@ -151,7 +151,7 @@ cancellation. The TLS-only tests (`tls_read_driven_alert`, the
    `trust.rs` removed, gateway on plain TCP, service owner, cookie and
    origin, dependencies; rewritten gateway fence tests and the HTTP test
    helper.
-4. Clients: airkctl recognizer and admin URL, manual snippets, VS Code,
+4. Clients: airk recognizer and admin URL, manual snippets, VS Code,
    Admin UI and assets, I2 and I3 TypeScript.
 5. Scripts, examples, installers, docs.
 6. Upgrade test: an old `https` install fixture (descriptor, `Installed`

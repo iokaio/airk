@@ -32,7 +32,7 @@ def four_no_triggers(summary, seal):
 
 
 def same_candidate(left, right):
-    names = {"airk.exe", "airkctl.exe", "agent-hooks-test.exe", "airk-service-fixture.exe"}
+    names = {"airk.exe", "airk.exe", "agent-hooks-test.exe", "airk-service-fixture.exe"}
     require(names.issubset(left["bins"]) and left["bins"] == right["bins"]
             and all(left.get(k) is not None and left[k] == right.get(k) for k in
                     ("cargo_lock_sha256", "admin_assets_sha256", "features", "ort_inputs", "model")),

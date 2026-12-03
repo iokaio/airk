@@ -134,7 +134,7 @@ def main(argv=None):
     payload = args.runtime.resolve(strict=True)
     inventory = json.loads((payload / "airk-install.json").read_text())
     runtime_metadata = json.loads((payload / "airk-runtime.json").read_text())
-    if (digest(payload / "airk-install.json") != args.approved_sha256 or inventory.get("schema") != 1
+    if (digest(payload / "airk-install.json") != args.approved_sha256 or inventory.get("schema") != 2
             or runtime_metadata.get("schema") != 2 or runtime_metadata.get("version") != inventory.get("version")
             or inventory.get("os") != "macos" or tuple(map(int, inventory["version"].split("."))) < (1, 8, 14)):
         parser.error("Expected the exact explicitly approved modern Mac runtime")

@@ -147,7 +147,7 @@ def pair_files(target, signed=False, version=PAIR_VERSION):
 def seal_pair_files(files):
     pair = json.loads(files["airk-runtime.json"])
     install = {key: pair[key] for key in ("schema", "version", "os", "arch")}
-    install["schema"] = 1
+    install["schema"] = 2 if pair["schema"] == 4 else 1
     install["files"] = {name: release.hashlib.sha256(data).hexdigest()
                         for name, data in files.items() if name != "airk-install.json"}
     files["airk-install.json"] = json.dumps(install).encode()
@@ -249,11 +249,11 @@ def pair_vsix(directory, native_dir, files, native_receipt, executables):
 
 
 # Reviewed split plan §9.5 program layout and I4 signing claims (checked-in; not derived from the packagers).
-SPLIT_LAYOUT_IMAGES = {"x86_64-pc-windows-msvc": {"airk.exe": "service/airk.exe", "airkctl.exe": "bin/airkctl.exe"},
-                       "x86_64-unknown-linux-gnu": {"airk": "service/airk", "airkctl": "bin/airkctl"}}
-SPLIT_EXECUTABLES = {"windows": {"airkctl": "bin/airkctl.exe", "airk": "service/airk.exe"},
-                     "linux": {"airk": "service/airk", "airkctl": "bin/airkctl"},
-                     "macos": {"airk": "AIRK.app/Contents/MacOS/airk", "airkctl": "AIRK.app/Contents/MacOS/airkctl"}}
+SPLIT_LAYOUT_IMAGES = {"x86_64-pc-windows-msvc": {"airksvc.exe": "service/airksvc.exe", "airk.exe": "bin/airk.exe"},
+                       "x86_64-unknown-linux-gnu": {"airksvc": "service/airksvc", "airk": "bin/airk"}}
+SPLIT_EXECUTABLES = {"windows": {"airkctl": "bin/airk.exe", "airk": "service/airksvc.exe"},
+                     "linux": {"airk": "service/airksvc", "airkctl": "bin/airk"},
+                     "macos": {"airk": "AIRK.app/Contents/MacOS/airksvc", "airkctl": "AIRK.app/Contents/MacOS/airk"}}
 SPLIT_SIGNING_CLAIMS = {"windows": {"platform": "windows", "publisher": "CN=Ioka LLC, O=Ioka LLC, L=Mapleton, S=Utah, C=US",
                                     "identity_eku": "1.3.6.1.4.1.311.97.88309284.513035131.587831003.613935669"},
                         "linux": {"platform": "linux", "signed": False, "integrity": "record-sha256"},
@@ -291,12 +291,12 @@ def split_installer_payload(files, target, version, artifact, admin=None, layout
     if os_name == "macos":
         mac = release.module("test_split_installer_mac", "package-standalone-macos.py")
         payload.update(mac.split_installer_files(version, target, sha(layout["payload-inventory.json"]), sha(sums),
-                                                 sha(layout["AIRK.app/Contents/MacOS/airk"]), len(layout)))
+                                                 sha(layout["AIRK.app/Contents/MacOS/airksvc"]), len(layout)))
     else:
         linux = release.module("test_split_installer_linux", "package-standalone-linux.py")
         values = {"VERSION": version, "ARCHIVE_NAME": artifact, "DIRECTORY_NAME": artifact.removesuffix(".tar.gz"),
                   "PAYLOAD_FILE_COUNT": len(layout), "PAYLOAD_SUMS_SHA256": sha(sums),
-                  "INVENTORY_SHA256": sha(layout["payload-inventory.json"]), "AIRK_SHA256": sha(layout["service/airk"])}
+                  "INVENTORY_SHA256": sha(layout["payload-inventory.json"]), "AIRK_SHA256": sha(layout["service/airksvc"])}
         payload.update({name: linux.render_template(name + ".in", values).encode() for name in ("install.sh", "README.txt")})
     return payload
 
@@ -339,7 +339,7 @@ class ServicePairReleaseContracts(MainReleaseFixture):
                 for name, encoded in payload.items():
                     info = tarfile.TarInfo(artifact.removesuffix(".tar.gz") + "/" + name)
                     info.size = len(encoded)
-                    info.mode = 0o755 if name in ("install.sh", "runtime/airk", "payload/service/airk", "payload/bin/airkctl") else 0o644
+                    info.mode = 0o755 if name in ("install.sh", "runtime/airk", "payload/service/airksvc", "payload/bin/airk") else 0o644
                     archive.addfile(info, io.BytesIO(encoded))
         else:
             (output / artifact).write_bytes(b"Fictional OS installer; these tests assert no actual platform trust")
@@ -692,7 +692,7 @@ promotion = release.module("split_promote_vsix", "promote-vsix.py")
 
 
 def split_files(target, signed=False, version=SPLIT, admin=SPLIT_ADMIN, images=True):
-    """Fictional bytes in the split pair layout: schema-3 pair metadata and schema-2 build receipt."""
+    """Fictional bytes in the split pair layout: schema-4 pair metadata and schema-2 build receipt."""
     files, executables = pair_files(target, signed, version)
     release_version = tuple(int(part) for part in version.split("."))
     if release_version >= (1, 8, 207):
@@ -710,7 +710,7 @@ def split_files(target, signed=False, version=SPLIT, admin=SPLIT_ADMIN, images=T
     if not images:
         files.pop(executables[1])
     operating_system = "windows" if "windows" in target else "macos" if "apple" in target else "linux"
-    pair = {"schema": 3, "version": version, "os": operating_system,
+    pair = {"schema": 4, "version": version, "os": operating_system,
             "arch": "aarch64" if target.startswith("aarch64-") else "x86_64",
             "airk_sha256": release.hashlib.sha256(files[executables[0]]).hexdigest(),
             "airkctl_sha256": release.hashlib.sha256(("signed " if signed else "tested ").encode()
@@ -880,7 +880,7 @@ class SplitReleaseContracts(MainReleaseFixture):
                 self.assertEqual(record["producer"], producer)
                 self.assertEqual(release.verify_bundle(root / "out", COMMIT, SPLIT, "v" + SPLIT, "456", "1"), record)
                 notes = (root / "out/release-notes.md").read_text(encoding="utf-8")
-                self.assertIn("`airkctl`", notes)
+                self.assertIn("`airksvc`", notes)
                 self.assertIn("airk-1.8.24.vsix", notes)
                 for target in SPLIT_TARGETS:
                     manifest = json.loads((root / "out" / f"airk-{SPLIT}-{target}.native-manifest.json").read_text())
@@ -948,22 +948,32 @@ class SplitReleaseContracts(MainReleaseFixture):
                 self.assertFalse((root / "out").exists())
 
     def test_split_installers_bind_the_service_layout_inventory_and_wrappers(self):
-        images = {"x86_64-pc-windows-msvc": "payload/service/airk.exe", "x86_64-unknown-linux-gnu": "payload/bin/airkctl",
-                  "aarch64-apple-darwin": "payload/AIRK.app/Contents/MacOS/airkctl",
-                  "x86_64-apple-darwin": "payload/AIRK.app/Contents/MacOS/airk"}
+        images = {
+            "x86_64-pc-windows-msvc": ("payload/service/airksvc.exe", "payload/bin/airk.exe"),
+            "x86_64-unknown-linux-gnu": ("payload/service/airksvc", "payload/bin/airk"),
+            "aarch64-apple-darwin": ("payload/AIRK.app/Contents/MacOS/airksvc", "payload/AIRK.app/Contents/MacOS/airk"),
+            "x86_64-apple-darwin": ("payload/AIRK.app/Contents/MacOS/airksvc", "payload/AIRK.app/Contents/MacOS/airk"),
+        }
         for target in SPLIT_TARGETS:
             with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary:
                 output, native, receipt = self.standalone_fixture(Path(temporary), target, SPLIT, split_fixture)
                 self.assertEqual(release.verify_installer(output, target, COMMIT, SPLIT, native)[0], receipt)
                 self.assertNotIn("runtime/airk-install.json", receipt["payload"])
-                mutations = [("image", "different native runtime"), ("schema", "pinned service payload inventory"),
+                mutations = [("image", "different native runtime"), ("swapped", "different native runtime"),
+                             ("missing client", "different native runtime"), ("schema", "pinned service payload inventory"),
                              ("inventory", "pinned service payload inventory")]
                 mutations.append(("presplit_script", "provenance differs") if "windows" in target
                                  else ("roster", "roster differs"))
                 for mutation, reason in mutations:
                     wrong = copy.deepcopy(receipt)
                     if mutation == "image":
-                        wrong["payload"][images[target]] = "0" * 64
+                        wrong["payload"][images[target][0]] = "0" * 64
+                    elif mutation == "swapped":
+                        service, cli = images[target]
+                        payload = wrong["payload"]
+                        payload[service], payload[cli] = payload[cli], payload[service]
+                    elif mutation == "missing client":
+                        del wrong["payload"][images[target][1]]
                     elif mutation == "schema":
                         del wrong["payload_schema"]
                     elif mutation == "inventory":

@@ -447,7 +447,7 @@ def populated_reinstall(work, program, install_args, original):
     for file, contents in {index: b"predecessor index", record: b"predecessor record", **canaries}.items():
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(contents)
-    cli = program / "bin/airkctl.exe"
+    cli = program / "bin/airk.exe"
     service = program / "service/airk.exe"
     installed_images = (cli.read_bytes(), service.read_bytes())
     before_prepare = set((work / "private").rglob("observed-prepare.json"))
@@ -535,7 +535,7 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
     code.write_text(STUB.replace("FIXTURE_ROOT", json.dumps(str(work / "private"))).replace("MARK_PLACED", "true" if name=="resume-native-completion" else "false").replace("MUTEX_NAME", "AIRK.InertWrapper."+uuid.uuid4().hex).replace("FINAL_EXIT", str(native_exit)).replace("SEAL_EXIT", "8" if name=="seal-failure" else "0").replace("SCENARIO_ROOT", json.dumps(str(work))), encoding="utf-8")
     result = run([CSC, "/nologo", "/r:System.Web.Extensions.dll", "/target:exe", "/out:" + str(payload / "service/airk.exe"), code])
     if result.returncode: raise RuntimeError(result.stdout.decode(errors="replace"))
-    (payload / "bin/airkctl.exe").write_bytes((payload / "service/airk.exe").read_bytes())
+    (payload / "bin/airk.exe").write_bytes((payload / "service/airk.exe").read_bytes())
     (payload / "notices/LICENSE").write_text("Inert test fixture", encoding="utf-8")
     (payload / "payload-inventory.json").write_text("{}", encoding="utf-8")
     source = source_bytes.decode("utf-8").replace("\r\n", "\n")
@@ -562,7 +562,7 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
                "/DAirkOutput="+str(work), "/DAirkArtifact=fixture",
                "/DAirkInventorySHA="+digest(payload / "payload-inventory.json"),
                "/DAirkBinarySHA="+digest(payload / "service/airk.exe"),
-               "/DAirkCtlBinarySHA="+digest(payload / "bin/airkctl.exe"), script]
+               "/DAirkCtlBinarySHA="+digest(payload / "bin/airk.exe"), script]
     result = run(command)
     (work / "compile.log").write_bytes(result.stdout + result.stderr)
     if result.returncode: raise RuntimeError((work / "compile.log").read_text(errors="replace"))

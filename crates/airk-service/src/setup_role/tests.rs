@@ -353,12 +353,12 @@ fn windows_comparison_ignores_case() {
 
 #[test]
 fn a_program_folder_holds_only_listed_and_owned_files() {
-    let listed: BTreeSet<String> = ["bin/airkctl.exe", "service/airk.exe", "notices/LICENSE"]
+    let listed: BTreeSet<String> = ["bin/airk.exe", "service/airk.exe", "notices/LICENSE"]
         .into_iter()
         .map(str::to_owned)
         .collect();
     let entries: Vec<String> = [
-        "bin/airkctl.exe",
+        "bin/airk.exe",
         "install-record.json",
         "notices/LICENSE",
         "payload-inventory.json",
@@ -387,7 +387,7 @@ fn a_program_folder_holds_only_listed_and_owned_files() {
 #[test]
 fn program_relative_paths_stay_inside() {
     for good in [
-        "bin/airkctl.exe",
+        "bin/airk.exe",
         "service/airk.exe",
         "notices/inno-setup/LICENSE.txt",
     ] {
@@ -395,10 +395,10 @@ fn program_relative_paths_stay_inside() {
     }
     for bad in [
         "",
-        "/bin/airkctl",
+        "/bin/airk",
         "../airk.exe",
         "bin/../x",
-        "bin\\airkctl.exe",
+        "bin\\airk.exe",
         "C:/x",
         "bin//x",
         "./x",
@@ -418,14 +418,11 @@ fn this_airk_pairs_with_airkctls_i2_contract() {
 
 #[test]
 fn the_unix_installers_link_receipt_is_owned_program_content() {
-    let listed: BTreeSet<String> = ["bin/airkctl", "service/airk"]
+    let listed: BTreeSet<String> = ["bin/airk", "service/airk"]
         .into_iter()
         .map(str::to_owned)
         .collect();
-    let entries = vec![
-        "airkctl-link-owner.txt".to_owned(),
-        "bin/airkctl".to_owned(),
-    ];
+    let entries = vec!["airkctl-link-owner.txt".to_owned(), "bin/airk".to_owned()];
     assert!(plan::foreign_program_entries(&entries, &listed).is_empty());
 }
 
@@ -439,8 +436,8 @@ fn only_macos_and_linux_removals_delete_program_files() {
 #[test]
 fn a_link_receipt_owns_only_a_local_bin_link_to_this_airkctl() {
     let base = base();
-    let airkctl = PathBuf::from(format!("{base}/.local/lib/airk-service/bin/airkctl"));
-    let link = format!("{base}/.local/bin/airkctl");
+    let airkctl = PathBuf::from(format!("{base}/.local/lib/airk-service/bin/airk"));
+    let link = format!("{base}/.local/bin/airk");
     let receipt = |link: &str, target: &str| format!("airk-airkctl-link/1\n{link}\n{target}\n");
     let target = airkctl.display().to_string();
     assert_eq!(
@@ -448,13 +445,13 @@ fn a_link_receipt_owns_only_a_local_bin_link_to_this_airkctl() {
         Ok(PathBuf::from(&link))
     );
     assert_eq!(
-        plan::owned_link(&receipt(&link, "/elsewhere/bin/airkctl"), &airkctl),
+        plan::owned_link(&receipt(&link, "/elsewhere/bin/airk"), &airkctl),
         Err("link_receipt_foreign")
     );
     for bad in [
-        receipt("relative/.local/bin/airkctl", &target),
+        receipt("relative/.local/bin/airk", &target),
         receipt(&format!("{base}/.local/bin/other"), &target),
-        receipt(&format!("{base}/x/../.local/bin/airkctl"), &target),
+        receipt(&format!("{base}/x/../.local/bin/airk"), &target),
         format!("airk-airkctl-link/2\n{link}\n{target}\n"),
         format!("airk-airkctl-link/1\n{link}\n{target}"),
         format!("airk-airkctl-link/1\n{link}\n{target}\nextra\n"),
@@ -471,7 +468,7 @@ fn a_link_receipt_owns_only_a_local_bin_link_to_this_airkctl() {
 #[test]
 fn a_link_is_removed_only_while_it_points_at_this_airkctl() {
     use plan::{LinkAction, LinkObservation};
-    let airkctl = PathBuf::from(format!("{}/program/bin/airkctl", base()));
+    let airkctl = PathBuf::from(format!("{}/program/bin/airk", base()));
     assert_eq!(
         plan::link_action(&LinkObservation::Link(airkctl.clone()), &airkctl),
         LinkAction::Remove
@@ -482,7 +479,7 @@ fn a_link_is_removed_only_while_it_points_at_this_airkctl() {
     );
     assert!(matches!(
         plan::link_action(
-            &LinkObservation::Link(PathBuf::from("/usr/bin/airkctl")),
+            &LinkObservation::Link(PathBuf::from("/usr/bin/airk")),
             &airkctl
         ),
         LinkAction::Leave(_)
@@ -498,7 +495,7 @@ fn program_removal_deletes_the_running_airk_last_and_folders_deepest_first() {
     let listed: BTreeSet<String> = [
         "AIRK.app/Contents/Info.plist",
         "AIRK.app/Contents/MacOS/airk",
-        "AIRK.app/Contents/MacOS/airkctl",
+        "AIRK.app/Contents/MacOS/airk",
         "notices/LICENSE",
     ]
     .into_iter()
@@ -509,7 +506,7 @@ fn program_removal_deletes_the_running_airk_last_and_folders_deepest_first() {
         order,
         vec![
             "AIRK.app/Contents/Info.plist".to_owned(),
-            "AIRK.app/Contents/MacOS/airkctl".to_owned(),
+            "AIRK.app/Contents/MacOS/airk".to_owned(),
             "notices/LICENSE".to_owned(),
             "payload-inventory.json".to_owned(),
             "AIRK.app/Contents/MacOS/airk".to_owned(),
@@ -585,7 +582,7 @@ fn only_a_pre_split_extensions_native_airk_blocks_setup() {
     for path in [
         r"C:\Users\fixture\AppData\Local\AIRK Service\program\service\airk.exe",
         r"C:\Users\fixture\AppData\Local\AIRK\runtime\runtimes\ab\airk.exe",
-        r"C:\Users\fixture\.vscode\extensions\iokaio.airk-1.8.23\native\runtime\airkctl.exe",
+        r"C:\Users\fixture\.vscode\extensions\iokaio.airk-1.8.23\native\runtime\airk.exe",
         r"C:\Users\fixture\.vscode\extensions\other.airk-1.0.0\airk.exe",
         r"C:\Users\fixture\extensions-old\iokaio.airk-1.8.23\airk.exe",
     ] {
@@ -631,8 +628,10 @@ fn the_record_step_creates_missing_data_and_cache_locations() -> anyhow::Result<
 #[test]
 fn unbound_legacy_inventory_cannot_add_foreign_cleanup_targets() {
     use airk_core::install_record::{InstallRecord, payload_inventory::PayloadInventory};
-    let cases: Value =
-        serde_json::from_str(include_str!("../../../../fixtures/split/i4/i4_cases.json")).unwrap();
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/split/i4/i4_records_2.json"
+    ))
+    .unwrap();
     let record: InstallRecord =
         serde_json::from_str(cases["records"][0]["text"].as_str().unwrap()).unwrap();
     let inventory:PayloadInventory=serde_json::from_value(serde_json::json!({
@@ -751,17 +750,16 @@ fn only_recognizable_unowned_airk_folders_are_set_aside_and_nothing_is_deleted()
 
 #[test]
 fn rk_launcher_quotes_shell_data_and_keeps_canonical_argv() {
-    let target = PathBuf::from(format!("{}/A'B\n$HOME `x`/airkctl", base()));
+    let target = PathBuf::from(format!("{}/A'B\n$HOME `x`/airk", base()));
     let bytes = super::shortcuts::posix_launcher(&target).unwrap();
     let expected = format!(
-        "#!/bin/sh\n# SPDX-License-Identifier: Apache-2.0\nexec '{}/A'\\''B\n$HOME `x`/airkctl' \"$@\"\n",
+        "#!/bin/sh\n# SPDX-License-Identifier: Apache-2.0\nexec '{}/A'\\''B\n$HOME `x`/airk' \"$@\"\n",
         base()
     );
     assert_eq!(bytes, expected.as_bytes());
-    assert!(super::shortcuts::posix_launcher(std::path::Path::new("relative/airkctl")).is_err());
+    assert!(super::shortcuts::posix_launcher(std::path::Path::new("relative/airk")).is_err());
     assert!(
-        super::shortcuts::posix_launcher(&PathBuf::from(format!("{}/bad\0/airkctl", base())))
-            .is_err()
+        super::shortcuts::posix_launcher(&PathBuf::from(format!("{}/bad\0/airk", base()))).is_err()
     );
 }
 
@@ -770,9 +768,9 @@ fn rk_receipt_requires_exact_installation_path_target_and_bytes() {
     use super::shortcuts;
     let home = PathBuf::from(base());
     let target = home.join(if cfg!(windows) {
-        "program/bin/airkctl.exe"
+        "program/bin/airk.exe"
     } else {
-        "program/bin/airkctl"
+        "program/bin/airk"
     });
     let expected =
         shortcuts::expected(&home, &target, Incarnation::from_bytes([7; 16]), "rk").unwrap();
@@ -787,7 +785,7 @@ fn rk_receipt_requires_exact_installation_path_target_and_bytes() {
             "launcher_path",
             Value::from(format!("{}/.local/bin/other", base())),
         ),
-        ("target", Value::from(format!("{}/other/airkctl", base()))),
+        ("target", Value::from(format!("{}/other/airk", base()))),
         ("launcher_sha256", Value::from("00".repeat(32))),
         ("unexpected", Value::from(true)),
     ] {
@@ -821,7 +819,7 @@ mod rk_filesystem {
             fs::create_dir(&program_path).unwrap();
             let program = OpenedDirectory::open(&program_path).unwrap();
             let id = Incarnation::from_bytes([4; 16]);
-            let target = program_path.join("airkctl");
+            let target = program_path.join("airk");
             let stopped =
                 super::super::shortcuts::install(&program, home, &target, id, "rk", |stage| {
                     anyhow::ensure!(stage != fail_at, "injected failure");
@@ -856,7 +854,7 @@ mod rk_filesystem {
             let program_path = home.join("program");
             fs::create_dir(&program_path).unwrap();
             fs::create_dir_all(home.join(".local/bin")).unwrap();
-            let target = program_path.join("airkctl");
+            let target = program_path.join("airk");
             let body = super::super::shortcuts::launcher(&target).unwrap();
             let occupied = home.join(".local/bin").join(&leaf);
             executable(&occupied, &body);
@@ -883,7 +881,7 @@ mod rk_filesystem {
         let home = temporary.path();
         let program_path = home.join("program");
         fs::create_dir(&program_path).unwrap();
-        let target = program_path.join("airkctl");
+        let target = program_path.join("airk");
         let id = Incarnation::from_bytes([6; 16]);
         let program = OpenedDirectory::open(&program_path).unwrap();
         super::super::shortcuts::install(&program, home, &target, id, "rk", |_| Ok(())).unwrap();
@@ -917,7 +915,7 @@ mod rk_filesystem {
         let home = temporary.path();
         let program_path = home.join("program's space");
         fs::create_dir(&program_path).unwrap();
-        let target = program_path.join("airkctl");
+        let target = program_path.join("airk");
         executable(&target, b"#!/bin/sh\nprintf '%s\\n' \"$$\" \"$0\"\nfor arg do printf '<%s>\\n' \"$arg\"; done\n/bin/cat\nexit 7\n");
         let program = OpenedDirectory::open(&program_path).unwrap();
         super::super::shortcuts::install(
@@ -976,7 +974,7 @@ fn owned_alias_repairs_modified_bytes_but_refuses_changed_stage() {
     let program_path = temp.path().join("program");
     fs::create_dir(&program_path).unwrap();
     let program = OpenedDirectory::open(&program_path).unwrap();
-    let target = program_path.join("airkctl");
+    let target = program_path.join("airk");
     let id = Incarnation::from_bytes([3; 16]);
     super::shortcuts::install(&program, temp.path(), &target, id, "rk", |_| Ok(())).unwrap();
     let alias = temp.path().join(".local/bin/rk");

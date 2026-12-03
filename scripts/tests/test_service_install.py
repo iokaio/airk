@@ -131,7 +131,7 @@ class ServiceInstallCheckTests(unittest.TestCase):
                 calls = []
                 def invoke(image, *arguments, raw=False):
                     calls.append((image.relative_to(installed).as_posix(), arguments, raw))
-                    return "airkctl 1.8.24" if raw else {"self_test": "passed"}
+                    return "airk 1.8.24" if raw else {"self_test": "passed"}
                 self.assertEqual(smoke.check_installed_images(payload, installed, inventory, invoke),
                                  (False, inventory["files"][main]))
                 self.assertEqual(calls, [(cli, ("--version",), True),
@@ -140,7 +140,7 @@ class ServiceInstallCheckTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "modified"):
                     smoke.check_installed_images(payload, installed, inventory, invoke)
                 del inventory["files"][cli]
-                with self.assertRaisesRegex(RuntimeError, "airkctl"):
+                with self.assertRaisesRegex(RuntimeError, "airk"):
                     smoke.check_installed_images(payload, installed, inventory, invoke)
 
     def test_modern_login_plans_use_direct_manager_entry_and_keep_mac_main_sealed(self):
@@ -166,7 +166,7 @@ class ServiceInstallCheckTests(unittest.TestCase):
                 native_transport = smoke.load_fixture("test_install_native_setup", "http_fixture.py")
                 (source / "sentinel.txt").write_bytes(b"Original source proof\n")
                 main = install / "airk"; main.write_bytes(b"fictional image")
-                cli = install / "airkctl" if split else None
+                cli = install / "airk" if split else None
                 images = []
                 selected = {"namespace":"a" * 32, "expected_catalog_revision":4, "index_id":"idx_original"}
                 project = {"binding":"b" * 64,"root":str(source),"data_root":str(root / "data"),"collection":"fixture"}

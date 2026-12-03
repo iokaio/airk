@@ -76,7 +76,7 @@ pub(crate) fn entry(root: &Path, identity: &str) -> Result<&'static str> {
         .parent()
         .context("Mac payload parent missing")?
         .to_path_buf();
-    let (approval, _) = saved_payload_identity(&directory, identity)?;
+    let (approval, _, _) = saved_payload_identity(&directory, identity)?;
     entry_for_version(&approval.version)
 }
 
@@ -267,8 +267,8 @@ fn approved_main(root: &Path, identity: &str, full: bool) -> Result<PathBuf> {
         .parent()
         .context("Mac payload parent missing")?
         .to_path_buf();
-    let (approval, expected) = saved_payload_identity(&directory, identity)?;
-    let main = directory.join(main_name());
+    let (approval, expected, service_path) = saved_payload_identity(&directory, identity)?;
+    let main = directory.join(service_path);
     ensure!(
         runtime_pair::digest_file(&main)? == expected,
         "Mac login executable differs from approved bytes"
@@ -285,7 +285,7 @@ fn approved_main(root: &Path, identity: &str, full: bool) -> Result<PathBuf> {
     // metadata and the executable performing the OS action must still be exact.
     let prefix = "AIRK.app/Contents/";
     for (name, expected) in &inventory.files {
-        if name.starts_with(prefix) && name != helper_name() && name != main_name() {
+        if name.starts_with(prefix) && name != helper_name() && name != service_path {
             ensure!(
                 runtime_pair::digest_file(&payload_path(&directory, name)?)? == *expected,
                 "Mac login bundle metadata changed: {name}"

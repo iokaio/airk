@@ -605,7 +605,7 @@ export const MANAGE_ACTIONS = [
 /** Existing AIRK commands that Management may open; each keeps its own dialogs and confirmations. */
 /** Only commands the extension registers and contributes (serviceExtension.ts, package.json). */
 export const MANAGE_COMMANDS = ['airk.setupAgent', 'airk.reconnectAgents', 'airk.manageVscodeMcp', 'airk.showExtensionOutput', 'airk.serviceStart'] as const;
-/** Everyday index actions the Explorer offers (U103), each one `airkctl` command through the window session. */
+/** Everyday index actions the Explorer offers (U103), each one `airk` command through the window session. */
 export const WORK_ACTIONS = ['index', 'pause', 'resume', 'watch_on', 'watch_off', 'retry', 'cancel'] as const;
 export type WorkAction = typeof WORK_ACTIONS[number];
 
@@ -747,17 +747,17 @@ type FieldSpec =
     | { readonly kind: 'json'; readonly max: number; readonly optional?: boolean };
 
 const PROJECT = { kind: 'string', min: 64, max: 64, pattern: /^[0-9a-f]{64}$/ } as const;
-/** AIRK Admin pages a route may open (`airkctl admin open|url --page`, crates/airkctl/src/admin.rs PAGES). */
+/** AIRK Admin pages a route may open (`airk open --page and airk admin url --page`, crates/airkctl/src/admin.rs PAGES). */
 export const ADMIN_PAGES = ['overview', 'index-library', 'activity', 'agents', 'storage', 'recovery', 'service', 'logs', 'usage', 'search', 'help'] as const;
 export type AdminPage = typeof ADMIN_PAGES[number];
 /** Native catalog reads the read-only index library issues (ControlMethod catalog_page|catalog_detail|catalog_policy_status|catalog_split_status). */
 export const LIBRARY_METHODS = ['page', 'detail', 'policy', 'split'] as const;
 export const LIBRARY_KINDS = ['indexes', 'projects', 'memberships', 'sources'] as const;
 const REF = { kind: 'string', min: 1, max: 64, pattern: /^[A-Za-z0-9_-]+$/ } as const;
-/** Agents Management › Agents connects (`airkctl agents connect --client`; U91, U104). */
+/** Agents Management › Agents connects (`airk agents connect --client`; U91, U104). */
 export const AGENT_CLIENTS = ['claude', 'codex', 'vscode'] as const;
 export type AgentClient = typeof AGENT_CLIENTS[number];
-/** (U105) Descriptions are edited on indexes and index sets (`airkctl library describe --index|--set`). */
+/** (U105) Descriptions are edited on indexes and index sets (`airk library describe --index|--set`). */
 export const DESCRIPTION_KINDS = ['index', 'set'] as const;
 
 export const WEBVIEW_MESSAGES = {
@@ -832,20 +832,20 @@ export const WEBVIEW_MESSAGES = {
     'manage.observe': { open: { kind: 'bool' } },
     /** U103: one everyday action on the selected index; `job` names the job for retry and cancel. */
     'work.action': { action: { kind: 'enum', values: WORK_ACTIONS }, project: PROJECT, job: { kind: 'string', min: 64, max: 64, pattern: /^[0-9a-f]{64}$/, optional: true } },
-    /** U103: `airkctl usage report` for the selected index (complete native result). */
+    /** U103: `airk usage report` for the selected index (complete native result). */
     'work.usage': { days: { kind: 'int', min: 1, max: 365 } },
-    /** U103: recent activity: this window's session status/job events and `airkctl service logs`. */
+    /** U103: recent activity: this window's session status/job events and `airk service logs`. */
     'work.activity': {},
-    /** Step 5.2: the client sessions AIRK is tracking and what each was given (`airkctl agents sessions`; read only). */
+    /** Step 5.2: the client sessions AIRK is tracking and what each was given (`airk agents sessions`; read only). */
     'work.sessions': {},
-    /** U104, U110: Management › Agents: this window folder's agent entries (`airkctl agents list --no-user`), the endpoint
-     * (`airkctl agents endpoint`), the workspace defaults of this window's folders (`airkctl scope defaults`) and the window scope. */
+    /** U104, U110: Management › Agents: this window folder's agent entries (`airk agents list --no-user`), the endpoint
+     * (`airk agents endpoint`), the workspace defaults of this window's folders (`airk scope defaults`) and the window scope. */
     'agents.read': {},
-    /** U110: write the agent's entry for this folder with the URL and response mode only (`airkctl agents connect`). */
+    /** U110: write the agent's entry for this folder with the URL and response mode only (`airk agents connect`). */
     'agents.connect': { client: { kind: 'enum', values: AGENT_CLIENTS } },
-    /** U110: remove this folder's project-level entries for one agent (`airkctl agents remove --entry`). */
+    /** U110: remove this folder's project-level entries for one agent (`airk agents remove --entry`). */
     'agents.disconnect': { client: { kind: 'enum', values: AGENT_CLIENTS } },
-    /** Read-only index library (U97): one native catalog read through the window's airkctl session. */
+    /** Read-only index library (U97): one native catalog read through the window's airk session. */
     'library.read': {
         method: { kind: 'enum', values: LIBRARY_METHODS },
         kind: { kind: 'enum', values: LIBRARY_KINDS, optional: true },

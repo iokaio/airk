@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The neutral hook event and reply (`airk.agent.hook/1`): what a client
-//! adapter (`airkctl hook <client> <event>`) sends the service for one client
+//! adapter (`airk hook <client> <event>`) sends the service for one client
 //! hook event, and what the service answers. Client field names never reach
 //! the service; each adapter translates its client's input into this form and
 //! the reply back into its client's output. Contract: `CONTRACT.md` decision A4.
@@ -203,7 +203,7 @@ pub struct HookReply {
     pub schema: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub add: Option<String>,
-    /// Why nothing was added, or what was: a short code for logs and `airkctl agents sessions`.
+    /// Why nothing was added, or what was: a short code for logs and `airk agents sessions`.
     pub reason: HookReason,
     /// The settings that produced the reply (decision A14).
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `airkctl service inventory|purge-plan|purge|login` (M22/M23 U100, M21
+//! `airk service inventory|purge-plan|purge|login` (M22/M23 U100, M21
 //! U101): the same I1 methods the admin Storage and Service pages call, each
 //! answer printed complete as one compact JSON line.
 //!

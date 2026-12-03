@@ -49,7 +49,7 @@ The boundaries have practical consequences:
 
 ## 1. People, agents and the product
 
-![People use the shared browser/editor UI or airkctl; external AI agents request scoped evidence over HTTPS; all paths reach the AIRK service.](images/01-product-interaction.png)
+![People use the shared browser/editor UI or airk; external AI agents request scoped evidence over HTTPS; all paths reach the AIRK service.](images/01-product-interaction.png)
 
 [Open full-size PNG](images/01-product-interaction.png)
 
@@ -61,7 +61,7 @@ assemble bounded evidence and human/agent instructions; they do not execute an
 agent. Copies and exports retain the complete native results and disclose any
 selected subset.
 
-`airkctl` provides commands, diagnostics, setup, an interactive tool shell and
+`airk` provides commands, diagnostics, setup, an interactive tool shell and
 the framed session used by the editor. External agents ordinarily connect
 directly to the service's loopback HTTPS `/mcp` endpoint, which takes no token
 (U110); no AIRK process runs per agent.
@@ -91,7 +91,7 @@ Planner can store task dependencies and evidence snapshots. Completed is
 reviewed user task state, not proof an autonomous agent ran or that a source
 still matches.
 
-**A person changes service state.** Admin or `airkctl` requests a native
+**A person changes service state.** Admin or `airk` requests a native
 management operation. Admission, immutable preparation, confirmation and
 recovery belong to that operation's native owner. If submission may have
 executed but its reply is lost, the UI retains the original identity and offers
@@ -104,19 +104,19 @@ contract](../../crates/airk-https/src/admin_plane/CONTRACT.md).
 
 ## 2. Processes and protocol planes
 
-![The matched airk and airkctl executables, per-window helper, browser and agent connections, and owners inside one resident airk process.](images/02-processes-and-planes.png)
+![The matched airk and airk executables, per-window helper, browser and agent connections, and owners inside one resident airk process.](images/02-processes-and-planes.png)
 
 [Open full-size PNG](images/02-processes-and-planes.png)
 
-The installed native distribution is a **matched pair: `airk` and `airkctl`**.
+The installed native distribution is a **matched pair: `airksvc` and `airk`**.
 `airk` is the service executable. Its ordinary no-argument entry starts or
-observes the installed service; user command parsing belongs to `airkctl`.
+observes the installed service; user command parsing belongs to `airk`.
 Exactly one service stays resident per user and installation. Stable, preview
 and custom installations have separate ownership. Index, query, cleanup,
 source-watch and inference owners run inside that service, with bounded
 thread/runtime/resource ownership.
 
-Each editor window owns one `airkctl session` helper that exits with its owner.
+Each editor window owns one `airk session` helper that exits with its owner.
 Other permitted short-lived processes include CLI/installer one-shots,
 the user-opened shell and bounded isolated PDF extraction. There is no public
 worker executable, model sidecar, separate database server or agent proxy.
@@ -124,7 +124,7 @@ worker executable, model sidecar, separate database server or agent proxy.
 | Boundary | What crosses it | Owning implementation |
 |---|---|---|
 | I1 | Same-user local control requests, scoped reads and private native Admin calls | [IPC framing and peer admission](../../crates/airk-ipc/CONTRACT.md) |
-| I2 | CLI results and protocol-2 framed editor/session requests and events | [airkctl contract](../../crates/airkctl/src/contract/CONTRACT.md) |
+| I2 | CLI results and protocol-2 framed editor/session requests and events | [airk contract](../../crates/airkctl/src/contract/CONTRACT.md) |
 | I3 | Browser Admin HTTP authentication, operation admission and envelopes | [AdminPlane](../../crates/airk-https/src/admin_plane/CONTRACT.md) |
 | Evidence HTTPS / MCP | Authenticated read tools and their complete canonical results | [Read-surface parity](../read-interface-parity.md), [canonical MCP](../../crates/airk-mcp/src/lib.rs) |
 
@@ -166,7 +166,7 @@ components inside the matched native product, not separately deployed services.
 collection-scoped execution, publication, gathering and plans. Ingest owns
 discovery/extraction; Store owns persisted state and its native filesystem
 ownership; Retrieval owns retrieval algorithms, model assets and native
-inference primitives. Core and Process have no AIRK dependencies. `airkctl`
+inference primitives. Core and Process have no AIRK dependencies. `airk`
 depends only on Core, Process and IPC among AIRK crates, and does not open
 Kernel stores. The figure deliberately selects edges for readability; the
 following inventory records all direct production AIRK edges in these crate
@@ -194,8 +194,8 @@ development dependencies. It is not a feature-resolution or linker graph.
 | `airk-frontend` | Service-side clients, scope resolution, combined composition and canonical read adapters. |
 | `airk-https` | HTTPS ingress, browser/native Admin handlers, sessions and bounded response delivery. |
 | `airk-service` | Resident composition, native dispatch, source/Arbiter policy and private setup/login roles. |
-| `airk-cli` | The `airk` executable entry and role admission; public user commands belong to `airkctl`. |
-| `airkctl` | User commands, the I2 session, native client custody and reviewed agent-configuration editing. |
+| `airk-cli` | The `airk` executable entry and role admission; public user commands belong to `airk`. |
+| `airk` | User commands, the I2 session, native client custody and reviewed agent-configuration editing. |
 
 These are code owners, not deployment units. Browser/editor packages consume
 Rust-generated contracts and shared presentation/validation algorithms; they
@@ -224,7 +224,7 @@ do not implement another native catalog, source authority or model worker.
 | [airk-service](../../crates/airk-service/Cargo.toml) | `airk-catalog-control`, `airk-core`, `airk-endpoint`, `airk-frontend`, `airk-host`, `airk-https`, `airk-inference`, `airk-installer`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-store`, `airk-supervisor` |
 | [airk-store](../../crates/airk-store/Cargo.toml) | `airk-core`, `airk-process` |
 | [airk-supervisor](../../crates/airk-supervisor/Cargo.toml) | `airk-catalog-control`, `airk-core`, `airk-endpoint`, `airk-host`, `airk-inference`, `airk-installer`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-store` |
-| [airkctl](../../crates/airkctl/Cargo.toml) | `airk-core`, `airk-ipc`, `airk-process` |
+| [airk](../../crates/airkctl/Cargo.toml) | `airk-core`, `airk-ipc`, `airk-process` |
 <!-- native-dependencies:end -->
 
 The manifests and [boundary gate](../../scripts/dev/boundary_check.py) remain
@@ -547,10 +547,10 @@ Contract paths in the table are relative to their named crate. Dependency direct
 - **P10**: The Arbiter package in the advanced-split plan. Historical build receipts also used this name for a Cargo target; call that directory the **isolated target** in new records.
 - **Mac Neo**: The existing macOS arm64 SSH qualification/signing host; location and ignored connection configuration are in the current campaign instructions.
 - **I1**: Same-user local IPC control request/frame contract owned by airk-ipc.
-- **I2**: airkctl caller contract: commands, exit/error/version documents and session protocol.
+- **I2**: airk caller contract: commands, exit/error/version documents and session protocol.
 - **I3**: Browser Admin HTTP envelope, authentication/admission and operation contract.
 - **Generation pilot**: The approved Rust schema-to-TypeScript generation path for I2/I3; semantic rules remain tested against Rust-emitted cases.
 - **Compatibility row**: A reviewed compatibility-inventory entry identifying retained behavior, its surviving owner and preservation evidence.
 - **Installed journey**: An end-to-end test against an installed product, including its actual host/process and cleanup behavior.
-- **Matched debug pair**: airk and airkctl built/staged together by the runtime builder with matching source, version, contract and artifact metadata.
+- **Matched debug pair**: airksvc and airk built/staged together by the runtime builder with matching source, version, contract and artifact metadata.
 - **Isolated target**: The persistent Cargo build/cache directory assigned to this campaign; its path is in the current campaign instructions.

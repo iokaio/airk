@@ -213,7 +213,7 @@ fn catalog(
         Ok(ControlResponse::ToolsCatalog { document }) => document,
         Ok(ControlResponse::Failure { code }) if code == "unknown_tool" => {
             return Err(format!(
-                "Unknown MCP tool '{}'. Use 'airkctl tools list'.",
+                "Unknown MCP tool '{}'. Use 'airk tools list'.",
                 help.unwrap_or_default()
             ));
         }

@@ -26,7 +26,7 @@ const envelope = (operation, result) => JSON.stringify({ schema: 'airk-admin/1',
 
 const projectBase = '/admin/spaces/' + project;
 const records = projectBase + '/workbench/records';
-const transferGuidance = 'Export and import records using workbench records owner in the client or Run Workbench Record Request in VS Code.';
+const transferGuidance = 'Export and import records using airk records owner in the client or Run Workbench Record Request in VS Code.';
 const missing = 'prj_' + 'bb'.repeat(16);
 const unindexed = 'prj_' + 'cc'.repeat(16);
 const record = { class: 'decision', id: '77'.repeat(16) };
@@ -700,7 +700,7 @@ test('direct project bookmarks show approved metadata and fetch one record only 
   await browser.observed(choose);
   assert.equal(calls.filter(call => call.operation === 'workbench.capabilities').length, 0);
   await browser.evaluate(choose + '.click()');
-  await browser.observed('document.body.textContent.includes("airkctl workbench open --project")');
+  await browser.observed('document.body.textContent.includes("airk workbench --web --project")');
   assert.equal(calls.at(-1).operation, 'workbench.capabilities');
 
   await go(records);
@@ -790,7 +790,7 @@ test('Admin Help opens a project feedback form and only Submit queues the review
   await browser.observed(button('Open feedback form'));
   assert.equal(feedback().length, 0);
   await click('Open feedback form'); await browser.observed('document.body.innerText.includes("workbench_helper_unavailable")');
-  assert.ok((await browser.evaluate('document.body.innerText')).includes('airkctl workbench open --project ' + project));
+  assert.ok((await browser.evaluate('document.body.innerText')).includes('airk workbench --web --project ' + project));
   helper = true;
   await click('Open feedback form'); await browser.observed('document.querySelector("#feedback-heading")?.parentElement.querySelector("select")');
   const change = async (selector, value, event) => browser.evaluate('{const e=document.querySelector("#feedback-heading").parentElement.querySelector('

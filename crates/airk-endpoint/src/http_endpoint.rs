@@ -70,7 +70,7 @@ impl BoundEndpoint {
     }
 }
 
-/// Moved to `airk-ipc` (U90) so `airkctl` keeps the same owner-private records.
+/// Moved to `airk-ipc` (U90) so `airk` keeps the same owner-private records.
 pub use airk_ipc::private_record::read_private;
 use airk_ipc::private_record::write_private;
 

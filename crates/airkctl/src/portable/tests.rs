@@ -135,7 +135,7 @@ fn portable_full_candidate_proof_refuses_foreign_files_and_changed_images_before
     let record: InstallRecord =
         serde_json::from_str(cases["records"][0]["text"].as_str().unwrap()).unwrap();
     let metadata = SplitRuntimeMetadata {
-        schema: 3,
+        schema: airk_core::runtime_metadata::SPLIT_RUNTIME_SCHEMA,
         version: env!("CARGO_PKG_VERSION").into(),
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),

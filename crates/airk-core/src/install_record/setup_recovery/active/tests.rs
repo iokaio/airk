@@ -2,7 +2,7 @@
 use super::*;
 use serde_json::Value;
 
-const FIXTURE: &str = include_str!("../../../../../../fixtures/split/i4/setup_active.json");
+const FIXTURE: &str = include_str!("../../../../../../fixtures/split/i4/setup_active_2.json");
 
 fn fixture() -> Value {
     serde_json::from_str(FIXTURE).expect("independent active setup fixture")

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! M24 folder browsing (`airk_core::folder_browse`): the folders in one
 //! folder, or the starting list, for AIRK Admin's Browse dialog and
-//! `airkctl folders`. Read-only: folders only, never file names; a symbolic
+//! `airk folders`. Read-only: folders only, never file names; a symbolic
 //! link or junction is listed but never entered.
 //!
 //! Decision logic (`page`, `Marks::mark`, `crumbs`, `key`) is pure; the file

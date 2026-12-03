@@ -17,8 +17,8 @@ RUN --mount=type=cache,id=airksvc-light-target,target=/build/target,uid=10001,gi
 RUN --mount=type=cache,id=airksvc-light-target,target=/build/target,uid=10001,gid=10001 \
     --mount=type=cache,id=airksvc-light-registry,target=/usr/local/cargo/registry,uid=10001,gid=10001 \
     --mount=type=cache,id=airksvc-light-git,target=/usr/local/cargo/git,uid=10001,gid=10001 \
-    cargo build -p airk-cli --no-default-features --bin airk --locked \
-    && ls -l target/debug/airk \
+    cargo build -p airk-cli --no-default-features --bin airksvc --locked \
+    && ls -l target/debug/airksvc \
     && cargo test -p airk-cli --no-default-features --test service_runtime --locked \
     && cargo test -p airk-store --lib service:: --locked \
     && cargo test -p airk-store --lib writer_lock_tests --locked \

@@ -38,7 +38,7 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
             'Run request',
         ) !== 'Run request') { return; }
         try {
-            const reply = await airkctl.oneShotJson(['workbench', 'records', 'owner'], { input: request });
+            const reply = await airkctl.oneShotJson(['records', 'owner'], { input: request });
             const document = await vscode.workspace.openTextDocument({
                 language: 'json', content: JSON.stringify(reply, null, 2),
             });

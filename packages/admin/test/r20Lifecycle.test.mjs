@@ -49,16 +49,16 @@ test('restart guidance explains the local start before confirmation and after na
     const tree=mounted.render(),guidance=text(tree).replace(/\s+/g,' ');
     assert.match(guidance,/Both actions stop the service and end this management session/);
     assert.match(guidance,/this page does not start a replacement service/i);
-    assert.match(guidance,/airkctl service start.*airkctl admin open/);
+    assert.match(guidance,/airk service start.*airk open/);
     const editorGuidance=text(editor.render()).replace(/\s+/g,' ');
     assert.match(editorGuidance,/Start AIRK Service in Explorer and reconnect to management/);
-    assert.doesNotMatch(editorGuidance,/airkctl admin open/);
+    assert.doesNotMatch(editorGuidance,/airk open/);
     const control=nodes(tree).find(node=>node.props?.phrase==='restart service');
     assert.equal(control.props.action,'Stop for restart');
     const after=text(actual.Signed({gate:{kind:'restarted'}})).replace(/\s+/g,' ');
     assert.match(after,/accepted stop for restart/);
-    assert.match(after,/airkctl service start locally and reload this bookmark/);
-    assert.match(after,/If the endpoint changed, run airkctl admin open/);
+    assert.match(after,/airk service start locally and reload this bookmark/);
+    assert.match(after,/If the endpoint changed, run airk open/);
     assert.doesNotMatch(after,/When it is back|service is restarting/);
   }finally{mounted.close();editor.close();}
 });

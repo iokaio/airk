@@ -2,7 +2,7 @@
 // Step 5.2: the facts AIRK gives agents, for people. Code › Outline shows, for the chosen source file or
 // one of its outline rows, the tests that cover it and what belongs with it, and the map of the current
 // index; Management › Agents shows the client sessions AIRK tracks. Each read goes through the host's
-// `airkctl tools call` like every other read; the view is the shared one (../agentFacts.ts), so the
+// `airk tools call` like every other read; the view is the shared one (../agentFacts.ts), so the
 // Workbench shows the same fields and cut notices. Native text is rendered as escaped Preact text.
 import { useEffect, useState } from 'preact/hooks';
 import { MAP_FOCI, type AgentFactView, type MapFocus, type RelatedPurpose } from '../agentFacts';
@@ -79,7 +79,7 @@ export function TrackedSessions(props: ScreenProps) {
         <article class="card tracked-sessions">
             <div class="section-head"><h2>Tracked sessions</h2>
                 <button type="button" class="ghost" disabled={sessions.busy || !ready} onClick={() => { void read(); }}>Refresh sessions</button></div>
-            <p class="muted">This list shows retained Workbench trail sessions. To review a removal, use AIRK Management (v2) or run <code>airkctl agents sessions --index &lt;index&gt; --clear --session &lt;session&gt;</code>.</p>
+            <p class="muted">This list shows retained Workbench trail sessions. To review a removal, use AIRK Management (v2) or run <code>airk agents sessions --index &lt;index&gt; --clear --session &lt;session&gt;</code>.</p>
             {sessions.busy && <p role="status">Reading sessions…</p>}
             {sessions.error && <Notice noticeKey={noticeKey('tracked-sessions-error', sessions.error)} role="alert"><p>{sessions.error}</p></Notice>}
             {sessions.value && <AgentFacts view={sessions.value} />}

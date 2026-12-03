@@ -11,7 +11,7 @@ use serde_json::Value;
 /// U110: a legacy HTTPS entry still carrying credential fields is reported
 /// as `https_unknown_connection` (its connection no longer exists) with this
 /// detail, and `agents repair` rewrites it to the URL-only form.
-const STALE_CREDENTIAL: &str = "The entry still carries AIRK connection credential fields (Authorization, headersHelper, http_headers_helper or bearer_token_env_var). AIRK agent connections no longer exist (U110); run airkctl agents repair to keep only the endpoint URL.";
+const STALE_CREDENTIAL: &str = "The entry still carries AIRK connection credential fields (Authorization, headersHelper, http_headers_helper or bearer_token_env_var). AIRK agent connections no longer exist (U110); run airk agents repair to keep only the endpoint URL.";
 
 impl Entry {
     /// The `AgentConfigFinding` of a non-`ok`, classified entry.

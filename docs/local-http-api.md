@@ -20,10 +20,10 @@ certificate, issuer rotation or OS trust step. Earlier builds served
 
 ## Obtain the endpoint
 
-`airkctl agents endpoint --output json` prints the endpoint record, and the
+`airk agents endpoint --output json` prints the endpoint record, and the
 service publishes the same record in its owner-private control directory as
 `http-1/endpoint.json`. Its `url` is `http://127.0.0.1:<port>/mcp`.
-`airkctl agents connect` writes that URL (and the `X-AIRK-Response-Mode`
+`airk agents connect` writes that URL (and the `X-AIRK-Response-Mode`
 header) into an agent's configuration; nothing else is needed.
 
 The preferred URL is `http://127.0.0.1:57421/mcp`. If that port is occupied,
@@ -48,7 +48,7 @@ browser.
   `http://127.0.0.1:<port>` is refused on every route; the bearer plane refuses
   browser origins outright (cross-site requests).
 - **Admin.** The Admin pages keep their whole browser guard: the one-time
-  launch code issued over the owner pipe (`airkctl admin open`), the session
+  launch code issued over the owner pipe (`airk open`), the session
   cookie `airk_admin` (`HttpOnly; SameSite=Strict; Path=/`), the anti-forgery
   token, the same-user peer check and the `Origin` check. The cookie has no
   `__Host-` prefix and no `Secure` attribute, because Safari keeps no `Secure`
@@ -77,7 +77,7 @@ automatically:
   `issuer-rotation.json`, `issuer-rotation.lock` and
   `rotation-user-trust-preimage.json`.
 - **Agent configs.** An entry that still names `https://127.0.0.1:<port>/mcp`
-  is recognised as AIRK's and listed as `https_endpoint_mismatch`; `airkctl
+  is recognised as AIRK's and listed as `https_endpoint_mismatch`; `airk
   agents repair` (or Reconnect in VS Code) rewrites it to the current
   `http://` URL and strips old `headersHelper` and bearer fields. Reconnect
   the external client afterwards.
@@ -115,7 +115,7 @@ Read tools need a scope on every call: `--index`/`-Index` (sent as
 `index_ids`) and `--set`/`-Set` (sent as `index_set_ids`) take ids or names and
 repeat; `--workspace`/`-Workspace <absolute-folder>` reads the default scope
 applied for that folder in the AIRK Explorer. A read with none is a
-`scope_required` tool error. The catalog call takes no scope. `airkctl tools
+`scope_required` tool error. The catalog call takes no scope. `airk tools
 call <tool> --index <id>` (or `--set`, `--workspace`) takes the same open read
 path, so its result equals the example's.
 

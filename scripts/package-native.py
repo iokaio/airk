@@ -192,7 +192,10 @@ def validate_runtime(runtime, version, target, source, *, cuda=None, scoring_pin
     builder = runtime_builder()
     split = builder.split_pair_version(version)
     for metadata in (install, pair):
-        expected_schema = (3 if split else 2 if builder.single_image_version(version) else 1) if metadata is pair else 1
+        if metadata is pair:
+            expected_schema = builder.split_receipts().PAIR_METADATA if split else 2 if builder.single_image_version(version) else 1
+        else:
+            expected_schema = builder.split_receipts().INSTALL_MANIFEST if split else 1
         if metadata.get("schema") != expected_schema or metadata.get("version") != version or metadata.get("os") != operating_system or metadata.get("arch") != architecture:
             raise ValueError("Runtime pair platform/version differs")
     expected = {name: value for name, value in files.items() if name != "airk-install.json"}
@@ -202,7 +205,7 @@ def validate_runtime(runtime, version, target, source, *, cuda=None, scoring_pin
         raise ValueError("Runtime build receipt differs from current source/pair")
     executables = builder.runtime_executables(operating_system, version)
     if split:
-        # Both images, by name: a payload missing either one (including airkctl without airk) is refused.
+        # Both images, by name: a payload missing either one (including airk without airk) is refused.
         missing = [name for name in executables if name not in files]
         if missing:
             raise ValueError("Runtime pair executable missing: " + ", ".join(missing))

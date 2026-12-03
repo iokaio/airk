@@ -42,13 +42,13 @@ class Controls(unittest.TestCase):
     context={'opaque':'native'};sign.prepare_pair(source,root/'artifacts/gpu','x86_64-pc-windows-msvc',cuda=context);fake.validate_runtime.assert_called_with(source,'1.8.207','x86_64-pc-windows-msvc',{'source':'fixture'},cuda=context)
  def test_local_consume_validator_preserves_default_and_forwards_same_context(self):
   with tempfile.TemporaryDirectory(dir=HERE) as t:
-   root=Path(t);fake=Mock();fake.validate_runtime.return_value=({},('airk.exe','airkctl.exe'));fake.bounded_json.return_value={'static_ort':{'static':'same'},'admin_assets':{'admin':'same'}}
+   root=Path(t);fake=Mock();fake.validate_runtime.return_value=({},('airksvc.exe','airk.exe'));fake.bounded_json.return_value={'static_ort':{'static':'same'},'admin_assets':{'admin':'same'}}
    with patch.object(local,'load_script',return_value=fake):
     local.verified_runtime(root,'1.8.207',{}, {'static':'same'},{'admin':'same'});fake.validate_runtime.assert_called_with(root,'1.8.207',local.TARGET,{})
     context={'native':'same'};local.verified_runtime(root,'1.8.207',{}, {'static':'same'},{'admin':'same'},cuda=context);fake.validate_runtime.assert_called_with(root,'1.8.207',local.TARGET,{},cuda=context)
  def test_installer_places_native_roster_beside_actual_service_image(self):
   with tempfile.TemporaryDirectory(dir=HERE) as t:
-   root=Path(t);src=root/'source';src.mkdir();airk=src/'airk.exe';ctl=src/'airkctl.exe';airk.write_bytes(b'fixture service');ctl.write_bytes(b'fixture cli');notices=src/'notice';notices.mkdir();(notices/'LICENSE').write_bytes(b'fixture notice')
+   root=Path(t);src=root/'source';src.mkdir();airk=src/'airk.exe';ctl=src/'airk.exe';airk.write_bytes(b'fixture service');ctl.write_bytes(b'fixture cli');notices=src/'notice';notices.mkdir();(notices/'LICENSE').write_bytes(b'fixture notice')
    for name in ['LICENSE','NOTICE','THIRD_PARTY_NOTICES.md']:(root/name).write_bytes(b'fixture legal')
    owner=Mock();context={'projection':{'opaque':'native'},'handoff':{'opaque':'same'}}
    with patch.object(local,'ROOT',root),patch.object(local,'admin_digests',return_value={}),patch.object(local,'load_script',return_value=owner):local.stage(root/'layout',airk,ctl,'1.8.207',None,verified_notices=notices,cuda=context)
@@ -57,7 +57,7 @@ class Controls(unittest.TestCase):
  def test_installer_preserves_actual_direct_child_notice_names_and_bytes(self):
   native=load('cuda-package-provenance');owner=load('cuda-native-execution')
   with tempfile.TemporaryDirectory(dir=HERE) as t:
-   root=Path(t);src=root/'source';src.mkdir();airk=src/'airk.exe';ctl=src/'airkctl.exe';airk.write_bytes(b'inert service');ctl.write_bytes(b'inert ctl');notices=src/'notices';notices.mkdir();(notices/'LICENSE').write_bytes(b'inert notice')
+   root=Path(t);src=root/'source';src.mkdir();airk=src/'airk.exe';ctl=src/'airk.exe';airk.write_bytes(b'inert service');ctl.write_bytes(b'inert ctl');notices=src/'notices';notices.mkdir();(notices/'LICENSE').write_bytes(b'inert notice')
    for name in ['LICENSE','NOTICE','THIRD_PARTY_NOTICES.md']:(root/name).write_bytes(b'inert legal')
    payload={'onnxruntime_providers_shared.dll':b'inert shared','onnxruntime_providers_cuda.dll':b'inert cuda','airk-cuda-runtime.json':b'inert descriptor','airk-cuda-build-provenance.json':b'inert provenance','airk-cuda-notice-onnxruntime-license.txt':b'inert ORT license','airk-cuda-notice-cuda-license.txt':b'inert CUDA license','airk-cuda-notice-cudnn-license.txt':b'inert cuDNN license'}
    for name,raw in payload.items():(src/name).write_bytes(raw)

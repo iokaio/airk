@@ -5,12 +5,12 @@
 # release checksums and GitHub attestations, not on an OS code signature.
 #
 # The script verifies the package before any native program runs, places the
-# section 9.5 layout (bin/airkctl, service/airk, notices/, payload-inventory.json)
+# section 9.5 layout (bin/airk, service/airksvc, notices/, payload-inventory.json)
 # and hands every other step to the packaged airk's private setup role through
 # one airk-setup-operation/1 file: predecessor removal, login startup, the
 # install record and pointer, and the service start. When ~/.local/bin exists
-# it adds one receipt-owned airkctl link there. It never edits shell startup
-# files. Uninstall with "airkctl service uninstall --yes".
+# it adds one receipt-owned airk link there. It never edits shell startup
+# files. Uninstall with "airk service uninstall --yes".
 set -eu
 umask 077
 # Native images are verified; standard tools resolve only from OS-owned locations.
@@ -42,7 +42,7 @@ Usage: ./install.sh [options]
                       indexes are removed (required unattended when found)
   --silent            unattended: no prompts; take the options and defaults
   --cli-alias NAME    choose an unoccupied CLI alias instead of automatic rk/rk1/...
-  --no-cli-alias      install no shortcut; keep canonical airkctl
+  --no-cli-alias      install no shortcut; keep canonical airk
   --no-login-startup  do not start AIRK Service at login
   --no-start          do not start AIRK Service after installing
   --help              show this help
@@ -115,12 +115,12 @@ sha256sum --check --strict --status payload.sha256 \
     || fail 'payload bytes differ from this installer. Download the complete package again.'
 printf '%s  %s\n' "$inventory_sha256" payload/payload-inventory.json | sha256sum --check --strict --status \
     || fail 'the payload inventory differs from this installer.'
-printf '%s  %s\n' "$airk_sha256" payload/service/airk | sha256sum --check --strict --status \
+printf '%s  %s\n' "$airk_sha256" payload/service/airksvc | sha256sum --check --strict --status \
     || fail 'the packaged AIRK service image changed. Download the complete package again.'
 
 [ "$(uname -s)" = Linux ] || fail 'this package is for Linux x86-64.'
 case $(uname -m) in x86_64|amd64) ;; *) fail 'this package is for Linux x86-64.' ;; esac
-[ -x payload/service/airk ] && [ -x payload/bin/airkctl ] \
+[ -x payload/service/airksvc ] && [ -x payload/bin/airk ] \
     || fail 'the packaged executables lost their mode; extract the complete tar.gz package again.'
 
 # ---------- Locations (U39) ----------
@@ -134,7 +134,7 @@ xdg() { case ${1:-} in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$home" "$2" ;;
 work=$(mktemp -d "$home/.airk-setup-recovery.XXXXXXXXXX") || fail 'no temporary folder.'
 trap 'printf "AIRK setup recovery: %s\nOriginal request: %s\n" "$work" "${recovery_request:-${operation:-$resume}}" >&2' EXIT
 image="$work/airk-setup"
-cp -- payload/service/airk "$image"
+cp -- payload/service/airksvc "$image"
 chmod 700 "$image"
 printf '%s  %s\n' "$airk_sha256" "$image" | sha256sum --check --strict --status || fail 'the retained setup image changed.'
 
@@ -372,7 +372,7 @@ place() {
         relative=${path#payload/}
         target="$program/$relative"
         mkdir -p -- "$(dirname -- "$target")"
-        case $relative in service/airk|bin/airkctl) mode=755 ;; *) mode=644 ;; esac
+        case $relative in service/airksvc|bin/airk) mode=755 ;; *) mode=644 ;; esac
         # A new name, then a rename: a running image is never written in place.
         temporary=$(mktemp "$target.airk-new.XXXXXXXXXX") || return 1
         cp -- "$path" "$temporary" && chmod "$mode" "$temporary" \
@@ -382,7 +382,7 @@ place() {
 }
 if [ "$placement_required" = true ]; then
 place || fail "files could not be placed in $program; preserve the reported recovery folder and check service status before recovery."
-printf '%s  %s\n' "$airk_sha256" "$program/service/airk" | sha256sum --check --strict --status \
+printf '%s  %s\n' "$airk_sha256" "$program/service/airksvc" | sha256sum --check --strict --status \
     || fail 'the installed service image changed; its files were preserved.'
 
 # The same operation resumes from its receipt with the placed image.
@@ -390,28 +390,28 @@ fi
 if [ "$completion_required" = true ]; then
 if ! run_setup "$image"; then
     setup_failure
-    fail 'AIRK Service files are installed, but setup did not complete. Run "airkctl service status"; preserve the reported recovery folder and check service status before recovery.'
+    fail 'AIRK Service files are installed, but setup did not complete. Run "airk service status"; preserve the reported recovery folder and check service status before recovery.'
 fi
 cat -- "$work/setup.out"
 
 fi
 
-# ---------- airkctl on PATH: one receipt-owned link, no shell startup edits ----------
-airkctl="$program/bin/airkctl"
+# ---------- airk on PATH: one receipt-owned link, no shell startup edits ----------
+airkctl="$program/bin/airk"
 bin="$home/.local/bin"
-link="$bin/airkctl"
+link="$bin/airk"
 receipt="$program/airkctl-link-owner.txt"
 if [ -d "$bin" ] && [ ! -L "$bin" ]; then
     if [ -L "$link" ] && [ "$(readlink -- "$link")" = "$airkctl" ]; then
         [ -f "$receipt" ] || printf '%s already links to %s; it is not claimed by this installation.\n' "$link" "$airkctl"
     elif [ -e "$link" ] || [ -L "$link" ]; then
-        printf '%s exists and was left unchanged. airkctl is %s\n' "$link" "$airkctl"
+        printf '%s exists and was left unchanged. airk is %s\n' "$link" "$airkctl"
     else
         printf 'airk-airkctl-link/1\n%s\n%s\n' "$link" "$airkctl" > "$receipt"
-        ln -s -- "$airkctl" "$link" || { rm -f -- "$receipt"; printf 'airkctl is %s\n' "$airkctl"; }
+        ln -s -- "$airkctl" "$link" || { rm -f -- "$receipt"; printf 'airk is %s\n' "$airkctl"; }
     fi
 else
-    printf 'airkctl is %s (add its folder to PATH yourself; no shell startup file was changed).\n' "$airkctl"
+    printf 'airk is %s (add its folder to PATH yourself; no shell startup file was changed).\n' "$airkctl"
 fi
 # Display the native completion note; it records the actual saved alias and
 # canonical absolute client path, including no-alias recovery.
@@ -421,4 +421,4 @@ fi
 printf 'Canonical CLI: %s\n' "$airkctl"
 printf 'If these commands are not found, add ~/.local/bin to PATH; no profile was edited.\n'
 printf '%s\n' 'For this shell: export PATH="$HOME/.local/bin:$PATH"'
-printf 'AIRK Service %s is installed. Use the canonical CLI path above with admin open\n' "$version"
+printf 'AIRK Service %s is installed. Use the canonical CLI path above with the open command\n' "$version"

@@ -265,7 +265,7 @@ export function BrowserComposer(props: {
   return <section class="wb-compose" aria-labelledby="project-chat">
     <h1 id="project-chat">Agent chat</h1>
     {checkingClients ? <p role="status">Checking client sign-in…</p> : null}
-    {helper === null ? <p role="status">Start the Workbench helper for this project with <code>{'airkctl workbench open --project ' + project.id}</code>.</p> : null}
+    {helper === null ? <p role="status">Start the Workbench helper for this project with <code>{'airk workbench --web --project ' + project.id}</code>.</p> : null}
     {helper && !helper.clients.some(candidate => candidate.modes.length) ? <p role="status">No configured client is available from this helper.</p> : null}
     <div class="wb-actions"><button type="button" class="secondary" disabled={busy || checkingClients}
       data-help-action="check-helper" onClick={checkClients}>Choose or refresh clients</button></div>

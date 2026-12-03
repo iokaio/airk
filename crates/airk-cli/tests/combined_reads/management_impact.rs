@@ -651,7 +651,7 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
             let web = read.request("workbench.result.export", &input).await?;
             let cli = Ctl::new()
                 .without_installation()
-                .args(["workbench", "result", "export", "retained", "--json"])
+                .args(["result", "export", "retained", "--output", "json"])
                 .input(input.to_string().into_bytes())
                 .output()?;
             assert!(

@@ -17,9 +17,9 @@ Bundled `airk-framework-cues/1` rules recognize selected app/router route calls,
 ## Queries
 
 ~~~console
-airkctl code-facts --name "Auth::authenticate" --kind definition
-airkctl code-facts --kind route_registration --path-prefix src/
-airkctl relationships db.query --kind call --direction incoming
+airk code-facts --name "Auth::authenticate" --kind definition
+airk code-facts --kind route_registration --path-prefix src/
+airk relationships db.query --kind call --direction incoming
 ~~~
 
 Use actual `code.symbol_id` values returned by facts for identity lookup. Syntax call queries use exact written targets. Imported SCIP IDs have producer prefixes, and local identities include document paths. External targets remain identifiers and never authorize source reads outside the collection.
@@ -34,10 +34,10 @@ The adapter accepts supplied TypeScript/TSX/JavaScript, Rust and C# SCIP documen
 
 Capture a manifest **before** producing the index. Declare build files, lockfiles, generated inputs and a file containing effective compiler flags/target/environment fingerprints. A Git commit alone does not bind dirty files. Preparation requires indexed inventory to match current sources. Keep output outside indexed sources or inside the excluded AIRK data directory.
 
-The `airk analysis` commands shown below no longer exist, and `airkctl` has no SCIP preparation or import command; the block records the former procedure.
+The `airk analysis` commands shown below no longer exist, and `airk` has no SCIP preparation or import command; the block records the former procedure.
 
 ~~~console
-airkctl index
+airk index
 airk analysis prepare --producer scip-typescript --producer-version <actual-version> --build-input tsconfig.json --build-input package-lock.json
 # Save the returned manifest outside indexed sources BEFORE running the producer.
 # Run the chosen producer; set index_sha256 in that captured manifest to its output digest.
@@ -54,7 +54,7 @@ Import transactionally updates the current head with captured native/imported fa
 
 ## Explicit live LSP and Universal Ctags
 
-The former `analysis lsp --request /indexes/lsp.json` command ran an explicitly selected local language server, and `analysis ctags --request /indexes/ctags.json` ran Universal Ctags with JSON support; neither command exists any longer and `airkctl` has no equivalent. Both publish one replacement imported provider domain alongside unchanged native facts. They require a current index and a single owner root; aliased multi-root collections are rejected. Nothing downloads or installs a provider automatically.
+The former `analysis lsp --request /indexes/lsp.json` command ran an explicitly selected local language server, and `analysis ctags --request /indexes/ctags.json` ran Universal Ctags with JSON support; neither command exists any longer and `airk` has no equivalent. Both publish one replacement imported provider domain alongside unchanged native facts. They require a current index and a single owner root; aliased multi-root collections are rejected. Nothing downloads or installs a provider automatically.
 
 The request uses the same shape for either adapter. Keep it outside indexed sources:
 

@@ -488,7 +488,7 @@ def main(argv: list[str] | None = None) -> int:
                              "arms of one task and repeat run back to back")
     parser.add_argument("--heron-fixture", type=pathlib.Path,
                         help="folder of a running heron_fixture (airk-cli/tests/agent_hooks.rs), for the airk-hooks arm")
-    parser.add_argument("--airkctl", type=pathlib.Path, help="the airkctl built with the service under test, for airk-hooks")
+    parser.add_argument("--airkctl", type=pathlib.Path, help="the airk built with the service under test, for airk-hooks")
     parser.add_argument("--maps", type=pathlib.Path, help="folder of hand-written maps, <repository>.md, for the map arms")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -504,7 +504,7 @@ def main(argv: list[str] | None = None) -> int:
     if not (args.ceiling.is_finite() and args.ceiling > 0 and args.reserve_per_session.is_finite() and args.reserve_per_session >= 0):
         parser.error("supply a positive ceiling and nonnegative reserve")
     if set(args.arms) & HERON.keys() and not (args.heron_fixture and args.airkctl and args.airkctl.is_file()):
-        parser.error("Heron requires a private fixture and its matched airkctl")
+        parser.error("Heron requires a private fixture and its matched airk")
     if checked:
         guard_receipt(args.series)
     args.series.mkdir(parents=not checked, exist_ok=True)

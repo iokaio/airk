@@ -28,7 +28,7 @@ def load(name):
 receipts = load("split_receipts")
 
 FIXTURE_VALIDATORS = {
-    "pair_metadata_3.json": "pair_metadata_3",
+    "pair_metadata_4.json": "pair_metadata_4",
     "build_receipt_2.json": "build_receipt_2",
     "admin_assets_1.json": "admin_assets_1",
     "native_candidate_3.json": "native_candidate_3",
@@ -40,7 +40,7 @@ FIXTURE_VALIDATORS = {
     "standalone-installer-local.json": "standalone_installer_local",
 }
 SPLIT_SCHEMAS = {
-    "pair_metadata_3": 3,
+    "pair_metadata_4": 4,
     "build_receipt_2": 2,
     "admin_assets_1": "airk-admin-assets/1",
     "native_candidate_3": "airk-native-candidate/3",
@@ -55,11 +55,11 @@ PRE_SPLIT_NAMES = ("airk-native-candidate/1", "airk-native-candidate/2", "airk-c
                    "airk-extension-candidate/1", "airk-extension-stage/1", "airk-native-signing/1",
                    "airk-service-pair-signing/1", "airk-standalone-installer/1", "airk-github-release/1")
 # Integer schemas: pair metadata 1 (historical pair) and 2 (single image); build receipt 1.
-PRE_SPLIT_INTEGERS = {"pair_metadata_3": (1, 2), "build_receipt_2": (1,)}
+PRE_SPLIT_INTEGERS = {"pair_metadata_4": (1, 2, 3), "build_receipt_2": (1,)}
 REQUIRED_CODES = {"ok", "schema_mismatch", "unknown_field", "digest_invalid"}
 LOCAL_CODES = {"hosted_provenance", "path_absolute"}
 LOCAL_FIXTURES = {"native-signing-local.json", "service-pair-signing-local.json", "standalone-installer-local.json"}
-SEMANTIC_FIXTURES = {"runtime_metadata_cases.json", "release_authority.json", "publication_2.json", "publication_3.json"}
+SEMANTIC_FIXTURES = {"pair_metadata_3.json", "runtime_metadata_cases.json", "release_authority.json", "publication_2.json", "publication_3.json"}
 
 
 def fixture(name):
@@ -115,16 +115,16 @@ class SplitReceiptFixtureTests(unittest.TestCase):
     def test_python_pair_validator_matches_rust_emitted_semantics(self):
         native = fixture("runtime_metadata_cases.json")
         self.assertEqual(native["schema"], "airk.runtime-metadata-cases/1")
-        independent = fixture("pair_metadata_3.json")
+        independent = fixture("pair_metadata_4.json")
         self.assertEqual({row["name"] for row in native["cases"]}, {row["name"] for row in independent["cases"]})
-        self.assertEqual(len(native["cases"]), 17)
+        self.assertEqual(len(native["cases"]), 18)
         for row in native["cases"]:
             with self.subTest(case=row["name"]):
-                accepted = outcome("pair_metadata_3", row["input"]) == "ok"
+                accepted = outcome("pair_metadata_4", row["input"]) == "ok"
                 self.assertEqual(accepted, row["accepted"])
                 if accepted:
                     self.assertEqual(json.loads(row["canonical"]), row["input"])
-                    self.assertEqual(outcome("pair_metadata_3", json.loads(row["canonical"])), "ok")
+                    self.assertEqual(outcome("pair_metadata_4", json.loads(row["canonical"])), "ok")
                 else:
                     self.assertIsNone(row["canonical"])
 

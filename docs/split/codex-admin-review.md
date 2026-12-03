@@ -43,7 +43,7 @@ No application code or other documents were changed. Existing unrelated working-
 | Installed identity | Health and native Help report **1.8.34**. The captured health result reports `build_receipt_missing_or_unverified`; this review does not resolve build provenance. |
 | Source identity | Checkout HEAD observed as `13c8f371c905d7f4fdfc00d0cb3166d86ceb3a16`, with pre-existing uncommitted work. Working release material describes 1.8.35 and is not evidence of installed behavior. Source-based findings are labelled separately. |
 | Repository navigation | AIRK MCP was not exposed in the available tools. `.codex/config.toml` contains agent configuration and `.mcp.json` has no server entries. Scoped local reads were used; configuration was not changed. |
-| Browser access | The installed `airkctl admin url` supplied a normal one-time launch directly to an isolated browser context. Codes/tokens were not printed or saved to deliverables. Browser execution used the Windows service owner's account, as required by same-user admission. |
+| Browser access | The installed `airk admin url` supplied a normal one-time launch directly to an isolated browser context. Codes/tokens were not printed or saved to deliverables. Browser execution used the Windows service owner's account, as required by same-user admission. |
 | Capture conditions | Desktop viewport 1440 × 1000; mobile Help 390 × 844. Current PNGs preserve full document/body height; Help's internally scrolling topic rail remains a viewport of that rail, while every topic/tool was separately opened. Capture timestamps and image identities are in the manifest. |
 | TLS limit | The capture context allowed the local HTTPS certificate. The browser survey is not a TLS trust qualification; the separate service trust read reported the Windows observation. |
 | Allowed observations | Navigation, reads, non-applied cleanup previews, one browser-only search selection/query, sign-out of the audit session, and offline simulation confined to the audit browser. The service itself was not stopped to create the error screen. |
@@ -255,7 +255,7 @@ Source contract clarification: `crates/airk-https/src/admin_plane/CONTRACT.md` s
 
 [Current initial screen](images/admin/current-08-logs.png) · [Proposed initial screen](images/admin/proposed-08-logs.png) · [Current failed read](images/admin/current-20-logs-loaded.png) · [Proposed failed-read design](images/admin/proposed-20-logs-loaded.png)
 
-**Observed.** The initial screen has Limit, Load and a local complete-log command. The actual read failed with `diagnostic_logs_unavailable` and HTTP 409. It presents that code and a small native JSON object, followed by `airkctl service logs --all`. This survey did not obtain successful recent log rows or establish the cause of that failure.
+**Observed.** The initial screen has Limit, Load and a local complete-log command. The actual read failed with `diagnostic_logs_unavailable` and HTTP 409. It presents that code and a small native JSON object, followed by `airk service logs --all`. This survey did not obtain successful recent log rows or establish the cause of that failure.
 
 **Impact.** The user sees an implementation code with little explanation of whether retrying helps, whether other logs exist or what to inspect next. The failure must not be described as an empty log or as proof that log recording is disabled; Overview separately reported log availability, and the two observations need interpretation rather than speculative repair.
 
@@ -330,7 +330,7 @@ The following discrepancies were observed in the captured live Help topics, with
 | P0 | [What AIRK does](images/admin/current-help-topic-overview.png) says trusted VSIX activation automates registration, model preparation and indexing. | A user may wait for automatic setup instead of explicitly creating an index. | Explain the current create/review/index workflow; distinguish installing AIRK, creating an index, choosing scope and connecting an agent. |
 | P0 | [Getting started](images/admin/current-help-topic-quickstart.png) repeats automatic setup and refers to older registrations and command paths. | The first-use article cannot be relied on as a current procedure. | Replace its main procedure with version-matched UI steps; move genuinely useful migration information into a dated migration guide. |
 | P0 | [MCP connections](images/admin/current-help-topic-mcp.png) says MCP uses stdio. | The installed Agents screen explicitly describes Streamable HTTP over HTTPS, with no stdio or SSE. | Describe the installed endpoint, client setup and trust prerequisites using the current native contract. |
-| P0 | [Connecting a coding agent](images/admin/current-help-topic-agent-setup.png) describes a stable-launcher `--root SOURCE mcp` configuration. | A user following Help can create the wrong configuration for the installed service. | Point to the current Agents workflow and parser-backed `airkctl agents` guidance. Keep credential enrollment outside the Admin HTTP plane. |
+| P0 | [Connecting a coding agent](images/admin/current-help-topic-agent-setup.png) describes a stable-launcher `--root SOURCE mcp` configuration. | A user following Help can create the wrong configuration for the installed service. | Point to the current Agents workflow and parser-backed `airk agents` guidance. Keep credential enrollment outside the Admin HTTP plane. |
 | P1 | [Overview](images/admin/current-help-topic-overview.png) and [Terminology](images/admin/current-help-topic-glossary.png) teach separate worker/helper process descriptions. | Internal architecture vocabulary obscures the user's task and can mislead diagnosis. | Lead with one local service and independent indexes. Put only version-verified process details in a technical reference. |
 | P1 | [CLI scope](images/admin/current-help-topic-cli.png) describes older `airk` command and selector usage. | A readable command is still harmful when it is the wrong entry point or uses obsolete arguments. | Verify each runnable example against the matching installed parser catalog; label historical commands as historical. |
 | P1 | [Tool discovery](images/admin/current-help-topic-tools.png) hard-codes catalog counts and older alias descriptions. | Narrative becomes stale when the actual catalog changes. | Explain discovery through the live catalog; avoid manually maintained counts. Keep compatibility aliases in a separate reference note. |
@@ -431,7 +431,7 @@ Lead with **Connect an agent**, followed by a client selector and the recommende
 
 The automatic CLI example requires a reviewed selection file, but does not explain how to produce one. That prerequisite needs a linked guide and version-matched command help. The manual form labels its connection ID “optional,” then creates copyable snippets with `<connection-id>` and certificate-path placeholders. Label these **Configuration template — complete the highlighted values**, or withhold the ready-to-use claim until the required values are present. Distinguish **Copy template** from **Copy configuration**.
 
-A future connection picker should show a friendly name/client, scope summary and last verified observation. This is a proposed capability that requires checking the available native list contract; the current page asks for a 32-hex ID and directs users to `airkctl agents list`. Do not display an invented connection inventory in an implementation without that supporting API.
+A future connection picker should show a friendly name/client, scope summary and last verified observation. This is a proposed capability that requires checking the available native list contract; the current page asks for a 32-hex ID and directs users to `airk agents list`. Do not display an invented connection inventory in an implementation without that supporting API.
 
 Treat setup checks independently:
 
@@ -463,13 +463,13 @@ Recommended entry copy:
 >
 > Run this command in a terminal on this computer:
 >
-> `airkctl admin open` — **Copy command**
+> `airk admin open` — **Copy command**
 >
 > A fresh launch opens an authenticated session. Admin never asks you to paste a sign-in code or token here.
 
 An extension opening action can be described only using the installed extension's verified label. A short expandable **Why a fresh link?** can explain that sessions end after inactivity or a service restart. The captured running page's eight-character service instance should move to technical details; an observed version and an explicit local-service state are more useful in the header.
 
-Preserve the existing distinct states for signed out, expired, already-used/expired link, stopped and restarted. Suggested expiry copy is **Your admin session ended. Run `airkctl admin open` to continue.** Do not imply unsaved form input will survive. Do not add a token input or a button that fabricates a session outside the native launch flow.
+Preserve the existing distinct states for signed out, expired, already-used/expired link, stopped and restarted. Suggested expiry copy is **Your admin session ended. Run `airk admin open` to continue.** Do not imply unsaved form input will survive. Do not add a token input or a button that fabricates a session outside the native launch flow.
 
 The source's restart message suggests waiting for the service to come back, while the native contract says the process exits and a client must start it again. The future UI should distinguish **restart requested**, **service unavailable**, and **service reachable again** only when those states have actually been observed. Give the matching start/open commands instead of promising automatic recovery. Restart, expiry and destructive connection behavior were not executed during this review; those recommendations come from source and contract inspection.
 
@@ -577,7 +577,7 @@ Every topic was opened. This table gives the recommended leading task/message fo
 | Explaining workspace index health | **Understand index health** — Separate availability, searchable data and current work. | [Capture](images/admin/current-help-topic-index-health.png) | [Design](images/admin/proposed-help-topic-index-health.png) |
 | Help topic catalog | **Browse Help by task** — Choose a guide, a troubleshooting path or technical reference. | [Capture](images/admin/current-help-topic-topics.png) | [Design](images/admin/proposed-help-topic-topics.png) |
 | Getting started | **Create your first searchable index** — Review sources, create the index and confirm readiness. | [Capture](images/admin/current-help-topic-quickstart.png) | [Design](images/admin/proposed-help-topic-quickstart.png) |
-| CLI scope and invocation | **Run the right CLI command** — airkctl is the command-line client for the installed service. | [Capture](images/admin/current-help-topic-cli.png) | [Design](images/admin/proposed-help-topic-cli.png) |
+| CLI scope and invocation | **Run the right CLI command** — airk is the command-line client for the installed service. | [Capture](images/admin/current-help-topic-cli.png) | [Design](images/admin/proposed-help-topic-cli.png) |
 | Public CLI command catalog | **Find a CLI command** — Use the installed catalog as the authority for command syntax. | [Capture](images/admin/current-help-topic-commands.png) | [Design](images/admin/proposed-help-topic-commands.png) |
 | MCP connections and response modes | **Understand MCP connections** — Agents connect to the local service over HTTPS. | [Capture](images/admin/current-help-topic-mcp.png) | [Design](images/admin/proposed-help-topic-mcp.png) |
 | MCP tool discovery and arguments | **Read a tool's inputs** — The live native catalog describes available operations. | [Capture](images/admin/current-help-topic-tools.png) | [Design](images/admin/proposed-help-topic-tools.png) |

@@ -28,7 +28,7 @@ neither runtime behavior nor release readiness.
 AIRK Service and the optional universal VSIX are separate products. Current
 agents use the loopback HTTP endpoint with no MCP token, credential or AIRK
 certificate; Host/Origin checks remain. Each read names indexes, index sets or
-a workspace default. Use `airkctl agents manual` or **Set up manually** for the
+a workspace default. Use `airk agents manual` or **Set up manually** for the
 Rust-owned target file and complete entry when automatic editing cannot protect
 the entire file and recovery copy. Regenerate that entry after a service port
 change. Historical scoped-credential and stable-launcher instructions below are

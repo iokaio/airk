@@ -2,7 +2,7 @@
 """Opt-in current macOS I4 DMG journey; never repairs an occupied account.
 
 Consumes approved genuine C7 source/signed pairs and notarized DMGs. Uses the
-actual silent wrapper, current airkctl and native original-operation recovery.
+actual silent wrapper, current airk client and native original-operation recovery.
 Failures retain fixtures, mounts, requests and diagnostics. There is no automatic
 cleanup, retry, reset acknowledgement, trust or login consent.
 """
@@ -24,8 +24,8 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE = "AIRK.app/Contents/MacOS/airk"
-CLI = "AIRK.app/Contents/MacOS/airkctl"
+IMAGE = "AIRK.app/Contents/MacOS/airksvc"
+CLI = "AIRK.app/Contents/MacOS/airk"
 SHA = re.compile(r"[0-9a-f]{64}")
 INCARNATION = re.compile(r"[0-9a-f]{32}")
 
@@ -138,7 +138,7 @@ class Commands:
 
 # Current pair plus retained native launcher/helper/role image names. Names only
 # select conservative blockers; they never grant termination or cleanup authority.
-AIRK_IMAGE_BASENAMES = frozenset(("airk", "airkctl", "airk-embed", "airk-launcher",
+AIRK_IMAGE_BASENAMES = frozenset(("airksvc", "airk", "airkctl", "airk-embed", "airk-launcher",
     "airk-launcher-image", "airk-service", "airk-index", "airk-source"))
 
 
@@ -168,7 +168,7 @@ def preflight(home, uid, commands):
     support = home / "Library/Application Support/AIRK"
     candidates = [support, home / "Library/Caches/AIRK/service", home / "Library/Logs/AIRK/service",
                   home / "Applications/AIRK.app", Path("/Applications/AIRK.app"),
-                  home / ".local/bin/airk", home / ".local/bin/airkctl"]
+                  home / ".local/bin/airk", home / ".local/bin/airk"]
     require(not any(os.path.lexists(path) for path in candidates),
             "occupied or retained AIRK location preserved; fresh-account journey refused")
     processes = commands.run(["/bin/ps", "-axo", "pid=,uid=,comm="]).stdout
@@ -207,8 +207,8 @@ def candidate(options, prefix, commands, *, current):
     require(version_tuple(version) >= (1, 8, 35) and target == options.target,
             "current I4 matched-pair installer target/version required")
     build = package.bounded_json(runtime / "airk-build.json", 65536)
-    require(package.bounded_json(runtime / "airk-runtime.json", 4096).get("schema") == 3,
-            "schema3 matched pair required; no predecessor metadata substitution")
+    require(package.bounded_json(runtime / "airk-runtime.json", 4096).get("schema") == package.runtime_builder().split_receipts().PAIR_METADATA,
+            "current C7 matched pair required")
     if current:
         require(version == package.tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"],
                 "current candidate version differs from source")

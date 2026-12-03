@@ -29,7 +29,7 @@ There is no CUDA Focus route: Focus runs on CPU in every GPU lifetime.
 ## Inputs
 
 - A runnable image directory: `airk-service-fixture.exe` built with
-  `gpu-cuda` and both compiled CUDA approval pins, `airkctl.exe`,
+  `gpu-cuda` and both compiled CUDA approval pins, `airk.exe`,
   `images.json`, and the reviewed CUDA payload as direct children
   (`airk-cuda-runtime.json`, its producer receipt and the DLLs it lists).
 - The CPU roster (default: `fixture.py`'s), and per model a single-entry
@@ -694,7 +694,7 @@ to do.
 
    ```text
    pwsh -NoProfile -File $L5C\cargo.ps1 lg-image test -p airk-service -p airk-kernel --lib --all-features --locked --offline --timings --no-run --message-format=json-render-diagnostics
-   pwsh -NoProfile -File $L5C\cargo.ps1 lg-cli build -p airkctl --bin airkctl --locked --offline --timings
+   pwsh -NoProfile -File $L5C\cargo.ps1 lg-cli build -p airkctl --bin airk --locked --offline --timings
    pwsh -NoProfile -File scripts\arbiter-answer-eval\stage_fixture_image.ps1 -Prefix lg-gate -ImageLog $L5C\logs\lg-image.log -CliLog $L5C\logs\lg-cli.log -Target $R\answer-loop\target-cuda -GitHead (git -C $WT rev-parse HEAD) -Note 'LG gate image'
    ```
 
@@ -806,7 +806,7 @@ to do.
 | The launch step refused before starting (memory, placeholder, a base check) | No | Free the memory or fix the row; run the plan again from step 1. |
 | A lifetime's `start` exited, or its handle shows an error, after its folder was made | Yes, that arm's | Read `<root>\<lifetime>\outer.log` and `service.log`. Stop the other two lifetimes only if the cause is common to all. Point the arm at a spare root (below), write a new lifetimes file, spec and plan, pass the preflight, and launch that arm alone. Tell the coordinator. |
 | A replay, session or gate step failed while the lifetimes are alive | No | Read the step's log under `$G`. Fix the harness cause, refreeze if a harness file changed, then resume: `run_plan.py --plan ... --log ... --from-step <N>` with the failed step's 1-based number. Sessions already complete are kept; `run_pass.py` resumes a pass. |
-| An arm's replies show no model decisions (`arm_ok: false`, "took none", "not dispatched") | No, but the lifetime is running on the wrong thing | Stop. Do not run sessions. Read the lifetime's `stage` receipts and `airkctl arbiter status-legacy`. This is the case the Core and service fixes of 23 November closed; if it returns, it is a product defect: report it. |
+| An arm's replies show no model decisions (`arm_ok: false`, "took none", "not dispatched") | No, but the lifetime is running on the wrong thing | Stop. Do not run sessions. Read the lifetime's `stage` receipts and `airk arbiter status-legacy`. This is the case the Core and service fixes of 23 November closed; if it returns, it is a product defect: report it. |
 | A lifetime reached its deadline before the plan finished | Yes, that arm's | The steps that already wrote results stand. What remains for that arm needs a spare root. Ask the coordinator before spending one. |
 | Sessions fail with rate limits or overload | No | Lower `ARM_SESSIONS` in `make_loop_spec.py`, regenerate the spec and plan, refreeze, resume. |
 | Two runs of one request return different read bodies | No | Stop and tell the coordinator (a known open question on combined reads). |

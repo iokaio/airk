@@ -23,7 +23,7 @@ pub(crate) const INVENTORY_FILE: &str = "payload-inventory.json";
 /// The Windows installer's ownership receipt of its user `PATH` entry.
 #[cfg(test)]
 const PATH_RECEIPT: &str = "user-path-owner.txt";
-/// The macOS and Linux installers' ownership receipt of the `airkctl` link in
+/// The macOS and Linux installers' ownership receipt of the `airk` link in
 /// `~/.local/bin` (§9.5), written beside the record after setup completes:
 /// `airk-airkctl-link/1`, the link path and its target, one per line.
 pub(crate) const LINK_RECEIPT: &str = "airkctl-link-owner.txt";
@@ -446,7 +446,7 @@ pub(crate) fn location_conflicts(
 
 /// The files of a program folder (relative, `/`-separated) that neither the
 /// payload inventory lists nor setup or the platform installer own (its
-/// uninstaller files, `PATH` receipt or `airkctl` link receipt). A chosen
+/// uninstaller files, `PATH` receipt or `airk` link receipt). A chosen
 /// program folder holding any of them is not adopted (U50).
 #[cfg(test)]
 pub(crate) fn foreign_program_entries(
@@ -493,7 +493,7 @@ pub(crate) fn program_file(program: &Path, relative: &str) -> PathBuf {
 }
 
 /// Whether a removal also deletes the placed program files. On macOS and
-/// Linux `airkctl service uninstall` is the uninstaller (§9.5), so setup
+/// Linux `airk service uninstall` is the uninstaller (§9.5), so setup
 /// removes them; on Windows the Inno uninstaller does after setup returns.
 pub(crate) fn removes_program_files(host: Host) -> bool {
     host != Host::Windows
@@ -519,8 +519,8 @@ pub(crate) fn removes_owned_shortcuts(installer: airk_core::install_record::Inst
 }
 
 /// The link a link receipt owns, when the receipt is well formed and names
-/// exactly this installation's `airkctl` as its target. Only an absolute
-/// `…/.local/bin/airkctl` without `.`/`..` components is accepted.
+/// exactly this installation's `airk` as its target. Only an absolute
+/// `…/.local/bin/airk` without `.`/`..` components is accepted.
 pub(crate) fn owned_link(receipt: &str, airkctl: &Path) -> Result<PathBuf, &'static str> {
     let body = receipt.strip_suffix('\n').ok_or("link_receipt_malformed")?;
     let lines: Vec<&str> = body.split('\n').collect();
@@ -530,7 +530,7 @@ pub(crate) fn owned_link(receipt: &str, airkctl: &Path) -> Result<PathBuf, &'sta
     let link = PathBuf::from(*link);
     if *schema != LINK_RECEIPT_SCHEMA
         || !link.is_absolute()
-        || !link.ends_with(".local/bin/airkctl")
+        || !link.ends_with(".local/bin/airk")
         || link
             .components()
             .any(|part| matches!(part, Component::ParentDir | Component::CurDir))
@@ -562,16 +562,16 @@ pub(crate) enum LinkAction {
 }
 
 /// Receipts only (§9.3): the link is removed only while it still points at
-/// exactly this installation's `airkctl`.
+/// exactly this installation's `airk`.
 pub(crate) fn link_action(observed: &LinkObservation, airkctl: &Path) -> LinkAction {
     match observed {
         LinkObservation::Absent => LinkAction::AlreadyGone,
         LinkObservation::Link(target) if target == airkctl => LinkAction::Remove,
         LinkObservation::Link(_) => {
-            LinkAction::Leave("the airkctl link now points elsewhere, so it was left")
+            LinkAction::Leave("the airk link now points elsewhere, so it was left")
         }
         LinkObservation::Other => {
-            LinkAction::Leave("the airkctl link path is no longer a link, so it was left")
+            LinkAction::Leave("the airk link path is no longer a link, so it was left")
         }
     }
 }

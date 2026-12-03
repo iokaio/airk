@@ -49,7 +49,7 @@ impl VerifiedManagedReservation {
             runtime_sha256: policy.approval.manifest_sha256.parse()?,
             main_sha256: inventory
                 .files
-                .get(main_name())
+                .get(inventory.service_path())
                 .context("managed main identity missing")?
                 .parse()?,
             helper_sha256: if pair.is_single_executable() {
@@ -182,9 +182,8 @@ pub(in crate::runtime_install) fn verify_origin(
     // The owner performs the full cancellable inventory preflight once before
     // admission/start. Repeated qualification checks rehash only bounded native
     // metadata and the executable pair, never every model/inference asset.
-    policy.metadata_approval()?;
-    let inventory = approved_inventory_metadata(&policy.source, &policy.approval)?;
-    let main = policy.saved_executable();
+    let inventory = policy.approved_inventory()?;
+    let main = policy.source.join(inventory.service_path());
     let (_, helper, pair) = runtime_pair::read_installed_pair(&main, &inventory.version)?;
     let helper_matches = match (pair.schema, origin.schema, origin.helper_sha256) {
         (2, 2, None) => !inventory.files.contains_key(helper_name()),
@@ -208,7 +207,8 @@ pub(in crate::runtime_install) fn verify_origin(
     ensure!(
         policy.source == origin.source
             && policy.approval.manifest_sha256 == origin.runtime_sha256.to_string()
-            && inventory.files.get(main_name()) == Some(&origin.main_sha256.to_string())
+            && inventory.files.get(inventory.service_path())
+                == Some(&origin.main_sha256.to_string())
             && helper_matches
             && runtime_pair::digest_file(&main)? == origin.main_sha256.to_string()
             && runtime_pair::engine_identity_at_version(&main, &policy.approval.version)?

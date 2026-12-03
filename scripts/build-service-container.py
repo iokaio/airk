@@ -191,10 +191,10 @@ def main():
         admin_block = admin.block_from_inventory(admin_inventory)
         builder.check_lightweight_dependencies(unified=True)
         main_binary, cli_binary = builder.cargo_pair(args.profile)
-        shutil.copy2(cli_binary, runtime / "airkctl")
+        shutil.copy2(cli_binary, runtime / "airk")
     else:
-        main_binary = builder.cargo_binary("airk", args.profile, "local-inference")
-    shutil.copy2(main_binary, runtime / "airk")
+        main_binary = builder.cargo_binary("airksvc", args.profile, "local-inference")
+    shutil.copy2(main_binary, runtime / "airksvc")
     if args.profile == "debug":
         # Strip only staged copies; both images remain bound by final metadata.
         for executable in builder.runtime_executables("linux", version):
@@ -219,11 +219,12 @@ def main():
     # workspace files nor environment can nominate a replacement approval.
     selector = "__airk_role setup-interim " if split else ""
     entrypoint = destination / "airk-container"
-    entrypoint.write_text("#!/bin/sh\nexec /usr/lib/airk/airk " + selector
+    service_image = builder.service_executable("linux", version)
+    entrypoint.write_text(f"#!/bin/sh\nexec /usr/lib/airk/{service_image} " + selector
                           + "runtime container-host --source /usr/lib/airk "
                           + f"--approved-sha256 {approved} \"$@\"\n", encoding="utf-8")
     entrypoint.chmod(0o755)
-    command = [str(runtime / "airk"), *(["__airk_role", "setup-interim"] if split else []), "runtime", "self-test"]
+    command = [str(runtime / "airksvc"), *(["__airk_role", "setup-interim"] if split else []), "runtime", "self-test"]
     result = json.loads(subprocess.check_output(command, text=True))
     if result.get("self_test") != "passed" or result.get("version") != version:
         raise SystemExit("Container pair self-test failed")

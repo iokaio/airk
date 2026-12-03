@@ -13,7 +13,7 @@ fn embedded_model_smoke_creates_private_runtime_under_inherited_unix_umasks() ->
     let owner = tempfile::tempdir()?;
     fs::set_permissions(owner.path(), fs::Permissions::from_mode(0o755))?;
     for mask in [0o022, 0o002, 0o000] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_airk"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_airksvc"));
         command
             .arg("--verify-model-smoke")
             .env("TMPDIR", owner.path());
@@ -87,8 +87,8 @@ fn copied_main_exposes_catalog_and_reports_its_actual_embedded_inference_capabil
     let data = root.path().join("missing-state");
     let binary = owner.path().join(airk_cli::install_files::main_name());
     fs::create_dir_all(binary.parent().unwrap())?;
-    fs::copy(env!("CARGO_BIN_EXE_airk"), &binary)?;
-    // `model-catalog` is an airkctl command after the split (M10, covered by
+    fs::copy(env!("CARGO_BIN_EXE_airksvc"), &binary)?;
+    // `model-catalog` is an airk command after the split (M10, covered by
     // `airkctl_model_catalog_matches_airk`); the copied image's own claim is
     // its embedded inference inventory, checked by the self-test below.
     let self_test = Command::new(&binary)

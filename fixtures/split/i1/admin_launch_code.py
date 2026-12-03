@@ -10,7 +10,7 @@ written independently of any implementation; this file computes the stored
 SHA-256 with hashlib.
 
 A code may appear only in the A1 response on the pipe, in the stdout of the
-one-shot `airkctl admin url|open` (as the URL fragment) and in the consumption
+one-shot `airk admin url|open` (as the URL fragment) and in the consumption
 input. It never appears in a session frame, an HTTP request line or response,
 a log record, a `Debug` rendering or an error, and neither does its SHA-256.
 
@@ -73,7 +73,7 @@ def cases():
     yield case("issue_over_owner_pipe", "A1 on the owner pipe; the service keeps only the SHA-256", [
         *issued(0, 1),
     ], {"outstanding": 1, "issued_codes": [1]})
-    yield case("one_shot_url", "`airkctl admin url` prints the code only as the URL fragment", [
+    yield case("one_shot_url", "`airk admin url` prints the code only as the URL fragment", [
         *issued(0, 1),
         {"at_ms": 0, "channel": "stdout", "write": f"http://127.0.0.1:{PORT}/admin/launch#c={code(1)}\n"},
     ], {"outstanding": 1, "issued_codes": [1]})
@@ -99,7 +99,7 @@ def cases():
         pipe(0, {"admin_launch_code": {"ttl_ms": 600000}}),
         {"at_ms": 0, "channel": "pipe", "refused_before_dispatch": True},
     ], {"outstanding": 0, "issued_codes": []})
-    yield case("refused_on_session_relay", "Never relayed by `airkctl session` (§3.8)", [
+    yield case("refused_on_session_relay", "Never relayed by `airk session` (§3.8)", [
         *session(0, {"control": {"method": {"admin_launch_code": {}}}}, "session_command_refused"),
         *session(1, {"invoke": {"argv": ["admin", "url"], "deadline_ms": 10000}}, "session_command_refused"),
         *session(2, {"invoke": {"argv": ["admin", "open"], "deadline_ms": 10000}}, "session_command_refused"),

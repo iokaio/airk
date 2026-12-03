@@ -27,21 +27,21 @@ test('shared public Help tool presentation retains the complete actual unified t
 });
 
 test('shared Markdown preserves fenced commands, line breaks and HTML-looking text as text', () => {
-  assert.deepEqual(actual.blocks('# Install\n\n```sh\nairkctl status\n$literal\n```\n\n<img src=x onerror=run()>'), [
+  assert.deepEqual(actual.blocks('# Install\n\n```sh\nairk status\n$literal\n```\n\n<img src=x onerror=run()>'), [
     { kind: 'heading', level: 1, text: 'Install' },
-    { kind: 'code', text: 'airkctl status\n$literal' },
+    { kind: 'code', text: 'airk status\n$literal' },
     { kind: 'para', text: '<img src=x onerror=run()>' },
   ]);
 });
 
 test('shared authored Markdown keeps nested steps, tables and original section numbering', () => {
-  const parsed = actual.blocks('3. Read the review.\n   - Keep source locations.\n   - Check nullable fields.\n\n4. Run `airkctl help`.\n\n| Field | Meaning |\n| --- | --- |\n| `mode` | Optional enum |');
+  const parsed = actual.blocks('3. Read the review.\n   - Keep source locations.\n   - Check nullable fields.\n\n4. Run `airk help`.\n\n| Field | Meaning |\n| --- | --- |\n| `mode` | Optional enum |');
   assert.deepEqual(parsed, [
     { kind: 'list', ordered: true, start: 3, items: [
       { text: 'Read the review.', children: [{ kind: 'list', ordered: false, items: [
         { text: 'Keep source locations.', children: [] }, { text: 'Check nullable fields.', children: [] },
       ] }] },
-      { text: 'Run `airkctl help`.', children: [] },
+      { text: 'Run `airk help`.', children: [] },
     ] },
     { kind: 'table', headers: ['Field', 'Meaning'], rows: [['`mode`', 'Optional enum']] },
   ]);

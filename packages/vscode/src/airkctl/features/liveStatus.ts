@@ -8,7 +8,7 @@ import type { RecordValue } from '../../serviceClient';
 import type { WorkAction } from '../../explorerContracts';
 import type { ClientEvent, InvokeResult } from '../session';
 
-/** `airkctl` argv of one Explorer action on index `binding` (U103), selected with
+/** `airk` argv of one Explorer action on index `binding` (U103), selected with
  * `--service-project` as `tools.ts` does. Each prints the native response with `--output json`. */
 export function workActionArgv(action: WorkAction, binding: string, job?: string): string[] {
     if (!/^[0-9a-f]{64}$/.test(binding)) { throw Object.assign(new Error('The index identity is invalid.'), { code: 'invalid_project' }); }
@@ -24,7 +24,7 @@ export function workActionArgv(action: WorkAction, binding: string, job?: string
             return ['jobs', action, job, ...select];
     }
 }
-/** `airkctl usage report` for one index (JSON document). */
+/** `airk usage report` for one index (JSON document). */
 export function usageArgv(binding: string, days: number): string[] {
     if (!/^[0-9a-f]{64}$/.test(binding)) { throw Object.assign(new Error('The index identity is invalid.'), { code: 'invalid_project' }); }
     return ['usage', 'report', '--days', String(days), '--format', 'json', '--service-project', binding, '--output', 'json'];
@@ -32,7 +32,7 @@ export function usageArgv(binding: string, days: number): string[] {
 /** Recent service log records from the running service. */
 export const LOGS_ARGV: readonly string[] = ['service', 'logs', '--limit', '32', '--format', 'json', '--output', 'json'];
 
-/** One `airkctl` command's complete outcome: the three channels, the error line and the parsed JSON stdout. */
+/** One `airk` command's complete outcome: the three channels, the error line and the parsed JSON stdout. */
 export interface CommandOutcome {
     readonly ok: boolean;
     readonly argv: readonly string[];

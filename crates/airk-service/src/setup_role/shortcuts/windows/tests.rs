@@ -22,7 +22,7 @@ impl Fixture {
         let program = OpenedDirectory::open(&path).unwrap();
         let bin = endpoint::create_root_at(&program, OsStr::new("bin")).unwrap();
         let bin_path = path.join("bin");
-        let target = bin_path.join("airkctl.exe");
+        let target = bin_path.join("airk.exe");
         Self {
             _temporary: temporary,
             program,
@@ -182,7 +182,7 @@ fn windows_alias_refuses_changed_stage_after_receipt_and_selected_name_changes()
 fn windows_alias_checks_selection_names_and_installation_boundaries() {
     let f = Fixture::new();
     assert!(f.available("rk1").unwrap());
-    for alias in ["../other", "airkctl", "CON", "with space"] {
+    for alias in ["../other", "airk", "airksvc", "CON", "with space"] {
         assert!(f.available(alias).is_err());
         assert!(install(&f.program, &f.home, &f.target, f.id, alias, |_| Ok(())).is_err());
     }
@@ -192,13 +192,13 @@ fn windows_alias_checks_selection_names_and_installation_boundaries() {
         available(
             &f.program,
             &f.home,
-            &f.home.join("absent/bin/airkctl.exe"),
+            &f.home.join("absent/bin/airk.exe"),
             f.id,
             "rk"
         )
         .is_err()
     );
-    let external = f.home.join("external/airkctl.exe");
+    let external = f.home.join("external/airk.exe");
     assert!(install(&f.program, &f.home, &external, f.id, "rk", |_| Ok(())).is_err());
     assert!(read(&f.program, RECEIPT).unwrap().is_none());
 }
@@ -210,7 +210,7 @@ fn windows_alias_probe_allows_absent_bin_without_creating_it() {
     let path = home.join("program");
     endpoint::prepare_root(&path).unwrap();
     let program = OpenedDirectory::open(&path).unwrap();
-    let target = path.join("bin/airkctl.exe");
+    let target = path.join("bin/airk.exe");
     let id = Incarnation::from_bytes([9; 16]);
     assert!(available(&program, home, &target, id, "rk").unwrap());
     assert!(!path.join("bin").exists());
@@ -219,7 +219,7 @@ fn windows_alias_probe_allows_absent_bin_without_creating_it() {
         available(
             &program,
             home,
-            &path.join("missing/../other/airkctl.exe"),
+            &path.join("missing/../other/airk.exe"),
             id,
             "rk"
         )
@@ -286,7 +286,7 @@ fn windows_alias_cmd_forwards_quoted_arguments_stdio_exit_and_literal_target_pat
     let program = OpenedDirectory::open(&path)?;
     let bin = endpoint::create_root_at(&program, OsStr::new("bin"))?;
     let bin_path = path.join("bin");
-    let target = bin_path.join("airkctl.exe");
+    let target = bin_path.join("airk.exe");
     std::fs::copy(&python, &target)?;
     let mut python_dll = false;
     for entry in std::fs::read_dir(&prefix)? {
@@ -353,7 +353,7 @@ sys.exit(7)
     let actual: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(
         actual,
-        serde_json::json!({"argv":["","two words","雪","A&B","bang!","100%","quote\"inside"], "stdin":"input body\n", "executable":"airkctl.exe"})
+        serde_json::json!({"argv":["","two words","雪","A&B","bang!","100%","quote\"inside"], "stdin":"input body\n", "executable":"airk.exe"})
     );
     assert_eq!(output.stderr, b"owned stderr\n");
     Ok(())

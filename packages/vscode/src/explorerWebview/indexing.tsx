@@ -53,7 +53,7 @@ export function scopeApplyState(input:{indexes:readonly string[];projects:readon
  * index library. Native metadata is rendered as escaped Preact text. Indexes and
  * sources are changed in the Index library; (U104) the search scope creates an index
  * set for an index in none on Apply and saves the checked indexes as a new
- * named index set (`airkctl library set-create --index`).
+ * named index set (`airk library set-create --index`).
  */
 export function IndexingScreen(props: ScreenProps) {
     const view=props.state.indexing??{generation:0,busy:false};

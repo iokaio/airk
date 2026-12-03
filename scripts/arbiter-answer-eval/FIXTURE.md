@@ -45,7 +45,7 @@ historical runs use their original MiniLM inputs.
 
 ## Inputs
 
-- An image folder holding `airk-service-fixture.exe`, `airkctl.exe` and
+- An image folder holding `airk-service-fixture.exe`, `airk.exe` and
   `images.json` (SHA-256 pins, Cargo commands, Git head). The launcher checks
   both pins before launch. Build the images once and copy them out of
   `target/`, because later change sets rebuild the target.

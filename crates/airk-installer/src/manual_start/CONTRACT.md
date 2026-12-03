@@ -10,7 +10,7 @@ start/status to its verified I4 CLI; it implements no second startup policy.
   this build's version. No arbitrary neighboring executable, workspace setting
   or PATH entry substitutes for an unverifiable/mismatched installation.
 - The record's executable paths determine the pair. Windows/Linux
-  `service/airk` plus `bin/airkctl`, the macOS bundle and a public portable
+  `service/airk` plus `bin/airk`, the macOS bundle and a public portable
   I4-registered layout use the same owner. Portable setup is a separate
   transaction, not permission to hand-author installation JSON.
 - Only an uninstalled debug build in a directory named `debug` has the explicit

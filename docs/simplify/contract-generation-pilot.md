@@ -172,7 +172,7 @@ The user reopened D5 for the split's I2 and I3 contracts only (split plan
 U47). Every other contract stays fixtures-first.
 
 - **Pipeline.** `schemars` 1.2.2 (already in the graph through `rmcp`, so no
-  new third-party identity) derives a JSON Schema for the `airkctl` contract
+  new third-party identity) derives a JSON Schema for the `airk` contract
   module. `cargo test -p airkctl --lib contract_schema` pins the checked-in
   `packages/vscode/src/generated/i2.schema.json`; a mismatch fails and writes
   the observation to a temporary file, and only `AIRK_WRITE_CONTRACT_SCHEMA=1`

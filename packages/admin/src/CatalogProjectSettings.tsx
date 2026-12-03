@@ -70,7 +70,7 @@ export function CatalogProjectSettings({ project }: { project: string }) {
     {prepared !== undefined && <Confirm phrase="apply" action="Apply reviewed configuration" disabled={blocked}
       onConfirm={() => { setPrepared(undefined); void mutate(OPS.indexesConfigure, { configure_project: { project, request: prepared } }); }} />}
     <h4>Index operations</h4>
-    <p>Read watch status on the owner connection with <code>airkctl --service-project {project} watch status</code>.</p>
+    <p>Read watch status on the owner connection with <code>airk --service-project {project} index watch status</code>.</p>
     <div class="row">
       {[true, false].map(paused => <button type="button" key={String(paused)} disabled={blocked}
         onClick={() => void mutate(OPS.indexesPause, { pause: { project, paused } })}>{paused ? 'Pause indexing' : 'Resume indexing'}</button>)}

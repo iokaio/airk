@@ -94,7 +94,7 @@ fn invoke(arguments: &[String]) -> (u8, String) {
         window: None,
     };
     let code = super::super::run(
-        std::iter::once(OsString::from("airkctl"))
+        std::iter::once(OsString::from("airk"))
             .chain(arguments.iter().map(OsString::from))
             .collect(),
         &mut io,
@@ -104,7 +104,7 @@ fn invoke(arguments: &[String]) -> (u8, String) {
 
 fn parsed(arguments: &[String], allow_help: bool) {
     let result = super::super::Cli::try_parse_from(
-        std::iter::once(OsString::from("airkctl")).chain(arguments.iter().map(OsString::from)),
+        std::iter::once(OsString::from("airk")).chain(arguments.iter().map(OsString::from)),
     );
     if let Err(error) = result {
         assert!(
@@ -296,6 +296,7 @@ fn online_window_admission_preserves_original_bound_selection() {
         };
         let selection = Selection {
             control: Some(control.clone()),
+            catalog_project: None,
             project: None,
             root: PathBuf::from("."),
             data_dir: None,

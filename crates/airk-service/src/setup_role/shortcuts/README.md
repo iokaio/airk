@@ -7,6 +7,6 @@ windows.rs owns held-file Windows publication/removal; the Unix adapter remains
 in the shared source. tests.rs and windows/tests.rs hold focused controls.
 
 This is installer infrastructure, not another native executable. Wrappers exec
-or invoke the canonical airkctl. See ../CONTRACT.md for collision, recovery,
+or invoke the canonical airk. See ../CONTRACT.md for collision, recovery,
 upgrade and uninstall ownership. Portable wrappers have a separate packaging
 owner and do not activate PATH or shell profiles.

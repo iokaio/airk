@@ -355,7 +355,7 @@ class McpClient:
 
     def __init__(self, endpoint, control_root, timeout=125, *, scope=None):
         """endpoint: the tokenless endpoint record (`<control>/http-1/endpoint.json`,
-        `airkctl agents endpoint`), or a legacy connection record embedding one.
+        `airk agents endpoint`), or a legacy connection record embedding one.
         Its URL must be `http://127.0.0.1:<port>/mcp` (local trust plan C); an
         old `https` record is refused. control_root is kept for existing
         callers: plain HTTP reads no CA, certificate or credential file below

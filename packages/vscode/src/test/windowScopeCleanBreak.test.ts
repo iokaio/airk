@@ -29,7 +29,7 @@ test('a same-build reinstall cannot restore the predecessor selection from the e
         scopeRelease: async () => assert.fail('the successor has no predecessor grant to release'),
     };
     const scope = new WindowScope(session, () => ['session/2', 'tools/1', 'window-scope/1'],
-        memento, () => ({ command: '/same-install/airkctl', installDir: '/same-install', root: '/src/demo' }));
+        memento, () => ({ command: '/same-install/airk', installDir: '/same-install', root: '/src/demo' }));
     await scope.restore();
     assert.equal(reads.length, 2);
     assert.equal(scope.searchScopeChoices()?.namespace, successor);

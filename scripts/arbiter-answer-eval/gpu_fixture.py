@@ -155,7 +155,7 @@ def pair_environment(path, digest, seed=None):
 
 
 # The CUDA math setting every FP16 open requires from the process environment, captured before ORT starts
-# (crates/airk-retrieval/src/arbiter/runtime/cuda/fp16.rs, check_environment). The product's airkctl supplies
+# (crates/airk-retrieval/src/arbiter/runtime/cuda/fp16.rs, check_environment). The product's airk supplies
 # it in main when absent (crates/airk-cli/src/startup_math.rs); the fixture service is the airk-service test
 # binary and never runs that main, so this launcher supplies it. Found by the s5 shakedown, 23 November 2026:
 # without it the Compact and Large warms fail ("G5 requires unchanged inherited GEMM2 ...").

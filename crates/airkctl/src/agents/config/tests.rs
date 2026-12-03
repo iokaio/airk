@@ -679,7 +679,7 @@ fn connect_writes_only_the_endpoint_url_and_response_mode() {
     );
 }
 
-const LEGACY_CLAUDE: &str = "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {\n        \"Authorization\": \"Bearer static-token-value\",\n        \"X-AIRK-Response-Mode\": \"terse\"\n      },\n      \"headersHelper\": \"/opt/airk/bin/airkctl agents credential --connection-id <connection-id> --format header-json\"\n    },\n    \"other\": { \"type\": \"http\", \"url\": \"https://example.com/mcp\" }\n  }\n}\n";
+const LEGACY_CLAUDE: &str = "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {\n        \"Authorization\": \"Bearer static-token-value\",\n        \"X-AIRK-Response-Mode\": \"terse\"\n      },\n      \"headersHelper\": \"/opt/airk/bin/airk agents credential --connection-id <connection-id> --format header-json\"\n    },\n    \"other\": { \"type\": \"http\", \"url\": \"https://example.com/mcp\" }\n  }\n}\n";
 
 #[test]
 fn legacy_static_token_and_placeholder_helper_are_listed_and_repaired() {
@@ -768,7 +768,7 @@ fn legacy_static_token_and_placeholder_helper_are_listed_and_repaired() {
 #[test]
 fn legacy_user_entries_are_recognized_by_key_or_credential_marker() {
     let source = format!(
-        "{{\n  \"mcpServers\": {{\n    \"custom\": {{ \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\", \"headersHelper\": \"/opt/airk/bin/airkctl agents credential --connection-id {A} --format header-json\" }},\n    \"airk\": {{ \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\" }},\n    \"loopback\": {{ \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\" }},\n    \"remote\": {{ \"type\": \"http\", \"url\": \"https://example.com/mcp\", \"headers\": {{ \"Authorization\": \"Bearer x\" }} }}\n  }}\n}}\n"
+        "{{\n  \"mcpServers\": {{\n    \"custom\": {{ \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\", \"headersHelper\": \"/opt/airk/bin/airk agents credential --connection-id {A} --format header-json\" }},\n    \"airk\": {{ \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\" }},\n    \"loopback\": {{ \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\" }},\n    \"remote\": {{ \"type\": \"http\", \"url\": \"https://example.com/mcp\", \"headers\": {{ \"Authorization\": \"Bearer x\" }} }}\n  }}\n}}\n"
     );
     let live = observed(Some(OLD_URL));
     let report =
@@ -787,7 +787,7 @@ fn legacy_user_entries_are_recognized_by_key_or_credential_marker() {
     );
 }
 
-const LEGACY_CODEX: &str = "# AIRK\n[mcp_servers.airk]\nurl = \"http://127.0.0.1:4433/mcp\"\nhttp_headers_helper = \"/opt/airk/bin/airkctl agents credential --connection-id <connection-id> --format header-json\"\nenabled_tools = [\"search\"] # policy\n\n[mcp_servers.airk.http_headers]\n\"X-AIRK-Response-Mode\" = \"terse\"\n\n[mcp_servers.docs]\ncommand = \"npx\"\n";
+const LEGACY_CODEX: &str = "# AIRK\n[mcp_servers.airk]\nurl = \"http://127.0.0.1:4433/mcp\"\nhttp_headers_helper = \"/opt/airk/bin/airk agents credential --connection-id <connection-id> --format header-json\"\nenabled_tools = [\"search\"] # policy\n\n[mcp_servers.airk.http_headers]\n\"X-AIRK-Response-Mode\" = \"terse\"\n\n[mcp_servers.docs]\ncommand = \"npx\"\n";
 
 #[test]
 fn legacy_codex_helper_placeholder_is_listed_and_repaired() {
@@ -885,20 +885,21 @@ fn legacy_vscode_input_is_dropped_with_its_authorization() {
 #[test]
 fn legacy_helper_ids_are_read_only_from_the_u92_form() {
     let ok =
-        format!("/opt/airk/bin/airkctl agents credential --connection-id {A} --format header-json");
+        format!("/opt/airk/bin/airk agents credential --connection-id {A} --format header-json");
     assert_eq!(recognize::helper_connection(&ok), Some(id(A)));
     let quoted = format!(
-        "\"C:\\Program Files\\AIRK\\airkctl.exe\" agents credential --connection-id {A} --format header-json"
+        "\"C:\\Program Files\\AIRK\\airk.exe\" agents credential --connection-id {A} --format header-json"
     );
     assert_eq!(recognize::helper_connection(&quoted), Some(id(A)));
     for other in [
         format!(
             "/opt/airk/airk runtime http-credential --install-dir /opt/airk --connection-id {A} --format header-json"
         ),
-        "/opt/airk/bin/airkctl agents credential --connection-id <connection-id> --format header-json".to_string(),
-        format!("airkctl agents credential --connection-id {A} --format header-json"),
+        "/opt/airk/bin/airk agents credential --connection-id <connection-id> --format header-json"
+            .to_string(),
+        format!("airk agents credential --connection-id {A} --format header-json"),
         format!(
-            "/opt/airk/bin/airkctl agents credential --connection-id {} --format header-json",
+            "/opt/airk/bin/airk agents credential --connection-id {} --format header-json",
             A.to_uppercase()
         ),
         format!("/opt/airk/bin/other agents credential --connection-id {A} --format header-json"),
@@ -984,7 +985,7 @@ fn toml_strings_cannot_manufacture_headers() {
 #[test]
 fn toml_inline_airk_entries_need_manual_review() {
     let source = format!(
-        "[mcp_servers]\nairk = {{ url = \"http://127.0.0.1:4433/mcp\", http_headers_helper = \"/opt/airk/bin/airkctl agents credential --connection-id {A} --format header-json\" }}\n"
+        "[mcp_servers]\nairk = {{ url = \"http://127.0.0.1:4433/mcp\", http_headers_helper = \"/opt/airk/bin/airk agents credential --connection-id {A} --format header-json\" }}\n"
     );
     let target = Target {
         container_path: vec!["mcp_servers".into()],

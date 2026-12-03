@@ -8,7 +8,7 @@ export function isAgentManagementMessage(message: { readonly type: string }): me
 
 /** Use the verified owner one-shot for writes the framed session refuses. */
 export function runAgentCommand(airkctl: Pick<Airkctl, 'oneShotJson' | 'session'>, argv: readonly string[], stdin?: string): Promise<unknown> {
-    if (argv[0] === 'agents' && argv[1] === 'settings-apply') {
+    if (argv[0] === 'settings' && argv[1] === 'apply') {
         if (stdin === undefined) throw new Error('Missing reviewed agent settings request.');
         return airkctl.oneShotJson(argv, { input: stdin });
     }

@@ -9,7 +9,7 @@ fn list_text_names_each_tool_then_the_guidance() {
     ]});
     assert_eq!(
         list_text(&document).unwrap(),
-        "status\n  Quick check.\nbare\n  \n\nUse: airkctl tools help <tool>\nOr in the tools console: help <tool>\n"
+        "status\n  Quick check.\nbare\n  \n\nUse: airk tools help <tool>\nOr in the tools console: help <tool>\n"
     );
     assert_eq!(list_text(&json!({"tools": [{"description": "x"}]})), None);
     assert_eq!(list_text(&json!({})), None);
@@ -53,7 +53,7 @@ fn help_text_echoes_the_typed_name_and_adds_the_search_note_only_for_search() {
         "search\nFind things.\n\nInput schema (required arguments and defaults):\n{\n"
     ));
     assert!(text.contains(
-        "\n  airkctl tools call airk_search --args-file query.json\nInside the tools console:\n  call airk_search --args-file query.json\n  call airk_search {\"query\":\"<query>\"}\n"
+        "\n  airk tools call airk_search --args-file query.json\nInside the tools console:\n  call airk_search --args-file query.json\n  call airk_search {\"query\":\"<query>\"}\n"
     ));
     assert!(text.ends_with("Omit mode for the saved collection search policy.\n"));
     let other = help_text(&json!({"name": "files", "inputSchema": {}}), "files").unwrap();

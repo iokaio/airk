@@ -50,7 +50,7 @@ class TransformerQualificationTests(unittest.TestCase):
                 CHECK.assert_embedded_default_not_extracted(control)
 
     def test_unknown_embedded_manifest_never_selects_an_arbitrary_model(self):
-        for cli in (None, Path("pair/airkctl")):
+        for cli in (None, Path("pair/airk")):
             with self.subTest(cli=cli):
                 fixture = Mock(cli=cli, control=Path("owned/control"))
                 fixture.run.return_value.stdout = json.dumps({"bundled_model": {"manifest": {"name": "unapproved"}}})
@@ -59,7 +59,7 @@ class TransformerQualificationTests(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, "pinned input catalog"):
                         CHECK.embedded_custom_input(fixture, base)
                     self.assertEqual(list(base.iterdir()), [])
-                # A split pair's airkctl asks the owned service; a pre-split image answers itself.
+                # A split pair's airk asks the owned service; a pre-split image answers itself.
                 if cli is None:
                     fixture.run.assert_called_once_with("model-catalog")
                 else:

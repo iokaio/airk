@@ -80,7 +80,7 @@ pub fn local_desktop(
     if remote || !display {
         return Err(failed(
             "admin_no_local_desktop",
-            "airkctl admin open needs a local graphical session on this computer; AIRK Admin is not opened over SSH or port forwarding",
+            "airk open needs a local graphical session on this computer; AIRK Admin is not opened over SSH or port forwarding",
         ));
     }
     Ok(())

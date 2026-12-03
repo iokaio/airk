@@ -7,7 +7,7 @@ use airk_ipc::install_reader::{self, Discovery};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-const CASES: &str = include_str!("../../../../fixtures/split/i4/i4_cases.json");
+const CASES: &str = include_str!("../../../../fixtures/split/i4/i4_records_2.json");
 
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -42,6 +42,12 @@ fn layout(
     std::fs::write(&cli_path, cli_bytes)?;
     let fixture: Value = serde_json::from_str(CASES)?;
     let mut record: Value = serde_json::from_str(fixture["records"][0]["text"].as_str().unwrap())?;
+    if service.starts_with("AIRK.app/") {
+        record["signing"] = json!({"platform": "macos", "team_id": "FIXTURE"});
+    } else if !service.ends_with(".exe") {
+        record["signing"] =
+            json!({"platform": "linux", "signed": false, "integrity": "record-sha256"});
+    }
     record["version"] = json!(env!("CARGO_PKG_VERSION"));
     for role in ["program", "data", "state", "cache", "logs"] {
         record["locations"][role] = json!(root.join(role).to_string_lossy());
@@ -99,25 +105,25 @@ fn literal_layout(service: &str, cli: &str) -> anyhow::Result<()> {
 
 #[test]
 fn windows_service_bin_layout_resolves_the_verified_pair() -> anyhow::Result<()> {
-    literal_layout("service/airk.exe", "bin/airkctl.exe")
+    literal_layout("service/airksvc.exe", "bin/airk.exe")
 }
 
 #[test]
 fn linux_service_bin_layout_resolves_the_verified_pair() -> anyhow::Result<()> {
-    literal_layout("service/airk", "bin/airkctl")
+    literal_layout("service/airksvc", "bin/airk")
 }
 
 #[test]
 fn macos_bundle_layout_resolves_the_verified_pair() -> anyhow::Result<()> {
     literal_layout(
+        "AIRK.app/Contents/MacOS/airksvc",
         "AIRK.app/Contents/MacOS/airk",
-        "AIRK.app/Contents/MacOS/airkctl",
     )
 }
 
 #[test]
 fn a_different_airk_image_cannot_borrow_the_installed_cli() -> anyhow::Result<()> {
-    let (owner, _, _, discovery) = layout("service/airk", "bin/airkctl")?;
+    let (owner, _, _, discovery) = layout("service/airksvc", "bin/airk")?;
     let other = owner.path().join("different-airk");
     std::fs::write(&other, b"different inert image")?;
     assert!(resolve_airkctl(&other, discovery, true).is_err());

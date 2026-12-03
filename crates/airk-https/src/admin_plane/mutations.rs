@@ -8,7 +8,7 @@
 //! request nonce from the OS random source and fills the native caller; a body
 //! that names a rule path itself is refused. In `review` mode the handler
 //! fills the identity a session review token holds. A keyed `Enqueue` or
-//! `ConfigureProject` is journaled the way `airkctl` journals it (M5
+//! `ConfigureProject` is journaled the way `airk` journals it (M5
 //! prepare, M7 submit, M8 forget after a job is the answer); the other keyed
 //! methods are key-idempotent in their own ledger and are sent once with
 //! their key. A lost reply is resent with the same key or nonce, never a
@@ -688,7 +688,7 @@ pub(super) async fn execute(
     // M7 by nonce, resent with the same nonce if its reply is lost.
     match send_twice(dispatch, ControlMethod::ClientRequestSubmit { nonce }).await {
         Some(response @ ControlResponse::Job { .. }) => {
-            // M8 as `airkctl` does after a job is the answer; the job
+            // M8 as `airk` does after a job is the answer; the job
             // receipt stands whether or not the forget is answered.
             let _ = dispatch(ControlMethod::ClientRequestForget { nonce }).await;
             let request = progress(nonce, &response);

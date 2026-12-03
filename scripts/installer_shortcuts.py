@@ -14,9 +14,9 @@ def portable(version, target):
     if not enabled(version):
         return None
     if target == "x86_64-pc-windows-msvc":
-        return ("rk.cmd", b'@REM SPDX-License-Identifier: Apache-2.0\r\n@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "ERRORLEVEL="\r\n"%~dp0runtime\\airkctl.exe" %*\r\nexit /b %errorlevel%\r\n', False)
+        return ("rk.cmd", b'@REM SPDX-License-Identifier: Apache-2.0\r\n@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "ERRORLEVEL="\r\n"%~dp0runtime\\airk.exe" %*\r\nexit /b %errorlevel%\r\n', False)
     if target not in ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-apple-darwin"):
         raise ValueError("Unsupported shortcut target")
-    cli = "runtime/AIRK.app/Contents/MacOS/airkctl" if target.endswith("apple-darwin") else "runtime/airkctl"
+    cli = "runtime/AIRK.app/Contents/MacOS/airk" if target.endswith("apple-darwin") else "runtime/airk"
     script = '#!/bin/sh\n# SPDX-License-Identifier: Apache-2.0\ncase "$0" in\n  */*) rk_dir=${0%/*} ;;\n  *) rk_dir=. ;;\nesac\nexec "$rk_dir/' + cli + '" "$@"\n'
     return ("rk", script.encode("utf-8"), True)

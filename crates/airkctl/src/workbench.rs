@@ -74,17 +74,8 @@ mod standalone_canary;
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
-    /// Open the Workbench browser, or serve an authenticated editor owner channel.
-    Open {
-        /// Select the catalog project explicitly when opening the browser.
-        #[arg(long)]
-        project: Option<airk_core::index_catalog::QueryProjectId>,
-    },
-    /// Describe a Workbench project and its index and source readiness.
-    Project {
-        /// Catalog project ID, including its prj_ prefix.
-        id: airk_core::index_catalog::QueryProjectId,
-    },
+    #[command(hide = true)]
+    OwnerStdio,
     /// List adapter destinations, sign-in status and available edit modes.
     Clients,
     /// Control children under the live coordinating agent.
@@ -94,108 +85,6 @@ pub(crate) enum Command {
     },
     #[command(hide = true)]
     ChildMcp,
-    /// Search indexed passages with the native selection read.
-    Search {
-        /// Query text. Use --args or --args-file to pass the full native argument object.
-        #[arg(conflicts_with_all = ["args", "args_file"])]
-        query: Option<String>,
-        #[command(flatten)]
-        input: ReadInput,
-    },
-    /// Find definitions, uses or text with the combined code read.
-    Find {
-        /// Query text. Use --args or --args-file to select the native Find controls.
-        #[arg(conflicts_with_all = ["args", "args_file"])]
-        query: Option<String>,
-        #[command(flatten)]
-        input: ReadInput,
-    },
-    /// Follow related code and evidence through the native read.
-    Related {
-        #[command(flatten)]
-        input: ReadInput,
-    },
-    /// Open an exact indexed citation or inspect its dated saved-source witness.
-    Citation {
-        #[command(subcommand)]
-        action: CitationCommand,
-    },
-    /// Read and control indexing for the selected scope or project.
-    Index {
-        #[command(subcommand)]
-        action: IndexCommand,
-    },
-    /// Read a scoped Workbench activity trail.
-    Trail {
-        #[command(flatten)]
-        input: ReadInput,
-    },
-    /// Reopen a saved Workbench record.
-    ///
-    /// A one-shot command needs --index, --set or --workspace resolving to one index.
-    /// An I2 session can reuse its admitted window scope.
-    ReadWork {
-        #[command(flatten)]
-        input: ReadInput,
-    },
-    /// Export an exact subset of retained UI results.
-    Result {
-        #[command(subcommand)]
-        action: ResultCommand,
-    },
-    /// Reopen a saved decision.
-    Decision {
-        #[command(subcommand)]
-        action: OpenRecordCommand,
-    },
-    /// Reopen a saved brief.
-    Brief {
-        #[command(subcommand)]
-        action: OpenRecordCommand,
-    },
-    /// Reopen a saved review note.
-    Note {
-        #[command(subcommand)]
-        action: OpenRecordCommand,
-    },
-    /// Reopen saved evidence at its retained source location.
-    Evidence {
-        #[command(subcommand)]
-        action: OpenRecordCommand,
-    },
-    /// Show a saved record or trace its retained references.
-    Record {
-        #[command(subcommand)]
-        action: RecordCommand,
-    },
-    /// Read AIRK Help without starting an agent.
-    Help {
-        /// Topic name. Use --args or --args-file to ask a question or select a continuation.
-        #[arg(conflicts_with_all = ["args", "args_file"])]
-        topic: Option<String>,
-        #[command(flatten)]
-        input: ReadInput,
-    },
-    /// Observe service and installation status.
-    Service {
-        #[command(subcommand)]
-        action: ServiceCommand,
-    },
-    /// Inspect or change global Workbench settings.
-    Settings {
-        #[command(subcommand)]
-        action: SettingsCommand,
-    },
-    /// Observe scoring and manage its local model over the owner channel.
-    Scoring {
-        #[command(subcommand)]
-        action: ScoringCommand,
-    },
-    /// Save, reopen or transfer local records.
-    Records {
-        #[command(subcommand)]
-        action: RecordsCommand,
-    },
     /// Prepare a local 1B preview without sending or acquiring owner authority.
     Preview {
         #[command(flatten)]
@@ -211,6 +100,38 @@ pub(crate) enum Command {
     Send {
         #[arg(long)]
         preview_file: std::path::PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum GeneralCommand {
+    /// Describe a Workbench project and its index and source readiness.
+    Project {
+        /// Catalog project ID, including its prj_ prefix.
+        id: Option<QueryProjectId>,
+    },
+    /// Open an exact indexed citation or inspect its dated saved-source witness.
+    Citation {
+        #[command(subcommand)]
+        action: CitationCommand,
+    },
+    /// Read a scoped Workbench activity trail.
+    Trail {
+        #[command(flatten)]
+        input: ReadInput,
+    },
+    /// Export an exact subset of retained UI results.
+    Result {
+        #[command(subcommand)]
+        action: ResultCommand,
+    },
+    /// Read AIRK Help without starting an agent.
+    Help {
+        /// Topic name. Use --args or --args-file to ask a question or select a continuation.
+        #[arg(conflicts_with_all = ["args", "args_file"])]
+        topic: Option<String>,
+        #[command(flatten)]
+        input: ReadInput,
     },
 }
 
@@ -330,15 +251,6 @@ pub(crate) struct RecordReadInput {
     pub scope: ReadScope,
 }
 
-#[derive(Subcommand)]
-pub(crate) enum OpenRecordCommand {
-    /// Reopen this accepted record snapshot.
-    ///
-    /// A one-shot command needs --index, --set or --workspace resolving to one index.
-    /// An I2 session can reuse its admitted window scope.
-    Open(RecordReadInput),
-}
-
 #[derive(clap::ValueEnum, Clone, Copy)]
 pub(crate) enum RecordReadClass {
     Decision,
@@ -368,9 +280,6 @@ impl From<RecordReadClass> for WorkReadClass {
 
 #[derive(clap::Args)]
 pub(crate) struct RecordListInput {
-    /// Catalog Project to list within the admitted index.
-    #[arg(long)]
-    pub project: QueryProjectId,
     /// Restrict results to these record classes (repeatable).
     #[arg(long = "class", value_enum)]
     pub classes: Vec<RecordReadClass>,
@@ -408,7 +317,20 @@ impl From<RecordListRetention> for RetentionMode {
 }
 
 #[derive(Subcommand)]
-pub(crate) enum RecordCommand {
+pub(crate) enum RecordsCommand {
+    /// Read saved work using the complete native argument object.
+    Read {
+        #[command(flatten)]
+        input: ReadInput,
+    },
+    /// Change record capture, retention or loopback disclosure.
+    Settings {
+        #[command(subcommand)]
+        action: RecordSettingsCommand,
+    },
+    /// Run an explicit record operation from a JSON request on stdin.
+    #[command(hide = true)]
+    Owner,
     /// List one page of saved records for a catalog Project.
     ///
     /// A one-shot command needs --index, --set or --workspace resolving to one index.
@@ -445,67 +367,41 @@ pub(crate) enum IndexCommand {
     Status {
         #[command(flatten)]
         input: ReadInput,
+        #[command(flatten)]
+        reply: crate::evidence::ReplyOptions,
     },
-    /// Pause indexing for this project.
-    Pause,
-    /// Resume indexing for this project.
-    Resume,
+    /// Pause indexing in one admitted index.
+    Pause {
+        #[command(flatten)]
+        scope: ReadScope,
+    },
+    /// Resume indexing in one admitted index.
+    Resume {
+        #[command(flatten)]
+        scope: ReadScope,
+    },
     /// Read or configure watch for this project.
     Watch {
         #[arg(value_parser = ["status", "on", "off"])]
         mode: String,
+        #[command(flatten)]
+        scope: ReadScope,
     },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum ServiceCommand {
-    /// Observe service and installation status without starting the service.
-    Status,
-}
-
-#[derive(Subcommand)]
-pub(crate) enum RecordsEntry {
-    #[command(flatten)]
-    Read(RecordCommand),
-    #[command(flatten)]
-    Manage(RecordsCommand),
-}
-
-impl RecordsEntry {
-    pub(crate) fn needs_native_owner(&self) -> bool {
-        matches!(
-            self,
-            Self::Manage(RecordsCommand::Owner)
-                | Self::Manage(RecordsCommand::Settings {
-                    action: Some(
-                        RecordSettingsCommand::Set { .. }
-                            | RecordSettingsCommand::Disclosure { .. }
-                    ),
-                })
-        )
-    }
-}
-
-#[derive(Subcommand)]
-pub(crate) enum RecordsCommand {
-    /// Inspect or change record capture, retention and loopback disclosure.
-    Settings {
-        #[command(subcommand)]
-        action: Option<RecordSettingsCommand>,
-    },
-    /// Run an explicit record operation from a JSON request on stdin.
-    Owner,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum SettingsCommand {
-    /// Review and change local reranking or screen-context scoring.
-    Scoring {
-        #[command(subcommand)]
-        action: ScoringCommand,
-    },
     /// Show the global settings document and its revision.
     Show,
+    /// Read or validate one project setting view.
+    Project {
+        #[arg(value_parser = ["extraction_policy", "vector_selection", "vector_status", "roots", "scan_limits", "quota_policy", "quota_status"])]
+        view: String,
+        #[arg(long)]
+        validate_file: Option<std::path::PathBuf>,
+    },
+    /// Apply the revision-checked owner settings request from stdin.
+    Apply,
     /// Set the limit for child starts per turn on the owner channel.
     ChildLimit {
         /// Maximum logical child starts per turn with Allow sub-agents enabled.
@@ -667,13 +563,11 @@ pub(crate) enum SettingState {
 
 #[derive(Subcommand)]
 pub(crate) enum RecordSettingsCommand {
-    /// Show the global settings document with the record policies and revision.
-    Show,
     /// Set capture or retention for new records of one class on the owner channel.
     Set {
         #[arg(value_enum)]
         class: SettingsRecordClass,
-        /// Revision returned by records settings show.
+        /// Revision returned by settings show.
         #[arg(long)]
         expected_revision: String,
         /// Activity and conversation capture level.
@@ -735,11 +629,11 @@ pub(crate) struct ConsoleOptions {
     /// Open the browser Workbench using the existing project route.
     #[arg(long)]
     pub web: bool,
-    /// Catalog project. The terminal can also choose a project interactively.
-    #[arg(long)]
-    pub project: Option<airk_core::index_catalog::QueryProjectId>,
+    /// Catalog project supplied by the global selector.
+    #[arg(skip)]
+    pub project: Option<QueryProjectId>,
     /// Included catalog index ID (repeatable).
-    #[arg(long, requires = "project", conflicts_with = "web")]
+    #[arg(long, conflicts_with = "web")]
     pub index: Vec<airk_core::index_catalog::IndexId>,
     /// Adapter ID from workbench clients (default: claude).
     #[arg(long, conflicts_with = "web")]
@@ -781,25 +675,10 @@ impl Command {
     pub(crate) fn needs_native_owner(&self) -> bool {
         matches!(
             self,
-            Self::Open { .. }
-                | Self::Project { .. }
+            Self::OwnerStdio
                 | Self::Clients
                 | Self::Agent { .. }
-                | Self::Scoring { .. }
                 | Self::ChildMcp
-                | Self::Settings {
-                    action: SettingsCommand::ChildLimit { .. }
-                        | SettingsCommand::Tool { .. }
-                        | SettingsCommand::Scoring { .. },
-                }
-                | Self::Records {
-                    action: RecordsCommand::Settings {
-                        action: Some(
-                            RecordSettingsCommand::Set { .. }
-                                | RecordSettingsCommand::Disclosure { .. }
-                        ),
-                    },
-                }
                 | Self::Send { .. }
                 | Self::Preview {
                     prompt_file: Some(_),

@@ -1,6 +1,6 @@
 # Workbench lifecycle semantic cases
 
-The [airkctl Cargo test](../../../../crates/airkctl/tests/workbench_lifecycle_cases.rs)
+The [airk Cargo test](../../../../crates/airkctl/tests/workbench_lifecycle_cases.rs)
 owns and emits `cases.json`. The retained file pins the
 [lifecycle contract](../../../../crates/airkctl/src/workbench/CONTRACT.md)
 and the [I2 Workbench contract](../../../../crates/airkctl/src/contract/CONTRACT.md#workbench-lifecycle).

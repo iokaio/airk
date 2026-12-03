@@ -2,7 +2,7 @@
 """Package the signed native runtime as a per-user Inno Setup installer.
 
 Split versions (split_receipts.split_version) package the AIRK Service pair: the signed
-runtime is placed in the split plan section 9.5 layout (bin/airkctl.exe, service/airk.exe,
+runtime is placed in the split plan section 9.5 layout (bin/airk.exe, service/airksvc.exe,
 notices/) with payload-inventory.json (`airk-service-payload/1`, setup_role CONTRACT.md),
 as build-local-service-installer.py stages it, and compiled with
 installers/windows/airk-service.iss. Earlier versions keep installers/windows/airk.iss.
@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TARGET = "x86_64-pc-windows-msvc"
 SCRIPT = ROOT / "installers/windows/airk.iss"
 SERVICE_SCRIPT = ROOT / "installers/windows/airk-service.iss"
-SERVICE_EXECUTABLES = {"airkctl": "bin/airkctl.exe", "airk": "service/airk.exe"}
+SERVICE_EXECUTABLES = {"airkctl": "bin/airk.exe", "airk": "service/airksvc.exe"}
 INNO_NOTICE = "notices/inno-setup/LICENSE.txt"
 spec = importlib.util.spec_from_file_location("standalone_windows_signer", ROOT / "scripts/sign-native.py")
 signer = importlib.util.module_from_spec(spec)
@@ -121,7 +121,7 @@ def compile_installer(context, work, *, first):
         files = context["layout_files"]
         definitions = {**common, "AirkPayload": context["layout"],
                        "AirkInventorySHA": files["payload-inventory.json"],
-                       "AirkBinarySHA": files["service/airk.exe"], "AirkCtlBinarySHA": files["bin/airkctl.exe"]}
+                       "AirkBinarySHA": files["service/airksvc.exe"], "AirkCtlBinarySHA": files["bin/airk.exe"]}
     else:
         definitions = {**common, "AirkRuntime": context["runtime"],
                        "AirkInstallSHA": context["native"]["runtime_install_sha256"],

@@ -41,10 +41,11 @@ int airk_macos_login(int action, int split, const char *plist_name, const char *
             NSBundle *bundle = [NSBundle mainBundle];
             NSString *version = bundle.infoDictionary[@"CFBundleVersion"];
             NSString *entry = loginEntry(version);
+            NSString *executable = split == 1 ? @"airksvc" : @"airk";
             if ((split != 0 && split != 1) || expected == nil || plist == nil ||
                 entry == nil || ![version isEqual:bundle.infoDictionary[@"CFBundleShortVersionString"]] ||
                 ![bundle.bundleIdentifier isEqualToString:@"io.iokaio.airk.service"] ||
-                ![bundle.infoDictionary[@"CFBundleExecutable"] isEqualToString:@"airk"] ||
+                ![bundle.infoDictionary[@"CFBundleExecutable"] isEqualToString:executable] ||
                 ![bundle.bundleURL.path.stringByResolvingSymlinksInPath isEqualToString:expected] ||
                 !([plist isEqualToString:@"io.iokaio.airk.service.stable.plist"] ||
                   [plist isEqualToString:@"io.iokaio.airk.service.preview.plist"])) {
@@ -66,8 +67,8 @@ int airk_macos_login(int action, int split, const char *plist_name, const char *
                 options:NSPropertyListImmutable format:NULL error:NULL];
             NSDictionary *expectedDefinition = @{
                 @"Label": [@"io.iokaio.airk.service." stringByAppendingString:channel],
-                @"BundleProgram": @"Contents/MacOS/airk",
-                @"ProgramArguments": split ? @[@"airk", @"__airk_role", @"service-login-current"] : @[@"airk", @"runtime", entry, @"--channel", channel],
+                @"BundleProgram": [@"Contents/MacOS/" stringByAppendingString:executable],
+                @"ProgramArguments": split == 1 ? @[executable, @"__airk_role", @"service-login-current"] : @[@"airk", @"runtime", entry, @"--channel", channel],
                 @"RunAtLoad": @YES, @"KeepAlive": @{@"SuccessfulExit": @NO},
                 @"ThrottleInterval": @30, @"ProcessType": @"Background"
             };

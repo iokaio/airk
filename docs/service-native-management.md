@@ -63,7 +63,7 @@ Imports bind the bytes shown in their structure preview to the submitted request
 Use the existing job project binding to read its live diagnostics.
 
 ```text
-airkctl service logs --project-binding <binding> --limit 32
+airk service logs --project-binding <binding> --limit 32
 ```
 
 Browser Admin exposes this read in a project space under **Logs**. In VS Code,
@@ -76,11 +76,11 @@ A busy native registry reports its 100 ms retry delay together with the refusal.
 The bounded [CLI journal](service-client-adapters.md) accepts enqueue and guarded configuration intents. Preparation needs an existing inspection and remains separate from submission:
 
 ```text
-airkctl service requests --runtime-dir <control> prepare-configuration --project <binding> --file <draft.json>
-airkctl service requests --runtime-dir <control> list
-airkctl service requests --runtime-dir <control> list --full
-airkctl service requests --runtime-dir <control> retry <nonce>
-airkctl service requests --runtime-dir <control> forget <nonce>
+airk service requests --runtime-dir <control> prepare-configuration --service-project <binding> --file <draft.json>
+airk service requests --runtime-dir <control> list
+airk service requests --runtime-dir <control> list --full
+airk service requests --runtime-dir <control> retry <nonce>
+airk service requests --runtime-dir <control> forget <nonce>
 ```
 
 The full list includes the native status, pending records and journal capacity.

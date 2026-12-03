@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Move the pure log parsing and rendering into airk-core (split U86, step 3b.1f-1).
 
-`airkctl service logs` must print what `airk service logs` printed, from the
+`airk service logs` must print what `airk service logs` printed, from the
 running service (M13) and from the files while the service is down. One
 parser and renderer serve both. This script moves, verbatim, from
 `crates/airk-cli/src/service_logs.rs` into `crates/airk-core/src/service_logs.rs`:

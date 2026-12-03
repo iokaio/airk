@@ -3,7 +3,7 @@
 // page explains connecting an agent and choosing its scope (per call or from
 // stored workspace defaults), reads the
 // live endpoint (agents.endpoint, M15a), and shows manual snippets in the exact
-// shape `airkctl agents connect` writes: the endpoint URL and the response-mode
+// shape `airk agents connect` writes: the endpoint URL and the response-mode
 // header only. The endpoint is plain HTTP on 127.0.0.1 (local trust plan C) and
 // needs no token, so no certificate, credential, connection id or header helper
 // appears here. Every read keeps its complete native result in a collapsed JSON
@@ -45,7 +45,7 @@ function problemOf(state: CallState): { text: string; code?: string; detail?: st
   const r = state.result;
   switch (r.kind) {
     case 'no_session':
-      return { text: 'Your admin session has ended. Run airkctl admin open to start a new one.' };
+      return { text: 'Your admin session has ended. Run airk open to start a new one.' };
     case 'transport':
       return { text: r.message };
     case 'failed': {
@@ -198,12 +198,12 @@ function ConnectCard(): JSX.Element {
         connect, repair or disconnect entries. The Workbench client check reports adapter readiness and sign-in separately.
       </p>
       <h3>From a terminal</h3>
-      <Cmd text="airkctl agents connect --client claude --project <project folder>" />
+      <Cmd text="airk agents connect --client claude --project-folder <project folder>" />
       <p class="muted">
         Use <code>--client codex</code> or <code>--client vscode</code> for the other agents, and{' '}
         <code>--user</code> to write the user-level file instead of the project's. See every entry AIRK manages with{' '}
-        <code>airkctl agents list</code>. Use <code>airkctl agents repair</code> to review repair results and
-        <code>airkctl agents manual</code> for the exact entry to merge.
+        <code>airk agents list</code>. Use <code>airk agents repair</code> to review repair results and
+        <code>airk agents manual</code> for the exact entry to merge.
       </p>
       <h3>Which indexes an agent reads</h3>
       <p>
@@ -218,10 +218,10 @@ function ConnectCard(): JSX.Element {
         Applying a search scope in VS Code saves the selected whole indexes and sets for the window's workspace
         folders. You can also edit those defaults on this page in Browser Admin or use this terminal command.
       </p>
-      <Cmd text="airkctl scope default --workspace <folder> --index <index id> --set <index set id>" />
+      <Cmd text="airk scope default --workspace <folder> --index <index id> --set <index set id>" />
       <p class="muted">
         Without <code>--index</code> or <code>--set</code> the folder's default is cleared. List every stored
-        default with <code>airkctl scope defaults</code>.
+        default with <code>airk scope defaults</code>.
       </p>
     </Panel>
   );
@@ -317,7 +317,7 @@ export function ManualCard(props: { entries: readonly AgentManualEntry[]; url: s
   const [client, setClient] = useState<Client>('claude');
   const url = props.url ?? 'http://127.0.0.1:<port>/mcp';
   const manual = props.entries.find(entry => entry.client === client);
-  const snippet = manual ? <Snippet caption={manual.file} text={manual.text} /> : <p role="status">The service has not reported a manual entry for this agent. Refresh the endpoint, or run <code>airkctl agents manual --client {client} --project &lt;folder&gt;</code>.</p>;
+  const snippet = manual ? <Snippet caption={manual.file} text={manual.text} /> : <p role="status">The service has not reported a manual entry for this agent. Refresh the endpoint, or run <code>airk agents manual --client {client} --project-folder &lt;folder&gt;</code>.</p>;
   let panel: JSX.Element;
   switch (client) {
     case 'claude':
@@ -385,9 +385,9 @@ export function ManualCard(props: { entries: readonly AgentManualEntry[]; url: s
     <Panel title="Set up manually">
       <p>
         The service supplies these complete entries for the current endpoint. Merge the AIRK entry into any existing file, preserving other settings, so{' '}
-        <code>airkctl agents list</code> recognizes them by their URL.
+        <code>airk agents list</code> recognizes them by their URL.
       </p>
-      <p class="muted">If the service changes port, copy a fresh entry here or run <code>airkctl agents endpoint</code>.</p>
+      <p class="muted">If the service changes port, copy a fresh entry here or run <code>airk agents endpoint</code>.</p>
       <div class="au-tabs" role="tablist" aria-label="Agent">
         {CLIENTS.map((c) => (
           <button

@@ -757,7 +757,7 @@ for line in sys.stdin:
             pair.update(version='1.8.207', os='windows', arch='x86_64')
             build['profile'] = 'release'
             build['static_ort']['target'] = 'x86_64-pc-windows-msvc'
-            for name, key in (('airk.exe','airk_sha256'), ('airkctl.exe','airkctl_sha256')):
+            for name, key in (('airk.exe','airk_sha256'), ('airk.exe','airkctl_sha256')):
                 image = root / name
                 image.write_bytes(('independent inert fixture ' + name).encode())
                 pair[key] = BENCH.digest(image)
@@ -776,7 +776,7 @@ for line in sys.stdin:
                 self.assertEqual([call.args[0][1:] for call in run.call_args_list],
                                  [['__airk_role','setup-interim','--version'], ['--version']])
                 self.assertEqual(result['execution_basis'], 'externally_approved_split_pair_builder')
-                self.assertEqual(result['cli_sha256'], BENCH.digest(root / 'airkctl.exe'))
+                self.assertEqual(result['cli_sha256'], BENCH.digest(root / 'airk.exe'))
                 self.assertIsNone(result['helper_sha256'])
                 run.reset_mock()
                 build['admin_assets']['inventory_sha256'] = '0' * 64
@@ -889,7 +889,7 @@ for line in sys.stdin:
             fixture=SimpleNamespace(single_image=False,managed_installation=True,owner=Path(temporary),install=Path(temporary)/'install',
                 managed_health=before,managed_stop=None,child=None,command_timeout=5,
                 close=Mock(),rpc=Mock(return_value={'observation':after}),
-                run=Mock(side_effect=AssertionError('Private runtime operation cannot use airkctl')),
+                run=Mock(side_effect=AssertionError('Private runtime operation cannot use airk')),
                 service_run=Mock(return_value=subprocess.CompletedProcess([],0,'{"status":"started"}','')))
             def sample(*args,output,**kwargs):
                 output.update(first_status={'elapsed_ms':1,'index_state':'available'},reads=[],aborted=False);return output

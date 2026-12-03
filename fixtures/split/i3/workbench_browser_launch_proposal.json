@@ -94,7 +94,7 @@
         "agent_starts": 0,
         "chat": {
           "available": false,
-          "command": "airkctl workbench open"
+          "command": "airk workbench open"
         },
         "helper_starts": 0,
         "search_and_records_available_with_admin_access": true

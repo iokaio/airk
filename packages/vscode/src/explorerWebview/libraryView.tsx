@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Read-only index library (U97): indexes, index sets, their sources and
-// memberships, policy and split status, read through the window's airkctl
+// memberships, policy and split status, read through the window's airk
 // session (native catalog_page|catalog_detail|catalog_policy_status|
 // catalog_split_status). Every native response is kept complete for display
 // and Copy JSON; a failed read shows its native code and is never shown as an

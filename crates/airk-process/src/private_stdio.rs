@@ -3,7 +3,7 @@
 //! non-inheritable duplicates of stdin/stdout; the process's standard
 //! input then reads the null device and its standard output writes to
 //! stderr, so no stray print or child can corrupt a frame. Moved from
-//! `airk-cli`'s session (split step 3f.3) for `airkctl session`.
+//! `airk-cli`'s session (split step 3f.3) for `airk session`.
 pub use platform::private_streams;
 
 #[cfg(unix)]

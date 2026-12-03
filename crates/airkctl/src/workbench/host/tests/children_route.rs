@@ -179,7 +179,7 @@ fn cli(input: &mut dyn Read, output: &mut dyn Write, args: &[&str]) -> u8 {
         full_responses: false,
         window: None,
     };
-    let argv = ["airkctl", "workbench"]
+    let argv = ["airk", "workbench"]
         .into_iter()
         .chain(args.iter().copied())
         .map(std::ffi::OsString::from)

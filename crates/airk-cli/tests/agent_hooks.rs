@@ -1309,7 +1309,7 @@ fn heron_fixture() -> Result<()> {
     service.shutdown_reviewed()?;
     Ok(())
 }
-/// Bearing C2 through the real `airkctl hook claude-code` adapter and a private service (decision
+/// Bearing C2 through the real `airk hook claude-code` adapter and a private service (decision
 /// A16): after a completed read of a checked-in generated file, the maintained owner of the
 /// requested change is added once, as the conditional hint whatever the request; a handwritten
 /// neighbor gets nothing; `hooks.facts.generatedOwner` (default off) off restores the ordinary path. A fictional

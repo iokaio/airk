@@ -39,7 +39,7 @@ pub(crate) struct I4Fixture {
 }
 
 impl I4Fixture {
-    /// `airkctl` is an explicit local companion, copied without executing it.
+    /// `airk` is an explicit local companion, copied without executing it.
     /// Prepare the owned state before start when a test needs a seeded catalog.
     pub fn prepare(parent: &Path, airkctl: &Path) -> Result<Self> {
         let _parent = airk_process::directory::OpenedDirectory::open(parent)?;
@@ -56,8 +56,6 @@ impl I4Fixture {
         endpoint::create_root(&root)?;
         for relative in [
             "program",
-            "program/service",
-            "program/bin",
             "state",
             "data",
             "cache",
@@ -67,10 +65,10 @@ impl I4Fixture {
         ] {
             endpoint::create_root(&root.join(relative))?;
         }
-        let airk = root.join("program/service/airk.exe");
-        let paired = root.join("program/bin/airkctl.exe");
+        let airk = root.join("program/airksvc.exe");
+        let paired = root.join("program/airk.exe");
         for (source, destination) in [
-            (Path::new(env!("CARGO_BIN_EXE_airk")), &airk),
+            (Path::new(env!("CARGO_BIN_EXE_airksvc")), &airk),
             (airkctl, &paired),
         ] {
             let input = fs::OpenOptions::new()
@@ -102,7 +100,7 @@ impl I4Fixture {
                 sha256: airk_cli::runtime_pair::digest_file(path)?.parse()?,
             })
         };
-        let main = executable(&airk, "service/airk.exe")?;
+        let main = executable(&airk, "airksvc.exe")?;
         let image_hash = main.sha256;
         let location = |name: &str| -> Result<String> {
             root.join(name)
@@ -123,11 +121,11 @@ impl I4Fixture {
                 i1_protocol: airk_core::service::PROTOCOL_VERSION,
                 i2_contract: 1,
                 i3_admin: 1,
-                i4_record: 1,
+                i4_record: 2,
                 state: "airk-state/1".into(),
             },
             executables: Executables {
-                airkctl: executable(&paired, "bin/airkctl.exe")?,
+                airkctl: executable(&paired, "airk.exe")?,
                 airk: main,
             },
             admin_assets: AdminAssets {
@@ -379,7 +377,7 @@ fn isolated_i4_spawn_failure_cleans_up_unstarted_fixture() -> Result<()> {
         control: root.join("state"),
         pointer: root.join("current.json"),
         airk: root.join("missing-airk.exe"),
-        airkctl: root.join("airkctl.exe"),
+        airkctl: root.join("airk.exe"),
         image_hash: Sha256Digest::from_bytes([0; 32]),
         root: root.clone(),
     };

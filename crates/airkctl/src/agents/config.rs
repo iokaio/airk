@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Agent MCP configuration (split plan §6.4, §8.4; U12, U49, U91, U92): the
-//! one native implementation of `airkctl agents list/connect/repair/remove`.
+//! one native implementation of `airk agents list/connect/repair/remove`.
 //!
 //! The TypeScript in `packages/vscode/src` (`agentConfigHealth.ts`,
 //! `agentConfig.ts`, `agentToml.ts`, `unifiedAgentConfig.ts`, `model.ts`,
@@ -167,7 +167,7 @@ pub(crate) struct Blocker {
     pub(crate) file: Option<String>,
 }
 
-/// `airkctl agents list`: files checked, findings (non-`ok`), every
+/// `airk agents list`: files checked, findings (non-`ok`), every
 /// recognized entry (`status: null` when an observation was unavailable) and
 /// inventory blockers.
 #[derive(Debug, Default, Serialize)]

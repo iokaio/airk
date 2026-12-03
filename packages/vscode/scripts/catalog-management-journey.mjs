@@ -47,7 +47,7 @@ export async function editorJourney(fixture, inputs, hostOnly = false, pages) {
   const runner = require(modulePath('airkctl/runner.js'));
   // Use the extension's bounded subprocess transport with this fixture's pinned executable.
   const oneShot = async (argv,options) => {
-    assert.deepEqual(argv,['workbench','result','export','retained','--json']);
+    assert.deepEqual(argv,['result','export','retained','--output','json']);
     assert.equal(await digest(),imageHash);
     const result = await runner.spawnBounded(fixture.cli,argv,{env:runner.airkctlEnvironment(),input:options.input,
       timeoutMs:60000,maxStdout:16*1024*1024,maxStderr:64*1024});

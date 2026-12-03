@@ -3,8 +3,8 @@
 MCP clients connect directly to the shared native service at
 `http://127.0.0.1:<port>/mcp` (plain HTTP on the loopback address). These are format templates, not ready-to-use
 connections. Obtain the actual entry from AIRK (Connect Coding Agent in the
-Explorer or Admin, or `airkctl agents connect`), or replace the URL with the
-live one from `airkctl agents endpoint --output json` (`url`). Never assume the
+Explorer or Admin, or `airk agents connect`), or replace the URL with the
+live one from `airk agents endpoint --output json` (`url`). Never assume the
 preferred port 57421 is available: the live endpoint can use another port, and
 it can change after a restart or upgrade.
 
@@ -35,7 +35,7 @@ cookie on this plane.
 The endpoint is plain HTTP and listens only on 127.0.0.1, so a client needs no
 CA bundle, certificate pin or OS trust-store entry. An older
 `https://127.0.0.1:<port>/mcp` entry is legacy: regenerate it with
-`airkctl agents connect` or replace its URL with the live one. A saved URL
+`airk agents connect` or replace its URL with the live one. A saved URL
 alone does not prove a working connection.
 
 ## Scope is a per-call parameter

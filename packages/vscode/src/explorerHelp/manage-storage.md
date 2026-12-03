@@ -15,4 +15,4 @@ Index storage, quotas and cleanup are in Management → Storage.
 ## Steps
 
 1. In Explorer Management, open **Storage** to see the service's locations.
-2. Review cleanup within Storage or with `airkctl service` commands.
+2. Review cleanup within Storage or with `airk service` commands.

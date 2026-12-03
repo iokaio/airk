@@ -38,7 +38,7 @@ def worker():
     selected.install=historical/"install"
     selected.control=historical/"state/control"
     images=selected.install/"runtimes"/MANIFEST
-    selected.binary,selected.cli=images/"airk.exe",images/"airkctl.exe"
+    selected.binary,selected.cli=images/"airk.exe",images/"airk.exe"
     with contextlib.ExitStack() as stack:
         stack.push(selected)
         inspected=json.loads(selected.service_run("runtime","inspect","--install-dir",selected.install).stdout)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded native command runner (split U90): one contained child, a fixed
 //! deadline and capped input and output; callers own each command's
-//! meaning. Shared by `airk` and `airkctl` (user certificate trust). Moved
+//! meaning. Shared by `airksvc` and `airk` (user certificate trust). Moved
 //! from `airk-cli` (`native_command`, `native_process`) by
 //! `scripts/dev/split_u90b_forwarders.py`.
 use anyhow::{Context, Result, bail, ensure};

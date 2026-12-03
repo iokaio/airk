@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `airkctl session` (split step 3f.3): the per-window helper of an editor
+//! `airk session` (split step 3f.3): the per-window helper of an editor
 //! window, session protocol 2 (contracts §3.7, §3.8, §2.5, §2.6; plan §6.5).
 //!
 //! Frames are length-prefixed JSON (`airk-ipc` codec) on the session's
@@ -69,21 +69,18 @@ const REQUEST_STACK_BYTES: usize = 8 * 1024 * 1024;
 /// pipe-only, or would nest an interactive loop.
 const REFUSED_COMMANDS: &[(&str, &str)] = &[
     ("agents", "credential"),
-    ("agents", "record-disclosure"),
-    ("agents", "settings-apply"),
     ("agents", "sessions"),
     ("admin", "url"),
-    ("admin", "open"),
     ("service", "uninstall"),
     ("tools", "shell"),
-    ("workbench", "open"),
+    ("workbench", "owner-stdio"),
+    ("workbench", "child-mcp"),
     ("workbench", "agent"),
-    ("workbench", "scoring"),
     ("workbench", "send"),
     // Relays any I1 method, so it would bypass the `control` refusals.
     ("service", "rpc"),
 ];
-/// Options of `airkctl` that take a separate value: the global ones, and
+/// Options of `airk` that take a separate value: the global ones, and
 /// the open read selectors of `tools call` (U105), whose values (index and
 /// set names) must never be read as command words.
 const VALUE_OPTIONS: &[&str] = &[
@@ -103,6 +100,8 @@ const VALUE_OPTIONS: &[&str] = &[
     "--connection",
     "--workspace",
     "--project",
+    "--project-folder",
+    "--client-executable",
     "--adapter",
     "--edit-mode",
 ];
@@ -191,7 +190,7 @@ pub(crate) trait Service: Send + Sync {
     ) -> Result<ControlResponse, ErrorLine>;
 }
 
-/// Runs one `airkctl` command line in process (the program name first).
+/// Runs one `airk` command line in process (the program name first).
 pub(crate) trait Invoker: Send + Sync {
     fn run(&self, arguments: Vec<OsString>, io: &mut crate::cli::Io) -> u8;
 }
@@ -227,7 +226,7 @@ impl Options {
             version: version.into(),
             executable_sha256: executable_sha256.into(),
             capabilities: Vec::new(),
-            label: "airkctl session".into(),
+            label: "airk session".into(),
             owner_pid: std::process::id(),
             owner_watch: false,
             full_responses: false,
@@ -897,21 +896,9 @@ fn command_words(argv: &[String]) -> Vec<&str> {
 }
 
 fn refused_command(argv: &[String]) -> bool {
-    let mut words = Vec::new();
-    let mut arguments = argv.iter();
-    while let Some(argument) = arguments.next() {
-        if argument == "--" {
-            words.extend(arguments.by_ref().map(String::as_str));
-        } else if argument.starts_with('-') {
-            if VALUE_OPTIONS.contains(&argument.as_str()) {
-                arguments.next();
-            }
-        } else {
-            words.push(argument.as_str());
-        }
-    }
+    let words = command_words(argv);
     match words.split_first() {
-        Some((&"session", _)) => true,
+        Some((&"session" | &"open", _)) => true,
         Some((&"service", ["logs", ..]))
             if argv.iter().any(|word| {
                 word == "--project-binding" || word.starts_with("--project-binding=")
@@ -922,8 +909,9 @@ fn refused_command(argv: &[String]) -> bool {
         Some((&"workbench", [])) => !argv
             .iter()
             .any(|arg| matches!(arg.as_str(), "-h" | "--help")),
-        Some((&"workbench", ["records", "owner", ..])) | Some((&"records", ["owner", ..])) => true,
-        Some((&"workbench", ["settings", "scoring", ..])) => true,
+        Some((&"records", ["owner", ..])) => true,
+        Some((&"scoring", _)) => true,
+        Some((&"settings", ["apply", ..])) => true,
         Some((&"workbench", [action, ..])) => REFUSED_COMMANDS.contains(&("workbench", action)),
         Some((group, rest)) => REFUSED_COMMANDS
             .iter()
@@ -1428,7 +1416,7 @@ impl Worker {
         effects: &mut Effects,
         read_context: Option<&super::InvocationReadContext>,
     ) -> SessionOutcome {
-        let mut arguments: Vec<OsString> = vec!["airkctl".into()];
+        let mut arguments: Vec<OsString> = vec!["airk".into()];
         if let Some(root) = &self.shared.explicit_root
             && !argv.iter().any(|argument| {
                 argument == "--service-runtime-dir"

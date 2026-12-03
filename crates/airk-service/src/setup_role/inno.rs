@@ -162,7 +162,7 @@ fn require_start_custody_with(
 }
 
 /// The I4 record is the split payload's pair identity: the placed `airk` and
-/// `airkctl` must equal its digests and sizes. The payload carries no
+/// `airk` must equal its digests and sizes. The payload carries no
 /// `airk-runtime.json` (setup_role CONTRACT.md, platform wrappers).
 #[cfg(windows)]
 fn require_placed_executables(program: &Path, record: &InstallRecord) -> Result<()> {

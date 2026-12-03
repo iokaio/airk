@@ -8,9 +8,9 @@ fn fixture() -> (tempfile::TempDir, AliasContext) {
     airk_ipc::endpoint::prepare_root(&home).unwrap();
     let program = home.join("program");
     let target = program.join(if cfg!(windows) {
-        "bin/airkctl.exe"
+        "bin/airk.exe"
     } else {
-        "bin/airkctl"
+        "bin/airk"
     });
     let context = AliasContext {
         program,

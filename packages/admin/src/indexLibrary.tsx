@@ -73,7 +73,7 @@ function findString(value: unknown, key: string, test: (v: string) => boolean): 
   return null;
 }
 
-/** Same rule as airkctl's `collection_from`: lowercase letters, digits and dashes. */
+/** Same rule as airk's `collection_from`: lowercase letters, digits and dashes. */
 export function collectionFrom(name: string): string {
   let out = '';
   for (const character of name) {
@@ -1087,11 +1087,11 @@ function AddMember(props: {
         </button>
       </div>
       <p class="muted">
-        The member's scope is every enabled source root of that index, whole (the same scope airkctl's setup
+        The member's scope is every enabled source root of that index, whole (the same scope airk's setup
         uses). An empty scope would grant nothing.
       </p>
       <Outcome state={sources} />
-      {truncated ? <p class="error">The index has more sources than one page; add it with airkctl.</p> : null}
+      {truncated ? <p class="error">The index has more sources than one page; add it with airk.</p> : null}
       <ConcurrencyNote text={note} />
       <ReviewedChange
         reviewLabel="Review adding this index"
@@ -1347,7 +1347,7 @@ function MakeReadable(props: { index: Rec; memberCount: number | null; onChanged
       let revision = num(sourcePage?.revision);
       if (sourcePage === null || revision === null) return stop("The index's sources could not be read.");
       if (sourcePage.continuation !== null && sourcePage.continuation !== undefined) {
-        return stop('The index has more source roots than one catalog page; add it to an index set with airkctl.');
+        return stop('The index has more source roots than one catalog page; add it to an index set with airk.');
       }
       const scope: ScopeAtom[] = arr(sourcePage.items)
         .map(itemOf)

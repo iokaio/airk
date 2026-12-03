@@ -59,7 +59,7 @@ def fixture(root, success, forced=False, two=False):
                      "service_lease_reacquired": True, "shutdown_completed": True})
         label = "stage-after" if success or number == 0 else "failure-stage-at-shutdown"
         put(folder / "commands" / (label + ".stdout"), status)
-        put(folder / "commands" / (label + ".command.json"), {"argv": ["airkctl", "--output", "json",
+        put(folder / "commands" / (label + ".command.json"), {"argv": ["airk", "--output", "json",
                     "--service-runtime-dir", control, "arbiter", "status-legacy"], "exit_code": 0})
         if label == "stage-after":
             links.append(put(folder / "lifetime-closure.json", {"group": number, "phases": phases[number],

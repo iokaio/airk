@@ -31,7 +31,7 @@ Paragraph with **bold**, *emphasis*, `literal <code>` and <script>unsafe()</scri
    - Keep source locations.
    - Check nullable fields.
 
-2. Run `airkctl help`.
+2. Run `airk help`.
 
 | Field | Meaning |
 | --- | --- |
@@ -49,7 +49,7 @@ printf '<script>literal</script>'
 '''
 
 def manifest():
-    native={'version':'1.8.35','cliCommands':{'help':'Usage: airkctl help [COMMAND]'},
+    native={'version':'1.8.35','cliCommands':{'help':'Usage: airk help [COMMAND]'},
             'helpRequestSchema':{'type':'object','properties':{'mode':{'anyOf':[{'enum':['lexical','vector']},{'type':'null'}]}},'required':['mode'],'additionalProperties':False},
             'tools':[{'name':'help','inputSchema':{'type':'object','properties':{'topic':{'type':'string'}}}}],
             'futureNative':{'unknown':[None,False,5]}}
@@ -84,7 +84,7 @@ class HelpSiteTests(unittest.TestCase):
             self.assertIn('complete article content',html);self.assertIn('nullable fields',html)
             self.assertIn('aria-describedby="search-count"',html);self.assertIn('role="status"',html)
             reference=(root/'reference.html').read_text()
-            for term in ('required','anyOf','null','lexical','vector','additionalProperties','Usage: airkctl help'):
+            for term in ('required','anyOf','null','lexical','vector','additionalProperties','Usage: airk help'):
                 self.assertIn(term,reference)
             self.assertNotIn('any</',reference)
     def test_authored_markdown_nested_lists_tables_duplicate_headings_and_safe_links(self):

@@ -55,7 +55,7 @@ improvement is possible, report when no real improvement remains.
   (`gather_context`, `search_passages`, `find_definition`,
   `find_identifier_occurrences`, `read_indexed_range`, `outline_file`,
   `list_indexed_files`), the CLI unchanged; scope configured per
-  connection (`airkctl agents connect --scope`, header `X-AIRK-Scope`),
+  connection (`airk agents connect --scope`, header `X-AIRK-Scope`),
   never chosen by the agent; the one passage assurance ("These passages
   are exact text taken from the files referenced. There is no need to
   read these ranges again."); the decline rule and refusal

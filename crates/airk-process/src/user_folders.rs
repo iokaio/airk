@@ -2,7 +2,7 @@
 //! Native per-user folders (split U84): the Windows Known Folders through
 //! the process token and the Unix passwd home, never inherited environment
 //! overrides. Moved from `airk-cli` `user_paths.rs` by
-//! `scripts/dev/split_u84b_user_folders.py`; shared by the service and `airkctl`.
+//! `scripts/dev/split_u84b_user_folders.py`; shared by the service and `airk`.
 use anyhow::{Context, Result, ensure};
 use std::{
     ffi::OsString,
@@ -166,8 +166,8 @@ pub fn home() -> Result<PathBuf> {
 
 /// The fixed per-user I4 install pointer (`docs/split/contracts.md` §5.2):
 /// native folders, never inherited `HOME`, `XDG_*` or `LOCALAPPDATA`
-/// overrides. The setup role writes it; `airkctl` and later installers read
-/// it. Moved from `airkctl` `install.rs` (split Phase 7) so both share one
+/// overrides. The setup role writes it; `airk` and later installers read
+/// it. Moved from `airk` `install.rs` (split Phase 7) so both share one
 /// definition.
 pub fn install_pointer() -> Result<PathBuf> {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]

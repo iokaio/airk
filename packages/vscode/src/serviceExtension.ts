@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Composition root of the split extension (plan §8, §10.3). The extension
-//! reaches the AIRK Service only through the verified `airkctl` (I2) found by
+//! reaches the AIRK Service only through the verified `airk` (I2) found by
 //! the install pointer (I4). It ships no native runtime. An explicit user choice may acquire and run
 //! the verified official installer; management lives in the admin
-//! pages (`airkctl admin open`).
+//! pages (`airk open`).
 import * as vscode from 'vscode';
 import * as path from 'node:path';
 import * as os from 'node:os';
@@ -209,7 +209,7 @@ class SplitExtension implements vscode.Disposable {
      * pre-split stdio AIRK entries (for example `airk-launcher.exe … mcp`)
      * whose folder has no index in the service, and record them. They can never
      * be served: the service is HTTP only. HTTP entries are left to
-     * `airkctl agents`. */
+     * `airk agents`. */
     private stdioRetired?: Promise<void>;
     retireStdioEntries(): Promise<void> {
         if (!vscode.workspace.isTrusted || !vscode.workspace.getConfiguration('airk').get<boolean>('mcp.registrationEnabled', true)) { return Promise.resolve(); }
@@ -403,7 +403,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         enableNativeExecution: async () => { await vscode.workspace.getConfiguration('airk').update('runtime.nativeExecution', true, vscode.ConfigurationTarget.Global); await extension.start(); },
         manageWorkspaceTrust: () => vscode.commands.executeCommand('workbench.trust.manage'),
         showExtensionOutput: () => extension.output.show(false),
-        // Agent connections through `airkctl agents …`.
+        // Agent connections through `airk agents …`.
         httpCredential: input => inputCredential(extension.airkctl, input),
         setupAgent: () => extension.connectAgent(),
         reconnectAgents: () => extension.reconnectAgents(),

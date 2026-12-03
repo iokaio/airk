@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Owner-private bounded record files (split U90): the HTTPS identity,
 //! credential and trust records and their locks, read and written with the
-//! same checks by the service and by `airkctl`'s offline recovery (U75).
+//! same checks by the service and by `airk`'s offline recovery (U75).
 //! Moved from `airk-cli` (`http_endpoint.rs`, `http_endpoint/rotation.rs`;
 //! the regular-file check from `install_files`) by
 //! `scripts/dev/split_u90b_cert_trust.py`.

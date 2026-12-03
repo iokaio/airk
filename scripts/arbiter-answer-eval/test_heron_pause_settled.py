@@ -36,7 +36,7 @@ class RetiredWork(unittest.TestCase):
     def test_actor_transport_can_differ_from_the_measured_product_hook_profile(self):
         folder = Path("measure")
         work = folder / "work"
-        control, cli = Path("control"), Path("airkctl")
+        control, cli = Path("control"), Path("airk")
         pub = {"binding": "b", "ok": True, "profile": "small-map", "publication": "p", "revision": "p"}
         hooks = {"control": str(control), "airkctl": str(cli), "profile": "small-map", "fixture_publication": pub}
         row = {"task": "a", "arm": "small-map", "runner_exit": 0, "completed": True, "cost_usd": 0.25, "graded": False}

@@ -373,8 +373,7 @@ RUN groupadd --gid 10001 airk && useradd --uid 10001 --gid airk --home-dir /data
     && chown airk:airk /data
 COPY --from=build /build/out/runtime /usr/lib/airk
 COPY --from=build /build/out/airk-container /usr/local/bin/airk-container
-RUN ln -s /usr/lib/airk/airk /usr/local/bin/airk \
-    && ln -s /usr/lib/airk/airkctl /usr/local/bin/airkctl
+RUN ln -s /usr/lib/airk/airk /usr/local/bin/airk
 COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md /usr/share/licenses/airk/
 USER 10001:10001
 ENV XDG_DATA_HOME=/data/share XDG_STATE_HOME=/data/state XDG_CONFIG_HOME=/data/config XDG_CACHE_HOME=/data/cache

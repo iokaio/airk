@@ -10,11 +10,11 @@ U82; [contracts](../../../../docs/split/contracts.md) §5.5–§5.7).
 The private roles of the signed `airk` image that install, repair, upgrade
 and remove an AIRK Service installation (U33: no third executable):
 
-- `airk __airk_role setup --operation <absolute path> [--plan | --prepare]`
+- `airksvc __airk_role setup --operation <absolute path> [--plan | --prepare]`
   consumes one `airk-setup-operation/1` file and runs the §5.6 transaction.
-- `airk __airk_role service-login --install-id <32 hex>` is the entry the
+- `airksvc __airk_role service-login --install-id <32 hex>` is the entry the
   login registration starts.
-- `airk __airk_role setup --operation <original-operation-request.json>
+- `airksvc __airk_role setup --operation <original-operation-request.json>
   --seal-inno` seals finalized Inno EXE/DAT custody after native completion and
   wrapper PATH success. This Windows-only mode requires the original successful
   closed receipt, settled active owner and exact current I4 pair/root/image
@@ -62,13 +62,13 @@ complete mode from it with the same operation.
 
 | Wrapper | `requested_by` | Verified first | Layout (program-relative) | `PATH` |
 |---|---|---|---|---|
-| `installers/windows/airk-service.iss` | `inno` | pinned `airk.exe` digest | `bin\airkctl.exe`, `service\airk.exe`, `notices\` | user `PATH` entry, `user-path-owner.txt` |
-| `installers/linux/install.sh.in` | `install-sh` | pinned roster, inventory and `airk` digests; no links, hard links or special files | `bin/airkctl`, `service/airk`, `notices/`; signing `{platform: linux, signed: false, integrity: record-sha256}` | `~/.local/bin/airkctl` link when that folder exists, `airkctl-link-owner.txt` |
-| `installers/macos/Install AIRK.command.in` | `dmg` | the same digests and the `AIRK.app` Developer ID signature | `AIRK.app/Contents/MacOS/{airk,airkctl}`, `notices/` beside the bundle (the signed runtime seals `AIRK.app` before packaging), signing `{platform: macos, team_id}` | same as Linux |
+| `installers/windows/airk-service.iss` | `inno` | pinned `airk.exe` digest | `bin\airk.exe`, `service\airk.exe`, `notices\` | user `PATH` entry, `user-path-owner.txt` |
+| `installers/linux/install.sh.in` | `install-sh` | pinned roster, inventory and `airk` digests; no links, hard links or special files | `bin/airk`, `service/airk`, `notices/`; signing `{platform: linux, signed: false, integrity: record-sha256}` | `~/.local/bin/airk` link when that folder exists, `airkctl-link-owner.txt` |
+| `installers/macos/Install AIRK.command.in` | `dmg` | the same digests and the `AIRK.app` Developer ID signature | `AIRK.app/Contents/MacOS/{airk,airk}`, `notices/` beside the bundle (the signed runtime seals `AIRK.app` before packaging), signing `{platform: macos, team_id}` | same as Linux |
 
 The link receipt `airkctl-link-owner.txt` is three lines:
-`airk-airkctl-link/1`, the absolute `…/.local/bin/airkctl` link path, and its
-target (this installation's `airkctl`). No wrapper edits a shell startup file.
+`airk-airkctl-link/1`, the absolute `…/.local/bin/airk` link path, and its
+target (this installation's `airk`). No wrapper edits a shell startup file.
 
 Admin asset digests (I4 `admin_assets`) frame every embedded asset in name
 order with `airk_core::identity::framed_digest`: `inventory_sha256` over
@@ -268,7 +268,7 @@ at the same path is never adopted as the original root.
   60.25 s with margin; service_runtime CONTRACT.md "Stop and upgrade wait"). First, when installed images
   exist and the step places or removes files, setup writes the I4
   replacement notice (`replacing.json` beside the pointer, ten minutes) so
-  editor windows end their `airkctl` sessions; the notice stays through
+  editor windows end their `airk` sessions; the notice stays through
   placement and is removed when the receipt closes (complete or failed).
   Before placement or removal,
   every process running exactly an installed image (except this one) must
@@ -291,11 +291,11 @@ at the same path is never adopted as the original root.
   VS Code first (a closed editor cannot be observed). The Unix installers stop
   at the `--prepare` refusal.
 - `verify_placement`: every inventory file matches size and SHA-256; version
-  equals this `airk`; the placed `airkctl --version` reports the same
+  equals this `airk`; the placed `airk --version` reports the same
   version; admin digests equal the embedded bundle's; the inventory names a
   signing identity (`payload_unsigned` otherwise) and both placed images pass
   the I4 readers' signature check (`airk_process::signature::verify`, the one
-  implementation `airkctl` uses: Windows Authenticode / macOS `codesign`
+  implementation `airk` uses: Windows Authenticode / macOS `codesign`
   against the C10 identity, Linux digest only); a refusal keeps its code
   (`signature_unverified`, `signing_identity_mismatch`,
   `signing_platform_mismatch`).
@@ -311,7 +311,7 @@ at the same path is never adopted as the original root.
   macOS uses the exact placed I4 bundle's SMAppService adapter described below;
   approval requirements and refusals are reported. A failure is recorded
   (`login_failed`) and makes completion unsuccessful.
-- `start`: the installed `airkctl --output json service start` (U94, one
+- `start`: the installed `airk --output json service start` (U94, one
   start implementation). A failure is recorded and reported when the receipt
   closes (`service_not_healthy`, non-zero exit), never hidden.
 - `retire_legacy_trust` (local trust plan C, 23 November 2026; phase
@@ -340,11 +340,11 @@ at the same path is never adopted as the original root.
   reason as a leftover and keeps the CA and receipt; it never fails setup.
 - Removals: owned login registration, the legacy trust retirement above and the
   pointer (only when it names this installation) and the record. On macOS
-  and Linux, where `airkctl service uninstall` is the uninstaller, the
+  and Linux, where `airk service uninstall` is the uninstaller, the
   `record_removed` step also deletes the placed files: each inventory file
   that still matches its size and SHA-256, then the inventory (matching the
   operation's digest), then the running `airk` last; the link named by
-  `airkctl-link-owner.txt` only while it points at this `airkctl`, then the
+  `airkctl-link-owner.txt` only while it points at this `airk`, then the
   receipt; then the folders left empty and the program folder. A changed or
   foreign file is left and listed as a leftover (`plan::program_removal`,
   `plan::owned_link`, `plan::link_action`). An interruption after the running
@@ -377,9 +377,9 @@ ownership remains explicit preserved leftovers, as detailed below.
 (`service_locations::adopt`); `service-detached` and `record-error` adopt them
 when their control root is the record's `locations.state`
 (`service_locations::adopt_for_control`). The log rings of that control root
-are then in `locations.logs`, and `airkctl service logs` reads them there
+are then in `locations.logs`, and `airk service logs` reads them there
 (`airkctl::logs::locate`). State is the control root; data roots are chosen
-per registration by the client (`airkctl` defaults them to `locations.data`;
+per registration by the client (`airk` defaults them to `locations.data`;
 AIRK Admin to a folder named after the collection inside it);
 the service derives no cache folder. `service-foreground` adopts nothing.
 
@@ -541,7 +541,7 @@ each other's process-local numeric HANDLE rendezvous.
 Inno NativeComplete seals finalized EXE and DAT custody immediately after
 PairPublished and before login registration or StartRequested. This pending
 writer requires the typed active owner, identical original operation and
-published candidate, unchanged roots, the placed `airk`/`airkctl` digests and
+published candidate, unchanged roots, the placed `airksvc`/`airk` digests and
 sizes equal to the I4 record, the full payload inventory and actual C10 proofs
 (no `airk-runtime.json` is read).
 Ordinary and candidate-continuation startup both require the matching private
@@ -575,8 +575,8 @@ placements do not remove live macOS or Linux recovery duties.
 ## CLI aliases (1.9.0)
 
 The native setup owner manages a convenience alias while the native executable
-remains airkctl. Unix wrappers exec the absolute installed client with exact
-"$@" forwarding; Windows .cmd wrappers invoke canonical sibling airkctl.exe,
+remains airk. Unix wrappers exec the absolute installed client with exact
+"$@" forwarding; Windows .cmd wrappers invoke canonical sibling airk.exe,
 disable delayed expansion and preserve exit status, without CALL or another
 native executable. The existing airk-airkctl-link/1 receipt, parser and cleanup
 semantics remain unchanged. Portable packaging owns separate root convenience
@@ -587,7 +587,7 @@ slot. If rk conflicts, the user can choose another name or no alias. Unattended
 default selection uses the first available rk, rk1, ... rk9999 and refuses
 exhaustion. An explicitly selected conflicting name refuses without automatic
 renaming. Names contain 1..32 ASCII letters/digits/_/-, starting with a letter;
-airk, airkctl and Windows device names are reserved case-insensitively.
+airk, airk and Windows device names are reserved case-insensitively.
 Selection checks all PATH entries and the future alias directory; Windows also
 checks the captured PATHEXT variants plus .exe/.com/.bat/.cmd. Current owned
 slots are exempt only through the original admitted installation/receipt.
@@ -671,7 +671,7 @@ and a `cli_alias_path_skipped` reason. AliasProbe keeps its existing scalar
 output and remains a preview. Older intents without this map decode with
 an empty map.
 
-A new `airkctl service setup --portable --skip-path-alias-check` operation,
+A new `airk service setup --portable --skip-path-alias-check` operation,
 including an upgrade of an existing portable installation, binds the
 opt-out to the original private operation and records
 `cli_alias_path_check_skipped` in the main receipt. Portable setup offers

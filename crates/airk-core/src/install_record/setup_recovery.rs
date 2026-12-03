@@ -256,7 +256,16 @@ impl RetainedInstallation {
             return Err(Refusal::UnknownSchema);
         }
         SetupOperation::decode(&canonical(&self.operation), self.operation.created_unix_ms)?;
-        self.installation.validate()?;
+        match self.installation.validate() {
+            Ok(()) => {}
+            Err(Refusal::UnknownSchema) => {
+                InstallRecord::decode_predecessor(
+                    &canonical(&self.installation.record),
+                    &self.installation.pointer,
+                )?;
+            }
+            Err(refusal) => return Err(refusal),
+        }
         self.roots.validate(matches!(
             self.installation.record.signing,
             super::Signing::Windows { .. }

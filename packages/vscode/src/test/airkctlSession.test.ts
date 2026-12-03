@@ -77,7 +77,7 @@ test('session replies and events: reviewed frames decode; invalid events are ref
     assert.throws(() => decodeFrame({ id: '01'.repeat(16), outcome: { status: 'mystery' } }), SessionError);
 });
 test('token-returning and pipe-only commands are one-shots, never session requests (§3.8)', () => {
-    for (const argv of [['agents', 'credential', '--connection-id', 'x'], ['admin', 'url'], ['admin', 'open'], ['service', 'uninstall'], ['tools', 'shell'], ['service', 'rpc']]) {
+    for (const argv of [['agents', 'credential', '--connection-id', 'x'], ['admin', 'url'], ['open'], ['service', 'uninstall'], ['tools', 'shell'], ['service', 'rpc']]) {
         assert.equal(sessionRefuses(argv), true, argv.join(' '));
     }
     assert.equal(sessionRefuses(['tools', 'call', 'airk_search']), false);
@@ -110,7 +110,7 @@ class FakeChild extends EventEmitter implements SessionChild {
     send(value: unknown): void { const body = Buffer.from(JSON.stringify(value)); const head = Buffer.alloc(4); head.writeUInt32BE(body.length); this.stdout.write(Buffer.concat([head, body])); }
     kill(): boolean { this.signalCode = 'SIGTERM'; this.emit('exit'); return true; }
 }
-const IMAGE = { path: path.resolve('/opt/airk/bin/airkctl'), sha256: 'ab'.repeat(32), version: '1.9.0' };
+const IMAGE = { path: path.resolve('/opt/airk/bin/airk'), sha256: 'ab'.repeat(32), version: '1.9.0' };
 const hello = (request: Record<string, any>, overrides: Record<string, unknown> = {}) => ({ id: request.id, outcome: {
     status: 'hello', protocol: 2, version: '1.9.0', i2_contract: 1, capabilities: ['session/2', 'tools/1'], executable_sha256: IMAGE.sha256,
     service_instance: '0a'.repeat(16), window_id: '0b'.repeat(16), ...overrides } });

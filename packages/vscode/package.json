@@ -48,6 +48,7 @@
     "airk-update.json",
     "out/*.js",
     "out/workbench/index.js",
+    "out/workbench/export.js",
     "out/workbench/panel.js",
     "out/workbench/contracts.js",
     "out/workbench/model.js",
@@ -94,7 +95,7 @@
     "virtualWorkspaces": false,
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "AIRK runs airkctl and reads workspace files only after you trust the workspace. Until then it registers no MCP servers and runs no AIRK command."
+      "description": "AIRK runs airk and reads workspace files only after you trust the workspace. Until then it registers no MCP servers and runs no AIRK command."
     }
   },
   "contributes": {
@@ -151,7 +152,7 @@
           {
             "id": "airk.installServiceStep",
             "title": "Install AIRK Service",
-            "description": "This extension needs the separately installed AIRK Service; installing the extension never installs it.\n[Install AIRK Service](command:airk.downloadService)\nThen confirm it with `airkctl service status` and [Check again](command:airk.checkAgain).",
+            "description": "This extension needs the separately installed AIRK Service; installing the extension never installs it.\n[Install AIRK Service](command:airk.downloadService)\nThen confirm it with `airk service status` and [Check again](command:airk.checkAgain).",
             "media": {
               "image": "images/index-to-context.png",
               "altText": "AIRK Service indexes saved files on this computer."

@@ -187,10 +187,18 @@ pub(crate) fn lock() -> Result<PrivateLock> {
     )
 }
 
-/// The installation the pointer names, verified as the `airkctl` reader
+/// The installation the pointer names, verified as the `airk` reader
 /// verifies it (pointer, record and their relation); executables are not
 /// hashed here. `None` when no pointer exists.
 pub(crate) fn read_installation() -> Result<Option<Installed>> {
+    read_installation_at_pointer(false)
+}
+
+pub(super) fn read_installation_for_placement() -> Result<Option<Installed>> {
+    read_installation_at_pointer(true)
+}
+
+fn read_installation_at_pointer(detect_predecessor: bool) -> Result<Option<Installed>> {
     let path = pointer_path()?;
     if std::fs::symlink_metadata(&path).is_err() {
         return Ok(None);
@@ -200,16 +208,22 @@ pub(crate) fn read_installation() -> Result<Option<Installed>> {
         .context("install pointer disappeared")?;
     let pointer = InstallPointer::decode(&bytes)
         .map_err(|refusal| anyhow::anyhow!("installation_unverified: {}", refusal.code()))?;
-    let record = read_record(&pointer)?;
+    let record = read_record(&pointer, detect_predecessor)?;
     Ok(Some(Installed { pointer, record }))
 }
 
-fn read_record(pointer: &InstallPointer) -> Result<InstallRecord> {
+fn read_record(pointer: &InstallPointer, detect_predecessor: bool) -> Result<InstallRecord> {
     let program = PathBuf::from(&pointer.program);
     no_links(&program)?;
     let bytes = read_bounded(&program.join(&pointer.record), MAX_RECORD_BYTES, true)?;
-    InstallRecord::decode(&bytes, pointer)
-        .map_err(|refusal| anyhow::anyhow!("installation_unverified: {}", refusal.code()))
+    let record = InstallRecord::decode(&bytes, pointer).or_else(|refusal| {
+        if detect_predecessor && refusal == airk_core::install_record::Refusal::UnknownSchema {
+            InstallRecord::decode_predecessor(&bytes, pointer)
+        } else {
+            Err(refusal)
+        }
+    });
+    record.map_err(|refusal| anyhow::anyhow!("installation_unverified: {}", refusal.code()))
 }
 
 /// Write the pointer last, atomically (temporary file, rename, folder sync).
@@ -227,7 +241,7 @@ pub(crate) fn write_pointer(
 }
 
 /// Announce that setup replaces or removes the installed files (I4
-/// `ReplacementNotice`): editor windows release the installed `airkctl`.
+/// `ReplacementNotice`): editor windows release the installed `airk`.
 pub(crate) fn write_replacement_notice(notice: &ReplacementNotice) -> Result<()> {
     let folder = pointer_folder()?;
     airk_ipc::endpoint::prepare_root(&folder)?;

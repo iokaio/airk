@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explorer and Workbench evidence reads over the window session: each MCP
-//! `tools/call` becomes `airkctl tools call <tool> --args <json> --output json`
+//! `tools/call` becomes `airk tools call <tool> --args <json> --output json`
 //! with the reviewed selection named explicitly (plan §8.1 "All reads go
-//! through the airkctl session"). `tools call` prints the unchanged MCP result
+//! through the airk session"). `tools call` prints the unchanged MCP result
 //! envelope, so the Explorer keeps the complete native result (read parity).
 //! A read under the window search scope names no selection: while the window
 //! holds a W4 grant the session reads it with `selection: Window` and
@@ -60,7 +60,7 @@ export function evidenceSelection(spec: LaunchSpec, client: 'airk-explorer' | 'a
 }
 
 const object = (value: unknown): Record<string, unknown> | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-/** The native error code of a failed read: the `airkctl` error line, the
+/** The native error code of a failed read: the `airk` error line, the
  * printed result's `error.code`, or the code in an MCP error envelope's text. */
 export function readFailureCode(result: InvokeResult): string | undefined {
     if (result.error?.code) { return result.error.code; }
@@ -122,6 +122,6 @@ export class AirkctlToolSession implements ToolTransport {
         }
         const error = result.error;
         if (error?.retryable && /busy|overload|capacity/.test(error.code)) { throw new ToolCallError('overloaded', error.message, result); }
-        throw new ToolCallError('rpc', error ? `${error.code}: ${error.message}` : `airkctl tools call exited with ${result.class}`, result);
+        throw new ToolCallError('rpc', error ? `${error.code}: ${error.message}` : `airk tools call exited with ${result.class}`, result);
     }
 }

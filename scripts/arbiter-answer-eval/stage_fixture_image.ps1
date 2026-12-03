@@ -53,15 +53,15 @@ foreach ($name in $payload) {
 }
 New-Item -ItemType Directory $dir | Out-Null
 Assert-AirkCreatedOutput -Path $dir -Root $Base -ExpectedSid $ExpectedSid | Out-Null
-foreach ($name in @('airk-service-fixture.exe', 'airkctl.exe', 'images.json') + $payload) {
+foreach ($name in @('airk-service-fixture.exe', 'airk.exe', 'images.json') + $payload) {
     Assert-AirkOutputParent -Path "$dir\$name" -Root $Base -ExpectedSid $ExpectedSid | Out-Null
 }
 Copy-Item -LiteralPath $built -Destination "$dir\airk-service-fixture.exe"
-Copy-Item -LiteralPath "$Target\debug\airkctl.exe" -Destination "$dir\airkctl.exe"
+Copy-Item -LiteralPath "$Target\debug\airk.exe" -Destination "$dir\airk.exe"
 foreach ($name in $payload) {
     Copy-Item -LiteralPath "$stage\$name" -Destination "$dir\$name"
 }
-foreach ($name in @('airk-service-fixture.exe', 'airkctl.exe') + $payload) {
+foreach ($name in @('airk-service-fixture.exe', 'airk.exe') + $payload) {
     Assert-AirkCreatedOutput -Path "$dir\$name" -Root $Base -ExpectedSid $ExpectedSid | Out-Null
 }
 $images = [ordered]@{
@@ -76,9 +76,9 @@ $images = [ordered]@{
         log = $ImageLog
     }
     cli = [ordered]@{
-        image = [ordered]@{ path = "$dir\airkctl.exe"; sha256 = (Get-FileHash "$dir\airkctl.exe" -Algorithm SHA256).Hash.ToLower() }
-        built_from = "$Target\debug\airkctl.exe"
-        cargo = 'cargo build -p airkctl --bin airkctl --locked --offline --timings'; log = $CliLog
+        image = [ordered]@{ path = "$dir\airk.exe"; sha256 = (Get-FileHash "$dir\airk.exe" -Algorithm SHA256).Hash.ToLower() }
+        built_from = "$Target\debug\airk.exe"
+        cargo = 'cargo build -p airkctl --bin airk --locked --offline --timings'; log = $CliLog
     }
     cuda_runtime = [ordered]@{
         manifest_sha256 = (Get-FileHash "$dir\airk-cuda-runtime.json" -Algorithm SHA256).Hash.ToLower()

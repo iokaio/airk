@@ -272,7 +272,7 @@ def build(encoded, output, version, channel):
     reference += '<h2>CLI commands</h2><p>Exact help from the shipped parser; commands do not require VS Code.</p>'
     for command, value in sorted(manifest['cliCommands'].items()):
         text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
-        reference += '<details><summary><code>' + escape(command or 'airkctl') + '</code></summary><pre tabindex="0"><code>' + escape(text) + '</code></pre></details>'
+        reference += '<details><summary><code>' + escape(command or 'airk') + '</code></summary><pre tabindex="0"><code>' + escape(text) + '</code></pre></details>'
     reference += '<h2>Help request schema</h2><pre tabindex="0"><code>' + escape(json.dumps(manifest['helpRequestSchema'], ensure_ascii=False, indent=2)) + '</code></pre>'
     reference += '<h2>Complete tool catalog</h2><p>Each entry includes every native catalog field, input and output schema.</p>'
     for index, tool in enumerate(manifest['tools']):

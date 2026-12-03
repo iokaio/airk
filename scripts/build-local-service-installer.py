@@ -3,9 +3,9 @@
 
 Entry point: scripts/build-local-service-installer.ps1 -ForceBuild. Steps, stopping at the first
 failure: prerequisites; the admin bundle check (scripts/build-admin-assets.py: `npm ci` and
-`npm run check` in packages/admin); release `airk` (shipping inference) and lightweight `airkctl`,
+`npm run check` in packages/admin); release `airksvc` (shipping inference) and lightweight `airk`,
 both through build-service-runtime.py's one Cargo owner, with its verified static ORT inputs and
-airkctl dependency proof; the §9.5 staged layout (bin/, service/, notices/) with
+client Cargo dependency proof; the §9.5 staged layout (bin/, service/, notices/) with
 `payload-inventory.json` (airk-service-payload/1, setup_role CONTRACT.md); signing; the Inno
 script installers/windows/airk-service.iss; a receipt. Nothing is installed, started, trusted or
 published.
@@ -16,7 +16,7 @@ in this mode. Source, complete payload, static ORT and Admin closure must match
 this checkout. Fresh signed copies still pass the canonical post-sign import,
 model, metadata and complete-inventory checks; original pair bytes stay unchanged.
 
-Signing (U22, U70): scripts/local_signing.py signs fresh copies of `airk.exe` and `airkctl.exe`
+Signing (U22, U70): scripts/local_signing.py signs fresh copies of `airksvc.exe` and `airk.exe`
 (the staged images), the Inno uninstaller (ISCC's manual-signing first pass stops after writing
 it; the signed copy replaces it and ISCC runs again) and the outer installer EXE, each with an
 `airk-native-signing-local/1` receipt in the run folder. Without Azure CLI access to the
@@ -100,8 +100,8 @@ def prerequisites(iscc, *, consume=False):
 def stage(layout, airk, airkctl, version, signing, verified_notices=None, *, cuda=None):
     (layout / "bin").mkdir(parents=True)
     (layout / "service").mkdir()
-    shutil.copy2(airkctl, layout / "bin/airkctl.exe")
-    shutil.copy2(airk, layout / "service/airk.exe")
+    shutil.copy2(airkctl, layout / "bin/airk.exe")
+    shutil.copy2(airk, layout / "service/airksvc.exe")
     notices = layout / "notices"
     notices.mkdir()
     for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"):
@@ -117,7 +117,7 @@ def stage(layout, airk, airkctl, version, signing, verified_notices=None, *, cud
     files = {item.relative_to(layout).as_posix(): {"sha256": digest(item), "bytes": item.stat().st_size}
              for item in sorted(layout.rglob("*")) if item.is_file()}
     inventory = {"schema": INVENTORY_SCHEMA, "version": version, "channel": "stable", "target": TARGET,
-                 "executables": {"airkctl": "bin/airkctl.exe", "airk": "service/airk.exe"},
+                 "executables": {"airkctl": "bin/airk.exe", "airk": "service/airksvc.exe"},
                  "files": files, "admin_assets": admin_digests(), "signing": signing}
     (layout / "payload-inventory.json").write_text(json.dumps(inventory, indent=1) + "\n", encoding="utf-8")
     return inventory
@@ -151,8 +151,8 @@ def compile_installer(steps, iscc, layout, output, artifact, uninstallers=None, 
     definitions = {"AirkVersion": json.loads((layout / "payload-inventory.json").read_text())["version"],
                    "AirkPayload": layout, "AirkOutput": output, "AirkArtifact": artifact,
                    "AirkInventorySHA": digest(layout / "payload-inventory.json"),
-                   "AirkBinarySHA": digest(layout / "service/airk.exe"),
-                   "AirkCtlBinarySHA": digest(layout / "bin/airkctl.exe")}
+                   "AirkBinarySHA": digest(layout / "service/airksvc.exe"),
+                   "AirkCtlBinarySHA": digest(layout / "bin/airk.exe")}
     if uninstallers is not None:
         definitions["AirkUninstallers"] = uninstallers
     if any(any(char in str(value) for char in ("\r", "\n", '"')) for value in definitions.values()):
@@ -201,7 +201,7 @@ def verified_runtime(directory, version, source, static_inputs, admin_block, *, 
     directory = directory.resolve(strict=True)
     package = load_script("package-native")
     files, executables = package.validate_runtime(directory, version, TARGET, source, **({"cuda": cuda} if cuda is not None else {}))
-    if tuple(executables) != ("airk.exe", "airkctl.exe"):
+    if tuple(executables) != ("airksvc.exe", "airk.exe"):
         raise ValueError("Tested Windows runtime must contain its exact service/client pair")
     build = package.bounded_json(directory / "airk-build.json", 65_536)
     if build["static_ort"] != static_inputs or build["admin_assets"] != admin_block:
@@ -214,7 +214,7 @@ def runtime_input_receipt(verified):
     return {"directory": verified["directory"], "profile": verified["build"]["profile"],
             "source": verified["build"]["source"],
             "metadata": {name: files[name] for name in ("airk-install.json", "airk-runtime.json", "airk-build.json")},
-            "images": {name: files[name] for name in ("airk.exe", "airkctl.exe")}}
+            "images": {name: files[name] for name in ("airksvc.exe", "airk.exe")}}
 
 
 def main():
@@ -289,32 +289,32 @@ def main():
             pinned = verified_runtime(copied, version, source, static_inputs, admin_block, **({"cuda": cuda} if cuda is not None else {}))
             if pinned["files"] != consumed["files"] or pinned["build"] != consumed["build"]:
                 raise RuntimeError("Tested runtime changed while its private signing input was copied")
-            airk, airkctl = copied / "airk.exe", copied / "airkctl.exe"
+            airk, airkctl = copied / "airksvc.exe", copied / "airk.exe"
         layout = run / "layout"
         signing = None
         signer = None
         if not args.unsigned:
             signer = Signer(run, commit)
             steps.call("signing-client", signer.adapter.provision)
-            airk = steps.call("sign-airk", lambda: signer.sign("airk", airk, run / "signed/service/airk.exe"))
+            airk = steps.call("sign-airk", lambda: signer.sign("airk", airk, run / "signed/service/airksvc.exe"))
             airkctl = steps.call("sign-airkctl", lambda: signer.sign("airkctl", airkctl,
-                                                                     run / "signed/bin/airkctl.exe"))
+                                                                     run / "signed/bin/airk.exe"))
             signing = windows_signing()
         # Qualify the signed copies, through the same no-Cargo sealing owner as
         # the canonical runtime builder. Packaging never substitutes build-tree
         # executables after these import/model/identity observations.
         qualified = run / "qualified-runtime"
         qualified.mkdir()
-        shutil.copy2(airk, qualified / "airk.exe")
-        shutil.copy2(airkctl, qualified / "airkctl.exe")
+        shutil.copy2(airk, qualified / "airksvc.exe")
+        shutil.copy2(airkctl, qualified / "airk.exe")
         build = steps.call("runtime-qualification", lambda: runtime.qualify_staged_runtime(
             qualified, version, "windows", "x86_64", profile, source, static_inputs,
             admin_inventory, admin_block, **({"cuda": cuda} if cuda is not None else {})))
-        airk, airkctl = qualified / "airk.exe", qualified / "airkctl.exe"
+        airk, airkctl = qualified / "airksvc.exe", qualified / "airk.exe"
         inventory = steps.call("stage", lambda: stage(layout, airk, airkctl, version, signing,
                                                        verified_notices=qualified / "notices", **({"cuda": cuda} if cuda is not None else {})))
-        if (inventory["files"]["service/airk.exe"]["sha256"] != build["runtime"]["airk_sha256"]
-                or inventory["files"]["bin/airkctl.exe"]["sha256"] != build["runtime"]["airkctl_sha256"]
+        if (inventory["files"]["service/airksvc.exe"]["sha256"] != build["runtime"]["airk_sha256"]
+                or inventory["files"]["bin/airk.exe"]["sha256"] != build["runtime"]["airkctl_sha256"]
                 or inventory["admin_assets"] != {key: admin_block[key] for key in ("inventory_sha256", "bundle_sha256")}):
             raise RuntimeError("Installer layout differs from the qualified runtime")
         artifact = f"airk-service-{version}-{TARGET}-{'installer' if signing else 'UNSIGNED-installer'}"
@@ -343,7 +343,7 @@ def main():
                 raise RuntimeError("Tested runtime changed during installer packaging")
             if signer is not None and any(
                     signer.receipts[name]["source_sha256"] != consumed["files"][image]
-                    for name, image in (("airk", "airk.exe"), ("airkctl", "airkctl.exe"))):
+                    for name, image in (("airk", "airksvc.exe"), ("airkctl", "airk.exe"))):
                 raise RuntimeError("Signed inputs differ from the tested runtime images")
         if any(not (layout / name).is_file() or digest(layout / name) != row["sha256"]
                for name, row in inventory["files"].items()):

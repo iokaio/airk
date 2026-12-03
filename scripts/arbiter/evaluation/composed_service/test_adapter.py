@@ -23,7 +23,7 @@ def documents():
     pin = lambda name: {'path': str(root / name), 'sha256': 'a' * 64}
     plan = {'schema': 'airk.private.composed-execution-plan/1', 'adapter': 'airk.maintained.composed-service/1',
             'whole_phase_seconds': 600, 'resource_policy_input': pin('policy.json'),
-            'native_delivery_input': pin('budget.json'), 'allowed_native_images': [str(root / 'airkctl.exe')],
+            'native_delivery_input': pin('budget.json'), 'allowed_native_images': [str(root / 'airk.exe')],
             'steps': [{'kind': 'controller', 'request': {'kind': 'start', 'deadline_ms': 125000, 'args_file': str(root / 'request.json')}},
                       {'kind': 'controller', 'request': {'kind': 'finish'}}]}
     packet = {'adapter': 'airk.maintained.composed-service/1', 'whole_phase_seconds': 600,

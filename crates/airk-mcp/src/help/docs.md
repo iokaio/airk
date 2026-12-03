@@ -7,7 +7,7 @@ words: what is airk, overview, introduction, artifact indexing and retrieval ker
 
 AIRK is the Artifact Indexing and Retrieval Kernel. It builds a searchable local index of your code and documents, then gives you and your coding agent bounded, cited evidence with original file locations, hashes and the exact indexed revision. Your source files are only read, never changed.
 
-Everything runs on your machine: indexing, text search and semantic search use bundled models, and AIRK needs no cloud service or API key. One per-user service does the work. airkctl is the command-line client; the browser Admin, VS Code and coding agents all talk to that service.
+Everything runs on your machine: indexing, text search and semantic search use bundled models, and AIRK needs no cloud service or API key. One per-user service does the work. airk is the command-line client; the browser Admin, VS Code and coding agents all talk to that service.
 
 AIRK returns evidence. Your agent still does the reasoning and the editing. AIRK does not promise complete language understanding, live-file freshness or universal token savings.
 
@@ -49,7 +49,7 @@ The resident MCP connection offers exactly five tools:
 - trail_query: reads a bounded Workbench trail with witnesses, capture gaps and revisions.
 - read_work: reopens a saved Workbench decision, brief, review note or evidence reference. Loopback shows titles and citation metadata by default. The owner can enable text for local programs.
 
-The tools take no scope argument. An agent reads the scope its connection was configured with, else the default of its working folder; see scope-which-index. The older evidence operations are no longer MCP tools; see old-tools-gone. airkctl tools list shows the operations the CLI can call.
+The tools take no scope argument. An agent reads the scope its connection was configured with, else the default of its working folder; see scope-which-index. The older evidence operations are no longer MCP tools; see old-tools-gone. airk tools list shows the operations the CLI can call.
 
 ## old-tools-gone
 title: What happened to gather_context, search_passages and the other old tools?
@@ -57,13 +57,13 @@ words: gather_context, search_passages, find_definition, find_identifier_occurre
 
 Since 28 November 2026 these seven are no longer MCP tools: gather_context, search_passages, find_definition, find_identifier_occurrences, read_indexed_range, outline_file and list_indexed_files. An agent that calls one is refused as an unknown tool; there is no replacement notice. Agents use find_code and related_code instead.
 
-The operations still exist for people, in the CLI, Explorer, Workbench and Admin, and stay in the native catalog for airkctl tools call. Terminal commands that do the same jobs:
-- airkctl search: search indexed evidence
-- airkctl symbol: find definitions by exact name
-- airkctl refs: find textual uses of an identifier
-- airkctl read: read lines of an indexed file, with a citation
-- airkctl outline: a file's structure
-- airkctl files: list indexed files
+The operations still exist for people, in the CLI, Explorer, Workbench and Admin, and stay in the native catalog for airk tools call. Terminal commands that do the same jobs:
+- airk search: search indexed evidence
+- airk symbol: find definitions by exact name
+- airk refs: find textual uses of an identifier
+- airk read: read lines of an indexed file, with a citation
+- airk outline: a file's structure
+- airk files: list indexed files
 
 ## install-airk
 title: How do I install AIRK?
@@ -71,8 +71,8 @@ words: install, installation, download, installer, setup, get started, getting s
 
 1. Download the installer, or the manual ZIP, for your system from https://airk.ioka.io/index.html and verify the release digests and signatures.
 2. Run it. AIRK Service installs by itself. The VS Code extension is a separate, optional product; neither installs or updates the other silently.
-3. Open a fresh terminal so PATH changes apply. Run airkctl version --output json and airkctl service status --output json.
-4. Start the service on purpose with airkctl service start, then open Admin with airkctl admin open.
+3. Open a fresh terminal so PATH changes apply. Run airk version --output json and airk service status --output json.
+4. Start the service on purpose with airk service start, then open Admin with airk open.
 5. Create an index (see index-folder), then connect an agent (see connect-agent).
 
 The service, the CLI, Admin and standalone agents all work without VS Code.
@@ -92,13 +92,13 @@ On Linux and macOS --yes is an alias, a predecessor reset needs --acknowledge-re
 
 ## verify-install
 title: How do I check that AIRK installed correctly?
-words: verify install, check version, airkctl not found, command not found, path, rk, installation check, which version, terminal
+words: verify install, check version, airk not found, command not found, path, rk, installation check, which version, terminal
 
 Open a new terminal (an old one keeps its old PATH) and run:
-- airkctl version --output json: the CLI version, its contracts and the discovered installation.
-- airkctl service status --output json: whether the service is installed and running.
+- airk version --output json: the CLI version, its contracts and the discovered installation.
+- airk service status --output json: whether the service is installed and running.
 
-Neither command starts the service. If airkctl is not found, see how it resolves: Get-Command airkctl -All or where.exe airkctl on Windows. Setup may also offer the shortcut rk for airkctl and records the alias it chose in airkctl-aliases.txt; if you chose no alias, use airkctl. A version shown in Help or in the extension does not identify the installed service; these commands do.
+Neither command starts the service. If airk is not found, see how it resolves: Get-Command airk -All or where.exe airk on Windows. Setup may also offer the shortcut rk for airk and records the alias it chose in airkctl-aliases.txt; if you chose no alias, use airk. A version shown in Help or in the extension does not identify the installed service; these commands do.
 
 ## upgrade-airk
 title: How do I upgrade AIRK?
@@ -107,9 +107,9 @@ words: upgrade, update, new version, replace, reinstall, newer build, after upgr
 Run the matching installer, or the documented portable flow, for the new version. Update the VS Code extension separately; one product's update never installs or updates the other.
 
 After an upgrade:
-- Open a new terminal and run airkctl version --output json and airkctl service status.
-- The Windows installer repairs AIRK's Claude Code hooks for you. Elsewhere run airkctl agents hooks repair.
-- Run airkctl agents list. For an old entry (a token, a helper, an https:// address) run airkctl agents repair.
+- Open a new terminal and run airk version --output json and airk service status.
+- The Windows installer repairs AIRK's Claude Code hooks for you. Elsewhere run airk agents hooks repair.
+- Run airk agents list. For an old entry (a token, a helper, an https:// address) run airk agents repair.
 - Reload external agents that cached an older tool list.
 
 An interrupted or failed setup keeps recovery evidence. Do not delete installation files by hand.
@@ -118,20 +118,20 @@ An interrupted or failed setup keeps recovery evidence. Do not delete installati
 title: How do I uninstall AIRK?
 words: uninstall, remove airk, delete airk, purge, remove service, clean removal, keep indexes, purge indexes
 
-Run airkctl service uninstall --yes (without --yes it asks first). It stops the service, removes login startup, any certificate trust an older HTTPS build added, and the install pointer and record, then hands the work to setup. airkctl service status and the printed receipt report the outcome. On Windows, Settings > Apps > AIRK Service also removes the program files.
+Run airk service uninstall --yes (without --yes it asks first). It stops the service, removes login startup, any certificate trust an older HTTPS build added, and the install pointer and record, then hands the work to setup. airk service status and the printed receipt report the outcome. On Windows, Settings > Apps > AIRK Service also removes the program files.
 
-Index data, service state, cache and logs are kept unless you add --purge-indexes. Your source files are never touched. Before removing, airkctl service uninstall and the Windows installer take AIRK's own hook entries out of Claude Code's settings. Agent entries in files such as .mcp.json stay until you run airkctl agents remove.
+Index data, service state, cache and logs are kept unless you add --purge-indexes. Your source files are never touched. Before removing, airk service uninstall and the Windows installer take AIRK's own hook entries out of Claude Code's settings. Agent entries in files such as .mcp.json stay until you run airk agents remove.
 
 ## portable-setup
 title: How do I run AIRK without the installer?
 words: portable, zip, manual zip, no installer, portable setup, extract, service setup, resume setup, no vs code
 
 The manual ZIP is a verified native payload, not an installed service.
-1. Extract the complete matching pair of airk and airkctl with its inventory, and verify the release identity.
-2. Run the extracted airkctl service setup --portable --program ABSOLUTE_EXTRACTED_RUNTIME_FOLDER. Optional --data, --state, --cache and --logs paths are in airkctl service setup --help.
-3. Check with airkctl version and airkctl service status, then start the service with airkctl service start.
+1. Extract the complete matching pair of airksvc and airk with its inventory, and verify the release identity.
+2. Run the extracted airk service setup --portable --program ABSOLUTE_EXTRACTED_RUNTIME_FOLDER. Optional --data, --state, --cache and --logs paths are in airk service setup --help.
+3. Check with airk version and airk service status, then start the service with airk service start.
 
-Portable setup adds no PATH entry and no login startup, so call airkctl by its path. Never copy only one executable. To resume an interrupted setup run airkctl service setup --resume ABSOLUTE_ORIGINAL_PRIVATE_REQUEST; do not supply replacement paths. VS Code is not needed.
+Portable setup adds no PATH entry and no login startup, so call airk by its path. Never copy only one executable. To resume an interrupted setup run airk service setup --resume ABSOLUTE_ORIGINAL_PRIVATE_REQUEST; do not supply replacement paths. VS Code is not needed.
 
 Portable setup uses the native transaction without adding PATH or OS login startup.
 
@@ -141,25 +141,25 @@ words: service, airk.exe, resident process, daemon, background process, one proc
 
 Exactly one airk service per user and installation stays resident. Index owners, source watching, cleanup and local model inference run inside it, so there is no process per index or per agent. Stable, preview and custom installations each have their own service.
 
-airkctl is the client. Other AIRK processes are temporary: one airkctl session helper for each VS Code window, commands you type, installer steps and, at most, one isolated PDF parser. The airk program itself takes no commands. Agents and browser Admin connect straight to the service over loopback HTTP at 127.0.0.1.
+airk is the client. Other AIRK processes are temporary: one airk session helper for each VS Code window, commands you type, installer steps and, at most, one isolated PDF parser. The airksvc image owns the service. Agents and browser Admin connect straight to the service over loopback HTTP at 127.0.0.1.
 
 ## service-check
 title: How do I check that the service is running?
 words: service status, is it running, health, service health, check service, running, status, is airk up
 
-- airkctl service status: the installation, whether the service runs, a saved Stop, and any unfinished stop or restart. It never starts the service.
-- airkctl service health: exits nonzero unless the service is running and healthy.
-- airkctl status: the selected index's publication, freshness, coverage and job status.
+- airk service status: the installation, whether the service runs, a saved Stop, and any unfinished stop or restart. It never starts the service.
+- airk service health: exits nonzero unless the service is running and healthy.
+- airk index status: the selected index's publication, freshness, coverage and job status.
 
-A healthy service answers requests; that alone does not show that indexing is advancing. Use airkctl progress for that. If the service is down, see service-start-stop.
+A healthy service answers requests; that alone does not show that indexing is advancing. Use airk progress for that. If the service is down, see service-start-stop.
 
 ## service-start-stop
 title: How do I start, stop or restart the service?
 words: start service, stop service, restart service, saved stop, explicit stop, shutdown, restart airk, service not starting
 
-- airkctl service start: starts the installed service and waits until it is healthy. It also clears a saved Stop.
-- airkctl service stop: stops it and waits for the process to exit. The saved Stop keeps automatic starts off.
-- airkctl service restart: stop, wait, then start.
+- airk service start: starts the installed service and waits until it is healthy. It also clears a saved Stop.
+- airk service stop: stops it and waits for the process to exit. The saved Stop keeps automatic starts off.
+- airk service restart: stop, wait, then start.
 
 Ordinary online commands may start an exited service, but never one you stopped on purpose. Browser Admin cannot start a stopped service; start it from the CLI or VS Code, then reopen Admin. Never kill a guessed process id.
 
@@ -169,15 +169,15 @@ words: login startup, start at sign-in, autostart, start on boot, task scheduler
 
 Installing registers per-user login startup (Windows Task Scheduler, or a Linux user systemd unit) unless you turned it off. The service then runs without VS Code and starts again after a reboot. If the operating system refuses the registration, AIRK starts on demand and says why. Portable setup registers none, and macOS login registration is not available.
 
-On Windows: airkctl service login status, install or uninstall, or the Start at sign-in control on the Admin Service page. Turning it off is refused while the service itself was started at sign-in; stop the service first, then run airkctl service login uninstall.
+On Windows: airk service login status, install or uninstall, or the Start at sign-in control on the Admin Service page. Turning it off is refused while the service itself was started at sign-in; stop the service first, then run airk service login uninstall.
 
 ## service-logs
 title: Where do I find the service logs and files?
 words: logs, log files, diagnostic logs, error log, service logs, where is the log, inventory, locations, disk usage
 
-- airkctl service logs: recent diagnostic logs from the running service; options read all, raw or stopped-service logs from the local files.
+- airk service logs: recent diagnostic logs from the running service; options read all, raw or stopped-service logs from the local files.
 - Admin Logs page: the same logs in the browser.
-- airkctl service inventory: the program, data, state, cache and logs locations with their sizes. The Admin Storage page lists them too and can clean the cache or closed logs after showing the exact plan and asking you to type the location's path.
+- airk service inventory: the program, data, state, cache and logs locations with their sizes. The Admin Storage page lists them too and can clean the cache or closed logs after showing the exact plan and asking you to type the location's path.
 
 Raw logs can contain paths and error values; review them before sharing.
 
@@ -186,21 +186,21 @@ title: How do I index a folder?
 words: index a folder, create index, new index, index my project, add folder, register folder, index setup, library setup, first index, index my code
 
 Opening a folder does not index it. Choose one way:
-- Admin: airkctl admin open --page index-library --for-folder FOLDER, review the draft, then Create index.
+- Admin: airk open --page index-library --for-folder FOLDER, review the draft, then Create index.
 - VS Code: Indexes > Index library > Create an index for this folder.
-- CLI: from the folder, or with --root FOLDER, run airkctl library setup --name NAME. It prints a draft for review. Add --apply to apply it at once, or later run airkctl library setup-apply --draft-file FILE. Extra folders: --additional ALIAS=PATH. Watching: --watch on|off (on by default).
+- CLI: from the folder, or with --root FOLDER, run airk library setup --name NAME. It prints a draft for review. Add --apply to apply it at once, or later run airk library setup-apply --draft-file FILE. Extra folders: --additional ALIAS=PATH. Watching: --watch on|off (on by default).
 
-Setup also creates an index set named after the index, so agents and the Explorer can read it at once. If indexing has not started, queue it with airkctl index and follow it with airkctl progress (see index-progress).
+Setup also creates an index set named after the index, so agents and the Explorer can read it at once. If indexing has not started, queue it with airk index and follow it with airk progress (see index-progress).
 
 ## index-progress
 title: How do I see indexing progress and whether it finished?
 words: progress, indexing status, is it done, finished, how long, indexing progress, readiness, job, queued, percentage
 
-- airkctl progress: the running job's phase and counts, pending and queued jobs and the pause state.
-- airkctl status: the published revision, freshness, coverage and job status.
+- airk progress: the running job's phase and counts, pending and queued jobs and the pause state.
+- airk index status: the published revision, freshness, coverage and job status.
 - Admin Overview and Activity pages show the same, refreshed while work runs.
 
-A job that is accepted or pending is scheduled, not finished. Unknown totals stay unknown; AIRK does not invent a percentage. Text search can work before semantic (vector) work finishes. For one job use airkctl jobs get JOB_ID, which also has retry and cancel.
+A job that is accepted or pending is scheduled, not finished. Unknown totals stay unknown; AIRK does not invent a percentage. Text search can work before semantic (vector) work finishes. For one job use airk jobs get JOB_ID, which also has retry and cancel.
 
 ## index-what-indexed
 title: What gets indexed?
@@ -211,7 +211,7 @@ words: what is indexed, supported languages, file types, which files, coverage, 
 - Documents: Markdown, plain text, and text-layer PDF, DOCX, XLSX and PPTX.
 - Scanned PDFs and images only with explicit local OCR.
 
-Source ignores, scan limits, file-size limits, byte budgets and permanent exclusions can leave files out. A file count is not full coverage. Check one file with airkctl info PATH (language, size, extraction method, parse status) and list files with airkctl files [PREFIX].
+Source ignores, scan limits, file-size limits, byte budgets and permanent exclusions can leave files out. A file count is not full coverage. Check one file with airk info PATH (language, size, extraction method, parse status) and list files with airk files [PREFIX].
 
 ## index-documents
 title: Can AIRK index PDFs, Word files and spreadsheets?
@@ -219,7 +219,7 @@ words: pdf, docx, word, xlsx, excel, spreadsheet, pptx, powerpoint, ocr, scanned
 
 Yes, text-layer PDF, DOCX, XLSX and PPTX are read natively, with no Office installation needed. Excerpts keep the original document path. For PDF, DOCX and PPTX the line numbers are extracted-text lines inside a page, block or slide, not page numbers. Spreadsheet formulas are read from their cached values; macros are not run and nothing is recalculated.
 
-Scanned PDFs and images need explicit local OCR with provisioned assets; OCR text is marked as recognized, not original. Raising the index detail cannot recover text that is not there. airkctl facts lists requirements, dates, decisions and features found in documents.
+Scanned PDFs and images need explicit local OCR with provisioned assets; OCR text is marked as recognized, not original. Raising the index detail cannot recover text that is not there. airk facts lists requirements, dates, decisions and features found in documents.
 
 ## index-detail
 title: Which index detail level should I choose?
@@ -231,15 +231,15 @@ There are four levels:
 - balanced (Rich Structure): broader structure, document and table inventories and declaration continuity.
 - detailed: everything the adapters support.
 
-Richer levels cost more extraction time and storage. Look at the current choice with airkctl settings extraction_policy and change it in the Admin Index library; a change is not published until indexing finishes, so check airkctl status afterwards.
+Richer levels cost more extraction time and storage. Look at the current choice with airk settings extraction_policy and change it in the Admin Index library; a change is not published until indexing finishes, so check airk index status afterwards.
 
 ## index-watching
 title: How do I keep an index up to date after I edit files?
 words: watching, watch, auto update, keep current, fresh, stale index, source watcher, automatic indexing, manual watching
 
-- airkctl watch on: native source watching keeps the index current after edits.
-- airkctl watch off: nothing is indexed until you run airkctl index.
-- airkctl watch status: prints the watch status.
+- airk index watch on: native source watching keeps the index current after edits.
+- airk index watch off: nothing is indexed until you run airk index.
+- airk index watch status: prints the watch status.
 
 Watching enabled does not prove every folder is covered. Check watch status for a failure such as root_limit (a source-watcher traversal limit, not a full disk). Turning watching off does not cancel work that was already accepted. Ordinary source edits need ordinary indexing, never a repair or full rebuild.
 
@@ -247,19 +247,19 @@ Watching enabled does not prove every folder is covered. Check watch status for 
 title: How do I pause or resume indexing?
 words: pause, resume, stop indexing, cancel job, cancel indexing, paused, hold indexing, retry job
 
-- airkctl pause: pauses work for the project. It does not stop the service or delete data.
-- airkctl resume: resumes work paused with pause.
-- airkctl jobs cancel JOB_ID: cancels one pending or running job. airkctl jobs retry JOB_ID retries a failed job; airkctl jobs get JOB_ID prints its record.
+- airk index pause: pauses work for the project. It does not stop the service or delete data.
+- airk index resume: resumes work paused with pause.
+- airk jobs cancel JOB_ID: cancels one pending or running job. airk jobs retry JOB_ID retries a failed job; airk jobs get JOB_ID prints its record.
 
-Pause, watch off, canceling a job and stopping the service are four different things. Take the job id from airkctl progress. The Admin Activity page offers the same retry and cancel controls.
+Pause, watch off, canceling a job and stopping the service are four different things. Take the job id from airk progress. The Admin Activity page offers the same retry and cancel controls.
 
 ## index-rebuild
 title: How do I rebuild or repair an index?
 words: rebuild, reindex, repair, full rebuild, index --full, corrupt index, start over, recreate index, inspect
 
-- airkctl index queues ordinary indexing. Run it after changing what is indexed or when watching is off.
-- airkctl index --full is not a shortcut: a full rebuild needs a reviewed maintenance preview and separate approval, and the command refuses an unreviewed one.
-- airkctl inspect queues an inspection of the index and its configuration.
+- airk index queues ordinary indexing. Run it after changing what is indexed or when watching is off.
+- airk index --full is not a shortcut: a full rebuild needs a reviewed maintenance preview and separate approval, and the command refuses an unreviewed one.
+- airk inspect queues an inspection of the index and its configuration.
 - Repair plans are guarded native previews (Admin Recovery page, or Explorer Service); review every preview page before running one.
 
 Do not delete index folders by hand. Your sources are never changed by a repair or rebuild.
@@ -270,18 +270,18 @@ words: exclude, exclusions, ignore, skip files, node_modules, permanent exclusio
 
 Permanent exclusions belong to one index. In the Explorer open Indexes > Index detail > Sources, select a source root, an exact file or a directory subtree, review the complete operation and apply it. A subtree also blocks future files under it. An exclusion wins over includes and ignore rules, and evidence already published for it is removed. Original files are untouched.
 
-Query filters such as airkctl search --exclude-path-prefix apply to that query only. Another index covering the same folder has its own policy.
+Query filters such as airk search --exclude-path-prefix apply to that query only. Another index covering the same folder has its own policy.
 
 ## index-sets
 title: What is an index set?
 words: index set, project set, group indexes, set create, memberships, combine indexes, list indexes, library list, library show
 
 An index set groups indexes under one name. Reading a set reads each member index whole. Setup creates a set named after a new index. Deleting a set keeps its indexes.
-- airkctl library list --kind indexes|projects|memberships|sources lists the catalog (projects are index sets).
-- airkctl library show --index ID or --set ID shows one entry.
-- airkctl library set-create --name NAME --index ID adds indexes; add --yes to apply the previewed change.
-- airkctl library set-rename and set-delete (set-delete needs --confirm with the set's name).
-- airkctl library describe --index ID|--set ID --text TEXT sets the description.
+- airk library list --kind indexes|projects|memberships|sources lists the catalog (projects are index sets).
+- airk library show --index ID or --set ID shows one entry.
+- airk library set-create --name NAME --index ID adds indexes; add --yes to apply the previewed change.
+- airk library set-rename and set-delete (set-delete needs --confirm with the set's name).
+- airk library describe --index ID|--set ID --text TEXT sets the description.
 
 An index that belongs to no set is not readable; Admin offers Make readable for it.
 
@@ -289,25 +289,25 @@ An index that belongs to no set is not readable; Admin offers Make readable for 
 title: How do I remove an index?
 words: remove index, delete index, retire index, drop index, stop tracking, unregister, free disk space
 
-Run airkctl library retire --index ID --confirm INDEX_NAME, which previews the change; add --yes to apply it. The Admin Index library asks you to type the index's name instead. Retiring stops tracking the index, and after its workers drain AIRK deletes the index files, usage ledger and saved settings it owns. Source files and shared models are kept. Interrupted cleanup resumes by itself.
+Run airk library retire --index ID --confirm INDEX_NAME, which previews the change; add --yes to apply it. The Admin Index library asks you to type the index's name instead. Retiring stops tracking the index, and after its workers drain AIRK deletes the index files, usage ledger and saved settings it owns. Source files and shared models are kept. Interrupted cleanup resumes by itself.
 
 ## search-modes
 title: How do I search by meaning instead of exact words?
-words: semantic search, vector, hybrid, lexical, search modes, conceptual search, airkctl search, embedding, similar code
+words: semantic search, vector, hybrid, lexical, search modes, conceptual search, airk search, embedding, similar code
 
-airkctl search QUERY searches indexed evidence; every result carries file, line and revision.
+airk search QUERY searches indexed evidence; every result carries file, line and revision.
 - --mode lexical: exact terms, joined with AND. Punctuation and quotes separate terms; quotes do not make a phrase. Order is stable, not by relevance.
 - --mode vector and --mode hybrid: similarity search for conceptual questions. They need the local model and selected vectors to be ready, and refuse rather than fall back when they are not.
 Without --mode the index's saved search policy applies.
 
-Other filters: --path-prefix, --language, --evidence-kind code|document|configuration|unknown, --limit. Querying never downloads a model; airkctl setup-model queues model setup on purpose. Semantic search uses the bundled MiniLM encoder, separate from the optional local model in model-what.
+Other filters: --path-prefix, --language, --evidence-kind code|document|configuration|unknown, --limit. Querying never downloads a model; airk setup-model queues model setup on purpose. Semantic search uses the bundled MiniLM encoder, separate from the optional local model in model-what.
 
 ## scope-which-index
 title: Which index does my agent read?
 words: scope, which index, agent scope, read scope, index set, default scope, workspace default, x-airk-scope, what can the agent see
 
 An agent never chooses its scope. Each read resolves it in this order:
-1. The scope written when you connected the agent (airkctl agents connect --scope NAME), stored as the X-AIRK-Scope header. A name resolves as an index set first, else an index.
+1. The scope written when you connected the agent (airk agents connect --scope NAME), stored as the X-AIRK-Scope header. A name resolves as an index set first, else an index.
 2. Otherwise the workspace default of the most specific stored folder that contains the client's open folder (the client's MCP roots tell AIRK which folder). Windows paths compare without case.
 3. Otherwise the call is refused scope_required.
 
@@ -317,18 +317,18 @@ Names resolve by id (idx_ or prj_), then exact name, then a unique case-insensit
 title: How do I set the default scope for a folder?
 words: scope default, workspace default, set scope, change scope, search scope, scope defaults, default index for folder
 
-- airkctl scope default --workspace ABSOLUTE_FOLDER --index ID --set ID sets the default of each --workspace folder (all options repeat). With no --index and no --set it clears the default.
-- airkctl scope defaults prints every stored default.
+- airk scope default --workspace ABSOLUTE_FOLDER --index ID --set ID sets the default of each --workspace folder (all options repeat). With no --index and no --set it clears the default.
+- airk scope defaults prints every stored default.
 
-The Explorer stores a window's applied search scope as the default of every folder in that window. Defaults persist across restarts and closed windows, and a change applies to the agent's next call without reconnecting. Run airkctl tools call --workspace FOLDER to see how an agent's call would resolve.
+The Explorer stores a window's applied search scope as the default of every folder in that window. Defaults persist across restarts and closed windows, and a change applies to the agent's next call without reconnecting. Run airk tools call --workspace FOLDER to see how an agent's call would resolve.
 
 ## scope-required
 title: Why is a read refused with scope_required or scope_refused?
 words: scope_required, scope required, scope_refused, scope_name_unknown, scope_name_ambiguous, no scope, read refused, refused read
 
-scope_required: the connection has no configured scope and its folder has no stored default. Reconnect with airkctl agents connect --client claude|codex|vscode --scope NAME, or set a default with airkctl scope default (see scope-default).
+scope_required: the connection has no configured scope and its folder has no stored default. Reconnect with airk agents connect --client claude|codex|vscode --scope NAME, or set a default with airk scope default (see scope-default).
 
-scope_name_unknown or scope_name_ambiguous: the configured name matched no index or index set, or more than one. Use the exact id (idx_... or prj_...); airkctl library list shows them.
+scope_name_unknown or scope_name_ambiguous: the configured name matched no index or index set, or more than one. Use the exact id (idx_... or prj_...); airk library list shows them.
 
 scope_refused: the requested path is outside the connection's scope. AIRK never widens or switches the scope by itself.
 
@@ -337,7 +337,7 @@ title: How do I connect Claude Code, Codex or VS Code to AIRK?
 words: connect agent, connect claude code, connect codex, connect vs code, copilot, agents connect, mcp setup, add airk to claude, enable airk, register mcp
 
 Start the service and create an index first. Then run:
-airkctl agents connect --client claude|codex|vscode [--user] [--project FOLDER] [--scope NAME]
+airk agents connect --client claude|codex|vscode [--user] [--project-folder FOLDER] [--scope NAME]
 
 By default it writes the project's configuration file; --user writes the user-level file instead. --scope sets the index set or index the agent reads. The Explorer's Agents page has the same Connect button.
 
@@ -353,33 +353,33 @@ It writes only AIRK's entry: the endpoint URL (http://127.0.0.1:PORT/mcp), the h
 - VS Code and Copilot Chat: .vscode/mcp.json, entry servers.airk.
 - With --user: the user-level file of that client (for example ~/.claude.json or ~/.codex/config.toml).
 
-Other servers, comments, disabled states and policies are kept. For Claude Code, AIRK also registers its silent recording hooks in the user-level Claude settings. Recording hooks submit observations. The result reports refused edits beside the agent entry. airkctl agents list shows every AIRK entry it finds.
+Other servers, comments, disabled states and policies are kept. For Claude Code, AIRK also registers its silent recording hooks in the user-level Claude settings. Recording hooks submit observations. The result reports refused edits beside the agent entry. airk agents list shows every AIRK entry it finds.
 
 ## connect-manual
 title: How do I set up the agent connection by hand?
 words: manual setup, manual entry, copy entry, agents manual, edit config myself, set up manually, paste config
 
-Run airkctl agents manual --client claude|codex|vscode --project FOLDER --output json (add --user for the user-level file). It prints the exact file, its format and the complete entry without editing anything. Merge that entry into the file without replacing other settings. The Explorer and the Admin Agents page show the same text. Automatic setup can refuse a folder whose file and recovery copy cannot be protected; the manual entry is the way around that. Regenerate the entry if the service port changes (airkctl agents endpoint).
+Run airk agents manual --client claude|codex|vscode --project-folder FOLDER --output json (add --user for the user-level file). It prints the exact file, its format and the complete entry without editing anything. Merge that entry into the file without replacing other settings. The Explorer and the Admin Agents page show the same text. Automatic setup can refuse a folder whose file and recovery copy cannot be protected; the manual entry is the way around that. Regenerate the entry if the service port changes (airk agents endpoint).
 
 ## connect-repair
 title: My agent entry is old or broken. How do I fix it?
 words: repair, agents repair, broken entry, https entry, token, headershelper, wrong port, port changed, reconnect, agents list
 
-Run airkctl agents list (read-only) to classify AIRK's entries, then airkctl agents repair. Repair rewrites entries that name another endpoint, or that still carry legacy credential fields (Authorization, headersHelper, http_headers_helper, bearer_token_env_var), to the current URL-only form. An old https:// entry becomes the current http:// one. Both accept --project FOLDER (repeatable) and --no-user.
+Run airk agents list (read-only) to classify AIRK's entries, then airk agents repair. Repair rewrites entries that name another endpoint, or that still carry legacy credential fields (Authorization, headersHelper, http_headers_helper, bearer_token_env_var), to the current URL-only form. An old https:// entry becomes the current http:// one. Both accept --project-folder FOLDER (repeatable) and --no-user.
 
-airkctl agents endpoint prints the current URL; the port can change when the preferred one is taken. Afterward reload the client, and run airkctl agents hooks status for Claude Code's hooks.
+airk agents endpoint prints the current URL; the port can change when the preferred one is taken. Afterward reload the client, and run airk agents hooks status for Claude Code's hooks.
 
 ## connect-remove
 title: How do I remove AIRK from my agent's configuration?
 words: disconnect agent, remove agent, remove entry, agents remove, unplug, delete mcp entry, undo connect
 
-airkctl agents remove removes AIRK's entries. Narrow it with --project FOLDER, --no-user, or --entry with a complete entry copied from airkctl agents list; a target that changed since you listed it is refused. The Explorer's Agents page also removes an agent. Other servers and settings stay. Claude Code's hooks are separate: use airkctl agents hooks remove (see hooks-remove).
+airk agents remove removes AIRK's entries. Narrow it with --project-folder FOLDER, --no-user, or --entry with a complete entry copied from airk agents list; a target that changed since you listed it is refused. The Explorer's Agents page also removes an agent. Other servers and settings stay. Claude Code's hooks are separate: use airk agents hooks remove (see hooks-remove).
 
 ## agent-endpoint
 title: What is the MCP endpoint, and does it need a token?
 words: endpoint, mcp endpoint, url, port, token, authentication, authorization header, http, https, certificate, loopback, 127.0.0.1
 
-Agents connect to http://127.0.0.1:PORT/mcp. It is plain HTTP on the loopback address only, so there is no certificate and no AIRK certificate-trust step. The port can differ from run to run if the preferred one is busy; airkctl agents endpoint prints the live URL.
+Agents connect to http://127.0.0.1:PORT/mcp. It is plain HTTP on the loopback address only, so there is no certificate and no AIRK certificate-trust step. The port can differ from run to run if the preferred one is busy; airk agents endpoint prints the live URL.
 
 It takes no token. Any Authorization header is ignored, and any local process that can reach 127.0.0.1 can read every index of this installation. Host and Origin checks guard it against web pages. An agent needs the service running; a saved entry does not start it.
 
@@ -399,21 +399,21 @@ The budget follows the index size: under 500 files 1,000 tokens; under 5,000 fil
 
 ## map-cli
 title: How do I see the session map myself?
-words: airkctl map, show map, preview map, print map, map command, what will the agent get
+words: airk map, show map, preview map, print map, map command, what will the agent get
 
-Enable tools.map.enabled in Agent settings. Open Check related locations in Workbench Help for impact guidance. To read the map on demand, run airkctl map from the indexed folder or with --root FOLDER. Use --focus full|components|testing to choose what it covers. Use --output json for the complete result. The native operation is airk_session_map.
+Enable tools.map.enabled in Agent settings. Open Check related locations in Workbench Help for impact guidance. To read the map on demand, run airk map from the indexed folder or with --root FOLDER. Use --focus full|components|testing to choose what it covers. Use --output json for the complete result. The native operation is airk_session_map.
 
 ## tests-after-edit
 title: What does my agent get after it edits a file?
 words: covering tests, tests after edit, run tests, which tests, after edit, edit hook, test command, posttooluse, tests that cover, test hint after read
 
-The edit hook submits an observation and exits without output. To look up verification tests after an edit, enable tools.coveringTests.enabled in Agent settings and call airkctl tests PATH. The result identifies the relationship and includes available commands. AIRK runs no tests.
+The edit hook submits an observation and exits without output. To look up verification tests after an edit, enable tools.coveringTests.enabled in Agent settings and call airk tests PATH. The result identifies the relationship and includes available commands. AIRK runs no tests.
 
 ## tests-cli
 title: How do I find the tests that cover a file or a symbol?
-words: airkctl tests, covering tests, which tests cover, tests for a file, tests for a function, test command, find tests, test links
+words: airk tests, covering tests, which tests cover, tests for a file, tests for a function, test command, find tests, test links
 
-Enable tools.coveringTests.enabled in Agent settings. Use the Workbench Impact guide to inspect test evidence, or run airkctl tests PATH [--symbol NAME], where PATH is the collection-relative path of an indexed file and --symbol narrows the links to one name the file defines. The reply gives:
+Enable tools.coveringTests.enabled in Agent settings. Use the Workbench Impact guide to inspect test evidence, or run airk tests PATH [--symbol NAME], where PATH is the collection-relative path of an indexed file and --symbol narrows the links to one name the file defines. The reply gives:
 - role: source, test, configuration, build or document;
 - links: at most 8 test files, strongest first, each with evidence (reference, mention or naming), confidence (high, medium or low), the names it uses and up to 6 test definitions;
 - commands: one per selector, with a trust label (verified, consistent or catalog), the project file and the test files it selects;
@@ -426,7 +426,7 @@ title: Why does AIRK not find tests for my code?
 words: no tests found, tests not found, test link missing, covering tests empty, tests not linked, test not detected, no covering tests
 
 Common reasons:
-- The file is not indexed (check airkctl info PATH), or it is itself a test file; a test file is never its own target.
+- The file is not indexed (check airk info PATH), or it is itself a test file; a test file is never its own target.
 - Its language has no test convention in AIRK's test catalog; the reply's note gives the reason.
 - Linking uses names of 3 or more characters and skips very common ones such as new, default, main, test, run, get, set, init and Config. See covering.minName and covering.commonNames.
 - Reading is static. A test that reaches the code through HTTP, reflection or generated clients is not seen.
@@ -469,9 +469,9 @@ A concise reply is at most 8 KiB and the work stops at 5 seconds, then says limi
 
 ## find-cli
 title: How do I run find_code from the terminal?
-words: airkctl find, find command, cli find, search definition, terminal find, find from cli
+words: airk find, find command, cli find, search definition, terminal find, find from cli
 
-Run airkctl find QUERY [--kind definition|uses|text] [--path PREFIX] [--limit N] [--detail] from the indexed folder, or with --root FOLDER. Add --output json for the complete reply. --reply-detail lean|rich changes the presentation. It returns the same reply an agent gets from find_code, including the live check of each location. Limit defaults and maximums come from the agent settings.
+Run airk find QUERY [--kind definition|uses|text] [--path PREFIX] [--limit N] [--detail] from the indexed folder, or with --root FOLDER. Add --output json for the complete reply. --reply-detail lean|rich changes the presentation. It returns the same reply an agent gets from find_code, including the live check of each location. Limit defaults and maximums come from the agent settings.
 
 ## related-code-what
 title: What does related_code do?
@@ -495,9 +495,9 @@ When the local model is ready and there are enough candidates the reply's order 
 
 ## related-cli
 title: How do I run related_code from the terminal?
-words: airkctl related, related command, cli related, change impact cli, trace from cli, related from terminal
+words: airk related, related command, cli related, change impact cli, trace from cli, related from terminal
 
-Run airkctl related TARGET, or airkctl related --change "what to change", with optional --purpose change|trace, --deadline-ms N and --detail. Run it from the indexed folder or add --root FOLDER, and use --output json for the complete reply. It returns what an agent gets from related_code.
+Run airk related TARGET, or airk related --change "what to change", with optional --purpose change|trace, --deadline-ms N and --detail. Run it from the indexed folder or add --root FOLDER, and use --output json for the complete reply. It returns what an agent gets from related_code.
 
 ## reply-live
 title: What do current, moved and dropped mean in results?
@@ -525,7 +525,7 @@ found, nothing_found and not_indexed are answers, not failures. nothing_found sa
 Errors are typed: {"error":{"code","message"}} in an error tool result.
 - invalid_input: a field out of bounds, or both or neither of target and change.
 - scope_refused: the existing scope refusal.
-- index_unavailable: no current publication yet; check airkctl status.
+- index_unavailable: no current publication yet; check airk index status.
 
 ## help-airk-help
 title: What is airk_help and how do I use it?
@@ -537,14 +537,14 @@ Ask airk_help a plain question. The response includes ranked guide IDs, titles a
 title: How do I read AIRK help myself?
 words: help, help command, cli help, --help, documentation, reference, where is the manual, command help
 
-- airkctl --help, or airkctl COMMAND --help, prints the exact flags of this build's parser.
-- airkctl tools call airk_help --args '{"question":"how do I install the hooks?"}' asks these documents.
+- airk --help, or airk COMMAND --help, prints the exact flags of this build's parser.
+- airk tools call airk_help --args '{"question":"how do I install the hooks?"}' asks these documents.
 - Admin's Help page and the Explorer's Help screen are bundled and work offline.
-- docs/cli-reference.md in the source holds every airkctl command and its help text.
+- docs/cli-reference.md in the source holds every airk command and its help text.
 
 ## hooks-what
 title: What are AIRK's hooks?
-words: hooks, claude code hooks, hook, airkctl hook, hook claude-code, hook adapter, events, what are hooks, sessionstart, posttooluse
+words: hooks, claude code hooks, hook, airk hook, hook claude-code, hook adapter, events, what are hooks, sessionstart, posttooluse
 
 AIRK installs user-level hooks for Claude Code, Codex and Copilot. Each registered command reads a bounded event from standard input, submits an observation to the service, and exits 0 with empty stdout and stderr. The Copilot blocking pre-tool event stays unregistered.
 
@@ -566,7 +566,7 @@ Run `{{client}} agents hooks status` and inspect the reported client and event r
 title: How do I repair the hooks after an upgrade?
 words: repair hooks, hooks repair, hooks stale, hook path wrong, after upgrade, hooks not current, fix hooks, timeout change
 
-Run airkctl agents hooks repair. It rewrites AIRK's existing hook entries to the installed airkctl and the current hooks.timeoutSeconds values, and changes nothing where AIRK has no hooks, so it never adds hooks for someone who did not connect. The Windows installer runs it after every install or upgrade. The Linux and macOS installers do not yet, so run it yourself there. A refused or failed edit is reported and never fails an install or upgrade.
+Run airk agents hooks repair. It rewrites AIRK's existing hook entries to the installed airk and the current hooks.timeoutSeconds values, and changes nothing where AIRK has no hooks, so it never adds hooks for someone who did not connect. The Windows installer runs it after every install or upgrade. The Linux and macOS installers do not yet, so run it yourself there. A refused or failed edit is reported and never fails an install or upgrade.
 
 ## hooks-remove
 title: How do I remove the hooks?
@@ -602,7 +602,7 @@ Claude Code, Codex and Copilot have recording-only hook registrations. The regis
 title: How do I inspect recorded session evidence?
 words: sessions, trail query, session status, observer, run activity
 
-Use the Workbench trail for the current session's accepted observations. Read its capture level, witnesses and gaps. List retained sessions for an index with `airkctl agents sessions --index INDEX_ID`. Preview removal of one session's Activity with `--clear --session SESSION_ID`. Review the affected session, event count and snapshot before repeating the command with `--review REVIEW_ID` from the preview. A changed trail or scope requires a fresh preview. Removing the Activity records does not create or resend facts.
+Use the Workbench trail for the current session's accepted observations. Read its capture level, witnesses and gaps. List retained sessions for an index with `airk agents sessions --index INDEX_ID`. Preview removal of one session's Activity with `--clear --session SESSION_ID`. Review the affected session, event count and snapshot before repeating the command with `--review REVIEW_ID` from the preview. A changed trail or scope requires a fresh preview. Removing the Activity records does not create or resend facts.
 
 ## sessions-no-repeat
 title: Why does the agent not get the same fact twice?
@@ -622,7 +622,7 @@ Use Workbench Management to inspect local record and scoring policies. The Compo
 title: How do I change agent settings in Admin?
 words: admin agent settings, edit settings, change setting, apply changes, settings page, agent settings page, admin settings, tune agent
 
-1. Run airkctl admin open and choose Agent settings in the page list (it is a view of the Agents destination).
+1. Run airk open and choose Agent settings in the page list (it is a view of the Agents destination).
 2. Pick a section (Global, or a profile or repository section), then edit values. Each row shows its key, its description, its default and a Changed marker when the file stores a different value.
 3. Press Apply changes. Discard edits drops unsaved edits; Refresh reads the file again.
 
@@ -660,7 +660,7 @@ words: disable hook event, hook events, hooks.events, hook timeout, timeoutsecon
 
 Each event has a switch, all on by default: hooks.events.sessionStart, subagentStart, userPromptSubmit, preToolUse, postToolUse, preCompact and sessionEnd. A disabled event answers with the reason disabled.
 
-hooks.timeoutSeconds.* are the seconds Claude Code waits (5, 5, 3, 3, 10, 3, 3). They are global only and are written into Claude's settings by install or repair, so run airkctl agents hooks repair after changing one. hooks.deadlineMs.start (5,000), afterTool (3,000) and afterToolWithModel (8,000) are service-side: an addition not ready by then is dropped.
+hooks.timeoutSeconds.* are the seconds Claude Code waits (5, 5, 3, 3, 10, 3, 3). They are global only and are written into Claude's settings by install or repair, so run airk agents hooks repair after changing one. hooks.deadlineMs.start (5,000), afterTool (3,000) and afterToolWithModel (8,000) are service-side: an addition not ready by then is dropped.
 
 ## settings-map
 title: How do I change the session map?
@@ -732,7 +732,7 @@ Open Workbench Management → Local scoring for model availability, provider sta
 title: How do I turn on local scoring?
 words: enable model, local scoring, scoring status, optional Qwen, enable reranking, acquire model
 
-Open Workbench Management → Local scoring. Inspect the model offer, readiness and provider before any change. Choose Search reranking or Screen context selection independently, review the change and inspect the returned configuration revision. In the owner CLI, use `{{client}} workbench scoring status` for the same status. Read command="workbench scoring" for the current native acquisition and recovery commands. An unavailable or unsupported model leaves ordinary retrieval usable.
+Open Workbench Management → Local scoring. Inspect the model offer, readiness and provider before any change. Choose Search reranking or Screen context selection independently, review the change and inspect the returned configuration revision. In the owner CLI, use `{{client}} scoring status` for the same status. Read command="scoring" for the current native acquisition and recovery commands. An unavailable or unsupported model leaves ordinary retrieval usable.
 
 ## model-settings
 title: Which settings control local scoring?
@@ -750,7 +750,7 @@ Applying a search scope stores it as the default of every folder in that window 
 
 ## workbench-what
 title: What is the AIRK Workbench?
-words: workbench, open workbench, evidence plan, parse, sidebar, plan steps, slash files, evidence transcript, airkctl parse
+words: workbench, open workbench, evidence plan, parse, sidebar, plan steps, slash files, evidence transcript, airk parse
 
 The Workbench (v2) editor panel searches selected indexes and opens the cited result. Use AIRK: Open Workbench (v2), or Search Selection in Workbench (v2) from an editor. Its Help works with no project. Use the workbench-start and workbench-search guides for its current controls.
 
@@ -758,11 +758,11 @@ The earlier Workbench still appears in the secondary sidebar while its read-plan
 
 ## admin-what
 title: What is Admin and how do I open it?
-words: admin, browser admin, admin console, open admin, bookmark, help before setup, management ui, airkctl admin
+words: admin, browser admin, admin console, open admin, bookmark, help before setup, management ui, airk open
 
-Browser Admin manages the local AIRK service from its loopback address. Run airkctl admin open in a local graphical session. Use airkctl admin open --page help to open Help before selecting a project. Use command="admin open" for the complete page options.
+Browser Admin manages the local AIRK service from its loopback address. Run airk open in a local graphical session. Use airk open --page help to open Help before selecting a project. Use command="open" for the complete page options.
 
-airkctl admin url prints the local bookmark. airkctl admin open redeems a single-use browser entry proof and the service sets the local access cookie. The saved bookmark opens again while that browser retains its access. If the page asks you to reconnect, open it again through the CLI. The local service must be running.
+airk admin url prints the local bookmark. airk open redeems a single-use browser entry proof and the service sets the local access cookie. The saved bookmark opens again while that browser retains its access. If the page asks you to reconnect, open it again through the CLI. The local service must be running.
 
 ## admin-pages
 title: What pages does Admin have?
@@ -781,15 +781,15 @@ words: admin pages, admin overview, index library, activity, storage, recovery, 
 Every page keeps the complete native result under Complete result (JSON).
 
 ## cli-overview
-title: What can airkctl do?
-words: airkctl, cli, command line, commands, list of commands, rk, terminal, what commands exist
+title: What can airk do?
+words: airk, cli, command line, commands, list of commands, rk, terminal, what commands exist
 
-airkctl is the public command-line client; airk is only the service. List commands with airkctl --help and flags with airkctl COMMAND --help. Common global options: --output json|text, --root FOLDER (the project folder, default the current one), --service-project, --service-runtime-dir, --data-dir and --collection.
+airk is the public command-line client; airksvc is only the service. List commands with airk --help and flags with airk COMMAND --help. Common global options: --output json|text, --root FOLDER (the project folder, default the current one), --service-project, --service-runtime-dir, --data-dir and --collection.
 
 Groups: service (start, stop, status, logs), library (indexes and index sets), index, progress, status, watch, agents (connect, hooks, sessions, silence), scope, admin, arbiter, usage, the read commands (see cli-read-commands) and tools (list, help, call, shell). Keep complete --output json results when reporting a problem.
 
 ## cli-read-commands
-title: Which airkctl commands read the index?
+title: Which airk commands read the index?
 words: read commands, cli search, files, read, outline, symbol, refs, context, info, facts, imports, code-facts, relationships
 
 - search, files, read PATH --start-line N --end-line N, context PATH LINE, info PATH
@@ -801,9 +801,9 @@ References are textual occurrences and relationships are candidates, not resolve
 
 ## usage-report
 title: How do I see how much AIRK was used?
-words: usage, usage report, savings, statistics, how often used, calls, usage recording, airkctl usage, token savings
+words: usage, usage report, savings, statistics, how often used, calls, usage recording, airk usage, token savings
 
-Run airkctl usage report --days N (1 to 30) for json, csv or markdown, or open the Admin Usage page (1, 7, 14 or 30 days). Usage is recorded locally for the selected project. Query text and source content are not needed for the counters. Estimates are labeled as estimates and missing measurements stay unknown. airkctl usage policy shows the recording mode and retention.
+Run airk usage report --days N (1 to 30) for json, csv or markdown, or open the Admin Usage page (1, 7, 14 or 30 days). Usage is recorded locally for the selected project. Query text and source content are not needed for the counters. Estimates are labeled as estimates and missing measurements stay unknown. airk usage policy shows the recording mode and retention.
 
 Native report windows are 1..30 days; a 31-day request refuses rather than silently widening the window. Wide native totals remain decimal strings; missing measurements stay unknown.
 
@@ -819,11 +819,11 @@ What AIRK returns to your agent goes to that agent's provider under its own poli
 title: What does AIRK write, and where?
 words: files written, what does airk write, state folder, control folder, data folder, hook trace, session file, disk usage, private files
 
-- Index data, state, cache and logs in the service's own locations (airkctl service inventory lists them).
+- Index data, state, cache and logs in the service's own locations (airk service inventory lists them).
 - agent-settings.json, agent-sessions.json (fact ids, no prompt text), agent-silent-folders.json and, if you turn it on, agent-trace.jsonl, in the service's control folder.
 - AIRK's entry in your agent's configuration file, and Claude Code's hooks in your user-level settings.
 
-Nothing is written into your repositories by connect or the hooks, and source files are only read. airkctl service uninstall keeps data unless --purge-indexes is given.
+Nothing is written into your repositories by connect or the hooks, and source files are only read. airk service uninstall keeps data unless --purge-indexes is given.
 
 ## privacy-sources
 title: Does AIRK change my source files?
@@ -835,10 +835,10 @@ No. Sources are read-only to AIRK. Indexes are separate derived storage that can
 title: Why does the agent say my project is not indexed?
 words: not indexed, not_indexed, nothing found, no results, project not indexed, empty results, index missing, no index
 
-1. Run airkctl status in the project folder (or with --root FOLDER), and airkctl library list.
+1. Run airk index status in the project folder (or with --root FOLDER), and airk library list.
 2. No index for the folder: create one (index-folder). Opening a folder does not index it.
-3. An index exists but is empty: airkctl progress; run airkctl index if nothing is queued.
-4. The file is indexed? airkctl info PATH. Source ignores, limits and exclusions can leave files out.
+3. An index exists but is empty: airk progress; run airk index if nothing is queued.
+4. The file is indexed? airk info PATH. Source ignores, limits and exclusions can leave files out.
 5. Wrong scope: see scope-which-index; a path outside the scope is refused.
 
 not_indexed means the path filter names nothing indexed; nothing_found means the index holds no match.
@@ -847,22 +847,22 @@ not_indexed means the path filter names nothing indexed; nothing_found means the
 title: Why are results stale or missing my latest edit?
 words: stale results, out of date, latest edit missing, not updated, old results, changed file, index behind, moved line
 
-Results describe the last published index. find_code and related_code check each location against the current file and mark it moved or drop it (see reply-live). To bring the index up to date: airkctl watch status (turn watching on with airkctl watch on), or run airkctl index and follow airkctl progress. Check airkctl pause was not left on. AIRK keeps no change history: each location is checked against the file itself. Freshness in status is observed indexing progress, not proof that every current byte matches.
+Results describe the last published index. find_code and related_code check each location against the current file and mark it moved or drop it (see reply-live). To bring the index up to date: airk index watch status (turn watching on with airk index watch on), or run airk index and follow airk progress. Check airk index pause was not left on. AIRK keeps no change history: each location is checked against the file itself. Freshness in status is observed indexing progress, not proof that every current byte matches.
 
 ## ts-service-down
 title: The service is not running. What do I do?
 words: service not running, service down, cannot connect, connection refused, service stopped, no response, agent cannot connect, restart
 
-Run airkctl service status. Start it with airkctl service start; a saved Stop stays until you do. If it fails to start, read airkctl service logs and check for an old or mismatched installation (airkctl version --output json). A running agent may need a reconnect afterward, and the endpoint port can change (airkctl agents endpoint, then airkctl agents repair for old entries). Admin pages cannot start a stopped service.
+Run airk service status. Start it with airk service start; a saved Stop stays until you do. If it fails to start, read airk service logs and check for an old or mismatched installation (airk version --output json). A running agent may need a reconnect afterward, and the endpoint port can change (airk agents endpoint, then airk agents repair for old entries). Admin pages cannot start a stopped service.
 
 ## ts-agent-no-tools
 title: Why does my agent not show find_code and related_code?
 words: tools missing, agent no tools, mcp not loaded, tool not found, airk not connected, agent does not use airk, connection check, reload mcp
 
-1. airkctl agents list: is there an AIRK entry in the file your client reads (project or user)?
+1. airk agents list: is there an AIRK entry in the file your client reads (project or user)?
 2. The service must be running; a saved entry does not start it.
 3. Reload the entry in the client (Claude Code MCP reconnect, Codex restart, VS Code server restart) and complete its trust prompts.
-4. If the entry is old: airkctl agents repair.
+4. If the entry is old: airk agents repair.
 5. Reads need a scope: see scope-required.
 
 A client with a cached tool list may show old tools; reconnect it. The resident catalog offers find_code, related_code, airk_help, trail_query and read_work.
@@ -876,13 +876,13 @@ words: support, help me, report bug, issue, discord, community, contact, github 
 - Website: https://ioka.io/airk
 - Contribution guidance: https://github.com/iokaio/airk/blob/main/CONTRIBUTING.md
 
-Useful evidence: airkctl version --output json, airkctl service status --output json, the failing command with --output json and airkctl service logs. Review paths, excerpts, logs and share tokens before posting support evidence.
+Useful evidence: airk version --output json, airk service status --output json, the failing command with --output json and airk service logs. Review paths, excerpts, logs and share tokens before posting support evidence.
 
 ## index-health
 title: How do I tell whether an index is healthy and ready?
 words: index health, ready, readiness, not readable, publication, counts, semantic readiness, watcher failure, index status
 
-Read airkctl status (or airk_status through airkctl tools call) for the selected collection. Publication identity and file/chunk counts describe committed queryable evidence. Discovery readiness and semantic readiness are independent; lexical evidence may be useful while selected vectors are pending or partial.
+Read airk index status (or airk_status through airk tools call) for the selected collection. Publication identity and file/chunk counts describe committed queryable evidence. Discovery readiness and semantic readiness are independent; lexical evidence may be useful while selected vectors are pending or partial.
 An index with no index set can report not readable: no index set. Review its memberships in Explorer's Indexes > Search scope or in Admin before requesting evidence. Creating a set groups indexes; deleting that grouping keeps its member indexes and their data.
 Freshness watermarks, timestamps and failures describe observed source intent and indexing completion. A source watcher being enabled is not complete coverage: check watch.failure, including root_limit or unavailable roots.
 The work bundle reports the active or latest job, its phase and counters, queued jobs, pause state, the source watcher and the progress sample's age. A successful health response and a rising heartbeat do not prove that work is advancing; unknown totals stay unknown, and one stale sample does not prove a deadlock or corruption.
@@ -991,7 +991,7 @@ words: workbench records, retention settings, 90 days, keep until removed, saved
 
 In VS Code, open Workbench Management → Record settings and select the class. The default retention is 90 days for each class. Choose the keep-until-removed setting to retain that class until explicit removal. Read the effective policy and configuration revision before changing a setting.
 
-Use a saved reference to reopen a brief, decision, review note or selected excerpt. Check its saved revision and retention before citing it. To inspect or change recording and retention, run `{{client}} workbench records settings show`, then use `settings set` with the displayed revision and the exact record class. Inspect disclosure using the `settings disclosure` subcommand on that same private channel. An expired record is unavailable. A surviving reference can report that its target is moved, missing or unresolved. A locally retained excerpt gives evidence about its original revision only.
+Use a saved reference to reopen a brief, decision, review note or selected excerpt. Check its saved revision and retention before citing it. To inspect or change recording and retention, run `{{client}} records settings show`, then use `settings set` with the displayed revision and the exact record class. Inspect disclosure using the `settings disclosure` subcommand on that same private channel. An expired record is unavailable. A surviving reference can report that its target is moved, missing or unresolved. A locally retained excerpt gives evidence about its original revision only.
 
 A reader can identify the retained record and the evidence it carries, including expiry or unresolved references. Use the record handling controls when the current interface provides them.
 
@@ -1251,7 +1251,7 @@ words: briefs, open a saved brief and its exact citations
 
 ### Open a saved brief
 
-A pin is a draft selection. Open a retained brief in Records or with `{{client}} workbench brief open` and check each citation's revision.
+A pin is a draft selection. Open a retained brief in Records or with `{{client}} records show brief` and check each citation's revision.
 
 The saved brief opens and shows unresolved citations.
 
@@ -1265,7 +1265,7 @@ words: decisions, reopen a saved decision with its authority
 
 ### Open a saved decision
 
-Choose the record or run `{{client}} workbench decision open` with the cited ID and scope. Inspect the recorded owner, disposition and supporting evidence.
+Choose the record or run `{{client}} records show decision` with the cited ID and scope. Inspect the recorded owner, disposition and supporting evidence.
 
 The decision shows its authority, disposition and citations.
 
@@ -1279,7 +1279,7 @@ words: notes, reopen a saved review note or selected evidence
 
 ### Open a saved note
 
-Use Records or `{{client}} workbench note open`. Use `{{client}} workbench evidence open` for a selected citation. Check expiry and disclosure.
+Use Records or `{{client}} records show review-note`. Use `{{client}} records show selected-evidence` for a selected citation. Check expiry and disclosure.
 
 The saved witness opens or the result explains why it is unavailable.
 
@@ -1307,7 +1307,7 @@ words: transfer records, export or import selected Workbench records
 
 ### Transfer selected records
 
-In VS Code, open the record request JSON and run Run Workbench Record Request. Review the modal before sending the request. The equivalent private command is `{{client}} workbench records owner`, which reads the request on standard input. Use preview import before apply import and check the v2 receipt for duplicates or unresolved links.
+In VS Code, open the record request JSON and run Run Workbench Record Request. Review the modal before sending the request. The equivalent private command is `{{client}} records owner`, which reads the request on standard input. Use preview import before apply import and check the v2 receipt for duplicates or unresolved links.
 
 The transfer receipt accounts for the selected records.
 
@@ -1335,7 +1335,7 @@ words: manage indexes, set up and maintain indexes for Workbench
 
 ### Manage the selected indexes
 
-Open Index Library to add a folder. Check its readiness and return to Workbench to repeat the query. Use `{{client}} workbench index status` for status or its pause, resume and watch subcommands for those operations.
+Open Index Library to add a folder. Check its readiness and return to Workbench to repeat the query. Use `{{client}} index status` for status or its pause, resume and watch subcommands for those operations.
 
 Index Library reports readiness and Workbench shows updated coverage.
 
@@ -1363,7 +1363,7 @@ words: manage service, inspect the local Workbench service
 
 ### Inspect service status
 
-Open Service or run `{{client}} workbench service status`. Check the `{{service}}` instance and inspect Activity or Logs when an outcome remains pending.
+Open Service or run `{{client}} service status`. Check the `{{service}}` instance and inspect Activity or Logs when an outcome remains pending.
 
 The owning service and a reported outcome or next valid step are visible.
 
@@ -1391,7 +1391,7 @@ words: conversation settings, inspect Workbench child limits and tool settings
 
 ### Change a private owner setting
 
-Run `{{client}} workbench settings show`. Use the exact child-limit or tool command help before making a change. The browser policy view displays private settings.
+Run `{{client}} settings show`. Use the exact child-limit or tool command help before making a change. The browser policy view displays private settings.
 
 A read of the same owner reports the effective setting.
 
@@ -1407,15 +1407,15 @@ words: local scoring, Qwen, improve ranking, scoring download
 
 Local scoring is optional. Workbench starts with ordinary search. A fresh install leaves scoring off and does not download Qwen3-Reranker-0.6B. Search and Screen context have independent settings. Use the owner terminal or VS Code to turn either setting on.
 
-In the terminal, run `airkctl workbench scoring on` for Search or add `--screen-context` for Screen context. In VS Code, open Management and select Local Scoring. Review the exact download size and the detected adapter. Local scoring may use your GPU. Choose Download to start or Cancel to leave scoring off.
+In the terminal, run `airk scoring on` for Search or add `--screen-context` for Screen context. In VS Code, open Management and select Local Scoring. Review the exact download size and the detected adapter. Local scoring may use your GPU. Choose Download to start or Cancel to leave scoring off.
 
 ### Inspect local scoring status
 
-Use `airkctl workbench scoring status` or the Local Scoring screen to see availability, download progress and fallback reasons. Reranking results may vary with the query, indexed content, and scoring model. An unverified label describes the available evidence. Ordinary results remain usable during a download or on a load failure. Choose Show ordinary order on a scored result to compare the original order.
+Use `airk scoring status` or the Local Scoring screen to see availability, download progress and fallback reasons. Reranking results may vary with the query, indexed content, and scoring model. An unverified label describes the available evidence. Ordinary results remain usable during a download or on a load failure. Choose Show ordinary order on a scored result to compare the original order.
 
 ### Manage the local scoring model
 
-Run `airkctl workbench scoring off` or turn off the setting in VS Code. If neither setting needs the model, you can remove the cache. The owner terminal also supports explicit import, cancellation, recovery and removal. Use the exact profile digest and configuration revision from scoring status for those operations.
+Run `airk scoring off` or turn off the setting in VS Code. If neither setting needs the model, you can remove the cache. The owner terminal also supports explicit import, cancellation, recovery and removal. Use the exact profile digest and configuration revision from scoring status for those operations.
 
 In the Workbench console, use `/scoring on`. In the browser Workbench opened from the owner terminal, select Improve ranking with local scoring. Review the size and adapter and choose Download or Cancel. Download starts through the Workbench helper, and progress appears next to the search results. Browser Management shows status only.
 
@@ -1444,7 +1444,7 @@ words: cli, find exact Workbench command options
 
 ### Find a command and its options
 
-Run `{{client}} workbench --help`. Append --help to the exact command path for required arguments. Use `{{client}} workbench help` with a guide ID or JSON question. The native read commands offer JSON.
+Run `{{client}} workbench --help`. Append --help to the exact command path for required arguments. Use `{{client}} help` with a guide ID or JSON question. The native read commands offer JSON.
 
 The command reference supplies its exact path and accepted input fields.
 
@@ -1460,7 +1460,7 @@ words: workbench console, terminal chat, prepare and send an interactive termina
 
 Run `{{client}} workbench` or `{{client}} workbench --console`. Use `{{client}} workbench --web` for the browser. In the console, F1 lists actions. Enter previews a draft, F6 requests Send confirmation, and F2 submits the typed confirmation or a selected permission answer.
 
-Review the actual client and frozen packet before confirming. The console keeps the reply, owner state and retained record references visible. With --json, redirect stdout to a separate sink for typed events. Use a one-shot read or preview when the terminal is unavailable.
+Review the actual client and frozen packet before confirming. The console keeps the reply, owner state and retained record references visible. With --output json, redirect stdout to a separate sink for typed events. Use a one-shot read or preview when the terminal is unavailable.
 
 One explicit Send submits the approved live turn and the console reports its outcome or uncertainty.
 

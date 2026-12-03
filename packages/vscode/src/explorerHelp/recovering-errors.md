@@ -12,7 +12,7 @@ Errors keep their diagnostic code while the UI explains the next useful step. Qu
 
 ## Common cases
 
-- **Disconnected service**: inspect airkctl service status or service health; these observations do not start the service. Use airkctl service start or AIRK: Start AIRK Service for an intentional start. Ordinary online commands may start a service that exited, but honor a saved explicit Stop. OS login startup is a separate installation choice; macOS login registration is unavailable in this build. Reconnect alone does not clear Stop.
+- **Disconnected service**: inspect airk service status or service health; these observations do not start the service. Use airk service start or AIRK: Start AIRK Service for an intentional start. Ordinary online commands may start a service that exited, but honor a saved explicit Stop. OS login startup is a separate installation choice; macOS login registration is unavailable in this build. Reconnect alone does not clear Stop.
 - **No selected project**: review the workspace registration in Indexes > Index library. Projects outside this window are listed for management but cannot be selected as this window's evidence source.
 - **Restricted Mode**: use Manage Workspace Trust to open VS Code's own trust review. This action does not run AIRK native work, register folders or issue grants. Native commands are hidden or disabled while workspace trust, native execution or active client authority is unavailable; their handler guards still refuse direct invocation. Navigation, bundled help and local logs remain available.
 - **Revoked or disposed client**: this is separate from Restricted Mode. Reopen AIRK after the client or window has been renewed. A lost client cannot apply an earlier review or publish a delayed result.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `airkctl service record-error` (M14; U75; split step 3b.2): append one
+//! `airk service record-error` (M14; U75; split step 3b.2): append one
 //! bounded client error. The running service records it through M14; while it
 //! is down, the verified `airk` runs the private `record-error` role, which
 //! appends through the same writer.

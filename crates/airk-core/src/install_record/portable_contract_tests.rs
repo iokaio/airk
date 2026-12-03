@@ -24,8 +24,12 @@ fn portable_contract_has_explicit_ownership_and_no_implicit_os_integration() {
         };
         assert_eq!(outcome, row["expect"].as_str().unwrap(), "{}", row["name"]);
     }
-    let pointer = InstallPointer::decode(cases["pointer"].as_str().unwrap().as_bytes()).unwrap();
-    let bytes = cases["record"].as_str().unwrap().as_bytes();
+    let current: Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/split/i4/portable_records_2.json"
+    ))
+    .unwrap();
+    let pointer = InstallPointer::decode(current["pointer"].as_str().unwrap().as_bytes()).unwrap();
+    let bytes = current["record"].as_str().unwrap().as_bytes();
     let record = InstallRecord::decode(bytes, &pointer).unwrap();
     assert_eq!(record.installed_by.installer, Installer::Portable);
     assert_eq!(canonical(&record), bytes);

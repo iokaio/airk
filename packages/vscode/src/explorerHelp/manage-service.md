@@ -8,7 +8,7 @@ related_airk_help: service-what, upgrade-airk, service-check, model-what, model-
 ---
 # Service and runtime
 
-Stopping the AIRK Service and reviewing its runtime are in Management → Service. **Stop for restart** records a restart request and stops the service; the management page does not start a replacement. After it stops, run `airkctl service start` locally or use AIRK: Start AIRK Service in VS Code. Then run `airkctl admin open` for a new browser session or reopen management in the editor after verifying the service connection.
+Stopping the AIRK Service and reviewing its runtime are in Management → Service. **Stop for restart** records a restart request and stops the service; the management page does not start a replacement. After it stops, run `airk service start` locally or use AIRK: Start AIRK Service in VS Code. Then run `airk open` for a new browser session or reopen management in the editor after verifying the service connection.
 
 Opening **Service** reads current resources and Arbiter status automatically. **Refresh resources** and **Refresh Arbiter status** read them again. Resource summaries distinguish observed CPU and memory from configured reservations; unavailable measurements remain unavailable. Complete native results, including diagnostic fields, stay in **Details**. A retained Arbiter observation is labeled when a refresh fails.
 

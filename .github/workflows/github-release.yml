@@ -710,7 +710,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/${{ inputs.repair_1_4_4 && 'release-1.4.4-repair.py' || 'github-release.py' }} stage-signing --directory artifacts/tested-native --target ${{ matrix.target }}
       # Split versions (§9.4, §10.5.4): the Windows (ci-windows-sign.py prepare/list/record) and macOS
-      # pair signing steps below sign and verify both airk and airkctl
+      # pair signing steps below sign and verify both airk and airk
       # (build-service-runtime.py signing_names; airk-service-pair-signing/1 with both components and
       # schema-3 pair metadata); macOS signs the nested images, then seals and notarizes AIRK.app.
       # package-standalone-windows.py stages the §9.5 layout and compiles airk-service.iss in the same
@@ -1102,7 +1102,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/ci-candidates.py download --pinned --kind vsix --output artifacts/candidates
       # Split assembly (github-release.py assemble_split): per target the signed (Linux: promoted)
-      # airk + airkctl pair with its admin identity and the installer, plus one airk-<version>.vsix.
+      # airk + airk pair with its admin identity and the installer, plus one airk-<version>.vsix.
       - name: Verify complete signed platform set and stage public downloads
         env:
           AIRK_CHANNEL: ${{ inputs.channel }}

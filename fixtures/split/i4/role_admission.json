@@ -7,7 +7,7 @@
     {
       "name": "service-detached",
       "status": "served",
-      "started_by": "airk with no arguments, or airkctl service start",
+      "started_by": "airk with no arguments, or airk service start",
       "authority": "--runtime-dir <absolute control root> and --start-request <nonce>: an owner-private airk-start-request/1 file at <control>/start/<nonce>.json, at most 30 s old, consumed atomically before any state is opened; explicit mode clears a saved Stop, automatic mode honors it"
     },
     {
@@ -49,13 +49,13 @@
     {
       "name": "record-error",
       "status": "served",
-      "started_by": "airkctl service record-error while the service is down (U75)",
+      "started_by": "airk service record-error while the service is down (U75)",
       "authority": "--runtime-dir <absolute owner-only control root> and --operation <snake-case name>; stdin carries at most 16 KiB of {code, detail}; appends only to the raw job-error ring after its ownership proof, through the service's own writer (split step 3b.2)"
     },
     {
       "name": "setup",
       "status": "served",
-      "started_by": "the installer wrapper or airkctl service uninstall",
+      "started_by": "the installer wrapper or airk service uninstall",
       "authority": "--operation <absolute path> [--plan | --prepare | --admit-removal | --seal-inno | --recovery-field <closed selector> | --wrapper-lease-script <absolute script> [--wrapper-silent]]: native-owned recovery scalars use exact original private Core operation/admitted root proof; wrapper lease is an actual kernel-held producer exclusion, never an env/PID/TTL authority; --admit-removal captures exact private canonical original I4 snapshots under the native lock before a detached wrapper; --seal-inno seals both finalized Inno EXE and DAT after successful closed native setup with settled owner/current I4 proof; an owner-private regular airk-setup-operation/1 file, within its ten-minute lifetime at first admission; own image SHA-256 equal to the airk the operation-pinned payload inventory lists (and, once placed, running from the program folder; for removals, the installed record's airk); single use: the receipt binds the operation bytes and a closed receipt refuses a replay (Phase 7)"
     }
   ]

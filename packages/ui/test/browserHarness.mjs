@@ -28,17 +28,25 @@ export async function browserHarness() {
     browser.once('exit', (code, signal) => Object.assign(observation,
       { exit_observed: true, exit_code: code, exit_signal: signal, exited_at_utc: new Date().toISOString() }));
   }
-  let socket, call;
+  let socket, browserSocket, browserCall;
   const close = async () => {
-    try { if (call) { await call('Browser.close'); observation.browser_close_acknowledged = true; } } finally {
+    try {
+      // Browser.close targets the browser process. A page socket can disappear
+      // as its renderer shuts down, before the browser session has closed.
+      if (browserCall) {
+        await browserCall('Browser.close');
+        observation.browser_close_acknowledged = true;
+      }
+    } finally {
       socket?.close();
+      browserSocket?.close();
       // The Windows launcher can exit while the real browser still owns its
       // profile. The job owner exits successfully only after the full job drains.
       if (job) {
-        await job.drain(!call);
+        await job.drain(!browserCall);
       } else if (browser.exitCode === null && browser.signalCode === null) {
         const exited=once(browser,'exit',{signal:AbortSignal.timeout(10000)});
-        if(!call)browser.kill();
+        if(!browserCall)browser.kill();
         await exited;
       }
       assert.ok(resolve(directory).startsWith(`${resolve(tmpdir())}${sep}`));
@@ -59,24 +67,16 @@ export async function browserHarness() {
         void observe();
       });
     } finally { watcher.close(); }
-    const port = (await readFile(portFile, 'utf8')).split('\n')[0];
+    const [port, browserEndpoint] = (await readFile(portFile, 'utf8')).trim().split(/\r?\n/);
+    assert.match(port, /^\d+$/);
+    assert.match(browserEndpoint, /^\/devtools\/browser\/[0-9a-f-]+$/i);
+    browserSocket = new WebSocket(`ws://127.0.0.1:${port}${browserEndpoint}`);
+    await once(browserSocket, 'open');
+    browserCall = cdpCall(browserSocket, observation);
     const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
     socket = new WebSocket(targets.find(target => target.type === 'page').webSocketDebuggerUrl);
     await once(socket, 'open');
-    let sequence = 0;
-    const pending = new Map();
-    socket.addEventListener('message', event => {
-      const reply = JSON.parse(event.data), request = pending.get(reply.id);
-      if (!request) return;
-      pending.delete(reply.id); clearTimeout(request.deadline);
-      if (reply.error) request.reject(Error(JSON.stringify(reply.error))); else request.ready(reply.result);
-    });
-    call = (method, params = {}) => new Promise((ready, reject) => {
-      const id = ++sequence;
-      Object.assign(observation, { last_cdp_method: method, last_cdp_id: id, last_cdp_at_utc: new Date().toISOString() });
-      const deadline = setTimeout(() => { pending.delete(id); reject(Error(`CDP deadline: ${method}`)); }, 10000);
-      pending.set(id, { ready, reject, deadline }); socket.send(JSON.stringify({ id, method, params }));
-    });
+    const call = cdpCall(socket, observation);
     const evaluate = async expression => {
       const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
       assert.equal(result.exceptionDetails, undefined, result.exceptionDetails?.text);
@@ -86,4 +86,21 @@ export async function browserHarness() {
       if(${condition})return resolve(true);if(performance.now()>deadline)return reject(Error('DOM observation deadline'));requestAnimationFrame(observe);};observe();})`);
     return { close, call, evaluate, observed, observation };
   } catch (error) { await close(); throw error; }
+}
+
+function cdpCall(socket, observation) {
+  let sequence = 0;
+  const pending = new Map();
+  socket.addEventListener('message', event => {
+    const reply = JSON.parse(event.data), request = pending.get(reply.id);
+    if (!request) return;
+    pending.delete(reply.id); clearTimeout(request.deadline);
+    if (reply.error) request.reject(Error(JSON.stringify(reply.error))); else request.ready(reply.result);
+  });
+  return (method, params = {}) => new Promise((ready, reject) => {
+    const id = ++sequence;
+    Object.assign(observation, { last_cdp_method: method, last_cdp_id: id, last_cdp_at_utc: new Date().toISOString() });
+    const deadline = setTimeout(() => { pending.delete(id); reject(Error(`CDP deadline: ${method}`)); }, 10000);
+    pending.set(id, { ready, reject, deadline }); socket.send(JSON.stringify({ id, method, params }));
+  });
 }

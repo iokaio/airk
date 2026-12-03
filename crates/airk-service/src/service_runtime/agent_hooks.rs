@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The hook operation (`docs/arbiter/back-to-rust.md` Phase 2, steps 2.2,
 //! 2.3 and 2.5; contract `airk-core/src/agent_assist/CONTRACT.md` decisions
-//! A4 to A7). One neutral event a call, from `airkctl hook <client> <event>`:
+//! A4 to A7). One neutral event a call, from `airk hook <client> <event>`:
 //! resolve the working folder to an index, keep the session record, and after
 //! an edit add the tests that cover each changed file and the command that runs
 //! individual tests, confirmed against the live working folder.
@@ -83,7 +83,7 @@ use covering::covering_after_tool;
 use serde_json::{Map, Value, json};
 use std::{path::Path, sync::Arc};
 
-/// The user's silent folders, written by `airkctl agents silence`.
+/// The user's silent folders, written by `airk agents silence`.
 pub(super) const SILENT_FILE: &str = "agent-silent-folders.json";
 const MAX_SILENT_BYTES: usize = 256 * 1024;
 

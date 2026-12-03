@@ -36,7 +36,7 @@ class NativeFixtureBindingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=repository/'artifacts') as directory:
             root=Path(directory);pair=root/'pair';pair.mkdir();control=root/'control';control.mkdir()
             pins={}
-            for name in ('airk','airkctl'):
+            for name in ('airk','airk'):
                 data=name.encode();(pair/(name+'.exe')).write_bytes(data)
                 pins[name+'_sha256']=hashlib.sha256(data).hexdigest()
             (pair/'airk-runtime.json').write_text(json.dumps(pins))

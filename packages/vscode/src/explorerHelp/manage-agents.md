@@ -8,7 +8,7 @@ related_airk_help: connect-agent, mcp
 ---
 # Agent connections
 
-Agents connects coding agents to this window's folder. Choose the agent (Claude Code, Codex or VS Code / GitHub Copilot) and choose **Connect**. Connect writes AIRK's entry in that agent's project configuration (`airkctl agents connect`): only the MCP endpoint URL and the `X-AIRK-Response-Mode: terse` header. AIRK keeps your other servers and settings in the file. The line under the agent shows whether this folder has an entry for it and its status; **Remove** deletes this folder's AIRK entry for that agent.
+Agents connects coding agents to this window's folder. Choose the agent (Claude Code, Codex or VS Code / GitHub Copilot) and choose **Connect**. Connect writes AIRK's entry in that agent's project configuration (`airk agents connect`): only the MCP endpoint URL and the `X-AIRK-Response-Mode: terse` header. AIRK keeps your other servers and settings in the file. The line under the agent shows whether this folder has an entry for it and its status; **Remove** deletes this folder's AIRK entry for that agent.
 
 The endpoint line shows the local MCP address (`http://127.0.0.1:PORT/mcp`) with **Copy**. The endpoint needs no token or credential: there is no connection to create, renew or revoke. It is plain HTTP on 127.0.0.1, with no certificate to trust. An older `https://` entry is reported as pointing to an earlier address, and Reconnect rewrites it. Any local process that can reach 127.0.0.1 can read your indexes through it.
 
@@ -18,7 +18,7 @@ The endpoint line shows the local MCP address (`http://127.0.0.1:PORT/mcp`) with
 
 Automatic editing can be refused when AIRK cannot safely retain the complete old file and its recovery copy, including a folder other accounts can change. The manual section opens with an explanation; **Details** retains the typed refusal and original diagnostic. A concurrent edit or unknown outcome requires reviewing the current file before changing it again. No folder permissions are changed to make an automatic edit eligible.
 
-A port change requires a fresh entry. Copy it from this view again, or run `airkctl agents endpoint`. For a selected target, use `airkctl agents manual --client claude --project PROJECT`; replace `claude` with `codex` or `vscode`, and use `--user` for a supported user-level target.
+A port change requires a fresh entry. Copy it from this view again, or run `airk agents endpoint`. For a selected target, use `airk agents manual --client claude --project-folder PROJECT`; replace `claude` with `codex` or `vscode`, and use `--user` for a supported user-level target.
 
 ## Which indexes an agent reads
 
@@ -26,7 +26,7 @@ Agents choose the scope on each call. Read tools take `index_ids` and `index_set
 
 When a call names no indexes or index sets, AIRK uses the **workspace default** of the most specific stored folder that contains `workspace`. On Windows folder names compare without case and `/` equals `\`. Without a matching default the call is refused with `scope_required`.
 
-The search scope you apply in Indexes › Search scope is the workspace default of every folder of this window (`airkctl scope default --workspace FOLDER`). Clearing the search scope clears it. Defaults are stored by AIRK Service and survive restarts and closed windows; the Agents screen shows the default that applies to each folder of this window. If a default cannot be stored, the Agents screen says why; your scope change still applies. `airkctl scope defaults` lists every stored default.
+The search scope you apply in Indexes › Search scope is the workspace default of every folder of this window (`airk scope default --workspace FOLDER`). Clearing the search scope clears it. Defaults are stored by AIRK Service and survive restarts and closed windows; the Agents screen shows the default that applies to each folder of this window. If a default cannot be stored, the Agents screen says why; your scope change still applies. `airk scope defaults` lists every stored default.
 
 If the agent supports MCP roots, it does not need to pass `workspace`: AIRK uses the agent's first workspace root, so its project folder's default applies automatically.
 
