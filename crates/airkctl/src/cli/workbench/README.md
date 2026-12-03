@@ -18,6 +18,12 @@ from stdin. It preserves the edited evidence, pins, history choices, visible
 skill and attachment budget when freezing the packet. This preview is inert.
 It grants no live owner or Send authority.
 
+## Citation witnesses and subset exports
+
+`workbench citation open <path> --index <id> --revision <token> --known-hash <sha256> --start-line <n> --end-line <n>` opens retained lines through the native `read_file` operation. It keeps the exact indexed path and publication, with moves disabled. `workbench citation verify` takes the same binding without the line range and calls native `file_info`. Both expose the dated saved-source verification, path and line basis returned by the service. Use `verify --require-match` to refuse a mismatch or incomplete saved-byte check. An unavailable or differently bound citation returns a typed refusal. Observations cover saved bytes and retained extraction. VS Code's dirty-buffer and editor-opening observations require that editor.
+
+`workbench result export retained` reads the shared Workbench capture document on stdin. It emits the same JSON or Markdown as browser and VS Code for the same native evidence, record or catalog capture. `workbench result export catalog --filter <text> --format json` also accepts the earlier browser loaded-pages staging document and routes it through the same native formatter. `workbench result export management --select <observation-id>` reads a complete VS Code Management export and keeps the selected observations in their original order, including native failures and continuations. Repeat `--select` for multiple observations. Both commands write to stdout from the retained input without repeating a service call.
+
 ## Owner settings
 
 Use `airkctl workbench settings show --json` to read the current settings revision. Pass it as `--expected-revision` to `workbench settings child-limit`, `workbench settings tool` or `workbench records settings set`. Reread the settings after a stale-revision refusal.
@@ -39,6 +45,10 @@ Writes and the dedicated disclosure read require the direct owner channel. The g
 Use `airkctl workbench chat --project <project-id> --index <index-id>` from a Windows console. Repeat `--index` for additional admitted indexes. The client opens a native W4 selection and a private `terminal_console` host. Use `--adapter` and `--edit-mode` to select a qualified route from `workbench clients`.
 
 Type a prompt to prepare a native preview. The console displays the exact destination, the adapter, working folder, edit mode, prompt and attachment byte counts. Control characters are escaped in the human display. `--json` also emits the complete native preview and streamed results as NDJSON. A new draft replaces the previous preview. `/send` displays a fresh confirmation code for the shown preview. Only a matching separate confirmation can request the one-use claim and send. Press Enter to cancel. `/stop` requests Stop for the active turn and `/permission` answers one offered permission. An owner loss during Send reports an unknown outcome and never retries it automatically.
+
+Use `/draft show` to inspect the draft and `/context list` to inspect evidence IDs. Add an excerpt as the native evidence JSON with `/context add`; retain its original text and qualified origin. Pin or unpin it, remove or restore it, restore the original text, replace the outgoing excerpt or trim by original UTF-8 byte offsets. The native preparation rejects a trim that splits a character or CRLF. `/context budget` sets the attachment cap in bytes.
+
+Use `/history add` with a native role and text JSON object. Keep, exclude or undo a choice against the one-based entry number. `/skill list` reads the release instructions also used by the browser picker. `/skill select <name>`, `/skill base on|off` and `/skill clear` control those fragments. `/skill set` accepts the native name and text for an explicit skill. Each accepted edit assigns a fresh draft revision. An active turn keeps its frozen request and cursor.
 
 Use `/feedback` to review and submit a public issue through the same interactive form as `airkctl feedback`. The chat keeps its draft and any active turn while the form is open.
 

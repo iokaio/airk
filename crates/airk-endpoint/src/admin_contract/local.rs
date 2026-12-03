@@ -18,6 +18,7 @@ pub mod workbench;
 
 pub const PROJECT_PICKER: &str = "/admin/spaces/service/manage/index-library";
 pub const RECORD_DETAILS_OPERATION: &str = "workbench.record.details";
+pub const RESULT_EXPORT_OPERATION: &str = "workbench.result.export";
 pub const SCORING_STATUS_OPERATION: &str = "workbench.scoring_status";
 
 /// The service management scoring read takes an empty object.
@@ -127,7 +128,10 @@ pub fn route(target: &str) -> Option<LocalRoute<'_>> {
     }
     if let Some(operation) = target.strip_prefix("/admin/api/v1/call/") {
         return (is_operation_id(operation)
-            && (operation == SCORING_STATUS_OPERATION || !operation.starts_with("workbench.")))
+            && (matches!(
+                operation,
+                SCORING_STATUS_OPERATION | RESULT_EXPORT_OPERATION
+            ) || !operation.starts_with("workbench.")))
         .then_some(LocalRoute::Call {
             space: Space::Service,
             operation,
@@ -204,6 +208,14 @@ pub fn fetch_site_allowed<'a>(
     }
 }
 
+pub fn project_call_body_limit(operation: &str) -> u64 {
+    if operation == RESULT_EXPORT_OPERATION {
+        airk_core::workbench_export::MAX_CAPTURE_BYTES as u64
+    } else {
+        MAX_REQUEST_BODY_BYTES
+    }
+}
+
 pub fn admit_transport(request: &LocalRequest<'_>, api: Option<bool>) -> Result<(), AdminCode> {
     if !request.origin_form || !request.loopback_connection {
         return Err(AdminCode::AdminHostRefused);
@@ -242,10 +254,11 @@ pub fn admit_transport(request: &LocalRequest<'_>, api: Option<bool>) -> Result<
         {
             return Err(AdminCode::AdminMalformedRequest);
         }
-        if request
-            .content_length
-            .is_some_and(|size| size > MAX_REQUEST_BODY_BYTES)
-        {
+        let limit = match route(request.target) {
+            Some(LocalRoute::Call { operation, .. }) => project_call_body_limit(operation),
+            _ => MAX_REQUEST_BODY_BYTES,
+        };
+        if request.content_length.is_some_and(|size| size > limit) {
             return Err(AdminCode::AdminRequestTooLarge);
         }
     }

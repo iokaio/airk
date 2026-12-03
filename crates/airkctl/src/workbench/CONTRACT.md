@@ -50,6 +50,13 @@ That turn stays active through process settlement. Advertisement of an
 adapter, a selection change, a permission reply,
 a replay read or a resumed page never sends a prompt.
 
+The terminal's draft and skill commands edit the current local snapshot.
+Each accepted change gets a fresh revision and invalidates the previous
+review. The active turn keeps its captured request and cursor. Evidence
+edits use Core's origin and UTF-8 trim validation, and native preparation
+rechecks origin admission. Release instructions come from the same Help
+paragraphs as the browser picker.
+
 An admitted terminal Send consumes one
 `airk.workbench.admission-claim/1` through the native issuer. The claim
 `owner_generation` equals the submitting owner's `hello.owner_id` and

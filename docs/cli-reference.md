@@ -152,6 +152,9 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl workbench brief`](#airkctl-workbench-brief)
 - [`airkctl workbench brief open`](#airkctl-workbench-brief-open)
 - [`airkctl workbench chat`](#airkctl-workbench-chat)
+- [`airkctl workbench citation`](#airkctl-workbench-citation)
+- [`airkctl workbench citation open`](#airkctl-workbench-citation-open)
+- [`airkctl workbench citation verify`](#airkctl-workbench-citation-verify)
 - [`airkctl workbench clients`](#airkctl-workbench-clients)
 - [`airkctl workbench decision`](#airkctl-workbench-decision)
 - [`airkctl workbench decision open`](#airkctl-workbench-decision-open)
@@ -181,6 +184,11 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl workbench records settings set`](#airkctl-workbench-records-settings-set)
 - [`airkctl workbench records settings show`](#airkctl-workbench-records-settings-show)
 - [`airkctl workbench related`](#airkctl-workbench-related)
+- [`airkctl workbench result`](#airkctl-workbench-result)
+- [`airkctl workbench result export`](#airkctl-workbench-result-export)
+- [`airkctl workbench result export catalog`](#airkctl-workbench-result-export-catalog)
+- [`airkctl workbench result export management`](#airkctl-workbench-result-export-management)
+- [`airkctl workbench result export retained`](#airkctl-workbench-result-export-retained)
 - [`airkctl workbench scoring`](#airkctl-workbench-scoring)
 - [`airkctl workbench scoring cancel`](#airkctl-workbench-scoring-cancel)
 - [`airkctl workbench scoring import`](#airkctl-workbench-scoring-import)
@@ -6558,9 +6566,11 @@ Commands:
   search     Search indexed passages with the native selection read
   find       Find definitions, uses or text with the combined code read
   related    Follow related code and evidence through the native read
+  citation   Open an exact indexed citation or inspect its dated saved-source witness
   index      Read and control indexing for the selected scope or project
   trail      Read a scoped Workbench activity trail
   read-work  Reopen a saved Workbench record
+  result     Export an exact subset of retained UI results
   decision   Reopen a saved decision
   brief      Reopen a saved brief
   note       Reopen a saved review note
@@ -7068,6 +7078,159 @@ Options:
 
   -h, --help
           Print help (see a summary with '-h')
+```
+
+## airkctl workbench citation
+
+```text
+Open an exact indexed citation or inspect its dated saved-source witness
+
+Usage: airkctl workbench citation [OPTIONS] <COMMAND>
+
+Commands:
+  open    Open retained lines at the cited pathname and publication, with saved-source verification
+  verify  Read the cited source location and its native saved-source observation
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench citation open
+
+```text
+Open retained lines at the cited pathname and publication, with saved-source verification
+
+Usage: airkctl workbench citation open [OPTIONS] --index <INDEX> --revision <REVISION> --known-hash <KNOWN_HASH> --start-line <START_LINE> --end-line <END_LINE> <PATH>
+
+Arguments:
+  <PATH>
+          Exact collection-relative indexed path from the citation
+
+Options:
+      --index <INDEX>
+          Originating catalog index ID
+
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --revision <REVISION>
+          Exact cited publication token
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --known-hash <KNOWN_HASH>
+          Expected content hash retained in the citation
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --start-line <START_LINE>
+          First retained line, one-based
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --end-line <END_LINE>
+          Last retained line, inclusive
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench citation verify
+
+```text
+Read the cited source location and its native saved-source observation
+
+Usage: airkctl workbench citation verify [OPTIONS] --index <INDEX> --revision <REVISION> --known-hash <KNOWN_HASH> <PATH>
+
+Arguments:
+  <PATH>
+          Exact collection-relative indexed path from the citation
+
+Options:
+      --index <INDEX>
+          Originating catalog index ID
+
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --revision <REVISION>
+          Exact cited publication token
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --known-hash <KNOWN_HASH>
+          Expected content hash retained in the citation
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --require-match
+          Refuse when current saved bytes cannot be verified
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
 ```
 
 ## airkctl workbench clients
@@ -8470,6 +8633,222 @@ Options:
 
       --workspace <WORKSPACE>
           Read the saved scope of this absolute workspace folder
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench result
+
+```text
+Export an exact subset of retained UI results
+
+Usage: airkctl workbench result [OPTIONS] <COMMAND>
+
+Commands:
+  export  Read one complete retained UI export from stdin and emit selected results
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench result export
+
+```text
+Read one complete retained UI export from stdin and emit selected results
+
+Usage: airkctl workbench result export [OPTIONS] <COMMAND>
+
+Commands:
+  retained    Render complete or selected Workbench evidence or records from a retained capture on stdin
+  catalog     Filter the browser's accepted index or index-set pages by ID or name
+  management  Select observations from a complete VS Code Management export
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench result export catalog
+
+```text
+Filter the browser's accepted index or index-set pages by ID or name
+
+Usage: airkctl workbench result export catalog [OPTIONS] --filter <FILTER>
+
+Options:
+      --filter <FILTER>
+          The browser's substring filter. Matching ignores case and surrounding whitespace
+
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --format <FORMAT>
+          Output format for the selected rows
+
+          [default: json]
+          [possible values: json, markdown]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench result export management
+
+```text
+Select observations from a complete VS Code Management export
+
+Usage: airkctl workbench result export management [OPTIONS] --select <SELECT>
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --select <SELECT>
+          Observation ID to keep. Repeat for multiple observations
+
+      --format <FORMAT>
+          Output format for the selected observations
+
+          [default: json]
+          [possible values: json, markdown]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench result export retained
+
+```text
+Render complete or selected Workbench evidence or records from a retained capture on stdin
+
+Usage: airkctl workbench result export retained [OPTIONS]
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
 
       --collection <COLLECTION>
           [default: default]

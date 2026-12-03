@@ -1472,6 +1472,10 @@ Run `{{client}} workbench --help`. Append --help to the exact command path for r
 
 The command reference supplies its exact path and accepted input fields.
 
+Use `workbench citation open` for retained lines or `workbench citation verify` for a dated saved-source observation. Supply the originating index, path, publication and content hash.
+
+Use `workbench result export catalog` to filter retained browser catalog pages or `workbench result export management` to select retained editor Management observations. Pass the complete UI export on stdin to preserve scope and continuation.
+
 ## workbench-terminal-chat
 title: How do I prepare and send an interactive terminal turn?
 words: terminal chat, prepare and send an interactive terminal turn
@@ -1481,6 +1485,8 @@ words: terminal chat, prepare and send an interactive terminal turn
 Run `{{client}} workbench chat` and use its exact help to choose the supported mode and binding. Review the client and frozen preview before explicit Send. Inspect the receipt and streamed status before retrying or stopping. Standalone send reports an unavailable owner where it cannot send.
 
 One explicit Send submits the approved live turn and the terminal reports its outcome or uncertainty.
+
+Use /context to add, pin, edit, trim or remove evidence, /history to keep or exclude entries, and /skill to choose a release instruction or supply explicit text. Use /help in chat for the available actions. Each edit gets a fresh draft revision.
 
 ## workbench-mcp
 title: How do I discover the active Workbench MCP catalog?

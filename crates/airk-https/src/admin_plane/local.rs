@@ -130,6 +130,20 @@ impl AdminPlane {
             return refusal(AdminCode::ServiceDraining);
         }
         let result = match route {
+            LocalRoute::Call {
+                operation: local::RESULT_EXPORT_OPERATION,
+                ..
+            } => {
+                let _permit = match self.admit_admin_request() {
+                    Ok(permit) => permit,
+                    Err(code) => return refusal(code),
+                };
+                let limit = local::project_call_body_limit(local::RESULT_EXPORT_OPERATION);
+                match read_body(request.into_body(), limit).await {
+                    Ok(body) => render_export(&body).await,
+                    Err(code) => Err(code),
+                }
+            }
             LocalRoute::Shell { .. } => return static_asset(assets::SHELL, ResponseKind::Shell),
             LocalRoute::Call {
                 space: Space::Project(project),
@@ -139,7 +153,8 @@ impl AdminPlane {
                     Ok(permit) => permit,
                     Err(code) => return refusal(code),
                 };
-                let result = match read_body(request.into_body(), MAX_REQUEST_BODY_BYTES).await {
+                let limit = local::project_call_body_limit(operation);
+                let result = match read_body(request.into_body(), limit).await {
                     Ok(body) => self.project_call(project, operation, &body).await,
                     Err(code) => Err(code),
                 };
@@ -439,6 +454,20 @@ fn scope_refusal(operation: &str) -> HttpResponse {
             code: "scoped_read_unavailable".into(),
         },
     )
+}
+
+async fn render_export(body: &[u8]) -> Result<HttpResponse, AdminCode> {
+    let request =
+        airk_core::workbench_export::decode(body).map_err(|_| AdminCode::AdminMalformedRequest)?;
+    let document =
+        tokio::task::spawn_blocking(move || airk_core::workbench_export::render(&request))
+            .await
+            .map_err(|_| AdminCode::AdminInternal)?
+            .map_err(|_| AdminCode::AdminMalformedRequest)?;
+    Ok(success(
+        local::RESULT_EXPORT_OPERATION,
+        json!({"document":document}),
+    ))
 }
 
 fn describe(listing: &CatalogListing, project: QueryProjectId) -> Value {

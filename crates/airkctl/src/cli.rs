@@ -2550,6 +2550,11 @@ fn projects(cx: &mut Context, selection: Selection, runtime_dir: Option<PathBuf>
 enum ReadProjection {
     Legacy,
     Workbench,
+    Citation {
+        index: airk_core::index_catalog::IndexId,
+        revision: airk_core::identity::RevisionToken,
+        hash: airk_core::identity::Sha256Digest,
+    },
 }
 
 /// One native read route with an output projection selected by its caller.
@@ -2621,7 +2626,7 @@ fn call_resolved(
         selection,
         ToolSelection::Unselected | ToolSelection::Project { .. } | ToolSelection::Open { .. }
     ) && matches!(tool.as_str(), "airk_help" | "help");
-    let response_mode = if cx.io.full_responses || matches!(projection, ReadProjection::Workbench) {
+    let response_mode = if cx.io.full_responses || !matches!(projection, ReadProjection::Legacy) {
         ToolResponseMode::Full
     } else {
         ToolResponseMode::Terse
@@ -2658,6 +2663,11 @@ fn call_resolved(
     match projection {
         ReadProjection::Legacy => tool_call_response(cx, response, local_help),
         ReadProjection::Workbench => workbench::read_response(cx, response),
+        ReadProjection::Citation {
+            index,
+            revision,
+            hash,
+        } => workbench::citation_response(cx, response, index, revision, hash),
     }
 }
 

@@ -111,7 +111,8 @@ export type ManagementMessage =
     | { readonly type: 'open-guides' }
     | { readonly type: 'feedback' }
     | { readonly type: 'service-command' }
-    | { readonly type: 'copy' | 'save'; readonly selected: readonly string[]; readonly format?: ManagementExportFormat };
+    | { readonly type: 'copy' | 'save'; readonly selected: readonly string[]; readonly format?: ManagementExportFormat }
+    | { readonly type: 'export-catalog'; readonly selected: readonly string[] };
 
 export function screenOf(value: unknown): ManagementScreen | undefined {
     return typeof value === 'string' && MANAGEMENT_SCREENS.some(screen => screen.id === value) ? value as ManagementScreen : undefined;
@@ -156,9 +157,14 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
         return { type: row.type, action, expectedRevision: row.expectedRevision, profileSha256: row.profileSha256 };
     }
     if (row.type === 'help') return typeof row.topic === 'string' && row.topic.length <= 256 ? { type: 'help', topic: row.topic.trim() } : undefined;
-    if (row.type === 'copy' || row.type === 'save') return Array.isArray(row.selected) && row.selected.length <= 256
-        && row.selected.every(id => typeof id === 'string' && /^[a-zA-Z0-9_.-]{1,160}$/.test(id)) && (row.format === undefined || row.format === 'json' || row.format === 'markdown')
-        ? { type: row.type, selected: row.selected as string[], ...(row.format === undefined ? {} : { format: row.format }) } : undefined;
+    if (row.type === 'copy' || row.type === 'save' || row.type === 'export-catalog') {
+        if (!Array.isArray(row.selected) || row.selected.length > 256
+            || !row.selected.every(id => typeof id === 'string' && /^[a-zA-Z0-9_.-]{1,160}$/.test(id))) return undefined;
+        const selected = row.selected as string[];
+        if (row.type === 'export-catalog') return Object.keys(row).length === 2 ? { type: row.type, selected } : undefined;
+        if (row.format !== undefined && row.format !== 'json' && row.format !== 'markdown') return undefined;
+        return { type: row.type, selected, ...(row.format === undefined ? {} : { format: row.format }) };
+    }
     return undefined;
 }
 

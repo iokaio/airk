@@ -9,8 +9,9 @@
 // Fragment routes (`#index-library?root=|index=|set=`) only prefill; they
 // never start a call that changes anything.
 import { createCatalogRequests, indexDetailValue, setDetailValue, itemOf, type Item, type CatalogHeader } from './catalogRequests';
+import { WorkbenchExportControls } from './WorkbenchExportControls';
 import type { ComponentChildren, JSX } from 'preact';
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { bindPreparationScope, isUnknownOutcome, onPreparationChange, preparationOf, recoverPreparedResult, receiptAcknowledges, recoveryOf, reviewedCall, reviewOf, type CallResult } from './api';
 import { currentSession } from './session';
 import {
@@ -260,8 +261,9 @@ function CatalogList(props: {
     changed: () => changed(value => value + 1) });
   const catalogRequests = model.current;
   const context = catalogRequests.bind({ kind: props.kind, ...filter, reload: props.reload, session: currentSession() });
-  const { items, cursor, header, pages, problem, callCurrent } = catalogRequests.view(context);
+  const { items, cursor, header, pages, capturedPages, problem, callCurrent } = catalogRequests.view(context);
   const retainedContinuation = pages.at(-1)?.continuation ?? null;
+  const exportPages = useMemo(() => capturedPages.map(page => ({ request: page.input, response: page.output })), [capturedPages]);
   const [query, setQuery] = useState('');
   const searchable = props.kind === 'indexes' || props.kind === 'projects';
   const needle = query.trim().toLowerCase();
@@ -308,21 +310,25 @@ function CatalogList(props: {
         <summary>Last page (complete result)</summary>
         <Outcome state={visibleState} />
       </details>
-      {pages.length > 0 ? (
-        <details>
-          <summary>Export loaded catalog pages</summary>
-          <JsonBlock name={`airk-catalog-${props.kind}.json`} markdownHeading="AIRK catalog pages"
-            value={{ selection: 'loaded_pages', complete: retainedContinuation === null, continuation: retainedContinuation, catalog: header, pages }} />
-        </details>
-      ) : null}
-      {needle && searchable && pages.length > 0 ? (
-        <details>
-          <summary>Export filtered catalog rows</summary>
-          <JsonBlock name={`airk-catalog-${props.kind}-filtered.json`} markdownHeading="AIRK filtered catalog rows"
-            value={{ selection: 'filtered_loaded_rows', complete: false, continuation: retainedContinuation, catalog: header, filter: query,
-              omitted_loaded_rows: items.length - shown.length, page_requests: pages.map(page => page.input), rows: shown }} />
-        </details>
-      ) : null}
+      {currentSession()?.kind === 'browser'
+        ? exportPages.length ? <WorkbenchExportControls kind="catalog" pages={exportPages} filter={query} /> : null
+        : <>
+        {pages.length > 0 ? (
+          <details>
+            <summary>Export loaded catalog pages</summary>
+            <JsonBlock name={`airk-catalog-${props.kind}.json`} markdownHeading="AIRK catalog pages"
+              value={{ selection: 'loaded_pages', complete: retainedContinuation === null, continuation: retainedContinuation, catalog: header, pages }} />
+          </details>
+        ) : null}
+        {needle && searchable && pages.length > 0 ? (
+          <details>
+            <summary>Export filtered catalog rows</summary>
+            <JsonBlock name={`airk-catalog-${props.kind}-filtered.json`} markdownHeading="AIRK filtered catalog rows"
+              value={{ selection: 'filtered_loaded_rows', complete: false, continuation: retainedContinuation, catalog: header, filter: query,
+                omitted_loaded_rows: items.length - shown.length, page_requests: pages.map(page => page.input), rows: shown }} />
+          </details>
+        ) : null}
+          </>}
     </div>
   );
 }

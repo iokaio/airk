@@ -2699,6 +2699,108 @@
         }
       ]
     },
+    "WorkbenchExportFormat": {
+      "enum": [
+        "json",
+        "markdown"
+      ],
+      "type": "string"
+    },
+    "WorkbenchExportKind": {
+      "enum": [
+        "evidence",
+        "records",
+        "catalog"
+      ],
+      "type": "string"
+    },
+    "WorkbenchExportPage": {
+      "additionalProperties": false,
+      "properties": {
+        "request": true,
+        "response": true
+      },
+      "required": [
+        "request",
+        "response"
+      ],
+      "type": "object"
+    },
+    "WorkbenchExportRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "$ref": "#/$defs/WorkbenchExportFormat"
+        },
+        "kind": {
+          "$ref": "#/$defs/WorkbenchExportKind"
+        },
+        "pages": {
+          "items": {
+            "$ref": "#/$defs/WorkbenchExportPage"
+          },
+          "type": "array"
+        },
+        "schema": {
+          "type": "string"
+        },
+        "selection": {
+          "$ref": "#/$defs/WorkbenchExportSelection"
+        }
+      },
+      "required": [
+        "schema",
+        "kind",
+        "format",
+        "selection",
+        "pages"
+      ],
+      "type": "object"
+    },
+    "WorkbenchExportSelection": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "const": "complete",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "filter": {
+              "type": "string"
+            },
+            "mode": {
+              "const": "subset",
+              "type": "string"
+            },
+            "rows": {
+              "description": "Null means all matching rows. An empty list means no selected rows.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "mode",
+            "filter"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "WorkbenchFeedbackField": {
       "additionalProperties": false,
       "properties": {
@@ -3521,6 +3623,7 @@
     "StreamLine",
     "EventStreamRequest",
     "RecordDetailsRequest",
+    "WorkbenchExportRequest",
     "ScoringStatusRequest",
     "WorkbenchScoringStatus",
     "BrowserPrepareTurn",

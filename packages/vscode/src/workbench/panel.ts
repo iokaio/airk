@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import type { AirkctlSession } from '../airkctl/session';
+import type { WorkbenchExportPage } from '../generated/i3';
 import { WorkbenchOwnerClient, WorkbenchOwnerError } from '../airkctl/workbenchOwner';
 import { AirkctlToolSession } from '../airkctl/tools';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
@@ -31,6 +32,7 @@ export interface WorkbenchSearchDependencies {
     readonly output: Pick<vscode.OutputChannel, 'appendLine'>;
     readonly openIndexing?: (root: string) => Thenable<unknown> | Promise<unknown>;
     readonly native?: WorkbenchNativePort;
+    readonly exportEvidence?: (pages: WorkbenchExportPage[], current: () => boolean) => Promise<void>;
 }
 
 export class WorkbenchSearchPanel implements vscode.Disposable {
@@ -39,6 +41,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private disposed = false;
     private generation = 0;
     private activeTransport?: AirkctlToolSession;
+    private retainedSearch?: WorkbenchExportPage;
     private selectedSets = new Map<string, readonly string[]>();
     private previewGeneration = 0;
     private feedbackGeneration = 0;
@@ -104,6 +107,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (!query) { this.error('Enter a search query.'); return; }
         this.cancelRead();
         const generation = ++this.generation;
+        this.retainedSearch = undefined;
         this.cancelPreview();
         this.state = { ...withQuery(this.state, query, true), generation, composer: { ...this.state.composer, revision: this.state.composer.revision + 1, preview: undefined, previewError: undefined } }; this.send();
         let transport: AirkctlToolSession | undefined;
@@ -118,10 +122,12 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 windowReadFailed: code => this.deps.host.windowScope.refused(code),
             });
             this.activeTransport = transport;
-            const response = await transport.request('tools/call', { name: 'airk_find_code', arguments: {
+            const request = { name: 'airk_find_code', arguments: {
                 query, limit: 32, max_bytes: 65536, detail: true, response_mode: 'full', ...this.combinedScopeArguments(),
-            } }, 90_000);
+            } };
+            const response = await transport.request('tools/call', request, 90_000);
             if (generation !== this.generation || this.disposed) return;
+            if (this.deps.exportEvidence) this.retainedSearch = { request, response };
             const payload = toolBody(response);
             this.deps.host.windowScope.observeSelectedScope?.(payload.selection);
             this.state = projectSearch(payload, indexes, missing, this.state); this.send();
@@ -187,6 +193,14 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
 
     private async receive(message: WebviewMessage): Promise<void> {
         if (message.type === 'ready') { this.send(); return; }
+        if (message.type === 'export') {
+            const captured = this.retainedSearch, panel = this.panel, generation = this.generation;
+            const current = () => !!panel && panel === this.panel && generation === this.generation
+                && captured === this.retainedSearch && !this.disposed && vscode.workspace.isTrusted;
+            if (!captured || !this.deps.exportEvidence || !current()) throw Error('No retained Workbench search is available.');
+            await this.deps.exportEvidence([captured], current);
+            return;
+        }
         if (message.type === 'help') {
             await vscode.commands.executeCommand('airk.explorer.open', 'help?focus=workbench-open-help');
             return;
@@ -487,7 +501,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private error(message: string): void {
         this.state = { ...this.state, busy: false, initialized: true, error: message }; this.send();
     }
-    private send(): void { void this.panel?.webview.postMessage({ type: 'state', state: this.state }); }
+    private send(): void {
+        void this.panel?.webview.postMessage({ type: 'state', state: { ...this.state, exportReady: !!this.retainedSearch } });
+    }
     private cancelRead(): void { this.activeTransport?.close(); this.activeTransport = undefined; }
     private cancelPreview(): void { this.previewGeneration++; }
     private digestDraft(composer: ComposerState, scope: import('../generated/i2').SelectedScopeObservation): string {

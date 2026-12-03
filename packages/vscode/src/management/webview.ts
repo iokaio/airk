@@ -126,6 +126,9 @@ function addScreenControls(root) {
         button('Copy selected Markdown', () => { const ids = selectedIds(); if (ids.length) vscode.postMessage({ type: 'copy', selected: ids, format: 'markdown' }); }, true),
         button('Save selected Markdown', () => { const ids = selectedIds(); if (ids.length) vscode.postMessage({ type: 'save', selected: ids, format: 'markdown' }); }, true),
         button('Feedback and issue reporting', () => vscode.postMessage({ type: 'feedback' }), true));
+    if (state.screen === 'indexes' && state.observations.some(row => row.operation === 'catalog.page')) {
+        actions.append(button('Export catalog rows', () => vscode.postMessage({ type: 'export-catalog', selected: selectedIds() }), true));
+    }
     root.append(actions);
     if (state.screen === 'service') root.append(button('Start AIRK Service', () => vscode.postMessage({ type: 'service-command' }), true));
     if (state.screen === 'workspace') {

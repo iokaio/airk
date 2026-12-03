@@ -5,7 +5,7 @@ mod prepare;
 mod secrets;
 pub use secrets::detect_secret_text;
 
-pub use prepare::freeze_turn;
+pub use prepare::{freeze_turn, validate_evidence_draft};
 
 use crate::{
     combined_reads::QualifiedOrigin,

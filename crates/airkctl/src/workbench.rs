@@ -100,6 +100,11 @@ pub(crate) enum Command {
         #[command(flatten)]
         input: ReadInput,
     },
+    /// Open an exact indexed citation or inspect its dated saved-source witness.
+    Citation {
+        #[command(subcommand)]
+        action: CitationCommand,
+    },
     /// Read and control indexing for the selected scope or project.
     Index {
         #[command(subcommand)]
@@ -117,6 +122,11 @@ pub(crate) enum Command {
     ReadWork {
         #[command(flatten)]
         input: ReadInput,
+    },
+    /// Export an exact subset of retained UI results.
+    Result {
+        #[command(subcommand)]
+        action: ResultCommand,
     },
     /// Reopen a saved decision.
     Decision {
@@ -225,6 +235,83 @@ pub(crate) struct ReadScope {
     /// Read the saved scope of this absolute workspace folder.
     #[arg(long)]
     pub workspace: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ResultCommand {
+    /// Read one complete retained UI export from stdin and emit selected results.
+    Export {
+        #[command(subcommand)]
+        source: ExportSource,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ExportSource {
+    /// Render complete or selected Workbench evidence or records from a retained capture on stdin.
+    Retained,
+    /// Filter the browser's accepted index or index-set pages by ID or name.
+    Catalog {
+        /// The browser's substring filter. Matching ignores case and surrounding whitespace.
+        #[arg(long)]
+        filter: String,
+        /// Output format for the selected rows.
+        #[arg(long, value_enum, default_value = "json")]
+        format: ExportFormat,
+    },
+    /// Select observations from a complete VS Code Management export.
+    Management {
+        /// Observation ID to keep. Repeat for multiple observations.
+        #[arg(long, required = true)]
+        select: Vec<String>,
+        /// Output format for the selected observations.
+        #[arg(long, value_enum, default_value = "json")]
+        format: ExportFormat,
+    },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(crate) enum ExportFormat {
+    Json,
+    Markdown,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum CitationCommand {
+    /// Open retained lines at the cited pathname and publication, with saved-source verification.
+    Open {
+        #[command(flatten)]
+        source: CitationSource,
+        /// First retained line, one-based.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        start_line: u32,
+        /// Last retained line, inclusive.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        end_line: u32,
+    },
+    /// Read the cited source location and its native saved-source observation.
+    Verify {
+        #[command(flatten)]
+        source: CitationSource,
+        /// Refuse when current saved bytes cannot be verified.
+        #[arg(long)]
+        require_match: bool,
+    },
+}
+
+#[derive(clap::Args)]
+pub(crate) struct CitationSource {
+    /// Exact collection-relative indexed path from the citation.
+    pub path: String,
+    /// Originating catalog index ID.
+    #[arg(long)]
+    pub index: airk_core::index_catalog::IndexId,
+    /// Exact cited publication token.
+    #[arg(long)]
+    pub revision: airk_core::identity::RevisionToken,
+    /// Expected content hash retained in the citation.
+    #[arg(long)]
+    pub known_hash: airk_core::identity::Sha256Digest,
 }
 
 #[derive(clap::Args)]

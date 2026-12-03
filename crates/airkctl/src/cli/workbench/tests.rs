@@ -328,3 +328,128 @@ fn workbench_lists_titles_only_activity_and_replays_native_json() {
         }
     }
 }
+
+#[test]
+fn workbench_exports_retain_catalog_and_management_subset_fields() {
+    use serde_json::json;
+    let cursor = json!({"namespace":"namespace-A","revision":7,"after":"visible"});
+    let mut pages = Vec::new();
+    let first = json!({"kind":"index","value":{"id":"visible","name":"Renderer","preserve":"````"},"future":14});
+    let other = json!({"kind":"index","value":{"id":"other","name":"Build tools"}});
+    let a = json!({"catalog_page":{"request":{"kind":"indexes","index_id":null,"project_id":null,
+        "after":null,"expected_catalog_revision":null}}});
+    let b = json!({"catalog_page":{"request":{"kind":"indexes","index_id":null,"project_id":null,
+        "after":cursor,"expected_catalog_revision":7}}});
+    let next = json!({"namespace":"namespace-A","revision":7,"after":"other"});
+    pages.push(json!({"input":a,"continuation":cursor,"output":{"kind":"ok","status":200,
+        "envelope":{"schema":"airk-admin/1","operation":"catalog.page","ok":true,
+        "result":{"page":{"namespace":"namespace-A","revision":7,"items":[first],"continuation":cursor}}}}}));
+    pages.push(json!({"input":b,"continuation":next,"output":{"kind":"ok","status":200,
+        "envelope":{"schema":"airk-admin/1","operation":"catalog.page","ok":true,
+        "result":{"page":{"namespace":"namespace-A","revision":7,"items":[other],"continuation":next}}}}}));
+    let base = json!({"selection":"loaded_pages","complete":false,"continuation":next,
+        "catalog":{"namespace":"namespace-A","revision":7},"pages":pages});
+    let mut finished = base.clone();
+    finished["continuation"] = Value::Null;
+    finished["complete"] = json!(true);
+    finished["pages"][1]["continuation"] = Value::Null;
+    finished["pages"][1]["output"]["envelope"]["result"]["page"]["continuation"] = Value::Null;
+    for format in ["json", "markdown"] {
+        let (code, stdout, stderr) = invoke(
+            &[
+                "workbench",
+                "result",
+                "export",
+                "catalog",
+                "--filter",
+                " RENder ",
+                "--format",
+                format,
+            ],
+            finished.to_string().as_bytes(),
+            true,
+        );
+        assert_eq!(code, 0, "{}", String::from_utf8_lossy(&stderr));
+        let rendered = std::str::from_utf8(&stdout).unwrap();
+        let body = if format == "markdown" {
+            let (heading, body) = rendered.split_once("\n\n`````json\n").unwrap();
+            assert!(heading.starts_with("# AIRK Workbench catalog\n"));
+            body.strip_suffix("\n`````\n").unwrap()
+        } else {
+            rendered
+        };
+        let actual: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(actual["complete"], true);
+        assert!(actual["continuation"].is_null());
+        assert_eq!(actual["selection"]["filter"], " RENder ");
+        assert_eq!(actual["omitted_rows"], 1);
+        assert_eq!(actual["pages"][0]["request"], a);
+        assert_eq!(actual["pages"][1]["request"], b);
+        assert_eq!(actual["pages"][0]["rows"][0]["value"], first);
+        assert_eq!(actual["pages"][1]["rows"], json!([]));
+    }
+    let continuation_only = json!({
+        "schema":"airk.workbench.export-request/1","kind":"catalog","format":"json",
+        "selection":{"mode":"complete"},"pages":[{
+            "request":b,"response":finished["pages"][1]["output"]
+        }]
+    });
+    let (code, stdout, stderr) = invoke(
+        &["workbench", "result", "export", "retained", "--json"],
+        continuation_only.to_string().as_bytes(),
+        true,
+    );
+    assert_ne!(code, 0);
+    assert!(stdout.is_empty());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&stderr).unwrap()["code"],
+        "workbench_export_observation_refused"
+    );
+
+    let failed = json!({"id":"b","operation":"jobs.list","continuation":[next],
+        "outcome":{"kind":"failed","native":{"code":"catalog_stale","retryable":true}}});
+    let complete = json!({"schema":"airk.management.export/1","screen":"jobs","readiness":true,
+        "selection":"complete","complete":true,"omitted_observations":0,
+        "observations":[{"id":"a","result":{"private":"unselected"}},failed]});
+    let (code, stdout, stderr) = invoke(
+        &[
+            "workbench",
+            "result",
+            "export",
+            "management",
+            "--select",
+            "b",
+        ],
+        complete.to_string().as_bytes(),
+        true,
+    );
+    assert_eq!(code, 0, "{}", String::from_utf8_lossy(&stderr));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&stdout).unwrap(),
+        json!({
+            "schema":"airk.management.export/1","screen":"jobs","readiness":true,"selection":["b"],
+            "complete":false,"omitted_observations":1,"observations":[failed]
+        })
+    );
+    let mut crossed = base;
+    crossed["pages"][1]["output"]["envelope"]["result"]["page"]["namespace"] = json!("namespace-B");
+    let (code, stdout, stderr) = invoke(
+        &[
+            "workbench",
+            "result",
+            "export",
+            "catalog",
+            "--filter",
+            "render",
+            "--json",
+        ],
+        crossed.to_string().as_bytes(),
+        true,
+    );
+    assert_ne!(code, 0);
+    assert!(stdout.is_empty());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&stderr).unwrap()["code"],
+        "workbench_export_observation_refused"
+    );
+}

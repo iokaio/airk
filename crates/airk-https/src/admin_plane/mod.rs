@@ -442,6 +442,13 @@ impl AdminPlane {
         }
         if facts.target.starts_with("/admin/spaces/")
             || facts.target.starts_with("/admin/api/v1/spaces/")
+            || matches!(
+                scoped,
+                Some(contract::local::LocalRoute::Call {
+                    operation: contract::local::RESULT_EXPORT_OPERATION,
+                    ..
+                })
+            )
         {
             let (Some(peer), Some(scoped)) = (peer.as_ref(), scoped) else {
                 return refusal(AdminCode::AdminPeerRefused);

@@ -3,13 +3,16 @@ import * as vscode from 'vscode';
 import type { Airkctl } from '../airkctl';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { WorkbenchSearchPanel } from './panel';
+import { chooseWorkbenchExport } from './export';
+import { AirkctlToolSession } from '../airkctl/tools';
 
 export interface WorkbenchVscodeRegistration extends vscode.Disposable {
     openFeedback(): Promise<void>;
 }
 
 export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: AirkctlExplorerHost, airkctl: Airkctl, output: vscode.OutputChannel): WorkbenchVscodeRegistration {
-    const panel = new WorkbenchSearchPanel(context, { host, session: airkctl.session, output });
+    const panel = new WorkbenchSearchPanel(context, { host, session: airkctl.session, output,
+        exportEvidence: (pages, current) => chooseWorkbenchExport(airkctl, 'evidence', pages, current) });
     const open = () => panel.open();
     const searchSelection = async () => {
         const editor = vscode.window.activeTextEditor;
@@ -37,7 +40,30 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
             await vscode.window.showErrorMessage(error instanceof Error ? error.message : 'The Workbench record operation failed.');
         }
     };
+    const exportRecords = async () => {
+        try {
+            const text = vscode.window.activeTextEditor?.document.getText();
+            if (!text || Buffer.byteLength(text, 'utf8') > 32 * 1024) throw Error('Open bounded read_work arguments as JSON.');
+            const args: unknown = JSON.parse(text);
+            if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error('Expected one read_work arguments object.');
+            const selection = host.windowScope.identity();
+            const current = () => !!selection && host.trusted() && host.windowScope.identity() === selection;
+            if (!current()) throw Error('The Workbench record scope is unavailable.');
+            const transport = new AirkctlToolSession(airkctl.session, { window: true }, {
+                windowReadScope: () => host.windowScope.retryScope(),
+                windowReadFailed: code => host.windowScope.refused(code),
+            });
+            const request = { name: 'read_work', arguments: { ...args, response_mode: 'full' } };
+            try {
+                const response = await transport.request('tools/call', request, 90_000);
+                if (current()) await chooseWorkbenchExport(airkctl, 'records', [{ request, response }], current);
+            } finally { transport.close(); }
+        } catch (error) {
+            await vscode.window.showErrorMessage(error instanceof Error ? error.message : 'The Workbench record export failed.');
+        }
+    };
     const disposable = vscode.Disposable.from(panel,
+        vscode.commands.registerCommand('airk.workbench2.exportRecords', exportRecords),
         vscode.commands.registerCommand('airk.workbench2.runRecordRequest', runRecordRequest),
         vscode.commands.registerCommand('airk.workbench2.open', open),
         vscode.commands.registerCommand('airk.workbench2.searchSelection', searchSelection),

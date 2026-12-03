@@ -214,11 +214,19 @@ export async function observeBrowserScoring(): Promise<CallResult> {
   return currentSession() === session ? result : { kind: 'no_session' };
 }
 
-type ProjectOperation = 'project.describe' | 'search.call' | 'workbench.record.details' | 'workbench.feedback' | ComposerOperation;
+type ProjectOperation = 'project.describe' | 'search.call' | 'workbench.record.details' | 'workbench.result.export' | 'workbench.feedback' | ComposerOperation;
 export async function callProject(project: string, operation: ProjectOperation, request: unknown): Promise<CallResult> {
   const session = currentSession();
   if (session?.kind !== 'browser' || session.space !== project || !projectId(project)) return { kind: 'no_session' };
   const result = await postBrowser('/admin/api/v1/spaces/' + project + '/call/' + operation, request);
+  return currentSession() === session ? result : { kind: 'no_session' };
+}
+
+export async function exportRetainedResult(project: string | undefined, request: unknown): Promise<CallResult> {
+  if (project) return callProject(project, 'workbench.result.export', request);
+  const session = currentSession();
+  if (session?.kind !== 'browser') return { kind: 'no_session' };
+  const result = await postBrowser(CALL_PREFIX + 'workbench.result.export', request);
   return currentSession() === session ? result : { kind: 'no_session' };
 }
 

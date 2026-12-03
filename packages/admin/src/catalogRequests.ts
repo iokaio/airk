@@ -38,13 +38,13 @@ export interface CatalogCallbacks {
   currentContext?: () => unknown;
   changed?: () => void;
 }
-type AcceptedPage = { input: unknown; output: Extract<CallResult, { kind: 'ok' }>; continuation: unknown };
+type CapturedPage = { input: unknown; output: Extract<CallResult, { kind: 'ok' | 'failed' }>; continuation: unknown };
 
 export function createCatalogRequests(callbacks: CatalogCallbacks) {
   const { run, setItems, setCursor, setHeader } = callbacks;
   let bound: CatalogContext | null = null, generation = 0, sequence = 0, disposed = false;
   let items: Item[] = [], cursor: unknown = null, header: CatalogHeader | null = null, problem: string | null = null;
-  let pages: AcceptedPage[] = [];
+  let pages: CapturedPage[] = [];
   // Filters and reload generations share the same native catalog namespace.
   let pinnedNamespace: string | null = null;
   let lastCall: CatalogContext | null = null;
@@ -73,7 +73,14 @@ export function createCatalogRequests(callbacks: CatalogCallbacks) {
     const filter = { indexId: context.indexId, projectId: context.projectId };
     const input = body.catalogPage(context.kind, filter, after, expected);
     const result = await run(OPS.catalogPage, input);
-    if (!live() || result.kind !== 'ok') return;
+    if (!live()) return;
+    if (result.kind !== 'ok') {
+      if (after !== null && result.kind === 'failed') {
+        pages = [...pages, { input, output: result, continuation: cursor }];
+        callbacks.changed?.();
+      }
+      return;
+    }
     const page = rec(rec(result.envelope.result)?.page);
     if (page === null) return;
     const namespace = str(page.namespace), revision = num(page.revision);
@@ -107,8 +114,9 @@ export function createCatalogRequests(callbacks: CatalogCallbacks) {
   return { load, bind,
     dispose: () => { disposed = true; sequence++; },
     view: (context: CatalogContext) => current(context)
-      ? { items, cursor, header, pages, problem, callCurrent: lastCall === context }
-      : { items: [] as Item[], cursor: null, header: null, pages: [], problem: null, callCurrent: false },
+      ? { items, cursor, header, pages: pages.filter(page => page.output.kind === 'ok'), capturedPages: pages,
+          problem, callCurrent: lastCall === context }
+      : { items: [] as Item[], cursor: null, header: null, pages: [], capturedPages: [], problem: null, callCurrent: false },
   };
 }
 export type IndexDetailCache = { current: { id: string; detail: Rec } | null };

@@ -10,6 +10,7 @@ import { currentSession } from './session';
 import type { KnownSpace } from './recordBrowser';
 import { browseWorkbenchFolders, browserWorkbenchSearch, type WorkbenchSearchResult } from './workbenchSearch';
 import { WorkbenchRecordTransfer } from './WorkbenchRecordTransfer';
+import { WorkbenchExportControls } from './WorkbenchExportControls';
 
 type Activity = 'Search' | 'Context' | 'Brief' | 'Records';
 type Curation = 'Context' | 'Brief';
@@ -38,6 +39,11 @@ export function WorkbenchSearchScreen(props: {
   const [problem, setProblem] = useState('');
   const [kept, setKept] = useState<Record<Curation, SearchCitation[]>>({ Context: [], Brief: [] });
   const [viewer, setViewer] = useState<Viewer>();
+  const exportPages = useMemo(() => result?.native.flatMap(packet => {
+    const reply = packet.response;
+    return reply.kind === 'ok' ? [{ request: packet.request, response: reply.envelope.result }]
+      : reply.kind === 'failed' ? [{ request: packet.request, response: reply.envelope }] : [];
+  }) ?? [], [result]);
   const [chatNote, setChatNote] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const opener = useRef<HTMLElement>();
@@ -259,6 +265,7 @@ export function WorkbenchSearchScreen(props: {
     </section> : null}
     {activity === 'Search' && result ? <section aria-labelledby="wb-results">
       <h2 id="wb-results">Search results</h2>
+      {exportPages.length ? <WorkbenchExportControls project={props.project.id} kind="evidence" pages={exportPages} /> : null}
       {result.citations.length ? <ul class="wb-citations">{result.citations.map(card)}</ul> : <p>No cited locations were returned.</p>}
       {result.native.length ? <details><summary>Complete native search responses</summary>
         <pre>{JSON.stringify(result.native, null, 2)}</pre>

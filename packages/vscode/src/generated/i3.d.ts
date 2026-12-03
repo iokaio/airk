@@ -788,6 +788,34 @@ export type WorkbenchEventStreamRequest = {
 
 export type WorkbenchEventSubscription = WorkbenchEventResume | WorkbenchEventStart;
 
+export type WorkbenchExportFormat = "json" | "markdown";
+
+export type WorkbenchExportKind = "evidence" | "records" | "catalog";
+
+export type WorkbenchExportPage = {
+    request: unknown;
+    response: unknown;
+};
+
+export type WorkbenchExportRequest = {
+    format: WorkbenchExportFormat;
+    kind: WorkbenchExportKind;
+    pages: Array<WorkbenchExportPage>;
+    schema: string;
+    selection: WorkbenchExportSelection;
+};
+
+export type WorkbenchExportSelection = {
+    mode: "complete";
+} | {
+    filter: string;
+    mode: "subset";
+    /**
+     * Null means all matching rows. An empty list means no selected rows.
+     */
+    rows?: Array<string> | null;
+};
+
 export type WorkbenchFeedbackField = {
     label: string;
     required: boolean;

@@ -74,6 +74,8 @@ An Edit changes the outgoing text and marks it edited. A Trim selects a
 nonempty half-open UTF-8 byte range of the original text. Neither endpoint
 can split a code point or a CRLF pair. The native owner certifies the
 origin against the admitted scope. Core checks shape and binding metadata.
+The terminal's local edit check uses those same Core rules for the edited
+item before replacing the draft revision.
 
 The context checkbox starts checked. The default cap is 4,096 bytes.
 The setting may raise it to 32,768 bytes inclusive. Count the exact bytes

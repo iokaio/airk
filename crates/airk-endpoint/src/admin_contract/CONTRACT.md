@@ -84,6 +84,13 @@ remains unavailable until its record provider is admitted.
   the original helper generation and review ID. Unknown fields and actions
   fail admission. The native semantic fixture is
   [browser_feedback_cases.json](../../../../fixtures/split/i3/browser_feedback_cases.json).
+- `workbench.result.export` accepts a retained export request on the service
+  or project call path. It uses the same API credential, Host, Origin and
+  retained same-account peer checks as other Workbench calls. Its 8 MiB body
+  allowance applies to this operation alone. The Core projector uses only
+  the captured pages supplied in the request. Rendering grants no authority
+  to retrieve a page or mutate a record.
+  [Retained export contract](../../../airk-core/src/WORKBENCH-EXPORT.md)
 - Admitted requests carry a valid `airk_local` cookie or `Authorization: Bearer`.
   Only Bearer can issue a launch proof at `POST /admin/api/v1/launch`.
   Its closed request is `{ "target": "<shell path>" }` and its closed 200

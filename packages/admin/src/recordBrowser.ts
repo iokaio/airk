@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { RecordDetailsRequest, WorkReadClass, WorkReadRef } from '../../contracts-gen/i3';
+import type { RecordDetailsRequest, WorkbenchExportPage, WorkReadClass, WorkReadRef } from '../../contracts-gen/i3';
 import type { ReadWork } from '../../contracts-gen/workbench_reads';
 import { callProject } from './api';
 import { body } from './operations';
@@ -15,7 +15,7 @@ export const RECORD_CLASSES = [
 export type KnownSpace = Exclude<ProjectSpace, { state: 'not_found' }>;
 export type RecordAddress = { indexId: string; ref: WorkReadRef };
 export type RecordSummary = RecordAddress & { title: string; owner?: string; status: 'found' | 'expired' | 'not_found';
-  location?: string; citations: string[] };
+  location?: string; citations: string[]; retained: WorkbenchExportPage };
 
 export function recordAddress(value: unknown, project: KnownSpace): RecordAddress | undefined {
   const address = fields(value), ref = fields(address.ref), indexId = string(address.indexId);
@@ -67,11 +67,13 @@ export async function readRecordSummary(project: KnownSpace, address: RecordAddr
       ? [kind.replaceAll('_', ' ') + ' · ' + citation.id + (where ? ' · ' + where : '')] : [];
   });
   return { ...address, status, title: string(record.title) || RECORD_CLASSES.find(([key]) => key === ref.class)![1],
-    owner: string(record.decision_owner) || undefined, location: locator(record.locator, project), citations: citationLocators };
+    owner: string(record.decision_owner) || undefined, location: locator(record.locator, project), citations: citationLocators,
+    retained: { request: { selection, method }, response: reply } };
 }
 
 /** Only an expanded record row invokes this function. It returns that record's text alone. */
-export async function readRecordDetails(project: KnownSpace, address: RecordAddress): Promise<string | null> {
+export async function readRecordDetails(project: KnownSpace, address: RecordAddress,
+  retain?: (page: WorkbenchExportPage) => void): Promise<string | null> {
   const { indexId, ref } = address;
   projectSelection(project, [indexId]);
   const request: RecordDetailsRequest = { index_id: indexId, ref };
@@ -81,6 +83,9 @@ export async function readRecordDetails(project: KnownSpace, address: RecordAddr
   const saved = fields(fields(fields(page.record).full_text).body);
   if (page.status !== 'found' || saved.class !== ref.class) throw Error('The service returned details for a different record.');
   const prose = ref.class === 'selected_evidence' ? saved.excerpt : saved.text;
-  if (prose === null || typeof prose === 'string') return prose;
+  if (prose === null || typeof prose === 'string') {
+    retain?.({ request, response: reply });
+    return prose;
+  }
   throw Error('The service returned invalid saved record text.');
 }

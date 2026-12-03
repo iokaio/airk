@@ -10,6 +10,7 @@ import {
     type ManagementMessage, type ManagementScreen, type ManagementState, type NativeObservation,
 } from './contracts';
 import { ManagementNative } from './native';
+import { chooseWorkbenchExport } from '../workbench/export';
 import { managementHtml } from './webview';
 
 interface Surface { readonly webview: vscode.Webview }
@@ -26,7 +27,7 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         screen: 'indexes', ready: { trusted: vscode.workspace.isTrusted, nativeEnabled: false, service: 'not_observed' }, busy: false,
         observations: [], workspaceChoices: [], workspaceFolders: [],
     };
-    constructor(private readonly context: vscode.ExtensionContext, host: AirkctlExplorerHost, airkctl: Airkctl,
+    constructor(private readonly context: vscode.ExtensionContext, host: AirkctlExplorerHost, private readonly airkctl: Airkctl,
         private readonly openFeedback: () => Promise<void>) {
         this.native = new ManagementNative({ host, airkctl });
         this.state = { ...this.state, ready: this.native.readiness(), workspaceFolders: (vscode.workspace.workspaceFolders ?? [])
@@ -75,6 +76,7 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         if (message.type === 'refresh') { await this.read(); return; }
         if (message.type === 'copy') { await this.copy(message.selected, message.format); return; }
         if (message.type === 'save') { await this.save(message.selected, message.format); return; }
+        if (message.type === 'export-catalog') { await this.exportCatalog(message.selected); return; }
         if (message.type === 'service-command') { await vscode.commands.executeCommand('airk.serviceStart'); return; }
         if (message.type === 'feedback') { await this.openFeedback(); return; }
         if (message.type === 'native') {
@@ -199,6 +201,26 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
             }
         } catch (error) { this.state = { ...this.state, error: error instanceof Error ? error.message : String(error) }; }
         this.sendAll();
+    }
+
+    private async exportCatalog(selected: readonly string[]): Promise<void> {
+        const snapshot = this.state, ids = new Set(selected), generation = this.generation;
+        const current = () => !this.disposed && this.generation === generation
+            && this.state.screen === 'indexes' && vscode.workspace.isTrusted;
+        if (!current()) return;
+        const pages = snapshot.observations.filter(row => row.operation === 'catalog.page' && (!ids.size || ids.has(row.id)))
+            .flatMap(row => {
+                const output = row.output;
+                if (!output || typeof output !== 'object') return [];
+                const response = row.ok && 'result' in output ? output.result : output;
+                return [{ request: row.input, response }];
+            });
+        try {
+            if (!pages.length) throw Error('Select retained catalog pages to export.');
+            await chooseWorkbenchExport(this.airkctl, 'catalog', pages, current);
+        } catch (error) {
+            if (current()) void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
+        }
     }
 
     private async copy(selected: readonly string[], format: ManagementExportFormat = 'json'): Promise<void> {

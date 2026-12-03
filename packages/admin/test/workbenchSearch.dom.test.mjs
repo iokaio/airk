@@ -42,6 +42,9 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   let indexed = false;
   const path = '/admin/spaces/' + project + '/workbench/search';
   const calls = [];
+  const rowId = '1:/agent_evidence/members/0/locations/0';
+  const completeExport = '{ "pages": [{ "rows": [{ "id": "' + rowId + '", "label": "Payout" }] }] }\n';
+  const selectedExport = '# Fixture export\n\nJosé — selected.\n';
   const server = createServer(async (req, res) => {
     if (req.url === path) {
       res.writeHead(200, Object.fromEntries(cspFixture.kinds.shell)).end(shell);
@@ -58,7 +61,9 @@ test('browser Workbench retains search through explicit indexing, opens the inde
     const request = JSON.parse(Buffer.concat(chunks).toString());
     const operation = req.url.split('/').at(-1);
     calls.push({ operation, request, url: req.url, csrf: req.headers['x-airk-csrf'], cookie: req.headers.cookie, origin: req.headers.origin, requestHeader: req.headers['x-airk-request'], authorization: req.headers.authorization });
-    const data = respond(operation, request, indexed);
+    const data = operation === 'workbench.result.export'
+      ? { document: request.selection.mode === 'complete' ? completeExport : selectedExport }
+      : respond(operation, request, indexed);
     res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end(envelope(operation, data));
   });
   server.listen(0, '127.0.0.1');
@@ -117,6 +122,31 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   assert.equal(firstReads[1].arguments.name, query);
   assert.ok(firstReads.every(read => read.selection === 'admin' && read.response_mode === 'full'));
   assert.deepEqual(firstReads[0].arguments.index_ids, indexes.slice(0, 2).map(index => index.id));
+
+  await browser.evaluate(`document.querySelector('.wb-export').open = true;
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: text => { window.copied = text; } } });
+    URL.createObjectURL = blob => { void blob.text().then(text => { window.saved = text; }); return 'blob:fixture'; };
+    HTMLAnchorElement.prototype.click = function () { window.downloadName = this.download; };`);
+  await click('Copy complete export');
+  await browser.observed('typeof window.copied === "string"');
+  assert.equal(await browser.evaluate('window.copied'), completeExport);
+  await click('Select rows');
+  await browser.observed('document.querySelector(".wb-export fieldset input[type=checkbox]")?.checked');
+  await browser.evaluate(`const filter = document.querySelector('.wb-export input[type=search]');
+    filter.value = 'payout'; filter.dispatchEvent(new Event('input', { bubbles: true }));
+    const format = document.querySelector('.wb-export select');
+    format.value = 'markdown'; format.dispatchEvent(new Event('change', { bubbles: true }));`);
+  await click('Save selected export');
+  await browser.observed('typeof window.saved === "string"');
+  assert.equal(await browser.evaluate('window.saved'), selectedExport);
+  assert.equal(await browser.evaluate('window.downloadName'), 'airk-workbench-evidence.md');
+  const saved = calls.filter(call => call.operation === 'workbench.result.export').at(-1);
+  assert.equal(saved.url, '/admin/api/v1/spaces/' + project + '/call/workbench.result.export');
+  assert.deepEqual(saved.request.selection, { mode: 'subset', filter: 'payout', rows: [rowId] });
+  assert.equal(saved.request.format, 'markdown');
+  const retained = calls.filter(call => call.operation === 'search.call').map(call =>
+    JSON.parse(JSON.stringify({ request: call.request, response: respond(call.operation, call.request, indexed) })));
+  assert.deepEqual(saved.request.pages, retained);
 
   await click('Index this folder');
   await browser.observed('[...document.querySelectorAll("label")].some(l=>l.textContent.includes("Primary root (the folder to index)")&&l.querySelector("input")?.value===' + JSON.stringify(indexes[2].root) + ')');

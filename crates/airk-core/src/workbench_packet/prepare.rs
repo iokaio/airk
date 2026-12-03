@@ -241,6 +241,12 @@ fn select(
     })
 }
 
+/// Check a candidate with the same origin, byte and trim rules as packet preparation.
+pub fn validate_evidence_draft(item: &EvidenceDraft) -> Result<()> {
+    ensure!(nonzero(item.id), "evidence item identity is missing");
+    material(item).map(|_| ())
+}
+
 fn material(item: &EvidenceDraft) -> Result<AttachmentItem<&QualifiedOrigin, &str>> {
     validate_origin(&item.origin, item.lines)?;
     let original = &item.original_text;

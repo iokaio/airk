@@ -5,8 +5,9 @@ mod link;
 mod scope;
 
 use super::{
-    Context, ErrorLine, ExitClass, Incarnation, Selection, TurnDraft, TurnOutcome, fail, feedback,
-    id, read_line, usage,
+    Context, ErrorLine, ExitClass, Incarnation, Selection, TurnDraft, TurnOutcome,
+    draft::{self, Action, DraftEdits},
+    fail, feedback, id, read_line, usage,
 };
 use crate::{
     contract::workbench_owner::{
@@ -39,7 +40,7 @@ use std::{
 use super::super::super::{Output, VERSION, json_line, window_control};
 
 const TICK: Duration = Duration::from_millis(125);
-const COMMANDS: &str = "/preview  /draft <text>  /context on|off  /send  /stop\n/permission <id> <choice>  /search <query>  /help [topic]  /feedback  /exit";
+const COMMANDS: &str = "/preview  /send  /stop\n/permission <id> <choice>  /search <query>  /help [topic]  /feedback  /exit";
 
 struct Review {
     packet: Box<TurnRequest>,
@@ -58,6 +59,7 @@ struct Chat {
     scope: Scope,
     conversation: Incarnation,
     draft: TurnDraft,
+    edits: DraftEdits,
     options: ChatOptions,
     working_directory: String,
     review: Option<Review>,
@@ -142,6 +144,7 @@ impl Chat {
                 attachment_budget_bytes: None,
                 evidence: Vec::new(),
             },
+            edits: DraftEdits::default(),
             options,
             working_directory,
             review: None,
@@ -152,7 +155,11 @@ impl Chat {
 
     fn run(&mut self, cx: &mut Context) -> Result<(), ErrorLine> {
         let (permit, input) = console_lines()?;
-        console_write(writeln!(cx.io.stderr, "Workbench chat\n{COMMANDS}"))?;
+        console_write(writeln!(
+            cx.io.stderr,
+            "Workbench chat\n{COMMANDS}\n{}",
+            draft::COMMANDS
+        ))?;
         self.prompt(cx, &permit)?;
         loop {
             self.renew()?;
@@ -220,7 +227,7 @@ impl Chat {
         }
         let (verb, arg) = line.split_once(' ').unwrap_or((&line, ""));
         match verb {
-            "/preview" => self.prepare(cx),
+            "/preview" if arg.is_empty() => self.prepare(cx),
             "/send" if self.review.is_some() && self.active.is_none() => {
                 let challenge = id()?;
                 console_write(writeln!(
@@ -245,26 +252,24 @@ impl Chat {
             ),
             "/search" if !arg.is_empty() => self.read_tool(cx, "airk_search", "query", arg),
             "/help" if !arg.is_empty() => self.read_tool(cx, "airk_help", "topic", arg),
-            "/help" => console_write(writeln!(cx.io.stderr, "{COMMANDS}")),
-            "/context" if matches!(arg, "on" | "off") => {
-                self.draft.context_enabled = arg == "on";
-                self.edit(cx)
-            }
-            "/draft" => {
-                self.draft.prompt = arg.to_owned();
-                self.edit(cx)
-            }
-            _ if verb.starts_with('/') => Err(owner_error("usage", COMMANDS)),
+            "/help" => console_write(writeln!(cx.io.stderr, "{COMMANDS}\n{}", draft::COMMANDS)),
             _ => {
-                self.draft.prompt = line;
-                self.edit(cx)
+                let text = if verb.starts_with('/') { arg } else { &line };
+                match self.edits.apply(&mut self.draft, verb, text)? {
+                    Action::Changed => self.edit(cx),
+                    Action::Display(value) if draft::display(cx, &value) == 0 => Ok(()),
+                    Action::Display(_) => Err(owner_error(
+                        "workbench_terminal_output",
+                        "Could not write the Workbench draft observation.",
+                    )),
+                    Action::Unhandled => Err(owner_error("usage", "Unknown command. Use /help.")),
+                }
             }
         }
     }
 
     fn edit(&mut self, cx: &mut Context) -> Result<(), ErrorLine> {
         self.review = None;
-        self.draft.revision = id()?;
         if self.active.is_some() {
             return console_write(writeln!(
                 cx.io.stderr,

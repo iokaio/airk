@@ -14,6 +14,7 @@ use std::{
 };
 
 const DEADLINE: Duration = Duration::from_secs(2);
+const PROJECT_DEADLINE: Duration = Duration::from_secs(5);
 const MAX_LAUNCH_REPLY: u64 = 4096;
 const MAX_PROJECT_REPLY: u64 = 16 * 1024 * 1024;
 
@@ -51,7 +52,7 @@ pub(super) fn url(
         endpoint,
         http_access::LAUNCH_PATH,
         &body,
-        MAX_LAUNCH_REPLY,
+        (MAX_LAUNCH_REPLY, DEADLINE),
         failure,
     )?;
     let proof = reply(&bytes).ok_or_else(failure)?;
@@ -76,7 +77,14 @@ pub(super) fn describe_project(
         )
     };
     let path = format!("/admin/api/v1/spaces/{project}/call/project.describe");
-    let bytes = post(control, endpoint, &path, b"{}", MAX_PROJECT_REPLY, failure)?;
+    let bytes = post(
+        control,
+        endpoint,
+        &path,
+        b"{}",
+        (MAX_PROJECT_REPLY, PROJECT_DEADLINE),
+        failure,
+    )?;
     let (status, body) = response_body(&bytes, MAX_PROJECT_REPLY).ok_or_else(failure)?;
     let value: serde_json::Value = serde_json::from_str(body).map_err(|_| failure())?;
     if status != "HTTP/1.1 200 OK"
@@ -106,7 +114,7 @@ fn post(
     endpoint: &EndpointDescriptor,
     path: &str,
     body: &[u8],
-    max_reply: u64,
+    (max_reply, timeout): (u64, Duration),
     failure: impl Fn() -> ErrorLine,
 ) -> Result<Vec<u8>, ErrorLine> {
     let token = http_access::load(control, endpoint).map_err(self::failure)?;
@@ -139,7 +147,7 @@ fn post(
         "POST {} HTTP/1.1\r\nHost: {address}\r\nOrigin: {origin}\r\nX-AIRK-Request: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n",
         path, body.len()
     ).and_then(|()| stream.write_all(body)).map_err(|_| failure())?;
-    let deadline = Instant::now() + DEADLINE;
+    let deadline = Instant::now() + timeout;
     let mut bytes = Vec::new();
     let mut buffer = [0; 8192];
     loop {

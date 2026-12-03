@@ -16,12 +16,12 @@ use std::{
     path::PathBuf,
 };
 
+mod draft;
 #[cfg(windows)]
 mod live;
 
 const INPUT_LIMIT: usize = MAX_TURN_REQUEST_JSON_BYTES;
-const COMMANDS: &str =
-    "/search <query>  /help [topic]  /preview  /context on|off  /send  /feedback  /exit";
+const COMMANDS: &str = "/search <query>  /help [topic]  /preview  /send  /feedback  /exit";
 
 pub(super) fn owner_unavailable(cx: &mut Context) -> u8 {
     unavailable(
@@ -216,9 +216,11 @@ pub(super) fn run(
         Ok(draft) => draft,
         Err(error) => return fail(cx, &error),
     };
+    let mut edits = draft::DraftEdits::default();
     if writeln!(
         cx.io.stderr,
-        "Workbench terminal composer. Use --project and --index to admit a live turn.\n{COMMANDS}"
+        "Workbench terminal composer. Use --project and --index to admit a live turn.\n{COMMANDS}\n{}",
+        draft::COMMANDS
     )
     .is_err()
     {
@@ -248,7 +250,7 @@ pub(super) fn run(
                 continue;
             }
             "/help" if arg.is_empty() => {
-                if writeln!(cx.io.stderr, "{COMMANDS}").is_err() {
+                if writeln!(cx.io.stderr, "{COMMANDS}\n{}", draft::COMMANDS).is_err() {
                     return ExitClass::Internal.code();
                 }
                 continue;
@@ -278,23 +280,24 @@ pub(super) fn run(
             usage(cx, "local preview requires --scope-id and --destination");
             continue;
         };
-        match (verb, arg) {
-            ("/preview", _) => {
-                show_preview(cx, draft);
-                continue;
-            }
-            ("/context", "on" | "off") => draft.context_enabled = arg == "on",
-            ("/draft", _) => draft.prompt = arg.into(),
-            (command, _) if command.starts_with('/') => {
-                usage(cx, COMMANDS);
-                continue;
-            }
-            _ => draft.prompt = line,
+        if verb == "/preview" && arg.is_empty() {
+            show_preview(cx, draft);
+            continue;
         }
-        draft.revision = match id() {
-            Ok(id) => id,
-            Err(error) => return fail(cx, &error),
-        };
-        show_preview(cx, draft);
+        let text = if verb.starts_with('/') { arg } else { &line };
+        match edits.apply(draft, verb, text) {
+            Ok(draft::Action::Changed) => {
+                show_preview(cx, draft);
+            }
+            Ok(draft::Action::Display(value)) => {
+                draft::display(cx, &value);
+            }
+            Ok(draft::Action::Unhandled) => {
+                usage(cx, "Unknown command. Use /help.");
+            }
+            Err(error) => {
+                fail(cx, &error);
+            }
+        }
     }
 }

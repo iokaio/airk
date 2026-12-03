@@ -23,6 +23,7 @@ use serde_json::{Map, Value};
 use std::borrow::Cow;
 
 mod chat;
+mod export;
 mod record_text;
 mod settings;
 #[cfg(test)]
@@ -58,6 +59,10 @@ pub(super) fn run(cx: &mut Context, selection: Selection, action: WorkbenchComma
         WorkbenchCommand::Related { input } => {
             native_read(cx, selection, "airk_related_code", input, "", None)
         }
+        WorkbenchCommand::Citation { action } => citation(cx, selection, action),
+        WorkbenchCommand::Result {
+            action: crate::workbench::ResultCommand::Export { source },
+        } => export::run(cx, source),
         WorkbenchCommand::Trail { input } => native_read(
             cx,
             selection,
@@ -279,6 +284,125 @@ fn record_owner(cx: &mut Context, selection: &Selection) -> u8 {
         Ok(other) => fail(cx, &crate::service::refusal(&other)),
         Err(error) => fail(cx, &error),
     }
+}
+
+fn citation(
+    cx: &mut Context,
+    selection: Selection,
+    action: crate::workbench::CitationCommand,
+) -> u8 {
+    use crate::workbench::CitationCommand::{Open, Verify};
+    use serde_json::json;
+    let (source, tool, mut args) = match action {
+        Open {
+            source,
+            start_line,
+            end_line,
+        } => {
+            if end_line < start_line {
+                return fail(
+                    cx,
+                    &ErrorLine::new(
+                        ExitClass::Usage,
+                        "invalid_citation",
+                        false,
+                        "A citation's end line must be at or after its start line.",
+                    ),
+                );
+            }
+            (
+                source,
+                "airk_read_file",
+                json!({
+                    "start_line":start_line,"end_line":end_line,"max_bytes":8192,"verification":"report"
+                }),
+            )
+        }
+        Verify {
+            source,
+            require_match,
+        } => (
+            source,
+            "airk_file_info",
+            json!({"verification":if require_match {"require"} else {"report"}}),
+        ),
+    };
+    args["path"] = json!(source.path);
+    args["revision"] = json!(source.revision);
+    args["known_hash"] = json!(source.known_hash);
+    args["follow_moves"] = json!(false);
+    let Value::Object(args) = args else {
+        unreachable!("citation arguments are an object")
+    };
+    open_call(
+        cx,
+        &selection,
+        tool.into(),
+        args,
+        ToolSelection::Open {
+            index_ids: vec![source.index.to_string()],
+            index_set_ids: Vec::new(),
+            workspace: None,
+        },
+        ReadProjection::Citation {
+            index: source.index,
+            revision: source.revision,
+            hash: source.known_hash,
+        },
+    )
+}
+
+pub(super) fn citation_response(
+    cx: &mut Context,
+    response: ControlResponse,
+    index: airk_core::index_catalog::IndexId,
+    revision: airk_core::identity::RevisionToken,
+    hash: airk_core::identity::Sha256Digest,
+) -> u8 {
+    let refused = match &response {
+        ControlResponse::ToolResult { result } if result["isError"] != true => {
+            let value = native_body(result);
+            let member = if value["schema"] == "airk.combined-read/1" {
+                airk_core::combined_reads::shared_values::materialize_combined_member_result(
+                    &value, index,
+                )
+                .ok()
+            } else {
+                Some(value.into_owned())
+            };
+            let bound = member.as_ref().is_some_and(|member| {
+                let body = native_body(member);
+                let read = &body["read"];
+                let expected = serde_json::json!(hash);
+                let matches = body["content_hash"] == expected
+                    || body["hits"].as_array().is_some_and(|hits| {
+                        !hits.is_empty()
+                            && hits
+                                .iter()
+                                .all(|hit| hit["citation"]["content_hash"] == expected)
+                    });
+                read["status"] == "content"
+                    && read["publication"]["token"] == serde_json::json!(revision)
+                    && read["resolved_path"].is_string()
+                    && read["requested_path"] == read["resolved_path"]
+                    && matches
+            });
+            !bound
+        }
+        _ => false,
+    };
+    if refused {
+        return fail(
+            cx,
+            &ErrorLine::new(
+                ExitClass::Refused,
+                "workbench_citation_unavailable",
+                false,
+                "The native result does not bind the cited publication, pathname and hash.",
+            ),
+        );
+    }
+    read_response(cx, response)
 }
 
 fn native_read(

@@ -151,6 +151,7 @@ fn chat_with_active_turn(root: &Path, cursor: &WorkbenchTurnCursor, packet: Inca
             skill: None,
             evidence: Vec::new(),
         },
+        edits: DraftEdits::default(),
         options: ChatOptions {
             project: None,
             index: Vec::new(),
@@ -230,4 +231,87 @@ fn terminal_send_requires_a_fresh_confirmation_on_its_own_line() {
         consume_confirmation(&mut changed, "SEND 07070707"),
         Some(false)
     );
+}
+
+#[test]
+fn terminal_draft_controls_keep_origin_and_invalidate_only_the_edited_draft() {
+    use serde_json::{json, to_value};
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../airk-core/tests/fixtures/workbench_packet/cases-v1.json"
+    )))
+    .unwrap();
+    let key = "57".repeat(16);
+    let evidence = json!({"id":key,"origin":fixture["origin"],"lines":{"first":1,"last":2},
+        "original_text":"a\r\nΩ end","edit":"original","removed":false,"pinned":false});
+    let mut draft = TurnDraft {
+        revision: Incarnation::from_bytes([1; 16]),
+        read_scope_id: "ab".repeat(32).parse().unwrap(),
+        destination: "Review fixture".into(),
+        prompt: "Review this excerpt".into(),
+        context_enabled: true,
+        attachment_budget_bytes: None,
+        history: Vec::new(),
+        skill: None,
+        evidence: Vec::new(),
+    };
+    let mut edits = DraftEdits::default();
+    let first = draft.revision;
+    for (verb, text) in [
+        ("/context", format!("add {evidence}")),
+        ("/context", format!("pin {key}")),
+        ("/context", format!("trim {key} 3 5")),
+        ("/context", format!("remove {key}")),
+        ("/context", format!("restore {key}")),
+        (
+            "/history",
+            "add {\"role\":\"user\",\"text\":\"Keep my prior question\"}".into(),
+        ),
+        ("/history", "exclude 1".into()),
+        ("/history", "undo 1".into()),
+        ("/skill", "base on".into()),
+        ("/skill", "select Search".into()),
+    ] {
+        assert!(matches!(
+            edits.apply(&mut draft, verb, &text),
+            Ok(Action::Changed)
+        ));
+    }
+    assert_ne!(draft.revision, first);
+    assert_eq!(
+        to_value(&draft.evidence[0].origin).unwrap(),
+        fixture["origin"]
+    );
+    let skill = draft.skill.as_ref().unwrap();
+    assert_eq!(skill.name, "Search");
+    assert!(
+        skill
+            .text
+            .starts_with("Act only on the instruction the person sends.")
+    );
+    assert!(skill.text.ends_with("\n\nCheck coverage before interpreting a hit. Preserve its root, relative location and indexed revision."));
+    let view = crate::cli::workbench::chat::freeze_turn(&draft, draft.revision, first);
+    let TurnOutcome::Ready { request, .. } = view.outcome else {
+        panic!("draft must prepare")
+    };
+    assert!(
+        request
+            .attachment_bytes()
+            .windows("Ω".len())
+            .any(|bytes| bytes == "Ω".as_bytes())
+    );
+    assert_eq!(request.history()[0].text, "Keep my prior question");
+    let revision = draft.revision;
+    for text in [format!("trim {key} 2 3"), format!("trim {key} 4 5")] {
+        let Err(error) = edits.apply(&mut draft, "/context", &text) else {
+            panic!("split CRLF and split UTF-8 trims must refuse");
+        };
+        assert_eq!(error.code, "invalid_draft");
+        assert_eq!(draft.revision, revision);
+    }
+    assert!(matches!(
+        edits.apply(&mut draft, "/skill", "show"),
+        Ok(Action::Display(_))
+    ));
+    assert_eq!(draft.revision, revision);
 }

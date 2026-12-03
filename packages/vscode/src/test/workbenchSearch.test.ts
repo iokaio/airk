@@ -39,7 +39,8 @@ function loadWithVscode(stub: any) {
     try {
         delete require.cache[require.resolve('../workbench/index')];
         delete require.cache[require.resolve('../workbench/panel')];
-        return { api: require('../workbench/index'), panelApi: require('../workbench/panel') };
+        delete require.cache[require.resolve('../workbench/export')];
+        return { api: require('../workbench/index'), panelApi: require('../workbench/panel'), exportApi: require('../workbench/export') };
     } finally { loader._load = original; }
 }
 function vscodeFixture() {
@@ -89,7 +90,7 @@ test('Workbench 2 commands open the editor panel and carry the selected query th
     const f = vscodeFixture(), { api } = loadWithVscode(f.stub);
     const output: string[] = [];
     const owned = api.registerWorkbenchVscode(f.context, f.host, { session: f.session } as any, { appendLine: (line: string) => output.push(line) });
-    assert.deepEqual([...f.commands.keys()], ['airk.workbench2.runRecordRequest', 'airk.workbench2.open', 'airk.workbench2.searchSelection', 'airk.feedback']);
+    assert.deepEqual([...f.commands.keys()], ['airk.workbench2.exportRecords', 'airk.workbench2.runRecordRequest', 'airk.workbench2.open', 'airk.workbench2.searchSelection', 'airk.feedback']);
     await f.commands.get('airk.workbench2.open')!(); assert.equal(f.panels.length, 1); assert.equal(f.invocations.length, 0);
     await f.commands.get('airk.workbench2.searchSelection')!();
     assert.equal(f.panels.length, 1, 'the editor panel is a singleton'); assert.equal(f.invocations.length, 1);
@@ -101,6 +102,42 @@ test('Workbench 2 commands open the editor panel and carry the selected query th
     assert.equal(state.query, 'settlement date'); assert.deepEqual(state.results.map((row: any) => row.relative), ['src/probe.rs', 'src/probe.rs']);
     assert.ok(state.missing.some((row: any) => row.name === 'payments'), 'unindexed fixture child remains explicit');
     owned.dispose();
+});
+
+test('the editor copies or saves the exact native export for the chosen retained rows', async () => {
+    const pages = [{ request: { argument: 'payout' }, response: { continuation: 'opaque' } }];
+    const id = '1:/result/records/0';
+    const json = '{ "pages": [{ "rows": [{ "id": "' + id + '", "label": "Payout" }] }] }\n';
+    const markdown = '# Fixture export\n\nJosé — selected.\n';
+    const target = { scheme: 'file', fsPath: '/chosen/export.md' };
+    const menu = ['Complete retained result', 'Copy JSON', 'Select rows', 'rows', 'Save Markdown'];
+    const requests: unknown[] = [], copied: string[] = [], saved: Uint8Array[] = [];
+    const { exportApi } = loadWithVscode({
+        window: {
+            showQuickPick: async (choices: unknown[]) => {
+                const selected = menu.shift();
+                return selected === 'rows' ? choices : selected;
+            },
+            showInputBox: async () => 'payout',
+            showSaveDialog: async () => target,
+        },
+        env: { clipboard: { writeText: async (text: string) => { copied.push(text); } } },
+        workspace: { fs: { writeFile: async (uri: unknown, bytes: Uint8Array) => { assert.equal(uri, target); saved.push(bytes); } } },
+    });
+    const airkctl = { oneShot: async (argv: string[], options: { input: string }) => {
+        assert.deepEqual(argv, ['workbench', 'result', 'export', 'retained', '--json']);
+        const request = JSON.parse(options.input);
+        requests.push(request);
+        return { class: 'success', stdout: request.format === 'markdown' ? markdown : json };
+    } };
+    await exportApi.chooseWorkbenchExport(airkctl, 'records', pages, () => true);
+    await exportApi.chooseWorkbenchExport(airkctl, 'records', pages, () => true);
+    assert.deepEqual(copied, [json]);
+    assert.deepEqual(saved, [new TextEncoder().encode(markdown)]);
+    const capture = { schema: 'airk.workbench.export-request/1', kind: 'records', pages };
+    const complete = { ...capture, format: 'json', selection: { mode: 'complete' } };
+    assert.deepEqual(requests, [complete, complete,
+        { ...capture, format: 'markdown', selection: { mode: 'subset', filter: 'payout', rows: [id] } }]);
 });
 
 test('the editor panel preserves query around local indexing and local context/pin actions', async () => {

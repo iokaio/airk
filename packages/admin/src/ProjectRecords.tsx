@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { WorkbenchExportPage } from '../../contracts-gen/i3';
+import { WorkbenchExportControls } from './WorkbenchExportControls';
 import { browserPath, recordId } from './browserRoutes';
 import { WorkbenchRecordTransfer } from './WorkbenchRecordTransfer';
 import { RECORD_CLASSES, readRecordDetails, readRecordSummary, recordAddress,
@@ -32,7 +34,7 @@ function remember(project: KnownSpace, address: RecordAddress) {
 function RecordRow(props: { record: RecordSummary; project: KnownSpace; bookmarked: boolean }): JSX.Element {
   const { record, project, bookmarked } = props;
   const [expanded, setExpanded] = useState(false);
-  const [detail, setDetail] = useState<{ text?: string; message?: string; pending?: boolean }>({});
+  const [detail, setDetail] = useState<{ text?: string; message?: string; pending?: boolean; pages?: WorkbenchExportPage[] }>({});
   const generation = useRef(0), open = useRef(false);
   const detailsId = 'record-details-' + record.indexId + '-' + record.ref.class + '-' + record.ref.id;
 
@@ -62,8 +64,9 @@ function RecordRow(props: { record: RecordSummary; project: KnownSpace; bookmark
     setExpanded(true);
     setDetail({ pending: true });
     try {
-      const text = await readRecordDetails(project, record);
-      if (ticket === generation.current) setDetail(text === null ? { message: 'The saved text is unavailable.' } : { text });
+      const pages: WorkbenchExportPage[] = [];
+      const text = await readRecordDetails(project, record, page => pages.push(page));
+      if (ticket === generation.current) setDetail(text === null ? { message: 'The saved text is unavailable.', pages } : { text, pages });
     } catch (error) {
       if (ticket === generation.current) setDetail({ message: error instanceof Error ? error.message : 'Record details are unavailable.' });
     }
@@ -85,6 +88,7 @@ function RecordRow(props: { record: RecordSummary; project: KnownSpace; bookmark
       {expanded && detail.pending ? <p role="status">Loading this record…</p> : null}
       {expanded && detail.message ? <p role="status">{detail.message}</p> : null}
       {expanded && detail.text !== undefined ? <pre class="wb-record-text">{detail.text}</pre> : null}
+      {expanded && detail.pages?.length ? <WorkbenchExportControls project={project.id} kind="records" pages={detail.pages} /> : null}
     </div>
   </li>;
 }
@@ -96,6 +100,7 @@ export function ProjectRecords(props: { project: KnownSpace; bookmark?: string }
   const [kind, setKind] = useState<string>('decision');
   const [filter, setFilter] = useState('');
   const [rows, setRows] = useState<RecordSummary[]>([]);
+  const exportPages = useMemo(() => rows.map(row => row.retained), [rows]);
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
   const epoch = useRef(0);
@@ -174,5 +179,6 @@ export function ProjectRecords(props: { project: KnownSpace; bookmark?: string }
     {visible.length ? <ul class="wb-citations">
       {visible.map(row => <RecordRow key={keyOf(row)} project={project} record={row} bookmarked={!!bookmark} />)}
     </ul> : null}
+    {exportPages.length ? <WorkbenchExportControls project={project.id} kind="records" pages={exportPages} filter={filter} /> : null}
   </section>;
 }

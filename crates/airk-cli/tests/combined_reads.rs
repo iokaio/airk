@@ -9521,6 +9521,16 @@ mod surface_closure {
         operation: &str,
         input: Value,
     ) -> Result<Value> {
+        browser_call(fixture, endpoint, Some(project), operation, input).await
+    }
+
+    async fn browser_call(
+        fixture: &Fixture,
+        endpoint: &airk_core::service_http::EndpointDescriptor,
+        project: Option<QueryProjectId>,
+        operation: &str,
+        input: Value,
+    ) -> Result<Value> {
         let token = airk_ipc::http_access::load(&fixture.control, endpoint)?;
         let port = endpoint.url.port();
         let address = (std::net::Ipv4Addr::LOCALHOST, port);
@@ -9528,14 +9538,17 @@ mod surface_closure {
         let (mut client, connection) =
             http1::handshake(TokioIo::new(tokio::net::TcpStream::connect(address).await?)).await?;
         let connection = tokio::spawn(connection);
-        let request =
-            hyper::Request::post(format!("/admin/api/v1/spaces/{project}/call/{operation}"))
-                .header("host", &host)
-                .header("origin", format!("http://{host}"))
-                .header("authorization", format!("Bearer {token}"))
-                .header("x-airk-request", "1")
-                .header("content-type", "application/json")
-                .body(Full::new(Bytes::from(input.to_string())))?;
+        let path = project.map_or_else(
+            || format!("/admin/api/v1/call/{operation}"),
+            |project| format!("/admin/api/v1/spaces/{project}/call/{operation}"),
+        );
+        let request = hyper::Request::post(path)
+            .header("host", &host)
+            .header("origin", format!("http://{host}"))
+            .header("authorization", format!("Bearer {token}"))
+            .header("x-airk-request", "1")
+            .header("content-type", "application/json")
+            .body(Full::new(Bytes::from(input.to_string())))?;
         let response = client.send_request(request).await?;
         let status = response.status();
         let envelope: Value =
@@ -9598,6 +9611,290 @@ mod surface_closure {
         body(&serde_json::from_str(&stdout)?)
     }
 
+    #[tokio::test]
+    async fn workbench_citation_keeps_the_native_dated_source_witness() -> Result<()> {
+        use sha2::{Digest, Sha256};
+        let fixture = Fixture::with_runtime_topology(true, 3, false, None, false, false, true)?;
+        let _service = fixture.start().await?;
+        let index = fixture.indexes[2];
+        let index_name = index.to_string();
+        let path = "api/probe.rs";
+        let source = Path::new(&fixture.registrations[2].root).join(path);
+        let saved = fs::read(&source)?;
+        let hash = airk_core::identity::Sha256Digest::from_bytes(Sha256::digest(&saved).into())
+            .to_string();
+        let unwrap = |raw: &Value| -> Result<Value> {
+            if raw["schema"] == "airk.combined-read/1" {
+                member_body(raw, &raw["members"][0])
+            } else {
+                Ok(raw.clone())
+            }
+        };
+        let original = workbench_cli(
+            &fixture,
+            Some(&index_name),
+            "airk_file_info",
+            &json!({"path":path}),
+        )
+        .await?;
+        let info = unwrap(&original)?;
+        let revision = info["read"]["publication"]["token"]
+            .as_str()
+            .context("native source publication")?;
+        let mut argv = vec![
+            "workbench",
+            "citation",
+            "verify",
+            path,
+            "--index",
+            &index_name,
+            "--revision",
+            revision,
+            "--known-hash",
+            &hash,
+            "--json",
+        ];
+        let (code, stdout, stderr) = airkctl_full(&fixture, &argv).await?;
+        assert_eq!(code, 0, "{stderr}\n{stdout}");
+        let verified = unwrap(&body(&serde_json::from_str(&stdout)?)?)?;
+        assert_eq!(verified["content_hash"], hash);
+        assert_eq!(verified["line_basis"], info["line_basis"]);
+        assert_eq!(verified["source"], info["source"]);
+        assert_eq!(verified["read"]["publication"], info["read"]["publication"]);
+        assert_eq!(
+            verified["source_verification"]["sources"][0]["state"],
+            "matched"
+        );
+
+        let mut open = argv.clone();
+        open[2] = "open";
+        open.extend(["--start-line", "1", "--end-line", "1"]);
+        let (code, stdout, stderr) = airkctl_full(&fixture, &open).await?;
+        assert_eq!(code, 0, "{stderr}\n{stdout}");
+        let opened = unwrap(&body(&serde_json::from_str(&stdout)?)?)?;
+        assert_eq!(opened["read"]["resolved_path"], path);
+        assert_eq!(opened["hits"][0]["citation"]["start_line"], 1);
+        assert_eq!(opened["hits"][0]["citation"]["content_hash"], hash);
+        assert_eq!(
+            opened["source_verification"]["sources"][0]["state"],
+            "matched"
+        );
+
+        let other = "ff".repeat(32);
+        let mut incorrectly_bound = argv.clone();
+        incorrectly_bound[9] = &other;
+        let (code, _, stderr) = airkctl_full(&fixture, &incorrectly_bound).await?;
+        assert_ne!(code, 0);
+        assert_eq!(
+            serde_json::from_str::<Value>(&stderr)?["code"],
+            "read_failed",
+            "preserve the native known-hash refusal"
+        );
+
+        fs::write(&source, b"// Saved bytes changed after indexing.\n")?;
+        let (code, stdout, stderr) = airkctl_full(&fixture, &argv).await?;
+        assert_eq!(code, 0, "{stderr}\n{stdout}");
+        let changed = unwrap(&body(&serde_json::from_str(&stdout)?)?)?;
+        assert_eq!(
+            changed["source_verification"]["sources"][0]["state"],
+            "mismatch"
+        );
+        assert_eq!(
+            changed["source_verification"]["sources"][0]["expected_hash"],
+            hash
+        );
+        argv.push("--require-match");
+        let (code, _, stderr) = airkctl_full(&fixture, &argv).await?;
+        assert_ne!(code, 0);
+        assert_eq!(
+            serde_json::from_str::<Value>(&stderr)?["code"],
+            "verification_required_unmet"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn retained_exports_match_browser_editor_cli_bytes() -> Result<()> {
+        let fixture = Fixture::with_runtime_topology(true, 3, false, None, false, false, true)?;
+        let _service = fixture.start().await?;
+        let index = fixture.indexes[2];
+        let project = fixture.projects[2];
+        let clock = pipe::clock(&fixture.control).await?;
+        let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+            "index_ids":[index],"project_ids":[project]});
+        let native = McpSession::start_scope(&fixture, http::Scope::indexes([index]))?;
+        let endpoint = native.transport.endpoint.clone();
+        let mut editor = AgentParitySession::start(&fixture)?;
+        let namespace = clock.namespace;
+        let cursor = json!({"namespace":namespace,"revision":clock.revision,"after":"first"});
+        let catalog = |after: &Value, expected: Value, rows: Value, next: Value| {
+            json!({
+              "request":{"catalog_page":{"request":{"kind":"indexes","index_id":null,"project_id":null,
+                "after":after,"expected_catalog_revision":expected}}},
+              "response":{"status":"catalog_page","page":{"namespace":namespace,"revision":clock.revision,
+                  "items":rows,"continuation":next}}
+            })
+        };
+        let catalog_pages = [
+            catalog(
+                &Value::Null,
+                Value::Null,
+                json!([{"kind":"index","value":{"id":"first","name":"Primary"}}]),
+                cursor.clone(),
+            ),
+            catalog(
+                &cursor,
+                json!(clock.revision),
+                json!([{"kind":"index","value":{"id":"second","name":"Secondary"}}]),
+                Value::Null,
+            ),
+        ];
+        let mut evidence = Vec::new();
+        for name in ["wb_probe", "wb_trace_entry"] {
+            let input = json!({"query":name,"kind":"definition","limit":4,
+                "project_ids":[project],"index_ids":[index]});
+            let request = json!({"selection":selection,"method":{"tools_call":{
+                "tool":"find_code","arguments":input,"selection":"admin",
+                "response_mode":"full","usage_client":"unknown"
+            }}});
+            let response =
+                browser(&fixture, &endpoint, project, "search.call", request.clone()).await?;
+            assert_eq!(response["status"], "tool_result", "{response}");
+            evidence.push(json!({"request":request,"response":response}));
+        }
+        evidence.push(
+            json!({"request":{"tool":"find_code","arguments":{"cursor":"retained-cursor"}},
+            "response":{"status":"failure","code":"stale_continuation","retryable":false}}),
+        );
+
+        let records = bind(&fixture.control)?;
+        let id: WorkbenchId = "64646464646464646464646464646464".parse()?;
+        assert!(matches!(
+            records.save_record(
+                &RecordScope::new(index, []),
+                RecordDraft {
+                    id,
+                    index_id: index,
+                    body: RecordBody::Decision {
+                        text: "Retained export decision".into(),
+                        decided_by: "Fixture owner".into(),
+                        authority: Authority::Unverified,
+                        scope: "Smoke fixture".into(),
+                        corrects: None,
+                        references: vec![]
+                    },
+                }
+            )?,
+            WriteResult::Accepted(_)
+        ));
+        let input = json!({"index_id":index,"ref":{"class":"decision","id":id}});
+        let record = browser(
+            &fixture,
+            &endpoint,
+            project,
+            "workbench.record.details",
+            input.clone(),
+        )
+        .await?;
+        let record_pages = [json!({"request":input,"response":record})];
+
+        let argv = ["workbench", "result", "export", "retained", "--json"];
+        for (kind, pages, filter) in [
+            ("catalog", catalog_pages.as_slice(), "primary"),
+            ("evidence", evidence.as_slice(), "probe"),
+            ("records", record_pages.as_slice(), "decision"),
+        ] {
+            let mut request = json!({"schema":"airk.workbench.export-request/1","kind":kind,"format":"json",
+                "selection":{"mode":"complete"},"pages":pages});
+            let export_space = (kind != "catalog").then_some(project);
+            let complete = browser_call(
+                &fixture,
+                &endpoint,
+                export_space,
+                "workbench.result.export",
+                request.clone(),
+            )
+            .await?;
+            let document: Value =
+                serde_json::from_str(complete["document"].as_str().context("complete document")?)?;
+            let row = document["pages"][0]["rows"][0]["id"]
+                .as_str()
+                .context("first retained export row")?;
+            for how in [
+                json!({"mode":"complete"}),
+                json!({"mode":"subset","rows":[row],"filter":filter}),
+            ] {
+                request["selection"] = how;
+                for format in ["json", "markdown"] {
+                    request["format"] = json!(format);
+                    let browser = browser_call(
+                        &fixture,
+                        &endpoint,
+                        export_space,
+                        "workbench.result.export",
+                        if kind == "catalog" {
+                            let mut wrapped = request.clone();
+                            for page in wrapped["pages"].as_array_mut().context("catalog pages")? {
+                                let result = page["response"].take();
+                                page["response"] = json!({"kind":"ok","status":200,"envelope":{
+                                    "schema":"airk-admin/1","operation":"catalog.page","ok":true,
+                                    "result":result
+                                }});
+                            }
+                            wrapped
+                        } else {
+                            request.clone()
+                        },
+                    )
+                    .await?;
+                    let rendered = browser["document"]
+                        .as_str()
+                        .context("rendered export document")?;
+                    let json = request.to_string();
+                    let cli = Ctl::new().args(argv).input(json.as_bytes()).output()?;
+                    assert!(
+                        cli.status.success(),
+                        "{}",
+                        String::from_utf8_lossy(&cli.stderr)
+                    );
+                    let invoked = editor
+                        .call(json!({"invoke":{"argv":argv,"stdin":json,"deadline_ms":15000}}))?;
+                    assert_eq!(invoked["exit_code"], 0, "{invoked}");
+                    assert_eq!(cli.stdout, rendered.as_bytes());
+                    assert_eq!(
+                        invoked["stdout"]
+                            .as_str()
+                            .context("editor export stdout")?
+                            .as_bytes(),
+                        rendered.as_bytes()
+                    );
+                    if format == "json" {
+                        let projection: Value = serde_json::from_str(rendered)?;
+                        if kind == "catalog" {
+                            assert_eq!(projection["complete"], true);
+                            assert!(projection["continuation"].is_null());
+                            if request["selection"]["mode"] == "subset" {
+                                assert_eq!(projection["loaded_rows"], 2);
+                                assert_eq!(projection["omitted_rows"], 1);
+                            }
+                        } else if kind == "evidence" && request["selection"]["mode"] == "subset" {
+                            assert!(
+                                projection["pages"][0]["rows"][0]["origin"]["publication"]["token"]
+                                    .is_string(),
+                                "missing retained publication for the selected evidence row: {}",
+                                projection["pages"][0]
+                            );
+                            assert_eq!(
+                                projection["pages"][2]["observations"]["refusal"]["code"],
+                                "stale_continuation"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
     #[tokio::test]
     async fn workbench_surface_closure_compares_cli_editor_browser_and_mcp() -> Result<()> {
         let fixture = Fixture::with_runtime_topology(true, 3, false, None, false, false, true)?;
