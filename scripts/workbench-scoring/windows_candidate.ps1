@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-# Sourced by both native Windows candidate entry points.
+# Shared execution checks for the local Windows candidate entries.
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $repo 'scripts/dev/assert-human-execution.ps1')
 
-function Invoke-AirkScoringCandidate([string]$Job, [string[]]$Arguments, [string]$OutputPath, [string]$SignedDir) {
+function Invoke-AirkScoringCandidate([string]$Job, [string[]]$Arguments, [string]$OutputPath, [string]$SignedDir, [string]$Script = 'windows_candidate.py') {
     $identity = Assert-AirkHumanExecution -ExpectedSid $env:AIRK_SCORING_NATIVE_OWNER_SID
     if ($identity.UserName -ine 'TYAI\tdotn' -or $env:GITHUB_JOB -cne $Job) {
         throw 'Scoring entry requires the approved interactive Windows owner and staging job'
@@ -21,6 +21,11 @@ function Invoke-AirkScoringCandidate([string]$Job, [string[]]$Arguments, [string
         throw 'Scoring entry has no matching pre-job disk admission'
     }
     $null = Assert-AirkOutputPathObservation -Path (Join-Path $control 'inputs') -Root $session -Identity $identity
+    Invoke-AirkScoringPython $identity $session $Script $Arguments $OutputPath $SignedDir
+}
+
+function Invoke-AirkScoringPython($identity, [string]$session, [string]$Script, [string[]]$Arguments,
+                                [string]$OutputPath, [string]$SignedDir) {
     $null = Assert-AirkOutputPathObservation -Path $OutputPath -Root $session -Identity $identity
     $held = [Collections.Generic.List[IO.FileStream]]::new()
     try {
@@ -34,7 +39,7 @@ function Invoke-AirkScoringCandidate([string]$Job, [string[]]$Arguments, [string
                 }
             }
         }
-        & python -B (Join-Path $PSScriptRoot 'windows_candidate.py') @Arguments
+        & python -B (Join-Path $PSScriptRoot $Script) @Arguments
         if ($LASTEXITCODE -ne 0) { throw "Windows scoring candidate failed ($LASTEXITCODE)" }
     } finally {
         foreach ($stream in $held) { $stream.Dispose() }

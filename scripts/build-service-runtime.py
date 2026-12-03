@@ -600,7 +600,7 @@ def compiled_literal_inputs(files, audit=None):
     return dependencies
 
 
-def source_identity():
+def source_identity(*, scoring=False):
     names = subprocess.check_output([
         "git", "-c", f"safe.directory={ROOT.as_posix()}", "ls-files", "-z",
         "--cached", "--others", "--exclude-standard", "--", "Cargo.toml", "Cargo.lock",
@@ -616,7 +616,7 @@ def source_identity():
         "scripts/macho-identity.py",
         "scripts/license-notices.py", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "third_party",
         *CUDA_SOURCE_INPUTS, *FRONTEND_INPUTS], cwd=ROOT)
-    if os.environ.get("AIRK_SCORING_RUNTIME_SHA256"):
+    if scoring or os.environ.get("AIRK_SCORING_RUNTIME_SHA256"):
         names += subprocess.check_output([
             "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
             "scripts/workbench-scoring", "scripts/package-native.py", "scripts/ci-runtime.py",

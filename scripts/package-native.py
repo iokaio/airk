@@ -181,7 +181,7 @@ def validate_install_manifest(install):
         raise ValueError("Runtime install manifest fields differ from the current package contract")
 
 
-def validate_runtime(runtime, version, target, source, *, cuda=None):
+def validate_runtime(runtime, version, target, source, *, cuda=None, scoring_pins=None):
     files = inventory(runtime)
     install = bounded_json(runtime / "airk-install.json")
     validate_install_manifest(install)
@@ -247,11 +247,12 @@ def validate_runtime(runtime, version, target, source, *, cuda=None):
     elif builder.single_image_version(version):
         static_notices = bounded_json(runtime / "notices/static-onnx-runtime/inventory.json")
         allowed.update(builder.static_notice_inventory(static_notices, target, files))
-    if os.environ.get("AIRK_SCORING_RUNTIME_SHA256") or (runtime / "scoring-runtime.json").exists():
+    if (scoring_pins is not None or os.environ.get("AIRK_SCORING_RUNTIME_SHA256")
+            or (runtime / "scoring-runtime.json").exists()):
         if static_notices is None:
             raise ValueError("Windows scoring requires the canonical static ORT notices")
         scoring = builder.load_script("workbench-scoring/windows_payload")
-        allowed.update(scoring.verify_payload(runtime, target, build, files, static_notices))
+        allowed.update(scoring.verify_payload(runtime, target, build, files, static_notices, pins=scoring_pins))
     inference_assets = builder.inference_assets(operating_system, architecture, version) if builder.int8_version(version) else {}
     for name, row in inference_assets.items():
         if operating_system == "macos" and "macho_payload_sha256" in row:

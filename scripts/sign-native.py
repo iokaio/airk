@@ -279,6 +279,23 @@ def prepare_pair(source, output, target, *, cuda=None):
     return source, runtime, executables, files
 
 
+def write_signed_pair_metadata(runtime, build, install, executables, payload):
+    """Refresh the canonical C7 metadata while keeping the full payload inventory."""
+    pair = dict(build["runtime"])
+    pair["airk_sha256"] = payload[executables[0]]
+    if pair["schema"] == 1:
+        pair["embed_sha256"] = payload[executables[1]]
+    elif pair["schema"] == 3:
+        pair["airkctl_sha256"] = payload[executables[1]]
+    install_files = {name: value for name, value in payload.items() if name != "airk-install.json"}
+    for name, document in (("airk-runtime.json", pair), ("airk-build.json", {**build, "runtime": pair})):
+        path = runtime / name
+        path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+        install_files[name] = digest(path)
+    (runtime / "airk-install.json").write_text(json.dumps({**install, "files": install_files}, indent=2) + "\n",
+                                                encoding="utf-8")
+
+
 def finish_pair(source, output, target, components, commit, lock_digest, signtool="signtool", *, local=False, cuda=None):
     if local and target != "x86_64-pc-windows-msvc":
         raise ValueError("Local Artifact Signing pairs require the Windows target")
@@ -314,18 +331,7 @@ def finish_pair(source, output, target, components, commit, lock_digest, signtoo
         verify_app_bundle(runtime, components[executables[0]]["team_id"])
         if stapled_app_ticket(components):
             run(["/usr/bin/xcrun", "stapler", "validate", runtime / "AIRK.app"])
-    pair = json.loads((runtime / "airk-runtime.json").read_text(encoding="utf-8"))
-    pair["airk_sha256"] = digest(runtime / executables[0])
-    if pair["schema"] == 1:
-        pair["embed_sha256"] = digest(runtime / executables[1])
-    elif pair["schema"] == 3:
-        # Split pair (C7 schema 3): both signed images are recorded; nothing else in it changes.
-        pair["airkctl_sha256"] = digest(runtime / executables[1])
-    (runtime / "airk-runtime.json").write_text(json.dumps(pair, indent=2) + "\n", encoding="utf-8")
-    original_build["runtime"] = pair
-    (runtime / "airk-build.json").write_text(json.dumps(original_build, indent=2) + "\n", encoding="utf-8")
-    original_install["files"] = {name: value for name, value in package.inventory(runtime).items() if name != "airk-install.json"}
-    (runtime / "airk-install.json").write_text(json.dumps(original_install, indent=2) + "\n", encoding="utf-8")
+    write_signed_pair_metadata(runtime, original_build, original_install, executables, package.inventory(runtime))
     receipt = {"schema": "airk-service-pair-signing-local/1" if local else "airk-service-pair-signing/1", "target": target, "commit": commit,
                "cargo_lock_sha256": lock_digest, "source_install_sha256": digest(source / "airk-install.json"),
                "install_manifest_sha256": digest(runtime / "airk-install.json"), "components": components}

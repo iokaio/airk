@@ -126,15 +126,20 @@ def verify_ort_notices(sources):
         raise ValueError("Static ORT license or third-party notices differ from the upstream lock")
 
 
-def verify_payload(runtime, target, build, files, static_notices):
-    runner = os.environ.get("RUNNER_ENVIRONMENT")
-    if runner not in {"self-hosted", "github-hosted"} or target != TARGET:
-        raise ValueError("Scoring Windows payload requires the staging pipeline")
-    staging_context(runner)
+def verify_payload(runtime, target, build, files, static_notices, *, pins=None):
+    if target != TARGET:
+        raise ValueError("Windows scoring payload is for the Windows x64 target")
+    if pins is None:
+        runner = os.environ.get("RUNNER_ENVIRONMENT")
+        if runner != "self-hosted":
+            raise ValueError("Full scoring payload requires the local Windows lane")
+        staging_context(runner)
+        pins = (setting("AIRK_SCORING_RUNTIME_SHA256"), setting("AIRK_SCORING_CATALOG_SHA256"))
+    runtime_sha256, catalog_sha256 = pins
     verify_ort_notices(static_notices["sources"].values())
-    data, pin = read_pin(runtime / MANIFEST, setting("AIRK_SCORING_RUNTIME_SHA256"))
+    data, pin = read_pin(runtime / MANIFEST, runtime_sha256)
     row = manifest(data)
-    if (row["catalog_sha256"] != setting("AIRK_SCORING_CATALOG_SHA256")
+    if (row["catalog_sha256"] != sha(catalog_sha256)
             or build["static_ort"] != static_receipt(row, pin["sha256"])):
         raise ValueError("Scoring build and provider runtime identities differ")
     for name, expected in row["files"].items():
@@ -145,4 +150,5 @@ def verify_payload(runtime, target, build, files, static_notices):
 
 def static_receipt(row, manifest_sha256):
     return {"target": TARGET, "build_receipt_sha256": row["provider_build_sha256"],
-            "static_link_closure_sha256": row["sealed_sha256"], "verified_inputs_sha256": manifest_sha256}
+            "static_link_closure_sha256": row["sealed_sha256"], "static_link_supplement_sha256": None,
+            "static_link_recovery_sha256": None, "verified_inputs_sha256": manifest_sha256}

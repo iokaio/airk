@@ -66,8 +66,10 @@ Bind the served tokenizer to the exact publisher JSON and the native
 1 GiB per part and up to 16 parts per logical asset. Source checkpoint shards
 are export inputs. The offered bytes are the independently pinned native
 graph, ordered external weight data, compiler and tokenizer assets, and
-required notices. Approve the exact native part roster at the release tag and
-reuse the official AIRK GitHub release origin. Each logical file and its ordered
+required notices. Approve the exact native part roster at the release tag.
+Use AIRK's Hugging Face account at a pinned revision for the primary parts
+and the same AIRK GitHub Release for the backup parts under decision 35.
+Each logical file and its ordered
 parts bind their byte lengths and SHA-256 values. Every declared backup supplies
 the same complete logical asset with equal ordered part pins. A source pin, an
 estimated packed size or a structurally valid URL grants no downloadable
@@ -362,6 +364,12 @@ two jobs in sequence under that staging-only group. Keep the
 signed pair's exact-image binding, local GPU evidence and hosted Sigstore
 signer gates in the same dispatch attempt.
 
+Decision 35 restricts the Actions signing transfers to the two AIRK-built
+executables, AIRK's notices and digest receipts. The A6000 retains the NVIDIA
+and Microsoft SDK files and reassembles the exact signed pair with those
+local inputs. The qualification proof binds the provider manifest through
+the build receipt. The installer inventory includes every staged vendor
+file. Apply the upstream toolchain and license requirements locally.
 
 The approved release workflow attests the raw SHA-256 of the proof file as
 the only subject, named `scoring-qualification.json`. Retain the full

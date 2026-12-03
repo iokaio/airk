@@ -18,4 +18,8 @@ process environment. The `-BudgetOnly` invocation emits a non-secret disk
 observation before setup or launch. The actual hook creates
 `control/job-admission.json` exactly once after rechecking the identity,
 output roots and the D: capacity floor. Preserve that small receipt when
-removing the ephemeral runner's disposable session directory.
+removing the ephemeral runner's disposable session directory. After the build,
+retain `work/local-scoring-runtime` in the build session until qualification
+and local installer staging consume it. Complete runner deregistration
+before starting the next job. Use the reviewed runbook cleanup after the
+retained runtime is settled.

@@ -86,7 +86,8 @@ The lock uses airk.workbench.scoring-release-lock/1 and requires
 release_qualification=true. The Rust ReleaseLock declaration owns the schema.
 It binds Windows target, release version and source, the catalog, build source
 digest, the checked-in static ORT lock and the sealed Windows provider build
-receipt digest from the four-field static_ort receipt. The build receipt
+receipt digest from the C7 static_ort receipt. The two unused supplement
+and recovery digest fields are null. The build receipt
 also binds the approved scoring-runtime.json and its aggregate link closure. The lock pins both raw export receipts, the
 frozen suite, publisher reference, review, native tolerances and comparison
 policy. The catalog digest binds every allowed ordered part. The producer

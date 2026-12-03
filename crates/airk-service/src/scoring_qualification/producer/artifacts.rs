@@ -193,6 +193,8 @@ impl Pair {
                     "target": Target::WindowsX64,
                     "build_receipt_sha256": scoring_runtime.provider_build_sha256,
                     "static_link_closure_sha256": scoring_runtime.sealed_sha256,
+                    "static_link_supplement_sha256": null,
+                    "static_link_recovery_sha256": null,
                     "verified_inputs_sha256": raw_digest(&scoring_runtime_bytes),
                 })
                 .as_object()
@@ -670,7 +672,8 @@ mod tests {
         std::fs::write(runtime.path().join(SCORING_RUNTIME), &provider_manifest)?;
         let manifest_sha = raw_digest(&provider_manifest);
         let ort = json!({"target":host,"build_receipt_sha256":source,
-            "static_link_closure_sha256":source,"verified_inputs_sha256":manifest_sha});
+            "static_link_closure_sha256":source,"static_link_supplement_sha256":null,
+            "static_link_recovery_sha256":null,"verified_inputs_sha256":manifest_sha});
         let build = serde_json::to_vec(&json!({
             "schema":2,"source":{"sha256":source,"files":100},"profile":"release","runtime":metadata,
             "rustc":"rustc test\nhost: x86_64-pc-windows-msvc", "static_ort":ort,

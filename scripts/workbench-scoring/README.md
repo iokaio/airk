@@ -85,13 +85,20 @@ build runner.
   source notices, use the Git blobs from the pinned commit. The Windows SDK
   inputs are the `Redist/D3D/x64/dxil.dll` copy and the two original
   `Licenses/10.0.26100.0` RTFs. Dawn's private SDK-tools copy is excluded
-  from the transfer. The source-built `dxcompiler.dll` stays with its own
+  from the runtime payload. The source-built `dxcompiler.dll` stays with its own
   source license and third-party notices. The static ORT inventory supplies
   the original ORT license and third-party notices.
 - The independently reviewed manifest pins and the repository redistribution
-  lock must agree before the builder or hosted transfer accepts any vendor
-  file. Sign and seal the complete payload through the existing pair
-  pipeline. The two OS images are the Authenticode sign subjects.
+  lock must agree for the full local runtime. The build retains that runtime
+  at `work/local-scoring-runtime` under the build runner session.
+  `signing_transfer.py` checks the exact file list in the Actions signing
+  projection. It carries the two AIRK executables, AIRK's LICENSE and NOTICE,
+  and compact metadata. The two AIRK binaries are the Authenticode subjects.
+- `assemble_windows_candidate.ps1` combines the hosted signed projection with
+  the retained local payload for native qualification. Use the same entry
+  with explicit `LocalRuntime`, `RuntimeSha256` and `CatalogSha256` for offline
+  manual installer staging. Its local `runtime/airk-install.json` binds
+  every vendor file. Keep the runtime and its `signing.json` together.
 
 The NVIDIA SDK terms apply to the unmodified CUDA and cuDNN DLLs distributed
 with AIRK. The Microsoft SDK terms and its REDIST list apply to the unmodified
@@ -106,7 +113,7 @@ the Windows SDK terms and NVIDIA's application-only use requirement.
 For the qualification runner, supply the reviewed catalog, release lock,
 `export-cuda.json`, `export-d3d12.json`, `frozen-suite.json`,
 `publisher-fp16-reference.json`, `review.json` and `frozen-tolerances.json` in
-`control/inputs`. Keep graph bytes and raw evaluation fixtures local. Select the
+`control/inputs`. Use the pinned model parts from AIRK's Hugging Face account and the equal GitHub Release backup pins. Keep graph bytes and raw evaluation fixtures local. Select the
 reviewed Windows SDK SignTool in `AIRK_SCORING_SIGNTOOL`. The qualification entry
 verifies and holds the exact signed runtime roster, confirms the embedded catalog
 and passes the current attempt and pins to the resident qualification entry.

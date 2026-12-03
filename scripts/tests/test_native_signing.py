@@ -420,7 +420,7 @@ class SigningIdentityFile(unittest.TestCase):
         azure = signing.SIGNING_IDENTITY["windows"]["artifact_signing"]
         workflow = (ROOT / ".github/workflows/github-release.yml").read_text(encoding="utf-8")
         blocks = workflow.split("uses: azure/artifact-signing-action@")[1:]
-        self.assertEqual(len(blocks), 3)
+        self.assertEqual(len(blocks), 4)
         for block in blocks:
             inputs = dict(line.strip().split(": ", 1) for line in block.split("\n")[2:16] if ": " in line)
             self.assertEqual(inputs["endpoint"], azure["endpoint"])

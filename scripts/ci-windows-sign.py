@@ -83,12 +83,21 @@ def record(paired=False):
     print("Verified Azure-signed Windows helper")
 
 
+def signed_component(binary, source_sha256, commit, lock_digest):
+    policy = signer.AZURE_SIGNING
+    identity = json.loads(signer.run(["pwsh", "-NoProfile", "-NonInteractive", "-File", ROOT / "scripts/verify-authenticode.ps1",
+                                     "-Binary", binary, "-Publisher", policy["publisher"], "-IdentityEku", policy["identity_eku"]]))
+    return {"schema": "airk-native-signing/1", "platform": "Windows", "target": TARGET,
+            "identity": identity["thumbprint"], "team_id": None, "azure": policy,
+            "source_sha256": source_sha256, "binary_sha256": signer.digest(binary),
+            "commit": commit, "cargo_lock_sha256": lock_digest, "notarization": None}
+
+
 def record_pair():
     source = (ROOT / "artifacts/runtime" / TARGET).resolve(strict=True)
     output = (ROOT / "artifacts/signed" / TARGET).resolve(strict=True)
     if (output / "signing.json").exists():
         raise ValueError("Existing pair signing receipt rejected")
-    policy = signer.AZURE_SIGNING
     commit = signer.run(["git", "rev-parse", "HEAD"]).strip()
     lock_digest = signer.digest(ROOT / "Cargo.lock")
     components = {}
@@ -97,12 +106,7 @@ def record_pair():
         binary = output / "runtime" / name
         if binary.is_symlink() or (source / name).is_symlink():
             raise ValueError("Linked service component rejected")
-        identity = json.loads(signer.run(["pwsh", "-NoProfile", "-NonInteractive", "-File", ROOT / "scripts/verify-authenticode.ps1",
-                                          "-Binary", binary, "-Publisher", policy["publisher"], "-IdentityEku", policy["identity_eku"]]))
-        components[name] = {"schema": "airk-native-signing/1", "platform": "Windows", "target": TARGET,
-                            "identity": identity["thumbprint"], "team_id": None, "azure": policy,
-                            "source_sha256": signer.digest(source / name), "binary_sha256": signer.digest(binary),
-                            "commit": commit, "cargo_lock_sha256": lock_digest, "notarization": None}
+        components[name] = signed_component(binary, signer.digest(source / name), commit, lock_digest)
     signer.finish_pair(source, output, TARGET, components, commit, lock_digest)
 
 
