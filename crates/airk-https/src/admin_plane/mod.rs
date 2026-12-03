@@ -110,8 +110,18 @@ pub struct SelectedRead {
     pub client: airk_core::usage::ClientFamily,
 }
 
-/// The A2 read itself, run in process by `service_runtime` through the same
-/// selection read path as W4 (one index, or the combined facade).
+/// The canonical diagnostic read retains its original selection on the writer's context.
+pub type ScopedLogReader = Arc<
+    dyn Fn(
+            airk_core::service_logs::ScopedLogRequest,
+            WindowScopeSelection,
+            SelectionScopeRef,
+            airk_mcp::read_attempt::ReadAttemptContext,
+        ) -> Pin<Box<dyn Future<Output = ControlResponse> + Send>>
+        + Send
+        + Sync,
+>;
+
 pub type SelectionReader = Arc<
     dyn Fn(SelectedRead) -> Pin<Box<dyn Future<Output = ControlResponse> + Send>> + Send + Sync,
 >;
@@ -154,6 +164,8 @@ pub struct AdminPlane {
     selection: Option<SelectionAuthority>,
     /// Without it a search under an A2 grant answers `not_yet_served`.
     selection_reader: Option<SelectionReader>,
+    scoped_log_reader: Option<ScopedLogReader>,
+    scoped_log_catalog: Option<BrowserCatalog>,
     browser_access: access::BrowserAccess,
     browser_catalog: Option<BrowserCatalog>,
     browser_evidence_cursors: local::evidence::Cursors,
@@ -302,6 +314,8 @@ impl AdminPlane {
             scope_check: None,
             selection: None,
             selection_reader: None,
+            scoped_log_reader: None,
+            scoped_log_catalog: None,
             browser_access: access::BrowserAccess::default(),
             browser_catalog: None,
             browser_evidence_cursors: local::evidence::Cursors::default(),
@@ -331,6 +345,16 @@ impl AdminPlane {
     }
 
     /// Serve searches under A2 grants (selection authority S2).
+    pub fn with_scoped_log_reader(
+        mut self,
+        reader: ScopedLogReader,
+        catalog: BrowserCatalog,
+    ) -> Self {
+        self.scoped_log_reader = Some(reader);
+        self.scoped_log_catalog = Some(catalog);
+        self
+    }
+
     pub fn with_selection_reader(mut self, reader: SelectionReader) -> Self {
         self.selection_reader = Some(reader);
         self
@@ -1025,6 +1049,9 @@ impl AdminPlane {
         identity: Option<&secrets::Review>,
         caller: SelectedReadCaller,
     ) -> Result<HttpResponse, AdminCode> {
+        if let ControlMethod::ScopedLogs { request } = method {
+            return self.read_scoped_logs(operation, cookie, request).await;
+        }
         if let ControlMethod::ToolsCall {
             selection,
             read_attempt,
@@ -1088,6 +1115,50 @@ impl AdminPlane {
             .await
             .map_err(|_| AdminCode::AdminInternal)?;
         Ok(native_request(operation, response, None, identity))
+    }
+
+    async fn read_scoped_logs(
+        &self,
+        operation: &str,
+        cookie: Option<&str>,
+        request: airk_core::service_logs::ScopedLogRequest,
+    ) -> Result<HttpResponse, AdminCode> {
+        self.require_native_admission()?;
+        let grant = |cookie| self.secrets().sessions.grant(cookie, (self.clock)());
+        let Some(cookie) = cookie else {
+            return Ok(native(
+                operation,
+                ControlResponse::Failure {
+                    code: "admin_scope_not_granted".into(),
+                },
+            ));
+        };
+        let Some((selection, reference)) =
+            grant(cookie).and_then(|grant| Some((grant.selection, grant.selection_ref?)))
+        else {
+            return Ok(native(
+                operation,
+                ControlResponse::Failure {
+                    code: "admin_scope_not_granted".into(),
+                },
+            ));
+        };
+        let reader = self
+            .scoped_log_reader
+            .as_ref()
+            .ok_or(AdminCode::NotYetServed)?;
+        let context = self.read_parent.clone().ok_or(AdminCode::AdminInternal)?;
+        let response = reader(request, selection, reference, context).await;
+        self.require_native_admission()?;
+        if grant(cookie).and_then(|grant| grant.selection_ref) != Some(reference) {
+            return Ok(native(
+                operation,
+                ControlResponse::Failure {
+                    code: "scoped_read_unavailable".into(),
+                },
+            ));
+        }
+        Ok(native(operation, response))
     }
 
     /// M3 under the session's A2 grant. The grant is rechecked against the
@@ -1639,8 +1710,12 @@ fn native_value(
         envelope.error.native = Some(value);
         return api(admin.status(), &envelope);
     }
-    let retryable = class == ErrorClass::Refused
-        && (code == "registry_busy" || code == "runtime_upgrade_in_progress");
+    let retry_after_ms = (value["status"] == "retry")
+        .then(|| value["retry_after_ms"].as_u64())
+        .flatten();
+    let retryable = retry_after_ms.is_some()
+        || class == ErrorClass::Refused
+            && (code == "registry_busy" || code == "runtime_upgrade_in_progress");
     let envelope = FailureEnvelope {
         schema: contract::ENVELOPE_SCHEMA.to_owned(),
         ok: false,
@@ -1648,7 +1723,7 @@ fn native_value(
             code,
             class,
             retryable,
-            retry_after_ms: None,
+            retry_after_ms,
             native: Some(value),
         },
         review,

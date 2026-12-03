@@ -846,6 +846,7 @@ fn relay_rule(method: &ControlMethod) -> Relay {
         // A1 is owner pipe only (contracts §2.7, §3.8); A2 belongs to an
         // admin session, which a window session never is.
         | M::AdminScopeGrant { .. }
+        | M::ScopedLogs { .. }
         | M::AgentSettingsApplyOwner { .. }
         | M::WorkbenchRecordsOwner { .. }
         | M::WorkbenchRecordDisclosure { .. }
@@ -909,6 +910,13 @@ fn refused_command(argv: &[String]) -> bool {
     }
     match words.split_first() {
         Some((&"session", _)) => true,
+        Some((&"service", ["logs", ..]))
+            if argv.iter().any(|word| {
+                word == "--project-binding" || word.starts_with("--project-binding=")
+            }) =>
+        {
+            true
+        }
         Some((&"workbench", [])) => !argv
             .iter()
             .any(|arg| matches!(arg.as_str(), "-h" | "--help")),

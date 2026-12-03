@@ -21,8 +21,12 @@ npm test --prefix packages/vscode
 The Jobs and Service controls use the existing Admin operations and the verified
 `airkctl service status` command. The Jobs view uses the native event cursor and
 pages through a retained saved-request snapshot. The browser Activity page uses
-the same display pager. Scoped log views filter only the loaded native tail and
-show its coverage. The complete response remains available in the observations.
+the same display pager. Project diagnostics read only the selected binding
+through the window's current native scope. The log view can filter that
+project's loaded records by job and display the complete native result, tail
+coverage and any positive native retry delay. If the original selection
+changes while the request is pending, the view discards the old result
+before displaying any records.
 
 Retry and verification-plan actions retain the initial preparation and send it
 only on explicit confirmation. A receipt check uses the original preparation.

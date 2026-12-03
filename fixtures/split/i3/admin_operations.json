@@ -948,6 +948,27 @@
    ]
   },
   {
+   "operation": "logs.project_recent",
+   "method": "ScopedLogs",
+   "plane": "management",
+   "surfaces": [
+    "pipe",
+    "airkctl",
+    "admin"
+   ],
+   "authorization": [
+    "owner_pipe",
+    "admin_local"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P8"
+   ]
+  },
+  {
    "operation": "logs.export",
    "method": "LogsExport",
    "plane": "management",

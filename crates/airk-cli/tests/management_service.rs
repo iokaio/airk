@@ -79,6 +79,35 @@ impl Browser {
         retain_reply: bool,
         bearer: &str,
     ) -> Result<(u16, Option<Value>)> {
+        self.call_at(
+            &format!("/admin/api/v1/call/{operation}"),
+            value,
+            retain_reply,
+            bearer,
+        )
+    }
+
+    fn call_in_project(
+        &self,
+        project: airk_core::index_catalog::QueryProjectId,
+        operation: &str,
+        value: &Value,
+    ) -> Result<(u16, Option<Value>)> {
+        self.call_at(
+            &format!("/admin/api/v1/spaces/{project}/call/{operation}"),
+            value,
+            true,
+            &self.bearer,
+        )
+    }
+
+    fn call_at(
+        &self,
+        path: &str,
+        value: &Value,
+        retain_reply: bool,
+        bearer: &str,
+    ) -> Result<(u16, Option<Value>)> {
         common::block_on(async {
             tokio::time::timeout(DEADLINE, async {
                 let host = format!("127.0.0.1:{}", self.port);
@@ -88,7 +117,7 @@ impl Browser {
                     hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
                 // The local runtime also owns the connection task when the consumer discards a body.
                 tokio::spawn(connection);
-                let request = http::Request::post(format!("/admin/api/v1/call/{operation}"))
+                let request = http::Request::post(path)
                     .header("host", &host)
                     .header("origin", format!("http://{host}"))
                     .header("authorization", bearer)
@@ -563,6 +592,149 @@ fn job_parity(
     Ok(())
 }
 
+fn project_log_parity(
+    service: &I4Service,
+    browser: &Browser,
+    editor: &mut Editor,
+    project: ProjectBinding,
+    other: ProjectBinding,
+    scope: common::ReviewedScope,
+) -> Result<()> {
+    let control = &service.installation().control;
+    let listing: Method = serde_json::from_value(json!({"catalog_page":{"request":{
+        "kind":"indexes","index_id":null,"project_id":null,"after":null,
+        "expected_catalog_revision":null,"limit":32,"max_bytes":49152
+    }}}))?;
+    let Response::CatalogPage { page, .. } = service.request(listing)? else {
+        anyhow::bail!("fixture index listing unavailable");
+    };
+    let index = page
+        .items
+        .iter()
+        .find_map(|item| match item {
+            airk_core::catalog_management::CatalogItem::Index(index)
+                if index.backing.binding == project =>
+            {
+                Some(index.id)
+            }
+            _ => None,
+        })
+        .context("selected log index missing")?;
+    assert_eq!(index, scope.index_id);
+    let grant = json!({"admin_scope_grant":{"selection":{
+        "namespace":page.namespace,"expected_catalog_revision":page.revision,
+        "index_ids":[index],"project_ids":[scope.project_id]
+    }}});
+    let read = |project| json!({"scoped_logs":{"request":{"project":project,"limit":2}}});
+    let operation = "logs.project_recent";
+    let (status, ungranted) = editor.call(operation, &read(project))?;
+    assert_eq!(status, 409);
+    assert_eq!(ungranted["error"]["code"], "admin_scope_not_granted");
+    assert_eq!(
+        browser.call(operation, &read(project), true)?,
+        (status, Some(ungranted))
+    );
+
+    assert_eq!(editor.call("search.select_scope", &grant)?.0, 200);
+
+    let ring = service
+        .installation()
+        .root
+        .join("logs")
+        .join(airk_core::service_logs::LOG_DIRECTORY)
+        .join("current.jsonl");
+    let mut file = OpenOptions::new()
+        .append(true)
+        .open(&ring)
+        .with_context(|| format!("opening the private I4 log ring at {}", ring.display()))?;
+    let instance = Incarnation::from_bytes([0x3e; 16]);
+    let mut expected_records = Vec::new();
+    for (sequence, project_of_record) in
+        [Some(project), Some(other), None, Some(project), Some(other)]
+            .into_iter()
+            .enumerate()
+    {
+        let record = json!({
+            "schema":1,"instance":instance,"observed_unix_ms":sequence+1,"kind":"worker_failed",
+            "project":project_of_record,"job":null,"count":1,"code":"fixture_scoped_log"
+        });
+        writeln!(file, "{record}")?;
+        if project_of_record == Some(project) {
+            expected_records.push(record);
+        }
+    }
+    file.sync_all()?;
+    drop(file);
+
+    let expected_page =
+        json!({"schema":1,"project":project,"records":expected_records,"tail_truncated":true});
+    let expected_result = json!({"status":"scoped_logs","page":expected_page});
+    let method = || serde_json::from_value::<Method>(read(project));
+    assert_eq!(
+        serde_json::to_value(service.request(method()?)?)?,
+        expected_result
+    );
+    let project_text = project.to_string();
+    let command = [
+        "service",
+        "logs",
+        "--limit",
+        "2",
+        "--project-binding",
+        project_text.as_str(),
+    ];
+    assert_eq!(command_result(control, &command)?, expected_page);
+    let expected =
+        json!({"schema":"airk-admin/1","ok":true,"operation":operation,"result":expected_result});
+    assert_eq!(
+        editor.call(operation, &read(project))?,
+        (200, expected.clone())
+    );
+    assert_eq!(
+        browser.call_in_project(scope.project_id, operation, &read(project))?,
+        (200, Some(expected))
+    );
+
+    let (status, outside) = editor.call(operation, &read(other))?;
+    assert_eq!(status, 409);
+    assert_eq!(outside["error"]["code"], "scoped_read_unavailable");
+    assert!(outside.get("result").is_none());
+    assert_eq!(
+        browser.call_in_project(scope.project_id, operation, &read(other))?,
+        (status, Some(outside))
+    );
+
+    // A held write transaction on this private fixture's rollback journal
+    // forces a real busy read without changing the registration or grant.
+    let writer = rusqlite::Connection::open(control.join("service-1.4.sqlite3"))?;
+    writer.execute_batch("BEGIN EXCLUSIVE")?;
+    let native = json!({"status":"retry","code":"registry_busy","retry_after_ms":100});
+    assert_eq!(serde_json::to_value(service.request(method()?)?)?, native);
+    let error = json!({
+        "schema":"airk-admin/1","ok":false,"error":{
+            "code":"registry_busy","class":"refused","retryable":true,"retry_after_ms":100,"native":native
+        }
+    });
+    assert_eq!(
+        browser.call_in_project(scope.project_id, operation, &read(project))?,
+        (409, Some(error.clone()))
+    );
+    assert_eq!(editor.call(operation, &read(project))?, (409, error));
+    let (exit, result, error) = cli(control, &command, &Value::Null)?;
+    assert_ne!(exit, 0);
+    assert!(result.is_null());
+    let error = error.context("CLI did not return the native retry envelope")?;
+    assert_eq!(
+        error,
+        json!({
+            "airkctl_error": 1, "class": "refused", "code": "registry_busy",
+            "retryable": true, "retry_after_ms": 100, "message": "registry_busy", "native": native
+        })
+    );
+    writer.execute_batch("ROLLBACK")?;
+    Ok(())
+}
+
 fn write_new(path: &Path, contents: &[u8]) -> Result<()> {
     OpenOptions::new()
         .write(true)
@@ -824,6 +996,23 @@ fn management_service_keeps_native_reads_and_original_retry_receipt() -> Result<
         job_parity(&service, &browser, &mut editor, project.binding)?;
         recovery_parity(&service, &browser, &mut editor, project.binding)?;
         purge_parity(&service, &browser, &mut editor)?;
+        let other_source = parent.path().join("other-source");
+        fs::create_dir(&other_source)?;
+        let other = common::setup_fixture_project(
+            &control,
+            &other_source,
+            &service.installation().root.join("data/other-project"),
+            "other-project",
+        )?;
+        let scope = common::setup_fixture_project_scope(&control, &project)?;
+        project_log_parity(
+            &service,
+            &browser,
+            &mut editor,
+            project.binding,
+            other.binding,
+            scope,
+        )?;
         assert_eq!(fs::read(&original)?, b"source original");
         Ok::<_, anyhow::Error>(browser)
     })();

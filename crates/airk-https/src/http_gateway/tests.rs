@@ -3,6 +3,7 @@
 mod boundary;
 #[cfg(windows)]
 mod browser_pair;
+mod scoped_logs;
 use super::*;
 use airk_core::{
     identity::Sha256Digest,

@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import Module from 'node:module';
+import * as path from 'node:path';
+import test from 'node:test';
+import type { Airkctl } from '../airkctl';
+import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
+import type { FailureEnvelope, SuccessEnvelope } from '../generated/i3';
+
+function deferred() {
+    let resolve!: () => void;
+    const promise = new Promise<void>(ready => { resolve = ready; });
+    return { promise, resolve };
+}
+
+const operation = 'logs.project_recent';
+const fixture = JSON.parse(readFileSync(path.resolve(__dirname, '../../../../fixtures/split/i3/scoped_logs.json'), 'utf8')) as {
+    schema: string;
+    cases: { name: string; body: unknown; status: number; envelope: SuccessEnvelope | FailureEnvelope }[];
+};
+
+test('management captures the Rust-emitted log and retry cases under the active editor scope', { timeout: 5000 }, async () => {
+    assert.equal(fixture.schema, 'airk.split.admin.scoped-logs/1');
+    const vscode = {
+        workspace: { isTrusted: true, getConfiguration: () => ({ inspect: () => ({ globalValue: true }) }) },
+    };
+    const loader = Module as unknown as { _load: (name: string, ...args: unknown[]) => unknown };
+    const original = loader._load;
+    loader._load = function (this: unknown, name: string, ...args: unknown[]) {
+        return name === 'vscode' ? vscode : original.call(this, name, ...args);
+    };
+    let Native: typeof import('../management/native').ManagementNative;
+    try { ({ ManagementNative: Native } = require('../management/native')); }
+    finally { loader._load = original; }
+    const selected = { namespace: '21'.repeat(16), expected_catalog_revision: 1,
+        project_ids: [`prj_${'22'.repeat(16)}`], index_ids: [`idx_${'23'.repeat(16)}`] };
+    const calls: { operation: string; body: unknown }[] = [];
+    const identity = { serviceInstance: 'fixture-only' };
+    let current = selected;
+    const watchers = new Set<() => void>();
+    const windowScope = { managementSelection: () => current,
+        onDidChange(listener: () => void) {
+            watchers.add(listener);
+            return { dispose: () => watchers.delete(listener) };
+        } };
+    const grant = { httpStatus: 200, body: JSON.stringify({
+        schema: 'airk-admin/1', ok: true, operation: 'search.select_scope', result: { status: 'admin_scope_granted' },
+    }) };
+    const responses = [...fixture.cases];
+    const received = deferred();
+    const release = deferred();
+    const session = {
+        hello: true,
+        captureAdmin: () => identity,
+        adminCurrent: (candidate: unknown) => candidate === identity,
+        adminClose: async () => {},
+        adminCall: async (_identity: unknown, operationName: string, body: unknown) => {
+            calls.push({ operation: operationName, body });
+            if (operationName === 'search.select_scope') return grant;
+            assert.equal(operationName, operation);
+            const entry = responses.shift();
+            if (entry) return { httpStatus: entry.status, body: JSON.stringify(entry.envelope) };
+            received.resolve();
+            await release.promise;
+            return { httpStatus: fixture.cases[0].status, body: JSON.stringify(fixture.cases[0].envelope) };
+        },
+    };
+    const native = new Native({ airkctl: { state: { kind: 'ready' }, session } as unknown as Airkctl,
+        host: { windowScope } as unknown as AirkctlExplorerHost });
+    try {
+        for (const entry of fixture.cases) {
+            const observed = await native.call('jobs', operation, entry.body);
+            assert.deepEqual(calls.splice(0), [
+                { operation: 'search.select_scope', body: { admin_scope_grant: { selection: selected } } },
+                { operation, body: entry.body },
+            ], entry.name);
+            assert.equal(observed.httpStatus, entry.status, entry.name);
+            assert.deepEqual(observed.input, entry.body, entry.name);
+            assert.deepEqual(observed.output, entry.envelope, entry.name);
+            assert.equal(observed.retryable, !entry.envelope.ok && entry.envelope.error.retryable, entry.name);
+            assert.equal(observed.retryAfterMs, entry.name === 'registry_busy' ? 100 : undefined, entry.name);
+        }
+        const held = native.call('jobs', operation, fixture.cases[0].body);
+        await received.promise;
+        current = { ...selected, project_ids: [`prj_${'24'.repeat(16)}`] };
+        for (const notify of watchers) notify();
+        release.resolve();
+        const refused = await held;
+        assert.equal(refused.ok, false);
+        assert.equal(refused.output, null);
+        assert.match(refused.error ?? '', /workspace scope changed/i);
+        assert.equal(watchers.size, 0);
+    } finally { native.dispose(); }
+});

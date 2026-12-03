@@ -253,6 +253,7 @@
     {"kind":"management_operation","id":"jobs/jobs.cancel","topic":"workbench-jobs-logs-usage","section":"inspect-the-selected-job"},
     {"kind":"management_operation","id":"jobs/requests.list","topic":"workbench-jobs-logs-usage","section":"inspect-the-selected-job"},
     {"kind":"management_operation","id":"jobs/logs.recent","topic":"workbench-jobs-logs-usage","section":"inspect-the-selected-job"},
+    {"kind":"management_operation","id":"jobs/logs.project_recent","topic":"workbench-jobs-logs-usage","section":"inspect-the-selected-job"},
     {"kind":"management_operation","id":"jobs/usage.document","topic":"workbench-jobs-logs-usage","section":"inspect-the-selected-job"},
     {"kind":"management_operation","id":"jobs/catalog.page","topic":"workbench-jobs-logs-usage","section":"inspect-the-selected-job"},
     {"kind":"management_screen","id":"service","topic":"workbench-manage-service","section":"inspect-service-status"},

@@ -16,7 +16,7 @@ const CONTRACTS = ['src/adminUiContract.ts', 'src/management/serviceRequestPage.
 const PILOT_RUNTIME_SOURCES = ['packages/ui/src/nativePilot.ts', 'packages/ui/src/pilotContract.ts', 'packages/vscode/src/uiPilotContract.ts', 'packages/vscode/scripts/build-explorer.cjs'];
 const SHARED_MANAGEMENT_INPUTS = [
     ...['activity.tsx', 'activityRequests.ts', 'agents.tsx', 'api.ts', 'app.tsx', 'bundledHelp.tsx', 'bundledHelpView.tsx', 'helpMarkdownView.tsx', 'helpText.tsx',
-        'catalogRequests.ts', 'concurrencyNote.tsx', 'dataRootDefault.ts', 'envelope.ts', 'folderPicker.tsx', 'generatedActions.ts', 'help.tsx',
+        'browserRoutes.ts', 'catalogRequests.ts', 'concurrencyNote.tsx', 'dataRootDefault.ts', 'envelope.ts', 'folderPicker.tsx', 'generatedActions.ts', 'help.tsx',
         'indexLibrary.tsx', 'operations.ts', 'pages.tsx', 'pageVisibility.ts', 'pilotPane.tsx', 'preparedActions.tsx', 'preparedMutations.ts',
         'progress.tsx', 'render.tsx', 'verificationPlan.tsx', 'SearchScreen.tsx', 'scopeConcurrency.ts', 'session.ts', 'usage.tsx',
         'EvidenceToolsScreen.tsx', 'ReviewScreen.tsx', 'StrategiesScreen.tsx', 'browserEvidenceRoutes.ts', 'browserReview.ts',

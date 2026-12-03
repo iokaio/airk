@@ -288,6 +288,14 @@ impl AdminPlane {
                 )
                 .await
             }
+            "logs.project_recent" => {
+                let ControlMethod::ScopedLogs { request } =
+                    serde_json::from_slice(body).map_err(|_| AdminCode::AdminMalformedRequest)?
+                else {
+                    return Err(AdminCode::AdminMalformedRequest);
+                };
+                self.browser_scoped_logs(project, operation, request).await
+            }
             "search.call" => {
                 if body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
                     return Err(AdminCode::AdminMalformedRequest);
@@ -320,6 +328,93 @@ impl AdminPlane {
                 }
             }
         }
+    }
+
+    async fn browser_scoped_logs(
+        &self,
+        project: QueryProjectId,
+        operation: &str,
+        request: airk_core::service_logs::ScopedLogRequest,
+    ) -> Result<HttpResponse, AdminCode> {
+        let catalog = self
+            .scoped_log_catalog
+            .as_ref()
+            .ok_or(AdminCode::NotYetServed)?;
+        let listing = match catalog().await {
+            Ok(listing) => listing,
+            Err("registry_busy") => return Ok(native(operation, ControlResponse::registry_busy())),
+            Err(code) => {
+                return Ok(native(
+                    operation,
+                    ControlResponse::Failure { code: code.into() },
+                ));
+            }
+        };
+        let Some(revision) = listing.revision else {
+            return Ok(scope_refusal(operation));
+        };
+        let Some(index) = listing.indexes.iter().find(|index| {
+            !index.tombstone
+                && index.backing.binding == request.project
+                && listing
+                    .memberships
+                    .iter()
+                    .any(|member| member.project_id == project && member.index_id == index.id)
+        }) else {
+            return Ok(scope_refusal(operation));
+        };
+        let selection = WindowScopeSelection {
+            namespace: listing.namespace,
+            expected_catalog_revision: revision,
+            index_ids: vec![index.id],
+            project_ids: vec![project],
+        };
+        let check = self.scope_check.as_ref().ok_or(AdminCode::NotYetServed)?;
+        let authority = self.selection.as_ref().ok_or(AdminCode::NotYetServed)?;
+        let reader = self
+            .scoped_log_reader
+            .as_ref()
+            .ok_or(AdminCode::NotYetServed)?;
+        let (scope_identity, catalog_revision) = match check(selection.clone(), None).await {
+            Ok(checked) => checked,
+            Err(code) => return Ok(native(operation, ControlResponse::Failure { code })),
+        };
+        let Some((reference, hold)) =
+            self.hold_browser_selection(authority, scope_identity, catalog_revision)?
+        else {
+            return Ok(scope_refusal(operation));
+        };
+        let context = self.read_parent.clone().ok_or(AdminCode::AdminInternal)?;
+        context
+            .retain_lifetime_guard(hold)
+            .map_err(|_| AdminCode::AdminInternal)?;
+        let response = reader(request, selection, reference, context).await;
+        Ok(native(operation, response))
+    }
+
+    fn hold_browser_selection(
+        &self,
+        authority: &SelectionAuthority,
+        scope_identity: Sha256Digest,
+        catalog_revision: CatalogRevision,
+    ) -> Result<Option<(SelectionScopeRef, Arc<SelectionHold>)>, AdminCode> {
+        let random = (self.random)().ok_or(AdminCode::AdminInternal)?;
+        let mut nonce = [0; 16];
+        nonce.copy_from_slice(&random[..16]);
+        let reference = SelectionScopeRef {
+            owner: SelectionOwnerKind::Admin,
+            grant_nonce: Incarnation::from_bytes(nonce),
+            service_instance: self.instance,
+            scope_identity,
+            catalog_revision,
+        };
+        Ok((authority.register)(&reference).then(|| {
+            let hold = Arc::new(SelectionHold {
+                authority: authority.clone(),
+                nonce: reference.grant_nonce,
+            });
+            (reference, hold)
+        }))
     }
 
     async fn browser_read(

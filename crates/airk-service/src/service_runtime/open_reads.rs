@@ -58,8 +58,18 @@ fn refused(code: &str) -> ControlResponse {
 /// The catalog at one revision: every index, index set and membership and,
 /// with `sources`, every live index's sources. Blocking; refused unless the
 /// catalog is activated, of a supported contract and not fenced.
-fn read_listing(control: &Path, sources: bool) -> Result<CatalogListing, &'static str> {
-    let unavailable = |_| agent_scope::SCOPE_UNAVAILABLE;
+fn read_listing(
+    control: &Path,
+    sources: bool,
+    report_busy: bool,
+) -> Result<CatalogListing, &'static str> {
+    let unavailable = |error| {
+        if report_busy && airk_store::service::registry::is_read_contention(&error) {
+            "registry_busy"
+        } else {
+            agent_scope::SCOPE_UNAVAILABLE
+        }
+    };
     let mut registry = airk_store::service::registry::ServiceRegistry::open_saved_before(
         control,
         Some(Instant::now() + REGISTRY_WAIT),
@@ -150,7 +160,15 @@ fn read_listing(control: &Path, sources: bool) -> Result<CatalogListing, &'stati
 
 pub(super) async fn listing(state: &State, sources: bool) -> Result<CatalogListing, &'static str> {
     let control = state.control_root.clone();
-    tokio::task::spawn_blocking(move || read_listing(&control, sources))
+    tokio::task::spawn_blocking(move || read_listing(&control, sources, false))
+        .await
+        .unwrap_or(Err(agent_scope::SCOPE_UNAVAILABLE))
+}
+
+pub(super) async fn listing_for_logs(
+    control: std::path::PathBuf,
+) -> Result<CatalogListing, &'static str> {
+    tokio::task::spawn_blocking(move || read_listing(&control, false, true))
         .await
         .unwrap_or(Err(agent_scope::SCOPE_UNAVAILABLE))
 }
@@ -692,8 +710,8 @@ mod retained_source_tests {
             ],
         )?;
         drop(connection);
-        let old = read_listing(first.root(), true).map_err(anyhow::Error::msg)?;
-        let new = read_listing(next.root(), true).map_err(anyhow::Error::msg)?;
+        let old = read_listing(first.root(), true, false).map_err(anyhow::Error::msg)?;
+        let new = read_listing(next.root(), true, false).map_err(anyhow::Error::msg)?;
         assert_ne!(old.namespace, new.namespace);
         assert!(new.indexes.is_empty());
         assert!(new.projects.is_empty());
@@ -827,13 +845,13 @@ mod retained_source_tests {
                 rusqlite::params![source.to_string(), index.to_string(), source_path],
             )?;
             if variant == "ordinary" {
-                let ordinary = read_listing(control, true).map_err(anyhow::Error::msg)?;
+                let ordinary = read_listing(control, true, false).map_err(anyhow::Error::msg)?;
                 assert_eq!(ordinary.sources.len(), 1);
                 assert_eq!(ordinary.sources[0].canonical_path, "/fixture/source");
             } else {
                 assert!(
                     matches!(
-                        read_listing(control, variant == "source"),
+                        read_listing(control, variant == "source", false),
                         Err(agent_scope::SCOPE_UNAVAILABLE)
                     ),
                     "historical {variant} must refuse"

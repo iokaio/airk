@@ -69,8 +69,9 @@ export class ManagementNative implements vscode.Disposable {
         await this.admin.request(request, () => this.context());
     }
 
-    private async adminCall(screen: ManagementScreen, operation: Operation, input: unknown): Promise<NativeObservation> {
-        if (!(MANAGEMENT_OPERATIONS[screen] as readonly string[]).includes(operation)) throw new Error(`Operation ${operation} is not available on ${screen}.`);
+    private async adminCall(screen: ManagementScreen, operation: Operation, input: unknown, scopeSetup = false): Promise<NativeObservation> {
+        if (!(MANAGEMENT_OPERATIONS[screen] as readonly string[]).includes(operation)
+            && !(scopeSetup && operation === 'search.select_scope')) throw new Error(`Operation ${operation} is not available on ${screen}.`);
         try {
             await this.open();
             const request: AdminUiRequest = { v: 1, type: 'admin.call', requestId: `management-${++this.serial}`, epoch: this.epoch,
@@ -147,7 +148,6 @@ export class ManagementNative implements vscode.Disposable {
         if (screen === 'jobs') calls.push(
             () => this.adminCall(screen, 'events.page', { events: { project: null, cursor: null, limit: 32 } }),
             () => this.adminCall(screen, 'requests.list', { client_request_list: {} }),
-            () => this.adminCall(screen, 'logs.recent', { logs: { limit: 32 } }),
             () => this.adminCall(screen, 'catalog.page', { catalog_page: { request: { kind: 'indexes', index_id: null, project_id: null,
                 after: null, expected_catalog_revision: null, limit: 32, max_bytes: 48 * 1024 } } }));
         if (screen === 'service') calls.push(() => this.command(screen, 'service.status', ['service', 'status'], {}));
@@ -179,6 +179,26 @@ export class ManagementNative implements vscode.Disposable {
     async call(screen: ManagementScreen, operation: Operation, body: unknown): Promise<NativeObservation> {
         if (screen === 'agents' && operation === 'agents.settings_apply') {
             return this.agents.applySettings(body);
+        }
+        if (operation === 'logs.project_recent') {
+            const owner = this.deps.host.windowScope;
+            const selected = owner.managementSelection();
+            if (!selected) return this.observation(screen, operation, body, null, null, false, 'Choose a workspace scope first.');
+            const original = JSON.stringify(selected);
+            let changed = false;
+            const current = () => !changed && JSON.stringify(owner.managementSelection()) === original;
+            const watcher = owner.onDidChange(() => { changed = !current(); });
+            const refused = () => this.observation(screen, operation, body, null, null, false,
+                'The workspace scope changed before the log result was delivered.');
+            try {
+                const grant = await this.adminCall(screen, 'search.select_scope', { admin_scope_grant: { selection: selected } }, true);
+                if (!current()) return refused();
+                if (!grant.ok) return grant;
+                const result = await this.adminCall(screen, operation, body);
+                return current() ? result : refused();
+            } finally {
+                watcher.dispose();
+            }
         }
         return this.adminCall(screen, operation, body);
     }

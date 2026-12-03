@@ -503,7 +503,8 @@ def operations():
         ("storage.purge_plan", "StoragePurgePlan", MGMT),
         # M24: the Browse dialog of the path fields (folders only, never files).
         ("files.browse", "FolderBrowse", MGMT),
-        ("logs.recent", "Logs", ALL4), ("logs.export", "LogsExport", MGMT),
+        ("logs.recent", "Logs", ALL4), ("logs.project_recent", "ScopedLogs", MGMT),
+        ("logs.export", "LogsExport", MGMT),
         # The local HTTPS MCP endpoint an agent is pointed at (no credential).
         ("agents.endpoint", "AgentEndpoint", MGMT),
         # Back to Rust question 30 (A14): the agent assistance settings, read by the Admin Settings page.

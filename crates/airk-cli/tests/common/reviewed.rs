@@ -1328,6 +1328,19 @@ pub(super) fn setup_project(
     Ok(project)
 }
 
+pub(super) fn scope_for_fixture_registration(
+    control: &Path,
+    registration: &ProjectRegistration,
+) -> Result<ReviewedScope> {
+    let owner = control
+        .parent()
+        .and_then(Path::parent)
+        .context("reviewed owner missing")?;
+    let receipt = fs::read(owner.join(format!("additional-setup-{}.json", registration.binding)))?;
+    let setup: IndexSetupReceipt = serde_json::from_slice(&receipt)?;
+    selection(&mut Rpc::new(control, owner)?, registration, Some(setup))
+}
+
 /// Actual native IPC draft/apply with one mutation and its original fenced
 /// receipt. This is not a separate qualification of CLI JSON-stream framing.
 pub(super) fn retire_index(service: &ReviewedService) -> Result<Value> {

@@ -111,6 +111,33 @@ value.
   and at least 20 s above that worst case. This models the bounds; it does
   not time a running service stop.
 
+## Project diagnostics and retry delay
+
+The coordinator approved the additive row 57 contract on 3 December 2026
+(Orca question msg_6fe2f278f5ff, approval msg_385fb35aee89). The owner pipe
+accepts ScopedLogs with an explicit registered service project binding and a
+limit from 1 to 32. The Admin bridge calls the same native reader with the
+slot's in-memory scope reference on I2 or the project route's request-scoped
+reference on HTTP. The service authenticates the selection against the
+current catalog and requires a selected index whose backing binding matches
+the requested project. It retains the original issue and nonce before reading
+the ring. The HTTP and owner-pipe writers require that same issue and nonce
+to remain live at delivery, including after a page is buffered.
+
+Filter retained records by exact project binding before counting the response
+limit. The bounded scan excludes unbound records, other projects and aggregate
+ring counters. The result reports its binding, complete matching records and
+whether the inspected tail was limited. No credentials or private grant
+identities enter the operation body or the result.
+
+A registry lock that prevents the read produces the additive Retry response.
+The lock refusal carries the existing first registry-busy backoff of 100 ms.
+Existing Failure responses and their callers keep their contract. The read
+performs no mutation and a retry uses the original read inputs. The Rust-emitted
+[Admin cases](../../../../fixtures/split/i3/scoped_logs.json) exercise the
+full page and refusal envelopes, bad bounds and project identifiers, and
+zero-delay rejection.
+
 ## Focused checks
 
 ```console

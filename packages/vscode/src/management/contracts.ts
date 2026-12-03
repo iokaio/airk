@@ -28,7 +28,7 @@ export const MANAGEMENT_OPERATIONS: Readonly<Record<ManagementScreen, readonly O
         'catalog.split_source_state', 'catalog.split_draft', 'catalog.split_apply', 'catalog.split_status', 'catalog.split_receipt',
         'catalog.split_recover', 'catalog.split_recovery_receipt', 'catalog.policy_status', 'catalog.policy_resume',
         'catalog.policy_resume_receipt', 'catalog.retirement_evidence', 'files.browse'],
-    jobs: ['events.page', 'jobs.get', 'jobs.retry', 'jobs.cancel', 'requests.list', 'logs.recent', 'usage.document', 'catalog.page'],
+    jobs: ['events.page', 'jobs.get', 'jobs.retry', 'jobs.cancel', 'requests.list', 'logs.recent', 'logs.project_recent', 'usage.document', 'catalog.page'],
     service: ['service.health', 'service.resources', 'service.configure_resources', 'service.allow_gpu', 'service.workers', 'service.stop', 'service.restart', 'storage.inventory',
         'storage.purge_plan', 'storage.purge', 'recovery.plan', 'recovery.plan_create', 'recovery.plan_items',
         'service.login_startup_status', 'service.login_startup_install', 'service.login_startup_uninstall'],

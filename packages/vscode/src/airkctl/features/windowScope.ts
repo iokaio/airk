@@ -260,6 +260,12 @@ export class WindowScope {
     }
     /** How this window's index is read when no scope was chosen (U103); undefined until resolved. */
     readRoute(): ReadRouteView | undefined { return this.available() ? this.route : undefined; }
+    /** The actual active grant, including members expanded by the native scope owner. */
+    managementSelection(): WindowSelection | undefined {
+        if (!this.available() || !this.active || this.stale || !this.current) return undefined;
+        const selection = this.current.selection;
+        return { ...selection, index_ids: [...selection.index_ids], project_ids: [...selection.project_ids] };
+    }
     searchScopeChoices(): SearchScopeChoices | undefined {
         if (!this.choices) { return undefined; }
         const selection = this.searchScopeSelection();

@@ -130,25 +130,45 @@ pub(super) fn check(
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<(Sha256Digest, CatalogRevision), String> {
     let observe = ServiceRegistry::with_saved_before(control, deadline, cancel, |registry| {
-        let pending = registry.catalog_pending_fence()?.is_some();
-        let clock = registry.catalog_state()?.map(|state| CatalogClock {
-            ready: state.activated
-                && state.authority_contract == 1
-                && state.policy_contract
-                    <= airk_store::service::registry::catalog::SUPPORTED_POLICY_CONTRACT
-                && !pending,
-            namespace: state.namespace,
-            revision: state.revision,
-        });
-        let revision = clock.map(|clock| clock.revision);
-        Ok(decide(selection, clock, |entity| {
-            Ok(registry.catalog_detail(entity, revision)?.item)
-        }))
+        observe_selection(registry, selection, None)
     });
     match observe {
         Ok(decided) => decided.map_err(str::to_owned),
         Err(_) => Err(SCOPE_UNAVAILABLE.to_owned()),
     }
+}
+
+pub(super) fn observe_selection(
+    registry: &mut ServiceRegistry,
+    selection: &WindowScopeSelection,
+    project: Option<airk_core::service::ProjectBinding>,
+) -> Result<std::result::Result<(Sha256Digest, CatalogRevision), &'static str>> {
+    let pending = registry.catalog_pending_fence()?.is_some();
+    let clock = registry.catalog_state()?.map(|state| CatalogClock {
+        ready: state.activated
+            && state.authority_contract == 1
+            && state.policy_contract
+                <= airk_store::service::registry::catalog::SUPPORTED_POLICY_CONTRACT
+            && !pending,
+        namespace: state.namespace,
+        revision: state.revision,
+    });
+    let revision = clock.map(|clock| clock.revision);
+    let mut in_scope = project.is_none();
+    let decision = decide(selection, clock, |entity| {
+        let item = registry.catalog_detail(entity, revision)?.item;
+        if let Some(CatalogItem::Index(index)) = &item
+            && Some(index.backing.binding) == project
+        {
+            in_scope = true;
+        }
+        Ok(item)
+    });
+    Ok(if in_scope {
+        decision
+    } else {
+        Err(SCOPE_UNAVAILABLE)
+    })
 }
 
 #[cfg(test)]

@@ -242,6 +242,7 @@ export const body = {
   /** U101: Windows login startup. */
   loginStartup: (action: 'status' | 'install' | 'uninstall') => ({ login_startup: { action } }),
   logsRecent: (limit: number) => ({ logs: { limit } }),
+  logsProjectRecent: (request: import('../../vscode/src/generated/i3').ScopedLogRequest) => ({ scoped_logs: { request } }),
   /** M15a: the checked local HTTP endpoint (AgentEndpoint {}). */
   agentsEndpoint: () => ({ agent_endpoint: {} }),
   /** Agent assistance settings (agent_assist/CONTRACT.md A14): the global part (`""`) or one section. */

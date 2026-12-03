@@ -50,6 +50,7 @@ export const OPS = {
   loginInstall: 'service.login_startup_install',
   loginUninstall: 'service.login_startup_uninstall',
   logsRecent: 'logs.recent',
+  logsProjectRecent: 'logs.project_recent',
   agentsEndpoint: 'agents.endpoint',
   agentsSettings: 'agents.settings',
   agentsSettingsApply: 'agents.settings_apply',

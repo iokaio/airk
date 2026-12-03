@@ -29,7 +29,14 @@ where
     let window = tokio::time::Instant::now() + Duration::from_secs(3);
     let deadline = deadline.map_or(window, |caller| caller.min(window));
     let mut response = request().await?;
-    for millis in [100, 200, 400, 600, 700, 800] {
+    for millis in [
+        airk_core::service::REGISTRY_BUSY_RETRY_MS.get(),
+        200,
+        400,
+        600,
+        700,
+        800,
+    ] {
         if !matches!(&response, ControlResponse::Failure { code } if code == "registry_busy") {
             break;
         }

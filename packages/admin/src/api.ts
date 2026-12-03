@@ -214,7 +214,7 @@ export async function observeBrowserScoring(): Promise<CallResult> {
   return currentSession() === session ? result : { kind: 'no_session' };
 }
 
-type ProjectOperation = 'project.describe' | 'search.call' | 'workbench.record.details' | 'workbench.result.export' | 'workbench.feedback' | ComposerOperation;
+type ProjectOperation = 'project.describe' | 'search.call' | 'logs.project_recent' | 'workbench.record.details' | 'workbench.result.export' | 'workbench.feedback' | ComposerOperation;
 export async function callProject(project: string, operation: ProjectOperation, request: unknown): Promise<CallResult> {
   const session = currentSession();
   if (session?.kind !== 'browser' || session.space !== project || !projectId(project)) return { kind: 'no_session' };

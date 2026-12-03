@@ -331,6 +331,27 @@ export type LineRange = {
     start: number;
 };
 
+export type LogKind = "service_started" | "shutdown_requested" | "idle_exit" | "signal_exit" | "service_stopped" | "control_failed" | "control_capacity" | "peer_rejected" | "connection_failed" | "worker_failed" | "job_failed" | "worker_stopped" | "model_failed" | "model_recovery" | "model_stopped" | "source_worker_failed" | "source_traversal_unavailable" | "source_traversal_recovered" | "source_project_removed" | "project_removal_completed" | "project_removal_failed" | "metadata_unavailable" | "records_dropped";
+
+export type LogRecord = {
+    code?: string | null;
+    count: number;
+    instance: string;
+    job?: string | null;
+    kind: LogKind;
+    observed_unix_ms: number;
+    project?: string | null;
+    schema: number;
+};
+
+/**
+ * Native refusal carrying a positive delay before repeating the same read.
+ */
+export type ManagementRetry = {
+    code: string;
+    retry_after_ms: number;
+};
+
 export type ManualClient = "claude" | "codex" | "vscode";
 
 export type ManualFormat = "json" | "toml";
@@ -512,6 +533,24 @@ export type RevisionEnvelope = {
 };
 
 export type RevisionToken = string;
+
+/**
+ * Project-only diagnostics. The owner-wide ring counters are deliberately absent.
+ */
+export type ScopedLogPage = {
+    project: string;
+    records: Array<LogRecord>;
+    schema: number;
+    tail_truncated: boolean;
+};
+
+/**
+ * One bounded read for the project binding already carried by diagnostic jobs.
+ */
+export type ScopedLogRequest = {
+    limit: number;
+    project: string;
+};
 
 /**
  * The service management scoring read takes an empty object.

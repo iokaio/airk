@@ -43,6 +43,7 @@ mod recording;
 mod registration;
 mod resolve;
 mod scope_grant;
+mod scoped_logs;
 mod source_delivery;
 mod stop_budget;
 mod storage;
@@ -818,6 +819,15 @@ fn canonical_control(
             ControlMethod::WorkbenchRegisterHelper { .. } => ControlResponse::Failure {
                 code: "workbench_owner_unverified".into(),
             },
+            ControlMethod::ScopedLogs { request } => {
+                if effect_check.is_some() {
+                    ControlResponse::Failure {
+                        code: "admin_scope_not_granted".into(),
+                    }
+                } else {
+                    scoped_logs::read(state.control_root.clone(), request, None).await
+                }
+            }
             ControlMethod::HttpEndpoint => ControlResponse::HttpEndpoint {
                 endpoint: state
                     .http
@@ -1844,6 +1854,17 @@ async fn serve_owned(
         instance,
     )
     .with_scope_check(admin_scope_check(root.canonicalize()?));
+    let log_catalog = root.canonicalize()?;
+    let log_state = reader_state.clone();
+    let admin = admin.with_scoped_log_reader(
+        Arc::new(move |request, selection, grant, context| {
+            let state = log_state.get().and_then(std::sync::Weak::upgrade);
+            Box::pin(scoped_logs::read_selected(
+                state, request, selection, grant, context,
+            ))
+        }),
+        Arc::new(move || Box::pin(open_reads::listing_for_logs(log_catalog.clone()))),
+    );
     let catalog_state = reader_state.clone();
     let admin = admin.with_browser_catalog(Arc::new(move || {
         let state = catalog_state.get().and_then(std::sync::Weak::upgrade);

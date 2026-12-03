@@ -65,6 +65,9 @@ pub fn document() -> serde_json::Value {
     root::<super::workbench_events::WorkbenchEventStreamRequest>(&mut generator, &mut roots);
     root::<super::workbench_events::WorkbenchStreamLine>(&mut generator, &mut roots);
     root::<OperationRow>(&mut generator, &mut roots);
+    root::<airk_core::service_logs::ScopedLogRequest>(&mut generator, &mut roots);
+    root::<airk_core::service_logs::ScopedLogPage>(&mut generator, &mut roots);
+    root::<airk_core::service::ManagementRetry>(&mut generator, &mut roots);
     root::<airk_core::service_resources::SetGpuAllowed>(&mut generator, &mut roots);
     root::<airk_core::service_resources::ResourceConfiguration>(&mut generator, &mut roots);
     root::<airk_core::service_resources::GpuOptIn>(&mut generator, &mut roots);

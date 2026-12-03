@@ -4,7 +4,7 @@ use crate::identity::{Incarnation, Sha256Digest};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LogKind {
     ServiceStarted,
@@ -31,14 +31,17 @@ pub enum LogKind {
     MetadataUnavailable,
     RecordsDropped,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LogRecord {
     pub schema: u32,
+    #[schemars(with = "String")]
     pub instance: Incarnation,
     pub observed_unix_ms: u64,
     pub kind: LogKind,
+    #[schemars(with = "Option<String>")]
     pub project: Option<Sha256Digest>,
+    #[schemars(with = "Option<String>")]
     pub job: Option<Sha256Digest>,
     pub count: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,6 +85,36 @@ pub struct LogTelemetry {
     pub write_failures: u64,
 }
 
+/// One bounded read for the project binding already carried by diagnostic jobs.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScopedLogRequest {
+    #[schemars(with = "String")]
+    pub project: Sha256Digest,
+    pub limit: usize,
+}
+
+impl ScopedLogRequest {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            (1..=32).contains(&self.limit),
+            "invalid diagnostic log page bound"
+        );
+        Ok(())
+    }
+}
+
+/// Project-only diagnostics. The owner-wide ring counters are deliberately absent.
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScopedLogPage {
+    pub schema: u32,
+    #[schemars(with = "String")]
+    pub project: Sha256Digest,
+    pub records: Vec<LogRecord>,
+    pub tail_truncated: bool,
+}
+
 /// The largest retained log record (U86; moved from `airk-cli`).
 pub const MAX_RECORD_BYTES: usize = 768;
 
@@ -89,6 +122,17 @@ pub const MAX_RECORD_BYTES: usize = 768;
 /// read newest first; `started_mid_file` is true when the read began after
 /// the file's start. Returns `true` once `limit` records are held (U86).
 pub fn read_tail(page: &mut LogPage, bytes: &[u8], started_mid_file: bool, limit: usize) -> bool {
+    read_tail_for(page, bytes, started_mid_file, limit, None)
+}
+
+/// Filter by the admitted binding before the result limit consumes a record.
+pub fn read_tail_for(
+    page: &mut LogPage,
+    bytes: &[u8],
+    started_mid_file: bool,
+    limit: usize,
+    project: Option<Sha256Digest>,
+) -> bool {
     let start = u64::from(started_mid_file);
     let complete_tail = bytes.last() == Some(&b'\n');
     page.tail_truncated |= start > 0 || !complete_tail;
@@ -105,7 +149,11 @@ pub fn read_tail(page: &mut LogPage, bytes: &[u8], started_mid_file: bool, limit
             continue;
         }
         match serde_json::from_slice::<LogRecord>(line) {
-            Ok(record) if record.validate().is_ok() => page.records.push(record),
+            Ok(record) if record.validate().is_ok() => {
+                if project.is_none() || record.project == project {
+                    page.records.push(record);
+                }
+            }
             _ => page.malformed_records += 1,
         }
         if page.records.len() == limit {

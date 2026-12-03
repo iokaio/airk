@@ -1,0 +1,200 @@
+{
+  "cases": [
+    {
+      "body": {
+        "scoped_logs": {
+          "request": {
+            "limit": 2,
+            "project": "1515151515151515151515151515151515151515151515151515151515151515"
+          }
+        }
+      },
+      "envelope": {
+        "ok": true,
+        "operation": "logs.project_recent",
+        "result": {
+          "page": {
+            "project": "1515151515151515151515151515151515151515151515151515151515151515",
+            "records": [
+              {
+                "count": 1,
+                "instance": "3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e",
+                "job": null,
+                "kind": "worker_failed",
+                "observed_unix_ms": 1,
+                "project": "1515151515151515151515151515151515151515151515151515151515151515",
+                "schema": 1
+              },
+              {
+                "code": "fixture_failure",
+                "count": 1,
+                "instance": "3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e",
+                "job": "4242424242424242424242424242424242424242424242424242424242424242",
+                "kind": "worker_failed",
+                "observed_unix_ms": 4,
+                "project": "1515151515151515151515151515151515151515151515151515151515151515",
+                "schema": 1
+              }
+            ],
+            "schema": 1,
+            "tail_truncated": true
+          },
+          "status": "scoped_logs"
+        },
+        "schema": "airk-admin/1"
+      },
+      "name": "project_records",
+      "status": 200
+    },
+    {
+      "body": {
+        "scoped_logs": {
+          "request": {
+            "limit": 2,
+            "project": "1717171717171717171717171717171717171717171717171717171717171717"
+          }
+        }
+      },
+      "envelope": {
+        "error": {
+          "class": "refused",
+          "code": "scoped_read_unavailable",
+          "native": {
+            "code": "scoped_read_unavailable",
+            "status": "failure"
+          },
+          "retryable": false
+        },
+        "ok": false,
+        "schema": "airk-admin/1"
+      },
+      "name": "outside_scope",
+      "status": 409
+    },
+    {
+      "body": {
+        "scoped_logs": {
+          "request": {
+            "limit": 0,
+            "project": "1515151515151515151515151515151515151515151515151515151515151515"
+          }
+        }
+      },
+      "envelope": {
+        "error": {
+          "class": "refused",
+          "code": "diagnostic_log_limit_invalid",
+          "native": {
+            "code": "diagnostic_log_limit_invalid",
+            "status": "failure"
+          },
+          "retryable": false
+        },
+        "ok": false,
+        "schema": "airk-admin/1"
+      },
+      "name": "zero_limit",
+      "status": 409
+    },
+    {
+      "body": {
+        "scoped_logs": {
+          "request": {
+            "limit": 33,
+            "project": "1515151515151515151515151515151515151515151515151515151515151515"
+          }
+        }
+      },
+      "envelope": {
+        "error": {
+          "class": "refused",
+          "code": "diagnostic_log_limit_invalid",
+          "native": {
+            "code": "diagnostic_log_limit_invalid",
+            "status": "failure"
+          },
+          "retryable": false
+        },
+        "ok": false,
+        "schema": "airk-admin/1"
+      },
+      "name": "above_maximum",
+      "status": 409
+    },
+    {
+      "body": {
+        "scoped_logs": {
+          "request": {
+            "limit": 2,
+            "project": "15151515151515151515151515151515151515151515151515151515151515"
+          }
+        }
+      },
+      "envelope": {
+        "error": {
+          "class": "malformed",
+          "code": "admin_malformed_request",
+          "retryable": false
+        },
+        "ok": false,
+        "schema": "airk-admin/1"
+      },
+      "name": "short_project_id",
+      "status": 400
+    },
+    {
+      "body": {
+        "scoped_logs": {
+          "request": {
+            "limit": 2,
+            "project": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+          }
+        }
+      },
+      "envelope": {
+        "error": {
+          "class": "malformed",
+          "code": "admin_malformed_request",
+          "retryable": false
+        },
+        "ok": false,
+        "schema": "airk-admin/1"
+      },
+      "name": "non_hex_project_id",
+      "status": 400
+    },
+    {
+      "body": {
+        "scoped_logs": {
+          "request": {
+            "limit": 2,
+            "project": "1515151515151515151515151515151515151515151515151515151515151515"
+          }
+        }
+      },
+      "envelope": {
+        "error": {
+          "class": "refused",
+          "code": "registry_busy",
+          "native": {
+            "code": "registry_busy",
+            "retry_after_ms": 100,
+            "status": "retry"
+          },
+          "retry_after_ms": 100,
+          "retryable": true
+        },
+        "ok": false,
+        "schema": "airk-admin/1"
+      },
+      "name": "registry_busy",
+      "status": 409
+    }
+  ],
+  "rejected_native_retry": {
+    "code": "registry_busy",
+    "retry_after_ms": 0,
+    "status": "retry"
+  },
+  "schema": "airk.split.admin.scoped-logs/1"
+}

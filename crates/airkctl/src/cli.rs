@@ -716,6 +716,9 @@ enum ServiceCommand {
         runtime_dir: Option<PathBuf>,
         #[arg(long, default_value_t = 32)]
         limit: usize,
+        /// Read only this registered service project from the live service.
+        #[arg(long, conflicts_with_all = ["all", "raw", "output_file"])]
+        project_binding: Option<ProjectBinding>,
         /// Export retained logs locally (200 MB high-water, FIFO purge to 100 MB).
         #[arg(long, conflicts_with = "limit")]
         all: bool,
@@ -3009,6 +3012,27 @@ fn logs_service(cx: &mut Context, selection: Selection, options: LogOptions) -> 
             Err(code) => return code,
         },
     };
+    if let Some(project) = options.project_binding {
+        if cx.io.window.is_some() || options.format != "json" {
+            return usage(
+                cx,
+                "project diagnostics require the one-shot owner command and JSON format",
+            );
+        }
+        let request = airk_core::service_logs::ScopedLogRequest {
+            project,
+            limit: options.limit,
+        };
+        return match crate::service::request(
+            &control,
+            ControlMethod::ScopedLogs { request },
+            VERSION,
+        ) {
+            Ok(ControlResponse::ScopedLogs { page }) => json_line(cx, &page),
+            Ok(response) => fail(cx, &crate::service::refusal(&response)),
+            Err(error) => fail(cx, &error),
+        };
+    }
     let rings = match crate::logs::locate(&control, installation.as_ref()) {
         Ok(rings) => rings,
         Err(error) => {
@@ -3041,6 +3065,7 @@ fn logs_service(cx: &mut Context, selection: Selection, options: LogOptions) -> 
 struct LogOptions {
     runtime_dir: Option<PathBuf>,
     limit: usize,
+    project_binding: Option<ProjectBinding>,
     all: bool,
     raw: bool,
     output_file: Option<PathBuf>,
@@ -3404,6 +3429,7 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
         ServiceCommand::Logs {
             runtime_dir,
             limit,
+            project_binding,
             all,
             raw,
             output_file,
@@ -3415,6 +3441,7 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
                 LogOptions {
                     runtime_dir,
                     limit,
+                    project_binding,
                     all,
                     raw,
                     output_file,

@@ -3,6 +3,7 @@
 //! bytes; no listener, no sleeps.
 mod event_stream;
 mod preparation;
+mod scoped_log_cases;
 mod session_permit;
 mod ui_pilot_cases;
 mod workbench_delivery;

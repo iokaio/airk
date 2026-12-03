@@ -1080,6 +1080,7 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
             job: registry.cancel_pending(id)?,
         },
         ControlMethod::Logs { .. }
+        | ControlMethod::ScopedLogs { .. }
         | ControlMethod::Health
         | ControlMethod::Shutdown
         | ControlMethod::PrepareUpgradeCheckpoint { .. }

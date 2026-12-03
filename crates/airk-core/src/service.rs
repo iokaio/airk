@@ -303,6 +303,9 @@ pub enum ControlMethod {
     Logs {
         limit: usize,
     },
+    ScopedLogs {
+        request: crate::service_logs::ScopedLogRequest,
+    },
     Health,
     Shutdown,
     Register {
@@ -840,6 +843,7 @@ impl ControlMethod {
             | Self::CatalogApply { .. }
             | Self::CatalogReceipt { .. }
             | Self::Logs { .. }
+            | Self::ScopedLogs { .. }
             | Self::Health
             | Self::Shutdown
             | Self::Register { .. }
@@ -1503,6 +1507,9 @@ pub enum ControlResponse {
     Logs {
         page: crate::service_logs::LogPage,
     },
+    ScopedLogs {
+        page: crate::service_logs::ScopedLogPage,
+    },
     Health {
         observation: Box<ServiceHealth>,
     },
@@ -1586,6 +1593,7 @@ pub enum ControlResponse {
     Failure {
         code: String,
     },
+    Retry(ManagementRetry),
     Connection {
         role: String,
         grant: ConnectionGrant,
@@ -1857,7 +1865,24 @@ pub enum ControlResponse {
     },
 }
 
+/// Native refusal carrying a positive delay before repeating the same read.
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ManagementRetry {
+    pub code: String,
+    pub retry_after_ms: std::num::NonZeroU64,
+}
+
+/// First retry interval for an operation declined by a busy registry.
+pub const REGISTRY_BUSY_RETRY_MS: std::num::NonZeroU64 = std::num::NonZeroU64::new(100).unwrap();
+
 impl ControlResponse {
+    pub fn registry_busy() -> Self {
+        Self::Retry(ManagementRetry {
+            code: "registry_busy".into(),
+            retry_after_ms: REGISTRY_BUSY_RETRY_MS,
+        })
+    }
     /// Private transport values must never become metadata, error-line native
     /// payloads, public envelopes or editor frames, even on an unexpected reply.
     pub fn carries_private_transport_secret(&self) -> bool {

@@ -528,7 +528,27 @@ pub fn recent(root: &Path, limit: usize) -> Result<LogPage> {
         (1..=32).contains(&limit),
         "invalid diagnostic log page bound"
     );
-    read_retained(root, limit, READ_BYTES, 48 << 10)
+    read_retained(root, limit, READ_BYTES, 48 << 10, None)
+}
+
+pub fn scoped_recent(
+    root: &Path,
+    request: airk_core::service_logs::ScopedLogRequest,
+) -> Result<airk_core::service_logs::ScopedLogPage> {
+    request.validate()?;
+    let page = read_retained(
+        root,
+        request.limit,
+        READ_BYTES,
+        48 << 10,
+        Some(request.project),
+    )?;
+    Ok(airk_core::service_logs::ScopedLogPage {
+        schema: page.schema,
+        project: request.project,
+        records: page.records,
+        tail_truncated: page.tail_truncated,
+    })
 }
 
 /// Explicit local export of the entire finite ring; never sent over service IPC.
@@ -538,6 +558,7 @@ pub fn export(root: &Path) -> Result<LogPage> {
         usize::MAX,
         HIGH_WATER_BYTES as usize,
         HIGH_WATER_BYTES as usize + (1 << 20),
+        None,
     )
 }
 
@@ -546,6 +567,7 @@ fn read_retained(
     limit: usize,
     read_bytes: usize,
     output_bytes: usize,
+    project: Option<Sha256Digest>,
 ) -> Result<LogPage> {
     let directory = owner(root, false)?;
     let stored_bytes = preflight(&directory)?;
@@ -570,7 +592,11 @@ fn read_retained(
         let mut bytes = Vec::new();
         file.take(count as u64).read_to_end(&mut bytes)?;
         remaining -= bytes.len();
-        let full = airk_core::service_logs::read_tail(&mut page, &bytes, start > 0, limit);
+        let full =
+            airk_core::service_logs::read_tail_for(&mut page, &bytes, start > 0, limit, project);
+        if remaining == 0 && project.is_some() {
+            page.tail_truncated = true;
+        }
         if full || remaining == 0 {
             break;
         }

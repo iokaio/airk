@@ -95,6 +95,14 @@ pub fn refusal(response: &ControlResponse) -> ErrorLine {
         );
     }
     let mut line = match response {
+        ControlResponse::Retry(airk_core::service::ManagementRetry {
+            code,
+            retry_after_ms,
+        }) => {
+            let mut line = ErrorLine::new(ExitClass::Refused, code, true, code);
+            line.retry_after_ms = Some(retry_after_ms.get());
+            line
+        }
         ControlResponse::Failure { code } if code == "not_yet_served" => ErrorLine::new(
             ExitClass::UnsupportedCapability,
             code,

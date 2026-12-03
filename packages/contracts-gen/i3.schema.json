@@ -1356,6 +1356,105 @@
       ],
       "type": "object"
     },
+    "LogKind": {
+      "enum": [
+        "service_started",
+        "shutdown_requested",
+        "idle_exit",
+        "signal_exit",
+        "service_stopped",
+        "control_failed",
+        "control_capacity",
+        "peer_rejected",
+        "connection_failed",
+        "worker_failed",
+        "job_failed",
+        "worker_stopped",
+        "model_failed",
+        "model_recovery",
+        "model_stopped",
+        "source_worker_failed",
+        "source_traversal_unavailable",
+        "source_traversal_recovered",
+        "source_project_removed",
+        "project_removal_completed",
+        "project_removal_failed",
+        "metadata_unavailable",
+        "records_dropped"
+      ],
+      "type": "string"
+    },
+    "LogRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "instance": {
+          "type": "string"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/LogKind"
+        },
+        "observed_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "schema": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "schema",
+        "instance",
+        "observed_unix_ms",
+        "kind",
+        "count"
+      ],
+      "type": "object"
+    },
+    "ManagementRetry": {
+      "additionalProperties": false,
+      "description": "Native refusal carrying a positive delay before repeating the same read.",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "retry_after_ms": {
+          "format": "uint64",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "code",
+        "retry_after_ms"
+      ],
+      "type": "object"
+    },
     "ManualClient": {
       "enum": [
         "claude",
@@ -1892,6 +1991,55 @@
     "RevisionToken": {
       "pattern": "^airk-r1:[0-9a-f]{32}:(0|[1-9][0-9]{0,19}):[0-9a-f]{64}$",
       "type": "string"
+    },
+    "ScopedLogPage": {
+      "additionalProperties": false,
+      "description": "Project-only diagnostics. The owner-wide ring counters are deliberately absent.",
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "$ref": "#/$defs/LogRecord"
+          },
+          "type": "array"
+        },
+        "schema": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tail_truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schema",
+        "project",
+        "records",
+        "tail_truncated"
+      ],
+      "type": "object"
+    },
+    "ScopedLogRequest": {
+      "additionalProperties": false,
+      "description": "One bounded read for the project binding already carried by diagnostic jobs.",
+      "properties": {
+        "limit": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "limit"
+      ],
+      "type": "object"
     },
     "ScoringStatusRequest": {
       "additionalProperties": false,
@@ -3765,6 +3913,9 @@
     "WorkbenchEventStreamRequest",
     "WorkbenchStreamLine",
     "OperationRow",
+    "ScopedLogRequest",
+    "ScopedLogPage",
+    "ManagementRetry",
     "SetGpuAllowed",
     "ResourceConfiguration",
     "GpuOptIn",

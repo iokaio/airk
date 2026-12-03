@@ -227,6 +227,23 @@ Injected-dispatch handler evidence does not establish live-listener qualificatio
   `OtherUser`; either way the API answers `admin_peer_refused`.
 - `refusal(code)`: an envelope refusal for the gateway.
 
+## Project diagnostics
+
+`logs.project_recent` takes the Rust-owned ScopedLogs body. The Admin plane
+on I2 uses the authenticated slot's current A2 reference. The browser uses the
+project-space route, which resolves the binding against that project's live
+index memberships. Both paths retain the original grant and issue on the
+transport's request context before the ring read. HTTP holds its temporary
+selection through the socket flush. The HTTP and native owner-pipe writers
+recheck the original live selection at each write, including buffered and
+final native chunks. An intervening revocation or catalog change stops
+delivery. The installation-wide browser route cannot grant this read.
+
+A native Retry refusal keeps its full native object and populates the existing
+error envelope's retryability and positive retry delay. Transport loss keeps
+its own unknown retry state. Row 57 approval is recorded in the native service
+runtime contract.
+
 ## Owned state and invariants
 
 - Browser review, preparation and recovery custody is bound to the service

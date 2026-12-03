@@ -220,6 +220,29 @@ test('Admin Jobs preserves a supplied retry delay and the complete native refusa
   } finally { f.close(); }
 });
 
+test('Admin project log reads preserve every Rust-emitted request and result', async () => {
+  const fixture = JSON.parse(await readFile(resolve(repo, 'fixtures/split/i3/scoped_logs.json'), 'utf8'));
+  assert.equal(fixture.schema, 'airk.split.admin.scoped-logs/1');
+  const space = `prj_${'06'.repeat(16)}`;
+  const operation = 'logs.project_recent';
+  const f = host({ ...browserView('fixture-only'), space });
+  try {
+    for (const [index, entry] of fixture.cases.entries()) {
+      f.queue(operation, { status: entry.status, body: entry.envelope });
+      const result = await actual.callProject(space, operation, entry.body);
+      assert.deepEqual(f.calls[index], { operation, body: entry.body }, entry.name);
+      assert.deepEqual(result, { kind: entry.envelope.ok ? 'ok' : 'failed',
+        status: entry.status, envelope: entry.envelope }, entry.name);
+      if (entry.name === 'registry_busy') {
+        const outcome = actual.Outcome({ state: done(operation, result) });
+        assert.match(text(outcome), /retryable\s+after 100 ms/);
+        assert.deepEqual(nodes(outcome).find(node => node?.type?.name === 'JsonBlock')?.props.value,
+          { status: 'retry', code: 'registry_busy', retry_after_ms: 100 });
+      }
+    }
+  } finally { f.close(); }
+});
+
 test('actual Outcome explains unknown recovery without completed progress and retains complete native evidence', () => {
   const f = host();
   try {

@@ -5,7 +5,8 @@ import { VerificationPlan } from './verificationPlan';
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { IndexSelect, useIndexes, type LogTarget } from './activity';
-import { BROWSER_SCORING_STATUS, isUnknownOutcome, observeBrowserScoring, reviewedCall } from './api';
+import { BROWSER_SCORING_STATUS, call, callProject, isUnknownOutcome, observeBrowserScoring, reviewedCall } from './api';
+import { PICKER } from './browserRoutes';
 import { body, isDigest, MAX_INDEX_LIST_LIMIT, MAX_PAGE_LIMIT, OPS } from './operations';
 import {
   bindingsIn,
@@ -539,16 +540,22 @@ export function ServiceWorkspace(props: { onLifecycle(action: 'stop' | 'restart'
   </>;
 }
 
-export function Logs(props: { target?: LogTarget } = {}): JSX.Element {
-  const [logs, runLogs] = useCall();
+export function Logs(props: { target?: LogTarget; space?: string } = {}): JSX.Element {
+  const space = props.space;
+  const browserOwner = !space && currentSession()?.kind === 'browser';
+  const [logs, runLogs] = useCall(space ? (operation, input) => {
+    return operation === OPS.logsProjectRecent ? callProject(space, operation, input) : Promise.resolve({ kind: 'no_session' });
+  } : call);
   // The live diagnostic ring serves at most 32 records in a native reply.
   const logTailLimit = 32;
   const [limit, setLimit] = useState(logTailLimit);
   const [filter, setFilter] = useState(props.target);
+  const [requestedProject, setRequestedProject] = useState<string>();
   const job = props.target?.job, project = props.target?.project;
   useEffect(() => { setFilter(job || project ? { job, project } : undefined); }, [job, project]);
-  const result = resultOf(logs) as { page?: { records?: unknown; tail_truncated?: boolean; malformed_records?: number } } | null;
-  const page = result?.page;
+  const showingRequest = requestedProject === filter?.project;
+  const result = resultOf(logs) as { page?: { project?: string; records?: unknown; tail_truncated?: boolean; malformed_records?: number } } | null;
+  const page = showingRequest && result?.page?.project === requestedProject ? result?.page : undefined;
   const records = Array.isArray(page?.records) ? page.records.filter((entry): entry is Record<string, unknown> =>
     entry !== null && typeof entry === 'object' && !Array.isArray(entry)) : [];
   const matches = records.filter(entry => (!filter?.job || entry.job === filter.job) && (!filter?.project || entry.project === filter.project));
@@ -556,12 +563,20 @@ export function Logs(props: { target?: LogTarget } = {}): JSX.Element {
     <Panel title="Recent service logs">
       <div class="row">
         <NumberField label="Limit" value={limit} min={1} max={logTailLimit} onInput={setLimit} />
-        <button type="button" onClick={() => void runLogs(OPS.logsRecent, body.logsRecent(limit))}>
-          Load recent logs
+        <Field label="Project binding (optional)" value={filter?.project ?? ''} onInput={project => setFilter(previous => ({ ...previous, project: project || undefined }))} />
+        <button type="button" disabled={Boolean((space || filter?.project) && (!isDigest(filter?.project ?? '') || browserOwner))} onClick={() => {
+          const project = filter?.project;
+          setRequestedProject(project);
+          if (project) void runLogs(OPS.logsProjectRecent, body.logsProjectRecent({ project, limit }));
+          else void runLogs(OPS.logsRecent, body.logsRecent(limit));
+        }}>
+          {space || filter?.project ? 'Load project logs' : 'Load recent logs'}
         </button>
       </div>
-      {filter && <p>Filter loaded records for <code>{filter.job ?? filter.project}</code>{' '}
-        <button type="button" class="secondary" onClick={() => setFilter(undefined)}>Clear log filter</button></p>}
+      {browserOwner && filter?.project && <p><a href={PICKER}>Choose the project space to read this binding's logs</a>.</p>}
+      {!browserOwner && !space && filter?.project && <p>Project logs use the current scope selected in Search.</p>}
+      {filter?.job && <p>Filter loaded records for job <code>{filter.job}</code>{' '}
+        <button type="button" class="secondary" onClick={() => setFilter(previous => ({ ...previous, job: undefined }))}>Clear job filter</button></p>}
       {page && <>
         <p role="status">{matches.length} of {records.length} loaded records shown.
           {page.tail_truncated ? ' This is a bounded log tail.' : ''}
@@ -575,9 +590,9 @@ export function Logs(props: { target?: LogTarget } = {}): JSX.Element {
           </tr>)}</tbody>
         </table></div> : <p class="muted">No loaded log records match.</p>}
       </>}
-      <Outcome state={logs} />
-      <p>Complete and raw logs are local reads:</p>
-      <Command text="airkctl service logs --all" />
+      {showingRequest && <Outcome state={logs} />}
+      {!space && <><p>Complete and raw logs are local reads:</p>
+        <Command text="airkctl service logs --all" /></>}
     </Panel>
   );
 }

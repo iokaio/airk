@@ -949,6 +949,20 @@ dispatch needs a newly confirmed click and its own claim after settlement.
 Reconnect cannot replay Send or acquire a different owner's permission or
 process handles.
 
+### Project diagnostic logs
+
+`airkctl service logs --project-binding <binding>` uses the live native
+project log read. It requires the one-shot local owner, returns its full JSON
+page, and has no local-ring fallback. Existing unscoped and retained exports
+have their previous routes. Decision 32 moves the command to the top level
+when the binary rename lands. Its native operation and request are unchanged.
+
+An I2 AdminCall for `logs.project_recent` uses the native Admin slot's grant.
+Relay and Invoke do not substitute for that grant. A native Retry refusal
+retains its positive delay in the existing ErrorLine and retains the exact
+native response. The I2 Admin bridge preserves the same success or refusal
+envelope as HTTP.
+
 ### Workbench service operations and CLI output
 
 Reuse existing `Invoke` scope reads and `AdminCall` registered operations.

@@ -348,6 +348,13 @@ pub fn setup_fixture_project(
     reviewed::setup_project(control, root, data, label)
 }
 
+pub fn setup_fixture_project_scope(
+    control: &Path,
+    registration: &ProjectRegistration,
+) -> anyhow::Result<ReviewedScope> {
+    reviewed::scope_for_fixture_registration(control, registration)
+}
+
 impl Service {
     /// Attach only to the authenticated test service process that created this study receipt.
     pub fn private_study_host(host: &Path, root: &Path, data: &Path) -> anyhow::Result<Arc<Self>> {

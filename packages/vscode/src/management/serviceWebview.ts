@@ -104,12 +104,16 @@ function addJobsControls(root) {
     const logs = text('section', '', 'card');
     const [logJob, logJobField] = serviceField('Log job ID (optional)', record?.id ?? '');
     const [logProject, logProjectField] = serviceField('Log index binding (optional)', record?.project ?? '');
-    logs.append(text('h2', 'Recent service logs'), nativeButton('Read log tail', 'logs.recent', () => ({ logs: { limit: 32 } })), logJobField, logProjectField);
-    const logPage = adminValue(latestRead('logs.recent'))?.page;
+    logs.append(text('h2', 'Recent service logs'), logJobField, logProjectField,
+        nativeButton('Read project logs in the workspace scope', 'logs.project_recent', () => digestOf(logProject.value)
+            ? { scoped_logs: { request: { project: logProject.value, limit: 32 } } } : undefined),
+        nativeButton('Read owner-wide service tail', 'logs.recent', () => ({ logs: { limit: 32 } })));
+    const logPage = adminValue(state.observations.findLast(item =>
+        item.operation === 'logs.project_recent' || item.operation === 'logs.recent'))?.page;
     const filtered = text('div', '');
     const showLogs = () => {
         const records = logPage?.records;
-        if (!Array.isArray(records)) return;
+        if (!Array.isArray(records) || (logProject.value && logPage.project !== logProject.value)) return;
         const matches = records.filter(entry => (!logJob.value || entry.job === logJob.value) && (!logProject.value || entry.project === logProject.value));
         filtered.replaceChildren(text('p', matches.length + ' of ' + records.length + ' loaded records shown.'
             + (logPage.tail_truncated ? ' The service returned a bounded tail.' : '')), text('pre', JSON.stringify(matches, null, 2)));

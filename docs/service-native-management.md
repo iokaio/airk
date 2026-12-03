@@ -58,6 +58,19 @@ The Usage & Savings panel uses guarded jobs for recording, clear, import and fee
 
 Imports bind the bytes shown in their structure preview to the submitted request. Native execution checks retention and collection-local request links. Changed files need another preview; original files remain under user control. Calibration retains explicit tokenizer/sample selection and the shared native tokenizer provider. Sample bodies are absent from control IPC and usage records.
 
+## Project diagnostic logs
+
+Use the existing job project binding to read its live diagnostics.
+
+```text
+airkctl service logs --project-binding <binding> --limit 32
+```
+
+Browser Admin exposes this read in a project space under **Logs**. In VS Code,
+select a workspace scope that contains the binding before reading its project
+logs from **Jobs**. Each route returns the same bounded project log page.
+A busy native registry reports its 100 ms retry delay together with the refusal.
+
 ## Explicit recovery
 
 The bounded [CLI journal](service-client-adapters.md) accepts enqueue and guarded configuration intents. Preparation needs an existing inspection and remains separate from submission:
