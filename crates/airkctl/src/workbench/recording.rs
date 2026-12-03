@@ -46,6 +46,34 @@ pub(super) struct RecordedTurn {
     pub child_policy: Option<WorkbenchChildPolicy>,
 }
 
+impl RecordedTurn {
+    pub fn child(&self, child: Incarnation, receipt: &Receipt) -> Option<Self> {
+        let child = WorkbenchId::try_from(child).ok()?;
+        if self.target.child.is_some()
+            || child == self.target.session
+            || receipt.process_owner_id == self.target.process_owner
+        {
+            return None;
+        }
+        let client = match receipt.adapter_id.as_str() {
+            "claude" => Client::ClaudeCode,
+            "copilot" => Client::Copilot,
+            _ => return None,
+        };
+        Some(Self {
+            target: RecordingTarget {
+                session: self.target.session,
+                child: Some(child),
+                process_owner: receipt.process_owner_id,
+            },
+            client,
+            last_vendor: None,
+            job_sent: false,
+            child_policy: None,
+        })
+    }
+}
+
 enum Command {
     Stage(Claim, sync::SyncSender<()>),
     Register(

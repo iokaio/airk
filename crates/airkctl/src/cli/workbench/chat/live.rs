@@ -663,8 +663,20 @@ fn render_event(cx: &mut Context, event: &WorkbenchOwnerEvent) -> Result<(), Err
             console_write(write!(cx.io.stdout, "{}", safe(text, true)))?;
             console_write(cx.io.stdout.flush())
         }
+        WorkbenchOwnerEvent::Child { child, .. } => {
+            use crate::contract::workbench_agent::ChildDisplayState;
+            let state = match ChildDisplayState::for_child(child) {
+                ChildDisplayState::Working => "Working",
+                ChildDisplayState::NeedsYou => "Needs you",
+                ChildDisplayState::Done => "Done",
+                ChildDisplayState::Blocked => "Blocked",
+                ChildDisplayState::Idle => "Idle",
+            };
+            console_write(writeln!(cx.io.stderr, "Child {} · {state}", child.child_id))
+        }
         WorkbenchOwnerEvent::PermissionRequest {
             permission_id,
+            child_id,
             action,
             target_path,
             target_root,
@@ -672,6 +684,9 @@ fn render_event(cx: &mut Context, event: &WorkbenchOwnerEvent) -> Result<(), Err
             options,
             ..
         } => {
+            if let Some(child_id) = child_id {
+                console_write(writeln!(cx.io.stderr, "Child {child_id} needs a decision."))?;
+            }
             console_write(writeln!(
                 cx.io.stderr,
                 "Permission {permission_id}: {}",

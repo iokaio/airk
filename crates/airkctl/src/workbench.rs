@@ -12,6 +12,8 @@ mod acp;
 #[cfg(windows)]
 pub(crate) mod broker;
 #[cfg(windows)]
+mod children;
+#[cfg(windows)]
 mod claims;
 #[cfg(windows)]
 mod claude;
@@ -41,6 +43,8 @@ pub(crate) enum Command {
         #[command(subcommand)]
         action: AgentCommand,
     },
+    #[command(hide = true)]
+    ChildMcp,
     /// Search indexed passages with the native selection read.
     Search {
         /// Query text. Use --args or --args-file to pass the full native argument object.
@@ -491,6 +495,7 @@ impl Command {
             Self::Open { .. }
                 | Self::Clients
                 | Self::Agent { .. }
+                | Self::ChildMcp
                 | Self::Settings {
                     action: SettingsCommand::ChildLimit { .. } | SettingsCommand::Tool { .. },
                 }
@@ -551,8 +556,29 @@ pub(crate) enum AgentCommand {
     List,
 }
 
-pub(crate) fn agent(_command: AgentCommand, output: &mut dyn Write) -> u8 {
-    // The Phase 2 broker supplies the exclusive coordinator peer proof.
+pub(crate) fn child_mcp(input: &mut dyn std::io::Read, output: &mut dyn Write) -> u8 {
+    #[cfg(windows)]
+    {
+        children::mcp::serve(input, output)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (input, output);
+        1
+    }
+}
+
+pub(crate) fn agent(
+    command: AgentCommand,
+    input: &mut dyn std::io::Read,
+    output: &mut dyn Write,
+) -> u8 {
+    #[cfg(windows)]
+    if let Some(code) = children::command(command, input, output) {
+        return code;
+    }
+    #[cfg(not(windows))]
+    let _ = (command, input);
     let mut bytes = [0; 16];
     if getrandom::fill(&mut bytes).is_err() {
         return 8;
@@ -580,7 +606,7 @@ pub(crate) fn run(command: Command, output: &mut dyn Write) -> u8 {
     let Command::Agent { action } = command else {
         unreachable!("coordinator fixture must use an Agent command");
     };
-    agent(action, output)
+    agent(action, &mut std::io::empty(), output)
 }
 
 pub(crate) fn clients(output: &mut dyn Write) -> u8 {

@@ -217,6 +217,48 @@ impl Launch {
     }
 }
 
+fn attach_coordinator(
+    launch: &Launch,
+    args: &mut Vec<String>,
+    locator: &str,
+) -> anyhow::Result<()> {
+    use super::children::mcp::{self, SERVER, TOOLS};
+    #[cfg(test)]
+    if launch.fixture_args.is_some() {
+        return Ok(());
+    }
+    let copilot = launch.acp == Some(acp::Client::Copilot);
+    anyhow::ensure!(
+        launch.acp.is_none() || copilot,
+        "unqualified coordinator adapter"
+    );
+    let executable = std::env::current_exe()?.canonicalize()?;
+    let config = mcp::configuration(&executable, locator, copilot).to_string();
+    if copilot {
+        let filter = args
+            .iter()
+            .position(|arg| arg == "--available-tools")
+            .ok_or_else(|| anyhow::anyhow!("Copilot tool filter unavailable"))?;
+        for (name, _) in TOOLS {
+            args[filter + 1].push_str(&format!(",{SERVER}-{name}"));
+            args.push(format!("--allow-tool={SERVER}({name})"));
+        }
+        args.push("--disable-mcp-server=computer-use".into());
+        args.push(format!("--additional-mcp-config={config}"));
+    } else {
+        let names = TOOLS
+            .map(|(name, _)| format!("mcp__{SERVER}__{name}"))
+            .join(",");
+        args.extend([
+            "--mcp-config".into(),
+            config,
+            "--allowedTools".into(),
+            names,
+        ]);
+    }
+    Ok(())
+}
+
 pub(super) enum Event {
     Frame(Value),
     Written { response_id: String },
@@ -238,10 +280,37 @@ pub(super) struct Link {
 
 impl Link {
     pub fn spawn(launch: &Launch, mode: EditMode, history: &History) -> anyhow::Result<Self> {
-        let job = ChildJob::unassigned()?;
-        let args = launch.arguments(mode, history);
-        let mut child =
-            job.spawn_guarded_command(&launch.executable, &args, &launch.cwd, &launch.environment)?;
+        Self::spawn_in(launch, mode, history, None, None)
+    }
+
+    pub fn spawn_in(
+        launch: &Launch,
+        mode: EditMode,
+        history: &History,
+        containment: Option<(&ChildJob, std::sync::Arc<ChildJob>)>,
+        coordinator: Option<&str>,
+    ) -> anyhow::Result<Self> {
+        let (outer, job) = match containment {
+            Some((outer, leaf)) => (Some(outer), leaf),
+            None => (None, std::sync::Arc::new(ChildJob::unassigned()?)),
+        };
+        let mut args = launch.arguments(mode, history);
+        let mut environment = launch.environment.clone();
+        if let Some(locator) = coordinator {
+            attach_coordinator(launch, &mut args, locator)?;
+            environment.insert(super::children::pipe::LOCATOR.into(), locator.into());
+        }
+        let mut child = if let Some(outer) = outer {
+            job.spawn_guarded_nested_command(
+                outer,
+                &launch.executable,
+                &args,
+                &launch.cwd,
+                &environment,
+            )?
+        } else {
+            job.spawn_guarded_command(&launch.executable, &args, &launch.cwd, &environment)?
+        };
         anyhow::ensure!(child.assigned_to(&job)?, "agent job witness unavailable");
         let stdin = child
             .stdin
@@ -296,7 +365,7 @@ impl Link {
             })?;
         Ok(Self {
             child,
-            job: std::sync::Arc::new(job),
+            job,
             tx: writer,
             rx: reader,
             _profile: launch.profile.clone(),
@@ -450,4 +519,99 @@ pub(super) fn permission_reply(request_id: &str, input: &Value, allow: bool) -> 
         "type":"control_response",
         "response":{"subtype":"success","request_id":request_id,"response":decision},
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_launch(acp: Option<acp::Client>) -> Launch {
+        Launch {
+            executable: std::env::current_exe().unwrap(),
+            cwd: std::env::current_dir().unwrap(),
+            environment: BTreeMap::new(),
+            content: Vec::new(),
+            require_subscription: false,
+            acp,
+            profile: None,
+            fixture_args: None,
+            canary: None,
+        }
+    }
+
+    fn flag_value<'a>(args: &'a [String], flag: &str) -> &'a str {
+        let index = args.iter().position(|arg| arg == flag).unwrap();
+        &args[index + 1]
+    }
+
+    #[test]
+    fn child_mcp_attaches_only_the_exact_vendor_coordinator_flags() -> anyhow::Result<()> {
+        let locator = "fixture-child-locator";
+        let executable = serde_json::to_value(std::env::current_exe()?.canonicalize()?)?;
+        for client in [None, Some(acp::Client::Copilot)] {
+            let launch = base_launch(client);
+            let mut args = launch.arguments(EditMode::AskBeforeEditing, &History::Fresh);
+            // A normal or child launch uses this base directly. Claude keeps
+            // strict mode even with zero configured MCP servers.
+            assert!(!args.iter().any(|arg| {
+                arg == "--mcp-config"
+                    || arg == "--allowedTools"
+                    || arg.starts_with("--additional-mcp-config=")
+                    || arg.starts_with("--allow-tool=")
+                    || arg.contains("airk-child")
+            }));
+            attach_coordinator(&launch, &mut args, locator)?;
+            let config: Value = if client.is_none() {
+                assert!(args.iter().any(|arg| arg == "--strict-mcp-config"));
+                assert_eq!(
+                    flag_value(&args, "--allowedTools"),
+                    "mcp__airk-child__start,mcp__airk-child__send,mcp__airk-child__read,mcp__airk-child__wait,mcp__airk-child__stop,mcp__airk-child__list"
+                );
+                assert_eq!(flag_value(&args, "--tools"), "Read,Glob,Grep,Edit,Write");
+                serde_json::from_str(flag_value(&args, "--mcp-config"))?
+            } else {
+                assert!(
+                    args.iter()
+                        .any(|arg| arg == "--disable-mcp-server=computer-use")
+                );
+                assert_eq!(
+                    flag_value(&args, "--available-tools"),
+                    "view,grep,glob,edit,create,airk-child-start,airk-child-send,airk-child-read,airk-child-wait,airk-child-stop,airk-child-list"
+                );
+                let allow: Vec<_> = args
+                    .iter()
+                    .filter_map(|arg| arg.strip_prefix("--allow-tool="))
+                    .collect();
+                assert_eq!(
+                    allow,
+                    [
+                        "airk-child(start)",
+                        "airk-child(send)",
+                        "airk-child(read)",
+                        "airk-child(wait)",
+                        "airk-child(stop)",
+                        "airk-child(list)",
+                    ]
+                );
+                let json = args
+                    .iter()
+                    .find_map(|arg| arg.strip_prefix("--additional-mcp-config="))
+                    .unwrap();
+                serde_json::from_str(json)?
+            };
+            let servers = config["mcpServers"].as_object().unwrap();
+            assert_eq!(servers.len(), 1);
+            let server = &servers["airk-child"];
+            assert_eq!(server["command"], executable);
+            assert_eq!(server["args"], json!(["workbench", "child-mcp"]));
+            assert_eq!(server["env"], json!({"AIRK_WORKBENCH_CHILD_PIPE":locator}));
+            if client.is_some() {
+                assert_eq!(
+                    server["tools"],
+                    json!(["start", "send", "read", "wait", "stop", "list"])
+                );
+            }
+        }
+        Ok(())
+    }
 }

@@ -32,7 +32,10 @@ pub(super) fn run(cx: &mut Context, selection: Selection, action: WorkbenchComma
     match action {
         WorkbenchCommand::Open { project } => open(cx, selection, project),
         WorkbenchCommand::Clients => crate::workbench::clients(cx.io.stdout),
-        WorkbenchCommand::Agent { action } => crate::workbench::agent(action, cx.io.stdout),
+        WorkbenchCommand::Agent { action } => {
+            crate::workbench::agent(action, cx.io.stdin, cx.io.stdout)
+        }
+        WorkbenchCommand::ChildMcp => crate::workbench::child_mcp(cx.io.stdin, cx.io.stdout),
         WorkbenchCommand::Search { query, input } => {
             native_read(cx, selection, "airk_search", input, "query", query)
         }

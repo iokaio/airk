@@ -1453,3 +1453,5 @@ fn killed_host_trial(trial: u8) {
     owner.0.wait().unwrap();
     require_handles_signalled(&handles, trial);
 }
+
+mod children_route;

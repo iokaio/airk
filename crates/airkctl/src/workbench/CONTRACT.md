@@ -319,24 +319,61 @@ read scope.
 
 #### Restricted coordinator route (security review)
 
-A supported adapter exposes only the six `airk workbench agent`
-commands in the enabled coordinator profile. The adapter must delegate
-an exact executable and argument vector to the host or demonstrate an
-equivalent execution boundary. The host launches the command in the
-coordinator leaf job and verifies observed peer membership before
-processing a frame. Generic Bash, PowerShell, vendor agent teams, and
-child access to the coordinator channel remain unavailable.
+When a native owner admits an enabled Workbench turn, the host gives the
+coordinator one private stdio MCP server for the lifetime of that turn. The
+vendor starts the native AIRK executable with the hidden
+`workbench child-mcp` command inside the exclusive coordinator leaf. The
+server offers exactly `start`, `send`, `read`, `wait`, `stop` and
+`list`, using the closed `workbench-agent/1` schemas and the same bounded
+host dispatcher as `airk workbench agent`. Tools take typed child data.
+There is no shell, executable selector, argument vector, approval tool
+or workspace root field. The shared AIRK MCP tool count stays unchanged.
 
-Claude Code's available-tool filter names tools and its command rules
-authorize calls to the shell tool. It does not provide an observed
-standalone coordinator command delegate in Workbench's stream adapter.
-Copilot has shell permission patterns and its ACP mode advertises
-tools, but Workbench has no observation that Copilot routes every
-executable request through a host-owned terminal delegate. Keep both
-coordinator profiles unavailable until narrower routes are qualified.
+The native pipe binds before vendor launch. The locator names the pipe
+and its retained host process. The locator alone grants no authority.
+Both the initial handshake and each call require an OS-attested
+same-account process in the exact coordinator leaf. The host verifies
+membership before reading a request and again before dispatch. Child
+vendors run in sibling leaves and receive no locator. A copied locator
+cannot grant a child or an outside same-account process access.
+The server verifies the host PID and creation time against its pipe.
+
+Claude Code uses the strict per-launch MCP configuration and six exact
+allowed tool names. Copilot uses its additional MCP configuration for
+the current session, a fresh private profile and the explicit
+available-tools and allow-tool filters. The helper adds no workspace
+trust and keeps the additional configuration out of shared or user
+profiles. Neither profile includes shell or vendor sub-agent tools.
+The approved effective vendor mode still applies. These are the
+adapter settings to qualify on the installed vendor versions. Verify that
+both vendors accept the canonical Windows verbatim path (`\\?\...`)
+in the stdio server's `command` field.
 [Claude CLI](https://code.claude.com/docs/en/cli-reference) ·
-[Copilot tool controls](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/allowing-tools) ·
-[ACP terminals](https://agentclientprotocol.com/protocol/v1/terminals)
+[Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) ·
+[Copilot permissions](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/allowing-tools)
+
+Child execution stays in the admitted folder, read scope and edit mode.
+The host freezes the coordinator prompt as a new child packet without
+inheriting any undeclared attachment or history. Start currently admits
+the parent-confirmed vendor destination. An alternate destination needs
+an owner-confirmed binding before the host can dispatch to it. Each
+child gets its own vendor session, process-owner identity and recording
+binding under the parent. A failed recording cannot retry a vendor
+operation.
+
+A successful child prompt may leave that CLI idle for an explicit,
+one-use Send during the parent turn. Its bounded read observations include
+child state and output. Permission offers and answers remain on the
+human owner channel. A child offer names the child in the parent's event
+stream and consumes one exact decision. Coordinator completion keeps
+the vendor alive while admitted children are working or need a person.
+It then drains every idle child and the outer job. Human Stop, owner
+loss, owner scope change or coordinator loss close the coordinator pipe
+and stop the entire tree. The host requests outer job and coordinator
+leaf termination before waiting for child drain confirmation. It reports
+Stop complete only after the coordinator and every child have drained.
+A completed child can be observed by the owner after its process has
+been drained.
 
 ### Coordinator observations and dispatch
 

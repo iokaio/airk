@@ -72,8 +72,8 @@ STARTS = {
         "the helper never starts a vendor on entry, preparation or renewal",
     ("crates/airkctl/src/workbench/broker.rs", "launch"):
         "one-shot: native W4 owner launches exactly one pipe-bound Workbench host and reaps it",
-    ("crates/airkctl/src/workbench/claude.rs", "spawn"):
-        "external: open a verified Workbench adapter in the owning turn's Windows job",
+    ("crates/airkctl/src/workbench/claude.rs", "spawn_in"):
+        "external: open a verified Workbench adapter in the parent turn or its exact nested leaf job",
     ("crates/airk-process/src/child_job_named.rs", "spawn_guarded_command_with_parent"):
         "primitive: verified native argv, cwd and environment; assigns the job chain at creation",
     ("crates/airk-process/src/child_job_named.rs", "spawn_guarded_pipe"):

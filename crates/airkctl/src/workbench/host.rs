@@ -45,6 +45,7 @@ use windows_sys::Win32::System::{
 };
 
 mod browser;
+mod children;
 pub(crate) use browser::open_browser;
 
 const MAX_TURNS: usize = 32;
@@ -346,7 +347,7 @@ impl<'a> Host<'a> {
     }
 
     fn settled(&self) -> bool {
-        self.turns.values().all(|turn| turn.link.is_none())
+        self.turns.values().all(|turn| !turn.active())
     }
 
     fn tick(&mut self, now: Instant) {
@@ -355,24 +356,10 @@ impl<'a> Host<'a> {
             self.close(now, true);
         }
         self.claims.expire(now);
+        let recorder = self.recording.as_ref().ok().and_then(Option::as_ref);
         for turn in self.turns.values_mut() {
-            turn.tick(now, &mut self.outcomes);
-            if let Ok(Some(recorder)) = &self.recording
-                && let Ok(Some(recorded)) = &mut turn.recorded
-            {
-                if turn.link.is_none() && turn.snapshot.phase != Phase::Admitted {
-                    if recorder.close(recorded) {
-                        turn.recorded = Ok(None);
-                    }
-                } else {
-                    recorder.observe(
-                        recorded,
-                        turn.link.as_ref(),
-                        turn.snapshot.vendor_session_id.as_deref(),
-                        turn.snapshot.vendor_turn_id.as_deref(),
-                    );
-                }
-            }
+            turn.tick_tree(now, &mut self.outcomes, recorder);
+            turn.observe_recording(recorder);
         }
     }
 
@@ -442,9 +429,15 @@ impl<'a> Host<'a> {
                 self.lease = now + Duration::from_millis(OWNER_LEASE_MS);
                 Ok(json!({"status":"owner_renewed","lease_ms":OWNER_LEASE_MS}))
             }
-            Request::Capabilities {} => outcome(WorkbenchOwnerOutcome::Capabilities {
-                clients: acp::picker_clients(),
-            }),
+            Request::Capabilities {} => {
+                let mut clients = acp::picker_clients();
+                if self.recorder().is_none() {
+                    for client in &mut clients {
+                        client.children_available = false;
+                    }
+                }
+                outcome(WorkbenchOwnerOutcome::Capabilities { clients })
+            }
             Request::PrepareTurn(input) => self.preview(*input),
             Request::WorkbenchAdmissionClaim(control) => {
                 self.admission_claim(*control, &frame.request, now)
@@ -470,7 +463,13 @@ impl<'a> Host<'a> {
                     .get_mut(&(conversation_id, click_id))
                     .ok_or("workbench_permission_stale")
                     .and_then(|turn| {
-                        turn.answer(frame.id, permission_id, &choice_id, now, &mut self.outcomes)
+                        turn.answer_human(
+                            frame.id,
+                            permission_id,
+                            &choice_id,
+                            now,
+                            &mut self.outcomes,
+                        )
                     });
                 return decision.err().map(refusal);
             }
@@ -478,19 +477,21 @@ impl<'a> Host<'a> {
                 conversation_id,
                 click_id,
                 child_id,
-            } => {
-                if child_id.is_some() {
-                    Err("workbench_child_authority_refused")
-                } else {
-                    self.turns
-                        .get_mut(&(conversation_id, click_id))
-                        .ok_or("workbench_turn_not_found")
-                        .map(|turn| {
-                            turn.stop(now, false, &mut self.outcomes);
-                            turn.reply()
-                        })
-                }
-            }
+            } => self
+                .turns
+                .get_mut(&(conversation_id, click_id))
+                .ok_or("workbench_turn_not_found")
+                .and_then(|turn| {
+                    if let Some(child) = child_id {
+                        return turn
+                            .children
+                            .as_mut()
+                            .ok_or("workbench_child_authority_refused")?
+                            .stop_child(&turn.snapshot.receipt, child, now, &mut self.outcomes);
+                    }
+                    turn.stop(now, false, &mut self.outcomes);
+                    Ok(turn.reply())
+                }),
             Request::CloseOwner {} => {
                 self.close(now, true);
                 Ok(json!({"status":"owner_closed"}))
@@ -585,6 +586,11 @@ impl<'a> Host<'a> {
                 self.recording_claims
                     .retain(|(conversation, _), _| *conversation != conversation_id);
                 self.previews.remove(conversation_id);
+                for (key, turn) in &mut self.turns {
+                    if key.0 == conversation_id && turn.children.is_some() {
+                        turn.stop(now, true, &mut self.outcomes);
+                    }
+                }
                 Ok(json!({"status":"workbench_admission_revoked"}))
             }
         }
@@ -615,12 +621,23 @@ impl<'a> Host<'a> {
             input.turn_kind,
             input.edit_mode,
         )?;
-        if input.allow_subagents {
+        let recording_claim = self.recording_claims.remove(&key);
+        if input.allow_subagents
+            && (input.turn_kind == TurnKind::ReadOnly
+                || recording_claim.is_none()
+                || self.recorder().is_none())
+        {
             return Err("workbench_subagents_off");
         }
-        let recording_claim = self.recording_claims.remove(&key);
         let prepared = self.prepare(&input, now)?;
+        let children = input
+            .allow_subagents
+            .then(|| {
+                children::Supervisor::bind(&prepared, self.preview_adapter.launch).map(Box::new)
+            })
+            .transpose()?;
         let mut turn = Turn::admit(self.owner_id, input, prepared, now)?;
+        turn.children = children;
         turn.recorded = match &self.recording {
             Ok(recorder) => recorder
                 .as_ref()
@@ -734,6 +751,13 @@ struct Turn {
     prepared: Option<Launch>,
     recorded: Result<Option<RecordedTurn>, RecordingRefusal>,
     link: Option<Link>,
+    children: Option<Box<children::Supervisor>>,
+    child_job: Option<(
+        std::sync::Arc<airk_process::child_job::ChildJob>,
+        std::sync::Arc<airk_process::child_job::ChildJob>,
+    )>,
+    prompt_id: Incarnation,
+    waiting_for_replay: bool,
     acp: Option<acp::Session>,
     cwd: PathBuf,
     approval: Option<Approval>,
@@ -776,6 +800,8 @@ impl Turn {
             child_limit: 0,
         };
         let turn = Self {
+            prompt_id: input.click_id,
+            waiting_for_replay: false,
             input,
             snapshot: TurnSnapshot {
                 receipt,
@@ -791,6 +817,8 @@ impl Turn {
             prepared: Some(prepared.launch),
             recorded: Ok(None),
             link: None,
+            children: None,
+            child_job: None,
             approval: None,
             answer: None,
             fenced: false,
@@ -805,7 +833,13 @@ impl Turn {
     }
 
     fn active(&self) -> bool {
-        self.prepared.is_some() || self.link.is_some()
+        self.prepared.is_some()
+            || self.link.is_some()
+            || self.drain_deadline.is_some()
+            || self
+                .children
+                .as_ref()
+                .is_some_and(|children| !children.drained())
     }
 
     fn reply(&self) -> Value {
@@ -882,11 +916,70 @@ impl Turn {
         format!("airk-init-{}", self.input.click_id)
     }
 
+    fn observe_recording(&mut self, recorder: Option<&Recorder>) {
+        let recording_live = self.active_recording();
+        if let Some(recorder) = recorder
+            && let Ok(Some(recorded)) = &mut self.recorded
+        {
+            if !recording_live {
+                if recorder.close(recorded) {
+                    self.recorded = Ok(None);
+                }
+            } else {
+                recorder.observe(
+                    recorded,
+                    self.link.as_ref(),
+                    self.snapshot.vendor_session_id.as_deref(),
+                    self.snapshot.vendor_turn_id.as_deref(),
+                );
+            }
+        }
+    }
+
+    fn active_recording(&self) -> bool {
+        self.link.is_some()
+            || self.prepared.is_some()
+            || self.drain_deadline.is_some()
+            || self.snapshot.phase == Phase::Admitted
+    }
+
+    fn tick_tree(&mut self, now: Instant, outcomes: &mut Vec<Value>, recorder: Option<&Recorder>) {
+        // On shutdown, terminate the whole job before polling child leaves.
+        let stopping = self.drain_deadline.is_some();
+        if stopping {
+            self.poll_drain(now, Link::drain);
+        }
+        if let Some(mut children) = self.children.take() {
+            children.tick(self, now, outcomes, recorder);
+            let complete =
+                children.completing() && !children.busy() && self.drain_deadline.is_none();
+            self.children = Some(children);
+            if complete {
+                self.complete(false, now, outcomes);
+            }
+        }
+        if !stopping {
+            self.tick(now, outcomes);
+        }
+    }
+
+    fn spawn_link(&self, launch: &Launch) -> anyhow::Result<Link> {
+        let mode = self.input.edit_mode;
+        let history = &self.input.history;
+        if let Some(children) = &self.children {
+            children.spawn_coordinator(launch, mode, history)
+        } else if let Some((outer, leaf)) = &self.child_job {
+            Link::spawn_in(launch, mode, history, Some((outer, leaf.clone())), None)
+        } else {
+            Link::spawn(launch, mode, history)
+        }
+    }
+
     fn tick(&mut self, now: Instant, outcomes: &mut Vec<Value>) {
         if let Some(launch) = self.prepared.as_ref()
             && self.link.is_none()
         {
-            match Link::spawn(launch, self.input.edit_mode, &self.input.history) {
+            match self.spawn_link(launch) {
                 Ok(link) => {
                     let initialize = if self.acp.is_some() {
                         acp::initialize()
@@ -912,10 +1005,14 @@ impl Turn {
                 .unwrap_or_default();
             for event in events {
                 match event {
-                    Event::Frame(frame) if self.acp.is_some() => {
-                        self.vendor_acp(&frame, now, outcomes)
+                    Event::Frame(frame) if self.accepts_vendor_frames() => {
+                        if self.acp.is_some() {
+                            self.vendor_acp(&frame, now, outcomes);
+                        } else {
+                            self.vendor(frame, now, outcomes);
+                        }
                     }
-                    Event::Frame(frame) => self.vendor(frame, now, outcomes),
+                    Event::Frame(_) => {}
                     Event::Written { response_id } => {
                         if self
                             .answer
@@ -937,8 +1034,18 @@ impl Turn {
                     break;
                 }
             }
-            if !self.acknowledged && now >= self.ack_deadline && self.link.is_some() {
-                self.lost(now, outcomes);
+            if !self.acknowledged {
+                if self
+                    .children
+                    .as_ref()
+                    .is_some_and(|children| children.busy())
+                {
+                    // The attested coordinator can start a child before its
+                    // vendor emits any text. Preserve the separate vendor ACK.
+                    self.ack_deadline = now + ACK_LIMIT;
+                } else if now >= self.ack_deadline && self.link.is_some() {
+                    self.lost(now, outcomes);
+                }
             }
         }
         self.poll_drain(now, Link::drain);
@@ -946,8 +1053,26 @@ impl Turn {
 
     fn poll_drain(&mut self, now: Instant, confirm: impl FnOnce(&mut Link) -> bool) {
         if let Some(deadline) = self.drain_deadline {
-            if self.link.as_mut().is_none_or(confirm) {
+            // A stdio setup failure can happen after the process joined its job.
+            // Keep the independent containment witness until drain is proven.
+            let outer_drained = self
+                .children
+                .as_ref()
+                .is_none_or(|children| children.drain_outer());
+            let retained_leaf_drained = self.link.is_some()
+                || self.child_job.as_ref().is_none_or(|(_, leaf)| {
+                    leaf.terminate_and_wait(Duration::from_millis(10)).is_ok()
+                });
+            let coordinator_drained = match &mut self.link {
+                Some(link) => confirm(link),
+                None => self
+                    .children
+                    .as_ref()
+                    .is_none_or(|children| children.drain_coordinator()),
+            };
+            if outer_drained && retained_leaf_drained && coordinator_drained {
                 self.link = None;
+                self.child_job = None;
                 self.drain_deadline = None;
                 self.snapshot.stop_status = StopStatus::Stopped;
                 self.changed();
@@ -1030,11 +1155,12 @@ impl Turn {
             Some("user")
                 if self.fenced
                     && frame["isReplay"] == true
-                    && frame["uuid"].as_str() == Some(&self.input.click_id.to_string()) =>
+                    && frame["uuid"].as_str() == Some(&self.prompt_id.to_string()) =>
             {
+                self.waiting_for_replay = false;
                 self.acknowledge();
             }
-            Some("stream_event") if self.fenced => {
+            Some("stream_event") if self.fenced && !self.waiting_for_replay => {
                 if frame["event"]["type"] == "content_block_delta"
                     && frame["event"]["delta"]["type"] == "text_delta"
                     && let Some(text) = frame["event"]["delta"]["text"].as_str()
@@ -1047,7 +1173,9 @@ impl Turn {
                 }
             }
             Some("control_request")
-                if self.fenced && frame["request"]["subtype"] == "can_use_tool" =>
+                if self.fenced
+                    && !self.waiting_for_replay
+                    && frame["request"]["subtype"] == "can_use_tool" =>
             {
                 if session_verified {
                     self.permission(&frame, now, outcomes);
@@ -1055,7 +1183,7 @@ impl Turn {
                     self.lost(now, outcomes);
                 }
             }
-            Some("result") if self.fenced => {
+            Some("result") if self.fenced && !self.waiting_for_replay => {
                 if !session_verified {
                     self.lost(now, outcomes);
                     return;
@@ -1065,13 +1193,7 @@ impl Turn {
                     return;
                 };
                 self.acknowledge();
-                self.snapshot.phase = Phase::Terminal;
-                self.snapshot.terminal_kind = Some(if error {
-                    Terminal::Failed
-                } else {
-                    Terminal::Completed
-                });
-                self.begin_drain(now, outcomes);
+                self.complete(error, now, outcomes);
             }
             _ => {}
         }
@@ -1093,7 +1215,15 @@ impl Turn {
                 };
                 self.snapshot.vendor_session_id = Some(session.clone());
                 self.fenced = true;
-                self.send_vendor(acp::prompt(&session, launch.content), now, outcomes);
+                if let Some(frame) = self
+                    .acp
+                    .as_mut()
+                    .and_then(|acp| acp.prompt(&session, launch.content))
+                {
+                    self.send_vendor(frame, now, outcomes);
+                } else {
+                    self.lost(now, outcomes);
+                }
             }
             acp::Update::Text(text) if self.fenced => {
                 self.acknowledge();
@@ -1123,15 +1253,72 @@ impl Turn {
             }
             acp::Update::Finished { failed } if self.fenced => {
                 self.acknowledge();
-                self.snapshot.phase = Phase::Terminal;
-                self.snapshot.terminal_kind = Some(if failed {
-                    Terminal::Failed
-                } else {
-                    Terminal::Completed
-                });
-                self.begin_drain(now, outcomes);
+                self.complete(failed, now, outcomes);
             }
             _ => self.lost(now, outcomes),
+        }
+    }
+
+    fn accepts_vendor_frames(&self) -> bool {
+        !(self.child_job.is_some() && self.snapshot.phase == Phase::Terminal)
+            && self
+                .children
+                .as_ref()
+                .is_none_or(|children| !children.completing())
+    }
+
+    fn complete(&mut self, failed: bool, now: Instant, outcomes: &mut Vec<Value>) {
+        self.retire_permissions(outcomes);
+        if let Some(children) = self.children.as_mut() {
+            if !failed && children.busy() {
+                children.hold_completion();
+                return;
+            }
+            children.stop_all(now, false, outcomes);
+        }
+        self.snapshot.phase = Phase::Terminal;
+        self.snapshot.terminal_kind = Some(if failed {
+            Terminal::Failed
+        } else {
+            Terminal::Completed
+        });
+        if !failed && self.child_job.is_some() {
+            self.changed();
+        } else {
+            self.begin_drain(now, outcomes);
+        }
+    }
+
+    fn accepts_followup(&self) -> bool {
+        self.link.is_some()
+            && self.drain_deadline.is_none()
+            && self.snapshot.phase == Phase::Terminal
+            && matches!(self.snapshot.terminal_kind, Some(Terminal::Completed))
+            && self.approval.is_none()
+            && self.answer.is_none()
+    }
+
+    fn followup(&mut self, id: Incarnation, text: &str, now: Instant, outcomes: &mut Vec<Value>) {
+        let content = vec![text.to_owned()];
+        let frame = if let Some(acp) = self.acp.as_mut() {
+            self.snapshot
+                .vendor_session_id
+                .as_deref()
+                .and_then(|session| acp.prompt(session, content))
+        } else {
+            Some(claude::user_message(&id.to_string(), content))
+        };
+        self.prompt_id = id;
+        self.waiting_for_replay = self.acp.is_none();
+        self.acknowledged = false;
+        self.ack_deadline = now + ACK_LIMIT;
+        self.snapshot.phase = Phase::Streaming;
+        self.snapshot.terminal_kind = None;
+        self.changed();
+        if let Some(frame) = frame {
+            self.send_vendor(frame, now, outcomes);
+        } else {
+            self.lost(now, outcomes);
         }
     }
 
@@ -1226,6 +1413,24 @@ impl Turn {
         }));
     }
 
+    fn answer_human(
+        &mut self,
+        request: Incarnation,
+        permission: Incarnation,
+        choice: &str,
+        now: Instant,
+        outcomes: &mut Vec<Value>,
+    ) -> Result<(), Refusal> {
+        if let Some(child) = self
+            .children
+            .as_mut()
+            .and_then(|children| children.pending_permission(permission))
+        {
+            return child.answer(request, permission, choice, now, outcomes);
+        }
+        self.answer(request, permission, choice, now, outcomes)
+    }
+
     fn answer(
         &mut self,
         request_id: Incarnation,
@@ -1278,6 +1483,9 @@ impl Turn {
     }
 
     fn lost(&mut self, now: Instant, outcomes: &mut Vec<Value>) {
+        if let Some(children) = &mut self.children {
+            children.stop_all(now, true, outcomes);
+        }
         if self.snapshot.phase != Phase::Terminal && self.snapshot.phase != Phase::Uncertain {
             if self.fenced {
                 self.snapshot.phase = Phase::Uncertain;
@@ -1298,6 +1506,9 @@ impl Turn {
         if !self.active() {
             return;
         }
+        if let Some(children) = &mut self.children {
+            children.stop_all(now, owner_lost, outcomes);
+        }
         if !matches!(self.snapshot.phase, Phase::Uncertain | Phase::Terminal) {
             if self.fenced && (owner_lost || !self.acknowledged) {
                 self.snapshot.phase = Phase::Uncertain;
@@ -1314,7 +1525,7 @@ impl Turn {
         self.begin_drain(now, outcomes);
     }
 
-    fn begin_drain(&mut self, now: Instant, outcomes: &mut Vec<Value>) {
+    fn retire_permissions(&mut self, outcomes: &mut Vec<Value>) {
         if let Some(pending) = self.answer.take() {
             self.event(json!({"kind":"permission_resolved","permission_id":pending.permission,"resolution":"unresolved"}));
             outcomes.push(reply(
@@ -1325,8 +1536,12 @@ impl Turn {
         if let Some(approval) = self.approval.take() {
             self.event(json!({"kind":"permission_resolved","permission_id":approval.id,"resolution":"expired"}));
         }
+    }
+
+    fn begin_drain(&mut self, now: Instant, outcomes: &mut Vec<Value>) {
+        self.retire_permissions(outcomes);
         self.prepared = None;
-        if self.link.is_some() {
+        if self.link.is_some() || self.children.is_some() || self.child_job.is_some() {
             if self.drain_deadline.is_none() {
                 self.drain_deadline = Some(now + DRAIN_LIMIT);
                 self.snapshot.stop_status = StopStatus::Stopping;

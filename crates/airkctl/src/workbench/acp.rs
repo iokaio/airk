@@ -127,6 +127,7 @@ pub(super) struct Session {
     client: Client,
     stage: Stage,
     vendor_id: Option<String>,
+    prompt_id: u64,
 }
 
 pub(super) enum Update {
@@ -145,6 +146,7 @@ impl Session {
             client,
             stage: Stage::Initialize,
             vendor_id: None,
+            prompt_id: PROMPT - 1,
         }
     }
 
@@ -161,7 +163,7 @@ impl Session {
             Stage::Initialize => INITIALIZE,
             Stage::Session => NEW_SESSION,
             Stage::Mode { .. } | Stage::ModeConfig => SET_MODE,
-            Stage::Prompt => PROMPT,
+            Stage::Prompt => self.prompt_id,
         };
         if frame["id"] != id {
             return Update::Ignore;
@@ -216,6 +218,11 @@ impl Session {
             },
             Stage::Initialize => Update::Lost,
         }
+    }
+
+    pub fn prompt(&mut self, session: &str, content: Vec<String>) -> Option<Value> {
+        self.prompt_id = self.prompt_id.checked_add(1)?;
+        Some(prompt(self.prompt_id, session, content))
     }
 
     fn new_session(&mut self, result: &Value, mode: EditMode) -> Update {
@@ -356,13 +363,13 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 4096 && !id.contains('\0')
 }
 
-pub(super) fn prompt(session: &str, content: Vec<String>) -> Value {
+fn prompt(id: u64, session: &str, content: Vec<String>) -> Value {
     let blocks: Vec<_> = content
         .into_iter()
         .map(|text| json!({"type":"text","text":text}))
         .collect();
     request(
-        PROMPT,
+        id,
         "session/prompt",
         json!({"sessionId":session,"prompt":blocks}),
     )
@@ -458,7 +465,7 @@ pub(super) fn picker_clients() -> Vec<WorkbenchClientCapability> {
             },
             status_label: label.map(str::to_owned),
             write_root_enforced: false,
-            children_available: false,
+            children_available: available && matches!(id, "claude" | "copilot"),
             billing: WorkbenchBilling::Unknown,
         }
     };
@@ -530,9 +537,17 @@ mod tests {
                 json!(["ask_before_editing", "read_only"])
             );
         }
-        assert!(entries.iter().all(|entry| {
-            entry["write_root_enforced"] == false && entry["children_available"] == false
-        }));
+        assert!(
+            entries
+                .iter()
+                .all(|entry| entry["write_root_enforced"] == false)
+        );
+        for id in ["claude", "copilot"] {
+            assert_eq!(get(id)["children_available"], get(id)["available"]);
+        }
+        for id in ["grok", "agy", "codex"] {
+            assert_eq!(get(id)["children_available"], false);
+        }
     }
 
     #[test]
