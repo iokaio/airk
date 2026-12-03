@@ -784,10 +784,31 @@ pattern controls review classification and stays outside the retrieval
 settings digest. Use the revision-checked owner settings operation to change
 it. A rejected pattern leaves the prior revision in place.
 
+Decisions 53 and 54 add six optional global entries to the existing owner settings file.
+The keys are `workbench.permissions.claude`, `workbench.permissions.codex`,
+`workbench.permissions.copilot`, `workbench.permissions.grok`,
+`workbench.permissions.agy` and `workbench.permissions.gemini`. Each accepts
+`inherit` (the default), `full_access`, `automatic` or `ask_before_editing`.
+Clearing a preference removes the key. The owner resolves a draft override,
+then the selected agent's saved level, then Full access. The result names its
+source as `draft`, `saved` or `factory`. Changing one agent's preference leaves
+the other five and the independent child settings intact.
+
+The optional global boolean `workbench.permissions.fullAccessAcknowledgedV1`
+records acknowledgement of the warning “Full access lets the agent edit files
+and run commands without asking.” Absence or false requires acknowledgement
+before a Full access launch. Removing the key revokes it for all agents.
+An unavailable, malformed or ambiguous global policy cannot authorize launch.
+The protected global integer `workbench.permissions.generation` defaults to zero. The owner increments it under the settings write lock on every accepted permission mutation, including a repeated value or clear. An invalid or exhausted counter refuses writes. Generic apply and reset preserve it. Advancing this field prevents an earlier reviewed revision from recurring when consent is revoked. Permission preferences, generation and acknowledgement are excluded from the retrieval settings digest. The owner rereads their current file revision for permission review and admission. All writes
+carry the expected global file revision. The native helper accepts one closed
+agent ID and one named change for a reviewed revision under decision 55.
+
 Use the authenticated owner I1 channel for every write to these keys.
-The CLI and VS Code use AgentSettingsApplyOwner with the existing
-revision-checked SettingsApply body. The dedicated I1 disclosure
-operation handles the loopback key. The cookieless Admin
+The CLI, editor and project helper submit permission changes through
+`WorkbenchPermissionApply`. The service owns the revision comparison and
+generation increment. The CLI and VS Code use `AgentSettingsApplyOwner`
+with the revision-checked `SettingsApply` body for the separate child settings.
+The dedicated I1 disclosure operation handles the loopback key. The cookieless Admin
 agents.settings_apply operation and all generic AgentSettingsApply
 requests refuse an explicit change to any key in this amendment with
 settings_owner_required. Restoring all defaults from those routes

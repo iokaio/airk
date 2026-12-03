@@ -231,6 +231,7 @@ pub enum WorkbenchStopStatus {
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkbenchEditMode {
+    FullAccess,
     Automatic,
     AskBeforeEditing,
     ReadOnly,

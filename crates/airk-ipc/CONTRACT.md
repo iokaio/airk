@@ -414,6 +414,8 @@ AgentSettings document or a typed refusal. The CLI and VS Code submit
 the revision they just read. The Admin broker and generic console or
 session relays cannot invoke this method. The general AgentSettingsApply
 method refuses explicit changes to the Workbench catalog keys.
+The direct owner listener also accepts `WorkbenchPermissionApply` with the agent, closed change and reviewed settings revision. Its response is the current global settings document. The generic settings operations preserve these agent preferences and acknowledgement, including when restoring defaults. Only the typed owner change can update them. A local browser helper validates its last review before invoking this owner operation. Every editable preview and launch uses a fresh settings read.
+
 [Settings owner](../airk-core/src/agent_assist/CONTRACT.md#workbench-v2-settings)
 
 For the native recording registration, the optional
@@ -457,3 +459,5 @@ An absent Linux witness in a request that needs one yields
 `recording_peer_proof_unavailable`. An unexpected frame-start descriptor
 or multiple descriptors at a frame start are rejected. The recording client compares the health and recording
 peers while both process witnesses are live.
+
+On the project helper route the permission review issues an instance-local, single-use action token bound to the agent and global settings revision. The helper consumes it before the I1 write. Direct native commands use explicit owner consent and the reviewed settings revision. The owner advances a protected generation even for unchanged-value writes. Child launches perform a fresh owner read before process creation. The I2 skill mutation outcome retains the complete Rust `SkillFailure` in `skill_error`, including recovery locations following uncertain publication.

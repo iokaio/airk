@@ -11,6 +11,8 @@ export type AdmissionClaimSchema = "airk.workbench.admission-claim/1";
  */
 export type Agent = "codex" | "claude" | "copilot" | "gemini" | "antigravity" | "cursor" | "roo" | "junie";
 
+export type AgentCli = "claude" | "codex" | "copilot" | "grok" | "agy" | "gemini";
+
 export type AgentCodeOperation = "find_code" | "related_code";
 
 /**
@@ -73,6 +75,21 @@ export type AgentMemberEvidence = {
     reasons: Array<AgentCoverageReason>;
 };
 
+export type AgentPermissionPolicy = {
+    agent: AgentCli;
+    full_access_acknowledged: boolean;
+    saved_level?: PermissionLevel | null;
+    settings_revision: string;
+};
+
+export type AgentSkillInventory = {
+    agent: AgentCli;
+    executable?: string | null;
+    home: string;
+    readers: Array<AgentCli>;
+    skills: Array<SkillRow>;
+};
+
 export type AgentSourceState = "current" | "moved" | "unchecked" | "indexed_only";
 
 export type BlockReason = "stale_preview" | "invalid_draft" | "oversized_pins" | "request_too_large";
@@ -88,7 +105,7 @@ export type ClientIdentity = {
     version: string;
 };
 
-export type EditMode = "automatic" | "ask_before_editing" | "read_only";
+export type EditMode = "full_access" | "automatic" | "ask_before_editing" | "read_only";
 
 /**
  * One recognized entry, healthy ones included.
@@ -247,6 +264,46 @@ export type PacketReceipt = {
 
 export type PairState = "exact" | "mismatch";
 
+/**
+ * The helper accepts a closed change and a reviewed settings revision. It cannot
+ * turn a browser request into a generic owner-settings write.
+ */
+export type PermissionChange = {
+    action: "save";
+    level: PermissionLevel;
+} | {
+    action: "clear";
+} | {
+    action: "acknowledge_full_access";
+} | {
+    action: "revoke_full_access";
+};
+
+export type PermissionLevel = "full_access" | "automatic" | "ask_before_editing";
+
+export type PermissionQuery = {
+    agent: AgentCli;
+    draft?: PermissionLevel | null;
+};
+
+export type PermissionReview = {
+    acknowledgement_required: boolean;
+    action_token?: Incarnation | null;
+    effective?: PermissionLevel | null;
+    policy: AgentPermissionPolicy;
+    requested: RequestedPermission;
+    warning: string;
+};
+
+export type PermissionSource = "factory" | "saved" | "draft";
+
+export type PermissionUpdate = {
+    action_token?: Incarnation | null;
+    agent: AgentCli;
+    change: PermissionChange;
+    expected_revision: string;
+};
+
 export type PublicationMemberRef = {
     member: number;
 };
@@ -268,6 +325,11 @@ export type RankedOrigin = {
 };
 
 export type RequestSchema = "airk.workbench.turn-request/1";
+
+export type RequestedPermission = {
+    level: PermissionLevel;
+    source: PermissionSource;
+};
 
 export type ResultSchema = "airk.workbench.turn-result/1";
 
@@ -582,6 +644,36 @@ export type SharedBudgets = {
     verification_max_sources: number;
 };
 
+export type SkillAction = "install" | "update" | "remove" | "restore";
+
+export type SkillChange = {
+    action: SkillAction;
+    agent: AgentCli;
+    expected_revision: string;
+    skill: string;
+};
+
+export type SkillFailure = {
+    code: string;
+    detail: string;
+    recovery_locations: Array<string>;
+    uncertain: boolean;
+};
+
+export type SkillRow = {
+    actions: Array<SkillAction>;
+    activity: string;
+    detail?: string | null;
+    installed_release?: string | null;
+    release: string;
+    revision: string;
+    skill: string;
+    status: SkillStatus;
+    topic: string;
+};
+
+export type SkillStatus = "absent" | "current" | "outdated" | "locally_modified" | "unmanaged" | "removed" | "unavailable";
+
 export type Transport = "stdio" | "https";
 
 export type TurnDraft = {
@@ -683,6 +775,7 @@ export type WorkbenchAdmissionBinding = {
     executable: string;
     history: History;
     intended_write_folder: string | null;
+    permission_revision?: string | null;
     turn_kind: TurnKind;
     working_directory: string;
 };
@@ -833,11 +926,13 @@ export type WorkbenchClientCapability = {
     destination: string;
     edit_modes: Array<EditMode>;
     executable: string | null;
+    permission?: PermissionReview | null;
     status_label: string | null;
+    vendor_version?: string | null;
     write_root_enforced: boolean;
 };
 
-export type WorkbenchEditMode = "automatic" | "ask_before_editing" | "read_only";
+export type WorkbenchEditMode = "full_access" | "automatic" | "ask_before_editing" | "read_only";
 
 export type WorkbenchFeedbackDraft = {
     fields: Array<string>;
@@ -951,6 +1046,15 @@ export type WorkbenchOwnerOutcome = {
     clients: Array<WorkbenchClientCapability>;
     status: "capabilities";
 } | {
+    skill_error: SkillFailure;
+    status: "skill_refused";
+} | {
+    inventory: AgentSkillInventory;
+    status: "skills_reviewed";
+} | {
+    review: PermissionReview;
+    status: "permission_reviewed";
+} | {
     billing: WorkbenchBilling;
     binding: WorkbenchAdmissionBinding;
     result: TurnResult;
@@ -1025,6 +1129,16 @@ export type WorkbenchOwnerRequest = {
     capabilities: {
     };
 } | {
+    review_skills: {
+        agent: AgentCli;
+    };
+} | {
+    change_skill: SkillChange;
+} | {
+    review_permission: PermissionQuery;
+} | {
+    update_permission: PermissionUpdate;
+} | {
     prepare_turn: WorkbenchPrepareTurn;
 } | {
     workbench_admission_claim: WorkbenchAdmissionControl;
@@ -1096,6 +1210,7 @@ export type WorkbenchPrepareTurn = {
     draft: TurnDraft;
     edit_mode: EditMode;
     history: History;
+    permission_revision?: string | null;
     turn_kind: TurnKind;
     viewed_revision: Incarnation;
     working_directory: string;

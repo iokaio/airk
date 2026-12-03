@@ -20,9 +20,21 @@ pub enum TurnKind {
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EditMode {
+    FullAccess,
     Automatic,
     AskBeforeEditing,
     ReadOnly,
+}
+
+impl From<crate::agent_assist::settings::workbench_permissions::PermissionLevel> for EditMode {
+    fn from(level: crate::agent_assist::settings::workbench_permissions::PermissionLevel) -> Self {
+        use crate::agent_assist::settings::workbench_permissions::PermissionLevel;
+        match level {
+            PermissionLevel::FullAccess => Self::FullAccess,
+            PermissionLevel::Automatic => Self::Automatic,
+            PermissionLevel::AskBeforeEditing => Self::AskBeforeEditing,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, JsonSchema)]
@@ -67,6 +79,8 @@ pub struct WorkbenchAdmissionBinding {
     pub history: History,
     pub turn_kind: TurnKind,
     pub effective_edit_mode: EditMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_revision: Option<String>,
 }
 
 fn nullable_schema<T: JsonSchema>(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {

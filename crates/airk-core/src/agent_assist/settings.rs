@@ -203,6 +203,8 @@ macro_rules! settings {
 const WORKBENCH_CAPTURES: &[&str] = &["outline", "full_text"];
 const WORKBENCH_RETENTIONS: &[&str] = &["days_90", "until_removed"];
 mod workbench_children;
+pub mod workbench_permissions;
+
 pub use workbench_children::WorkbenchChildPolicy;
 
 const CHILD_LIMIT: &str = "workbench.childLimit";
@@ -434,6 +436,22 @@ settings! {
     help_documents: u64 = 3, "help.documents", "Help", Limit::Int(1, 10), true, "Help documents returned for one question (airk_help, Phase 5 step 5.3).";
     help_max_bytes: u64 = 8_192, "help.maxBytes", "Help", Limit::Int(4_096, 32_768), true, "Reply size of one airk_help call (Phase 5 step 5.3).";
 
+    #[serde(skip)]
+    permission_generation: u64 = 0, "workbench.permissions.generation", "Workbench", Limit::Int(0, 9_007_199_254_740_991), true, "Owner-managed generation of permission changes, including unchanged-value writes.";
+    #[serde(skip)]
+    full_access_acknowledged: bool = false, "workbench.permissions.fullAccessAcknowledgedV1", "Workbench", Limit::Flag, true, "I acknowledge that Full access lets an agent edit files and run commands without asking. Clear to revoke.";
+    #[serde(skip)]
+    permission_claude: String = "inherit".into(), "workbench.permissions.claude", "Workbench", Limit::OneOf(workbench_permissions::LEVELS), true, "Saved Workbench permission level for claude. Inherit uses the factory default.";
+    #[serde(skip)]
+    permission_codex: String = "inherit".into(), "workbench.permissions.codex", "Workbench", Limit::OneOf(workbench_permissions::LEVELS), true, "Saved Workbench permission level for codex. Inherit uses the factory default.";
+    #[serde(skip)]
+    permission_copilot: String = "inherit".into(), "workbench.permissions.copilot", "Workbench", Limit::OneOf(workbench_permissions::LEVELS), true, "Saved Workbench permission level for copilot. Inherit uses the factory default.";
+    #[serde(skip)]
+    permission_grok: String = "inherit".into(), "workbench.permissions.grok", "Workbench", Limit::OneOf(workbench_permissions::LEVELS), true, "Saved Workbench permission level for grok. Inherit uses the factory default.";
+    #[serde(skip)]
+    permission_agy: String = "inherit".into(), "workbench.permissions.agy", "Workbench", Limit::OneOf(workbench_permissions::LEVELS), true, "Saved Workbench permission level for agy. Inherit uses the factory default.";
+    #[serde(skip)]
+    permission_gemini: String = "inherit".into(), "workbench.permissions.gemini", "Workbench", Limit::OneOf(workbench_permissions::LEVELS), true, "Saved Workbench permission level for gemini. Inherit uses the factory default.";
     workbench_child_limit: u64 = 4, "workbench.childLimit", "Workbench", Limit::Int(1, u32::MAX as u64), true, "Maximum logical child starts per turn with Allow sub-agents enabled.";
     workbench_child_limit_caution_accepted_for: u64 = 0, "workbench.childLimitCautionAcceptedFor", "Workbench", Limit::IntOrZero(5, u32::MAX as u64), true, "The exact limit above four confirmed by the user, or zero.";
     tools_map_enabled: bool = false, "tools.map.enabled", "Workbench", Limit::Flag, true, "Enable the on-demand session map.";
@@ -1237,7 +1255,8 @@ impl Store {
 
     /// The document for the global part (`""`) or one section.
     pub fn document(&self, section: &str) -> SettingsDocument {
-        self.parsed().document(&self.path, section)
+        // This is an explicit settings review, including user-revocable launch policy.
+        self.read_parsed().document(&self.path, section)
     }
 
     /// Sample owner-private settings for a new verified child admission.
@@ -1258,6 +1277,16 @@ impl Store {
         request: &SettingsApply,
     ) -> Result<SettingsDocument, (String, String)> {
         self.apply_with(request, WriteAuthority::Owner)
+    }
+
+    pub fn apply_permission(
+        &self,
+        update: &workbench_permissions::PermissionUpdate,
+    ) -> Result<SettingsDocument, (String, String)> {
+        let request = update
+            .change
+            .settings_request(update.agent, update.expected_revision.clone());
+        self.apply_with(&request, WriteAuthority::Permission)
     }
 
     /// The disclosure owner samples the current file directly at its admission fence.
@@ -1304,7 +1333,9 @@ impl Store {
         let refuse = |code: &str, detail: String| Err((code.to_owned(), detail));
         if let Some(change) = request.changes.iter().find(|change| {
             (authority == WriteAuthority::Legacy && is_workbench_key(&change.key))
-                || (authority == WriteAuthority::Owner && change.key == LOOPBACK_DISCLOSURE)
+                || (authority == WriteAuthority::Owner
+                    && (change.key == LOOPBACK_DISCLOSURE
+                        || change.key.starts_with("workbench.permissions.")))
         }) {
             return refuse("settings_owner_required", change.key.clone());
         }
@@ -1337,6 +1368,14 @@ impl Store {
             );
         }
         let mut global = parsed.global.clone();
+        if authority == WriteAuthority::Permission {
+            const KEY: &str = "workbench.permissions.generation";
+            let prior = global.get(KEY).and_then(Value::as_u64).unwrap_or(0);
+            if prior >= 9_007_199_254_740_991 || parsed.problems.iter().any(|p| p.key == KEY) {
+                return refuse("settings_permission_generation_unavailable", KEY.into());
+            }
+            global.insert(KEY.into(), (prior + 1).into());
+        }
         let mut sections = parsed.sections.clone();
         if request.remove_section {
             if section.is_empty() {
@@ -1364,6 +1403,7 @@ impl Store {
             if request.restore_all {
                 values.retain(|key, _| {
                     key == LOOPBACK_DISCLOSURE
+                        || key.starts_with("workbench.permissions.")
                         || (authority == WriteAuthority::Legacy && is_workbench_key(key))
                 });
             }
@@ -1444,6 +1484,7 @@ impl Store {
 enum WriteAuthority {
     Legacy,
     Owner,
+    Permission,
     Disclosure,
 }
 
@@ -1589,6 +1630,141 @@ mod tests {
             .unwrap();
         assert_eq!(stored.value, serde_json::json!(r"_spec\.ts$"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn workbench_permissions_require_owner_revision_and_preserve_agent_choices() {
+        use workbench_permissions::{
+            AgentCli, PermissionChange, PermissionLevel, PermissionSource,
+        };
+        let (store, dir) = temp_store("permission-preferences", None);
+        let agent = AgentCli::Copilot;
+        let first = store.document("");
+        let policy = first.agent_permission_policy(agent).unwrap();
+        assert_eq!(policy.requested(None).source, PermissionSource::Factory);
+        assert_eq!(policy.requested(None).level, PermissionLevel::FullAccess);
+        assert!(!policy.full_access_acknowledged);
+        let save = PermissionChange::Save {
+            level: PermissionLevel::AskBeforeEditing,
+        }
+        .settings_request(agent, first.revision.clone());
+        assert_eq!(store.apply(&save).unwrap_err().0, "settings_owner_required");
+        assert_eq!(
+            store.apply_owner(&save).unwrap_err().0,
+            "settings_owner_required"
+        );
+        let saved = store
+            .apply_permission(&workbench_permissions::PermissionUpdate {
+                action_token: None,
+                agent,
+                expected_revision: first.revision.clone(),
+                change: PermissionChange::Save {
+                    level: PermissionLevel::AskBeforeEditing,
+                },
+            })
+            .unwrap();
+        let policy = saved.agent_permission_policy(agent).unwrap();
+        assert_eq!(policy.requested(None).source, PermissionSource::Saved);
+        assert_eq!(
+            policy.requested(None).level,
+            PermissionLevel::AskBeforeEditing
+        );
+        assert_eq!(
+            policy.requested(Some(PermissionLevel::Automatic)).source,
+            PermissionSource::Draft
+        );
+        assert_eq!(
+            saved
+                .agent_permission_policy(AgentCli::Claude)
+                .unwrap()
+                .saved_level,
+            None
+        );
+        let ack =
+            PermissionChange::AcknowledgeFullAccess.settings_request(agent, saved.revision.clone());
+        assert_eq!(store.apply(&ack).unwrap_err().0, "settings_owner_required");
+        assert_eq!(
+            store.apply_owner(&ack).unwrap_err().0,
+            "settings_owner_required"
+        );
+        let update = workbench_permissions::PermissionUpdate {
+            action_token: None,
+            agent,
+            expected_revision: saved.revision,
+            change: PermissionChange::AcknowledgeFullAccess,
+        };
+        let acknowledged = store.apply_permission(&update).unwrap();
+        assert_eq!(acknowledged.digest, first.digest);
+        assert_ne!(acknowledged.revision, first.revision);
+        assert!(
+            acknowledged
+                .agent_permission_policy(agent)
+                .unwrap()
+                .full_access_acknowledged
+        );
+        assert_eq!(
+            store.apply_permission(&update).unwrap_err().0,
+            "settings_revision_changed"
+        );
+        let revoked = store
+            .apply_permission(&workbench_permissions::PermissionUpdate {
+                action_token: None,
+                agent,
+                change: PermissionChange::RevokeFullAccess,
+                expected_revision: acknowledged.revision,
+            })
+            .unwrap();
+        assert!(
+            !revoked
+                .agent_permission_policy(agent)
+                .unwrap()
+                .full_access_acknowledged
+        );
+        let restored = store
+            .apply_owner(&SettingsApply {
+                section: String::new(),
+                changes: vec![],
+                restore_all: true,
+                remove_section: false,
+                expected_revision: revoked.revision,
+            })
+            .unwrap();
+        assert_eq!(
+            restored.agent_permission_policy(agent).unwrap().saved_level,
+            Some(PermissionLevel::AskBeforeEditing)
+        );
+        let cleared = store
+            .apply_permission(&workbench_permissions::PermissionUpdate {
+                action_token: None,
+                agent,
+                expected_revision: restored.revision,
+                change: PermissionChange::Clear,
+            })
+            .unwrap();
+        assert_eq!(
+            cleared.agent_permission_policy(agent).unwrap().saved_level,
+            None
+        );
+        assert_eq!(cleared.digest, first.digest);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn workbench_permission_fallback_cannot_increase_access() {
+        use workbench_permissions::PermissionLevel::{AskBeforeEditing, Automatic, FullAccess};
+        assert_eq!(
+            FullAccess.nearest_supported(&[AskBeforeEditing, Automatic]),
+            Some(Automatic)
+        );
+        assert_eq!(
+            Automatic.nearest_supported(&[AskBeforeEditing]),
+            Some(AskBeforeEditing)
+        );
+        assert_eq!(
+            AskBeforeEditing.nearest_supported(&[FullAccess, Automatic]),
+            None
+        );
+        assert_eq!(FullAccess.nearest_supported(&[]), None);
     }
 
     #[test]

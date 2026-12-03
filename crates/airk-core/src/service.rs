@@ -634,6 +634,10 @@ pub enum ControlMethod {
     AgentSettingsApplyOwner {
         request: crate::agent_assist::settings::SettingsApply,
     },
+    /// Change one reviewed agent level or acknowledge/revoke the Full access warning.
+    WorkbenchPermissionApply {
+        update: crate::agent_assist::settings::workbench_permissions::PermissionUpdate,
+    },
     /// Saved Workbench records and transfers on the direct owner pipe.
     WorkbenchRecordsOwner {
         request: crate::workbench_records::transfer::owner::Request,
@@ -807,6 +811,7 @@ impl ControlMethod {
             | Self::AgentSettings { .. }
             | Self::AgentSettingsApply { .. }
             | Self::AgentSettingsApplyOwner { .. }
+            | Self::WorkbenchPermissionApply { .. }
             | Self::WorkbenchRecordsOwner { .. }
             | Self::WorkbenchRecordDisclosure { .. }
             | Self::WorkbenchScoring { .. } => {

@@ -20,6 +20,17 @@
       ],
       "type": "string"
     },
+    "AgentCli": {
+      "enum": [
+        "claude",
+        "codex",
+        "copilot",
+        "grok",
+        "agy",
+        "gemini"
+      ],
+      "type": "string"
+    },
     "AgentCodeOperation": {
       "enum": [
         "find_code",
@@ -260,6 +271,72 @@
       ],
       "type": "object"
     },
+    "AgentPermissionPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentCli"
+        },
+        "full_access_acknowledged": {
+          "type": "boolean"
+        },
+        "saved_level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionLevel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "settings_revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "settings_revision",
+        "full_access_acknowledged"
+      ],
+      "type": "object"
+    },
+    "AgentSkillInventory": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentCli"
+        },
+        "executable": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "home": {
+          "type": "string"
+        },
+        "readers": {
+          "items": {
+            "$ref": "#/$defs/AgentCli"
+          },
+          "type": "array"
+        },
+        "skills": {
+          "items": {
+            "$ref": "#/$defs/SkillRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "agent",
+        "home",
+        "readers",
+        "skills"
+      ],
+      "type": "object"
+    },
     "AgentSourceState": {
       "enum": [
         "current",
@@ -309,6 +386,7 @@
     },
     "EditMode": {
       "enum": [
+        "full_access",
         "automatic",
         "ask_before_editing",
         "read_only"
@@ -960,6 +1038,179 @@
       ],
       "type": "string"
     },
+    "PermissionChange": {
+      "description": "The helper accepts a closed change and a reviewed settings revision. It cannot\nturn a browser request into a generic owner-settings write.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "save",
+              "type": "string"
+            },
+            "level": {
+              "$ref": "#/$defs/PermissionLevel"
+            }
+          },
+          "required": [
+            "action",
+            "level"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "clear",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "acknowledge_full_access",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "revoke_full_access",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PermissionLevel": {
+      "enum": [
+        "full_access",
+        "automatic",
+        "ask_before_editing"
+      ],
+      "type": "string"
+    },
+    "PermissionQuery": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentCli"
+        },
+        "draft": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionLevel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
+    "PermissionReview": {
+      "additionalProperties": false,
+      "properties": {
+        "acknowledgement_required": {
+          "type": "boolean"
+        },
+        "action_token": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Incarnation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "effective": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionLevel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "policy": {
+          "$ref": "#/$defs/AgentPermissionPolicy"
+        },
+        "requested": {
+          "$ref": "#/$defs/RequestedPermission"
+        },
+        "warning": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "policy",
+        "requested",
+        "acknowledgement_required",
+        "warning"
+      ],
+      "type": "object"
+    },
+    "PermissionSource": {
+      "enum": [
+        "factory",
+        "saved",
+        "draft"
+      ],
+      "type": "string"
+    },
+    "PermissionUpdate": {
+      "additionalProperties": false,
+      "properties": {
+        "action_token": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Incarnation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "agent": {
+          "$ref": "#/$defs/AgentCli"
+        },
+        "change": {
+          "$ref": "#/$defs/PermissionChange"
+        },
+        "expected_revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "expected_revision",
+        "change"
+      ],
+      "type": "object"
+    },
     "PublicationMemberRef": {
       "additionalProperties": false,
       "properties": {
@@ -1041,6 +1292,22 @@
         "airk.workbench.turn-request/1"
       ],
       "type": "string"
+    },
+    "RequestedPermission": {
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "$ref": "#/$defs/PermissionLevel"
+        },
+        "source": {
+          "$ref": "#/$defs/PermissionSource"
+        }
+      },
+      "required": [
+        "level",
+        "source"
+      ],
+      "type": "object"
     },
     "ResultSchema": {
       "enum": [
@@ -2280,6 +2547,129 @@
       ],
       "type": "object"
     },
+    "SkillAction": {
+      "enum": [
+        "install",
+        "update",
+        "remove",
+        "restore"
+      ],
+      "type": "string"
+    },
+    "SkillChange": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/SkillAction"
+        },
+        "agent": {
+          "$ref": "#/$defs/AgentCli"
+        },
+        "expected_revision": {
+          "type": "string"
+        },
+        "skill": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "skill",
+        "action",
+        "expected_revision"
+      ],
+      "type": "object"
+    },
+    "SkillFailure": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "recovery_locations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "uncertain": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "detail",
+        "uncertain",
+        "recovery_locations"
+      ],
+      "type": "object"
+    },
+    "SkillRow": {
+      "additionalProperties": false,
+      "properties": {
+        "actions": {
+          "items": {
+            "$ref": "#/$defs/SkillAction"
+          },
+          "type": "array"
+        },
+        "activity": {
+          "type": "string"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "installed_release": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "release": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "skill": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/SkillStatus"
+        },
+        "topic": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "skill",
+        "activity",
+        "topic",
+        "release",
+        "status",
+        "revision",
+        "actions"
+      ],
+      "type": "object"
+    },
+    "SkillStatus": {
+      "enum": [
+        "absent",
+        "current",
+        "outdated",
+        "locally_modified",
+        "unmanaged",
+        "removed",
+        "unavailable"
+      ],
+      "type": "string"
+    },
     "Transport": {
       "enum": [
         "stdio",
@@ -2650,6 +3040,12 @@
           "$ref": "#/$defs/History"
         },
         "intended_write_folder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permission_revision": {
           "type": [
             "string",
             "null"
@@ -3344,7 +3740,23 @@
             "null"
           ]
         },
+        "permission": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "status_label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "vendor_version": {
           "type": [
             "string",
             "null"
@@ -3370,6 +3782,7 @@
     },
     "WorkbenchEditMode": {
       "enum": [
+        "full_access",
         "automatic",
         "ask_before_editing",
         "read_only"
@@ -3878,6 +4291,57 @@
         {
           "additionalProperties": false,
           "properties": {
+            "skill_error": {
+              "$ref": "#/$defs/SkillFailure"
+            },
+            "status": {
+              "const": "skill_refused",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "skill_error"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "inventory": {
+              "$ref": "#/$defs/AgentSkillInventory"
+            },
+            "status": {
+              "const": "skills_reviewed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "inventory"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "review": {
+              "$ref": "#/$defs/PermissionReview"
+            },
+            "status": {
+              "const": "permission_reviewed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "review"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "billing": {
               "$ref": "#/$defs/WorkbenchBilling"
             },
@@ -4278,6 +4742,63 @@
         {
           "additionalProperties": false,
           "properties": {
+            "review_skills": {
+              "additionalProperties": false,
+              "properties": {
+                "agent": {
+                  "$ref": "#/$defs/AgentCli"
+                }
+              },
+              "required": [
+                "agent"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "review_skills"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "change_skill": {
+              "$ref": "#/$defs/SkillChange"
+            }
+          },
+          "required": [
+            "change_skill"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "review_permission": {
+              "$ref": "#/$defs/PermissionQuery"
+            }
+          },
+          "required": [
+            "review_permission"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "update_permission": {
+              "$ref": "#/$defs/PermissionUpdate"
+            }
+          },
+          "required": [
+            "update_permission"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "prepare_turn": {
               "$ref": "#/$defs/WorkbenchPrepareTurn"
             }
@@ -4606,6 +5127,12 @@
         },
         "history": {
           "$ref": "#/$defs/History"
+        },
+        "permission_revision": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "turn_kind": {
           "$ref": "#/$defs/TurnKind"

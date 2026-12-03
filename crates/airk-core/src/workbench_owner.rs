@@ -4,12 +4,16 @@ use super::workbench_admission::{
     EditMode, History, TurnKind, WorkbenchAdmissionBinding, WorkbenchAdmissionControl,
 };
 use crate::{
+    agent_assist::settings::workbench_permissions::{
+        PermissionQuery, PermissionReview, PermissionUpdate,
+    },
     combined_reads::SelectedScopeObservation,
     identity::Incarnation,
     service_events::workbench_lifecycle::{
         WorkbenchChildSnapshot, WorkbenchOwnerEvent, WorkbenchTurnCursor, WorkbenchTurnSnapshot,
     },
     workbench_packet::{SecretRule, TurnDraft, TurnRequest, TurnResult},
+    workbench_skills::{AgentSkillInventory, SkillChange, SkillFailure},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -41,6 +45,12 @@ pub enum WorkbenchOwnerRequest {
     },
     RenewOwner {},
     Capabilities {},
+    ReviewSkills {
+        agent: crate::agent_assist::settings::workbench_permissions::AgentCli,
+    },
+    ChangeSkill(SkillChange),
+    ReviewPermission(PermissionQuery),
+    UpdatePermission(PermissionUpdate),
     PrepareTurn(Box<WorkbenchPrepareTurn>),
     WorkbenchAdmissionClaim(Box<WorkbenchAdmissionControl>),
     Send(Box<WorkbenchSendTurn>),
@@ -96,6 +106,8 @@ pub struct WorkbenchPrepareTurn {
     pub history: History,
     pub turn_kind: TurnKind,
     pub edit_mode: EditMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_revision: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -237,6 +249,10 @@ fn nullable_schema<T: JsonSchema>(generator: &mut schemars::SchemaGenerator) -> 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkbenchClientCapability {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission: Option<PermissionReview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vendor_version: Option<String>,
     pub adapter_id: String,
     pub adapter_version: String,
     pub destination: String,
@@ -286,6 +302,15 @@ pub enum WorkbenchOwnerOutcome {
     },
     Capabilities {
         clients: Vec<WorkbenchClientCapability>,
+    },
+    SkillRefused {
+        skill_error: SkillFailure,
+    },
+    SkillsReviewed {
+        inventory: AgentSkillInventory,
+    },
+    PermissionReviewed {
+        review: PermissionReview,
     },
     TurnPrepared {
         result: Box<TurnResult>,
