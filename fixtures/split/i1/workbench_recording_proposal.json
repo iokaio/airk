@@ -2,6 +2,39 @@
   "cases": [
     {
       "expect": {
+        "child_policy": null,
+        "http_recording_fields": 0,
+        "registered": 1,
+        "replay_code": "recording_challenge_stale"
+      },
+      "name": "verified browser helper records the exact confirmed Admin selection",
+      "steps": [
+        "browser_helper_open",
+        "prepared_staged",
+        "service internally rechecks the exact Admin grant",
+        "turn_challenge",
+        "browser_helper_register",
+        "browser_helper_replay"
+      ]
+    },
+    {
+      "expect": {
+        "foreign_code": "recording_peer_unverified",
+        "registered": 0,
+        "revoked_code": "recording_scope_stale"
+      },
+      "name": "foreign helper and revoked Admin selection refuse browser recording",
+      "steps": [
+        "browser_helper_unverified",
+        "browser_helper_open",
+        "prepared_staged",
+        "turn_challenge",
+        "retire the Admin grant",
+        "browser_helper_scope_revoked"
+      ]
+    },
+    {
+      "expect": {
         "default_limit": 4,
         "initial_child_count": 0,
         "parent_closed_by_child_stop": false
@@ -221,6 +254,169 @@
             "process_owner_id": "1100000000000000000000000000000d",
             "session_id": "11000000000000000000000000000006",
             "vendor_session_id": "child-vendor-session"
+          }
+        },
+        "schema": "airk.workbench.recording/1"
+      }
+    },
+    "browser_helper_open": {
+      "reply": {
+        "id": "00000000000000000000000000000014",
+        "reply": {
+          "opened": {}
+        },
+        "schema": "airk.workbench.recording/1"
+      },
+      "request": {
+        "id": "00000000000000000000000000000014",
+        "request": {
+          "open_browser_helper": {
+            "expected_instance": "11000000000000000000000000000002",
+            "owner_generation": "11000000000000000000000000000001"
+          }
+        },
+        "schema": "airk.workbench.recording/1"
+      }
+    },
+    "browser_helper_register": {
+      "reply": {
+        "id": "00000000000000000000000000000016",
+        "reply": {
+          "turn_registered": {
+            "session_id": "11000000000000000000000000000006"
+          }
+        },
+        "schema": "airk.workbench.recording/1"
+      },
+      "request": {
+        "id": "00000000000000000000000000000016",
+        "request": {
+          "register_turn": {
+            "admitted": {
+              "capture_child_policy": false,
+              "client": "claude_code",
+              "expected_vendor_session_id": null,
+              "working_directory": "C:/fixture/source"
+            },
+            "challenge_id": "11000000000000000000000000000004",
+            "claim": {
+              "claim_id": "11000000000000000000000000000007",
+              "click_id": "11000000000000000000000000000009",
+              "commitment": {
+                "prepared": {
+                  "prepared_sha256": "658bc04e11e28519a60cbbd14716e2177e0cba42785df607bd36e1404548431e"
+                }
+              },
+              "conversation_id": "11000000000000000000000000000008",
+              "packet_id": "1100000000000000000000000000000a",
+              "packet_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+              "read_scope_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+            },
+            "process_owner_id": "11000000000000000000000000000005"
+          }
+        },
+        "schema": "airk.workbench.recording/1"
+      }
+    },
+    "browser_helper_replay": {
+      "reply": {
+        "id": "00000000000000000000000000000018",
+        "reply": {
+          "refused": {
+            "code": "recording_challenge_stale",
+            "retryable": false
+          }
+        },
+        "schema": "airk.workbench.recording/1"
+      },
+      "request": {
+        "id": "00000000000000000000000000000018",
+        "request": {
+          "register_turn": {
+            "admitted": {
+              "capture_child_policy": false,
+              "client": "claude_code",
+              "expected_vendor_session_id": null,
+              "working_directory": "C:/fixture/source"
+            },
+            "challenge_id": "11000000000000000000000000000004",
+            "claim": {
+              "claim_id": "11000000000000000000000000000007",
+              "click_id": "11000000000000000000000000000009",
+              "commitment": {
+                "prepared": {
+                  "prepared_sha256": "658bc04e11e28519a60cbbd14716e2177e0cba42785df607bd36e1404548431e"
+                }
+              },
+              "conversation_id": "11000000000000000000000000000008",
+              "packet_id": "1100000000000000000000000000000a",
+              "packet_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+              "read_scope_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+            },
+            "process_owner_id": "11000000000000000000000000000005"
+          }
+        },
+        "schema": "airk.workbench.recording/1"
+      }
+    },
+    "browser_helper_scope_revoked": {
+      "reply": {
+        "id": "00000000000000000000000000000017",
+        "reply": {
+          "refused": {
+            "code": "recording_scope_stale",
+            "retryable": false
+          }
+        },
+        "schema": "airk.workbench.recording/1"
+      },
+      "request": {
+        "id": "00000000000000000000000000000017",
+        "request": {
+          "register_turn": {
+            "admitted": {
+              "capture_child_policy": false,
+              "client": "claude_code",
+              "expected_vendor_session_id": null,
+              "working_directory": "C:/fixture/source"
+            },
+            "challenge_id": "11000000000000000000000000000004",
+            "claim": {
+              "claim_id": "11000000000000000000000000000007",
+              "click_id": "11000000000000000000000000000009",
+              "commitment": {
+                "prepared": {
+                  "prepared_sha256": "658bc04e11e28519a60cbbd14716e2177e0cba42785df607bd36e1404548431e"
+                }
+              },
+              "conversation_id": "11000000000000000000000000000008",
+              "packet_id": "1100000000000000000000000000000a",
+              "packet_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+              "read_scope_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+            },
+            "process_owner_id": "11000000000000000000000000000005"
+          }
+        },
+        "schema": "airk.workbench.recording/1"
+      }
+    },
+    "browser_helper_unverified": {
+      "reply": {
+        "id": "00000000000000000000000000000015",
+        "reply": {
+          "refused": {
+            "code": "recording_peer_unverified",
+            "retryable": false
+          }
+        },
+        "schema": "airk.workbench.recording/1"
+      },
+      "request": {
+        "id": "00000000000000000000000000000015",
+        "request": {
+          "open_browser_helper": {
+            "expected_instance": "11000000000000000000000000000002",
+            "owner_generation": "11000000000000000000000000000001"
           }
         },
         "schema": "airk.workbench.recording/1"

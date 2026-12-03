@@ -76,6 +76,10 @@ pub enum Request {
         launcher_pid: u32,
         launcher_creation_filetime: FileTime,
     },
+    OpenBrowserHelper {
+        expected_instance: Incarnation,
+        owner_generation: Incarnation,
+    },
     StagePrepared {
         claim: Claim,
     },

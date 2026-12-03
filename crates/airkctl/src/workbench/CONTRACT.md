@@ -537,6 +537,15 @@ The claim carries neither a process credential nor its transfer deadline.
   ID. Confirmation returns status, and the complete packet and claim stay
   on the native connection. [Local browser trust](../../../../docs/Workbench-v2/local-trust.md)
 
+  After native registration the verified helper opens a separate private
+  recording connection for its generation. The host stages the held
+  packet and the service authorizes it against the retained Admin scope.
+  The host registers the single-use challenge before releasing vendor
+  input. An unverified helper or revoked grant refuses recording while
+  ordinary Send retains its current admission rules. The browser helper
+  never advertises child admission and refuses a Send requesting
+  sub-agents. [Private recording](../../../airk-service/src/workbench_records/BINDING_CONTRACT.md#private-host-to-service-handoff)
+
 The I2 issuer retains its transfer ledger across host replacement. While
 the W4 selection is fenced, sample the current observation and require both
 observations to match and identify a Window selection owner. Refuse repeated

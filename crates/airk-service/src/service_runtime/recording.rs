@@ -1,17 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Windows service endpoint for live recording. No generic control method routes here.
-use super::{State, unix_ms, workbench_reads::whole_membership_roots};
+use super::{
+    State,
+    browser_workbench::{RecordingHelper, Scope as BrowserScope},
+    unix_ms,
+    workbench_reads::whole_membership_roots,
+};
 use crate::workbench_records::{
     binding::{HookParticipant, QualifiedReceipt, Registry, TurnBinding, TurnHandle},
-    recording_admission::{Admission, LiveGrant, ProcessIdentity, WindowAuthorization},
+    recording_admission::{Admission, Issuer, LiveGrant, ProcessIdentity, WindowAuthorization},
 };
 use airk_core::{
     agent_assist::hook::HookClient,
     catalog_management::{
         CatalogDetail, CatalogEntity, CatalogItem, CatalogKind, CatalogPage, CatalogPageRequest,
     },
-    identity::Incarnation,
+    combined_reads::ResolvedSelection,
+    identity::{Incarnation, Sha256Digest},
     index_catalog::{CatalogRevision, IndexId, MAX_SELECTION, SourceRootId},
+    scoped_reads::{SelectionOwnerKind, SelectionScopeRef},
     service::WindowScopeSelection,
     workbench_records::{Client, WorkbenchId},
 };
@@ -25,6 +32,7 @@ use airk_ipc::{
 use anyhow::{Result, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    os::windows::io::{AsRawHandle, OwnedHandle},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
@@ -37,6 +45,8 @@ use tokio::{
 mod children;
 
 const FIRST: Duration = Duration::from_secs(2);
+// Recording is optional and must leave time for Send under the 1C claim.
+const BROWSER_RECORDING_BUDGET: Duration = Duration::from_secs(2);
 type HostRequest = (Request, oneshot::Sender<bool>);
 
 pub(super) struct Recording {
@@ -143,7 +153,7 @@ impl Recording {
         })))
     }
 
-    async fn qualified(&self, peer: &WindowsPipePeer) -> bool {
+    pub(super) async fn qualified(&self, peer: &WindowsPipePeer) -> bool {
         use sha2::{Digest, Sha256};
 
         if !peer.is_live() {
@@ -192,11 +202,11 @@ impl Recording {
                 .await?;
             return Ok(());
         };
-        let instance = self
+        let state = self
             .state
             .upgrade()
-            .ok_or_else(|| anyhow::anyhow!("recording service closed"))?
-            .instance;
+            .ok_or_else(|| anyhow::anyhow!("recording service closed"))?;
+        let instance = state.instance;
         match first.request {
             Request::Open {
                 expected_instance,
@@ -204,7 +214,6 @@ impl Recording {
                 launcher_pid,
                 launcher_creation_filetime,
             } if expected_instance == instance => {
-                let connection = fresh()?;
                 let launcher = ProcessIdentity {
                     pid: launcher_pid,
                     creation: launcher_creation_filetime,
@@ -220,31 +229,44 @@ impl Recording {
                         .await?;
                     return Ok(());
                 };
-                let (send, receive) = mpsc::channel(1);
-                let opened = self
-                    .admission
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("recording admission closed"))?
-                    .open(owner_generation, connection, launcher);
-                if let Err(code) = opened {
+                drop(state);
+                self.open_host(
+                    channel,
+                    first.id,
+                    owner_generation,
+                    peer,
+                    Issuer::Window(launcher),
+                    HostWitness::Window(launcher_handle),
+                )
+                .await?;
+            }
+            Request::OpenBrowserHelper {
+                expected_instance,
+                owner_generation,
+            } if expected_instance == instance => {
+                let Some(registration) = state
+                    .browser_workbench
+                    .recording_helper(owner_generation, &peer)
+                else {
                     channel
-                        .write(&ReplyFrame::new(first.id, code.into()))
+                        .write(&ReplyFrame::new(
+                            first.id,
+                            Code::RecordingPeerUnverified.into(),
+                        ))
                         .await?;
                     return Ok(());
-                }
-                let guard = LiveConnection {
-                    owner: self.clone(),
-                    generation: owner_generation,
-                    connection,
                 };
-                self.hosts
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("recording hosts closed"))?
-                    .insert(connection, send);
-                channel
-                    .write(&ReplyFrame::new(first.id, Reply::Opened {}))
-                    .await?;
-                guard.run(channel, receive, peer, launcher_handle).await?;
+                drop(state);
+                let issuer = Issuer::Browser(ProcessIdentity::from_peer(&peer));
+                self.open_host(
+                    channel,
+                    first.id,
+                    owner_generation,
+                    peer,
+                    issuer,
+                    HostWitness::Browser(registration),
+                )
+                .await?;
             }
             Request::WorkbenchRecordingAuthorize {
                 expected_instance,
@@ -273,6 +295,53 @@ impl Recording {
             }
         }
         Ok(())
+    }
+
+    async fn open_host(
+        self: &Arc<Self>,
+        mut channel: Channel,
+        request_id: Incarnation,
+        generation: Incarnation,
+        peer: Arc<WindowsPipePeer>,
+        issuer: Issuer,
+        witness: HostWitness,
+    ) -> Result<()> {
+        if !witness.live() {
+            channel
+                .write(&ReplyFrame::new(
+                    request_id,
+                    Code::RecordingPeerUnverified.into(),
+                ))
+                .await?;
+            return Ok(());
+        }
+        let connection = fresh()?;
+        let (send, receive) = mpsc::channel(1);
+        let opened = self
+            .admission
+            .lock()
+            .map_err(|_| anyhow::anyhow!("recording admission closed"))?
+            .open(generation, connection, issuer);
+        if let Err(code) = opened {
+            channel
+                .write(&ReplyFrame::new(request_id, code.into()))
+                .await?;
+            return Ok(());
+        }
+        let guard = LiveConnection {
+            owner: self.clone(),
+            generation,
+            connection,
+            witness,
+        };
+        self.hosts
+            .lock()
+            .map_err(|_| anyhow::anyhow!("recording hosts closed"))?
+            .insert(connection, send);
+        channel
+            .write(&ReplyFrame::new(request_id, Reply::Opened {}))
+            .await?;
+        guard.run(channel, receive, peer).await
     }
 
     async fn authorize(
@@ -305,22 +374,93 @@ impl Recording {
         })
         .await
         .map_err(|_| Code::RecordingCapacity)??;
-        let accepted = self
-            .ask_host(
-                connection,
-                Request::TurnChallenge {
-                    challenge_id: id,
-                    claim_id: claim.claim_id,
-                    conversation_id: claim.conversation_id,
-                    click_id: claim.click_id,
-                },
-                wire::HOOK_TIMEOUT,
-            )
-            .await;
-        self.admission
-            .lock()
+        self.deliver_challenge(connection, id, claim, None).await
+    }
+
+    pub(super) async fn authorize_browser(
+        self: &Arc<Self>,
+        helper: RecordingHelper,
+        scope: Arc<BrowserScope>,
+        selection: WindowScopeSelection,
+        authorization: wire::Authorization,
+    ) -> Result<Reply, Code> {
+        let wire::Authorization::Prepared { read_scope_id, .. } = authorization else {
+            return Err(Code::RecordingBindingMismatch);
+        };
+        let id = fresh().map_err(|_| Code::RecordingCapacity)?;
+        let generation = helper.generation;
+        let issuer = ProcessIdentity::from_peer(&helper.peer);
+        let deadline = Instant::now() + BROWSER_RECORDING_BUDGET;
+        let worker = self.clone();
+        // Resolve the retained roots away from the admission mutex. If the
+        // lookup times out, there is no recording reservation to settle.
+        let grant = tokio::time::timeout_at(
+            deadline.into(),
+            tokio::task::spawn_blocking(move || {
+                worker.browser_grant(helper, scope, &selection, read_scope_id, deadline)
+            }),
+        )
+        .await
+        .map_err(|_| Code::RecordingChallengeExpired)?
+        .map_err(|_| Code::RecordingCapacity)??;
+        let now = Instant::now();
+        if now >= deadline {
+            return Err(Code::RecordingChallengeExpired);
+        }
+        let (connection, claim) = self
+            .admission
+            .try_lock()
             .map_err(|_| Code::RecordingCapacity)?
-            .settle_delivery(id, accepted, Instant::now())?;
+            .authorize_browser(generation, issuer, authorization, id, now, |_| Ok(grant))?;
+        self.deliver_challenge(connection, id, claim, Some(deadline))
+            .await
+    }
+
+    async fn deliver_challenge(
+        self: &Arc<Self>,
+        connection: Incarnation,
+        id: Incarnation,
+        claim: wire::Claim,
+        deadline: Option<Instant>,
+    ) -> Result<Reply, Code> {
+        let wait = deadline.map_or(wire::HOOK_TIMEOUT, |until| {
+            until
+                .saturating_duration_since(Instant::now())
+                .min(wire::HOOK_TIMEOUT)
+        });
+        let accepted = !wait.is_zero()
+            && self
+                .ask_host(
+                    connection,
+                    Request::TurnChallenge {
+                        challenge_id: id,
+                        claim_id: claim.claim_id,
+                        conversation_id: claim.conversation_id,
+                        click_id: claim.click_id,
+                    },
+                    wait,
+                )
+                .await;
+        if let Some(deadline) = deadline {
+            let owner = self.clone();
+            let settle = tokio::task::spawn_blocking(move || {
+                let mut admission = owner
+                    .admission
+                    .lock()
+                    .map_err(|_| Code::RecordingCapacity)?;
+                let now = Instant::now();
+                admission.settle_delivery(id, accepted && now < deadline, now)
+            });
+            tokio::time::timeout_at(deadline.into(), settle)
+                .await
+                .map_err(|_| Code::RecordingChallengeExpired)?
+                .map_err(|_| Code::RecordingCapacity)??;
+        } else {
+            self.admission
+                .lock()
+                .map_err(|_| Code::RecordingCapacity)?
+                .settle_delivery(id, accepted, Instant::now())?;
+        }
         Ok(Reply::Authorized {})
     }
 
@@ -349,30 +489,13 @@ impl Recording {
         let ticket = gate
             .begin_issue(grant.selection.namespace, grant.catalog_revision)
             .map_err(|_| stale)?;
-        let roots = airk_store::service::registry::ServiceRegistry::with_saved_before(
+        let roots = read_recording_roots(
             &state.control_root,
-            Some(deadline),
-            None,
-            |registry| {
-                let page = registry.catalog_page(&CatalogPageRequest {
-                    kind: CatalogKind::Sources,
-                    index_id: Some(index),
-                    project_id: None,
-                    after: None,
-                    expected_catalog_revision: Some(grant.catalog_revision),
-                    limit: MAX_SELECTION,
-                    max_bytes: airk_core::catalog_management::MAX_PAGE_BYTES,
-                })?;
-                recording_roots(
-                    index,
-                    &grant.selection,
-                    grant.catalog_revision,
-                    page,
-                    |entity| registry.catalog_detail(entity, Some(grant.catalog_revision)),
-                )
-            },
-        )
-        .map_err(|_| stale)?;
+            index,
+            &grant.selection,
+            grant.catalog_revision,
+            deadline,
+        )?;
         let state = self.state.clone();
         let lease = request.lease.clone();
         let window = request.window_id;
@@ -395,6 +518,51 @@ impl Recording {
                                 .with_live_selection(ticket, &grant.selection_ref, || ())
                                 .is_ok()
                     })
+            }),
+        })
+    }
+
+    fn browser_grant(
+        &self,
+        helper: RecordingHelper,
+        scope: Arc<BrowserScope>,
+        selection: &WindowScopeSelection,
+        read_scope: Sha256Digest,
+        deadline: Instant,
+    ) -> Result<LiveGrant, Code> {
+        use std::sync::atomic::Ordering;
+
+        let stale = Code::RecordingScopeStale;
+        let state = self.state.upgrade().ok_or(stale)?;
+        let index = browser_recording_index(
+            state.instance,
+            helper.project,
+            &scope.reference,
+            &scope.resolved,
+            selection,
+            read_scope,
+        )?;
+        if !helper.live() || state.draining.load(Ordering::Acquire) || !scope.recording_live() {
+            return Err(stale);
+        }
+        let roots = read_recording_roots(
+            &state.control_root,
+            index,
+            selection,
+            scope.reference.catalog_revision,
+            deadline,
+        )?;
+        let state = self.state.clone();
+        Ok(LiveGrant {
+            index,
+            roots,
+            live: Box::new(move || {
+                helper.live()
+                    && state.upgrade().is_some_and(|state| {
+                        !state.draining.load(Ordering::Acquire)
+                            && state.instance == scope.reference.service_instance
+                    })
+                    && scope.recording_live()
             }),
         })
     }
@@ -483,10 +651,39 @@ impl Recording {
     }
 }
 
+enum HostWitness {
+    Window(OwnedHandle),
+    Browser(RecordingHelper),
+}
+
+impl HostWitness {
+    fn live(&self) -> bool {
+        use windows_sys::Win32::{
+            Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject,
+        };
+
+        match self {
+            // SAFETY: this connection retains the open launcher process object.
+            Self::Window(handle) => unsafe {
+                WaitForSingleObject(handle.as_raw_handle(), 0) == WAIT_TIMEOUT
+            },
+            Self::Browser(registration) => registration.live(),
+        }
+    }
+
+    async fn browser_closed(&self) {
+        match self {
+            Self::Window(_) => std::future::pending().await,
+            Self::Browser(registration) => registration.closed.cancelled().await,
+        }
+    }
+}
+
 struct LiveConnection {
     owner: Arc<Recording>,
     generation: Incarnation,
     connection: Incarnation,
+    witness: HostWitness,
 }
 
 impl LiveConnection {
@@ -495,13 +692,13 @@ impl LiveConnection {
         mut channel: Channel,
         mut incoming: mpsc::Receiver<HostRequest>,
         peer: Arc<WindowsPipePeer>,
-        launcher: std::os::windows::io::OwnedHandle,
     ) -> Result<()> {
         loop {
             tokio::select! {
+                _ = self.witness.browser_closed() => break,
                 frame = channel.next() => match frame? {
                     Some(Frame::Request(frame)) => {
-                        let reply = self.request(frame.request, &peer, &launcher).unwrap_or_else(Reply::from);
+                        let reply = self.request(frame.request, &peer).unwrap_or_else(Reply::from);
                         channel.write(&ReplyFrame::new(frame.id, reply)).await?;
                     }
                     Some(Frame::Reply(_)) => anyhow::bail!("unexpected recording reply"),
@@ -512,7 +709,7 @@ impl LiveConnection {
                     let challenge = matches!(request, Request::TurnChallenge { .. });
                     if sender.is_closed() { continue; }
                     let reply = channel.exchange(fresh()?, request, wire::HOOK_TIMEOUT, |request| {
-                        self.request(request, &peer, &launcher).unwrap_or_else(Reply::from)
+                        self.request(request, &peer).unwrap_or_else(Reply::from)
                     }).await?;
                     let accepted = if challenge {
                         matches!(reply, Reply::ChallengeReceived {})
@@ -526,21 +723,9 @@ impl LiveConnection {
         Ok(())
     }
 
-    fn request(
-        &self,
-        request: Request,
-        peer: &Arc<WindowsPipePeer>,
-        launcher: &std::os::windows::io::OwnedHandle,
-    ) -> Result<Reply, Code> {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::{
-            Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject,
-        };
+    fn request(&self, request: Request, peer: &Arc<WindowsPipePeer>) -> Result<Reply, Code> {
         let mismatch = Code::RecordingBindingMismatch;
-        // SAFETY: the host and launcher process objects remain pinned by this connection.
-        if !peer.is_live()
-            || unsafe { WaitForSingleObject(launcher.as_raw_handle(), 0) } != WAIT_TIMEOUT
-        {
+        if !peer.is_live() || !self.witness.live() {
             return Err(Code::RecordingPeerUnverified);
         }
         match request {
@@ -570,6 +755,10 @@ impl LiveConnection {
                         claim,
                         Instant::now(),
                     )?;
+                if matches!(self.witness, HostWitness::Browser(_)) && admitted.capture_child_policy
+                {
+                    return Err(mismatch);
+                }
                 let state = self
                     .owner
                     .state
@@ -774,6 +963,63 @@ fn hook_client(client: Client) -> Option<HookClient> {
         Client::Copilot => Some(HookClient::Copilot),
         Client::Grok | Client::Antigravity => None,
     }
+}
+
+fn browser_recording_index(
+    instance: Incarnation,
+    project: airk_core::index_catalog::QueryProjectId,
+    reference: &SelectionScopeRef,
+    resolved: &ResolvedSelection,
+    selection: &WindowScopeSelection,
+    read_scope: Sha256Digest,
+) -> Result<IndexId, Code> {
+    let stale = Code::RecordingScopeStale;
+    let [index] = selection.index_ids.as_slice() else {
+        return Err(stale);
+    };
+    if reference.service_instance != instance
+        || reference.owner != SelectionOwnerKind::Admin
+        || reference.scope_identity != read_scope
+        || reference.catalog_revision != selection.expected_catalog_revision
+        || resolved.selection.owner != reference.owner
+        || resolved.selection.scope_identity != reference.scope_identity
+        || resolved.selection.catalog_revision != reference.catalog_revision
+        || selection.project_ids != [project]
+        || resolved.project_ids != [project]
+        || !matches!(resolved.members.as_slice(), [member] if member.index_id == *index)
+    {
+        return Err(stale);
+    }
+    Ok(*index)
+}
+
+fn read_recording_roots(
+    control_root: &Path,
+    index: IndexId,
+    selection: &WindowScopeSelection,
+    revision: CatalogRevision,
+    deadline: Instant,
+) -> Result<BTreeSet<SourceRootId>, Code> {
+    airk_store::service::registry::ServiceRegistry::with_saved_before(
+        control_root,
+        Some(deadline),
+        None,
+        |registry| {
+            let page = registry.catalog_page(&CatalogPageRequest {
+                kind: CatalogKind::Sources,
+                index_id: Some(index),
+                project_id: None,
+                after: None,
+                expected_catalog_revision: Some(revision),
+                limit: MAX_SELECTION,
+                max_bytes: airk_core::catalog_management::MAX_PAGE_BYTES,
+            })?;
+            recording_roots(index, selection, revision, page, |entity| {
+                registry.catalog_detail(entity, Some(revision))
+            })
+        },
+    )
+    .map_err(|_| Code::RecordingScopeStale)
 }
 
 fn recording_roots(

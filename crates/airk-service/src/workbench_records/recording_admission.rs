@@ -60,9 +60,23 @@ pub(crate) struct WindowAuthorization<'a> {
     pub claim: Claim,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Issuer {
+    Window(ProcessIdentity),
+    Browser(ProcessIdentity),
+}
+
+impl Issuer {
+    fn process(self) -> ProcessIdentity {
+        match self {
+            Self::Window(process) | Self::Browser(process) => process,
+        }
+    }
+}
+
 struct Host {
     connection: Incarnation,
-    launcher: ProcessIdentity,
+    issuer: Issuer,
     prepared: BTreeMap<Click, Claim>,
     challenges: usize,
 }
@@ -102,11 +116,11 @@ impl Admission {
         &mut self,
         generation: Incarnation,
         connection: Incarnation,
-        launcher: ProcessIdentity,
+        issuer: Issuer,
     ) -> Result<(), Code> {
         if zero(generation)
             || zero(connection)
-            || !launcher.valid()
+            || !issuer.process().valid()
             || self.owner_fences.contains(&generation)
             || self
                 .hosts
@@ -123,7 +137,7 @@ impl Admission {
             generation,
             Host {
                 connection,
-                launcher,
+                issuer,
                 prepared: BTreeMap::new(),
                 challenges: 0,
             },
@@ -183,12 +197,61 @@ impl Admission {
         now: Instant,
         resolve: impl FnOnce(WindowAuthorization<'_>) -> Result<LiveGrant, Code>,
     ) -> Result<(Incarnation, Claim), Code> {
+        self.authorize_bound(
+            generation,
+            Issuer::Window(issuer),
+            authorization,
+            challenge,
+            now,
+            |claim| {
+                if zero(window_id) {
+                    return Err(RecordingBindingMismatch);
+                }
+                resolve(WindowAuthorization {
+                    issuer,
+                    window_id,
+                    lease,
+                    claim,
+                })
+            },
+        )
+    }
+
+    /// Only the service's retained-helper relay may call this issuer.
+    pub fn authorize_browser(
+        &mut self,
+        generation: Incarnation,
+        peer: ProcessIdentity,
+        authorization: Authorization,
+        challenge: Incarnation,
+        now: Instant,
+        resolve: impl FnOnce(Claim) -> Result<LiveGrant, Code>,
+    ) -> Result<(Incarnation, Claim), Code> {
+        self.authorize_bound(
+            generation,
+            Issuer::Browser(peer),
+            authorization,
+            challenge,
+            now,
+            resolve,
+        )
+    }
+
+    fn authorize_bound(
+        &mut self,
+        generation: Incarnation,
+        issuer: Issuer,
+        authorization: Authorization,
+        challenge: Incarnation,
+        now: Instant,
+        resolve: impl FnOnce(Claim) -> Result<LiveGrant, Code>,
+    ) -> Result<(Incarnation, Claim), Code> {
         let host = self
             .hosts
             .get_mut(&generation)
-            .filter(|host| host.launcher == issuer)
+            .filter(|host| host.issuer == issuer)
             .ok_or(RecordingPeerUnverified)?;
-        if zero(window_id) || zero(challenge) || self.challenge_fences.contains(&challenge) {
+        if zero(challenge) || self.challenge_fences.contains(&challenge) {
             return Err(RecordingBindingMismatch);
         }
         if host.challenges >= 32 || self.click_fences.len() >= MAX_FENCES {
@@ -196,7 +259,8 @@ impl Admission {
         }
         let claim = match authorization {
             Authorization::Transfer { claim }
-                if matches!(claim.commitment, Commitment::Transfer { .. }) =>
+                if matches!(issuer, Issuer::Window(_))
+                    && matches!(claim.commitment, Commitment::Transfer { .. }) =>
             {
                 claim
             }
@@ -221,12 +285,7 @@ impl Admission {
         if self.claim_fences.contains(&claim.claim_id) || self.click_fences.contains(&claim.key()) {
             return Err(RecordingChallengeStale);
         }
-        let grant = resolve(WindowAuthorization {
-            issuer,
-            window_id,
-            lease,
-            claim,
-        })?;
+        let grant = resolve(claim)?;
         if grant.roots.is_empty() || !(grant.live)() {
             return Err(RecordingScopeStale);
         }

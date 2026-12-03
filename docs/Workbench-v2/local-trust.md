@@ -169,6 +169,19 @@ Status recovery or reconnect never starts or resends work.
 
 The helper owns each agent job and drains the tree on explicit close, loss of its private service connection or exit. The service drops the exact registration on EOF and sends an owner-ended observation to subscribers it can still reach. The OS containment handles abrupt helper death. No tab timer or browser-process exit controls the job under decision 20. A service replacement ends the private connection. A replacement helper has a new generation and receives no old claim or automatic Send. If the old outcome was unconfirmed, report unknown. [Native lifecycle](../../crates/airkctl/src/workbench/CONTRACT.md)
 
+Decision 26 records confirmed browser turns through the user-started helper.
+The service retains the helper's installed-image and OS process proof from
+the native registration. A second attested pipe must match that exact live
+helper generation. After Prepare is held, the service binds recording to
+the original packet and current Admin project selection. Recording requires
+one index with enabled whole-root membership in that project. A replaced
+helper, revoked selection or service restart ends authority. Browser
+sub-agents remain disabled. The browser receives the existing turn outcome
+and never handles recording grants or challenges. A local program that can
+already confirm a turn under decisions 24 and 25 can initiate a recorded
+turn with an active helper. The resulting trail still requires the verified
+helper, scope and hook process membership. [Private recording contract](../../crates/airk-service/src/workbench_records/BINDING_CONTRACT.md#private-host-to-service-handoff)
+
 ## Migration and deletion evidence
 
 Use contract and fixture review first. Bring up the surviving browser path and check its real callers before deleting predecessor code. The inventory below names live owners and the evidence needed for each removal.

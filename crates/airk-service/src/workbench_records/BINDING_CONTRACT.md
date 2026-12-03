@@ -146,8 +146,9 @@ supply host or stream observations within their own evidence limits.
 ## Private host-to-service handoff
 
 This contract adds a private I1 endpoint for the
-Windows native Workbench host and W4 issuer. It leaves 1C Send and the
-existing hook methods under their current contracts.
+Windows native Workbench host, W4 issuer and registered browser helper.
+It leaves 1C Send and the existing hook methods under their current
+contracts.
 
 ### Endpoint and frame format
 
@@ -186,7 +187,8 @@ values describe a retained process and confer no authority on their own.
 | Direction | Request | Success reply |
 | --- | --- | --- |
 | Host → service, first frame for the host | `open{expected_instance,owner_generation,launcher_pid,launcher_creation_filetime}` | `opened{}` |
-| Host → service | `stage_prepared{claim}` | `prepared_staged{}` |
+| Browser helper → service, first frame for the helper | `open_browser_helper{expected_instance,owner_generation}` | `opened{}` |
+| Host or browser helper → service | `stage_prepared{claim}` | `prepared_staged{}` |
 | W4 issuer → service, one request then close | `workbench_recording_authorize{expected_instance,window_id,lease,owner_generation,authorization}` | `authorized{}` |
 | Service → open host | `turn_challenge{challenge_id,claim_id,conversation_id,click_id}` | `challenge_received{}` |
 | Host → service | `register_turn{challenge_id,process_owner_id,claim,admitted}` | `turn_registered{session_id}` |
@@ -250,13 +252,30 @@ resume. `member` is Boolean.
    before enabling this path. The VS Code and terminal routes use that
    native broker.
 
-   The user-started Decision 20 browser helper holds no W4 lease and has
-   no qualifying recording issuer. The host marks recording for each
-   browser helper turn as refused with `recording_peer_unverified`.
-   The 1C Send and its Admin scope admission continue independently.
-   Follow-up for the I3 owner is to qualify a native browser issuer
-   against the same installed service and exact live scope before
-   enabling browser recording.
+   Decision 26 uses a separate private BrowserHelper role. The native
+   control registration retains the same-user OS process handle, PID,
+   creation FILETIME and qualified installed image for the exact project
+   and helper generation. The first `open_browser_helper` frame on the
+   recording pipe must name the current service instance and that
+   generation, and its independently attested peer must match the retained
+   live process. A lost control registration revokes the proof and closes
+   the private recording connection. An absent or wrong peer receives
+   `recording_peer_unverified`. The helper never acquires a W4 lease.
+
+   After a browser Confirm rechecks and holds the exact Prepared claim,
+   the service internally authorizes the original conversation, click,
+   packet and read-scope digest. Resolve the retained Admin selection
+   under the original catalog revision and live nonce. It must name the
+   registered helper's single project and exactly one recording index with
+   enabled whole-root memberships. Keep that selection alive through the
+   challenge and the recorded turn. A changed selection, instance,
+   catalog or helper ends its authority. Browser recording uses the
+   existing five-second challenge, one-use RegisterTurn and native Job
+   membership path. Browser helper registrations refuse child-policy
+   capture. Private authorizations, grants and challenges stay off HTTP.
+   The service gives the optional browser recording attempt two seconds
+   after the hold and settles a late challenge delivery as refused.
+   Recording refusal leaves otherwise valid browser Send available.
 
 3. Resolve `window_id` and `lease` in the live Window plane. Match the exact
    grant generation and `read_scope_id`. Select the single unambiguous

@@ -76,6 +76,23 @@ impl Registry {
             .cloned()
     }
 
+    #[cfg(windows)]
+    pub(super) fn recording_helper(
+        &self,
+        generation: Incarnation,
+        peer: &local_ipc::WindowsPipePeer,
+    ) -> Option<RecordingHelper> {
+        self.entries
+            .lock()
+            .ok()?
+            .values()
+            .find(|helper| helper.generation == generation)?
+            .recording
+            .as_ref()
+            .filter(|registered| registered.matches(peer))
+            .cloned()
+    }
+
     fn reserve(
         &self,
         project: QueryProjectId,
@@ -85,6 +102,9 @@ impl Registry {
         if self.closed.is_cancelled()
             || entries.len() >= MAX_HELPERS
             || entries.contains_key(&project)
+            || entries
+                .values()
+                .any(|registered| registered.generation == helper.generation)
         {
             return Err("workbench_helper_busy");
         }
@@ -118,6 +138,33 @@ struct Helper {
     closed: CancellationToken,
     requests: mpsc::Sender<Command>,
     conversations: tokio::sync::Mutex<Conversations>,
+    #[cfg(windows)]
+    recording: Option<RecordingHelper>,
+}
+
+/// Immutable evidence from the retained, installed-image-verified helper
+/// registration. Only the native registration owns this credential.
+#[cfg(windows)]
+#[derive(Clone)]
+pub(super) struct RecordingHelper {
+    pub(super) project: QueryProjectId,
+    pub(super) generation: Incarnation,
+    pub(super) peer: Arc<local_ipc::WindowsPipePeer>,
+    pub(super) closed: CancellationToken,
+}
+
+#[cfg(windows)]
+impl RecordingHelper {
+    pub(super) fn live(&self) -> bool {
+        !self.closed.is_cancelled() && self.peer.is_live()
+    }
+
+    fn matches(&self, peer: &local_ipc::WindowsPipePeer) -> bool {
+        self.live()
+            && peer.is_live()
+            && self.peer.pid() == peer.pid()
+            && self.peer.created_filetime() == peer.created_filetime()
+    }
 }
 
 #[derive(Default)]
@@ -338,6 +385,7 @@ pub(super) async fn register(
     project: Option<QueryProjectId>,
     folder: &str,
     generation: Incarnation,
+    #[cfg(windows)] peer: Option<Arc<local_ipc::WindowsPipePeer>>,
 ) -> Result<()> {
     let result = resolve_registration(&state, project, folder, generation).await;
     let (project, port) = match result {
@@ -346,12 +394,34 @@ pub(super) async fn register(
     };
     let registry = &state.browser_workbench;
     let (requests, commands) = mpsc::channel(2);
+    let closed = registry.closed.child_token();
+    #[cfg(windows)]
+    let recording = match (peer, state.recording.get()) {
+        (Some(peer), Some(recording))
+            if tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                recording.qualified(&peer),
+            )
+            .await
+            .is_ok_and(|qualified| qualified) =>
+        {
+            Some(RecordingHelper {
+                project,
+                generation,
+                peer,
+                closed: closed.clone(),
+            })
+        }
+        _ => None,
+    };
     let helper = Arc::new(Helper {
         generation,
         requests,
         ready: AtomicBool::new(false),
-        closed: registry.closed.child_token(),
+        closed,
         conversations: Default::default(),
+        #[cfg(windows)]
+        recording,
     });
     let registration = match registry.reserve(project, helper.clone()) {
         Ok(registration) => registration,
@@ -591,11 +661,20 @@ fn fence_poll<T>(
         })
 }
 
-struct Scope {
+pub(super) struct Scope {
     gate: NativeCatalogAdmission,
     ticket: IssueTicket,
-    reference: SelectionScopeRef,
-    resolved: ResolvedSelection,
+    pub(super) reference: SelectionScopeRef,
+    pub(super) resolved: ResolvedSelection,
+}
+
+#[cfg(windows)]
+impl Scope {
+    pub(super) fn recording_live(&self) -> bool {
+        self.gate
+            .with_live_selection(self.ticket, &self.reference, || ())
+            .is_ok()
+    }
 }
 
 impl Drop for Scope {
@@ -944,6 +1023,30 @@ impl Helper {
             .await?;
         if !matches!(held, WorkbenchOwnerOutcome::WorkbenchAdmissionHeld {}) {
             return Err(refused(&held));
+        }
+        #[cfg(windows)]
+        if let (Some(recorder), Some(helper), Ok(conversation_id), Ok(click_id)) = (
+            state.recording.get(),
+            self.recording.clone(),
+            input.conversation_id.try_into(),
+            input.click_id.try_into(),
+        ) {
+            // Recording uses only the original staged packet and the server's
+            // still-admitted scope. A refusal leaves the independent Send intact.
+            let _ = recorder
+                .authorize_browser(
+                    helper,
+                    scope.clone(),
+                    preview.selection,
+                    airk_ipc::workbench_recording::Authorization::Prepared {
+                        conversation_id,
+                        click_id,
+                        packet_id: preview.packet.packet_id(),
+                        packet_sha256: preview.packet.packet_sha256(),
+                        read_scope_id: preview.packet.read_scope_id(),
+                    },
+                )
+                .await;
         }
         let response = self
             .request(

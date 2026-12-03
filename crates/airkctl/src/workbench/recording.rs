@@ -92,11 +92,40 @@ struct State {
     jobs: BTreeMap<(WorkbenchId, Option<WorkbenchId>), JobWitness>,
 }
 
+enum Open {
+    Window {
+        launcher_pid: u32,
+        launcher_creation_filetime: FileTime,
+    },
+    Browser {
+        root: std::path::PathBuf,
+        instance: Incarnation,
+    },
+}
+
 impl Recorder {
     pub fn start(generation: Incarnation, launcher: u32) -> Option<Self> {
         let owner = airk_process::client_owner::observe().ok()?;
         let handle = owner.windows_launcher(launcher)?;
         let creation = FileTime(airk_ipc::endpoint::process_creation_filetime(handle).ok()?);
+        Self::spawn(
+            generation,
+            Open::Window {
+                launcher_pid: launcher,
+                launcher_creation_filetime: creation,
+            },
+        )
+    }
+
+    pub fn start_browser(
+        generation: Incarnation,
+        root: std::path::PathBuf,
+        instance: Incarnation,
+    ) -> Option<Self> {
+        Self::spawn(generation, Open::Browser { root, instance })
+    }
+
+    fn spawn(generation: Incarnation, opening: Open) -> Option<Self> {
         let (send, receive) = mpsc::channel(8);
         std::thread::Builder::new()
             .name("workbench-recording".into())
@@ -107,7 +136,7 @@ impl Recorder {
                 else {
                     return;
                 };
-                let _ = runtime.block_on(run(generation, launcher, creation, receive));
+                let _ = runtime.block_on(run(generation, opening, receive));
             })
             .ok()?;
         Some(Self(send))
@@ -285,8 +314,7 @@ fn commitment(claim: &WorkbenchAdmissionClaim, commitment: Commitment) -> Option
 
 async fn run(
     owner_generation: Incarnation,
-    launcher_pid: u32,
-    launcher_creation_filetime: FileTime,
+    opening: Open,
     mut inbox: mpsc::Receiver<Command>,
 ) -> anyhow::Result<()> {
     let crate::install::Discovery::Verified(installation) = crate::install::discover() else {
@@ -295,22 +323,40 @@ async fn run(
     if std::env::current_exe()?.canonicalize()? != installation.airkctl.canonicalize()? {
         return Ok(());
     }
+    if let Open::Browser { root, .. } = &opening {
+        anyhow::ensure!(
+            root.canonicalize()?
+                == std::path::Path::new(&installation.record.locations.state).canonicalize()?,
+            "Workbench browser recording installation differs"
+        );
+    }
     let (mut channel, expected_instance) = wire::connect_verified(&installation).await?;
+    let request = match opening {
+        Open::Window {
+            launcher_pid,
+            launcher_creation_filetime,
+        } => Request::Open {
+            expected_instance,
+            owner_generation,
+            launcher_pid,
+            launcher_creation_filetime,
+        },
+        Open::Browser { instance, .. } => {
+            anyhow::ensure!(
+                instance == expected_instance,
+                "Workbench browser recording instance changed"
+            );
+            Request::OpenBrowserHelper {
+                expected_instance,
+                owner_generation,
+            }
+        }
+    };
     let mut state = State {
         notices: BTreeMap::new(),
         jobs: BTreeMap::new(),
     };
-    let opened = state
-        .exchange(
-            &mut channel,
-            Request::Open {
-                expected_instance,
-                owner_generation,
-                launcher_pid,
-                launcher_creation_filetime,
-            },
-        )
-        .await?;
+    let opened = state.exchange(&mut channel, request).await?;
     if opened != (Reply::Opened {}) {
         return Ok(());
     }

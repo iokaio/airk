@@ -45,7 +45,9 @@ fn grant(live: Arc<AtomicBool>) -> LiveGrant {
 
 fn setup() -> (Admission, Instant, Arc<AtomicBool>) {
     let mut admission = Admission::new();
-    admission.open(id(1), id(2), owner(36, 100)).unwrap();
+    admission
+        .open(id(1), id(2), Issuer::Window(owner(36, 100)))
+        .unwrap();
     (admission, Instant::now(), Arc::new(AtomicBool::new(true)))
 }
 
@@ -102,7 +104,9 @@ fn wrong_issuer_and_wrong_host_leave_original_recording_challenge_intact() {
         live,
         now,
     );
-    admission.open(id(21), id(22), owner(37, 101)).unwrap();
+    admission
+        .open(id(21), id(22), Issuer::Window(owner(37, 101)))
+        .unwrap();
     assert_eq!(
         admission
             .consume(id(21), id(22), id(15), original, now)
@@ -208,10 +212,12 @@ fn host_replacement_cannot_reissue_confirmed_recording_click() {
     );
     admission.close(id(1), id(2));
     assert_eq!(
-        admission.open(id(1), id(2), owner(36, 100)),
+        admission.open(id(1), id(2), Issuer::Window(owner(36, 100))),
         Err(RecordingPeerUnverified)
     );
-    admission.open(id(21), id(22), owner(36, 100)).unwrap();
+    admission
+        .open(id(21), id(22), Issuer::Window(owner(36, 100)))
+        .unwrap();
     assert_eq!(
         admission.authorize(
             id(21),
@@ -251,4 +257,114 @@ fn late_delivery_cannot_make_the_recording_challenge_ready() {
         admission.consume(id(1), id(2), id(15), claim, now).err(),
         Some(RecordingChallengeStale)
     );
+}
+
+#[test]
+fn browser_recording_uses_only_the_staged_helper_turn_and_single_use_challenge() {
+    let generation = id(1);
+    let connection = id(2);
+    let peer = owner(36, 100);
+    let now = Instant::now();
+    let mut admission = Admission::new();
+    admission
+        .open(generation, connection, Issuer::Browser(peer))
+        .unwrap();
+    let staged = claim(true);
+    let coordinates = |packet_sha256| Authorization::Prepared {
+        conversation_id: staged.conversation_id,
+        click_id: staged.click_id,
+        packet_id: staged.packet_id,
+        packet_sha256,
+        read_scope_id: staged.read_scope_id,
+    };
+    assert_eq!(
+        admission.authorize_browser(
+            generation,
+            peer,
+            coordinates(staged.packet_sha256),
+            id(15),
+            now,
+            |_| panic!("must stage on the original connection before authorizing")
+        ),
+        Err(RecordingBindingMismatch)
+    );
+    admission.stage(generation, connection, staged).unwrap();
+    for (wrong_generation, wrong_peer) in [(id(20), peer), (generation, owner(peer.pid, 101))] {
+        assert_eq!(
+            admission.authorize_browser(
+                wrong_generation,
+                wrong_peer,
+                coordinates(staged.packet_sha256),
+                id(15),
+                now,
+                |_| panic!("foreign helper reached scope resolution")
+            ),
+            Err(RecordingPeerUnverified)
+        );
+    }
+    assert_eq!(
+        admission.authorize(
+            generation,
+            peer,
+            id(3),
+            &WindowLease::from_bytes([11; 32]),
+            coordinates(staged.packet_sha256),
+            id(15),
+            now,
+            |_| panic!("native Window authorization entered the browser role")
+        ),
+        Err(RecordingPeerUnverified)
+    );
+    assert_eq!(
+        admission.authorize_browser(
+            generation,
+            peer,
+            Authorization::Transfer {
+                claim: claim(false)
+            },
+            id(15),
+            now,
+            |_| panic!("browser transfer reached scope resolution")
+        ),
+        Err(RecordingBindingMismatch)
+    );
+    assert_eq!(
+        admission.authorize_browser(
+            generation,
+            peer,
+            coordinates(Sha256Digest::from_bytes([3; 32])),
+            id(15),
+            now,
+            |_| panic!("changed packet reached scope resolution")
+        ),
+        Err(RecordingBindingMismatch)
+    );
+    let live = Arc::new(AtomicBool::new(true));
+    assert_eq!(
+        admission.authorize_browser(
+            generation,
+            peer,
+            coordinates(staged.packet_sha256),
+            id(15),
+            now,
+            |resolved| {
+                assert_eq!(resolved, staged);
+                Ok(grant(live.clone()))
+            }
+        ),
+        Ok((connection, staged))
+    );
+    admission.settle_delivery(id(15), true, now).unwrap();
+    let grant = admission
+        .consume(generation, connection, id(15), staged, now)
+        .unwrap();
+    assert!((grant.live)());
+    assert_eq!(
+        admission
+            .consume(generation, connection, id(15), staged, now)
+            .err(),
+        Some(RecordingChallengeStale)
+    );
+    live.store(false, Ordering::Release);
+    assert!(!(grant.live)());
 }

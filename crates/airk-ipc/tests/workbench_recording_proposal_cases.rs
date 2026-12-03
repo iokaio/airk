@@ -80,7 +80,18 @@ fn workbench_recording_proposal_vectors() {
     let child_process = "1100000000000000000000000000000d";
     let mut coordinator_register = register.clone();
     coordinator_register["register_turn"]["admitted"]["capture_child_policy"] = json!(true);
+    let browser_open = json!({"open_browser_helper":{
+        "expected_instance":INSTANCE,"owner_generation":HOST_GENERATION
+    }});
+    let mut browser_register = register.clone();
+    browser_register["register_turn"]["claim"] = prepared.clone();
+    browser_register["register_turn"]["admitted"]["capture_child_policy"] = json!(false);
     let frames = json!({
+        "browser_helper_open":exchange(20,browser_open.clone(),json!({"opened":{}})),
+        "browser_helper_unverified":exchange(21,browser_open,refused("recording_peer_unverified")),
+        "browser_helper_register":exchange(22,browser_register.clone(),registered.clone()),
+        "browser_helper_scope_revoked":exchange(23,browser_register.clone(),refused("recording_scope_stale")),
+        "browser_helper_replay":exchange(24,browser_register,refused("recording_challenge_stale")),
         "prepared_staged":exchange(17,json!({"stage_prepared":{"claim":prepared}}),
             json!({"prepared_staged":{}})),
         "prepared_authorized":exchange(18,json!({"workbench_recording_authorize":{
@@ -127,6 +138,18 @@ fn workbench_recording_proposal_vectors() {
         }}),json!({"child_closed":{}})),
     });
     let cases = json!([
+        {
+            "name":"verified browser helper records the exact confirmed Admin selection",
+            "steps":["browser_helper_open","prepared_staged","service internally rechecks the exact Admin grant",
+                "turn_challenge","browser_helper_register","browser_helper_replay"],
+            "expect":{"registered":1,"replay_code":"recording_challenge_stale","http_recording_fields":0,"child_policy":null}
+        },
+        {
+            "name":"foreign helper and revoked Admin selection refuse browser recording",
+            "steps":["browser_helper_unverified","browser_helper_open","prepared_staged",
+                "turn_challenge","retire the Admin grant","browser_helper_scope_revoked"],
+            "expect":{"foreign_code":"recording_peer_unverified","revoked_code":"recording_scope_stale","registered":0}
+        },
         {
             "name":"coordinator policy is captured once and child recording binds a distinct leaf",
             "steps":["coordinator_register","bind_parent","bind_separate_child","close_separate_child"],

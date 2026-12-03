@@ -329,7 +329,11 @@ impl<'a> Host<'a> {
         let owner_id = new_id()?;
         Ok(Self {
             owner_id,
-            recording: Ok(None),
+            recording: if matches!(channel, OwnerChannel::BrowserHelper) {
+                Err(RecordingRefusal::RecordingPeerUnverified)
+            } else {
+                Ok(None)
+            },
             recording_claims: BTreeMap::new(),
             channel,
             bound_kind: None,
@@ -433,14 +437,9 @@ impl<'a> Host<'a> {
                     owner_kind,
                 } if self.channel.accepts(owner_kind) => {
                     self.bound_kind = Some(owner_kind);
-                    self.recording = match self.channel {
-                        OwnerChannel::NativeStdio(peer) => Ok(Recorder::start(self.owner_id, peer)),
-                        OwnerChannel::BrowserHelper => {
-                            Err(RecordingRefusal::RecordingPeerUnverified)
-                        }
-                        #[cfg(test)]
-                        OwnerChannel::Fixture(_) => Ok(None),
-                    };
+                    if let OwnerChannel::NativeStdio(peer) = self.channel {
+                        self.recording = Ok(Recorder::start(self.owner_id, peer));
+                    }
                     self.lease = now + Duration::from_millis(OWNER_LEASE_MS);
                     let lease_ms = self.deadline().map_or(0, |_| OWNER_LEASE_MS);
                     json!({"status":"hello","protocol":OWNER_PROTOCOL,"owner_id":self.owner_id,"lease_ms":lease_ms})
@@ -466,7 +465,7 @@ impl<'a> Host<'a> {
             }
             Request::Capabilities {} => {
                 let mut clients = (self.picker)();
-                if self.recorder().is_none() {
+                if self.bound_kind == Some(OwnerKind::BrowserPage) || self.recorder().is_none() {
                     for client in &mut clients {
                         client.children_available = false;
                     }
@@ -865,7 +864,8 @@ impl<'a> Host<'a> {
         )?;
         let recording_claim = self.recording_claims.remove(&key);
         if input.allow_subagents
-            && (input.turn_kind == TurnKind::ReadOnly
+            && (self.bound_kind == Some(OwnerKind::BrowserPage)
+                || input.turn_kind == TurnKind::ReadOnly
                 || recording_claim.is_none()
                 || self.recorder().is_none())
         {

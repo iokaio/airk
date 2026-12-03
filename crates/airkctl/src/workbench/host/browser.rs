@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A user-started helper keeps the agent job and uses a retained service pipe.
-use super::{Host, OwnerChannel, RequestFrame, TICK, pending_packet_owner, reply};
+use super::{
+    Host, OwnerChannel, Recorder, RecordingRefusal, RequestFrame, TICK, pending_packet_owner, reply,
+};
 use airk_core::{
     index_catalog::QueryProjectId,
     service::{ControlMethod, ControlRequest, ControlResponse, PROTOCOL_VERSION},
@@ -63,6 +65,10 @@ pub(crate) fn open_browser(
             port == descriptor.url.port() && observation.instance == descriptor.service_instance,
             "Workbench listener identity changed"
         );
+        host.recording =
+            Recorder::start_browser(host.owner_id, root.to_path_buf(), observation.instance)
+                .map(Some)
+                .ok_or(RecordingRefusal::RecordingPeerUnverified);
         let path = format!("/admin/spaces/{project}/workbench/compose");
         serve(stream, &mut host, || {
             crate::admin::open_path(root, &descriptor, &path)

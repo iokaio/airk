@@ -456,8 +456,16 @@ async fn connection(
             owner_id,
         } = &request.method
     {
-        return browser_workbench::register(stream, state, *project, working_directory, *owner_id)
-            .await;
+        return browser_workbench::register(
+            stream,
+            state,
+            *project,
+            working_directory,
+            *owner_id,
+            #[cfg(windows)]
+            peer,
+        )
+        .await;
     }
     let mut delivery_context = if request.protocol == PROTOCOL_VERSION && instance_matches {
         match &request.method {
