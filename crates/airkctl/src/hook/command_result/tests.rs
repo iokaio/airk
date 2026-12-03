@@ -66,24 +66,66 @@ fn eligible_event() -> HookEvent {
     event
 }
 
+fn standalone_cargo_fixture_root() -> tempfile::TempDir {
+    // TMP can point into a checkout. Use the platform's temporary area if
+    // the requested scratch location is already inside a Cargo context.
+    #[cfg(windows)]
+    let fallback = {
+        use airk_process::user_folders::{KnownFolder, known_folder};
+        known_folder(KnownFolder::LocalAppData)
+            .ok()
+            .map(|path| path.join("Temp"))
+    };
+    #[cfg(not(windows))]
+    let fallback = Some(Path::new("/tmp").to_path_buf());
+
+    std::iter::once(env::temp_dir())
+        .chain(fallback)
+        .filter_map(|base| base.canonicalize().ok())
+        .filter(|base| {
+            base.ancestors().all(|ancestor| {
+                ["Cargo.toml", ".cargo/config", ".cargo/config.toml"]
+                    .iter()
+                    .all(|name| {
+                        fs::symlink_metadata(ancestor.join(name))
+                            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+                    })
+            })
+        })
+        .find_map(|base| {
+            tempfile::Builder::new()
+                .prefix("airk-cargo-link-")
+                .tempdir_in(base)
+                .ok()
+        })
+        .expect("writable temporary directory without inherited Cargo configuration or workspace")
+}
+
 #[test]
 fn failure_link_declines_cargo_configuration_and_parent_workspaces() {
-    let root = tempfile::tempdir().unwrap();
+    let root = standalone_cargo_fixture_root();
+    eprintln!("Cargo context fixture: {}", root.path().display());
     let home = root.path().join("cargo-home");
-    let fixture = root.path().join("outer/fixture");
+    let parent = root.path().join("outer");
+    let fixture = parent.join("fixture");
     fs::create_dir_all(&fixture).unwrap();
-    fs::create_dir_all(&home).unwrap();
-    let ancestor_cargo = fixture.parent().unwrap().join(".cargo");
+    fs::create_dir(&home).unwrap();
+    let ancestor_cargo = parent.join(".cargo");
     fs::create_dir(&ancestor_cargo).unwrap();
     assert!(cargo_config_absent(&fixture, &home));
-    for config in [
-        ancestor_cargo.join("config.toml"),
-        home.join("config"),
-        fixture.parent().unwrap().join("Cargo.toml"),
+    for (path, contents) in [
+        (ancestor_cargo.join("config.toml"), "[build]\n"),
+        (home.join("config"), "[build]\n"),
+        (parent.join("Cargo.toml"), "[workspace]\nmembers = []\n"),
+        (
+            root.path().join("Cargo.toml"),
+            "[workspace]\nmembers = []\n",
+        ),
     ] {
-        fs::write(&config, "[target.x86_64-pc-windows-msvc]").unwrap();
-        assert!(!cargo_config_absent(&fixture, &home));
-        fs::remove_file(config).unwrap();
+        fs::write(&path, contents).unwrap();
+        assert!(!cargo_config_absent(&fixture, &home), "accepted {path:?}");
+        fs::remove_file(path).unwrap();
+        assert!(cargo_config_absent(&fixture, &home));
     }
 }
 
