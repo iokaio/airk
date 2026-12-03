@@ -4,7 +4,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import {
-    MANAGEMENT_OPERATIONS, MANAGEMENT_SCREENS, exportManagement, parseManagementMessage, resultSignals, type ManagementState, type NativeObservation,
+    MANAGEMENT_OPERATIONS, MANAGEMENT_SCREENS, exportManagement, parseManagementMessage, reviewedScoringStatus, resultSignals, type ManagementState, type NativeObservation,
 } from '../management/contracts';
 import { managementHtml } from '../management/webview';
 
@@ -27,7 +27,7 @@ test('management destinations cover every Preserve row with distinct titles', ()
     assert.ok(MANAGEMENT_OPERATIONS.service.includes('service.configure_resources'));
     assert.ok(MANAGEMENT_OPERATIONS.service.includes('service.allow_gpu'));
     assert.ok(MANAGEMENT_OPERATIONS.agents.includes('agents.settings_apply'));
-    assert.ok(MANAGEMENT_OPERATIONS.scoring.includes('arbiter.status'));
+    assert.deepEqual(MANAGEMENT_OPERATIONS.scoring, []);
 });
 
 test('management messages preserve exact inputs and reject unreviewed shapes', () => {
@@ -43,6 +43,35 @@ test('management messages preserve exact inputs and reject unreviewed shapes', (
     assert.deepEqual(parseManagementMessage({ type: 'open-guides' }), { type: 'open-guides' });
     assert.equal(parseManagementMessage({ type: 'open-guides', topic: '../project' }), undefined);
     assert.deepEqual(parseManagementMessage({ type: 'feedback' }), { type: 'feedback' });
+});
+
+test('scoring requests have fixed owner actions, exact revision, and no renderer-controlled path', () => {
+    const expectedRevision = 'absent';
+    const profileSha256 = 'b'.repeat(64);
+    const setting = { type: 'scoring-setting', setting: 'screen-context', enabled: false, expectedRevision };
+    const importModel = { type: 'scoring-acquisition', action: 'import', expectedRevision, profileSha256 };
+    assert.deepEqual(parseManagementMessage(setting), setting);
+    assert.deepEqual(parseManagementMessage({ ...setting, setting: 'search', enabled: true }), { ...setting, setting: 'search', enabled: true });
+    assert.deepEqual(parseManagementMessage(importModel), importModel);
+    for (const invalid of [
+        { ...setting, setting: 'other' },
+        { ...setting, expectedRevision: 'stale-or-malformed' },
+        { ...setting, enabled: 'false' },
+        { ...importModel, directory: '/forged' },
+        { ...importModel, action: 'initialize' },
+        { ...importModel, profileSha256: null },
+    ]) assert.equal(parseManagementMessage(invalid), undefined);
+});
+
+test('scoring write binding uses the newest successful exact owner status only', () => {
+    const status = { schema: 'airk.workbench.scoring-status/1', configuration_revision: 'a'.repeat(16),
+        search_enabled: false, screen_context_enabled: true, ordinary_retrieval: true,
+        target: 'x86_64-pc-windows-msvc', offer: null,
+        routes: [{ backend: 'd3d12', vendor: 'radeon', availability: 'unverified' }] };
+    const current: NativeObservation = { ...observation('status', 'workbench.scoring_status'), screen: 'scoring', output: status };
+    assert.deepEqual(reviewedScoringStatus([current]), status);
+    assert.equal(reviewedScoringStatus([current, { ...current, ok: false }]), undefined);
+    assert.equal(reviewedScoringStatus([{ ...current, output: { ...status, offer: 'forged' } }]), undefined);
 });
 
 test('result signals disclose coverage continuation and truncation without dropping raw data', () => {

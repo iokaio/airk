@@ -12,14 +12,12 @@ const { build } = require('esbuild');
 const { sharedAdminStylePlugin } = require('./scripts/build-explorer.cjs');
 const root = fileURLToPath(new URL('../../vscode/', import.meta.url));
 const nativeReads = JSON.parse(await readFile(new URL('../../../fixtures/split/ui_pilot/native_reads.json', import.meta.url), 'utf8'));
-// One explicit post-emission extension exercises forward-compatible retention.
-const stageStatus = {...JSON.parse(await readFile(new URL('../../../fixtures/split/arbiter/device_cases.json', import.meta.url), 'utf8')).cases.find(entry => entry.id === 'both_disabled_auto').status,future_native:{all:['retained']}};
 const usage = nativeReads.cases.find(entry => entry.name === 'usage_unknown_fields');
 const usageFailure = nativeReads.cases.find(entry => entry.name === 'usage_native_failure');
 let browser;
 before(async () => { if (browserAvailable) browser = await browserHarness(); });
 after(async () => { await browser?.close(); });
-test('real shared editor Service uses native port, explicit Arbiter enrollment/CAS and early401 without browser credentials',
+test('real shared editor Service uses native port, the scoring handoff and early401 without browser credentials',
   { skip: browserAvailable ? false : 'Chromium unavailable.' }, async () => {
     const bundle = await build({ absWorkingDir: root, stdin: { resolveDir: root, sourcefile: 'management-observation.tsx', contents: `
       import {h,render} from 'preact';import {SharedManagement} from './src/explorerWebview/sharedManagement';
@@ -30,19 +28,18 @@ test('real shared editor Service uses native port, explicit Arbiter enrollment/C
       window.replaceManagementEpoch=next=>{epoch=next;window.dispatchEvent(new MessageEvent('message',{data:{v:1,type:'state',state:{adminManagement:{epoch,available:true}}}}));show();};show();
     ` }, bundle: true, write: false, outdir: 'out/unused-dom-check', format: 'iife', platform: 'browser', jsx: 'automatic', jsxImportSource: 'preact',
       alias: { preact: `${root}/node_modules/preact` }, plugins: [sharedAdminStylePlugin()] });
-    await browser.evaluate(`window.requests=[];window.browserAuthTouches=0;window.holdArbiter=false;
+    await browser.evaluate(`window.requests=[];window.browserAuthTouches=0;window.holdResources=false;
       window.nativeUsage=${JSON.stringify(usage.i3)};window.nativeUsageFailure=${JSON.stringify(usageFailure.i3)};
       window.fetch=()=>{throw Error('Native management attempted HTTP');};
       Object.defineProperty(window,'sessionStorage',{get(){window.browserAuthTouches++;throw Error('Native management touched browser credentials');},configurable:true});
       history.replaceState=()=>{throw Error('Native embed attempted browser routing');};
-      window.arbiterStatus=${JSON.stringify(stageStatus)};
       window.hostReply=(message,data)=>queueMicrotask(()=>window.dispatchEvent(new MessageEvent('message',{data:{v:1,type:'result',requestId:message.requestId,ok:true,data}})));
       window.acquireVsCodeApi=()=>({getState:()=>undefined,setState:()=>{throw Error('Native capability persisted');},postMessage(message){
         window.requests.push(message);
         if(message.type==='admin.session')return window.hostReply(message,{epoch:message.epoch,serviceInstance:'c'.repeat(32),pending:[]});
         if(message.type==='admin.close'){window.hostReply(message,{epoch:message.epoch,closed:true});queueMicrotask(()=>window.replaceManagementEpoch(message.epoch+1));return;}
         if(message.type==='admin.call'){
-          if(window.holdArbiter){window.heldMessage=message;return;}
+          if(window.holdResources){window.heldMessage=message;return;}
           if(message.operation==='logs.recent'){
             const page={schema:1,records:[
               {schema:1,instance:'c'.repeat(32),job:'a'.repeat(64),project:'b'.repeat(64),kind:'job_failed',code:'selected_job',observed_unix_ms:1,count:1},
@@ -52,63 +49,26 @@ test('real shared editor Service uses native port, explicit Arbiter enrollment/C
           }
           if(message.operation==='usage.document'){const reply=message.payload.body.usage_document.read.report?window.nativeUsage:window.nativeUsageFailure;
             return window.hostReply(message,{epoch:message.epoch,current:true,reply:{httpStatus:reply.status,body:JSON.stringify(reply.body)}});}
-          if(message.operation==='arbiter.configure'){const request=message.payload.body.arbiter.request;const {stage,configuration}=request;window.arbiterStatus.configuration={...window.arbiterStatus.configuration,[stage]:structuredClone(configuration),revision:2};window.arbiterStatus[stage]={...window.arbiterStatus[stage],selected_model:configuration.selected_model,device_policy:configuration.device_policy,gpu_precision:configuration.gpu_precision};}
           const result={schema:'airk-admin/1',ok:true,operation:message.operation,result:message.operation==='catalog.page'
             ?{status:'catalog_page',page:{namespace:'e'.repeat(32),revision:1,items:[],continuation:null}}
-            :{status:'arbiter_device',observation:window.arbiterStatus}};
+            :{status:'resources'}};
           return window.hostReply(message,{epoch:message.epoch,current:true,reply:{httpStatus:200,body:JSON.stringify(result)}});
         }
       }});`);
     const css = bundle.outputFiles.find(file => file.path.endsWith('.css')).text;
     await browser.evaluate(`{const style=document.createElement('style');style.textContent=${JSON.stringify(css)};document.head.append(style);}`);
     await browser.evaluate(bundle.outputFiles.find(file => file.path.endsWith('.js')).text);
-    await browser.observed(`document.body.textContent.includes('Optional local models for Answer')`);
-    await browser.observed(`window.requests.some(message=>message.operation==='arbiter.status')&&window.requests.some(message=>message.operation==='service.resources')`);
+    await browser.observed(`document.body.textContent.includes('Check current resources')`);
+    await browser.observed(`window.requests.some(message=>message.operation==='service.resources')`);
     assert.equal(await browser.evaluate(`window.requests.filter(message=>message.type==='admin.session').length`),1);
-    assert.deepEqual(await browser.evaluate(`window.requests.filter(message=>message.type==='admin.call').map(message=>message.operation).sort()`),['arbiter.status','service.resources'],'opening the view reads current status without any mutation');
+    assert.deepEqual(await browser.evaluate(`window.requests.filter(message=>message.type==='admin.call').map(message=>message.operation).sort()`),['service.resources'],'opening the view reads current status without any mutation');
     assert.equal(await browser.evaluate(`document.querySelector('.airk-shared-management > details').open`),false);
     assert.equal(await browser.evaluate(`document.querySelector('.airk-shared-management > details code').textContent`),'c'.repeat(32));
     assert.equal(await browser.evaluate('document.querySelectorAll("nav").length'), 0, 'native consumer uses the owning Explorer navigation, without a nested browser shell');
     await browser.evaluate(`[...document.querySelectorAll('[aria-label="Runtime and models"] button')].find(button=>button.textContent==='Models').click()`);
-    await browser.observed(`[...document.querySelectorAll('button')].some(button=>button.textContent==='Refresh Arbiter status'&&!button.disabled)`);
-    await browser.observed(`document.body.textContent.includes(${JSON.stringify(stageStatus.focus.reason)})`);
-    assert.deepEqual(await browser.evaluate(`JSON.parse([...document.querySelectorAll('details')].find(detail=>detail.querySelector('summary')?.textContent==='Details and complete management outcome').querySelector('pre').textContent)`),{status:'arbiter_device',observation:stageStatus},'complete native status retains its explicit future-field control');
-    assert.equal(await browser.evaluate(`[...document.querySelectorAll('button')].filter(button=>['Focus','Arbiter'].some(stage=>button.textContent.startsWith('Download '+stage+' '))).length`),stageStatus.focus.models.concat(stageStatus.context.models).reduce((total,model)=>total+model.variants.length,0),'all native variants, including a genuinely empty roster, have exact download control coverage');
-    assert.equal(await browser.evaluate(`[...document.querySelectorAll('button')].filter(button=>['Focus','Arbiter'].some(stage=>button.textContent.startsWith('Download '+stage+' '))).every(button=>button.disabled)`),true);
-    assert.equal(await browser.evaluate(`document.querySelectorAll('input[type=radio][name="arbiter-focus-model"]').length`),2);
-    assert.equal(await browser.evaluate(`document.querySelectorAll('input[type=radio][name="arbiter-context-model"]').length`),2);
-    assert.deepEqual(await browser.evaluate(`[...document.querySelector('[aria-label="Focus device policy"]').options].map(option=>option.value)`),['auto','cpu']);
-    assert.deepEqual(await browser.evaluate(`[...document.querySelector('[aria-label="Focus GPU precision"]').options].map(option=>option.value)`),['auto']);
-    const nativeFocus=JSON.parse(await readFile(new URL('../../../fixtures/split/arbiter/device_cases.json',import.meta.url),'utf8')).cases.find(row=>row.id==='focus_cpu_local_candidate').status.focus;
-    const fp16Only=nativeFocus.models[0].variants.filter(variant=>variant.precision==='float16');
-    assert.equal(fp16Only.length,1);
-    await browser.evaluate(`window.arbiterStatus.focus.models[0].variants=${JSON.stringify(fp16Only)};
-      [...document.querySelectorAll('button')].find(button=>button.textContent==='Refresh Arbiter status').click();`);
-    await browser.observed(`document.querySelector('[aria-label="Focus GPU precision"]').options.length===2`);
-    assert.deepEqual(await browser.evaluate(`[...document.querySelector('[aria-label="Focus GPU precision"]').options].map(option=>option.value)`),['auto','fp16']);
-    assert.equal(await browser.evaluate(`document.querySelector('[aria-label="Focus"] input[type=checkbox]').checked`), false);
-    await browser.evaluate(`{const stage=document.querySelector('[aria-label="Focus"]');stage.querySelector('input[type=checkbox]').click();}`);
-    assert.equal(await browser.evaluate(`[...document.querySelectorAll('button')].find(button=>button.textContent==='Apply Focus choices').disabled`),true,'unqualified model cannot be enabled');
-    await browser.evaluate(`{const stage=document.querySelector('[aria-label="Focus"]');stage.querySelector('input[type=checkbox]').click();
-      const field=[...stage.querySelectorAll('label')].find(label=>label.textContent.includes('immutable index ID')).querySelector('input');field.value='idx_'+'d'.repeat(32);field.dispatchEvent(new Event('input',{bubbles:true}));
-      const task=[...stage.querySelectorAll('label')].find(label=>label.textContent.includes('Rank retrieved evidence')).querySelector('input');task.click();}`);
-    await browser.observed(`[...document.querySelectorAll('button')].some(button=>button.textContent==='Add explicit Focus enrollment to draft'&&!button.disabled)`);
-    await browser.evaluate(`[...document.querySelectorAll('button')].find(button=>button.textContent==='Add explicit Focus enrollment to draft').click()`);
-    await browser.observed(`document.querySelector('[aria-label="Focus"]').textContent.includes('idx_'+'d'.repeat(32))`);
-    await browser.evaluate(`{const stage=document.querySelector('[aria-label="Focus"]');[...stage.querySelectorAll('label')].find(label=>label.textContent.trim()==='Select Focus').querySelector('input').click();const device=document.querySelector('[aria-label="Focus device policy"]');device.value='cpu';device.dispatchEvent(new Event('change',{bubbles:true}));const precision=document.querySelector('[aria-label="Focus GPU precision"]');precision.value='fp16';precision.dispatchEvent(new Event('change',{bubbles:true}));}`);
-    await browser.observed(`document.querySelector('[aria-label="Focus device policy"]').value==='cpu'&&document.querySelector('[aria-label="Focus GPU precision"]').value==='fp16'`);
-    await browser.evaluate(`document.querySelector('[aria-label="Focus"] input[type=checkbox]').click()`);
-    assert.equal(await browser.evaluate(`[...document.querySelectorAll('button')].find(button=>button.textContent==='Apply Focus choices').disabled`),true,'off-stage model intent does not promote an unavailable model to enable admission');
-    await browser.evaluate(`document.querySelector('[aria-label="Focus"] input[type=checkbox]').click()`);
-    await browser.evaluate(`[...document.querySelectorAll('button')].find(button=>button.textContent==='Apply Focus choices').click()`);
-    await browser.observed(`window.requests.some(message=>message.operation==='arbiter.configure')`);
-    const saved = await browser.evaluate(`window.requests.find(message=>message.operation==='arbiter.configure').payload.body`);
-    assert.deepEqual(saved, { arbiter: { request: { operation: 'configure_device', stage:'focus', expected_revision:stageStatus.configuration.revision,
-      configuration:{...stageStatus.configuration.focus,enabled:false,selected_model:'focus',device_policy:'cpu',gpu_precision:'fp16',indexes:[{index_id:'idx_'+'d'.repeat(32),tasks:['airk.focus_rank.v1']}]} } } });
-    assert.deepEqual(await browser.evaluate('window.arbiterStatus.configuration.context'),stageStatus.configuration.context,'Focus changes preserve Context independently');
+    await browser.observed(`document.body.textContent.includes('Open Local scoring status in AIRK Management (v2).')`);
+    assert.equal(await browser.evaluate(`window.requests.some(message=>message.operation?.startsWith('arbiter.')||message.operation==='workbench.scoring_status')`),false);
     assert.equal(await browser.evaluate('window.browserAuthTouches'),0);
-    await browser.observed(`document.body.textContent.includes('"revision": 2')`);
-    assert.deepEqual(await browser.evaluate(`JSON.parse([...document.querySelectorAll('details')].find(detail=>detail.querySelector('summary')?.textContent==='Details and complete management outcome').querySelector('pre').textContent)`),{status:'arbiter_device',observation:await browser.evaluate('window.arbiterStatus')},'complete CAS response retains every original status field including future_native');
     await browser.evaluate(`window.navigateManagement('index-library',{link:{page:'index-library',folder:'/work/selected'},serial:1})`);
     await browser.observed(`document.querySelector('[aria-label="Index library views"]')`);
     await browser.observed(`[...document.querySelectorAll('label')].some(label=>label.textContent.includes('Primary root (the folder to index)')&&label.querySelector('input')?.value==='/work/selected')`);
@@ -150,9 +110,9 @@ test('real shared editor Service uses native port, explicit Arbiter enrollment/C
     await browser.observed(`document.body.textContent.includes('management connection ended')`);
     assert.equal(await browser.evaluate(`window.requests.filter(message=>message.type==='admin.session').length`), 1, 'close never automatically recaptures a replacement');
     await browser.evaluate(`[...document.querySelectorAll('button')].find(button=>button.textContent==='Open native management').click()`);
-    await browser.observed(`window.requests.filter(message=>message.type==='admin.session').length===2&&document.body.textContent.includes('Optional local models for Answer')`);
-    await browser.observed(`[...document.querySelectorAll('button')].some(button=>button.textContent==='Refresh Arbiter status'&&!button.disabled)`);
-    await browser.evaluate(`window.holdArbiter=true;[...document.querySelectorAll('button')].find(button=>button.textContent==='Refresh Arbiter status').click();`);
+    await browser.observed(`window.requests.filter(message=>message.type==='admin.session').length===2&&document.body.textContent.includes('Check current resources')`);
+    await browser.observed(`[...document.querySelectorAll('button')].some(button=>button.textContent==='Refresh resources'&&!button.disabled)`);
+    await browser.evaluate(`window.holdResources=true;[...document.querySelectorAll('button')].find(button=>button.textContent==='Refresh resources').click();`);
     await browser.observed('window.heldMessage');
     await browser.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:{v:1,type:'admin.ended',epoch:9,status:401}}))`);
     assert.equal(await browser.evaluate(`document.body.textContent.includes('management connection ended')`), false, 'old epoch401 cannot end the explicitly reopened context');

@@ -116,7 +116,6 @@ COPY fixtures/split/arbiter/native_focus_request.json ./fixtures/split/arbiter/n
 COPY fixtures/split/i2/transport_budget.json ./fixtures/split/i2/transport_budget.json
 COPY packages/admin/src/dataRootDefault.ts ./packages/admin/src/dataRootDefault.ts
 COPY fixtures/split/arbiter/combined_answer_cases.json ./fixtures/split/arbiter/combined_answer_cases.json
-COPY packages/admin/src/arbiter.tsx ./packages/admin/src/arbiter.tsx
 COPY packages/admin/src/preparedActions.tsx ./packages/admin/src/preparedActions.tsx
 COPY packages/admin/src/preparedMutations.ts ./packages/admin/src/preparedMutations.ts
 COPY packages/ui/src/usagePresentation.ts ./packages/ui/src/usagePresentation.ts

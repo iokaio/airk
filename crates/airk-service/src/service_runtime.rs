@@ -920,7 +920,7 @@ fn canonical_control(
                         Err(error) => arbiter::failure(error),
                     },
                     None => ControlResponse::Failure {
-                        code: "arbiter_catalog_required".into(),
+                        code: "scoring_profile_retired".into(),
                     },
                 }
             }
@@ -935,7 +935,7 @@ fn canonical_control(
                     Err(error) => arbiter::failure(error),
                 },
                 None => ControlResponse::Failure {
-                    code: "arbiter_catalog_required".into(),
+                    code: "scoring_profile_retired".into(),
                 },
             },
             ControlMethod::Arbiter { request } => match &state.arbiter {
@@ -949,7 +949,7 @@ fn canonical_control(
                     Err(error) => arbiter::failure(error),
                 },
                 None => ControlResponse::Failure {
-                    code: "arbiter_catalog_required".into(),
+                    code: "scoring_profile_retired".into(),
                 },
             },
             ControlMethod::ArbiterImport { request } => match &state.arbiter {
@@ -960,7 +960,7 @@ fn canonical_control(
                     Err(error) => arbiter::failure(error),
                 },
                 None => ControlResponse::Failure {
-                    code: "arbiter_catalog_required".into(),
+                    code: "scoring_profile_retired".into(),
                 },
             },
             ControlMethod::ArbiterDeviceRead {
@@ -992,8 +992,16 @@ fn canonical_control(
                     },
                     Err(error) => arbiter::failure(error),
                 },
-                None => ControlResponse::Failure {
-                    code: "arbiter_catalog_required".into(),
+                None => match workbench_scoring::ordinary_application(
+                    &state,
+                    worker,
+                    authority,
+                    publication,
+                ) {
+                    Ok(application) => ControlResponse::ArbiterApplication {
+                        application: Box::new(application),
+                    },
+                    Err(error) => arbiter::failure(error),
                 },
             },
             ControlMethod::ArbiterFocusApplication {
@@ -1007,9 +1015,7 @@ fn canonical_control(
                     },
                     Err(error) => arbiter::failure(error),
                 },
-                None => ControlResponse::Failure {
-                    code: "arbiter_catalog_required".into(),
-                },
+                None => ControlResponse::ArbiterFocusApplication { application: None },
             },
             ControlMethod::ArbiterFocusRank { request }
             | ControlMethod::ArbiterResidentFocusRank { request } => match &state.arbiter {
@@ -1881,11 +1887,10 @@ async fn serve_owned(
             .with_selection_reader(admin_selection_reader(reader_state.clone())),
         None => admin,
     };
-    let arbiter = match owner_factory {
-        OwnerFactory::Product => catalog_gate
-            .clone()
-            .map(|gate| arbiter::Owner::new(_ownership.clone(), gate))
-            .transpose()?,
+    let arbiter: Option<arbiter::Owner> = match owner_factory {
+        // Product scoring has its own owner and never opens predecessor
+        // profile configuration, assets, or runtime state.
+        OwnerFactory::Product => None,
         #[cfg(all(feature = "local-inference", feature = "test-support"))]
         OwnerFactory::Evaluation(factory, _) => {
             let gate = catalog_gate.clone().ok_or_else(|| {

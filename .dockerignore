@@ -241,7 +241,6 @@ packages/vscode/src/test/fixtures/**
 !packages/admin/src/api.ts
 !packages/admin/src/app.css
 !packages/admin/src/app.tsx
-!packages/admin/src/arbiter.tsx
 !packages/admin/src/bundledHelp.tsx
 !packages/admin/src/catalogRequests.ts
 !packages/admin/src/concurrencyNote.tsx

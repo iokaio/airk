@@ -6618,8 +6618,7 @@ fn compare_context_envelopes(
     Ok(())
 }
 #[tokio::test]
-async fn current_answer_single_index_preserves_complete_pipe_cli_and_https_mcp_results()
--> Result<()> {
+async fn ordinary_answer_preserves_native_parity_and_public_tool_admission() -> Result<()> {
     let f = Fixture::new(true)?;
     let _service = f.start().await?;
     let window = f
@@ -6630,6 +6629,11 @@ async fn current_answer_single_index_preserves_complete_pipe_cli_and_https_mcp_r
         .await?;
     let (_budget, arguments) = current_answer_request()?;
     let reference = context_pipe_once(&f, window.tool_selection(), &arguments).await?;
+    let ordinary = answer_body(&reference)?;
+    assert_eq!(ordinary["decision_log"]["focus_calls"], 0);
+    assert_eq!(ordinary["decision_log"]["card_calls"], 0);
+    assert_eq!(ordinary["applications"][0]["availability"], "disabled");
+    assert!(ordinary["applications"][0]["profile"].is_null());
     let text = arguments.to_string();
     let (code, stdout, stderr) = airkctl_routed(
         &f,
@@ -6649,8 +6653,8 @@ async fn current_answer_single_index_preserves_complete_pipe_cli_and_https_mcp_r
         &arguments,
         None,
     )?;
-    // U110: HTTPS MCP names the one index per call (read whole) on the open
-    // path; it compares with the same open read through the pipe.
+    // The explicit open read remains native. Public MCP no longer exposes
+    // the predecessor gather_context tool.
     let open_reference = context_pipe_once(
         &f,
         open_selection(&[&f.indexes[0].to_string()], &[]),
@@ -6667,13 +6671,14 @@ async fn current_answer_single_index_preserves_complete_pipe_cli_and_https_mcp_r
         reply.get("error").is_none(),
         "MCP Answer failed without replay: {reply}"
     );
-    assert_context_envelopes(
-        "current Answer single HTTPS MCP",
-        &open_reference,
-        &reply["result"],
-        &arguments,
-        Some(&mcp.negotiated_protocol),
-    )?;
+    assert_eq!(
+        answer_body(&open_reference)?["decision_log"]["card_calls"],
+        0
+    );
+    assert_eq!(
+        reply["result"]["structuredContent"]["error"]["code"],
+        "UNKNOWN_TOOL"
+    );
     f.assert_sources_unchanged()
 }
 
@@ -8183,6 +8188,123 @@ async fn workbench_scoring_cli_preserves_status_and_enforces_acquisition_binding
     }
     Ok(())
 }
+#[tokio::test]
+async fn scoring_intents_preserve_ordinary_search_without_a_model_or_predecessor_state()
+-> Result<()> {
+    use airk_core::{
+        agent_assist::settings::{SettingChange, SettingsApply},
+        workbench_scoring::{CONTEXT_KEY, Request, SEARCH_KEY, Status},
+    };
+
+    let fixture = Fixture::new(true)?;
+    let predecessor = fixture.control.join("arbiter-v3");
+    fs::create_dir(&predecessor)?;
+    let settings_path = predecessor.join("configuration.json");
+    let predecessor_bytes = b"intentionally invalid predecessor data";
+    fs::write(&settings_path, predecessor_bytes)?;
+    let _service = fixture.start().await?;
+
+    let read_status = || async {
+        let (code, stdout, stderr) =
+            airkctl_full(&fixture, &["workbench", "scoring", "status"]).await?;
+        ensure!(code == 0, "{stderr}");
+        let status: Status = serde_json::from_str(&stdout)?;
+        assert!(status.ordinary_retrieval);
+        assert!(status.offer.is_none());
+        Ok::<_, anyhow::Error>(status)
+    };
+    let read_search = || async {
+        let args = r#"{"query":"boundaryneedle","mode":"lexical","limit":8}"#;
+        let index = fixture.indexes[0].to_string();
+        let (code, stdout, stderr) = airkctl_full(
+            &fixture,
+            &[
+                "workbench",
+                "search",
+                "--index",
+                &index,
+                "--args",
+                args,
+                "--json",
+            ],
+        )
+        .await?;
+        ensure!(code == 0, "{stderr}");
+        let result = body(&serde_json::from_str::<Value>(&stdout)?)?;
+        assert!(
+            result.to_string().contains("Original isolated source"),
+            "{result}"
+        );
+        assert!(result.get("focus").is_none_or(Value::is_null), "{result}");
+        Ok::<_, anyhow::Error>(result)
+    };
+    let old = airk_cli::service_runtime::request(
+        &fixture.control,
+        ControlMethod::Arbiter {
+            request: airk_core::arbiter::ManagementRequest::StatusDevice,
+        },
+    )
+    .await?;
+    assert!(matches!(old, ControlResponse::Failure { code } if code == "scoring_profile_retired"));
+    let initial = read_status().await?;
+    assert!(!initial.search_enabled && !initial.screen_context_enabled);
+    let expected = read_search().await?;
+    let mut revision = initial.configuration_revision;
+    for (key, value, search, context) in [
+        (SEARCH_KEY, true, true, false),
+        (CONTEXT_KEY, true, true, true),
+        (SEARCH_KEY, false, false, true),
+    ] {
+        let response = airk_cli::service_runtime::request(
+            &fixture.control,
+            ControlMethod::AgentSettingsApplyOwner {
+                request: SettingsApply {
+                    expected_revision: revision,
+                    section: String::new(),
+                    changes: vec![SettingChange {
+                        key: key.into(),
+                        value: Some(json!(value)),
+                    }],
+                    restore_all: false,
+                    remove_section: false,
+                },
+            },
+        )
+        .await?;
+        let ControlResponse::AgentSettings { document } = response else {
+            anyhow::bail!(
+                "scoring settings apply failed: {}",
+                serde_json::to_string(&response)?
+            );
+        };
+        let observed = read_status().await?;
+        assert_eq!(
+            (observed.search_enabled, observed.screen_context_enabled),
+            (search, context)
+        );
+        assert_eq!(observed.configuration_revision, document.revision);
+        assert_parity(
+            "model-absent ordinary Search",
+            &expected,
+            &read_search().await?,
+        )?;
+        revision = document.revision;
+    }
+    let owner_status = airk_cli::service_runtime::request(
+        &fixture.control,
+        ControlMethod::WorkbenchScoring {
+            request: Request::Status,
+        },
+    )
+    .await?;
+    assert!(
+        matches!(owner_status, ControlResponse::WorkbenchScoring { scoring }
+        if !scoring.search_enabled && scoring.screen_context_enabled && scoring.ordinary_retrieval)
+    );
+    assert_eq!(fs::read(settings_path)?, predecessor_bytes);
+    fixture.assert_sources_unchanged()
+}
+
 #[tokio::test]
 async fn workbench_settings_owner_pipe_preserves_admin_boundary() -> Result<()> {
     use airk_core::agent_assist::settings::{SettingChange, SettingsApply, SettingsDocument};

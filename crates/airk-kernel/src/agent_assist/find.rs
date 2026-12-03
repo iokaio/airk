@@ -428,23 +428,14 @@ impl Kernel {
                         },
                     });
                 }
-                // Role weights (only when changed from the defaults), then the local model
-                // (`model.find`), reorder the text matches; definitions and uses keep their places.
+                // Changed role weights reorder text matches while definitions
+                // and uses keep their places.
                 let text = &mut found[before_text..];
                 if settings.weights_changed() {
                     text.sort_by(|a, b| {
                         settings
                             .role_weight(b.result.role)
                             .total_cmp(&settings.role_weight(a.result.role))
-                    });
-                }
-                if settings.model_find
-                    && let Some(rank) = self.model_rank(query, text.len(), deadline)
-                {
-                    text.sort_by_key(|f| {
-                        rank.get(f.result.path.as_str())
-                            .copied()
-                            .unwrap_or(usize::MAX)
                     });
                 }
             } else {

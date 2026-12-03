@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ErrorLine } from '../generated/i2';
+import type { WorkbenchScoringStatus } from '../generated/i3';
 import type { Operation } from '../adminUiContract';
 
 export const MANAGEMENT_VIEW_ID = 'airk.management.v2';
@@ -31,7 +32,7 @@ export const MANAGEMENT_OPERATIONS: Readonly<Record<ManagementScreen, readonly O
         'service.login_startup_status', 'service.login_startup_install', 'service.login_startup_uninstall'],
     workspace: [],
     agents: ['agents.endpoint', 'agents.settings', 'agents.settings_apply', 'tools.catalog'],
-    records: [], scoring: ['arbiter.status', 'arbiter.initialize', 'arbiter.configure', 'arbiter.provision', 'arbiter.cancel', 'arbiter.remove', 'arbiter.recover'],
+    records: [], scoring: [],
     help: ['tools.catalog', 'search.call'],
 };
 
@@ -40,7 +41,6 @@ export const MUTATING_OPERATIONS = new Set<Operation>([
     'catalog.source_draft', 'catalog.source_resolve', 'catalog.split_draft', 'catalog.split_apply', 'catalog.split_recover',
     'catalog.policy_resume', 'jobs.retry', 'jobs.cancel', 'service.stop', 'service.restart', 'storage.purge_plan', 'storage.purge',
     'recovery.plan_create', 'service.login_startup_install', 'service.login_startup_uninstall', 'agents.settings_apply',
-    'arbiter.initialize', 'arbiter.configure', 'arbiter.migrate', 'arbiter.provision', 'arbiter.cancel', 'arbiter.remove', 'arbiter.recover',
 ]);
 
 export interface ResultSignals {
@@ -83,6 +83,15 @@ export interface ManagementState {
     readonly workspaceChoices: readonly WorkspaceChoice[];
     readonly workspaceFolders: readonly string[];
 }
+export const SCORING_KEYS = {
+    search: 'workbench.scoring.search',
+    'screen-context': 'workbench.scoring.screenContext',
+} as const;
+export const SCORING_ACTIONS = ['provision', 'import', 'cancel', 'recover', 'remove'] as const;
+export type ScoringSetting = keyof typeof SCORING_KEYS;
+export type ScoringAction = (typeof SCORING_ACTIONS)[number];
+export type ScoringChange = Extract<ManagementMessage, { type: 'scoring-setting' | 'scoring-acquisition' }>;
+
 export type ManagementMessage =
     | { readonly type: 'ready' }
     | { readonly type: 'screen'; readonly screen: ManagementScreen }
@@ -94,6 +103,8 @@ export type ManagementMessage =
     | { readonly type: 'agent-disconnect' }
     | { readonly type: 'record-settings'; readonly recordClass: string; readonly expectedRevision: string; readonly capture?: string; readonly retention?: string }
     | { readonly type: 'record-disclosure'; readonly enabled: boolean }
+    | { readonly type: 'scoring-setting'; readonly setting: ScoringSetting; readonly expectedRevision: string; readonly enabled: boolean }
+    | { readonly type: 'scoring-acquisition'; readonly action: ScoringAction; readonly expectedRevision: string; readonly profileSha256: string }
     | { readonly type: 'help'; readonly topic: string }
     | { readonly type: 'open-guides' }
     | { readonly type: 'feedback' }
@@ -108,7 +119,7 @@ const jsonBytes = (value: unknown): number => { try { return Buffer.byteLength(J
 export function parseManagementMessage(value: unknown): ManagementMessage | undefined {
     const row = rec(value);
     if (!row || !Object.keys(row).every(key => ['type', 'screen', 'operation', 'body', 'indexIds', 'projectIds', 'client', 'project',
-        'recordClass', 'expectedRevision', 'capture', 'retention', 'enabled', 'topic', 'selected'].includes(key))) return undefined;
+        'recordClass', 'expectedRevision', 'capture', 'retention', 'enabled', 'topic', 'selected', 'setting', 'action', 'profileSha256'].includes(key))) return undefined;
     if (row.type === 'ready' || row.type === 'refresh' || row.type === 'agent-repair' || row.type === 'agent-disconnect' || row.type === 'service-command' || row.type === 'open-guides' || row.type === 'feedback') return Object.keys(row).length === 1 ? { type: row.type } : undefined;
     if (row.type === 'screen') { const screen = screenOf(row.screen); return screen && Object.keys(row).length === 2 ? { type: 'screen', screen } : undefined; }
     if (row.type === 'native') {
@@ -131,10 +142,33 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
         return { type: 'record-settings', recordClass: row.recordClass, expectedRevision: row.expectedRevision, ...(row.capture ? { capture: row.capture } : {}), ...(row.retention ? { retention: row.retention } : {}) } as ManagementMessage;
     }
     if (row.type === 'record-disclosure') return typeof row.enabled === 'boolean' ? { type: 'record-disclosure', enabled: row.enabled } : undefined;
+    if (row.type === 'scoring-setting' || row.type === 'scoring-acquisition') {
+        if (Object.keys(row).length !== 4 || typeof row.expectedRevision !== 'string'
+            || !/^(?:absent|[a-f0-9]{16})$/.test(row.expectedRevision)) return undefined;
+        if (row.type === 'scoring-setting') {
+            if ((row.setting !== 'search' && row.setting !== 'screen-context') || typeof row.enabled !== 'boolean') return undefined;
+            return { type: row.type, setting: row.setting, expectedRevision: row.expectedRevision, enabled: row.enabled };
+        }
+        const action = SCORING_ACTIONS.find(action => action === row.action);
+        if (!action || typeof row.profileSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(row.profileSha256)) return undefined;
+        return { type: row.type, action, expectedRevision: row.expectedRevision, profileSha256: row.profileSha256 };
+    }
     if (row.type === 'help') return typeof row.topic === 'string' && row.topic.length <= 256 ? { type: 'help', topic: row.topic.trim() } : undefined;
     if (row.type === 'copy' || row.type === 'save') return Array.isArray(row.selected) && row.selected.length <= 256
         && row.selected.every(id => typeof id === 'string' && /^[a-zA-Z0-9_.-]{1,160}$/.test(id)) ? { type: row.type, selected: row.selected as string[] } : undefined;
     return undefined;
+}
+
+export function reviewedScoringStatus(observations: readonly NativeObservation[]): WorkbenchScoringStatus | undefined {
+    const observation = [...observations].reverse().find(item => item.screen === 'scoring' && item.operation === 'workbench.scoring_status');
+    if (!observation?.ok) return undefined;
+    const status = rec(observation.output);
+    if (status?.schema !== 'airk.workbench.scoring-status/1'
+        || typeof status.configuration_revision !== 'string' || !/^(?:absent|[a-f0-9]{16})$/.test(status.configuration_revision)
+        || (status.offer !== null && (typeof status.offer !== 'string' || !/^[a-f0-9]{64}$/.test(status.offer)))
+        || typeof status.search_enabled !== 'boolean' || typeof status.screen_context_enabled !== 'boolean'
+        || typeof status.ordinary_retrieval !== 'boolean' || !Array.isArray(status.routes)) return undefined;
+    return status as WorkbenchScoringStatus;
 }
 
 export function resultSignals(value: unknown): ResultSignals {

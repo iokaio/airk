@@ -15,7 +15,7 @@ test('actual shared management bundles the same presentation with exactly one co
   const inputs = Object.keys(bundle.metafile.inputs).map(input => input.replaceAll('\\', '/'));
   assert.equal(inputs.includes('../admin/src/app.tsx'), false, 'the browser application shell stays outside Explorer');
   assert.ok(inputs.includes('../admin/src/indexLibrary.tsx'));
-  assert.ok(inputs.includes('../admin/src/arbiter.tsx'));
+  assert.equal(inputs.includes('../admin/src/arbiter.tsx'), false, 'predecessor model management is outside the bundle');
   assert.ok(inputs.includes('../ui/src/management.ts'));
   assert.equal(inputs.filter(input => input.endsWith('/preact/dist/preact.module.js')).length, 1);
   assert.equal(inputs.some(input => input.includes('../admin/node_modules/preact')), false);

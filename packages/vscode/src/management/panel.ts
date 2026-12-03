@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as vscode from 'vscode';
 import { randomBytes } from 'node:crypto';
+import { isAbsolute } from 'node:path';
 import type { Airkctl } from '../airkctl';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import {
     MANAGEMENT_VIEW_ID, MANAGEMENT_OPERATIONS, MAX_MANAGEMENT_COPY_BYTES, MUTATING_OPERATIONS, exportManagement,
-    parseManagementMessage, type ManagementMessage, type ManagementScreen, type ManagementState, type NativeObservation,
+    parseManagementMessage, reviewedScoringStatus, type ScoringChange, type ManagementMessage, type ManagementScreen, type ManagementState, type NativeObservation,
 } from './contracts';
 import { ManagementNative } from './native';
 import { managementHtml } from './webview';
@@ -18,6 +19,7 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
     private editor?: vscode.WebviewPanel;
     private disposed = false;
     private generation = 0;
+    private scoringChangeInProgress = false;
     private state: ManagementState = {
         screen: 'indexes', ready: { trusted: vscode.workspace.isTrusted, nativeEnabled: false, service: 'not_observed' }, busy: false,
         observations: [], workspaceChoices: [], workspaceFolders: [],
@@ -100,11 +102,60 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
                 : 'Restrict saved record full text to the owner channels?', { modal: true }, message.enabled ? 'Allow full text locally' : 'Restrict full text');
             if (answer) await this.append(this.native.recordDisclosure(message.enabled));
         }
+        if (message.type === 'scoring-setting' || message.type === 'scoring-acquisition') { await this.changeScoring(message); return; }
         if (message.type === 'open-guides') {
             await vscode.commands.executeCommand('airk.explorer.open', 'help?focus=workbench-open-help');
             return;
         }
         if (message.type === 'help') await this.append(this.native.help(message.topic));
+    }
+
+    private async changeScoring(message: ScoringChange): Promise<void> {
+        const generation = this.generation;
+        const admitted = () => {
+            const current = this.native.readiness();
+            const status = reviewedScoringStatus(this.state.observations);
+            return !this.disposed && generation === this.generation && this.state.screen === 'scoring'
+                && current.trusted && current.nativeEnabled && current.service === 'ready'
+                && status?.configuration_revision === message.expectedRevision
+                && (message.type === 'scoring-setting' || status.offer === message.profileSha256);
+        };
+        if (this.scoringChangeInProgress || this.state.busy || !admitted()) {
+            void vscode.window.showWarningMessage('Refresh local scoring status before making another change.');
+            return;
+        }
+        this.scoringChangeInProgress = true;
+        try {
+            let directory: string | undefined;
+            if (message.type === 'scoring-acquisition' && message.action === 'import') {
+                const [folder] = await vscode.window.showOpenDialog({
+                    title: 'Choose the local scoring profile directory',
+                    canSelectFiles: false, canSelectFolders: true, canSelectMany: false,
+                }) ?? [];
+                if (!folder || folder.scheme !== 'file' || !isAbsolute(folder.fsPath)) return;
+                directory = folder.fsPath;
+            }
+            const action = message.type === 'scoring-setting'
+                ? (message.enabled ? 'Enable ' : 'Disable ') + (message.setting === 'search' ? 'search reranking' : 'screen-context selection')
+                : message.action + ' scoring model ' + message.profileSha256 + (directory ? ' from ' + directory : '');
+            const answer = await vscode.window.showWarningMessage(
+                action + '? This changes the local AIRK Service.', { modal: true }, 'Apply reviewed change');
+            if (answer !== 'Apply reviewed change' || !admitted()) return;
+            const receipt = await this.native.changeScoring(message, directory);
+            const status = await this.native.scoringStatus();
+            if (!this.disposed) {
+                // A screen switch must never replay the mutation. Keep its
+                // receipt alongside the fresh status if the scoring screen is still open.
+                if (this.state.screen === 'scoring') {
+                    this.state = { ...this.state, observations: [...this.state.observations, receipt, status] };
+                    this.sendAll();
+                }
+                if (!receipt.ok) void vscode.window.showErrorMessage(receipt.error ?? 'The scoring change was not confirmed.');
+                else if (this.state.screen !== 'scoring') void vscode.window.showInformationMessage('AIRK Service confirmed the scoring change.');
+            }
+        } finally {
+            this.scoringChangeInProgress = false;
+        }
     }
 
     private async select(screen: ManagementScreen): Promise<void> {

@@ -59,6 +59,43 @@ fn enabled(settings: &SettingsDocument, key: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Bind the ordinary Answer lane to the worker's existing scoped authority.
+/// This is a fixed no-model application. The configuration revision stays
+/// constant while no profile is admitted, even if a scoring intent changes.
+pub(super) fn ordinary_application(
+    state: &super::State,
+    worker: airk_core::service::WorkerIdentity,
+    authority: airk_core::service::ScopedReadRef,
+    publication: airk_core::evidence::RevisionEnvelope,
+) -> anyhow::Result<airk_core::arbiter::IndexApplication> {
+    use airk_core::{
+        arbiter::{Availability, IndexApplication, ScopeBinding},
+        scoped_reads::ScopeReadRefused,
+    };
+
+    let gate = state.catalog_gate.as_ref().ok_or(ScopeReadRefused)?;
+    let clock = gate.catalog_clock().ok_or(ScopeReadRefused)?;
+    let ticket = gate
+        .capture_current_issue(clock.namespace, clock.revision)
+        .map_err(|_| ScopeReadRefused)?;
+    let installation =
+        airk_endpoint::http_endpoint::installation_binding(&state.control_root, clock.namespace)?;
+    gate.with_scope_issue(ticket, worker, authority, || IndexApplication {
+        scope: ScopeBinding {
+            installation: installation.installation,
+            catalog: clock.namespace,
+            index_id: authority.index_id,
+            authorization: authority.fingerprint,
+            configuration_revision: 1,
+            publication,
+        },
+        profile: None,
+        availability: Availability::Disabled,
+        reason: "Ordinary retrieval is available. No local scoring profile was applied.".into(),
+    })
+    .map_err(|_| ScopeReadRefused.into())
+}
+
 pub(super) fn response(request: Request, owner_channel: bool) -> ControlResponse {
     let failure = |code: &str| ControlResponse::Failure { code: code.into() };
     let binding = request.owner_binding();

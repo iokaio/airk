@@ -9,7 +9,7 @@ import type { AdminUiObservation, AdminUiRequest, Operation } from '../adminUiCo
 import type { ErrorLine } from '../generated/i2';
 import {
     MANAGEMENT_OPERATIONS, type ManagementReadiness, type ManagementScreen, type NativeObservation,
-    type WorkspaceChoice, resultSignals,
+    type WorkspaceChoice, resultSignals, SCORING_KEYS, type ScoringChange,
 } from './contracts';
 
 export interface ManagementNativeDependencies {
@@ -80,10 +80,10 @@ export class ManagementNative implements vscode.Disposable {
         }
     }
 
-    private async command(screen: ManagementScreen, operation: string, argv: readonly string[]): Promise<NativeObservation> {
-        const input = { argv: [...argv, '--output', 'json'] };
+    private async command(screen: ManagementScreen, operation: string, argv: readonly string[], owner?: { input?: string }): Promise<NativeObservation> {
+        const input = { argv: [...argv, '--output', 'json'], ...(owner?.input === undefined ? {} : { stdin: owner.input }) };
         try {
-            const output = await this.deps.airkctl.session.json(argv);
+            const output = owner ? await this.deps.airkctl.oneShotJson(argv, owner) : await this.deps.airkctl.session.json(argv);
             return this.observation(screen, operation, input, output, null, true);
         } catch (error) {
             const commandError = error as { code?: string; result?: { stdout?: string; stderr?: string; error?: ErrorLine }; message?: string };
@@ -137,7 +137,7 @@ export class ManagementNative implements vscode.Disposable {
             () => this.command(screen, 'agents.list', ['agents', 'list', ...folders.flatMap(folder => ['--project', folder])]),
             () => this.adminCall(screen, 'agents.settings', { agent_settings: { section: '' } }));
         if (screen === 'records') calls.push(() => this.command(screen, 'workbench.records.settings', ['workbench', 'records', 'settings', 'show']));
-        if (screen === 'scoring') calls.push(() => this.adminCall(screen, 'arbiter.status', { arbiter: { request: { operation: 'status_device' } } }));
+        if (screen === 'scoring') calls.push(() => this.scoringStatus());
         if (screen === 'help') {
             const local = { title: 'AIRK Workbench Help', screens: ['Indexes and sources', 'Jobs and logs', 'Service and recovery',
                 'Workspace switching', 'Agent connect and repair', 'Record settings', 'Local scoring status'], note: 'This bundled screen guide is available before AIRK Service setup. Native tool and command topics remain available from the exact airk_help response when the service is ready.' };
@@ -153,6 +153,23 @@ export class ManagementNative implements vscode.Disposable {
     }
 
     call(screen: ManagementScreen, operation: Operation, body: unknown): Promise<NativeObservation> { return this.adminCall(screen, operation, body); }
+
+    scoringStatus(): Promise<NativeObservation> {
+        return this.command('scoring', 'workbench.scoring_status', ['workbench', 'scoring', 'status'], {});
+    }
+
+    changeScoring(message: ScoringChange, directory?: string): Promise<NativeObservation> {
+        if (message.type === 'scoring-setting') {
+            const input = JSON.stringify({
+                expected_revision: message.expectedRevision,
+                changes: [{ key: SCORING_KEYS[message.setting], value: message.enabled }],
+            });
+            return this.command('scoring', 'agents.settings_apply', ['agents', 'settings-apply'], { input });
+        }
+        return this.command('scoring', 'workbench.scoring.' + message.action, ['workbench', 'scoring', message.action,
+            '--expected-revision', message.expectedRevision, '--profile-sha256', message.profileSha256,
+            ...(directory ? [directory] : [])], {});
+    }
 
     async applyWorkspace(indexIds: readonly string[], projectIds: readonly string[]): Promise<NativeObservation> {
         try {

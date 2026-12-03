@@ -69,13 +69,51 @@ function addNativeControls(root) {
     select.setAttribute('aria-label', 'Native management operation'); body.setAttribute('aria-label', 'Complete native request body');
     for (const operation of operations[state.screen] ?? []) { const option = document.createElement('option'); option.value = operation; option.textContent = operation; select.append(option); }
     body.value = '{}';
-    const run = button(state.screen === 'indexes' || state.screen === 'service' || state.screen === 'scoring' ? 'Review and run native request' : 'Run native request', () => {
+    const run = button(state.screen === 'indexes' || state.screen === 'service' ? 'Review and run native request' : 'Run native request', () => {
         try { const value = JSON.parse(body.value); vscode.postMessage({ type: 'native', operation: select.value, body: value }); }
         catch { body.setCustomValidity('Enter valid JSON.'); body.reportValidity(); setTimeout(() => body.setCustomValidity(''), 2000); }
     });
     const actions = text('div', '', 'actions'); actions.append(field('Operation', select), run);
     details.append(summary, text('p', 'The exact JSON body is sent unchanged through the verified owner session. Mutations require review. Unknown outcomes are retained and are never automatically replayed.', 'muted'), actions, field('Request body (JSON)', body));
     root.append(details);
+}
+function addScoringControls(root) {
+    const observation = [...state.observations].reverse().find(item => item.operation === 'workbench.scoring_status');
+    const status = observation?.ok && observation.output;
+    if (status?.schema !== 'airk.workbench.scoring-status/1') return;
+
+    const card = text('section', '', 'card');
+    card.append(text('h2', 'Local scoring'),
+        text('p', status.offer ? 'Scoring model offer: ' + status.offer : 'No scoring model is available.'),
+        text('p', 'Target: ' + (status.target ?? 'unavailable')));
+    if (status.ordinary_retrieval) card.append(text('p', 'Ordinary retrieval is available.'));
+    if (status.routes.length) {
+        const routes = document.createElement('ul');
+        for (const route of status.routes) routes.append(text('li', route.vendor + ' · ' + route.backend + ' · ' + route.availability));
+        card.append(routes);
+    }
+    const choices = [['search', 'Search reranking', status.search_enabled], ['screen-context', 'Screen-context selection', status.screen_context_enabled]];
+    for (const [setting, label, enabled] of choices) {
+        const row = text('p', label + (enabled ? ' requested ' : ' off '));
+        const toggle = button(enabled ? 'Turn off ' + label : 'Enable ' + label, () => vscode.postMessage({
+            type: 'scoring-setting', setting, enabled: !enabled, expectedRevision: status.configuration_revision,
+        }));
+        toggle.disabled = state.busy;
+        row.append(toggle);
+        card.append(row);
+    }
+    if (status.offer) {
+        const actions = text('div', '', 'actions');
+        for (const [action, label] of [['provision', 'Download model'], ['import', 'Import model'], ['cancel', 'Cancel acquisition'], ['recover', 'Recover acquisition'], ['remove', 'Remove model']]) {
+            const control = button(label, () => vscode.postMessage({
+                type: 'scoring-acquisition', action, expectedRevision: status.configuration_revision, profileSha256: status.offer,
+            }));
+            control.disabled = state.busy;
+            actions.append(control);
+        }
+        card.append(actions);
+    }
+    root.append(card);
 }
 function addScreenControls(root) {
     const actions = text('div', '', 'actions');
@@ -120,6 +158,7 @@ function addScreenControls(root) {
             button('Review disclosure change', () => vscode.postMessage({ type: 'record-disclosure', enabled: disclosure.checked }), true));
         root.append(card);
     }
+    if (state.screen === 'scoring') addScoringControls(root);
     if (state.screen === 'help') {
         const card = text('section', '', 'card'), topic = document.createElement('input'); topic.maxLength = 256; topic.placeholder = 'Topic id (leave empty for Help index)';
         card.append(text('h2', 'Native Help'), text('p', 'Offline screen guidance remains available without a selected project. Service-ready Help reads use the exact owner-channel result.', 'muted'),

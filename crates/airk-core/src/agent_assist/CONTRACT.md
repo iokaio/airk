@@ -524,6 +524,11 @@ document changes.
 
 ## Decision A12: optional reranking with the local model
 
+Workbench v2 decision 12 supersedes this behavior. Find and Related use
+ordinary retrieval and their existing rule order and role weights. The
+service-owned Search and Screen-context preferences are independent of these
+tools. The following paragraphs describe the predecessor.
+
 `related_code` for `change` reorders its candidates with the resident local
 model only when the native owner reports the model ready (no load is waited
 for) and there are at least 12 candidates; the model sees the change text (or

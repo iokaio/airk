@@ -4,7 +4,7 @@
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { IndexSelect, useIndexes, type LogTarget } from './activity';
-import { isUnknownOutcome, reviewedCall } from './api';
+import { BROWSER_SCORING_STATUS, isUnknownOutcome, observeBrowserScoring, reviewedCall } from './api';
 import { body, isDigest, MAX_INDEX_LIST_LIMIT, MAX_PAGE_LIMIT, OPS } from './operations';
 import {
   bindingsIn,
@@ -21,13 +21,12 @@ import {
   type CallState,
 } from './render';
 import { ProgressPanel } from './progress';
-import { Arbiter } from './arbiter';
 import { generatedAction } from './generatedActions';
 import { currentSession } from './session';
 import { useContext } from 'preact/hooks';
 import { PageVisible } from './pageVisibility';
 import type { CallResult } from './api';
-import type { GpuOptIn, ResourceConfiguration } from '../../contracts-gen/i3';
+import type { GpuOptIn, ResourceConfiguration, WorkbenchScoringStatus } from '../../contracts-gen/i3';
 
 /** U103: live progress of one registered index, chosen from the catalog names. */
 function OverviewProgress(): JSX.Element {
@@ -426,7 +425,7 @@ export function Service(props: { onLifecycle: (action: 'stop' | 'restart') => vo
   };
   return (
     <>
-      <p>Check current resources, manage optional Arbiter models, or choose a service task below.</p>
+      <p>Check current resources, inspect local scoring availability, or choose a service task below.</p>
       <Panel title="Resources">
         <button type="button" onClick={() => void refreshResources()}>
           {resources.phase === 'pending' ? 'Reading resources...' : 'Refresh resources'}
@@ -490,6 +489,40 @@ export function Service(props: { onLifecycle: (action: 'stop' | 'restart') => vo
   );
 }
 
+function BrowserScoringStatus(): JSX.Element {
+  const operation = BROWSER_SCORING_STATUS;
+  const [state, setState] = useState<CallState<typeof operation>>({ phase: 'idle' });
+  const ticket = useRef(0);
+  const refresh = async () => {
+    const attempt = ++ticket.current;
+    setState({ phase: 'pending', operation });
+    const result = await observeBrowserScoring();
+    if (attempt === ticket.current) setState({ phase: 'done', operation, result, at: Date.now() });
+  };
+  useEffect(() => {
+    void refresh();
+    return () => { ticket.current++; };
+  }, []);
+  const status = (resultOf(state) as { scoring?: WorkbenchScoringStatus } | null)?.scoring;
+  return <Panel title="Local scoring status">
+    <p>Change scoring settings or manage the model in the AIRK CLI or VS Code Management.</p>
+    {status?.schema === 'airk.workbench.scoring-status/1' && <>
+      <ul>
+        <li>Search reranking {status.search_enabled ? 'requested' : 'off'}</li>
+        <li>Screen-context selection {status.screen_context_enabled ? 'requested' : 'off'}</li>
+        <li>Target {status.target ?? 'unavailable'}</li>
+        {status.routes.map(route => <li key={route.vendor + route.backend}>
+          {route.vendor} · {route.backend} · {route.availability}
+        </li>)}
+      </ul>
+      <p>{status.offer ? 'A scoring model is offered.' : 'No scoring model is available.'}</p>
+      {status.ordinary_retrieval && <p>Ordinary retrieval is available.</p>}
+    </>}
+    <button type="button" disabled={state.phase === 'pending'} onClick={() => void refresh()}>Refresh scoring status</button>
+    <Outcome state={state} />
+  </Panel>;
+}
+
 export function ServiceWorkspace(props: { onLifecycle(action: 'stop' | 'restart'): void; editor?: boolean }): JSX.Element {
   const [showModels, setShowModels] = useState(false);
   return <>
@@ -498,7 +531,9 @@ export function ServiceWorkspace(props: { onLifecycle(action: 'stop' | 'restart'
       <button type="button" class={showModels ? '' : 'secondary'} aria-pressed={showModels} onClick={() => setShowModels(true)}>Models</button>
     </div>
     <section hidden={showModels}><Service onLifecycle={props.onLifecycle} editor={props.editor} /></section>
-    <section hidden={!showModels}><Arbiter /></section>
+    <section hidden={!showModels}>{showModels && (props.editor
+      ? <p>Open Local scoring status in AIRK Management (v2).</p>
+      : <BrowserScoringStatus />)}</section>
   </>;
 }
 

@@ -206,6 +206,14 @@ export function observeBrowserHealth(): Promise<CallResult> {
   return postBrowser(CALL_PREFIX + 'service.health', 'health');
 }
 
+export const BROWSER_SCORING_STATUS = 'workbench.scoring_status';
+export async function observeBrowserScoring(): Promise<CallResult> {
+  const session = currentSession();
+  if (session?.kind !== 'browser') return { kind: 'no_session' };
+  const result = await postBrowser(CALL_PREFIX + BROWSER_SCORING_STATUS, {});
+  return currentSession() === session ? result : { kind: 'no_session' };
+}
+
 type ProjectOperation = 'project.describe' | 'search.call' | 'workbench.record.details' | 'workbench.feedback' | ComposerOperation;
 export async function callProject(project: string, operation: ProjectOperation, request: unknown): Promise<CallResult> {
   const session = currentSession();

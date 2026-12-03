@@ -227,20 +227,6 @@ impl Kernel {
                     )
             });
         }
-        if purpose == Purpose::Change {
-            let text = match settings.model_query_source.as_str() {
-                "name" => first.name.clone(),
-                "definition" => first
-                    .first_line
-                    .clone()
-                    .unwrap_or_else(|| first.name.clone()),
-                _ => change.map_or_else(|| first.name.clone(), str::to_owned),
-            };
-            if self.model_order(&text, &mut candidates, deadline) {
-                reply.order = Order::Model;
-            }
-        }
-
         let allocation = capture.as_ref().map(|capture| capture.allocation);
         let cap_locations = allocation.map_or_else(max_locations, |allocation| {
             max_locations().min(allocation.limit)
@@ -846,105 +832,6 @@ impl Kernel {
             });
         }
         Ok(out)
-    }
-
-    /// The local model's order of the files a query matches, through the canonical Focus path:
-    /// `None` unless the model is allowed for this caller (`model.related`, `model.hook`,
-    /// `model.find`), loaded, there are enough candidates, and enough time remains
-    /// (decision A12, settings A14).
-    pub(super) fn model_rank(
-        &self,
-        text: &str,
-        candidates: usize,
-        deadline: Instant,
-    ) -> Option<HashMap<String, usize>> {
-        let settings = assist();
-        let allowed = match caller() {
-            Caller::Hook { .. } => false,
-            Caller::Tool => true,
-        };
-        let reserve = Duration::from_millis(settings.model_reserve_ms);
-        if !allowed
-            || candidates < usize_of(settings.model_min_candidates)
-            || self.arbiter_context.is_none()
-            || Instant::now() + reserve >= deadline
-        {
-            return None;
-        }
-        let phrased = format!("{}{text}", settings.instruction_prefix());
-        let query = SearchQuery {
-            text: phrased
-                .chars()
-                .take(usize_of(settings.model_query_chars))
-                .collect(),
-            path_prefix: None,
-            limit: usize_of(settings.model_max_candidates),
-            max_bytes: usize_of(settings.model_total_bytes),
-        };
-        let response = self
-            .search_response_with_filters(
-                &query,
-                crate::current::CurrentSearchMode::Default,
-                None,
-                &airk_core::SearchFilters::default(),
-            )
-            .ok()?;
-        let applied = response
-            .focus
-            .as_ref()
-            .and_then(|focus| focus.receipt())
-            .is_some_and(|receipt| receipt.applied);
-        if !applied || Instant::now() >= deadline {
-            return None;
-        }
-        let mut rank: HashMap<String, usize> = HashMap::new();
-        for (index, hit) in response.hits.into_iter().enumerate() {
-            rank.entry(hit.citation.path).or_insert(index);
-        }
-        Some(rank)
-    }
-
-    /// Reorder candidates by the model (`model.order`: replace, or blend with the rule's order by
-    /// `model.blendWeight`); definitions first when `model.definitionsFirst`; then `model.keep`.
-    fn model_order(&self, text: &str, candidates: &mut Vec<Candidate>, deadline: Instant) -> bool {
-        let settings = assist();
-        if !settings.model_related {
-            return false;
-        }
-        let Some(rank) = self.model_rank(text, candidates.len(), deadline) else {
-            return false;
-        };
-        let blend = settings.model_order == "blend";
-        let weight = settings.model_blend_weight;
-        let first = settings.model_definitions_first;
-        let mut keyed: Vec<(bool, f64, usize, Candidate)> = candidates
-            .drain(..)
-            .enumerate()
-            .map(|(rule, c)| {
-                let model = rank
-                    .get(c.location.path.as_str())
-                    .copied()
-                    .unwrap_or(usize::MAX / 2) as f64;
-                let score = if blend {
-                    weight * model + (1.0 - weight) * rule as f64
-                } else {
-                    model
-                };
-                (
-                    first && c.location.role != RelatedRole::Definition,
-                    score,
-                    rule,
-                    c,
-                )
-            })
-            .collect();
-        keyed.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
-        candidates.extend(keyed.into_iter().map(|(_, _, _, c)| c));
-        let keep = usize_of(settings.model_keep);
-        if keep > 0 && candidates.len() > keep {
-            candidates.truncate(keep);
-        }
-        true
     }
 }
 

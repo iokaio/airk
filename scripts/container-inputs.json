@@ -168,7 +168,6 @@
     "packages/admin/src/api.ts",
     "packages/admin/src/app.css",
     "packages/admin/src/app.tsx",
-    "packages/admin/src/arbiter.tsx",
     "packages/admin/src/browserEvidenceRoutes.ts",
     "packages/admin/src/browserReview.ts",
     "packages/admin/src/bundledHelp.tsx",

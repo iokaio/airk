@@ -64,6 +64,7 @@ pub(super) struct Shutdown {
     deadline: Instant,
 }
 impl Owner {
+    #[cfg(any(test, all(feature = "local-inference", feature = "test-support")))]
     pub(super) fn new(
         ownership: Arc<airk_store::service::ServiceLease>,
         gate: airk_catalog_control::catalog_admission::NativeCatalogAdmission,
@@ -596,6 +597,7 @@ struct StageOwner {
     ownership: Arc<airk_store::service::ServiceLease>,
 }
 impl StageOwner {
+    #[cfg(any(test, all(feature = "local-inference", feature = "test-support")))]
     pub(super) fn new(
         ownership: Arc<airk_store::service::ServiceLease>,
         gate: airk_catalog_control::catalog_admission::NativeCatalogAdmission,

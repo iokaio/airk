@@ -75,10 +75,10 @@ function DocumentText(props: { result: unknown }): JSX.Element | null {
   );
 }
 
-export type CallState =
+export type CallState<Name extends string = Operation> =
   | { phase: 'idle' }
-  | { phase: 'pending'; operation: Operation }
-  | { phase: 'done'; operation: Operation; result: CallResult; at: number };
+  | { phase: 'pending'; operation: Name }
+  | { phase: 'done'; operation: Name; result: CallResult; at: number };
 
 export function useCall(): [CallState, (operation: Operation, body: unknown) => Promise<CallResult>] {
   const [state, setState] = useState<CallState>({ phase: 'idle' });
@@ -112,7 +112,7 @@ const ERROR_TEXT: Record<string, string> = {
     "The typed text did not equal the target's current name exactly, so nothing was sent. Reload the details, then type the name exactly as shown.",
 };
 
-export function Outcome(props: { state: CallState; receiptOnly?: boolean }): JSX.Element | null {
+export function Outcome(props: { state: CallState<string>; receiptOnly?: boolean }): JSX.Element | null {
   const s = props.state;
   if (s.phase === 'idle') return null;
   if (s.phase === 'pending') return <p class="muted">Calling {s.operation}…</p>;
@@ -302,6 +302,6 @@ export function bindingsIn(value: unknown, found: Set<string> = new Set()): stri
   return [...found];
 }
 
-export function resultOf(state: CallState): unknown {
+export function resultOf(state: CallState<string>): unknown {
   return state.phase === 'done' && state.result.kind === 'ok' ? state.result.envelope.result : undefined;
 }
