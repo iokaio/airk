@@ -121,8 +121,10 @@ def fake_codex(scenario):
     reply(account, {"account": {"type": account_type}, "requiresOpenaiAuth": True})
     start = receive("thread/start")
     cwd = os.getcwd()
-    policy = "never" if scenario in {"automatic", "stop", "read-only"} else "on-request"
+    policy = "never" if scenario in {"full-access", "automatic", "stop", "read-only"} else "on-request"
     mode = "workspace-write" if scenario in {"automatic", "stop"} else "read-only"
+    if scenario == "full-access":
+        mode = "danger-full-access"
     assert start["params"]["modelProvider"] == "openai"
     assert start["params"]["approvalsReviewer"] == "user"
     assert start["params"]["approvalPolicy"] == policy
@@ -131,6 +133,8 @@ def fake_codex(scenario):
     if mode == "workspace-write":
         sandbox = {"type": "workspaceWrite", "networkAccess": False, "writableRoots": [],
                    "excludeTmpdirEnvVar": True, "excludeSlashTmp": True}
+    if scenario == "full-access":
+        sandbox = {"type": "dangerFullAccess"}
     if scenario == "wrong-sandbox":
         sandbox["networkAccess"] = True
     reply(start, {"thread": {"id": thread}, "approvalPolicy": policy,
@@ -144,7 +148,10 @@ def fake_codex(scenario):
     assert message["params"]["approvalPolicy"] == policy
     assert message["params"]["approvalsReviewer"] == "user"
     assert message["params"]["sandboxPolicy"]["type"] == sandbox["type"]
-    assert message["params"]["sandboxPolicy"]["networkAccess"] is False
+    if scenario == "full-access":
+        assert message["params"]["sandboxPolicy"] == {"type": "dangerFullAccess"}
+    else:
+        assert message["params"]["sandboxPolicy"]["networkAccess"] is False
     items = message["params"]["input"]
     assert items[0] == {"type": "text", "text": "fixture prompt", "text_elements": []}
     assert items[1]["type"] == "text"

@@ -12,10 +12,7 @@ pub(super) const EDIT_MODES: &[EditMode] = &[];
 
 #[cfg(windows)]
 pub(super) fn executable() -> Option<PathBuf> {
-    let home = PathBuf::from(std::env::var_os("USERPROFILE")?);
-    if !home.is_absolute() {
-        return None;
-    }
+    let home = airk_process::user_folders::home().ok()?;
     let path = home.join(".grok/bin/grok.exe").canonicalize().ok()?;
     path.is_file().then_some(path)
 }

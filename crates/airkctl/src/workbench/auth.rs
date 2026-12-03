@@ -48,8 +48,33 @@ fn status_arguments(id: &str) -> Option<&'static [&'static str]> {
 pub(super) fn check(id: &str, executable: &Path) -> Status {
     observe(id, |args| {
         let directory = airk_process::user_folders::home().ok()?;
-        let environment = claude::client_environment(id);
+        let environment = claude::client_environment(id).ok()?;
         capture(executable, args, &directory, &environment, TIME_LIMIT)
+    })
+}
+
+/// Publish only a bounded numeric release, never arbitrary CLI diagnostics.
+pub(super) fn version(id: &str, executable: &Path) -> Option<String> {
+    let directory = airk_process::user_folders::home().ok()?;
+    let output = capture(
+        executable,
+        &["--version"],
+        &directory,
+        &claude::client_environment(id).ok()?,
+        TIME_LIMIT,
+    )?;
+    if !output.success {
+        return None;
+    }
+    output.stdout.split_ascii_whitespace().find_map(|word| {
+        let version = word.strip_prefix('v').unwrap_or(word);
+        let mut parts = version.split('.');
+        let mut digits = || {
+            parts.next().is_some_and(|p| {
+                !p.is_empty() && p.len() <= 8 && p.bytes().all(|b| b.is_ascii_digit())
+            })
+        };
+        (digits() && digits() && digits() && parts.next().is_none()).then(|| version.to_owned())
     })
 }
 
@@ -273,7 +298,7 @@ mod tests {
             &python,
             &["-B", fixture.to_str().unwrap(), "--status-fixture"],
             cwd.path(),
-            &claude::client_environment("codex"),
+            &claude::client_environment("codex").unwrap(),
             TIME_LIMIT,
         )
         .unwrap();

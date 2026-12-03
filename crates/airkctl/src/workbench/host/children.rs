@@ -44,6 +44,7 @@ struct Context {
     selection: SelectedScopeObservation,
     origins: Vec<QualifiedOrigin>,
     launch: fn(&WorkbenchAdmissionBinding) -> Result<Launch, Refusal>,
+    permission: PermissionContext,
 }
 
 struct Wait {
@@ -65,6 +66,7 @@ impl Supervisor {
     pub fn bind(
         prepared: &Prepared,
         launch: fn(&WorkbenchAdmissionBinding) -> Result<Launch, Refusal>,
+        permission: PermissionContext,
     ) -> Result<Self, Refusal> {
         let outer = Arc::new(ChildJob::unassigned().map_err(|_| CAPACITY)?);
         let leaf = Arc::new(ChildJob::unassigned().map_err(|_| CAPACITY)?);
@@ -78,6 +80,7 @@ impl Supervisor {
                 selection: prepared.current_scope.clone(),
                 origins: prepared.origins.clone(),
                 launch,
+                permission,
             },
             children: Vec::new(),
             wait: None,
@@ -305,7 +308,7 @@ impl Supervisor {
         respond(call, result);
     }
 
-    fn start(
+    pub(super) fn start(
         &mut self,
         parent: &Turn,
         adapter: &str,
@@ -331,7 +334,13 @@ impl Supervisor {
         if self.children.len() >= MAX_RETAINED_CHILDREN {
             return Err(CAPACITY);
         }
-        let binding = self.context.child_binding(receipt, &parent.cwd, adapter)?;
+        let mut binding = self.context.child_binding(receipt, &parent.cwd, adapter)?;
+        binding.permission_revision = self.context.permission.permission_for_launch(
+            adapter,
+            binding.effective_edit_mode,
+            None,
+            true,
+        )?;
         let child_id = new_id()?;
         if [
             receipt.owner_id,
@@ -511,6 +520,8 @@ impl Context {
             history,
             turn_kind: parent.turn_kind,
             effective_edit_mode: parent.effective_edit_mode,
+            // The supervisor runs inside the already admitted parent turn.
+            permission_revision: None,
         })
     }
 }

@@ -194,10 +194,50 @@ the billing route reported by the status command, or says it is unreported.
 It discards raw output, account identifiers and credential values.
 
 Under decision 22, the host uses the CLI's normal profile and the relevant
-vendor credential environment when provided. It does not launch a login
+vendor credential environment when provided. For the selected vendor only, an explicitly set CLAUDE_CONFIG_DIR, CODEX_HOME or COPILOT_HOME must resolve to an absolute protected directory without redirection or parent traversal. An invalid selection refuses status and launch. It does not launch a login
 flow, copy or persist credentials, or direct clients to a replacement
 profile, account store or endpoint.
 [Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
+
+### Permission levels and preferences
+
+Decisions 53–55 supersede the automatic default. The requested level comes
+from the draft, the saved setting for that agent, or the factory Full access
+preference, in that order. For an ordinary turn the helper returns the first
+supported level at or below the request. A client with no admitted level
+cannot receive a prompt. Read-only Help has its own fixed tool policy.
+Allow sub-agents remains a separate admission decision.
+
+| Agent | Full access | Auto | Ask before editing |
+| --- | --- | --- | --- |
+| Claude Code | `--dangerously-skip-permissions` without `--restricted`. The handshake must report `bypassPermissions`. File tools and Bash are available. Native Agent and Task tools stay outside the tool list. | `--permission-mode acceptEdits`, restricted file tools | `--permission-mode manual`, host prompts over stdio |
+| Codex | App-server thread `danger-full-access`, turn `dangerFullAccess`, approvals `never`. The equivalent CLI flag is `--dangerously-bypass-approvals-and-sandbox`. | Workspace-write, no network, approval policy `never` | Read-only sandbox, `on-request`, user reviewer and the host's single-edit relay |
+| Copilot | `--allow-all` grants tools, paths and URLs. ACP must report Agent mode, model `mai-code-2` and `allow_all=on`. The explicit tool list admits file tools, Bash and PowerShell. | Resolves to Ask. | ACP Agent mode with `allow_all=off`, admitted file tools, explicit human permission reply |
+| Grok | No qualified Workbench route. Vendor advertises `--permission-mode bypassPermissions`. | Vendor advertises `acceptEdits` and `auto`. | Vendor advertises `default`. AIRK has no verified edit relay. |
+| Antigravity | No qualified Workbench route. The CLI advertises `--dangerously-skip-permissions`. | Vendor advertises `--mode accept-edits` and `auto`. | ACP effective mode and tool restrictions still need qualification. |
+| Gemini | Discovery and skills only. Vendor `--approval-mode=yolo`. | Vendor `--approval-mode=auto_edit`. | Vendor `--approval-mode=default`. No Workbench chat adapter. |
+
+The helper's `review_permission` takes a closed agent ID and optional draft
+level. It returns the requested level and source, effective level, saved
+choice, global settings revision, warning and acknowledgement status. An
+editable review also returns a random 128-bit `action_token` for that agent
+and helper instance. A new review replaces the previous token for the agent.
+The helper consumes a matching token before forwarding `update_permission`
+to the settings owner. Every successful permission write advances the
+global settings generation, including a repeated value or clear. Revocation
+therefore invalidates outstanding reviews held by other helpers.
+
+Each editable preview freezes the owner settings revision. Every Send,
+resume and child start reads current settings before the adapter launches.
+A missing acknowledgement refuses Full with
+`workbench_full_access_acknowledgement_required`. A changed revision
+requires a fresh preview. A child has no independent draft override and
+cannot exceed either its parent's level or current saved policy. Only the
+separate Allow sub-agents setting admits the Workbench child tools. The
+editor composer confirms the fixed risk warning in a trusted host dialog
+and rechecks the panel, trust and reviewed selection before recording consent.
+The warning reads “Full access lets the agent edit files and run commands without asking.” Clearing a preference restores the factory choice. Revoking
+acknowledgement fences future Full launches. [Settings storage](../../../airk-core/src/agent_assist/CONTRACT.md)
 
 ### Codex app-server
 

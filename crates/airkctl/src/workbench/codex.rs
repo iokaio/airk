@@ -79,7 +79,9 @@ fn workspace_write(mode: EditMode) -> bool {
 }
 
 fn thread_start(mode: EditMode, cwd: &Path) -> Value {
-    let sandbox = if workspace_write(mode) {
+    let sandbox = if mode == EditMode::FullAccess {
+        "danger-full-access"
+    } else if workspace_write(mode) {
         "workspace-write"
     } else {
         "read-only"
@@ -99,7 +101,9 @@ pub(super) fn turn_start(thread: &str, mode: EditMode, cwd: &Path, content: Vec<
         .into_iter()
         .map(|text| json!({"type":"text","text":text,"text_elements":[]}))
         .collect();
-    let sandbox = if workspace_write(mode) {
+    let sandbox = if mode == EditMode::FullAccess {
+        json!({"type":"dangerFullAccess"})
+    } else if workspace_write(mode) {
         json!({"type":"workspaceWrite","writableRoots":[cwd],"networkAccess":false,
                "excludeTmpdirEnvVar":true,"excludeSlashTmp":true})
     } else {
@@ -117,6 +121,9 @@ pub(super) fn turn_start(thread: &str, mode: EditMode, cwd: &Path, content: Vec<
 
 fn sandbox_confirmed(result: &Value, mode: EditMode, cwd: &Path) -> bool {
     let sandbox = &result["sandbox"];
+    if mode == EditMode::FullAccess {
+        return sandbox["type"] == "dangerFullAccess";
+    }
     let roots_inside = || {
         sandbox["writableRoots"].as_array().is_some_and(|roots| {
             roots.iter().all(|root| {

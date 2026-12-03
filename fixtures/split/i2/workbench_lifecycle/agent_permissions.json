@@ -1,0 +1,208 @@
+{
+  "cases": [
+    {
+      "query": {
+        "agent": "claude"
+      },
+      "review": {
+        "acknowledgement_required": true,
+        "effective": "full_access",
+        "policy": {
+          "agent": "claude",
+          "full_access_acknowledged": false,
+          "saved_level": null,
+          "settings_revision": "absent"
+        },
+        "requested": {
+          "level": "full_access",
+          "source": "factory"
+        },
+        "warning": "Full access lets the agent edit files and run commands without asking."
+      }
+    },
+    {
+      "query": {
+        "agent": "codex"
+      },
+      "review": {
+        "acknowledgement_required": true,
+        "effective": "full_access",
+        "policy": {
+          "agent": "codex",
+          "full_access_acknowledged": false,
+          "saved_level": null,
+          "settings_revision": "absent"
+        },
+        "requested": {
+          "level": "full_access",
+          "source": "factory"
+        },
+        "warning": "Full access lets the agent edit files and run commands without asking."
+      }
+    },
+    {
+      "query": {
+        "agent": "copilot"
+      },
+      "review": {
+        "acknowledgement_required": true,
+        "effective": "full_access",
+        "policy": {
+          "agent": "copilot",
+          "full_access_acknowledged": false,
+          "saved_level": null,
+          "settings_revision": "absent"
+        },
+        "requested": {
+          "level": "full_access",
+          "source": "factory"
+        },
+        "warning": "Full access lets the agent edit files and run commands without asking."
+      }
+    },
+    {
+      "query": {
+        "agent": "grok"
+      },
+      "review": {
+        "acknowledgement_required": false,
+        "effective": null,
+        "policy": {
+          "agent": "grok",
+          "full_access_acknowledged": false,
+          "saved_level": null,
+          "settings_revision": "absent"
+        },
+        "requested": {
+          "level": "full_access",
+          "source": "factory"
+        },
+        "warning": "Full access lets the agent edit files and run commands without asking."
+      }
+    },
+    {
+      "query": {
+        "agent": "agy"
+      },
+      "review": {
+        "acknowledgement_required": false,
+        "effective": null,
+        "policy": {
+          "agent": "agy",
+          "full_access_acknowledged": false,
+          "saved_level": null,
+          "settings_revision": "absent"
+        },
+        "requested": {
+          "level": "full_access",
+          "source": "factory"
+        },
+        "warning": "Full access lets the agent edit files and run commands without asking."
+      }
+    },
+    {
+      "query": {
+        "agent": "gemini"
+      },
+      "review": {
+        "acknowledgement_required": false,
+        "effective": null,
+        "policy": {
+          "agent": "gemini",
+          "full_access_acknowledged": false,
+          "saved_level": null,
+          "settings_revision": "absent"
+        },
+        "requested": {
+          "level": "full_access",
+          "source": "factory"
+        },
+        "warning": "Full access lets the agent edit files and run commands without asking."
+      }
+    },
+    {
+      "query": {
+        "agent": "claude",
+        "draft": "automatic"
+      },
+      "review": {
+        "acknowledgement_required": false,
+        "effective": "automatic",
+        "policy": {
+          "agent": "claude",
+          "full_access_acknowledged": false,
+          "saved_level": null,
+          "settings_revision": "absent"
+        },
+        "requested": {
+          "level": "automatic",
+          "source": "draft"
+        },
+        "warning": "Full access lets the agent edit files and run commands without asking."
+      }
+    },
+    {
+      "query": {
+        "agent": "copilot",
+        "draft": "automatic"
+      },
+      "review": {
+        "acknowledgement_required": false,
+        "effective": "ask_before_editing",
+        "policy": {
+          "agent": "copilot",
+          "full_access_acknowledged": false,
+          "saved_level": null,
+          "settings_revision": "absent"
+        },
+        "requested": {
+          "level": "automatic",
+          "source": "draft"
+        },
+        "warning": "Full access lets the agent edit files and run commands without asking."
+      }
+    },
+    {
+      "query": {
+        "agent": "codex"
+      },
+      "review": {
+        "acknowledgement_required": false,
+        "effective": "ask_before_editing",
+        "policy": {
+          "agent": "codex",
+          "full_access_acknowledged": false,
+          "saved_level": "ask_before_editing",
+          "settings_revision": "e9a73d663bf7a976"
+        },
+        "requested": {
+          "level": "ask_before_editing",
+          "source": "saved"
+        },
+        "warning": "Full access lets the agent edit files and run commands without asking."
+      }
+    },
+    {
+      "query": {
+        "agent": "codex",
+        "draft": "automatic"
+      },
+      "review": {
+        "acknowledgement_required": false,
+        "effective": "automatic",
+        "policy": {
+          "agent": "codex",
+          "full_access_acknowledged": false,
+          "saved_level": "ask_before_editing",
+          "settings_revision": "e9a73d663bf7a976"
+        },
+        "requested": {
+          "level": "automatic",
+          "source": "draft"
+        },
+        "warning": "Full access lets the agent edit files and run commands without asking."
+      }
+    }
+  ],
+  "schema": "airk.workbench.agent-permission-cases/1"
+}

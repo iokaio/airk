@@ -47,6 +47,7 @@ pub(super) fn binding(input: &WorkbenchPrepareTurn) -> Result<WorkbenchAdmission
         history: input.history.clone(),
         turn_kind: input.turn_kind,
         effective_edit_mode: input.edit_mode,
+        permission_revision: None,
     })
 }
 

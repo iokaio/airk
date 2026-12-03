@@ -1714,6 +1714,29 @@ fn owner_loss_fixture(output: &mut impl Write) {
     }
 }
 
+pub(super) fn fixture_permission(
+    _: &PermissionContext,
+    query: PermissionQuery,
+) -> Result<PermissionReview, Refusal> {
+    use airk_core::agent_assist::settings::workbench_permissions::AgentPermissionPolicy;
+    let policy = AgentPermissionPolicy {
+        agent: query.agent,
+        settings_revision: "fixture-revision".into(),
+        saved_level: None,
+        full_access_acknowledged: false,
+    };
+    let supported: Vec<_> = acp::admitted_modes(query.agent.id())
+        .iter()
+        .filter_map(|mode| match mode {
+            EditMode::FullAccess => Some(PermissionLevel::FullAccess),
+            EditMode::Automatic => Some(PermissionLevel::Automatic),
+            EditMode::AskBeforeEditing => Some(PermissionLevel::AskBeforeEditing),
+            EditMode::ReadOnly => None,
+        })
+        .collect();
+    Ok(policy.review(query.draft, &supported))
+}
+
 fn composed_draft(root: &Path) -> Value {
     let (scope, origin, _) = snapshot("fixture prompt", FIXTURE_ROUTE);
     json!({"prepare_turn":{
@@ -1760,6 +1783,7 @@ fn fixture_preview_binding(
         history: History::Fresh,
         turn_kind: TurnKind::Work,
         effective_edit_mode: EditMode::AskBeforeEditing,
+        permission_revision: None,
     })
 }
 
@@ -1777,6 +1801,7 @@ fn scope_owner_subprocess() -> anyhow::Result<()> {
     };
     let mut host =
         Host::with_channel(channel, &pending_packet_owner).map_err(anyhow::Error::msg)?;
+    host.permission_reader = fixture_permission;
     host.preview_adapter = PreviewAdapter {
         binding: fixture_preview_binding,
         launch: |binding| {
@@ -1812,6 +1837,48 @@ fn scope_owner_subprocess() -> anyhow::Result<()> {
             Ok(())
         }).await
     })
+}
+
+#[test]
+fn permission_revision_changed_after_preview_refuses_send_and_legacy_draft_cannot_weaken_saved_ask()
+{
+    let root = tempfile::tempdir().unwrap();
+    let mut host = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();
+    host.preview_adapter = PreviewAdapter {
+        binding: fixture_preview_binding,
+        launch: |_| panic!("stale policy launched an agent"),
+    };
+    hello(&mut host, "vscode_panel");
+    let draft = composed_draft(root.path());
+    let scope = &draft["prepare_turn"]["captured_scope"];
+    let preview = request(&mut host, 9, draft.clone()).unwrap();
+    assert_eq!(
+        preview["binding"]["permission_revision"],
+        "fixture-revision"
+    );
+    assert_eq!(
+        request(&mut host, 10, prepared_claim(&preview, scope)).unwrap()["status"],
+        "workbench_admission_held"
+    );
+    host.permission_reader = |host, query| {
+        let mut review = fixture_permission(host, query)?;
+        review.policy.settings_revision = "changed".into();
+        review.policy.saved_level = Some(PermissionLevel::AskBeforeEditing);
+        Ok(review)
+    };
+    let mut send = start_body(2);
+    send["send"]["packet"] = preview["result"]["outcome"]["request"].clone();
+    assert_eq!(
+        request(&mut host, 11, send).unwrap()["code"],
+        "settings_revision_changed"
+    );
+    let mut legacy = draft;
+    legacy["prepare_turn"]["edit_mode"] = json!("automatic");
+    assert_eq!(
+        request(&mut host, 12, legacy).unwrap()["code"],
+        "workbench_edit_mode_unavailable"
+    );
+    assert!(host.turns.is_empty());
 }
 
 #[test]
@@ -1875,6 +1942,70 @@ fn browser_feedback_owner_reuses_form_and_prepare_but_refuses_panel_submit() {
 }
 
 #[test]
+fn profile_skills_owner_transport_matches_browser_editor_and_console_on_the_same_folder() {
+    use crate::agents::skills::{self, Profiles};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("state");
+    let home = temp.path().join("profile");
+    for dir in [&root, &home] {
+        airk_ipc::endpoint::create_root(dir).unwrap();
+    }
+    let profiles = Profiles::isolated(home.clone());
+    let expected =
+        serde_json::to_value(skills::inventory(&profiles, &root, AgentCli::Gemini).unwrap())
+            .unwrap();
+    let row = expected["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["skill"] == "airk-workbench-search")
+        .unwrap();
+    let change = json!({"action":"install","agent":"gemini","skill":row["skill"],"expected_revision":row["revision"]});
+    let mut owners = Vec::new();
+    for (kind, label) in [
+        (OwnerKind::BrowserPage, "browser_page"),
+        (OwnerKind::VscodePanel, "vscode_panel"),
+        (OwnerKind::TerminalConsole, "terminal_console"),
+    ] {
+        let channel = match kind {
+            OwnerKind::BrowserPage => OwnerChannel::BrowserHelper,
+            _ => OwnerChannel::Fixture(kind),
+        };
+        let mut host = Host::with_channel(channel, &pending_packet_owner).unwrap();
+        host.help_root = Some(root.clone());
+        host.isolated_profiles = Some(profiles.clone());
+        hello(&mut host, label);
+        assert_eq!(
+            request(&mut host, 1, json!({"change_skill":change})).unwrap()["skill_error"]["code"],
+            "workbench_skill_revision_changed"
+        );
+        let result = request(&mut host, 2, json!({"review_skills":{"agent":"gemini"}})).unwrap();
+        assert_eq!(result["inventory"], expected);
+        owners.push(host);
+    }
+    let live = request(&mut owners[0], 3, json!({"change_skill":change})).unwrap();
+    assert_eq!(live["status"], "skills_reviewed");
+    let current =
+        serde_json::to_value(skills::inventory(&profiles, &root, AgentCli::Gemini).unwrap())
+            .unwrap();
+    assert_eq!(live["inventory"], current);
+    for host in &mut owners[1..] {
+        assert_eq!(
+            request(host, 4, json!({"change_skill":change})).unwrap()["skill_error"]["code"],
+            "workbench_skill_revision_changed"
+        );
+        assert_eq!(
+            request(host, 5, json!({"review_skills":{"agent":"gemini"}})).unwrap()["inventory"],
+            current
+        );
+    }
+    assert!(
+        home.join(".gemini/skills/airk-workbench-search/SKILL.md")
+            .is_file()
+    );
+}
+
+#[test]
 fn browser_helper_refuses_recording_and_sends_the_exact_frozen_attachment() {
     assert_preview_and_send(OwnerKind::BrowserPage, "browser_page", "admin");
 }
@@ -1888,6 +2019,7 @@ fn assert_preview_and_send(kind: OwnerKind, wire_kind: &str, selection_owner: &s
         _ => OwnerChannel::Fixture(kind),
     };
     let mut host = Host::with_channel(channel, &pending_packet_owner).unwrap();
+    host.permission_reader = fixture_permission;
     host.preview_adapter = PreviewAdapter {
         binding: fixture_preview_binding,
         launch: |binding| Ok(prepare(Path::new(&binding.working_directory), "preview-echo").launch),
@@ -2088,3 +2220,272 @@ fn killed_host_trial(trial: u8) {
 }
 
 mod children_route;
+
+fn isolated_permission(
+    context: &PermissionContext,
+    query: PermissionQuery,
+) -> Result<PermissionReview, Refusal> {
+    let store = airk_core::agent_assist::settings::Store::new(
+        context.root.as_ref().unwrap().join("fixture.settings"),
+    );
+    super::super::permissions::resolve(&store.document(""), query.agent, query.draft)
+}
+
+#[test]
+fn prepared_full_without_acknowledgement_refuses_browser_editor_and_console_before_adapter_launch()
+{
+    use airk_core::agent_assist::settings::{Store, workbench_permissions::PermissionChange};
+    for (kind, wire, selection) in [
+        (OwnerKind::BrowserPage, "browser_page", "admin"),
+        (OwnerKind::VscodePanel, "vscode_panel", "window"),
+        (OwnerKind::TerminalConsole, "terminal_console", "window"),
+    ] {
+        for (saved, revoke, resume) in [
+            (None, false, false),
+            (Some(PermissionLevel::FullAccess), false, false),
+            (Some(PermissionLevel::AskBeforeEditing), false, false),
+            (None, true, false),
+            (None, true, true),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let store = Store::new(root.path().join("fixture.settings"));
+            let write = |change| {
+                store
+                    .apply_permission(&PermissionUpdate {
+                        agent: AgentCli::Claude,
+                        expected_revision: store.document("").revision,
+                        change,
+                        action_token: None,
+                    })
+                    .unwrap()
+            };
+            if let Some(level) = saved {
+                write(PermissionChange::Save { level });
+            }
+            if revoke {
+                write(PermissionChange::AcknowledgeFullAccess);
+            }
+            let channel = if kind == OwnerKind::BrowserPage {
+                OwnerChannel::BrowserHelper
+            } else {
+                OwnerChannel::Fixture(kind)
+            };
+            let mut host = Host::with_channel(channel, &pending_packet_owner).unwrap();
+            host.help_root = Some(root.path().into());
+            host.permission_reader = isolated_permission;
+            host.preview_adapter = PreviewAdapter {
+                binding: |input| {
+                    Ok(WorkbenchAdmissionBinding {
+                        effective_edit_mode: input.edit_mode,
+                        history: input.history.clone(),
+                        ..fixture_preview_binding(input)?
+                    })
+                },
+                launch: |_| panic!("unacknowledged Full access reached the vendor launcher"),
+            };
+            hello(&mut host, wire);
+            let mut draft = composed_draft(root.path());
+            let body = &mut draft["prepare_turn"];
+            body["captured_scope"]["selection"]["owner"] = json!(selection);
+            body["edit_mode"] = json!("full_access");
+            body["permission_revision"] = json!(store.document("").revision);
+            if resume {
+                body["history"] = json!({"kind":"resume","vendor_session_id":"fixture-session"});
+            }
+            let history = body["history"].clone();
+            let scope = body["captured_scope"].clone();
+            let preview = request(&mut host, 9, draft).unwrap();
+            assert_eq!(preview["status"], "turn_prepared", "{wire} {preview}");
+            let claim = prepared_claim(&preview, &scope);
+            assert_eq!(
+                request(&mut host, 10, claim).unwrap()["status"],
+                "workbench_admission_held"
+            );
+            if revoke {
+                write(PermissionChange::RevokeFullAccess);
+            }
+            let mut send = start_body(2);
+            send["send"]["edit_mode"] = json!("full_access");
+            send["send"]["history"] = history;
+            send["send"]["packet"] = preview["result"]["outcome"]["request"].clone();
+            let refused = request(&mut host, 11, send).unwrap();
+            assert_eq!(
+                refused["code"],
+                super::super::permissions::ACK_REQUIRED,
+                "{wire} {refused}"
+            );
+            assert!(host.turns.is_empty());
+        }
+    }
+}
+
+#[test]
+fn browser_acknowledgement_review_cannot_replay_after_revoke_noop_or_helper_replacement() {
+    use airk_core::agent_assist::settings::Store;
+    let root = tempfile::tempdir().unwrap();
+    let helper = || {
+        let mut host =
+            Host::with_channel(OwnerChannel::BrowserHelper, &pending_packet_owner).unwrap();
+        host.help_root = Some(root.path().into());
+        host.permission_reader = isolated_permission;
+        host.permission_writer = |path, _, update| {
+            let document = Store::new(path.join("fixture.settings"))
+                .apply_permission(&update)
+                .map_err(|_| "settings_revision_changed")?;
+            super::super::permissions::resolve(&document, update.agent, None)
+        };
+        hello(&mut host, "browser_page");
+        host
+    };
+    let mut host = helper();
+    let ask = json!({"review_permission":{"agent":"claude"}});
+    let mutation = |r: &Value, action: &str| {
+        json!({"update_permission":{
+            "agent":"claude","action_token":r["action_token"],"expected_revision":r["policy"]["settings_revision"],"change":{"action":action}
+        }})
+    };
+    let initial = request(&mut host, 31, ask.clone()).unwrap()["review"].clone();
+    let old_ack = mutation(&initial, "acknowledge_full_access");
+    let mut other = helper();
+    let foreign = request(&mut other, 32, ask.clone()).unwrap()["review"].clone();
+    assert_ne!(initial["action_token"], foreign["action_token"]);
+    assert_eq!(
+        request(&mut other, 33, old_ack.clone()).unwrap()["code"],
+        "workbench_permission_review_expired"
+    );
+    let acknowledged = request(&mut host, 34, old_ack.clone()).unwrap()["review"].clone();
+    assert_eq!(acknowledged["policy"]["full_access_acknowledged"], true);
+    let revoked =
+        request(&mut host, 35, mutation(&acknowledged, "revoke_full_access")).unwrap()["review"]
+            .clone();
+    assert_eq!(revoked["policy"]["full_access_acknowledged"], false);
+    assert_ne!(
+        revoked["policy"]["settings_revision"],
+        initial["policy"]["settings_revision"]
+    );
+    assert_eq!(
+        request(&mut host, 36, old_ack).unwrap()["code"],
+        "workbench_permission_review_expired"
+    );
+    assert_eq!(
+        request(
+            &mut other,
+            37,
+            mutation(&foreign, "acknowledge_full_access")
+        )
+        .unwrap()["code"],
+        "settings_revision_changed"
+    );
+    let noop = mutation(&revoked, "revoke_full_access");
+    let after = request(&mut host, 38, noop.clone()).unwrap()["review"].clone();
+    assert_ne!(
+        revoked["policy"]["settings_revision"],
+        after["policy"]["settings_revision"]
+    );
+    assert_eq!(
+        request(&mut host, 39, noop).unwrap()["code"],
+        "workbench_permission_review_expired"
+    );
+    assert_eq!(
+        request(&mut host, 40, ask).unwrap()["review"]["policy"]["full_access_acknowledged"],
+        false
+    );
+}
+
+#[test]
+fn skill_refusals_preserve_cli_and_owner_payloads_for_stale_unmanaged_and_linked_files() {
+    use crate::agents::skills::{self, Profiles};
+    use clap::Parser;
+    #[derive(Parser)]
+    struct Args {
+        #[command(flatten)]
+        command: skills::Command,
+    }
+    for (case, code) in [
+        ("stale", "workbench_skill_revision_changed"),
+        ("unmanaged", "workbench_skill_unmanaged"),
+        ("linked", "workbench_skill_unsafe_target"),
+    ] {
+        let fixture = tempfile::tempdir().unwrap();
+        let state = fixture.path().join("state");
+        let home = fixture.path().join("home");
+        for dir in [&home, &state] {
+            airk_ipc::endpoint::create_root(dir).unwrap();
+        }
+        let profiles = Profiles::isolated(home.clone());
+        let id = "airk-workbench-search";
+        let folder = home.join(".gemini/skills").join(id);
+        let stub = folder.join("SKILL.md");
+        if case == "unmanaged" {
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(&stub, "third-party skill").unwrap();
+        }
+        let inventory = skills::inventory(&profiles, &state, AgentCli::Gemini).unwrap();
+        let row = inventory.skills.iter().find(|r| r.skill == id).unwrap();
+        if case == "linked" {
+            let cmd = Args::try_parse_from([
+                "skills",
+                "install",
+                "--agent",
+                "gemini",
+                "--skill",
+                id,
+                "--expected-revision",
+                &row.revision,
+            ])
+            .unwrap();
+            cmd.command.run_in(&profiles, &state).unwrap();
+            std::fs::hard_link(&stub, home.join("user-copy")).unwrap();
+        }
+        let reviewed = skills::inventory(&profiles, &state, AgentCli::Gemini).unwrap();
+        let row = reviewed.skills.iter().find(|r| r.skill == id).unwrap();
+        let revision = if case == "stale" {
+            "obsolete"
+        } else {
+            &row.revision
+        };
+        let action = if case == "linked" {
+            "remove"
+        } else {
+            "install"
+        };
+        let native = Args::try_parse_from([
+            "skills",
+            action,
+            "--agent",
+            "gemini",
+            "--skill",
+            id,
+            "--expected-revision",
+            revision,
+        ])
+        .unwrap()
+        .command
+        .run_in(&profiles, &state)
+        .unwrap_err();
+        let error = skills::failure(native);
+        assert_eq!(error.code, code, "{case}: {error:?}");
+        let cli_error = skills::error_line(error);
+        for (kind, label) in [
+            (OwnerKind::BrowserPage, "browser_page"),
+            (OwnerKind::VscodePanel, "vscode_panel"),
+            (OwnerKind::TerminalConsole, "terminal_console"),
+        ] {
+            let channel = if kind == OwnerKind::BrowserPage {
+                OwnerChannel::BrowserHelper
+            } else {
+                OwnerChannel::Fixture(kind)
+            };
+            let mut host = Host::with_channel(channel, &pending_packet_owner).unwrap();
+            host.help_root = Some(state.clone());
+            host.isolated_profiles = Some(profiles.clone());
+            hello(&mut host, label);
+            let review =
+                request(&mut host, 31, json!({"review_skills":{"agent":"gemini"}})).unwrap();
+            assert_eq!(review["status"], "skills_reviewed");
+            let result=request(&mut host,32,json!({"change_skill":{"agent":"gemini","skill":id,"expected_revision":revision,"action":action}})).unwrap();
+            assert_eq!(result["status"], "skill_refused");
+            assert_eq!(Some(result["skill_error"].clone()), cli_error.native);
+        }
+    }
+}

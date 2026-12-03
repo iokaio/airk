@@ -64,10 +64,18 @@ fn workbench_codex_launch_leaves_profile_and_credential_selection_to_the_cli() {
         args.iter()
             .all(|arg| !arg.contains("sqlite_home") && !arg.contains("credentials_store"))
     );
-    let environment = claude::client_environment("codex");
+    let environment = claude::client_environment("codex").unwrap();
+    assert_eq!(
+        environment.get("CODEX_HOME").map(String::as_str),
+        std::env::var("CODEX_HOME").ok().as_deref()
+    );
+    assert!(claude::checked_profile(Path::new("relative-profile")).is_err());
+    let profile = tempfile::tempdir().unwrap();
+    assert!(claude::checked_profile(profile.path()).is_ok());
     assert!(environment.keys().all(|key| !matches!(
         key.to_ascii_uppercase().as_str(),
-        "CODEX_HOME"
+        "CLAUDE_CONFIG_DIR"
+            | "COPILOT_HOME"
             | "CODEX_SQLITE_HOME"
             | "CODEX_ACCESS_TOKEN"
             | "ANTHROPIC_API_KEY"
@@ -78,7 +86,14 @@ fn workbench_codex_launch_leaves_profile_and_credential_selection_to_the_cli() {
 #[test]
 fn workbench_codex_streams_the_frozen_packet_and_relays_one_current_choice() {
     let expected = snapshot("fixture prompt", FIXTURE_ROUTE).2;
-    for scenario in ["automatic", "read-only", "approve", "deny", "outside"] {
+    for scenario in [
+        "full-access",
+        "automatic",
+        "read-only",
+        "approve",
+        "deny",
+        "outside",
+    ] {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("workspace");
         std::fs::create_dir(&root).unwrap();
@@ -86,6 +101,20 @@ fn workbench_codex_streams_the_frozen_packet_and_relays_one_current_choice() {
         let mut host = Host::new(OwnerKind::VscodePanel, &admission).unwrap();
         hello(&mut host, "vscode_panel");
         let mode = match scenario {
+            "full-access" => {
+                assert_eq!(
+                    request(&mut host, 8, start("full_access")).unwrap()["code"],
+                    super::super::super::permissions::ACK_REQUIRED
+                );
+                assert!(host.turns.is_empty());
+                host.permission_reader = |host, query| {
+                    let review = fixture_permission(host, query)?;
+                    let mut policy = review.policy;
+                    policy.full_access_acknowledged = true;
+                    Ok(policy.review(query.draft, &[PermissionLevel::FullAccess]))
+                };
+                "full_access"
+            }
             "automatic" => "automatic",
             "read-only" => "read_only",
             _ => "ask_before_editing",

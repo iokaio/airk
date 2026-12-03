@@ -43,3 +43,5 @@ the private I2 process path. The I3 projection describes the 1E handoff.
 Use the same checked procedure and write switch with the selector
 `test(=workbench_native_admission_claim_vectors)` to regenerate this file.
 Preflight and audit this JSON as the output.
+
+`agent_permissions.json` records the six factory choices and the saved and draft Codex choices. The native `agent_profile_permission_semantic_cases` test emits complete reviews from isolated settings. The browser and editor consume the same cases. Regenerate with `AIRK_WRITE_PERMISSION_CASES=1` on the native test.

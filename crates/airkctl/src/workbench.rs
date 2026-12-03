@@ -37,6 +37,8 @@ pub(crate) use host::{
     require_handles_signalled_until,
 };
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(crate) mod permissions;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod preview;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod protocol;
@@ -402,6 +404,18 @@ pub(crate) enum SettingsCommand {
     },
     /// Apply the revision-checked owner settings request from stdin.
     Apply,
+    /// Review or change a saved agent level or the Full access acknowledgement.
+    Permission {
+        agent: airk_core::agent_assist::settings::workbench_permissions::AgentCli,
+        #[arg(value_enum, default_value = "show")]
+        action: PermissionAction,
+        /// Current revision from settings permission <agent> show. Required for changes.
+        #[arg(long)]
+        expected_revision: Option<String>,
+        /// I acknowledge that Full access lets the agent edit files and run commands without asking.
+        #[arg(long)]
+        accept_risk: bool,
+    },
     /// Set the limit for child starts per turn on the owner channel.
     ChildLimit {
         /// Maximum logical child starts per turn with Allow sub-agents enabled.
@@ -423,6 +437,42 @@ pub(crate) enum SettingsCommand {
         #[arg(long)]
         expected_revision: String,
     },
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PermissionAction {
+    Show,
+    FullAccess,
+    Automatic,
+    AskBeforeEditing,
+    Clear,
+    AcknowledgeFullAccess,
+    RevokeFullAccess,
+}
+
+impl PermissionAction {
+    pub(crate) fn change(
+        self,
+    ) -> Option<airk_core::agent_assist::settings::workbench_permissions::PermissionChange> {
+        use airk_core::agent_assist::settings::workbench_permissions::{
+            PermissionChange as Change, PermissionLevel as Level,
+        };
+        Some(match self {
+            Self::Show => return None,
+            Self::FullAccess => Change::Save {
+                level: Level::FullAccess,
+            },
+            Self::Automatic => Change::Save {
+                level: Level::Automatic,
+            },
+            Self::AskBeforeEditing => Change::Save {
+                level: Level::AskBeforeEditing,
+            },
+            Self::Clear => Change::Clear,
+            Self::AcknowledgeFullAccess => Change::AcknowledgeFullAccess,
+            Self::RevokeFullAccess => Change::RevokeFullAccess,
+        })
+    }
 }
 
 #[derive(clap::ValueEnum, Clone, Copy)]
@@ -638,13 +688,14 @@ pub(crate) struct ConsoleOptions {
     /// Adapter ID from workbench clients (default: claude).
     #[arg(long, conflicts_with = "web")]
     pub adapter: Option<String>,
-    /// Requested edit mode (default: automatic).
+    /// Override the selected agent's saved or factory permission for this conversation.
     #[arg(long, value_enum, conflicts_with = "web")]
     pub edit_mode: Option<ConsoleEditMode>,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy)]
 pub(crate) enum ConsoleEditMode {
+    FullAccess,
     Automatic,
     AskBeforeEditing,
     ReadOnly,
@@ -654,6 +705,7 @@ pub(crate) enum ConsoleEditMode {
 impl From<ConsoleEditMode> for airk_core::workbench_admission::EditMode {
     fn from(mode: ConsoleEditMode) -> Self {
         match mode {
+            ConsoleEditMode::FullAccess => Self::FullAccess,
             ConsoleEditMode::Automatic => Self::Automatic,
             ConsoleEditMode::AskBeforeEditing => Self::AskBeforeEditing,
             ConsoleEditMode::ReadOnly => Self::ReadOnly,
@@ -778,6 +830,11 @@ pub(crate) fn run(command: Command, output: &mut dyn Write) -> u8 {
         unreachable!("coordinator fixture must use an Agent command");
     };
     agent(action, &mut std::io::empty(), output)
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(crate) fn skill_executable(agent: &str) -> Option<std::path::PathBuf> {
+    claude::configured_executable(agent)
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

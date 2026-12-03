@@ -8,12 +8,12 @@ use std::{collections::BTreeSet, path::Path, thread};
 pub(super) const ADAPTER_VERSION: &str = "acp/1";
 
 pub(super) fn copilot_arguments(mode: EditMode) -> Vec<String> {
-    let tools = if mode == EditMode::ReadOnly {
-        "view,grep,glob"
-    } else {
-        "view,grep,glob,edit,create"
+    let tools = match mode {
+        EditMode::ReadOnly => "view,grep,glob",
+        EditMode::FullAccess => "view,grep,glob,edit,create,bash,powershell",
+        _ => "view,grep,glob,edit,create",
     };
-    [
+    let mut args: Vec<String> = [
         "--acp",
         "--model",
         COPILOT_MODEL,
@@ -27,7 +27,19 @@ pub(super) fn copilot_arguments(mode: EditMode) -> Vec<String> {
     ]
     .into_iter()
     .map(str::to_owned)
-    .collect()
+    .collect();
+    if mode == EditMode::FullAccess {
+        args.push("--allow-all".into());
+    }
+    args
+}
+
+fn copilot_allow_all(mode: EditMode) -> &'static str {
+    if mode == EditMode::FullAccess {
+        "on"
+    } else {
+        "off"
+    }
 }
 
 const COPILOT_AGENT: &str = "https://agentclientprotocol.com/protocol/session-modes#agent";
@@ -66,7 +78,11 @@ impl Client {
 
     fn edit_modes(self) -> &'static [EditMode] {
         match self {
-            Self::Copilot => &[EditMode::AskBeforeEditing, EditMode::ReadOnly],
+            Self::Copilot => &[
+                EditMode::FullAccess,
+                EditMode::AskBeforeEditing,
+                EditMode::ReadOnly,
+            ],
             Self::Grok => grok::EDIT_MODES,
             Self::Antigravity => antigravity::EDIT_MODES,
         }
@@ -90,17 +106,20 @@ impl Client {
 
     fn expected_mode(self, mode: EditMode) -> Option<&'static str> {
         match (self, mode) {
-            (Self::Copilot, EditMode::AskBeforeEditing | EditMode::ReadOnly) => Some(COPILOT_AGENT),
-            (Self::Antigravity, mode) => Some(antigravity::expected_mode(mode)),
+            (
+                Self::Copilot,
+                EditMode::FullAccess | EditMode::AskBeforeEditing | EditMode::ReadOnly,
+            ) => Some(COPILOT_AGENT),
+            (Self::Antigravity, mode) => antigravity::expected_mode(mode),
             _ => None,
         }
     }
 
-    fn approved_session(self, session: &Value) -> bool {
+    fn approved_session(self, session: &Value, mode: EditMode) -> bool {
         match self {
             Self::Copilot => {
                 session["models"]["currentModelId"] == COPILOT_MODEL
-                    && config_value(session, "allow_all") == Some("off")
+                    && config_value(session, "allow_all") == Some(copilot_allow_all(mode))
             }
             Self::Grok => false,
             Self::Antigravity => antigravity::signed_in_session(session),
@@ -221,7 +240,7 @@ impl Session {
             Stage::ModeConfig => {
                 let observed = config_value(result, "mode");
                 let copilot_policy_confirmed = self.client != Client::Copilot
-                    || (config_value(result, "allow_all") == Some("off")
+                    || (config_value(result, "allow_all") == Some(copilot_allow_all(mode))
                         && config_value(result, "model") == Some(COPILOT_MODEL));
                 if copilot_policy_confirmed
                     && observed.is_some()
@@ -257,7 +276,7 @@ impl Session {
         let Some(expected) = self.client.expected_mode(mode) else {
             return Update::Lost;
         };
-        if !self.client.approved_session(result) {
+        if !self.client.approved_session(result, mode) {
             return Update::Lost;
         }
         self.vendor_id = Some(id.into());
@@ -346,7 +365,7 @@ impl Session {
                             options.iter().any(|option| {
                                 (self.client == Client::Copilot
                                     && ((option["id"] == "allow_all"
-                                        && option["currentValue"] != "off")
+                                        && option["currentValue"] != copilot_allow_all(mode))
                                         || (option["id"] == "model"
                                             && option["currentValue"] != COPILOT_MODEL)))
                                     || (option["id"] == "mode"
@@ -481,6 +500,14 @@ impl Permission {
 
 type Probe = fn(&str, &Path) -> auth::Status;
 
+pub(super) fn admitted_modes(id: &str) -> &'static [EditMode] {
+    use EditMode::{AskBeforeEditing, Automatic, FullAccess, ReadOnly};
+    match id {
+        "claude" | "codex" => &[FullAccess, Automatic, AskBeforeEditing, ReadOnly],
+        other => Client::from_id(other).map_or(&[], Client::edit_modes),
+    }
+}
+
 pub(super) fn picker_clients(probe: Option<Probe>) -> Vec<WorkbenchClientCapability> {
     thread::scope(|scope| {
         let probes: Vec<_> = ["claude", "copilot", "grok", "agy", "codex"]
@@ -494,9 +521,14 @@ pub(super) fn picker_clients(probe: Option<Probe>) -> Vec<WorkbenchClientCapabil
                             .as_deref()
                             .zip(probe)
                             .map(|(path, check)| check(id, path));
+                        let version = executable
+                            .as_deref()
+                            .filter(|_| probe.is_some())
+                            .and_then(|path| auth::version(id, path));
                         (
                             executable.and_then(|path| path.into_os_string().into_string().ok()),
                             status,
+                            version,
                         )
                     }),
                 )
@@ -505,8 +537,10 @@ pub(super) fn picker_clients(probe: Option<Probe>) -> Vec<WorkbenchClientCapabil
         probes
             .into_iter()
             .map(|(id, probe)| {
-                let (executable, status) = probe.join().unwrap_or_default();
-                picker_client(id, executable, status)
+                let (executable, status, version) = probe.join().unwrap_or_default();
+                let mut client = picker_client(id, executable, status);
+                client.vendor_version = version;
+                client
             })
             .collect()
     })
@@ -517,38 +551,25 @@ fn picker_client(
     executable: Option<String>,
     status: Option<auth::Status>,
 ) -> WorkbenchClientCapability {
-    use EditMode::{AskBeforeEditing, Automatic, ReadOnly};
-    let (version, destination, modes, reason): (_, _, &[_], _) = match id {
-        "claude" => (
-            claude::ADAPTER_VERSION,
-            claude::NATIVE_DESTINATION,
-            &[Automatic, AskBeforeEditing, ReadOnly],
-            None,
-        ),
+    let modes = admitted_modes(id);
+    let (version, destination, reason) = match id {
+        "claude" => (claude::ADAPTER_VERSION, claude::NATIVE_DESTINATION, None),
         "copilot" => (
             ADAPTER_VERSION,
             Client::Copilot.destination(),
-            Client::Copilot.edit_modes(),
             Some("Ask before editing"),
         ),
         "grok" => (
             ADAPTER_VERSION,
             Client::Grok.destination(),
-            Client::Grok.edit_modes(),
             Some(grok::UNAVAILABLE),
         ),
         "agy" => (
             ADAPTER_VERSION,
             Client::Antigravity.destination(),
-            Client::Antigravity.edit_modes(),
             Some(antigravity::UNAVAILABLE),
         ),
-        "codex" => (
-            codex::ADAPTER_VERSION,
-            codex::DESTINATION,
-            &[Automatic, AskBeforeEditing, ReadOnly],
-            None,
-        ),
+        "codex" => (codex::ADAPTER_VERSION, codex::DESTINATION, None),
         _ => unreachable!("picker identity has a fixed owner"),
     };
     let available =
@@ -569,6 +590,8 @@ fn picker_client(
         None => reason.map(str::to_owned),
     };
     WorkbenchClientCapability {
+        permission: None,
+        vendor_version: None,
         adapter_id: id.into(),
         adapter_version: version.into(),
         destination: destination.into(),
@@ -600,7 +623,11 @@ mod tests {
         );
         assert_eq!(
             copilot.edit_modes,
-            [EditMode::AskBeforeEditing, EditMode::ReadOnly]
+            [
+                EditMode::FullAccess,
+                EditMode::AskBeforeEditing,
+                EditMode::ReadOnly
+            ]
         );
         assert!(!copilot.write_root_enforced);
         assert!(copilot.status_label.unwrap().contains("Sign-in unverified"));
@@ -634,6 +661,7 @@ mod tests {
         assert_eq!(
             entry.edit_modes,
             [
+                EditMode::FullAccess,
                 EditMode::Automatic,
                 EditMode::AskBeforeEditing,
                 EditMode::ReadOnly
@@ -668,7 +696,11 @@ mod tests {
                 "copilot" => {
                     assert_eq!(
                         entry.edit_modes,
-                        [EditMode::AskBeforeEditing, EditMode::ReadOnly]
+                        [
+                            EditMode::FullAccess,
+                            EditMode::AskBeforeEditing,
+                            EditMode::ReadOnly
+                        ]
                     );
                 }
                 _ => {}
@@ -693,61 +725,65 @@ mod tests {
     #[test]
     fn copilot_rechecks_permissions_and_model_after_mode_configuration() {
         let cwd = Path::new("C:/fixture");
-        let mode = EditMode::AskBeforeEditing;
-        let default_options = || {
-            vec![
-                json!({"id":"mode","currentValue":COPILOT_AGENT}),
-                json!({"id":"allow_all","currentValue":"off"}),
-                json!({"id":"model","currentValue":COPILOT_MODEL}),
-            ]
-        };
-        for scenario in [
-            "verified",
-            "allow all",
-            "changed model",
-            "no allow state",
-            "no model",
-            "duplicate model",
+        for (mode, expected, wrong) in [
+            (EditMode::AskBeforeEditing, "off", "on"),
+            (EditMode::FullAccess, "on", "off"),
         ] {
-            let mut session = Session::new(Client::Copilot);
-            let initialize = json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}});
-            assert!(matches!(
-                session.update(&initialize, mode, cwd),
-                Update::Send(_)
-            ));
-            let created = json!({"jsonrpc":"2.0","id":2,"result":{
-                "sessionId":"copilot-test",
-                "models":{"currentModelId":COPILOT_MODEL},
-                "modes":{"currentModeId":"different"},
-                "configOptions":[
-                    {"id":"allow_all","currentValue":"off"},
-                    {"id":"mode","currentValue":"different","options":[{"value":COPILOT_AGENT}]}
+            let default_options = || {
+                vec![
+                    json!({"id":"mode","currentValue":COPILOT_AGENT}),
+                    json!({"id":"allow_all","currentValue":expected}),
+                    json!({"id":"model","currentValue":COPILOT_MODEL}),
                 ]
-            }});
-            let Update::Send(request) = session.update(&created, mode, cwd) else {
-                panic!("mode config request was not emitted");
             };
-            assert_eq!(request["method"], "session/set_config_option");
-            let mut options = default_options();
-            match scenario {
-                "allow all" => options[1]["currentValue"] = json!("on"),
-                "changed model" => options[2]["currentValue"] = json!("other-model"),
-                "no allow state" => {
-                    options.remove(1);
+            for scenario in [
+                "verified",
+                "opposite allow state",
+                "changed model",
+                "no allow state",
+                "no model",
+                "duplicate model",
+            ] {
+                let mut session = Session::new(Client::Copilot);
+                let initialize = json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}});
+                assert!(matches!(
+                    session.update(&initialize, mode, cwd),
+                    Update::Send(_)
+                ));
+                let created = json!({"jsonrpc":"2.0","id":2,"result":{
+                    "sessionId":"copilot-test",
+                    "models":{"currentModelId":COPILOT_MODEL},
+                    "modes":{"currentModeId":"different"},
+                    "configOptions":[
+                        {"id":"allow_all","currentValue":expected},
+                        {"id":"mode","currentValue":"different","options":[{"value":COPILOT_AGENT}]}
+                    ]
+                }});
+                let Update::Send(request) = session.update(&created, mode, cwd) else {
+                    panic!("mode config request was not emitted");
+                };
+                assert_eq!(request["method"], "session/set_config_option");
+                let mut options = default_options();
+                match scenario {
+                    "opposite allow state" => options[1]["currentValue"] = json!(wrong),
+                    "changed model" => options[2]["currentValue"] = json!("other-model"),
+                    "no allow state" => {
+                        options.remove(1);
+                    }
+                    "no model" => {
+                        options.remove(2);
+                    }
+                    "duplicate model" => {
+                        options.push(json!({"id":"model","currentValue":"other-model"}))
+                    }
+                    _ => {}
                 }
-                "no model" => {
-                    options.remove(2);
+                let configured = json!({"jsonrpc":"2.0","id":3,"result":{"configOptions":options}});
+                match session.update(&configured, mode, cwd) {
+                    Update::Ready(id) if scenario == "verified" => assert_eq!(id, "copilot-test"),
+                    Update::Lost if scenario != "verified" => {}
+                    _ => panic!("incorrect dispatch permission for {scenario}"),
                 }
-                "duplicate model" => {
-                    options.push(json!({"id":"model","currentValue":"other-model"}))
-                }
-                _ => {}
-            }
-            let configured = json!({"jsonrpc":"2.0","id":3,"result":{"configOptions":options}});
-            match session.update(&configured, mode, cwd) {
-                Update::Ready(id) if scenario == "verified" => assert_eq!(id, "copilot-test"),
-                Update::Lost if scenario != "verified" => {}
-                _ => panic!("incorrect dispatch permission for {scenario}"),
             }
         }
     }

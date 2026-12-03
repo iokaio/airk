@@ -28,6 +28,9 @@ use crate::contract::{
     },
 };
 use airk_core::{
+    agent_assist::settings::workbench_permissions::{
+        AgentCli, PermissionLevel, PermissionQuery, PermissionReview, PermissionUpdate,
+    },
     combined_reads::{QualifiedOrigin, SelectedScopeObservation},
     identity::Incarnation,
     scoped_reads::SelectionOwnerKind,
@@ -353,6 +356,72 @@ fn serve(
     }
 }
 
+struct PermissionContext {
+    root: Option<PathBuf>,
+    instance: Option<Incarnation>,
+    reader: fn(&PermissionContext, PermissionQuery) -> Result<PermissionReview, Refusal>,
+}
+
+impl PermissionContext {
+    fn review_permission(&self, query: PermissionQuery) -> Result<PermissionReview, Refusal> {
+        (self.reader)(self, query)
+    }
+
+    fn permission_for_launch(
+        &self,
+        adapter: &str,
+        mode: EditMode,
+        expected_revision: Option<&str>,
+        launching: bool,
+    ) -> Result<Option<String>, Refusal> {
+        let level = match mode {
+            EditMode::ReadOnly => return Ok(None),
+            EditMode::FullAccess => PermissionLevel::FullAccess,
+            EditMode::Automatic => PermissionLevel::Automatic,
+            EditMode::AskBeforeEditing => PermissionLevel::AskBeforeEditing,
+        };
+        let agent = AgentCli::parse_id(adapter).ok_or("workbench_route_unavailable")?;
+        let review = self.review_permission(PermissionQuery {
+            agent,
+            draft: Some(level),
+        })?;
+        if launching && review.acknowledgement_required {
+            return Err(super::permissions::ACK_REQUIRED);
+        }
+        if expected_revision.is_some_and(|rev| rev != review.policy.settings_revision) {
+            return Err("settings_revision_changed");
+        }
+        // Older callers have no reviewed preference revision. They may only
+        // select a mode at least as strict as the owner's current choice.
+        if review.effective != Some(level)
+            || (expected_revision.is_none()
+                && review
+                    .policy
+                    .requested(None)
+                    .level
+                    .nearest_supported(&[level])
+                    .is_none())
+        {
+            return Err("workbench_edit_mode_unavailable");
+        }
+        Ok(Some(review.policy.settings_revision))
+    }
+
+    fn read_owner_permission(&self, query: PermissionQuery) -> Result<PermissionReview, Refusal> {
+        let root = self
+            .root
+            .clone()
+            .or_else(help_chat::installed_runtime)
+            .ok_or(super::permissions::UNAVAILABLE)?;
+        let instance = self.instance;
+        // Browser helpers run on a Tokio runtime. Keep the synchronous I1 client
+        // off that runtime just as the private Help reader does.
+        thread::spawn(move || super::permissions::review(&root, instance, query))
+            .join()
+            .map_err(|_| super::permissions::UNAVAILABLE)?
+    }
+}
+
 struct Host<'a> {
     owner_id: Incarnation,
     channel: OwnerChannel,
@@ -367,6 +436,14 @@ struct Host<'a> {
     picker: fn() -> Vec<crate::contract::workbench_owner::WorkbenchClientCapability>,
     recording: Result<Option<Recorder>, RecordingRefusal>,
     help_root: Option<PathBuf>,
+    permission_instance: Option<Incarnation>,
+    permission_reader: fn(&PermissionContext, PermissionQuery) -> Result<PermissionReview, Refusal>,
+    permission_writer:
+        fn(&Path, Option<Incarnation>, PermissionUpdate) -> Result<PermissionReview, Refusal>,
+    reviewed_permissions: BTreeMap<String, (String, Incarnation)>,
+    reviewed_skills: BTreeMap<(String, String), String>,
+    #[cfg(all(windows, test))]
+    isolated_profiles: Option<crate::agents::skills::Profiles>,
     recording_claims:
         BTreeMap<TurnKey, Result<airk_ipc::workbench_recording::Claim, RecordingRefusal>>,
     turns: BTreeMap<TurnKey, Turn>,
@@ -381,7 +458,9 @@ struct Host<'a> {
 impl<'a> Host<'a> {
     #[cfg(all(test, windows))]
     fn new(kind: OwnerKind, admission: &'a NativeAdmission<'a>) -> Result<Self, Refusal> {
-        Self::with_channel(OwnerChannel::Fixture(kind), admission)
+        let mut host = Self::with_channel(OwnerChannel::Fixture(kind), admission)?;
+        host.permission_reader = tests::fixture_permission;
+        Ok(host)
     }
 
     fn with_channel(
@@ -398,6 +477,13 @@ impl<'a> Host<'a> {
             },
             recording_claims: BTreeMap::new(),
             help_root: None,
+            permission_instance: None,
+            permission_reader: PermissionContext::read_owner_permission,
+            permission_writer: super::permissions::update,
+            reviewed_permissions: BTreeMap::new(),
+            reviewed_skills: BTreeMap::new(),
+            #[cfg(all(windows, test))]
+            isolated_profiles: None,
             channel,
             bound_kind: None,
             lease: Instant::now() + Duration::from_millis(OWNER_LEASE_MS),
@@ -438,6 +524,119 @@ impl<'a> Host<'a> {
             }
             None => Err("workbench_owner_unverified"),
         }
+    }
+
+    fn skills(
+        &mut self,
+        agent: AgentCli,
+        change: Option<airk_core::workbench_skills::SkillChange>,
+    ) -> Result<Value, Refusal> {
+        use crate::agents::skills;
+        use airk_core::workbench_skills::SkillAction;
+        let state = self.permission_root()?;
+        #[cfg(all(windows, test))]
+        let profile = self
+            .isolated_profiles
+            .clone()
+            .map(Ok)
+            .unwrap_or_else(skills::Profiles::current);
+        #[cfg(not(all(windows, test)))]
+        let profile = skills::Profiles::current();
+        let refused = |skill_error| outcome(WorkbenchOwnerOutcome::SkillRefused { skill_error });
+        let profiles = match profile {
+            Ok(profiles) => profiles,
+            Err(error) => return refused(skills::failure(error)),
+        };
+        let inventory = if let Some(change) = change {
+            if self.bound_kind == Some(OwnerKind::BrowserPage)
+                && change.action == SkillAction::Restore
+            {
+                return Err("workbench_skill_restore_requires_native_owner");
+            }
+            if self
+                .reviewed_skills
+                .remove(&(agent.id().into(), change.skill.clone()))
+                .as_deref()
+                != Some(&change.expected_revision)
+            {
+                return refused(airk_core::workbench_skills::SkillFailure::refused(
+                    "workbench_skill_revision_changed",
+                    "Skill revision changed. Review the target again.",
+                ));
+            }
+            skills::apply(&profiles, &state, &change)
+        } else {
+            skills::inventory(&profiles, &state, agent)
+        };
+        let inventory = match inventory {
+            Ok(inventory) => inventory,
+            Err(error) => return refused(skills::failure(error)),
+        };
+        self.reviewed_skills.retain(|(id, _), _| id != agent.id());
+        for row in &inventory.skills {
+            self.reviewed_skills
+                .insert((agent.id().into(), row.skill.clone()), row.revision.clone());
+        }
+        outcome(WorkbenchOwnerOutcome::SkillsReviewed { inventory })
+    }
+
+    fn permission_root(&self) -> Result<PathBuf, Refusal> {
+        self.help_root
+            .clone()
+            .or_else(help_chat::installed_runtime)
+            .ok_or(super::permissions::UNAVAILABLE)
+    }
+
+    fn permission_context(&self) -> PermissionContext {
+        PermissionContext {
+            root: self.help_root.clone(),
+            instance: self.permission_instance,
+            reader: self.permission_reader,
+        }
+    }
+
+    fn review_permission(&self, query: PermissionQuery) -> Result<PermissionReview, Refusal> {
+        self.permission_context().review_permission(query)
+    }
+
+    fn offer_permission(
+        &mut self,
+        mut review: PermissionReview,
+    ) -> Result<PermissionReview, Refusal> {
+        let token = new_id()?;
+        self.reviewed_permissions.insert(
+            review.policy.agent.id().into(),
+            (review.policy.settings_revision.clone(), token),
+        );
+        review.action_token = Some(token);
+        Ok(review)
+    }
+
+    fn change_permission(&mut self, update: PermissionUpdate) -> Result<Value, Refusal> {
+        let agent = update.agent.id();
+        let token = update
+            .action_token
+            .ok_or("workbench_permission_review_expired")?;
+        if !self
+            .reviewed_permissions
+            .get(agent)
+            .is_some_and(|(revision, offered)| {
+                revision == &update.expected_revision && *offered == token
+            })
+        {
+            return Err("workbench_permission_review_expired");
+        }
+        self.reviewed_permissions.remove(agent);
+        let root = self.permission_root()?;
+        let instance = self.permission_instance;
+        let writer = self.permission_writer;
+        let review = thread::spawn(move || writer(&root, instance, update))
+            .join()
+            .map_err(|_| super::permissions::UNAVAILABLE)??;
+        self.reviewed_permissions.clear();
+        let review = self.offer_permission(review)?;
+        self.previews = Previews::default();
+        outcome(WorkbenchOwnerOutcome::PermissionReviewed { review })
     }
 
     fn recorder(&self) -> Option<&Recorder> {
@@ -535,6 +734,42 @@ impl<'a> Host<'a> {
             }
             Request::Capabilities {} => {
                 let mut clients = (self.picker)();
+                let instance = self.permission_instance;
+                if let Ok(root) = self.permission_root()
+                    && let Ok(Ok(document)) = thread::spawn(move || {
+                        super::permissions::document(
+                            &root,
+                            instance,
+                            airk_core::service::ControlMethod::AgentSettings {
+                                section: String::new(),
+                            },
+                        )
+                    })
+                    .join()
+                {
+                    for client in &mut clients {
+                        client.permission =
+                            AgentCli::parse_id(&client.adapter_id).and_then(|agent| {
+                                super::permissions::resolve(&document, agent, None).ok()
+                            });
+                        if let Some(review) = client.permission.take() {
+                            client.permission = self.offer_permission(review).ok();
+                        }
+                    }
+                }
+                for client in &mut clients {
+                    if client.permission.is_none() && client.available {
+                        client.edit_modes.retain(|mode| *mode == EditMode::ReadOnly);
+                        client.available = !client.edit_modes.is_empty();
+                        client.children_available = false;
+                        let reason =
+                            "Owner permission settings unavailable. Refresh before editing.";
+                        client.status_label = Some(match client.status_label.take() {
+                            Some(status) => format!("{status} {reason}"),
+                            None => reason.into(),
+                        });
+                    }
+                }
                 if self.bound_kind == Some(OwnerKind::BrowserPage) || self.recorder().is_none() {
                     for client in &mut clients {
                         client.children_available = false;
@@ -542,6 +777,13 @@ impl<'a> Host<'a> {
                 }
                 outcome(WorkbenchOwnerOutcome::Capabilities { clients })
             }
+            Request::ReviewSkills { agent } => self.skills(agent, None),
+            Request::ChangeSkill(change) => self.skills(change.agent, Some(change)),
+            Request::ReviewPermission(query) => self.review_permission(query).and_then(|review| {
+                let review = self.offer_permission(review)?;
+                outcome(WorkbenchOwnerOutcome::PermissionReviewed { review })
+            }),
+            Request::UpdatePermission(update) => self.change_permission(update),
             Request::PrepareTurn(input) => self.preview(*input),
             Request::WorkbenchAdmissionClaim(control) => {
                 self.admission_claim(*control, &frame.request, now)
@@ -840,7 +1082,13 @@ impl<'a> Host<'a> {
             input.turn_kind,
             input.edit_mode,
         )?;
-        let binding = (self.preview_adapter.binding)(&input)?;
+        let mut binding = (self.preview_adapter.binding)(&input)?;
+        binding.permission_revision = self.permission_context().permission_for_launch(
+            &input.adapter_id,
+            input.edit_mode,
+            input.permission_revision.as_deref(),
+            false,
+        )?;
         let result = self.previews.prepare(input, &binding, owner)?;
         outcome(WorkbenchOwnerOutcome::TurnPrepared {
             result: Box::new(result),
@@ -1004,7 +1252,12 @@ impl<'a> Host<'a> {
         let children = input
             .allow_subagents
             .then(|| {
-                children::Supervisor::bind(&prepared, self.preview_adapter.launch).map(Box::new)
+                children::Supervisor::bind(
+                    &prepared,
+                    self.preview_adapter.launch,
+                    self.permission_context(),
+                )
+                .map(Box::new)
             })
             .transpose()?;
         let mut turn = Turn::admit(self.owner_id, input, prepared, now)?;
@@ -1062,6 +1315,12 @@ impl<'a> Host<'a> {
             {
                 return Err(mismatch);
             }
+            self.permission_context().permission_for_launch(
+                &input.adapter_id,
+                input.edit_mode,
+                binding.permission_revision.as_deref(),
+                true,
+            )?;
             let conversation =
                 ConversationScope::capture(claim.captured_scope, binding.working_directory.clone())
                     .map_err(|_| mismatch)?;
@@ -1075,7 +1334,14 @@ impl<'a> Host<'a> {
                 destination: binding.destination,
             }
         } else {
-            (self.admission)(key)?
+            let prepared = (self.admission)(key)?;
+            self.permission_context().permission_for_launch(
+                &input.adapter_id,
+                input.edit_mode,
+                None,
+                true,
+            )?;
+            prepared
         };
         if submitted != native.confirmed
             || submitted.read_scope_id() != native.conversation.read_scope_id()
@@ -2209,7 +2475,8 @@ fn check_route(
     edit_mode: EditMode,
 ) -> Result<(), Refusal> {
     match adapter_id {
-        "claude" => {}
+        "claude" if acp::admitted_modes("claude").contains(&edit_mode) => {}
+        "claude" => return Err("workbench_edit_mode_unavailable"),
         "codex" if history == &History::Fresh => {}
         "codex" => return Err("workbench_history_binding_mismatch"),
         other => {

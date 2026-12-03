@@ -16,10 +16,8 @@ pub(super) const EDIT_MODES: &[EditMode] = &[];
 
 #[cfg(windows)]
 pub(super) fn executable() -> Option<PathBuf> {
-    let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
-    if !local.is_absolute() {
-        return None;
-    }
+    use airk_process::user_folders::{KnownFolder, known_folder};
+    let local = known_folder(KnownFolder::LocalAppData).ok()?;
     let path = local.join("agy/bin/agy.exe").canonicalize().ok()?;
     path.is_file().then_some(path)
 }
@@ -37,11 +35,12 @@ pub(super) fn arguments() -> Vec<String> {
     .into()
 }
 
-pub(super) fn expected_mode(mode: EditMode) -> &'static str {
+pub(super) fn expected_mode(mode: EditMode) -> Option<&'static str> {
     match mode {
-        EditMode::Automatic => "accept-edits",
-        EditMode::AskBeforeEditing => "default",
-        EditMode::ReadOnly => "plan",
+        EditMode::FullAccess => None,
+        EditMode::Automatic => Some("accept-edits"),
+        EditMode::AskBeforeEditing => Some("default"),
+        EditMode::ReadOnly => Some("plan"),
     }
 }
 

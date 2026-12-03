@@ -86,6 +86,7 @@ pub(crate) fn open_browser(
             "Workbench listener identity changed"
         );
         host.help_root = Some(root.to_path_buf());
+        host.permission_instance = Some(observation.instance);
         host.recording =
             Recorder::start_browser(host.owner_id, root.to_path_buf(), observation.instance)
                 .map(Some)

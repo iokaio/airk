@@ -53,26 +53,47 @@ pub(super) const ADAPTER_VERSION: &str = "claude-stream/1";
 
 #[cfg(windows)]
 pub(super) fn configured_executable(id: &str) -> Option<PathBuf> {
-    let (base, relative) = match id {
-        "claude" => (
-            "APPDATA",
-            "npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
-        ),
-        "copilot" => (
-            "APPDATA",
+    use KnownFolder::{LocalAppData, Profile, RoamingAppData};
+    use airk_process::user_folders::{KnownFolder, known_folder};
+    let candidates: &[(KnownFolder, &str)] = match id {
+        "claude" => &[
+            (
+                RoamingAppData,
+                "npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+            ),
+            (Profile, ".local/bin/claude.exe"),
+        ],
+        "copilot" => &[(
+            RoamingAppData,
             "npm/node_modules/@github/copilot/node_modules/@github/copilot-win32-x64/copilot.exe",
-        ),
-        "codex" => ("LOCALAPPDATA", "Programs/OpenAI/Codex/bin/codex.exe"),
+        )],
+        "codex" => &[
+            (LocalAppData, "Programs/OpenAI/Codex/bin/codex.exe"),
+            (
+                RoamingAppData,
+                "npm/node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe",
+            ),
+            (
+                RoamingAppData,
+                "npm/node_modules/@openai/codex/vendor/x86_64-pc-windows-msvc/bin/codex.exe",
+            ),
+        ],
+        "gemini" => &[(
+            RoamingAppData,
+            "npm/node_modules/@google/gemini-cli/dist/index.js",
+        )],
         "grok" => return grok::executable(),
         "agy" => return antigravity::executable(),
         _ => return None,
     };
-    let base = std::env::var_os(base).map(PathBuf::from)?;
-    if !base.is_absolute() {
-        return None;
-    }
-    let path = base.join(relative).canonicalize().ok()?;
-    path.is_file().then_some(path)
+    candidates.iter().find_map(|(base, relative)| {
+        let path = known_folder(*base)
+            .ok()?
+            .join(relative)
+            .canonicalize()
+            .ok()?;
+        path.is_file().then_some(path)
+    })
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -80,7 +101,7 @@ pub(super) fn configured_executable(id: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
 
     let name = match id {
-        "claude" | "copilot" | "codex" | "grok" | "agy" => id,
+        "claude" | "copilot" | "codex" | "grok" | "agy" | "gemini" => id,
         _ => return None,
     };
     std::env::split_paths(&std::env::var_os("PATH")?)
@@ -108,7 +129,7 @@ pub(super) fn native_launch(
     let unavailable = "workbench_route_unavailable";
     let acp = acp::Client::from_id(&binding.adapter_id);
     let (implementation, destination) = configured_route(&binding.adapter_id).ok_or(unavailable)?;
-    if acp.is_some_and(|client| !client.supported(binding.effective_edit_mode)) {
+    if !acp::admitted_modes(&binding.adapter_id).contains(&binding.effective_edit_mode) {
         return Err("workbench_edit_mode_unavailable");
     }
     if binding.adapter_version != implementation || binding.destination != destination {
@@ -125,7 +146,7 @@ pub(super) fn native_launch(
     if !cwd.is_dir() {
         return Err(unavailable);
     }
-    let environment = client_environment(&binding.adapter_id);
+    let environment = client_environment(&binding.adapter_id)?;
     #[cfg(all(windows, feature = "test-support"))]
     let canary = super::standalone_canary::for_launch(&cwd).map_err(|_| unavailable)?;
     Ok(Launch {
@@ -148,7 +169,9 @@ pub(super) fn native_launch(
     })
 }
 
-pub(super) fn client_environment(adapter: &str) -> BTreeMap<String, String> {
+pub(super) fn client_environment(
+    adapter: &str,
+) -> Result<BTreeMap<String, String>, super::claims::Refusal> {
     let mut environment: BTreeMap<String, String> = std::env::vars_os()
         .filter_map(|(key, value)| {
             let key = key.into_string().ok()?;
@@ -205,7 +228,34 @@ pub(super) fn client_environment(adapter: &str) -> BTreeMap<String, String> {
     if adapter == "copilot" {
         environment.insert("COPILOT_ENABLE_TGREP".into(), "0".into());
     }
-    environment
+    let key = match adapter {
+        "claude" => Some("CLAUDE_CONFIG_DIR"),
+        "codex" => Some("CODEX_HOME"),
+        "copilot" => Some("COPILOT_HOME"),
+        _ => None,
+    };
+    if let Some(key) = key
+        && let Some(value) = std::env::var_os(key)
+    {
+        let dir = checked_profile(Path::new(&value))?;
+        environment.insert(key.into(), dir);
+    }
+    Ok(environment)
+}
+
+pub(super) fn checked_profile(path: &Path) -> Result<String, super::claims::Refusal> {
+    const INVALID: &str = "workbench_client_profile_unavailable";
+    let path = airk_process::user_folders::checked(path.to_owned()).map_err(|_| INVALID)?;
+    if path
+        .components()
+        .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return Err(INVALID);
+    }
+    let directory = airk_process::directory::OpenedDirectory::open(&path).map_err(|_| INVALID)?;
+    airk_ipc::endpoint::require_protected_parent_handle(directory.as_file())
+        .map_err(|_| INVALID)?;
+    path.into_os_string().into_string().map_err(|_| INVALID)
 }
 
 fn account_refusal(account: &Value) -> Option<super::claims::Refusal> {
@@ -274,7 +324,8 @@ impl Launch {
         if let Some(client) = self.acp {
             return client.arguments(mode);
         }
-        let (mode, tools) = match mode {
+        let (permission, tools) = match mode {
+            EditMode::FullAccess => ("bypassPermissions", "Read,Glob,Grep,Edit,Write,Bash"),
             EditMode::Automatic => ("acceptEdits", "Read,Glob,Grep,Edit,Write"),
             EditMode::AskBeforeEditing => ("manual", "Read,Glob,Grep,Edit,Write"),
             EditMode::ReadOnly => ("plan", "Read,Glob,Grep"),
@@ -293,17 +344,19 @@ impl Launch {
             "--permission-prompt-tool",
             "stdio",
             "--safe-mode",
-            "--restricted",
             "--strict-mcp-config",
             "--disable-slash-commands",
             "--tools",
             tools,
-            "--permission-mode",
-            mode,
         ]
         .into_iter()
         .map(str::to_owned)
         .collect();
+        if mode == EditMode::FullAccess {
+            args.push("--dangerously-skip-permissions".into());
+        } else {
+            args.extend(["--restricted", "--permission-mode", permission].map(str::to_owned));
+        }
         #[cfg(any(test, feature = "test-support"))]
         if self.canary.is_some() {
             let tools = args.iter().position(|arg| arg == "--tools").unwrap();
@@ -652,6 +705,7 @@ fn write_loop(
 /// Claude reports manual mode as "default" in control and system frames.
 pub(super) fn reported_permission_mode(mode: EditMode) -> &'static str {
     match mode {
+        EditMode::FullAccess => "bypassPermissions",
         EditMode::Automatic => "acceptEdits",
         EditMode::AskBeforeEditing => "default",
         EditMode::ReadOnly => "plan",
@@ -716,6 +770,36 @@ mod tests {
             codex: false,
             fixture_args: None,
             canary: None,
+        }
+    }
+
+    #[test]
+    fn full_access_uses_each_native_bypass_without_enabling_subagents() {
+        for (client, flag, tools_flag) in [
+            (None, "--dangerously-skip-permissions", "--tools"),
+            (
+                Some(acp::Client::Copilot),
+                "--allow-all",
+                "--available-tools",
+            ),
+        ] {
+            let launch = base_launch(client);
+            let args = launch.arguments(EditMode::FullAccess, &History::Fresh);
+            assert!(args.iter().any(|arg| arg == flag));
+            assert!(
+                !args
+                    .iter()
+                    .any(|arg| arg == "--restricted" || arg.contains("airk-child"))
+            );
+            let tools = flag_value(&args, tools_flag).to_ascii_lowercase();
+            assert!(tools.split(',').any(|name| name == "bash"));
+            assert!(
+                !tools
+                    .split(',')
+                    .any(|name| matches!(name, "agent" | "task"))
+            );
+            let ask = launch.arguments(EditMode::AskBeforeEditing, &History::Fresh);
+            assert!(!ask.iter().any(|arg| arg == flag));
         }
     }
 
