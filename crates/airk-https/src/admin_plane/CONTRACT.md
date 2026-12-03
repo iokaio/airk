@@ -68,7 +68,10 @@ owner. Closing a tab releases its stream. The helper owns and drains
 its agent jobs on Stop, helper exit or private connection loss. Service
 replacement and helper EOF invalidate that registration and its private
 event cursor domain. A reconnect only observes, and another project
-cannot use the helper by supplying its IDs.
+cannot use the helper by supplying its IDs. When the browser receives a
+resync reason, it marks the transcript gap and shows the reason. An explicit
+turn-status check may open a new observation stream and deduplicates retained
+events by their sequence. Recovery does not reissue Send, Stop or a permission answer.
 
 The retired page credentials and leases remain historical. Keep the private native Admin channel, its
 existing I1/I2 wire, deadlines, request custody and canonical dispatch.

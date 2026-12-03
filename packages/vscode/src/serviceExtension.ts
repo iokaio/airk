@@ -28,13 +28,13 @@ import { setEvidenceTransport } from './explorerEvidence';
 import { ExplorerSidebar } from './explorerSidebar';
 import { WorkbenchView } from './workbenchView';
 import type { ExplorerController } from './explorerController';
-import { nativeExecutionAllowed, setNativeExecutionGate } from './nativeGate';
+import { nativeExecutionAllowed, nativeExecutionFromInspection, setNativeExecutionGate } from './nativeGate';
 import { registerWorkbenchVscode } from './workbench/index';
 import { registerManagementVscode } from './management/index';
 
 /** User scope only: a workspace cannot turn native execution back on. */
 function nativeExecutionSetting(): boolean {
-    return vscode.workspace.getConfiguration('airk').inspect<boolean>('runtime.nativeExecution')?.globalValue !== false;
+    return nativeExecutionFromInspection(vscode.workspace.getConfiguration('airk').inspect<boolean>('runtime.nativeExecution'));
 }
 const REMOVED_ENTRIES_KEY = 'airk.agents.removedWithoutService';
 const INSTALL_DEFERRED_KEY = 'airk.installation.deferred';

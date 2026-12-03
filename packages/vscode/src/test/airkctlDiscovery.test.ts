@@ -13,6 +13,8 @@ import { AirkctlVerifier, authenticodeAccepted, windowsOwnerPrivate, type FileFa
 import { compatibility, EXTENSION_REQUIREMENTS, parseVersionDocument, VersionDocumentInvalid } from '../airkctl/version';
 import { deriveState, executable } from '../airkctl/states';
 import { SIGNING_IDENTITY } from '../airkctl/signingIdentity';
+import { Airkctl, AirkctlUnavailable } from '../airkctl';
+import { nativeExecutionFromInspection } from '../nativeGate';
 import type { VersionDocument } from '../generated/i2';
 
 const repo = path.resolve(__dirname, '../../../..');
@@ -195,6 +197,71 @@ test('compatibility matrix rows decide from the contract and capabilities, never
     assert.equal((compatibility(doc({ capabilities: superset, installation: { state: 'complete', pair: 'mismatch' } })) as { reason?: string }).reason, 'pair_mismatch');
     assert.equal((compatibility(doc({ capabilities: superset, installation: { state: 'incomplete' } })) as { reason?: string }).reason, 'installation_incomplete');
     assert.equal((compatibility(versions.documents[1].json as VersionDocument) as { reason?: string }).reason, 'not_installed');
+});
+
+test('User native execution off overrides workspace on before every AIRK launch', async () => {
+    const settings = { globalValue: false, workspaceValue: true };
+    const host = fakeHost('win32', windowsInstall());
+    let launches = 0;
+    const airkctl = new Airkctl({
+        clientVersion: '1.9.0', verifyHost: host, noticePollMs: 0,
+        gate: () => nativeExecutionFromInspection(settings) ? undefined : 'native_execution_disabled',
+        spawner: async () => { launches++; throw new Error('unexpected AIRK launch'); },
+    });
+    try {
+        assert.deepEqual(await airkctl.check(), { kind: 'gated', reason: 'native_execution_disabled' });
+        await assert.rejects(airkctl.openAdmin(['--page', 'index-library']), (error: unknown) =>
+            error instanceof AirkctlUnavailable && error.reason === 'native_execution_disabled');
+        await assert.rejects(airkctl.session.json(['scope', 'defaults']));
+        assert.equal(airkctl.session.launches, 0);
+        assert.equal(launches, 0);
+    } finally { airkctl.dispose(); }
+});
+
+test('disabling native execution while image verification waits prevents the Admin launch', async () => {
+    const settings = { globalValue: true, workspaceValue: true };
+    const fixture = windowsInstall();
+    const host = fakeHost('win32', fixture);
+    const pointer = pointerPath(host.home, host.platform);
+    const installId = decodePointer(fixture.files.get(pointer.toLowerCase())!.bytes!).install_id;
+    let started!: () => void, released!: () => void;
+    const start = new Promise<void>(resolve => { started = resolve; });
+    const release = new Promise<void>(resolve => { released = resolve; });
+    let capture = false;
+    const launches: string[][] = [];
+    const airkctl = new Airkctl({
+        clientVersion: '1.9.0', noticePollMs: 0,
+        verifyHost: { ...host, lstat: async file => {
+            if (capture && file === pointer) { started(); await release; }
+            return host.lstat(file);
+        } },
+        gate: () => nativeExecutionFromInspection(settings) ? undefined : 'native_execution_disabled',
+        spawner: async (_file, argv) => {
+            launches.push([...argv]);
+            const result = argv[0] === 'version' ? doc({ capabilities: superset, executable_sha256: '1'.repeat(64),
+                installation: { state: 'complete', pair: 'exact', install_id: installId } }) :
+                { schema: 'airkctl-service-status/1', installation: { state: 'complete' }, service: { state: 'running', health: {} } };
+            return { exitCode: 0, signal: null, stdout: Buffer.from(JSON.stringify(result)), stderr: Buffer.alloc(0), timedOut: false, overflow: false };
+        },
+    });
+    try {
+        assert.equal((await airkctl.check()).kind, 'ready');
+        assert.deepEqual(launches, [['version', '--output', 'json'], ['service', 'status', '--output', 'json']]);
+        capture = true;
+        const opened = airkctl.openAdmin(['--page', 'index-library']);
+        const refused = assert.rejects(opened, (error: unknown) =>
+            error instanceof AirkctlUnavailable && error.reason === 'native_execution_disabled');
+        await start;
+        settings.globalValue = false;
+        released();
+        await refused;
+        assert.equal(launches.length, 2, 'the Admin one-shot never reached the spawner');
+        assert.deepEqual(await airkctl.check(), { kind: 'gated', reason: 'native_execution_disabled' });
+        assert.equal(airkctl.session.launches, 0);
+    } finally {
+        released();
+        airkctl.dispose();
+    }
 });
 
 // ---- States (plan §8.3) -----------------------------------------------------------

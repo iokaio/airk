@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {
-  BrowserTurnAddress, WorkbenchEventStreamRequest, WorkbenchOwnerEvent, WorkbenchTurnSnapshot,
+  BrowserTurnAddress, WorkbenchEventStreamRequest, WorkbenchOwnerEvent, WorkbenchStreamResync, WorkbenchTurnSnapshot,
 } from '../../contracts-gen/i3';
 import { fields } from '../../ui/src/workbench/search';
 import { sendBrowserPost } from './api';
@@ -84,6 +84,17 @@ export function appendEvent(transcript: Transcript, event: WorkbenchOwnerEvent):
   return next;
 }
 
+const resyncReasons: readonly WorkbenchStreamResync[] = [
+  'overflow', 'cursor_unavailable', 'native_gap', 'scope_ended', 'owner_ended',
+  'session_expired', 'session_ended', 'service_restarted',
+];
+
+export class WorkbenchStreamGap extends Error {
+  constructor(readonly reason: WorkbenchStreamResync) {
+    super(`Live replies paused (${reason}). Check the current turn status.`);
+  }
+}
+
 export async function streamTurn(
   project: string,
   address: BrowserTurnAddress,
@@ -114,7 +125,11 @@ export async function streamTurn(
         const line = fields(JSON.parse(pending.slice(0, newline)));
         pending = pending.slice(newline + 1);
         if (line.kind === 'closing') return;
-        if (line.kind === 'resync') throw Error('Live replies need a status refresh.');
+        if (line.kind === 'resync') {
+          const reason = resyncReasons.find(value => value === line.reason);
+          if (!reason) throw Error('The service returned an invalid stream recovery reason.');
+          throw new WorkbenchStreamGap(reason);
+        }
         if (line.kind === 'checkpoint') {
           const snapshot = fields(line.snapshot);
           const turn = snapshot.kind === 'turn' ? snapshotOf(snapshot.turn, address, owner) : undefined;

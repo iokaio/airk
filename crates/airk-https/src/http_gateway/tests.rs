@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #[cfg(windows)]
+mod boundary;
+#[cfg(windows)]
 mod browser_pair;
 use super::*;
 use airk_core::{
@@ -200,6 +202,10 @@ struct Fixture {
     fenced: Arc<AtomicBool>,
 }
 fn fixture(port: u16) -> anyhow::Result<Fixture> {
+    fixture_with_instance(port, Incarnation::from_bytes([3; 16]))
+}
+
+fn fixture_with_instance(port: u16, instance: Incarnation) -> anyhow::Result<Fixture> {
     let root = tempfile::tempdir()?;
     let path = root.path().join("http");
     crate::local_ipc::prepare_root(&path)?;
@@ -214,7 +220,7 @@ fn fixture(port: u16) -> anyhow::Result<Fixture> {
         user: binding.user.clone(),
         namespace: binding.namespace,
         generation: 1,
-        service_instance: Incarnation::from_bytes([3; 16]),
+        service_instance: instance,
         executable_sha256: Sha256Digest::from_bytes([4; 32]),
         url: LoopbackMcpUrl::new(port)?,
         state: EndpointState::Ready,

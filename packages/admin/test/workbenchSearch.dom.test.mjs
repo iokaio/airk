@@ -750,7 +750,7 @@ test('browser composer starts on Send, answers a permission on click and stops i
   const source = await readFile(new URL('../../../fixtures/workbench-v2/workspace/exporter/src/csv.rs', import.meta.url), 'utf8');
   const originalExcerpt = source.split(/\r?\n/).slice(exporterLine - 1, 89).join('\n');
   const calls = [];
-  let prepared, starts = 0, stopped = false;
+  let prepared, starts = 0, streams = 0, stopped = false;
   const permissionId = '10'.repeat(16);
   const permissionReply = Promise.withResolvers();
   const generation = 'a5'.repeat(16), owner = '90'.repeat(16), clickId = 'a6'.repeat(16);
@@ -814,6 +814,8 @@ test('browser composer starts on Send, answers a permission on click and stops i
         native({ kind: 'permission_request', cursor: cursor(2), permission_id: permissionId,
           action: 'Edit target', target_path: 'src/csv.rs', target_root: indexes[0].root, outside_write_root: false,
           child_id: null, options: [{ choice_id: 'deny', label: 'Deny' }, { choice_id: 'allow', label: 'Allow once' }] })];
+      if (++streams === 1) lines.push({ kind: 'resync', reason: 'overflow' }, { kind: 'closing' });
+      else lines.push(native({ kind: 'output', text: ' Reply retained after reconnect.', cursor: cursor(3) }));
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson' }).end(lines.map(value => JSON.stringify(value)).join('\n') + '\n');
       return;
     }
@@ -956,6 +958,18 @@ test('browser composer starts on Send, answers a permission on click and stops i
   assert.deepEqual(await browser.evaluate('[...' + approval + '.querySelectorAll("button")].map(node=>node.textContent)'), ['Deny', 'Allow once']);
   assert.match(await browser.evaluate(approval + '.textContent'), /src\/csv\.rs/);
   const decisions = () => calls.filter(call => call.operation === 'workbench.permission.decide');
+  await browser.observed('document.body.textContent.includes("Live replies paused (overflow).")');
+  assert.match(await browser.evaluate('document.querySelector(".wb-compose").textContent'), /Some earlier reply output is unavailable/);
+  assert.equal(streams, 1, 'the resync does not automatically reconnect');
+  assert.equal(starts, 1);
+  assert.equal(decisions().length, 0);
+  await press('Check turn status');
+  await browser.observed('document.querySelector("[role=log]")?.textContent.includes("Reply retained after reconnect.")');
+  assert.equal(await browser.evaluate('document.querySelector("[role=log]").textContent'),
+    sentText + ' Reply retained after reconnect.', 'retained frames are displayed once');
+  assert.equal(streams, 2);
+  assert.equal(starts, 1);
+  assert.equal(decisions().length, 0);
   advertisedGeneration = 'b5'.repeat(16);
   await press('Choose or refresh clients');
   await browser.observed('document.querySelector(".wb-compose-controls select").textContent.includes("2.0")');

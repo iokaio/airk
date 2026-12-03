@@ -586,6 +586,20 @@ enabled child admission. The settings owner must land the keys before enabled
 child admission is advertised. The shared generated I2 schema gains these
 private roots with the reviewed implementation.
 
+## Editor native consent and browser launch
+
+The editor's User-level native-execution setting controls all AIRK process
+starts. A workspace-level value has no authority to enable native execution.
+The editor checks consent again after asynchronous image verification and
+before spawning a one-shot. A gated discovery invalidates its retained
+editor session.
+
+Browser handoff runs through `airkctl admin open`. The CLI requests entry on
+the verified local listener and passes the resulting short-lived proof URL to
+the OS handler. The editor receives no proof or credential. The cookie and
+clean bookmark redirect follow the
+[Admin plane contract](../../../airk-https/src/admin_plane/CONTRACT.md).
+
 ## Invariants
 
 - Extension consumers observe every session child retirement/replacement as a

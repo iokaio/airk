@@ -68,8 +68,7 @@ export class Airkctl {
         this.verifier = new AirkctlVerifier(options.verifyHost);
         this.spawner = options.spawner ?? spawnBounded;
         this.session = new AirkctlSession({ ...options.session, clientVersion: options.clientVersion, contracts: EXTENSION_REQUIREMENTS.supported }, () => {
-            const gate = this.options.gate();
-            if (gate) { throw new AirkctlUnavailable(gate); }
+            this.requireConsent();
             if (this.replacing !== undefined) { throw new AirkctlUnavailable('updating'); }
             if (!executable(this.current)) { throw new AirkctlUnavailable(this.current.kind); }
         });
@@ -127,6 +126,10 @@ export class Airkctl {
                 // The notice appeared during this check: settle on `updating`.
                 if (error instanceof AirkctlUnavailable && error.reason === 'updating') { return this.publish({ extensionVersion: this.options.clientVersion }); }
                 if (error instanceof AirkctlUnavailable && error.reason === 'installation_changed') { return this.publish({ extensionVersion: this.options.clientVersion }); }
+                if (error instanceof AirkctlUnavailable && (error.reason === 'workspace_untrusted' || error.reason === 'native_execution_disabled')) {
+                    this.forget();
+                    return this.publish({ extensionVersion: this.options.clientVersion, gate: error.reason });
+                }
                 throw error;
             })
             .finally(() => { this.checking = undefined; });
@@ -135,7 +138,7 @@ export class Airkctl {
     private async observe(): Promise<AirkctlState> {
         const observed: { -readonly [K in keyof Observations]: Observations[K] } = { extensionVersion: this.options.clientVersion };
         const gate = this.options.gate();
-        if (gate) { return this.publish({ ...observed, gate }); }
+        if (gate) { this.forget(); return this.publish({ ...observed, gate }); }
         const replacing = await this.notice();
         if (replacing !== undefined) {
             this.replacing = replacing; this.forget();
@@ -143,6 +146,7 @@ export class Airkctl {
         }
         this.replacing = undefined;
         const verification = await this.verifier.verify();
+        this.requireConsent();
         observed.verification = verification;
         if (verification.state !== 'verified') { this.forget(); return this.publish(observed); }
         if (this.verified && !sameInstallation(this.verified, verification)) {
@@ -200,16 +204,22 @@ export class Airkctl {
      * (cached by file identity) before every execution.
      */
     async oneShot(argv: readonly string[], options: { input?: string; timeoutMs?: number } = {}): Promise<InvokeResult> {
-        const gate = this.options.gate();
-        if (gate) { throw new AirkctlUnavailable(gate); }
+        this.requireConsent();
         if (this.replacing !== undefined) { throw new AirkctlUnavailable('updating'); }
         if (!executable(this.current)) { throw new AirkctlUnavailable(this.current.kind); }
         return this.direct(argv, options);
     }
+    private requireConsent(): void {
+        const gate = this.options.gate();
+        if (gate) { throw new AirkctlUnavailable(gate); }
+    }
+
     private async direct(argv: readonly string[], options: { input?: string; timeoutMs?: number }): Promise<InvokeResult> {
+        this.requireConsent();
         if (this.replacing !== undefined) { throw new AirkctlUnavailable('updating'); }
         const expected = this.verified, epoch = this.bindingEpoch;
         const verification = await this.verifier.verify();
+        this.requireConsent();
         if (this.replacing !== undefined) { throw new AirkctlUnavailable('updating'); }
         if (verification.state !== 'verified' || !sameInstallation(expected, verification) || this.bindingEpoch !== epoch) {
             this.installationChanged(epoch);
@@ -220,6 +230,7 @@ export class Airkctl {
         });
         if (this.replacing !== undefined) { throw new AirkctlUnavailable('updating'); }
         const after = await this.verifier.verify();
+        this.requireConsent();
         if (this.replacing !== undefined) { throw new AirkctlUnavailable('updating'); }
         if (after.state !== 'verified' || !sameInstallation(expected, after) || this.bindingEpoch !== epoch) {
             this.installationChanged(epoch);
@@ -248,7 +259,7 @@ export class Airkctl {
         await this.check();
         return result;
     }
-    /** `airkctl admin open [--page … prefill]`: the sign-in link opens in the browser; the code never reaches the extension. */
+    /** `airkctl admin open [--page … prefill]` owns the browser proof exchange. */
     openAdmin(args: readonly string[] = []): Promise<InvokeResult> { return this.oneShot(['admin', 'open', ...args]); }
 
     dispose(): void {

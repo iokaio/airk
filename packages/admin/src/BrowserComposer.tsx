@@ -8,7 +8,7 @@ import { activityInstructions, baseInstruction, visibleInstruction } from '../..
 import { callProject } from './api';
 import { ComposerContext } from './ComposerContext';
 import { composerApi, type ComposerClient } from './composerApi';
-import { appendEvent, emptyTranscript, streamTurn } from './composeEvents';
+import { appendEvent, emptyTranscript, streamTurn, WorkbenchStreamGap } from './composeEvents';
 import { composerIndexes, projectSelection } from './projectSpace';
 
 const MODE_LABELS: Record<EditMode, string> = {
@@ -176,6 +176,7 @@ export function BrowserComposer(props: {
         setAddress(undefined);
         setHint(workbenchRefusal(error.message));
       } else {
+        if (error instanceof WorkbenchStreamGap) setTranscript(previous => ({ ...previous, gap: true }));
         setHint(message(error, 'Live replies are unavailable. Check the current turn status.'));
       }
     });

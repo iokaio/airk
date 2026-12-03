@@ -1570,10 +1570,32 @@ fn native_admin_call_with(
 }
 
 #[cfg(windows)]
+fn compare_chromium_bookmark(input: Value) -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    let script =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/admin/test/nativeBookmark.mjs");
+    let mut browser = Command::new("node")
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .arg(script)
+        .stdin(Stdio::piped())
+        .spawn()
+        .context("start the isolated Chromium bookmark check")?;
+    let stdin = browser.stdin.take().context("browser fixture stdin")?;
+    let sent = serde_json::to_writer(stdin, &input);
+    let status = browser.wait()?;
+    sent?;
+    ensure!(status.success(), "Chromium bookmark comparison failed");
+    Ok(())
+}
+
+#[cfg(windows)]
 #[test]
 fn paired_browser_bookmark_reads_record_and_reaches_registered_helper() -> Result<()> {
     use airk_core::{
         identity::Incarnation,
+        index_catalog::QueryProjectId,
         workbench_records::{Authority, RecordBody, RecordDraft, WorkbenchId},
     };
     use airk_service::workbench_records::{RecordScope, WriteResult};
@@ -1612,16 +1634,56 @@ fn paired_browser_bookmark_reads_record_and_reaches_registered_helper() -> Resul
     let port = bookmark_port(&url);
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://{host}");
-    let bearer = admin_bearer(&service)?;
     let project = scope.project_id;
     let shell = format!("/admin/spaces/{project}/workbench/records");
+    let locked = exchange(port, http_request("GET", &shell, &[("Host", &host)], ""))?;
+    assert_eq!(locked.status, 401);
+    assert!(locked.header("set-cookie").is_none());
+    assert!(String::from_utf8_lossy(&locked.body).contains("airk open --path"));
+
+    let entry = airkctl::admin::browser_entry_for_fixture(
+        &service.control,
+        env!("CARGO_PKG_VERSION"),
+        &shell,
+    )
+    .map_err(|error| anyhow::anyhow!("CLI browser entry refused: {}", error.code))?;
+    let entry = entry
+        .strip_prefix(&origin)
+        .context("CLI launch changed the listener")?;
+    let get_entry = || {
+        http_request(
+            "GET",
+            entry,
+            &[("Host", &host), ("Sec-Fetch-Site", "none")],
+            "",
+        )
+    };
+    let admitted = exchange(port, get_entry())?;
+    assert_eq!(admitted.status, 303);
+    assert_eq!(admitted.header("location"), Some(shell.as_str()));
+    let cookie_value = admitted
+        .header("set-cookie")
+        .context("CLI launch returned no browser cookie")?;
+    for attribute in ["HttpOnly", "SameSite=Strict", "Path=/admin"] {
+        assert!(cookie_value.split(';').any(|item| item.trim() == attribute));
+    }
+    let (cookie, _) = cookie_value
+        .split_once(';')
+        .context("cookie attributes missing")?;
+    let repeated = exchange(port, get_entry())?;
+    assert_eq!(repeated.status, 401);
+    assert!(repeated.header("set-cookie").is_none());
     for _ in 0..2 {
         let response = exchange(
             port,
             http_request(
                 "GET",
                 &shell,
-                &[("Host", &host), ("Authorization", &bearer)],
+                &[
+                    ("Host", &host),
+                    ("Cookie", cookie),
+                    ("Sec-Fetch-Site", "none"),
+                ],
                 "",
             ),
         )?;
@@ -1629,34 +1691,84 @@ fn paired_browser_bookmark_reads_record_and_reaches_registered_helper() -> Resul
         assert!(response.header("set-cookie").is_none());
         assert!(String::from_utf8_lossy(&response.body).contains("/admin/assets/app."));
     }
-    let call = |operation: &str, body: Value| {
-        let target = format!("/admin/api/v1/spaces/{project}/call/{operation}");
+
+    let call_at = |space: QueryProjectId,
+                   operation: &str,
+                   body: Value,
+                   host: &str,
+                   origin: &str,
+                   site: &str,
+                   marker: &str| {
+        let target = format!("/admin/api/v1/spaces/{space}/call/{operation}");
         exchange(
             port,
             http_request(
                 "POST",
                 &target,
                 &[
-                    ("Host", &host),
-                    ("Origin", &origin),
-                    ("Authorization", &bearer),
-                    ("X-AIRK-Request", "1"),
+                    ("Host", host),
+                    ("Origin", origin),
+                    ("Cookie", cookie),
+                    ("Sec-Fetch-Site", site),
+                    ("X-AIRK-Request", marker),
                     ("Content-Type", "application/json"),
                 ],
                 &body.to_string(),
             ),
         )
     };
+    let call = |operation: &str, body: Value| {
+        call_at(project, operation, body, &host, &origin, "same-origin", "1")
+    };
+    for (authority, from, site, marker, expected) in [
+        (
+            "other.invalid",
+            origin.as_str(),
+            "same-origin",
+            "1",
+            "admin_host_refused",
+        ),
+        (
+            host.as_str(),
+            "http://localhost:1",
+            "same-origin",
+            "1",
+            "admin_origin_refused",
+        ),
+        (
+            host.as_str(),
+            origin.as_str(),
+            "cross-site",
+            "1",
+            "admin_origin_refused",
+        ),
+        (
+            host.as_str(),
+            origin.as_str(),
+            "same-origin",
+            "0",
+            "admin_malformed_request",
+        ),
+    ] {
+        let refused = call_at(
+            project,
+            "project.describe",
+            json!({}),
+            authority,
+            from,
+            site,
+            marker,
+        )?;
+        assert_eq!(refused.code(), expected);
+    }
     let reference = json!({"class":"decision","id":record});
-    let summary = call(
-        "search.call",
-        json!({
-            "selection":{"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
-                         "index_ids":[scope.index_id],"project_ids":[project]},
-            "method":{"tools_call":{"tool":"read_work","arguments":{"ref":reference,"view":"detail"},
-                      "selection":"admin","response_mode":"full","usage_client":"unknown"}}
-        }),
-    )?;
+    let summary_request = json!({
+        "selection":{"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+                     "index_ids":[scope.index_id],"project_ids":[project]},
+        "method":{"tools_call":{"tool":"read_work","arguments":{"ref":reference,"view":"detail"},
+                  "selection":"admin","response_mode":"full","usage_client":"unknown"}}
+    });
+    let summary = call("search.call", summary_request.clone())?;
     assert_eq!(summary.status, 200, "{}", summary.json());
     let value = summary.json();
     let work = value
@@ -1666,10 +1778,8 @@ fn paired_browser_bookmark_reads_record_and_reaches_registered_helper() -> Resul
     assert_eq!(work["record"]["title"], "Decision");
     assert!(work["record"]["full_text"].is_null());
     assert!(!String::from_utf8_lossy(&summary.body).contains(private_text));
-    let expanded = call(
-        "workbench.record.details",
-        json!({"index_id":scope.index_id,"ref":reference}),
-    )?;
+    let expand_request = json!({"index_id":scope.index_id,"ref":reference});
+    let expanded = call("workbench.record.details", expand_request.clone())?;
     assert_eq!(expanded.status, 200, "{}", expanded.json());
     assert_eq!(
         expanded
@@ -1677,6 +1787,23 @@ fn paired_browser_bookmark_reads_record_and_reaches_registered_helper() -> Resul
             .pointer("/result/result/record/full_text/body/text"),
         Some(&json!(private_text))
     );
+
+    if std::env::var_os("AIRK_TEST_NATIVE_BOOKMARK_BROWSER").as_deref() == Some("1".as_ref()) {
+        let browser_entry = airkctl::admin::browser_entry_for_fixture(
+            &service.control,
+            env!("CARGO_PKG_VERSION"),
+            &shell,
+        )
+        .map_err(|error| anyhow::anyhow!("Browser launch refused: {}", error.code))?;
+        compare_chromium_bookmark(json!({
+            "entry": browser_entry,
+            "bookmark": format!("{origin}{shell}"),
+            "calls": [
+                {"operation": "search.call", "request": summary_request, "expected": value},
+                {"operation": "workbench.record.details", "request": expand_request, "expected": expanded.json()}
+            ],
+        }))?;
+    }
 
     let generation = Incarnation::from_bytes([0x71; 16]);
     let control = service.control.clone();
@@ -1743,6 +1870,28 @@ fn paired_browser_bookmark_reads_record_and_reaches_registered_helper() -> Resul
             );
             std::thread::yield_now();
         }
+        let foreign = QueryProjectId::from_identity(Incarnation::from_bytes([0x72; 16]));
+        let refused = call_at(
+            foreign,
+            "workbench.capabilities",
+            json!({}),
+            &host,
+            &origin,
+            "same-origin",
+            "1",
+        )?;
+        assert_eq!(refused.code(), "workbench_helper_unavailable");
+        let crossed_permission = call(
+            "workbench.permission.decide",
+            json!({
+                "owner_generation":Incarnation::from_bytes([0x73; 16]),
+                "conversation_id":Incarnation::from_bytes([0x74; 16]),
+                "click_id":Incarnation::from_bytes([0x75; 16]),
+                "permission_id":Incarnation::from_bytes([0x76; 16]),
+                "choice_id":"allow"
+            }),
+        )?;
+        assert_eq!(crossed_permission.code(), "workbench_permission_stale");
         if std::env::var_os("AIRK_TEST_BROWSER_INSPECT").is_some() {
             eprintln!(
                 "Browser fixture {origin}{shell} index={} record={record}",

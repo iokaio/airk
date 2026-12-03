@@ -163,11 +163,29 @@ pub(crate) fn open_path(
     endpoint: &EndpointDescriptor,
     path: &str,
 ) -> Result<(), ErrorLine> {
+    browse(&browser_entry(control, endpoint, path)?)
+}
+
+fn browser_entry(
+    control: &Path,
+    endpoint: &EndpointDescriptor,
+    path: &str,
+) -> Result<String, ErrorLine> {
     local_desktop(
         |name| std::env::var_os(name),
         cfg!(all(unix, not(target_os = "macos"))),
     )?;
-    browse(&launch::url(control, endpoint, path)?)
+    launch::url(control, endpoint, path)
+}
+
+/// Exercise the normal CLI launch request while the fixture owns navigation.
+#[cfg(feature = "test-support")]
+pub fn browser_entry_for_fixture(
+    control: &Path,
+    version: &str,
+    path: &str,
+) -> Result<String, ErrorLine> {
+    browser_entry(control, &endpoint(control, version)?, path)
 }
 
 pub(crate) fn describe_project(
