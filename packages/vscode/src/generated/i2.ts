@@ -826,6 +826,66 @@ export type WorkbenchClientCapability = {
 
 export type WorkbenchEditMode = "automatic" | "ask_before_editing" | "read_only";
 
+export type WorkbenchFeedbackDraft = {
+    fields: Array<string>;
+    include_diagnostics: boolean;
+    kind: WorkbenchFeedbackKind;
+    title: string;
+};
+
+export type WorkbenchFeedbackField = {
+    label: string;
+    required: boolean;
+};
+
+export type WorkbenchFeedbackForm = {
+    body_limit: number;
+    destination: string;
+    field_limit: number;
+    kinds: Array<WorkbenchFeedbackKindForm>;
+    notice: string;
+    title_limit: number;
+};
+
+export type WorkbenchFeedbackKind = "bug" | "feature" | "feedback";
+
+export type WorkbenchFeedbackKindForm = {
+    fields: Array<WorkbenchFeedbackField>;
+    kind: WorkbenchFeedbackKind;
+    title: string;
+};
+
+export type WorkbenchFeedbackRedaction = {
+    field: string;
+    rule: SecretRule;
+};
+
+export type WorkbenchFeedbackResult = {
+    issue_url: string | null;
+    message: string;
+    status: string;
+};
+
+export type WorkbenchFeedbackReview = {
+    body: string;
+    body_bytes: number;
+    destination: string;
+    kind: WorkbenchFeedbackKind;
+    notice: string;
+    prefill_url: string | null;
+    redactions: Array<WorkbenchFeedbackRedaction>;
+    review_id: Incarnation;
+    review_sha256: string;
+    title: string;
+    title_bytes: number;
+    tracker_url: string;
+};
+
+export type WorkbenchFeedbackSubmit = {
+    duplicate_risk_digest: string | null;
+    review_id: Incarnation;
+};
+
 export type WorkbenchOwnerEvent = {
     cursor: WorkbenchTurnCursor;
     kind: "turn";
@@ -897,6 +957,17 @@ export type WorkbenchOwnerOutcome = {
     child: WorkbenchChildSnapshot;
     status: "child";
 } | {
+    review: WorkbenchFeedbackReview;
+    status: "feedback_prepared";
+} | {
+    status: "feedback_discarded";
+} | {
+    form: WorkbenchFeedbackForm;
+    status: "feedback_form";
+} | {
+    result: WorkbenchFeedbackResult;
+    status: "feedback_submitted";
+} | {
     status: "owner_closed";
 } | {
     code: string;
@@ -946,6 +1017,16 @@ export type WorkbenchOwnerRequest = {
         child_id?: Incarnation | null;
         click_id: Incarnation;
         conversation_id: Incarnation;
+    };
+} | {
+    feedback_prepare: WorkbenchFeedbackDraft;
+} | {
+    feedback_submit: WorkbenchFeedbackSubmit;
+} | {
+    feedback_discard: {
+    };
+} | {
+    feedback_form: {
     };
 } | {
     close_owner: {

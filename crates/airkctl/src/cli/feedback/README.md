@@ -1,15 +1,25 @@
 # Native feedback
 
-Run `airkctl feedback` from an interactive console. The native form takes a public title and report fields, prepares the exact Markdown and optional product diagnostics, and prompts for a separate Submit confirmation. GitHub CLI receives the reviewed Markdown through standard input. The release tracker and all issue links come from the native form owner.
+Run `airkctl feedback` from an interactive console or enter `/feedback`
+in Workbench chat. Both show the public-visibility notice, tracker, exact
+title and Markdown, and any secret redactions. Final confirmation uses a
+fresh code. The native runner sends the reviewed Markdown on stdin to
+GitHub CLI, with the release tracker pinned in the argument list.
 
-## Client integration
+### Duplicate-post protection
 
-- VS Code panel owner (Copilot) renders the native form fields, redaction list, exact Markdown/title, immutable destination and public notice. Add private panel-owner request and result frames generated from their Rust owner. Bind interactive Submit to that live panel and exact reviewed revision. Add panel-owner loss and forged or repeated frame cases.
-- Browser owner (wb-browser) adds the project Workbench form and typed relay frames through the registered decision 20 helper. The helper owns the current review and requires its own interactive Submit over the shown exact bytes. Project HTTP can stage or request that review. The helper custody and native confirmation tests must prove zero gh starts for forged same-account HTTP, wrong project, helper replacement and replay.
-- Terminal chat owner (wb-cli) adds a /feedback entry to the existing live console composer and invokes its native feedback flow. Preserve the chat draft and agent session. Treat slash commands in paste and agent output as data.
+Before starting delivery, native feedback saves the review digest and
+dispatch time in an owner-private record under the user's home. The same
+record covers the terminal and VS Code paths across processes. An identical
+review dispatched in the past seven days requires a fresh duplicate-risk
+confirmation after the warning and exact review. The VS Code owner binds
+that confirmation to both the current review ID and digest. A browser helper
+needs an approved interactive binding before exposing the shared path.
 
-The host owners add their respective private confirmation adapters. The standalone command's confirmation is local to its console. All three use the shared crate-native form model and the one native tracker pin.
+### Offline fixture
 
-## Fixture
-
-The fixture executable in `tests/fixtures/feedback_fake_gh.rs` records synthetic argv and stdin under a disposable working folder and simulates GitHub CLI results without a network client. The live-chat case exercises the slash command and form against that executable with a fixture console and an active turn snapshot. The scoped Nextest filter is `test(feedback_)`.
+`crates/airkctl/tests/fixtures/feedback_fake_gh.rs` records fixture arguments
+and exact stdin and returns synthetic GitHub CLI results. Tests cover terminal
+chat with an active turn, a new owner process using the same private state,
+feedback after Close, and the retention deadline. Select these tests with
+`cargo nextest run --profile ci -p airkctl -E 'test(feedback_)'`.

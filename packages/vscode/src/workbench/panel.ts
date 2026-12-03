@@ -3,11 +3,14 @@ import * as path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import type { AirkctlSession } from '../airkctl/session';
-import { WorkbenchOwnerClient } from '../airkctl/workbenchOwner';
+import { WorkbenchOwnerClient, WorkbenchOwnerError } from '../airkctl/workbenchOwner';
 import { AirkctlToolSession } from '../airkctl/tools';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { originArgs } from '../explorerSearch';
-import { draftFor, editItem, includedContextItems, initialComposer, nativePreview, previewBytes, receiptAttachmentBytes, initialState, projectSearch, withQuery, type WorkbenchNativePort } from './model';
+import {
+    draftFor, editItem, includedContextItems, initialComposer, initialFeedback, nativePreview, previewBytes,
+    receiptAttachmentBytes, initialState, projectSearch, withQuery, type WorkbenchNativePort,
+} from './model';
 import { indexedRelativePath, parseWebviewMessage, type ComposerState, type ContextDraft, type IndexedRoot, type MissingRoot, type SearchState, type WebviewMessage } from './contracts';
 import { freshNonce, workbenchHtml } from './webview';
 
@@ -38,6 +41,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private activeTransport?: AirkctlToolSession;
     private selectedSets = new Map<string, readonly string[]>();
     private previewGeneration = 0;
+    private feedbackGeneration = 0;
     private native?: WorkbenchNativePort;
     private readonly listeners: vscode.Disposable[] = [];
 
@@ -56,6 +60,26 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (query) await this.search(query);
     }
 
+    async openFeedback(): Promise<void> {
+        await this.open();
+        const { open, form: currentForm, error: currentError } = this.state.feedback;
+        if (open && (currentForm || !currentError)) return;
+        const captured = ++this.feedbackGeneration;
+        this.state = { ...this.state, feedback: { ...this.state.feedback, open: true, error: undefined } };
+        this.send();
+        if (this.state.feedback.form) return;
+        try {
+            const form = await this.feedbackNative('form').feedbackForm!();
+            if (captured !== this.feedbackGeneration || this.disposed) return;
+            if (form.destination !== 'github.com/iokaio/airk-feedback') throw new Error('The native feedback destination is not the pinned AIRK tracker.');
+            this.state = { ...this.state, feedback: { ...this.state.feedback, form } };
+            this.send();
+        } catch (error) {
+            if (captured !== this.feedbackGeneration || this.disposed) return;
+            this.feedbackError(error);
+        }
+    }
+
     private create(): void {
         const panel = vscode.window.createWebviewPanel(WORKBENCH2_VIEW_TYPE_CONST, 'AIRK Workbench', vscode.ViewColumn.Active, {
             enableScripts: true, enableCommandUris: false, retainContextWhenHidden: true, localResourceRoots: [],
@@ -64,7 +88,15 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         panel.webview.html = workbenchHtml(freshNonce());
         this.panel = panel;
         this.listeners.push(panel.webview.onDidReceiveMessage(raw => { const message = parseWebviewMessage(raw); if (!message) { this.error('The Workbench request is invalid or exceeds its byte limit.'); return; } void this.receive(message).catch(error => this.error(error instanceof Error ? error.message : String(error))); }),
-            panel.onDidDispose(() => { if (this.panel === panel) { this.panel = undefined; this.generation++; this.cancelRead(); this.closeNative(); for (const listener of this.listeners.splice(0)) listener.dispose(); } }));
+            panel.onDidDispose(() => {
+                if (this.panel === panel) {
+                    this.panel = undefined; this.generation++; this.feedbackGeneration++; this.cancelRead(); this.closeNative();
+                    this.state = { ...this.state, feedback: { ...this.state.feedback, open: false, form: undefined,
+                        review: undefined, consumedReviewId: undefined, duplicateWarningReviewId: undefined,
+                        confirmedDuplicateDigest: undefined, result: undefined, busy: false, error: undefined } };
+                    for (const listener of this.listeners.splice(0)) listener.dispose();
+                }
+            }));
     }
 
     async search(queryInput: string): Promise<void> {
@@ -209,6 +241,30 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         }
         if (message.type === 'composer.send') { await this.sendTurn(); return; }
         if (message.type === 'composer.stop') { await this.stopTurn(); return; }
+        if (message.type === 'feedback.open') { await this.openFeedback(); return; }
+        if (message.type === 'feedback.close') {
+            const captured = ++this.feedbackGeneration;
+            const submitting = this.state.feedback.busy && !!this.state.feedback.consumedReviewId;
+            this.state = { ...this.state, feedback: { ...this.state.feedback, open: false, review: undefined,
+                consumedReviewId: undefined, duplicateWarningReviewId: undefined, confirmedDuplicateDigest: undefined,
+                result: undefined, error: undefined, busy: false } };
+            this.send();
+            if (!submitting) {
+                try { await this.native?.feedbackDiscard?.(); }
+                catch (error) { if (captured === this.feedbackGeneration && !this.disposed) this.feedbackError(error); }
+            }
+            return;
+        }
+        if (message.type === 'feedback.confirmUncertain') {
+            const feedback = this.state.feedback, review = feedback.review;
+            if (!feedback.open || feedback.busy || review?.review_id !== message.reviewId
+                || feedback.duplicateWarningReviewId !== message.reviewId || review.review_sha256 !== message.digest)
+                throw new Error('That duplicate-risk warning is no longer current.');
+            this.state = { ...this.state, feedback: { ...feedback, confirmedDuplicateDigest: message.digest, error: undefined } };
+            this.send(); return;
+        }
+        if (message.type === 'feedback.prepare') { await this.prepareFeedback(message); return; }
+        if (message.type === 'feedback.submit') { await this.submitFeedback(message.reviewId); return; }
     }
 
     private composer(change: Partial<ComposerState>): void {
@@ -339,6 +395,77 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const stopped = await this.nativePort().stop(turn);
         this.state = { ...this.state, composer: { ...this.state.composer, turn: stopped, sending: false } }; this.send();
     }
+    private async prepareFeedback(draft: Extract<WebviewMessage, { type: 'feedback.prepare' }>): Promise<void> {
+        const { open, busy, form } = this.state.feedback;
+        if (!open || !form) throw new Error('Open the native feedback form before Preview.');
+        if (busy) return;
+        const native = this.feedbackNative('prepare');
+        const kind = form.kinds.find(item => item.kind === draft.kind);
+        if (!kind || kind.fields.length !== draft.fields.length) throw new Error('The feedback fields differ from the native form.');
+        const captured = ++this.feedbackGeneration;
+        this.state = { ...this.state, feedback: { ...this.state.feedback, kind: draft.kind, title: draft.title,
+            fields: [...draft.fields], includeDiagnostics: draft.includeDiagnostics, review: undefined,
+            consumedReviewId: undefined, duplicateWarningReviewId: undefined, confirmedDuplicateDigest: undefined,
+            result: undefined, busy: true, error: undefined } };
+        this.send();
+        try {
+            const review = await native.feedbackPrepare!({ kind: draft.kind, title: draft.title, fields: [...draft.fields],
+                include_diagnostics: draft.includeDiagnostics });
+            if (captured !== this.feedbackGeneration || this.disposed) return;
+            if (review.kind !== draft.kind || review.destination !== form.destination
+                || review.notice !== form.notice) throw new Error('The native feedback preview changed its form binding.');
+            this.state = { ...this.state, feedback: { ...this.state.feedback, review, busy: false } };
+            this.send();
+        } catch (error) {
+            if (captured !== this.feedbackGeneration || this.disposed) return;
+            this.feedbackError(error);
+        }
+    }
+    private async submitFeedback(reviewId: string): Promise<void> {
+        const feedback = this.state.feedback, review = feedback.review;
+        if (!feedback.open || !review || review.review_id !== reviewId)
+            throw new Error('Prepare and review the exact feedback text before Submit.');
+        if (review.redactions.length) throw new Error('Remove the detected secret before Submit.');
+        if (feedback.consumedReviewId === reviewId || feedback.busy)
+            throw new Error('That reviewed feedback draft was already submitted or is submitting.');
+        const warningShown = feedback.duplicateWarningReviewId === reviewId;
+        const duplicateDigest = warningShown && feedback.confirmedDuplicateDigest === review.review_sha256
+            ? review.review_sha256 : undefined;
+        if (warningShown && !duplicateDigest) throw new Error('Confirm the duplicate risk for this exact review before Submit.');
+        const native = this.feedbackNative('submit'), captured = ++this.feedbackGeneration;
+        this.state = { ...this.state, feedback: { ...feedback, consumedReviewId: reviewId, busy: true,
+            duplicateWarningReviewId: undefined, confirmedDuplicateDigest: undefined, error: undefined } };
+        this.send();
+        try {
+            const result = await native.feedbackSubmit!(reviewId, duplicateDigest);
+            if (captured !== this.feedbackGeneration || this.disposed) return;
+            this.state = { ...this.state, feedback: { ...this.state.feedback, result, review, busy: false } };
+            this.send();
+        } catch (error) {
+            if (captured !== this.feedbackGeneration || this.disposed) return;
+            if (error instanceof WorkbenchOwnerError && error.code === 'feedback_duplicate_risk_unconfirmed') {
+                this.state = { ...this.state, feedback: { ...this.state.feedback, busy: false,
+                    consumedReviewId: undefined, duplicateWarningReviewId: reviewId } };
+                this.send();
+                return;
+            }
+            this.feedbackError(error);
+        }
+    }
+    private feedbackNative(action: 'form' | 'prepare' | 'submit'): WorkbenchNativePort & {
+        feedbackForm: NonNullable<WorkbenchNativePort['feedbackForm']>;
+        feedbackPrepare: NonNullable<WorkbenchNativePort['feedbackPrepare']>;
+        feedbackSubmit: NonNullable<WorkbenchNativePort['feedbackSubmit']>;
+    } {
+        const native = this.nativePort();
+        if (!native.feedbackForm || !native.feedbackPrepare || !native.feedbackSubmit)
+            throw new Error(`The native feedback ${action} owner is unavailable.`);
+        return native as ReturnType<WorkbenchSearchPanel['feedbackNative']>;
+    }
+    private feedbackError(error: unknown): void {
+        this.state = { ...this.state, feedback: { ...this.state.feedback, busy: false, error: error instanceof Error ? error.message : String(error) } };
+        this.send();
+    }
     private error(message: string): void {
         this.state = { ...this.state, busy: false, initialized: true, error: message }; this.send();
     }
@@ -379,15 +506,19 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         return folder.uri.fsPath;
     }
     private nativePort(): WorkbenchNativePort {
-        if (this.native) return this.native;
+        if (this.native && !this.native.isClosed?.()) return this.native;
         const image = () => this.deps.session.verifiedImage();
         return this.native = new WorkbenchOwnerClient(image, () => this.workingDirectory());
     }
     private selectedScope(): import('../generated/i2').SelectedScopeObservation | undefined {
         return this.deps.host.windowScope.selectedScopeObservation();
     }
-    private closeNative(): void { this.native?.close?.(); this.native = this.deps.native; }
-    dispose(): void { if (this.disposed) return; this.disposed = true; this.generation++; this.cancelRead(); this.closeNative(); for (const listener of this.listeners.splice(0)) listener.dispose(); this.panel?.dispose(); this.panel = undefined; }
+    private closeNative(): void {
+        const native = this.native;
+        native?.close?.();
+        this.native = this.deps.native;
+    }
+    dispose(): void { if (this.disposed) return; this.disposed = true; this.generation++; this.feedbackGeneration++; this.cancelRead(); this.closeNative(); for (const listener of this.listeners.splice(0)) listener.dispose(); this.panel?.dispose(); this.panel = undefined; }
 }
 
 const WORKBENCH2_VIEW_TYPE_CONST = 'airk.workbench2';

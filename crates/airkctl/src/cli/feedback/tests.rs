@@ -36,14 +36,14 @@ fn feedback_interactive_claim_blocks_forgery_and_unapproved_redaction() {
     assert!(confirm(&redacted, true, "83a011f2", "submit 83a011f2").is_some());
 }
 
-pub(in crate::cli) struct FakeGh {
+pub(crate) struct FakeGh {
     root: tempfile::TempDir,
     bin: PathBuf,
     workspace: PathBuf,
 }
 
 impl FakeGh {
-    pub(in crate::cli) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let bin = root.path().join("bin");
         fs::create_dir(&bin).unwrap();
@@ -71,8 +71,18 @@ impl FakeGh {
         }
     }
 
-    pub(in crate::cli) fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         self.root.path()
+    }
+
+    fn submit(&self, confirmed: Confirmed<'_>) -> Outcome {
+        submit_with_budget(
+            confirmed,
+            Some(self.bin.as_os_str()),
+            &self.workspace,
+            self.path(),
+            Duration::from_secs(3),
+        )
     }
 
     #[cfg(windows)]
@@ -110,7 +120,8 @@ fn feedback_native_fake_gh_uses_pinned_argv_and_exact_bytes() {
             bin.as_os_str(),
             bin,
             root,
-            Duration::from_secs(3)
+            Duration::from_secs(3),
+            || Ok(()),
         ),
         Outcome::Missing
     );
@@ -126,6 +137,7 @@ fn feedback_native_fake_gh_uses_pinned_argv_and_exact_bytes() {
             cwd,
             root,
             timeout,
+            || Ok(()),
         )
     };
     let limit = Duration::from_secs(3);
@@ -190,4 +202,177 @@ fn feedback_only_one_submission_lock_admits_at_a_time() {
     assert!(submit_lock(roots.path()).is_none());
     drop(lock);
     assert!(submit_lock(roots.path()).is_some());
+}
+
+#[cfg(windows)]
+const FIXTURE_HOME: &str = "AIRK_TEST_FEEDBACK_CUSTODY_HOME";
+
+#[cfg(windows)]
+impl FakeGh {
+    pub(crate) fn configure_owner_fixture(&self, command: &mut Command) {
+        command.env(FIXTURE_HOME, self.path());
+    }
+
+    /// Exercise the real console confirmation and duplicate-risk prompt
+    /// against the same private fixture root as the owner process.
+    pub(crate) fn assert_foreground_duplicate_refusal(&self) {
+        use std::{
+            cell::RefCell,
+            io::{Cursor, Write},
+        };
+
+        #[derive(Default)]
+        struct Transcript(RefCell<Vec<u8>>);
+        impl Write for &Transcript {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.borrow_mut().write(bytes)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        struct Console<'a> {
+            transcript: &'a Transcript,
+            input: Cursor<Vec<u8>>,
+            next_answer: u8,
+        }
+        impl Read for Console<'_> {
+            fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+                let count = self.input.read(bytes)?;
+                if count > 0 || bytes.is_empty() {
+                    return Ok(count);
+                }
+                let transcript = self.transcript.0.borrow();
+                let transcript = std::str::from_utf8(&transcript).unwrap();
+                let answer = match self.next_answer {
+                    0 => {
+                        let (_, prompt) = transcript.rsplit_once("Type submit ").unwrap();
+                        let (code, _) = prompt.split_once(" to post this public issue").unwrap();
+                        format!("submit {code}\n")
+                    }
+                    1 => {
+                        assert!(
+                            transcript.contains(
+                                "An earlier Submit of this exact feedback may have posted."
+                            )
+                        );
+                        assert_eq!(
+                            transcript
+                                .matches("Exact title (17 bytes):\nPublic suggestion\n")
+                                .count(),
+                            2
+                        );
+                        assert!(transcript.contains("Type duplicate "));
+                        "\n".to_owned()
+                    }
+                    _ => return Ok(0),
+                };
+                self.next_answer += 1;
+                self.input = Cursor::new(answer.into_bytes());
+                self.input.read(bytes)
+            }
+        }
+
+        let transcript = Transcript::default();
+        let mut input = Console {
+            transcript: &transcript,
+            input: Cursor::new(
+                "feedback\nPublic suggestion\nWorkbench\nUseful example\nCafé\n\nn\n"
+                    .as_bytes()
+                    .to_vec(),
+            ),
+            next_answer: 0,
+        };
+        let mut stdout = Vec::new();
+        let mut stderr = &transcript;
+        let mut streams = super::super::Io {
+            read_attempt: None,
+            stdin: &mut input,
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+            full_responses: false,
+            window: None,
+        };
+        let mut cx = Context {
+            output: Output::Json,
+            io: &mut streams,
+        };
+        assert_eq!(self.run_form(&mut cx), ExitClass::Refused.code());
+        assert_eq!(input.next_answer, 2);
+        assert!(stdout.is_empty());
+        let transcript = String::from_utf8(transcript.0.into_inner()).unwrap();
+        let refusal: serde_json::Value =
+            serde_json::from_str(transcript.rsplit_once("or Enter to cancel: ").unwrap().1)
+                .unwrap();
+        assert_eq!(refusal["code"], "feedback_duplicate_risk_unconfirmed");
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn submit_owner_fixture(review: &Review, digest: Option<&str>) -> OwnerSubmission {
+    let root = PathBuf::from(std::env::var_os(FIXTURE_HOME).unwrap());
+    let outcome = confirm_owner(review, digest).map_or_else(
+        |outcome| outcome,
+        |confirmed| {
+            submit_with_budget(
+                confirmed,
+                Some(root.join("bin").as_os_str()),
+                &root.join("workspace"),
+                &root,
+                Duration::from_secs(3),
+            )
+        },
+    );
+    owner_result(outcome)
+}
+
+#[test]
+fn feedback_pre_delivery_failures_create_no_dispatch_record() {
+    let fake = FakeGh::new();
+    let redacted = review("password: synthetic-fixture-value");
+    let review = review("Public suggestion");
+    let safe = || confirm(&review, true, "code", "submit code").unwrap();
+    assert!(matches!(
+        confirm_owner(&redacted, None),
+        Err(Outcome::SecretsDetected)
+    ));
+    assert!(
+        Review::prepare(
+            Tracker::release().unwrap(),
+            Draft {
+                title: String::new(),
+                kind: Kind::Feedback,
+                fields: Vec::new(),
+                diagnostics: None
+            },
+        )
+        .is_err()
+    );
+    assert_eq!(
+        submit_in(
+            safe(),
+            Some(fake.workspace.as_os_str()),
+            &fake.workspace,
+            fake.path()
+        ),
+        Outcome::Missing
+    );
+    assert_eq!(
+        fake.submit(Confirmed {
+            duplicate_risk_digest: Some(&review.digest()),
+            ..safe()
+        }),
+        Outcome::StaleConfirmation
+    );
+    assert!(!fake.path().join("auth.argv").exists());
+    for (mode, expected) in [
+        ("signed-out", Outcome::SignedOut),
+        ("auth-failed", Outcome::AuthFailed),
+    ] {
+        fs::write(fake.path().join("behavior"), mode).unwrap();
+        assert_eq!(fake.submit(safe()), expected);
+        assert!(!fake.path().join(".airk-feedback-custody").exists());
+        assert!(!fake.path().join("issue.argv").exists());
+    }
 }

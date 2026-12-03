@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { AgentEvidence, SelectedScopeObservation, TurnRequest, WorkbenchTurnSnapshot } from '../generated/i2';
+import type {
+    AgentEvidence, SelectedScopeObservation, TurnRequest, WorkbenchFeedbackDraft, WorkbenchFeedbackForm,
+    WorkbenchFeedbackResult, WorkbenchFeedbackReview, WorkbenchTurnSnapshot,
+} from '../generated/i2';
 import { generatedEvidence, indexedRelativePath, type ComposerClient, type ComposerState, type ContextDraft, type DraftHistory, type IndexedRoot, type MissingRoot, type PreviewProjection, type SearchLocation, type SearchState } from './contracts';
 
 const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -13,6 +16,11 @@ export interface WorkbenchNativePort {
     prepare(draft: ComposerDraft, previewedRevision: unknown): Promise<unknown>;
     send(preview: PreviewProjection, client: ComposerClient, askBeforeEditing: boolean, scope: SelectedScopeObservation): Promise<WorkbenchTurnSnapshot>;
     stop(turn?: WorkbenchTurnSnapshot): Promise<WorkbenchTurnSnapshot>;
+    feedbackForm?(): Promise<WorkbenchFeedbackForm>;
+    feedbackPrepare?(draft: WorkbenchFeedbackDraft): Promise<WorkbenchFeedbackReview>;
+    feedbackSubmit?(reviewId: string, duplicateRiskDigest?: string): Promise<WorkbenchFeedbackResult>;
+    feedbackDiscard?(): Promise<void>;
+    isClosed?(): boolean;
     close?(): void;
 }
 export interface ComposerDraft {
@@ -63,6 +71,9 @@ export function draftFor(state: ComposerState, scope: SelectedScopeObservation, 
 export function initialComposer(): ComposerState {
     return { revision: 0, prompt: '', skillName: '', skillText: '', history: [], contextEnabled: true, attachmentBudgetBytes: 4096,
         askBeforeEditing: false, items: [], clients: [], selectedClient: '', sending: false };
+}
+export function initialFeedback(): import('./contracts').FeedbackState {
+    return { open: false, kind: 'feedback', title: '', fields: [], includeDiagnostics: false, busy: false };
 }
 export function includedContextItems(state: ComposerState): ContextDraft[] {
     const preview = state.preview, request = preview?.request, receipt = object(preview?.receipt);
@@ -118,7 +129,7 @@ export function projectSearch(payload: Record<string, unknown>, indexes: readonl
     const scope = scopeValue.selection && scopeValue.identity && Array.isArray(scopeValue.index_ids) && Array.isArray(scopeValue.project_ids)
         ? scopeValue as unknown as SelectedScopeObservation : undefined;
     if (!evidence) {
-        return { generation, query: prior?.query ?? '', busy: false, initialized: true, error: 'AIRK returned no versioned combined agent evidence.', results: [], coverage: [], partial: true, missing, roots: indexes, context: prior?.context ?? [], pinned: prior?.pinned ?? [], composer: prior?.composer ?? initialComposer(), ...(scope ? { scope } : {}) };
+        return { generation, query: prior?.query ?? '', busy: false, initialized: true, error: 'AIRK returned no versioned combined agent evidence.', results: [], coverage: [], partial: true, missing, roots: indexes, context: prior?.context ?? [], pinned: prior?.pinned ?? [], composer: prior?.composer ?? initialComposer(), feedback: prior?.feedback ?? initialFeedback(), ...(scope ? { scope } : {}) };
     }
     const coverage = evidence.members.map(member => ({ indexId: member.index_id, name: byId.get(member.index_id)?.name ?? member.index_id, coverage: member.coverage, reasons: member.reasons }));
     const results: SearchLocation[] = [];
@@ -145,10 +156,10 @@ export function projectSearch(payload: Record<string, unknown>, indexes: readonl
     return { generation, query, busy: false, initialized: true, results, coverage, partial: payload.partial === true
         || evidence.continuation.state !== 'complete' || coverage.some(row => row.coverage !== 'complete'), missing, roots: indexes,
         context: prior?.context.filter(item => results.some(result => result.id === item)) ?? [], pinned: prior?.pinned.filter(item => results.some(result => result.id === item)) ?? [],
-        composer: prior?.composer ?? initialComposer(), ...(scope ? { scope } : {}) };
+        composer: prior?.composer ?? initialComposer(), feedback: prior?.feedback ?? initialFeedback(), ...(scope ? { scope } : {}) };
 }
 export function initialState(): SearchState {
-    return { generation: 0, query: '', busy: false, initialized: false, results: [], coverage: [], partial: false, missing: [], roots: [], context: [], pinned: [], composer: initialComposer() };
+    return { generation: 0, query: '', busy: false, initialized: false, results: [], coverage: [], partial: false, missing: [], roots: [], context: [], pinned: [], composer: initialComposer(), feedback: initialFeedback() };
 }
 export function withQuery(state: SearchState, query: string, busy = false): SearchState { return { ...state, query, busy, error: undefined }; }
 export function toggle(state: SearchState, target: 'context' | 'pinned', id: string): SearchState {

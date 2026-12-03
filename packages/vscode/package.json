@@ -367,6 +367,10 @@
         "title": "AIRK: Open Workbench (v2)"
       },
       {
+        "command": "airk.feedback",
+        "title": "AIRK: Feedback and Issue Reporting"
+      },
+      {
         "command": "airk.management2.open",
         "title": "AIRK: Open Management (v2)"
       },

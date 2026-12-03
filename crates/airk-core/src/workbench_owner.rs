@@ -9,7 +9,7 @@ use crate::{
     service_events::workbench_lifecycle::{
         WorkbenchChildSnapshot, WorkbenchOwnerEvent, WorkbenchTurnCursor, WorkbenchTurnSnapshot,
     },
-    workbench_packet::{TurnDraft, TurnRequest, TurnResult},
+    workbench_packet::{SecretRule, TurnDraft, TurnRequest, TurnResult},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -62,6 +62,10 @@ pub enum WorkbenchOwnerRequest {
         #[serde(skip_serializing_if = "Option::is_none")]
         child_id: Option<Incarnation>,
     },
+    FeedbackPrepare(Box<WorkbenchFeedbackDraft>),
+    FeedbackSubmit(Box<WorkbenchFeedbackSubmit>),
+    FeedbackDiscard {},
+    FeedbackForm {},
     CloseOwner {},
 }
 
@@ -91,6 +95,94 @@ pub struct WorkbenchSendTurn {
     pub turn_kind: TurnKind,
     pub edit_mode: EditMode,
     pub allow_subagents: bool,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkbenchFeedbackKind {
+    Bug,
+    Feature,
+    Feedback,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchFeedbackField {
+    pub label: String,
+    pub required: bool,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchFeedbackKindForm {
+    pub kind: WorkbenchFeedbackKind,
+    pub title: String,
+    pub fields: Vec<WorkbenchFeedbackField>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchFeedbackForm {
+    pub destination: String,
+    pub notice: String,
+    pub kinds: Vec<WorkbenchFeedbackKindForm>,
+    pub title_limit: u64,
+    pub field_limit: u64,
+    pub body_limit: u64,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchFeedbackDraft {
+    pub kind: WorkbenchFeedbackKind,
+    pub title: String,
+    pub fields: Vec<String>,
+    pub include_diagnostics: bool,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchFeedbackSubmit {
+    pub review_id: Incarnation,
+    #[serde(deserialize_with = "nullable")]
+    #[schemars(required, schema_with = "nullable_schema::<String>")]
+    pub duplicate_risk_digest: Option<String>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchFeedbackRedaction {
+    pub field: String,
+    pub rule: SecretRule,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchFeedbackReview {
+    pub review_id: Incarnation,
+    pub kind: WorkbenchFeedbackKind,
+    pub destination: String,
+    pub notice: String,
+    pub title: String,
+    pub body: String,
+    pub title_bytes: u64,
+    pub body_bytes: u64,
+    pub review_sha256: String,
+    pub redactions: Vec<WorkbenchFeedbackRedaction>,
+    pub tracker_url: String,
+    #[serde(deserialize_with = "nullable")]
+    #[schemars(required, schema_with = "nullable_schema::<String>")]
+    pub prefill_url: Option<String>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchFeedbackResult {
+    pub status: String,
+    pub message: String,
+    #[serde(deserialize_with = "nullable")]
+    #[schemars(required, schema_with = "nullable_schema::<String>")]
+    pub issue_url: Option<String>,
 }
 
 impl WorkbenchSendTurn {
@@ -196,6 +288,16 @@ pub enum WorkbenchOwnerOutcome {
     },
     Child {
         child: Box<WorkbenchChildSnapshot>,
+    },
+    FeedbackPrepared {
+        review: Box<WorkbenchFeedbackReview>,
+    },
+    FeedbackDiscarded {},
+    FeedbackForm {
+        form: Box<WorkbenchFeedbackForm>,
+    },
+    FeedbackSubmitted {
+        result: Box<WorkbenchFeedbackResult>,
     },
     OwnerClosed {},
     Refused {

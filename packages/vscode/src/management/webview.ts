@@ -82,7 +82,8 @@ function addScreenControls(root) {
     actions.append(button('Refresh', refresh), button('Copy complete JSON', () => vscode.postMessage({ type: 'copy', selected: [] }), true),
         button('Save complete JSON', () => vscode.postMessage({ type: 'save', selected: [] }), true),
         button('Copy selected JSON', () => { const ids = selectedIds(); if (ids.length) vscode.postMessage({ type: 'copy', selected: ids }); }, true),
-        button('Save selected JSON', () => { const ids = selectedIds(); if (ids.length) vscode.postMessage({ type: 'save', selected: ids }); }, true));
+        button('Save selected JSON', () => { const ids = selectedIds(); if (ids.length) vscode.postMessage({ type: 'save', selected: ids }); }, true),
+        button('Feedback and issue reporting', () => vscode.postMessage({ type: 'feedback' }), true));
     root.append(actions);
     if (state.screen === 'service') root.append(button('Start AIRK Service', () => vscode.postMessage({ type: 'service-command' }), true));
     if (state.screen === 'workspace') {

@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import Module from 'node:module';
 import { Script } from 'node:vm';
 import test from 'node:test';
+import { WorkbenchOwnerError } from '../airkctl/workbenchOwner';
 
 const wire = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../fixtures/wire/workbench_scope_evidence_cases.json'), 'utf8'));
 const fixture = wire.cases[0];
@@ -45,10 +46,11 @@ function vscodeFixture() {
     const commands = new Map<string, (...args: any[]) => any>(), posted: any[] = [], invocations: string[][] = [];
     const signals: AbortSignal[] = [];
     let receive: ((value: unknown) => void) | undefined;
+    let disposePanel: (() => void) | undefined;
     const panels: any[] = [];
     const workspaceRoot = path.resolve('/workspace');
     const panel = () => ({ webview: { html: '', postMessage: async (value: unknown) => { posted.push(structuredClone(value)); return true; }, onDidReceiveMessage: (listener: (value: unknown) => void) => { receive = listener; return new Disposable(); } },
-        onDidDispose: () => new Disposable(), reveal: () => {}, dispose: () => {} });
+        onDidDispose: (listener: () => void) => { disposePanel = listener; return new Disposable(); }, reveal: () => {}, dispose: () => {} });
     const uri = (fsPath: string) => ({ fsPath, scheme: 'file', toString: () => 'file:' + fsPath.replaceAll('\\', '/') });
     const stub = {
         FileType: { Directory: 2, SymbolicLink: 64 },
@@ -79,14 +81,15 @@ function vscodeFixture() {
     let observedScope: any = structuredClone(selectedScope);
     const host = { windowScope: { loadChoices: async () => {}, readIndexSets: async () => {}, refused: () => {}, retryScope: () => ({ window_scope_selection: { index_ids: [...indexIds], project_ids: [...selectedScope.project_ids] }, scope_identity: selectedScope.selection.scope_identity }), observeSelectedScope: (value: unknown) => { if (value) observedScope = structuredClone(value); }, selectedScopeObservation: () => structuredClone(observedScope), searchScopeChoices: () => ({ ...choices, indexSets: Object.fromEntries(roots.map((root: { id: string }) => [root.id, ['prj_' + root.id.slice(-32)]])) }) } };
     const context = { extensionUri: uri('/extension'), subscriptions: [] };
-    return { stub, commands, posted, panels, invocations, signals, session, host, context, send: (value: unknown) => receive?.(value) };
+    return { stub, commands, posted, panels, invocations, signals, session, host, context, send: (value: unknown) => receive?.(value),
+        disposePanel: () => disposePanel?.() };
 }
 
 test('Workbench 2 commands open the editor panel and carry the selected query through one read only', async () => {
     const f = vscodeFixture(), { api } = loadWithVscode(f.stub);
     const output: string[] = [];
-    const owned = api.registerWorkbenchVscode(f.context, f.host, f.session, { appendLine: (line: string) => output.push(line) });
-    assert.deepEqual([...f.commands.keys()], ['airk.workbench2.open', 'airk.workbench2.searchSelection']);
+    const owned = api.registerWorkbenchVscode(f.context, f.host, { session: f.session } as any, { appendLine: (line: string) => output.push(line) });
+    assert.deepEqual([...f.commands.keys()], ['airk.workbench2.runRecordRequest', 'airk.workbench2.open', 'airk.workbench2.searchSelection', 'airk.feedback']);
     await f.commands.get('airk.workbench2.open')!(); assert.equal(f.panels.length, 1); assert.equal(f.invocations.length, 0);
     await f.commands.get('airk.workbench2.searchSelection')!();
     assert.equal(f.panels.length, 1, 'the editor panel is a singleton'); assert.equal(f.invocations.length, 1);
@@ -262,6 +265,176 @@ test('composer preview and Send use only native frozen bytes; non-Send actions s
     assert.equal(starts, 1, `only Send starts the fake client once: ${panel.snapshot().error ?? panel.snapshot().composer.previewError}`);
     assert.equal(panel.snapshot().composer.turn?.terminal_kind, 'completed');
     panel.dispose();
+});
+
+test('feedback uses the native form, blocks redactions and posts one reviewed owner preview', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    let redacted = true, prepares = 0, submits = 0, discards = 0;
+    const form = {
+        destination: 'github.com/iokaio/airk-feedback',
+        notice: 'Everything you send will be publicly visible on GitHub.',
+        title_limit: 120, field_limit: 4096, body_limit: 16384,
+        kinds: [{ kind: 'feedback', title: 'Feedback', fields: [
+            { label: 'AIRK area', required: true }, { label: 'What worked or caused friction', required: true },
+            { label: 'Why', required: true }, { label: 'Suggested improvement', required: false },
+        ] }],
+    };
+    const native = {
+        clients: async () => [], prepare: async () => { throw new Error('not a turn'); },
+        send: async () => { throw new Error('not a turn'); }, stop: async (turn: any) => turn,
+        feedbackForm: async () => form,
+        feedbackPrepare: async (draft: any) => {
+            prepares++;
+            return { review_id: panelId(70 + prepares), kind: draft.kind, destination: form.destination, notice: form.notice,
+                title: draft.title, body: `Report type: Feedback\n\n## AIRK area\n\n${draft.fields[0]}\n`,
+                title_bytes: Buffer.byteLength(draft.title, 'utf8'), body_bytes: 40, review_sha256: panelHash('1' + prepares),
+                redactions: redacted ? [{ field: 'AIRK area', rule: 'credential_key' }] : [],
+                tracker_url: 'https://github.com/iokaio/airk-feedback/issues/new', prefill_url: null };
+        },
+        feedbackSubmit: async (reviewId: string) => {
+            submits++; assert.equal(reviewId, panelId(72));
+            return { status: 'posted', message: 'The public issue was posted.', issue_url: 'https://github.com/iokaio/airk-feedback/issues/123' };
+        },
+        feedbackDiscard: async () => { discards++; },
+    };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, native });
+    await panel.openFeedback();
+    assert.equal(panel.snapshot().feedback.form?.destination, form.destination);
+    const draft = { type: 'feedback.prepare', kind: 'feedback', title: 'Public example', fields: ['Workbench', 'A friction', 'Why it matters', ''], includeDiagnostics: false };
+    f.send(draft); await until(() => !!panel.snapshot().feedback.review, 'secret review did not settle');
+    assert.equal(panel.snapshot().feedback.review?.redactions.length, 1);
+    f.send({ type: 'feedback.submit', reviewId: panel.snapshot().feedback.review!.review_id });
+    await until(() => !!panel.snapshot().error, 'secret Submit was not blocked');
+    assert.equal(submits, 0, 'a secret finding never calls the native posting path');
+    redacted = false;
+    f.send(draft); await until(() => !!panel.snapshot().feedback.review && !panel.snapshot().feedback.review!.redactions.length, 'safe review did not settle');
+    f.send({ type: 'feedback.submit', reviewId: panel.snapshot().feedback.review!.review_id });
+    await until(() => !!panel.snapshot().feedback.result, 'safe submission did not settle');
+    assert.equal(submits, 1); assert.equal(panel.snapshot().feedback.result?.status, 'posted');
+    f.send({ type: 'feedback.submit', reviewId: panel.snapshot().feedback.review!.review_id });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(submits, 1, 'the reviewed Submit is consumed once');
+    f.send({ type: 'feedback.close' }); await until(() => discards === 1, 'form close did not discard the native review');
+    panel.dispose();
+});
+
+const duplicateForm = {
+    destination: 'github.com/iokaio/airk-feedback', notice: 'public notice', title_limit: 120,
+    field_limit: 4096, body_limit: 16384, kinds: [{ kind: 'feedback', title: 'Feedback', fields: [
+        { label: 'Area', required: true }, { label: 'Friction', required: true }, { label: 'Why', required: true },
+        { label: 'Suggestion', required: false },
+    ] }],
+};
+const duplicateReview = {
+    kind: 'feedback', destination: duplicateForm.destination, notice: duplicateForm.notice,
+    title: 'Public title', body: 'Exact public body', title_bytes: 12, body_bytes: 17, review_sha256: panelHash('a1'),
+    redactions: [], tracker_url: 'https://github.com/iokaio/airk-feedback/issues/new', prefill_url: null,
+};
+const duplicateDraft = { type: 'feedback.prepare', kind: 'feedback', title: duplicateReview.title,
+    fields: ['Workbench', 'Friction', 'Why', ''], includeDiagnostics: false };
+const duplicateRefusal = () => new WorkbenchOwnerError('feedback_duplicate_risk_unconfirmed', 'An earlier Submit may have posted.', false);
+
+test('duplicate-risk confirmation is single-use and bound to the warned review, even across identical previews', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const calls: Array<{ reviewId: string; digest?: string }> = [];
+    let preparations = 0;
+    const native = { clients: async () => [], prepare: async () => { throw new Error('not a turn'); },
+        send: async () => { throw new Error('not a turn'); }, stop: async (turn: any) => turn,
+        feedbackForm: async () => duplicateForm,
+        feedbackPrepare: async () => ({ ...duplicateReview, review_id: panelId(70 + ++preparations) }),
+        feedbackSubmit: async (reviewId: string, digest?: string) => {
+            calls.push({ reviewId, digest });
+            if (!digest) throw duplicateRefusal();
+            return { status: 'posted', message: 'posted', issue_url: 'https://github.com/iokaio/airk-feedback/issues/1' };
+        },
+        feedbackDiscard: async () => {} };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, native });
+    const prepare = async (reviewId: string) => {
+        f.send(duplicateDraft);
+        await until(() => panel.snapshot().feedback.review?.review_id === reviewId, 'review did not settle');
+    };
+    const confirm = (reviewId: string, digest = duplicateReview.review_sha256) => f.send({ type: 'feedback.confirmUncertain', reviewId, digest });
+    const submit = (reviewId: string) => f.send({ type: 'feedback.submit', reviewId });
+
+    await panel.openFeedback();
+    const first = panelId(71), second = panelId(72);
+    await prepare(first);
+    confirm(first);
+    assert.equal(panel.snapshot().feedback.confirmedDuplicateDigest, undefined);
+    submit(first);
+    await until(() => panel.snapshot().feedback.duplicateWarningReviewId === first, 'native refusal did not show the warning');
+    confirm(first);
+    assert.equal(panel.snapshot().feedback.confirmedDuplicateDigest, duplicateReview.review_sha256);
+
+    await prepare(second);
+    assert.equal(panel.snapshot().feedback.confirmedDuplicateDigest, undefined);
+    submit(second);
+    await until(() => panel.snapshot().feedback.duplicateWarningReviewId === second, 'new review did not show its own warning');
+    confirm(first);
+    confirm(second, '0'.repeat(64));
+    submit(second);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, [{ reviewId: first, digest: undefined }, { reviewId: second, digest: undefined }]);
+
+    confirm(second);
+    submit(second);
+    await until(() => panel.snapshot().feedback.result?.status === 'posted', 'explicit duplicate-risk attempt did not settle');
+    assert.equal(panel.snapshot().feedback.confirmedDuplicateDigest, undefined);
+    confirm(second);
+    submit(second);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls.at(-1), { reviewId: second, digest: duplicateReview.review_sha256 });
+    assert.equal(calls.length, 3);
+    panel.dispose();
+});
+
+test('form Close and webview disposal during Submit discard UI authority and ignore the late receipt', async () => {
+    for (const closeMode of ['form', 'webview'] as const) {
+        const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+        let started!: () => void, finish!: () => void;
+        const start = new Promise<void>(resolve => { started = resolve; });
+        const completion = new Promise<void>(resolve => { finish = resolve; });
+        let preparations = 0, submits = 0, discards = 0, closes = 0, dispatched = false;
+        const native = { clients: async () => [], prepare: async () => { throw new Error('not a turn'); },
+            send: async () => { throw new Error('not a turn'); }, stop: async (turn: any) => turn,
+            feedbackForm: async () => duplicateForm,
+            feedbackPrepare: async () => ({ ...duplicateReview, review_id: panelId(72 + ++preparations) }),
+            feedbackDiscard: async () => { discards++; }, close: () => { closes++; },
+            feedbackSubmit: async () => {
+                submits++;
+                if (dispatched) throw duplicateRefusal();
+                dispatched = true;
+                started();
+                await completion;
+                return { status: 'posted', message: 'posted', issue_url: 'https://github.com/iokaio/airk-feedback/issues/1' };
+            } };
+        const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, native });
+        await panel.openFeedback();
+        f.send(duplicateDraft);
+        await until(() => !!panel.snapshot().feedback.review, 'review did not settle');
+        const first = panel.snapshot().feedback.review!.review_id;
+        f.send({ type: 'feedback.submit', reviewId: first });
+        await start;
+        if (closeMode === 'form') f.send({ type: 'feedback.close' });
+        else f.disposePanel();
+        assert.equal(panel.snapshot().feedback.open, false);
+        assert.equal(discards, 0, 'Close does not queue a Discard behind delivery');
+        assert.equal(closes, closeMode === 'webview' ? 1 : 0);
+        finish();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(panel.snapshot().feedback.result, undefined, 'a closed form cannot see the old receipt');
+
+        await panel.openFeedback();
+        f.send(duplicateDraft);
+        await until(() => !!panel.snapshot().feedback.review, 'reopened review did not settle');
+        const reviewId = panel.snapshot().feedback.review!.review_id;
+        assert.notEqual(reviewId, first);
+        f.send({ type: 'feedback.submit', reviewId });
+        await until(() => panel.snapshot().feedback.duplicateWarningReviewId === reviewId, 'new review did not display native custody');
+        assert.equal(submits, 2);
+        assert.equal(panel.snapshot().feedback.confirmedDuplicateDigest, undefined);
+        panel.dispose();
+    }
 });
 
 test('removed evidence contributes zero bytes and an oversized explicit pin blocks Send', async () => {

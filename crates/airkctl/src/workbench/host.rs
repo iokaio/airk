@@ -18,7 +18,12 @@ use crate::contract::{
         MAX_CLAIM_TTL_MS, WorkbenchAdmissionBinding, WorkbenchAdmissionControl,
         native_claim_clock_ms,
     },
-    workbench_owner::{WorkbenchBilling, WorkbenchOwnerOutcome, WorkbenchPrepareTurn},
+    workbench_owner::{
+        WorkbenchBilling, WorkbenchFeedbackField, WorkbenchFeedbackForm, WorkbenchFeedbackKind,
+        WorkbenchFeedbackKindForm, WorkbenchFeedbackRedaction, WorkbenchFeedbackResult,
+        WorkbenchFeedbackReview, WorkbenchFeedbackSubmit, WorkbenchOwnerOutcome,
+        WorkbenchPrepareTurn,
+    },
 };
 use airk_core::{
     combined_reads::{QualifiedOrigin, SelectedScopeObservation},
@@ -70,6 +75,12 @@ type NativeAdmission<'a> = dyn Fn(TurnKey) -> Result<Prepared, Refusal> + 'a;
 struct PreviewAdapter {
     binding: fn(&WorkbenchPrepareTurn) -> Result<WorkbenchAdmissionBinding, Refusal>,
     launch: fn(&WorkbenchAdmissionBinding) -> Result<Launch, Refusal>,
+}
+
+struct PreparedFeedback {
+    review_id: Incarnation,
+    review: crate::cli::feedback::form::Review,
+    duplicate_warning: bool,
 }
 
 fn pending_packet_owner(_: TurnKey) -> Result<Prepared, Refusal> {
@@ -290,6 +301,11 @@ struct Host<'a> {
     recording_claims: BTreeMap<TurnKey, airk_ipc::workbench_recording::Claim>,
     turns: BTreeMap<TurnKey, Turn>,
     outcomes: Vec<Value>,
+    feedback: Option<PreparedFeedback>,
+    feedback_submit: fn(
+        &crate::cli::feedback::form::Review,
+        Option<&str>,
+    ) -> crate::cli::feedback::OwnerSubmission,
 }
 
 impl<'a> Host<'a> {
@@ -321,6 +337,8 @@ impl<'a> Host<'a> {
             },
             turns: BTreeMap::new(),
             outcomes: Vec::new(),
+            feedback: None,
+            feedback_submit: crate::cli::feedback::submit_owner,
         })
     }
 
@@ -367,6 +385,7 @@ impl<'a> Host<'a> {
         self.closed = true;
         self.claims.close();
         self.previews.clear();
+        self.feedback = None;
         for turn in self.turns.values_mut().filter(|turn| turn.active()) {
             turn.stop(now, owner_lost, &mut self.outcomes);
         }
@@ -492,12 +511,142 @@ impl<'a> Host<'a> {
                     turn.stop(now, false, &mut self.outcomes);
                     Ok(turn.reply())
                 }),
+            Request::FeedbackPrepare(input) => self.feedback_prepare(*input),
+            Request::FeedbackSubmit(input) => self.feedback_submit(*input),
+            Request::FeedbackDiscard {} => {
+                if self.bound_kind == Some(OwnerKind::VscodePanel) {
+                    self.feedback = None;
+                    Ok(json!({"status":"feedback_discarded"}))
+                } else {
+                    Err("feedback_owner_unverified")
+                }
+            }
+            Request::FeedbackForm {} => self.feedback_form(),
             Request::CloseOwner {} => {
                 self.close(now, true);
                 Ok(json!({"status":"owner_closed"}))
             }
         };
         Some(result.unwrap_or_else(refusal))
+    }
+
+    fn feedback_prepare(
+        &mut self,
+        draft: airk_core::workbench_owner::WorkbenchFeedbackDraft,
+    ) -> Result<Value, Refusal> {
+        if self.bound_kind != Some(OwnerKind::VscodePanel) {
+            return Err("feedback_owner_unverified");
+        }
+        self.feedback = None;
+        let kind: WorkbenchFeedbackKind = draft.kind;
+        let review = crate::cli::feedback::prepare_owner(draft).map_err(|_| "feedback_invalid")?;
+        let review_id = new_id()?;
+        let (title, body) = review.checked_payload().ok_or("feedback_invalid")?;
+        let result = WorkbenchFeedbackReview {
+            review_id,
+            kind,
+            destination: review.tracker().repository(),
+            notice: crate::cli::feedback::form::NOTICE.into(),
+            title: title.into(),
+            body: body.into(),
+            title_bytes: title.len() as u64,
+            body_bytes: body.len() as u64,
+            review_sha256: review.digest(),
+            redactions: review
+                .redactions()
+                .iter()
+                .map(|item| WorkbenchFeedbackRedaction {
+                    field: item.field.into(),
+                    rule: item.rule,
+                })
+                .collect(),
+            tracker_url: review.tracker().new_issue(),
+            prefill_url: review.prefill(),
+        };
+        self.feedback = Some(PreparedFeedback {
+            review_id,
+            review,
+            duplicate_warning: false,
+        });
+        outcome(WorkbenchOwnerOutcome::FeedbackPrepared {
+            review: Box::new(result),
+        })
+    }
+
+    fn feedback_form(&self) -> Result<Value, Refusal> {
+        if self.bound_kind != Some(OwnerKind::VscodePanel) {
+            return Err("feedback_owner_unverified");
+        }
+        let tracker = crate::cli::feedback::form::Tracker::release()
+            .ok_or("feedback_tracker_unconfigured")?;
+        let kinds = crate::cli::feedback::form::Kind::ALL
+            .into_iter()
+            .map(|kind| WorkbenchFeedbackKindForm {
+                kind: kind.into(),
+                title: kind.title().into(),
+                fields: kind
+                    .fields()
+                    .iter()
+                    .map(|(label, required)| WorkbenchFeedbackField {
+                        label: (*label).into(),
+                        required: *required,
+                    })
+                    .collect(),
+            })
+            .collect();
+        outcome(WorkbenchOwnerOutcome::FeedbackForm {
+            form: Box::new(WorkbenchFeedbackForm {
+                destination: tracker.repository(),
+                notice: crate::cli::feedback::form::NOTICE.into(),
+                kinds,
+                title_limit: crate::cli::feedback::form::TITLE_LIMIT as u64,
+                field_limit: crate::cli::feedback::form::FIELD_LIMIT as u64,
+                body_limit: crate::cli::feedback::form::BODY_LIMIT as u64,
+            }),
+        })
+    }
+
+    fn feedback_submit(&mut self, input: WorkbenchFeedbackSubmit) -> Result<Value, Refusal> {
+        if self.bound_kind != Some(OwnerKind::VscodePanel) {
+            return Err("feedback_owner_unverified");
+        }
+        let Some(prepared) = self.feedback.as_ref() else {
+            return Err("feedback_review_stale");
+        };
+        if prepared.review_id != input.review_id {
+            return Err("feedback_review_stale");
+        }
+        if !prepared.review.redactions().is_empty() {
+            return Err("feedback_secrets_detected");
+        }
+        if input
+            .duplicate_risk_digest
+            .as_deref()
+            .is_some_and(|digest| !prepared.duplicate_warning || digest != prepared.review.digest())
+        {
+            return Err("feedback_review_stale");
+        }
+        let mut prepared = self.feedback.take().ok_or("feedback_review_stale")?;
+        let submission =
+            (self.feedback_submit)(&prepared.review, input.duplicate_risk_digest.as_deref());
+        self.lease = Instant::now() + Duration::from_millis(OWNER_LEASE_MS);
+        if submission.status == "feedback_duplicate_risk_unconfirmed" {
+            // The lock refused before invoking gh. This exact review can
+            // acquire new authority from a displayed warning and fresh reply.
+            prepared.duplicate_warning = true;
+            self.feedback = Some(prepared);
+            return Err(submission.status);
+        }
+        if submission.status == "feedback_review_stale" {
+            return Err(submission.status);
+        }
+        outcome(WorkbenchOwnerOutcome::FeedbackSubmitted {
+            result: Box::new(WorkbenchFeedbackResult {
+                status: submission.status.into(),
+                message: submission.message.into(),
+                issue_url: submission.issue_url,
+            }),
+        })
     }
 
     fn preview(&mut self, input: WorkbenchPrepareTurn) -> Result<Value, Refusal> {

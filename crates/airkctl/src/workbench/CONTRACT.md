@@ -513,14 +513,53 @@ live chat renews the terminal owner and selected scope leases so the active
 agent can continue. Chat resumes reading events from its prior cursor when
 the form closes.
 
-The client alone resolves and starts GitHub CLI after confirmation. The
-runner uses the user's normal profile, removes credential and target overrides,
-uses an explicit tracker argument and supplies the verified body over stdin.
-No argument or environment setting selects the tracker. A missing or invalid
-release pin refuses before any child start or posting handoff. The client
-classifies results and emits only detached receipt metadata and validated issue
-links. Status recovery does not retry a write. Browser and panel adapters
-require their own approved interactive-owner bindings to the shared form.
+The native feedback module resolves GitHub CLI after confirmation. It uses
+the user's normal profile, removes credential and destination overrides,
+pins the repository in the argument list, and sends the verified Markdown
+over stdin. Missing or invalid release pins refuse before a child starts or a
+posting handoff is offered. Receipts contain detached metadata and validated
+issue links.
+
+### Duplicate-post protection
+
+Standalone feedback, terminal chat, and the VS Code owner share the native
+submit lock and the private per-user dispatch record. After validation, the
+sign-in check, and a final scan of the exact title and body, the native
+module records the review digest before invoking `gh issue create`.
+Validation, secret refusals, unavailable GitHub CLI, and failed sign-in checks
+create no dispatch record. The record stores only digests and dispatch times.
+It retains up to 256 live digests for seven days, prunes expired entries on the
+next dispatch, and refuses new delivery if it cannot safely record the attempt.
+
+The digest stays protected whether delivery is uncertain or GitHub confirms
+the post. The initiating console or editor may disappear before it displays
+a successful receipt. Another attempt with that digest first receives
+`feedback_duplicate_risk_unconfirmed`. The foreground form prints the
+warning, shows the exact title and body again, and requires a fresh
+`duplicate` confirmation. The shared module verifies that confirmation
+against the same live digest under the submit lock. Receipt recovery has no
+automatic tracker lookup or retry.
+
+### VS Code owner
+
+The private `vscode_panel` frames supply the native form, notice, tracker,
+and exact title and Markdown. Prepare replaces the prior review, even when
+the new draft fails validation. Submit refuses redacted previews and
+consumes the current review ID. A duplicate-risk refusal occurs before
+delivery and keeps that review available for confirmation. The next Submit
+may carry `duplicate_risk_digest` only for that same warned review. It
+consumes the review before delivery. The editor clears confirmation as soon
+as it dispatches Submit, closes the form or prepares a new review.
+
+Closing the form clears the editor's review and discards a native review
+that has yet to be submitted. Panel and webview disposal immediately close
+the owner connection and cancel its lease renewal. The native sign-in check
+and delivery finish within their command bounds and the owner drains. The
+editor can reopen through a fresh owner, which reads the same per-user record.
+
+The browser helper requires its own approved interactive feedback binding
+before it can call the shared submission path. Browser project HTTP has no
+authority to submit through the VS Code owner frames.
 
 ## Qualification
 

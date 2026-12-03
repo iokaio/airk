@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import * as path from 'node:path';
 import type {
     SelectedScopeObservation, TurnRequest, WorkbenchAdmissionBinding, WorkbenchClientCapability,
+    WorkbenchFeedbackDraft, WorkbenchFeedbackForm, WorkbenchFeedbackResult, WorkbenchFeedbackReview,
     WorkbenchOwnerOutcome, WorkbenchOwnerOutputFrame, WorkbenchOwnerRequest, WorkbenchTurnSnapshot,
 } from '../generated/i2';
 import type { WorkbenchNativePort, ComposerDraft } from '../workbench/model';
@@ -11,6 +12,8 @@ import type { ComposerClient, PreviewProjection } from '../workbench/contracts';
 import { airkctlEnvironment } from './runner';
 import { FrameReader, MAX_RESPONSE_FRAME_BYTES, type SessionImage } from './session';
 
+// The native auth check and issue creation are bounded at 10 s and 30 s.
+const FEEDBACK_TIMEOUT_MS = 50_000;
 const id = (): string => randomBytes(16).toString('hex');
 const invalid = (message: string): Error => Object.assign(new Error(message), { code: 'workbench_owner_invalid_response' });
 interface Pending { resolve(value: WorkbenchOwnerOutcome): void; reject(error: Error): void; timer: NodeJS.Timeout }
@@ -43,6 +46,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
     private activeAttempt?: ActiveAttempt;
     private readonly launch: (image: SessionImage) => ChildProcess;
     private readonly requestTimeoutMs: number;
+    private feedbackSubmitting = false;
 
     constructor(private readonly image: () => SessionImage | undefined, private readonly workingDirectory: () => string, options: WorkbenchOwnerOptions = {}) {
         this.launch = options.launch ?? (verified => spawn(verified.path, ['workbench', 'open'], {
@@ -126,6 +130,44 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         return outcome.turn;
     }
 
+    async feedbackForm(): Promise<WorkbenchFeedbackForm> {
+        if (this.feedbackSubmitting) throw invalid('Wait for the current feedback Submit to settle.');
+        const outcome = await this.request({ feedback_form: {} });
+        if (outcome.status !== 'feedback_form') throw invalid('Workbench owner feedback form is unavailable.');
+        return outcome.form;
+    }
+
+    async feedbackPrepare(draft: WorkbenchFeedbackDraft): Promise<WorkbenchFeedbackReview> {
+        if (this.feedbackSubmitting) throw invalid('Wait for the current feedback Submit to settle.');
+        const outcome = await this.request({ feedback_prepare: draft });
+        if (outcome.status !== 'feedback_prepared') throw invalid('Workbench owner did not prepare feedback.');
+        return outcome.review;
+    }
+
+    async feedbackSubmit(reviewId: string, duplicateRiskDigest?: string): Promise<WorkbenchFeedbackResult> {
+        if (this.feedbackSubmitting) throw invalid('Wait for the current feedback Submit to settle.');
+        this.feedbackSubmitting = true;
+        try {
+            const outcome = await this.request({ feedback_submit: {
+                review_id: reviewId, duplicate_risk_digest: duplicateRiskDigest ?? null,
+            } }, FEEDBACK_TIMEOUT_MS);
+            if (outcome.status !== 'feedback_submitted') throw invalid('Workbench owner did not submit feedback.');
+            return outcome.result;
+        } finally {
+            this.feedbackSubmitting = false;
+            if (!this.closed && this.hello) this.scheduleRenewal(this.hello.lease_ms);
+        }
+    }
+
+    async feedbackDiscard(): Promise<void> {
+        // A bounded delivery already took the native review. Never queue
+        // Discard behind it with the shorter ordinary request deadline.
+        if (this.feedbackSubmitting) return;
+        const outcome = await this.request({ feedback_discard: {} });
+        if (outcome.status !== 'feedback_discarded') throw invalid('Workbench owner did not discard feedback.');
+    }
+    isClosed(): boolean { return this.closed; }
+
     private async ensure(): Promise<void> {
         if (this.closed) throw invalid('The Workbench owner is closed.');
         if (this.owner) return this.owner;
@@ -145,13 +187,13 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         }).catch(error => { fail(error instanceof Error ? error : new Error(String(error))); throw error; });
         return this.owner;
     }
-    private async request(request: WorkbenchOwnerRequest): Promise<Exclude<WorkbenchOwnerOutcome, { status: 'refused' }>> {
+    private async request(request: WorkbenchOwnerRequest, timeoutMs = this.requestTimeoutMs): Promise<Exclude<WorkbenchOwnerOutcome, { status: 'refused' }>> {
         await this.ensure();
-        const outcome = await this.requestRaw(request);
+        const outcome = await this.requestRaw(request, undefined, undefined, timeoutMs);
         if (outcome.status === 'refused') throw new WorkbenchOwnerError(outcome.code, `Workbench owner refused the request: ${outcome.code}`, outcome.retryable);
         return outcome;
     }
-    private requestRaw(request: WorkbenchOwnerRequest, child = this.child, generation = this.generation): Promise<WorkbenchOwnerOutcome> {
+    private requestRaw(request: WorkbenchOwnerRequest, child = this.child, generation = this.generation, timeoutMs = this.requestTimeoutMs): Promise<WorkbenchOwnerOutcome> {
         if (!child?.stdin || child.exitCode !== null || child !== this.child || generation !== this.generation) return Promise.reject(invalid('Workbench owner is unavailable.'));
         const requestId = id();
         const body = Buffer.from(JSON.stringify({ id: requestId, request }), 'utf8');
@@ -164,7 +206,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
                 this.pending.delete(requestId); clearTimeout(timer);
                 const error = new WorkbenchOwnerError('workbench_owner_timeout', 'Workbench owner request timed out.', true);
                 this.lost(error, child, generation); reject(error);
-            }, this.requestTimeoutMs);
+            }, timeoutMs);
             timer.unref();
             this.pending.set(requestId, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); }, timer });
             child.stdin!.write(frame, error => {
@@ -203,6 +245,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         const child = this.child, generation = this.generation;
         this.leaseTimer = setTimeout(() => {
             this.leaseTimer = undefined;
+            if (this.feedbackSubmitting) return;
             void this.requestRaw({ renew_owner: {} }, child, generation).then(outcome => {
                 if (outcome.status === 'refused') throw new WorkbenchOwnerError(outcome.code, `Workbench owner renewal refused: ${outcome.code}`, outcome.retryable);
                 if (outcome.status !== 'owner_renewed') throw invalid('Workbench owner renewal failed.');
@@ -212,7 +255,8 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         this.leaseTimer.unref();
     }
     close(): void {
-        if (this.closed) return; this.closed = true;
+        if (this.closed) return;
+        this.closed = true;
         if (this.leaseTimer) clearTimeout(this.leaseTimer);
         const child = this.child, stdin = child?.stdin;
         const error = invalid('Workbench owner closed.');
@@ -222,7 +266,9 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         if (child && stdin && child.exitCode === null) {
             const requestId = id(), body = Buffer.from(JSON.stringify({ id: requestId, request: { close_owner: {} } }), 'utf8');
             const frame = Buffer.alloc(4 + body.length); frame.writeUInt32BE(body.length); body.copy(frame, 4);
-            const killTimer = setTimeout(() => child.kill(), 1_000); killTimer.unref();
+            // EOF and the close frame end the owner after any native delivery drains.
+            const killTimer = setTimeout(() => child.kill(), this.feedbackSubmitting ? FEEDBACK_TIMEOUT_MS : 1_000);
+            killTimer.unref();
             child.once('exit', () => clearTimeout(killTimer));
             stdin.write(frame, () => stdin.end());
         }

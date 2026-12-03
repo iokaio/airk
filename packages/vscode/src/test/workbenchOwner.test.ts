@@ -76,14 +76,26 @@ function hostHandler(request: any): unknown | undefined {
     if ('workbench_admission_claim' in request) return { status: 'workbench_admission_held' };
     if ('send' in request) return { status: 'turn', turn: snapshot(request.send.packet.packet_id) };
     if ('stop' in request) return { status: 'turn', turn: snapshot('c'.repeat(32)) };
+    if ('feedback_form' in request) return { status: 'feedback_form', form: {
+        destination: 'github.com/iokaio/airk-feedback', notice: 'public notice', kinds: [], title_limit: 120, field_limit: 4096, body_limit: 16384,
+    } };
+    if ('feedback_prepare' in request) return { status: 'feedback_prepared', review: {
+        review_id: 'a'.repeat(32), kind: 'feedback', destination: 'github.com/iokaio/airk-feedback', notice: 'public notice',
+        title: request.feedback_prepare.title, body: 'exact body', title_bytes: 5, body_bytes: 10, review_sha256: 'b'.repeat(64),
+        redactions: [], tracker_url: 'https://github.com/iokaio/airk-feedback/issues/new', prefill_url: null,
+    } };
+    if ('feedback_submit' in request) return { status: 'feedback_submitted', result: {
+        status: 'posted', message: 'posted', issue_url: 'https://github.com/iokaio/airk-feedback/issues/1',
+    } };
     if ('renew_owner' in request) return { status: 'owner_renewed', lease_ms: 30_000 };
     if ('close_owner' in request) return { status: 'owner_closed' };
+    if ('feedback_discard' in request) return { status: 'feedback_discarded' };
     return { status: 'refused', code: 'unexpected_request', retryable: false };
 }
-function factory(handler: (request: any, owner: FakeOwner) => unknown | undefined = hostHandler) {
+function factory(handler: (request: any, owner: FakeOwner) => unknown | undefined = hostHandler, requestTimeoutMs = 30) {
     const children: FakeOwner[] = [];
     const client = new WorkbenchOwnerClient(() => ({ path: '/verified/airkctl', sha256: 'a'.repeat(64), version: 'fixture' }), () => '/workspace', {
-        launch: () => { const child = new FakeOwner(handler); children.push(child); return child as unknown as ChildProcess; }, requestTimeoutMs: 30,
+        launch: () => { const child = new FakeOwner(handler); children.push(child); return child as unknown as ChildProcess; }, requestTimeoutMs,
     });
     return { client, children };
 }
@@ -105,6 +117,51 @@ test('prepared packets are claimed once and binding changes never reach the nati
     const refreshed = nativePreview(await f.client.prepare(draft, '8'.repeat(32)));
     await assert.rejects(f.client.send(refreshed, { ...client, id: 'other' }, false, scope), /binding changed/);
     assert.equal(f.children[0].requests.filter(request => 'send' in request).length, 1);
+});
+
+test('feedback preparation and Submit use only generated owner frames', async () => {
+    const f = factory();
+    const form = await f.client.feedbackForm();
+    assert.equal(form.destination, 'github.com/iokaio/airk-feedback');
+    const review = await f.client.feedbackPrepare({ kind: 'feedback', title: 'Title', fields: [], include_diagnostics: false });
+    const result = await f.client.feedbackSubmit(review.review_id);
+    assert.equal(result.status, 'posted');
+    assert.deepEqual(f.children[0].requests.slice(1).map(request => Object.keys(request)[0]), [
+        'feedback_form', 'feedback_prepare', 'feedback_submit',
+    ]);
+    assert.deepEqual(f.children[0].requests.at(-1), {
+        feedback_submit: { review_id: review.review_id, duplicate_risk_digest: null },
+    });
+});
+
+test('closing during feedback ends the native connection without queuing Discard or retaining an owner', async () => {
+    let dispatched!: () => void;
+    const started = new Promise<void>(resolve => { dispatched = resolve; });
+    const f = factory(request => {
+        if ('feedback_submit' in request) { dispatched(); return undefined; }
+        return hostHandler(request);
+    }, 1_000);
+    const review = await f.client.feedbackPrepare({ kind: 'feedback', title: 'Title', fields: [], include_diagnostics: false });
+    const delivery = f.client.feedbackSubmit(review.review_id, review.review_sha256);
+    const ended = assert.rejects(delivery, /owner closed/);
+    await started;
+
+    const owner = f.children[0];
+    await f.client.feedbackDiscard();
+    f.client.close();
+    await ended;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.client.isClosed(), true);
+    assert.equal(owner.ended, true);
+    assert.equal(owner.kills, 0, 'the bounded native delivery can finish during transport shutdown');
+    assert.deepEqual(owner.requests.slice(-2), [
+        { feedback_submit: { review_id: review.review_id, duplicate_risk_digest: review.review_sha256 } },
+        { close_owner: {} },
+    ]);
+    owner.exitCode = 0;
+    owner.emit('exit', 0, null);
+    await assert.rejects(f.client.feedbackForm(), /owner is closed/);
+    assert.equal(f.children.length, 1, 'the closed client cannot respawn an owner');
 });
 
 test('a refreshed prepare evicts earlier preview claims', async () => {

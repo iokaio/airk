@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 
 pub(crate) const TITLE_LIMIT: usize = 120;
 pub(crate) const FIELD_LIMIT: usize = 4096;
-const BODY_LIMIT: usize = 16 * 1024;
+pub(crate) const BODY_LIMIT: usize = 16 * 1024;
 pub(crate) const NOTICE: &str = "Everything you send will be publicly visible on GitHub, including any diagnostic details you include. The issue will be posted under your GitHub account. Review the full title and issue text before submitting.";
 
 const TRACKER_HOST: &str = "github.com";
@@ -63,6 +63,8 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
+    pub(crate) const ALL: [Self; 3] = [Self::Bug, Self::Feature, Self::Feedback];
+
     pub(crate) fn title(self) -> &'static str {
         match self {
             Self::Bug => "Bug",
@@ -119,8 +121,8 @@ pub(crate) enum PrepareError {
 }
 
 pub(crate) struct Redaction {
-    pub field: &'static str,
-    pub rule: SecretRule,
+    pub(crate) field: &'static str,
+    pub(crate) rule: SecretRule,
 }
 
 pub(crate) struct Review {
@@ -224,6 +226,28 @@ impl Review {
         url.push_str("&body=");
         encode_query(body, &mut url);
         (url.len() <= 2000).then_some(url)
+    }
+}
+
+impl From<crate::contract::workbench_owner::WorkbenchFeedbackKind> for Kind {
+    fn from(value: crate::contract::workbench_owner::WorkbenchFeedbackKind) -> Self {
+        use crate::contract::workbench_owner::WorkbenchFeedbackKind;
+        match value {
+            WorkbenchFeedbackKind::Bug => Self::Bug,
+            WorkbenchFeedbackKind::Feature => Self::Feature,
+            WorkbenchFeedbackKind::Feedback => Self::Feedback,
+        }
+    }
+}
+
+impl From<Kind> for crate::contract::workbench_owner::WorkbenchFeedbackKind {
+    fn from(value: Kind) -> Self {
+        use crate::contract::workbench_owner::WorkbenchFeedbackKind;
+        match value {
+            Kind::Bug => WorkbenchFeedbackKind::Bug,
+            Kind::Feature => WorkbenchFeedbackKind::Feature,
+            Kind::Feedback => WorkbenchFeedbackKind::Feedback,
+        }
     }
 }
 

@@ -22,7 +22,8 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         screen: 'indexes', ready: { trusted: vscode.workspace.isTrusted, nativeEnabled: false, service: 'not_observed' }, busy: false,
         observations: [], workspaceChoices: [], workspaceFolders: [],
     };
-    constructor(private readonly context: vscode.ExtensionContext, host: AirkctlExplorerHost, airkctl: Airkctl) {
+    constructor(private readonly context: vscode.ExtensionContext, host: AirkctlExplorerHost, airkctl: Airkctl,
+        private readonly openFeedback: () => Promise<void>) {
         this.native = new ManagementNative({ host, airkctl });
         this.state = { ...this.state, ready: this.native.readiness(), workspaceFolders: (vscode.workspace.workspaceFolders ?? [])
             .filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath) };
@@ -71,6 +72,7 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         if (message.type === 'copy') { await this.copy(message.selected); return; }
         if (message.type === 'save') { await this.save(message.selected); return; }
         if (message.type === 'service-command') { await vscode.commands.executeCommand('airk.serviceStart'); return; }
+        if (message.type === 'feedback') { await this.openFeedback(); return; }
         if (message.type === 'native') {
             if (!(MANAGEMENT_OPERATIONS[this.state.screen] as readonly string[]).includes(message.operation)) {
                 void vscode.window.showErrorMessage(`AIRK Management (v2): ${message.operation} is not available on this screen.`); return;

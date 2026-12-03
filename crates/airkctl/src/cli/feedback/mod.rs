@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native feedback review and submission. The console owns the interactive gate.
 
+mod custody;
 pub(crate) mod form;
 mod gh;
 #[cfg(test)]
-pub(in crate::cli) mod tests;
+pub(crate) mod tests;
 
 use super::{Context, Output, fail, json_line};
 use crate::contract::{ErrorLine, ExitClass};
@@ -20,9 +21,71 @@ use std::{
 };
 
 const AUTHORITY_REQUIRED: &str = "Feedback submission requires the foreground interactive console.";
+pub(crate) const DUPLICATE_WARNING: &str = "An earlier Submit of this exact feedback may have posted. Check the tracker before posting again.";
 
 struct Confirmed<'a> {
     review: &'a Review,
+    duplicate_risk_digest: Option<&'a str>,
+}
+
+pub(crate) struct OwnerSubmission {
+    pub(crate) status: &'static str,
+    pub(crate) message: &'static str,
+    pub(crate) issue_url: Option<String>,
+}
+
+pub(crate) fn prepare_owner(
+    draft: crate::contract::workbench_owner::WorkbenchFeedbackDraft,
+) -> Result<Review, PrepareError> {
+    let tracker = Tracker::release().ok_or(PrepareError::Body)?;
+    Review::prepare(
+        tracker,
+        Draft {
+            kind: draft.kind.into(),
+            title: draft.title,
+            fields: draft.fields,
+            diagnostics: draft.include_diagnostics.then(|| Diagnostics {
+                version: super::VERSION,
+                build: super::own_digest().filter(|digest| !digest.is_empty()),
+                platform: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+                client: "VS Code",
+            }),
+        },
+    )
+}
+
+pub(crate) fn submit_owner(
+    review: &Review,
+    duplicate_risk_digest: Option<&str>,
+) -> OwnerSubmission {
+    let Ok(confirmed) = confirm_owner(review, duplicate_risk_digest) else {
+        return owner_result(Outcome::SecretsDetected);
+    };
+    owner_result(submit(confirmed))
+}
+
+fn confirm_owner<'a>(
+    review: &'a Review,
+    duplicate_risk_digest: Option<&'a str>,
+) -> Result<Confirmed<'a>, Outcome> {
+    if !review.redactions().is_empty() {
+        return Err(Outcome::SecretsDetected);
+    }
+    Ok(Confirmed {
+        review,
+        duplicate_risk_digest,
+    })
+}
+
+fn owner_result(outcome: Outcome) -> OwnerSubmission {
+    OwnerSubmission {
+        status: outcome.status(),
+        message: outcome.description(),
+        issue_url: match outcome {
+            Outcome::Posted(url) => Some(url),
+            _ => None,
+        },
+    }
 }
 
 fn confirm<'a>(
@@ -34,7 +97,10 @@ fn confirm<'a>(
     (answer.strip_prefix("submit ") == Some(code)
         && (review.redactions().is_empty() || redactions_accepted)
         && review.checked_payload().is_some())
-    .then_some(Confirmed { review })
+    .then_some(Confirmed {
+        review,
+        duplicate_risk_digest: None,
+    })
 }
 
 pub(super) fn interactive_required(cx: &mut Context) -> u8 {
@@ -48,7 +114,7 @@ pub(super) fn run(cx: &mut Context) -> u8 {
 fn run_in_console(
     cx: &mut Context,
     is_foreground: impl Fn() -> bool,
-    submit: impl FnOnce(Confirmed<'_>) -> Outcome,
+    submit: impl Fn(Confirmed<'_>) -> Outcome,
 ) -> u8 {
     if !is_foreground() {
         return interactive_required(cx);
@@ -76,7 +142,7 @@ fn collect_and_submit(
     cx: &mut Context,
     tracker: Tracker,
     is_foreground: impl Fn() -> bool,
-    submit: impl FnOnce(Confirmed<'_>) -> Outcome,
+    submit: impl Fn(Confirmed<'_>) -> Outcome,
 ) -> io::Result<u8> {
     loop {
         let Some(draft) = collect(cx)? else {
@@ -134,7 +200,37 @@ fn collect_and_submit(
         let Some(confirmed) = confirm(&review, true, code, &answer) else {
             return Ok(ExitClass::Success.code());
         };
-        let outcome = submit(confirmed);
+        let outcome = match submit(confirmed) {
+            Outcome::DuplicateRisk => {
+                writeln!(cx.io.stderr, "{DUPLICATE_WARNING}")?;
+                show_review(cx, &review)?;
+                let duplicate_attempt = new_attempt()?;
+                let code = &duplicate_attempt[..8];
+                let label = format!(
+                    "Type duplicate {code} to post this exact issue again, or Enter to cancel: "
+                );
+                let answer = prompt(cx, &label, TITLE_LIMIT)?;
+                if answer
+                    .as_deref()
+                    .and_then(|answer| answer.strip_prefix("duplicate "))
+                    != Some(code)
+                {
+                    return Ok(refuse(
+                        cx,
+                        Outcome::DuplicateRisk.status(),
+                        DUPLICATE_WARNING,
+                    ));
+                }
+                if !is_foreground() {
+                    return Ok(interactive_required(cx));
+                }
+                submit(Confirmed {
+                    review: &review,
+                    duplicate_risk_digest: Some(&review.digest()),
+                })
+            }
+            outcome => outcome,
+        };
         let code = report(cx, &review, &attempt, &outcome)?;
         if outcome.offers_handoff() {
             offer_handoff(cx, &review)?;
@@ -234,29 +330,77 @@ fn submit_in(
     workspace: &Path,
     directory: &Path,
 ) -> Outcome {
+    submit_with_budget(
+        confirmed,
+        path,
+        workspace,
+        directory,
+        Duration::from_secs(30),
+    )
+}
+
+fn now_seconds() -> anyhow::Result<u64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
+}
+
+fn submit_with_budget(
+    confirmed: Confirmed<'_>,
+    path: Option<&OsStr>,
+    workspace: &Path,
+    directory: &Path,
+    timeout: Duration,
+) -> Outcome {
+    if confirmed.review.checked_payload().is_none() {
+        return Outcome::Refused;
+    }
+    let Some(path) = path else {
+        return Outcome::Missing;
+    };
     let Some(_guard) = submit_lock(directory) else {
         return Outcome::Refused;
     };
-    match path {
-        Some(path) => gh::deliver(
-            confirmed,
-            path,
-            workspace,
-            directory,
-            Duration::from_secs(30),
-        ),
-        None => Outcome::Missing,
+    let digest = confirmed.review.digest();
+    let (Ok(mut custody), Ok(now)) = (custody::Custody::open(directory), now_seconds()) else {
+        return Outcome::CustodyUnavailable;
+    };
+    let pending = custody.pending(&digest, now);
+    match confirmed.duplicate_risk_digest {
+        Some(ack) if ack != digest || !pending => return Outcome::StaleConfirmation,
+        None if pending => return Outcome::DuplicateRisk,
+        _ => {}
     }
+    gh::deliver(confirmed, path, workspace, directory, timeout, || {
+        let now = now_seconds().map_err(|_| Outcome::CustodyUnavailable)?;
+        custody
+            .dispatch(digest, now)
+            .map_err(|_| Outcome::CustodyUnavailable)
+    })
 }
 
 fn submit_lock(directory: &Path) -> Option<std::fs::File> {
-    let file = std::fs::File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(directory.join(".airk-feedback-submit.lock"))
-        .ok()?;
+    use airk_ipc::{endpoint, private_record};
+    let root = airk_process::directory::OpenedDirectory::open(directory).ok()?;
+    endpoint::require_protected_parent_handle(root.as_file()).ok()?;
+    let path = directory.join(".airk-feedback-submit.lock");
+    if path.try_exists().ok()? {
+        private_record::require_regular_unlinked(&path).ok()?;
+    }
+    let mut options = std::fs::File::options();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x0020_0000);
+    }
+    let file = options.open(&path).ok()?;
+    private_record::require_regular_unlinked(&path).ok()?;
     file.try_lock().ok()?;
     Some(file)
 }

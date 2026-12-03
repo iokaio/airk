@@ -3329,6 +3329,245 @@
       ],
       "type": "string"
     },
+    "WorkbenchFeedbackDraft": {
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "include_diagnostics": {
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/$defs/WorkbenchFeedbackKind"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "fields",
+        "include_diagnostics"
+      ],
+      "type": "object"
+    },
+    "WorkbenchFeedbackField": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "label",
+        "required"
+      ],
+      "type": "object"
+    },
+    "WorkbenchFeedbackForm": {
+      "additionalProperties": false,
+      "properties": {
+        "body_limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "destination": {
+          "type": "string"
+        },
+        "field_limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kinds": {
+          "items": {
+            "$ref": "#/$defs/WorkbenchFeedbackKindForm"
+          },
+          "type": "array"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "title_limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "destination",
+        "notice",
+        "kinds",
+        "title_limit",
+        "field_limit",
+        "body_limit"
+      ],
+      "type": "object"
+    },
+    "WorkbenchFeedbackKind": {
+      "enum": [
+        "bug",
+        "feature",
+        "feedback"
+      ],
+      "type": "string"
+    },
+    "WorkbenchFeedbackKindForm": {
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/WorkbenchFeedbackField"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/WorkbenchFeedbackKind"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "fields"
+      ],
+      "type": "object"
+    },
+    "WorkbenchFeedbackRedaction": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "rule": {
+          "$ref": "#/$defs/SecretRule"
+        }
+      },
+      "required": [
+        "field",
+        "rule"
+      ],
+      "type": "object"
+    },
+    "WorkbenchFeedbackResult": {
+      "additionalProperties": false,
+      "properties": {
+        "issue_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "message",
+        "issue_url"
+      ],
+      "type": "object"
+    },
+    "WorkbenchFeedbackReview": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "body_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "destination": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/WorkbenchFeedbackKind"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "prefill_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "redactions": {
+          "items": {
+            "$ref": "#/$defs/WorkbenchFeedbackRedaction"
+          },
+          "type": "array"
+        },
+        "review_id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "review_sha256": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "title_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tracker_url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "review_id",
+        "kind",
+        "destination",
+        "notice",
+        "title",
+        "body",
+        "title_bytes",
+        "body_bytes",
+        "review_sha256",
+        "redactions",
+        "tracker_url",
+        "prefill_url"
+      ],
+      "type": "object"
+    },
+    "WorkbenchFeedbackSubmit": {
+      "additionalProperties": false,
+      "properties": {
+        "duplicate_risk_digest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "review_id": {
+          "$ref": "#/$defs/Incarnation"
+        }
+      },
+      "required": [
+        "review_id",
+        "duplicate_risk_digest"
+      ],
+      "type": "object"
+    },
     "WorkbenchOwnerEvent": {
       "oneOf": [
         {
@@ -3715,6 +3954,70 @@
         {
           "additionalProperties": false,
           "properties": {
+            "review": {
+              "$ref": "#/$defs/WorkbenchFeedbackReview"
+            },
+            "status": {
+              "const": "feedback_prepared",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "review"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "const": "feedback_discarded",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "form": {
+              "$ref": "#/$defs/WorkbenchFeedbackForm"
+            },
+            "status": {
+              "const": "feedback_form",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "form"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "result": {
+              "$ref": "#/$defs/WorkbenchFeedbackResult"
+            },
+            "status": {
+              "const": "feedback_submitted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "result"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "status": {
               "const": "owner_closed",
               "type": "string"
@@ -3965,6 +4268,56 @@
           },
           "required": [
             "stop"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "feedback_prepare": {
+              "$ref": "#/$defs/WorkbenchFeedbackDraft"
+            }
+          },
+          "required": [
+            "feedback_prepare"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "feedback_submit": {
+              "$ref": "#/$defs/WorkbenchFeedbackSubmit"
+            }
+          },
+          "required": [
+            "feedback_submit"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "feedback_discard": {
+              "additionalProperties": false,
+              "type": "object"
+            }
+          },
+          "required": [
+            "feedback_discard"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "feedback_form": {
+              "additionalProperties": false,
+              "type": "object"
+            }
+          },
+          "required": [
+            "feedback_form"
           ],
           "type": "object"
         },

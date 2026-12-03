@@ -113,6 +113,322 @@ fn hello(host: &mut Host<'_>, kind: &str) {
     );
 }
 
+#[test]
+fn vscode_feedback_form_is_native_and_blocks_secret_review_without_posting() {
+    let mut host = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();
+    hello(&mut host, "vscode_panel");
+    let form = request(&mut host, 1, json!({"feedback_form":{}})).unwrap();
+    assert_eq!(
+        form["form"]["destination"],
+        "github.com/iokaio/airk-feedback"
+    );
+    assert!(
+        form["form"]["notice"]
+            .as_str()
+            .unwrap()
+            .contains("publicly visible")
+    );
+    assert_eq!(form["form"]["kinds"].as_array().unwrap().len(), 3);
+
+    let prepared = request(
+        &mut host,
+        2,
+        json!({"feedback_prepare":{
+            "kind":"bug",
+            "title":"A visible title",
+            "fields":[
+                "-----BEGIN PRIVATE KEY-----", "Open Workbench and enter fictional data",
+                "Expected result", "Actual result", "", "", ""
+            ],
+            "include_diagnostics":false
+        }}),
+    )
+    .unwrap();
+    assert_eq!(prepared["status"], "feedback_prepared");
+    assert_eq!(
+        prepared["review"]["redactions"][0]["field"],
+        "Affected AIRK surface"
+    );
+    let review_id = prepared["review"]["review_id"].clone();
+    let blocked = request(
+        &mut host,
+        3,
+        json!({"feedback_submit":{"review_id":review_id,"duplicate_risk_digest":null}}),
+    )
+    .unwrap();
+    assert_eq!(blocked["status"], "refused");
+    assert_eq!(blocked["code"], "feedback_secrets_detected");
+    let wrong = request(
+        &mut host,
+        4,
+        json!({"feedback_submit":{"review_id":identity(99),"duplicate_risk_digest":null}}),
+    )
+    .unwrap();
+    assert_eq!(wrong["status"], "refused");
+    assert_eq!(wrong["code"], "feedback_review_stale");
+}
+
+#[test]
+fn feedback_browser_owner_cannot_borrow_panel_authority() {
+    let mut host = Host::new(OwnerKind::BrowserPage, &pending_packet_owner).unwrap();
+    hello(&mut host, "browser_page");
+    for body in [
+        json!({"feedback_form":{}}),
+        feedback_draft(),
+        json!({"feedback_submit":{"review_id":identity(1),"duplicate_risk_digest":null}}),
+        json!({"feedback_discard":{}}),
+    ] {
+        assert_eq!(
+            request(&mut host, 1, body).unwrap()["code"],
+            "feedback_owner_unverified"
+        );
+    }
+}
+
+fn feedback_draft() -> Value {
+    json!({"feedback_prepare":{
+        "kind":"feedback","title":"Public suggestion",
+        "fields":["Workbench","Useful example","Café",""],
+        "include_diagnostics":false
+    }})
+}
+
+fn feedback_post(prepared: &Value, digest: Option<&str>) -> Value {
+    json!({"feedback_submit":{
+        "review_id":prepared["review"]["review_id"],"duplicate_risk_digest":digest
+    }})
+}
+
+#[test]
+fn feedback_confirmation_requires_the_warning_and_the_current_exact_review() {
+    let mut host = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();
+    hello(&mut host, "vscode_panel");
+    host.feedback_submit = |review, digest| {
+        let status = match digest {
+            Some(digest) => {
+                assert_eq!(digest, review.digest());
+                "posted"
+            }
+            None => "feedback_duplicate_risk_unconfirmed",
+        };
+        crate::cli::feedback::OwnerSubmission {
+            status,
+            message: status,
+            issue_url: None,
+        }
+    };
+    let first = request(&mut host, 1, feedback_draft()).unwrap();
+    let digest = first["review"]["review_sha256"].as_str().unwrap();
+    let guessed = feedback_post(&first, Some(digest));
+    assert_eq!(
+        request(&mut host, 2, guessed.clone()).unwrap()["code"],
+        "feedback_review_stale"
+    );
+    assert_eq!(
+        request(&mut host, 3, feedback_post(&first, None)).unwrap()["code"],
+        "feedback_duplicate_risk_unconfirmed"
+    );
+    assert_eq!(
+        request(&mut host, 4, feedback_post(&first, Some(&"0".repeat(64)))).unwrap()["code"],
+        "feedback_review_stale"
+    );
+
+    assert_eq!(
+        request(&mut host, 5, json!({"feedback_discard":{}})).unwrap()["status"],
+        "feedback_discarded"
+    );
+    let second = request(&mut host, 6, feedback_draft()).unwrap();
+    assert_eq!(second["review"]["review_sha256"], digest);
+    let approved = feedback_post(&second, Some(digest));
+    for stale in [guessed, approved.clone()] {
+        assert_eq!(
+            request(&mut host, 7, stale).unwrap()["code"],
+            "feedback_review_stale"
+        );
+    }
+    assert_eq!(
+        request(&mut host, 8, feedback_post(&second, None)).unwrap()["code"],
+        "feedback_duplicate_risk_unconfirmed"
+    );
+    let short_lease = Instant::now() + Duration::from_secs(2);
+    host.lease = short_lease;
+    assert_eq!(
+        request(&mut host, 9, approved.clone()).unwrap()["result"]["status"],
+        "posted"
+    );
+    assert!(host.lease > short_lease);
+    assert_eq!(
+        request(&mut host, 10, approved).unwrap()["code"],
+        "feedback_review_stale"
+    );
+}
+
+const FEEDBACK_OWNER_FIXTURE: &str = "workbench::host::tests::feedback_custody_stdio_fixture";
+
+#[test]
+#[ignore = "launched by the feedback custody process test"]
+fn feedback_custody_stdio_fixture() {
+    let mut host = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();
+    host.feedback_submit = crate::cli::feedback::tests::submit_owner_fixture;
+    assert_eq!(
+        serve(std::io::stdin(), std::io::stderr(), &mut host, || true),
+        0
+    );
+}
+
+struct FeedbackOwnerFixture {
+    process: FixtureDescendant,
+    replies: mpsc::Receiver<Value>,
+}
+
+impl FeedbackOwnerFixture {
+    fn launch(fake: &crate::cli::feedback::tests::FakeGh) -> Self {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        fake.configure_owner_fixture(&mut command);
+        let mut process = FixtureDescendant(
+            command
+                .args([
+                    "--ignored",
+                    "--exact",
+                    FEEDBACK_OWNER_FIXTURE,
+                    "--nocapture",
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let stderr = process.0.stderr.take().unwrap();
+        let (send, replies) = mpsc::channel();
+        thread::spawn(move || {
+            let mut stream = BufReader::new(stderr);
+            while let Ok(Some(frame)) = airk_ipc::frame::read_frame::<_, Value>(&mut stream) {
+                if send.send(frame).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut owner = Self { process, replies };
+        owner.send(
+            1,
+            json!({"hello":{"protocol":1,"owner_kind":"vscode_panel"}}),
+        );
+        assert_eq!(owner.reply(1)["status"], "hello");
+        owner
+    }
+
+    fn send(&mut self, id: u8, body: Value) {
+        airk_ipc::frame::write_frame(
+            self.process.0.stdin.as_mut().unwrap(),
+            &json!({"id":identity(id),"request":body}),
+        )
+        .unwrap();
+    }
+
+    fn reply(&self, id: u8) -> Value {
+        let frame = self.replies.recv_timeout(Duration::from_secs(8)).unwrap();
+        assert_eq!(frame["id"], json!(identity(id)));
+        frame["outcome"].clone()
+    }
+
+    fn prepare(&mut self) -> Value {
+        self.send(2, feedback_draft());
+        let prepared = self.reply(2);
+        assert_eq!(prepared["status"], "feedback_prepared");
+        prepared
+    }
+
+    fn dispose(&mut self) {
+        self.send(4, json!({"close_owner":{}}));
+        drop(self.process.0.stdin.take());
+    }
+}
+
+fn feedback_issue_pid(root: &Path) -> u32 {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(root.join("issue.pid"))
+            && let Ok(pid) = text.parse()
+        {
+            return pid;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "fake gh did not receive the reviewed bytes"
+        );
+        thread::park_timeout(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn feedback_custody_survives_owner_reload_cli_and_close_during_delivery() {
+    use crate::cli::feedback::tests::FakeGh;
+
+    for mode in ["timeout", "close-then-post"] {
+        let fake = FakeGh::new();
+        std::fs::write(fake.path().join("behavior"), mode).unwrap();
+        let mut owner = FeedbackOwnerFixture::launch(&fake);
+        let prepared = owner.prepare();
+        owner.send(3, feedback_post(&prepared, None));
+        let issue = feedback_issue_pid(fake.path());
+        let handles = [
+            fixture_process_handle(owner.process.0.id()),
+            fixture_process_handle(issue),
+        ];
+        owner.dispose();
+        if mode == "close-then-post" {
+            std::fs::write(fake.path().join("release-issue"), []).unwrap();
+        }
+        require_handles_signalled(&handles, 0);
+        assert!(owner.process.0.wait().unwrap().success());
+        let expected = if mode == "timeout" {
+            "feedback_outcome_unknown"
+        } else {
+            "posted"
+        };
+        assert_eq!(owner.reply(3)["result"]["status"], expected);
+
+        fake.assert_foreground_duplicate_refusal();
+        // Model an extension reload or another window with a fresh process
+        // and review ID using the same per-user fixture root.
+        let mut replacement = FeedbackOwnerFixture::launch(&fake);
+        let reopened = replacement.prepare();
+        assert_ne!(
+            prepared["review"]["review_id"],
+            reopened["review"]["review_id"]
+        );
+        assert_eq!(
+            prepared["review"]["review_sha256"],
+            reopened["review"]["review_sha256"]
+        );
+        replacement.send(3, feedback_post(&reopened, None));
+        assert_eq!(
+            replacement.reply(3)["code"],
+            "feedback_duplicate_risk_unconfirmed"
+        );
+        let events = std::fs::read_to_string(fake.path().join("events")).unwrap();
+        assert_eq!(events.lines().collect::<Vec<_>>(), ["auth", "issue"]);
+
+        std::fs::write(fake.path().join("behavior"), "posted").unwrap();
+        let digest = reopened["review"]["review_sha256"].as_str().unwrap();
+        let confirmed = feedback_post(&reopened, Some(digest));
+        replacement.send(5, confirmed.clone());
+        assert_eq!(replacement.reply(5)["result"]["status"], "posted");
+        replacement.send(6, confirmed);
+        assert_eq!(replacement.reply(6)["code"], "feedback_review_stale");
+        let replacement_handle = fixture_process_handle(replacement.process.0.id());
+        replacement.dispose();
+        require_handles_signalled(&[replacement_handle], 1);
+        assert!(replacement.process.0.wait().unwrap().success());
+        let events = std::fs::read_to_string(fake.path().join("events")).unwrap();
+        assert_eq!(
+            events.lines().collect::<Vec<_>>(),
+            ["auth", "issue", "auth", "issue"]
+        );
+    }
+}
+
 fn start_body(click: u8) -> Value {
     json!({"send":{
         "conversation_id":identity(1),"click_id":identity(click),
@@ -1111,22 +1427,22 @@ fn twenty_windows_native_process_tree_cleanup_trials() {
 }
 
 fn native_handles(pids: BTreeSet<u32>) -> Vec<std::os::windows::io::OwnedHandle> {
-    use std::os::windows::io::{FromRawHandle, OwnedHandle};
-    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
-
     assert!(
         pids.len() >= 3,
         "fixture must be a CLI, child and grandchild"
     );
-    pids.into_iter()
-        .map(|pid| {
-            // SAFETY: this only takes a wait handle for a witnessed fixture
-            // member. It does not grant termination rights or signal a PID.
-            let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
-            assert!(!handle.is_null(), "open fixture member {pid}");
-            unsafe { OwnedHandle::from_raw_handle(handle) }
-        })
-        .collect()
+    pids.into_iter().map(fixture_process_handle).collect()
+}
+
+fn fixture_process_handle(pid: u32) -> std::os::windows::io::OwnedHandle {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
+
+    // SAFETY: this only takes a wait handle for a witnessed fixture
+    // member. It does not grant termination rights or signal a PID.
+    let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    assert!(!handle.is_null(), "open fixture member {pid}");
+    unsafe { OwnedHandle::from_raw_handle(handle) }
 }
 
 fn require_handles_signalled(handles: &[std::os::windows::io::OwnedHandle], trial: u8) {

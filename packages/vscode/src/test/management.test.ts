@@ -42,6 +42,7 @@ test('management messages preserve exact inputs and reject unreviewed shapes', (
     assert.deepEqual(parseManagementMessage({ type: 'agent-disconnect' }), { type: 'agent-disconnect' });
     assert.deepEqual(parseManagementMessage({ type: 'open-guides' }), { type: 'open-guides' });
     assert.equal(parseManagementMessage({ type: 'open-guides', topic: '../project' }), undefined);
+    assert.deepEqual(parseManagementMessage({ type: 'feedback' }), { type: 'feedback' });
 });
 
 test('result signals disclose coverage continuation and truncation without dropping raw data', () => {
@@ -78,6 +79,8 @@ test('management HTML is an accessible, self-contained IDE view', () => {
     assert.doesNotMatch(html, /https:\/\//);
     assert.match(html, /record-disclosure/);
     assert.match(html, /Search bundled guides/);
+    assert.match(html, /Feedback and issue reporting/);
+    assert.match(html, /type: 'feedback'/);
 });
 
 test('package contributions expose the distinct view and declare its compiled modules', () => {
@@ -87,4 +90,5 @@ test('package contributions expose the distinct view and declare its compiled mo
         'out/management/native.js', 'out/management/webview.js']);
     assert.ok(manifest.contributes.views.airk.some((view: { id: string }) => view.id === 'airk.management.v2'));
     assert.ok(manifest.contributes.commands.some((command: { command: string }) => command.command === 'airk.management2.help'));
+    assert.ok(manifest.contributes.commands.some((command: { command: string }) => command.command === 'airk.feedback'));
 });

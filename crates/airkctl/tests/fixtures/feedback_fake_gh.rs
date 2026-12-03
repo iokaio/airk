@@ -42,12 +42,24 @@ fn main() -> ExitCode {
     let mut bytes = Vec::new();
     io::stdin().read_to_end(&mut bytes).unwrap();
     fs::write("issue.stdin", bytes).unwrap();
+    fs::write("issue.pid", std::process::id().to_string()).unwrap();
     match mode.as_str() {
         "wrong-repo" => println!("https://github.com/iokaio/airk/issues/17"),
         "wrong-stream" => eprintln!("https://github.com/iokaio/airk-feedback/issues/17"),
         "rate-limit" => {
             eprintln!("HTTP 429");
             return ExitCode::FAILURE;
+        }
+        "close-then-post" => {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+            while !std::path::Path::new("release-issue").exists() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "fixture release absent"
+                );
+                std::thread::park_timeout(std::time::Duration::from_millis(10));
+            }
+            println!("https://github.com/iokaio/airk-feedback/issues/17");
         }
         "timeout" => loop {
             std::thread::park();

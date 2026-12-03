@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {
     AgentEvidence, AgentLocation, AgentCoverage, AgentCoverageReason, HistoryEntry,
-    QualifiedOrigin, SelectedScopeObservation, TurnRequest, WorkbenchAdmissionBinding, WorkbenchTurnSnapshot, WorkbenchEditMode,
+    QualifiedOrigin, SelectedScopeObservation, TurnRequest, WorkbenchAdmissionBinding, WorkbenchFeedbackForm,
+    WorkbenchFeedbackKind, WorkbenchFeedbackResult, WorkbenchFeedbackReview, WorkbenchTurnSnapshot, WorkbenchEditMode,
 } from '../generated/i2';
 
 export const WORKBENCH2_VIEW_TYPE = 'airk.workbench2';
@@ -90,6 +91,21 @@ export interface ComposerState {
     readonly submission?: { readonly preview: PreviewProjection; readonly client: ComposerClient; readonly askBeforeEditing: boolean };
     readonly turn?: WorkbenchTurnSnapshot;
 }
+export interface FeedbackState {
+    readonly open: boolean;
+    readonly form?: WorkbenchFeedbackForm;
+    readonly kind: WorkbenchFeedbackKind;
+    readonly title: string;
+    readonly fields: readonly string[];
+    readonly includeDiagnostics: boolean;
+    readonly review?: WorkbenchFeedbackReview;
+    readonly consumedReviewId?: string;
+    readonly duplicateWarningReviewId?: string;
+    readonly confirmedDuplicateDigest?: string;
+    readonly result?: WorkbenchFeedbackResult;
+    readonly busy: boolean;
+    readonly error?: string;
+}
 export interface SearchState {
     readonly generation: number;
     readonly query: string;
@@ -104,6 +120,7 @@ export interface SearchState {
     readonly context: readonly string[];
     readonly pinned: readonly string[];
     readonly composer: ComposerState;
+    readonly feedback: FeedbackState;
     readonly scope?: SelectedScopeObservation;
 }
 export type WebviewMessage =
@@ -126,7 +143,12 @@ export type WebviewMessage =
     | { readonly type: 'composer.propose' }
     | { readonly type: 'composer.useDraft' }
     | { readonly type: 'composer.send' }
-    | { readonly type: 'composer.stop' };
+    | { readonly type: 'composer.stop' }
+    | { readonly type: 'feedback.open' }
+    | { readonly type: 'feedback.close' }
+    | { readonly type: 'feedback.confirmUncertain'; readonly reviewId: string; readonly digest: string }
+    | { readonly type: 'feedback.prepare'; readonly kind: WorkbenchFeedbackKind; readonly title: string; readonly fields: readonly string[]; readonly includeDiagnostics: boolean }
+    | { readonly type: 'feedback.submit'; readonly reviewId: string };
 export type HostMessage = { readonly type: 'state'; readonly state: SearchState };
 
 export function utf8(value: string): number { return new TextEncoder().encode(value).length; }
@@ -163,6 +185,21 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
         }
         case 'composer.preview': case 'composer.propose': case 'composer.useDraft': case 'composer.send': case 'composer.stop':
             return keys.length === 1 ? { type: row.type } as WebviewMessage : undefined;
+        case 'feedback.open': case 'feedback.close':
+            return keys.length === 1 ? { type: row.type } : undefined;
+        case 'feedback.confirmUncertain':
+            return typeof row.digest === 'string' && /^[0-9a-f]{64}$/.test(row.digest)
+                && typeof row.reviewId === 'string' && /^[0-9a-f]{32}$/.test(row.reviewId) && keys.length === 3
+                ? { type: row.type, reviewId: row.reviewId, digest: row.digest } : undefined;
+        case 'feedback.prepare':
+            return (row.kind === 'bug' || row.kind === 'feature' || row.kind === 'feedback')
+                && typeof row.title === 'string' && utf8(row.title) <= 120 && Array.isArray(row.fields) && row.fields.length <= 8
+                && row.fields.every(field => typeof field === 'string' && utf8(field) <= 4096)
+                && typeof row.includeDiagnostics === 'boolean' && keys.length === 5
+                ? { type: row.type, kind: row.kind, title: row.title, fields: row.fields as string[], includeDiagnostics: row.includeDiagnostics } : undefined;
+        case 'feedback.submit':
+            return typeof row.reviewId === 'string' && /^[0-9a-f]{32}$/.test(row.reviewId) && keys.length === 2
+                ? { type: row.type, reviewId: row.reviewId } : undefined;
         default: return undefined;
     }
 }

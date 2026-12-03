@@ -40,10 +40,10 @@ def production_roster(root, native):
     extension = read_json(root, "packages/vscode/package.json")
     contributed = [
         item["command"] for item in extension["contributes"]["commands"]
-        if item["command"].startswith("airk.workbench2.")
+        if item["command"].startswith("airk.workbench2.") or item["command"] == "airk.feedback"
     ]
     commands = source_matches(root, "packages/vscode/src/workbench/index.ts",
-                              r"registerCommand\('(airk\.workbench2\.[a-zA-Z]+)'")
+                              r"registerCommand\('(airk\.(?:workbench2\.[a-zA-Z]+|feedback))'")
     if Counter(contributed) != Counter(commands):
         raise ValueError("Workbench VS Code command contributions differ from registrations")
     view = source_matches(root, "packages/vscode/src/workbench/contracts.ts",

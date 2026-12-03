@@ -5,3 +5,13 @@ This Phase 2 slice is a separate IDE-native implementation. The editor panel shi
 Search uses one combined `airk_find_code` request over the indexed roots that belong to this workspace. Missing workspace child folders, member coverage, local context and local brief pins are panel state. Opening a result reuses VS Code's editor so a dirty buffer is not replaced. Search, capability listing, and Preview never start an agent CLI. Help opens the bundled guide before a project is selected.
 
 Composer evidence edits are presentation drafts. First Preview lazily opens one private framed `airkctl workbench open` owner for that panel. Preparation sends only generated I2 owner requests and retains the exact native `TurnRequest`, receipt, admission binding, and selected-scope observation; TypeScript never builds or serializes attachment packet bytes. Explicit Send claims that one preview once, rechecks the current native scope and draft binding, and asks the owner to launch the selected agent. Stop and panel close remain owner operations, and panel disposal closes the owner.
+
+Feedback and issue reporting opens the same panel owner form from Workbench,
+Management and the `AIRK: Feedback and Issue Reporting` command. The native
+owner supplies the form schema, pinned `github.com/iokaio/airk-feedback`
+destination, public notice, secret-filter redactions, exact title and text,
+and submission result. The editor sends draft values and confirmation for
+the current native review. When native feedback flags a duplicate risk, the
+editor shows the warning and requires a fresh click before submitting that
+exact review again. Closing the panel ends the owner connection. The native
+per-user record protects the review across panel disposal and reloads.

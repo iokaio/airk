@@ -9,20 +9,24 @@ use std::{
 };
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Outcome {
+pub(crate) enum Outcome {
     Posted(String),
     Missing,
     SignedOut,
     Unsupported,
     AuthFailed,
     Refused,
+    SecretsDetected,
+    CustodyUnavailable,
+    DuplicateRisk,
+    StaleConfirmation,
     RateLimited,
     Rejected,
     Uncertain,
 }
 
 impl Outcome {
-    pub(super) fn status(&self) -> &'static str {
+    pub(crate) fn status(&self) -> &'static str {
         match self {
             Self::Posted(_) => "posted",
             Self::Missing => "gh_missing",
@@ -30,13 +34,17 @@ impl Outcome {
             Self::Unsupported => "gh_unsupported",
             Self::AuthFailed => "gh_auth_check_failed",
             Self::Refused => "feedback_refused",
+            Self::SecretsDetected => "feedback_secrets_detected",
+            Self::CustodyUnavailable => "feedback_custody_unavailable",
+            Self::DuplicateRisk => "feedback_duplicate_risk_unconfirmed",
+            Self::StaleConfirmation => "feedback_review_stale",
             Self::RateLimited => "feedback_rate_limited",
             Self::Rejected => "feedback_rejected",
             Self::Uncertain => "feedback_outcome_unknown",
         }
     }
 
-    pub(super) fn description(&self) -> &'static str {
+    pub(crate) fn description(&self) -> &'static str {
         match self {
             Self::Posted(_) => "The public issue was posted.",
             Self::Missing => "GitHub CLI was not found on PATH.",
@@ -52,6 +60,12 @@ impl Outcome {
             Self::Refused => {
                 "AIRK could not obtain exclusive submission access or verify the reviewed issue."
             }
+            Self::SecretsDetected => "Remove the detected secret and review the issue again.",
+            Self::CustodyUnavailable => {
+                "AIRK could not verify the private feedback dispatch record."
+            }
+            Self::DuplicateRisk => super::DUPLICATE_WARNING,
+            Self::StaleConfirmation => "Prepare and review the exact feedback text again.",
             Self::RateLimited => "GitHub is rate limiting this request. Wait before trying again.",
             Self::Rejected => {
                 "GitHub rejected the issue. Check access to the tracker and whether it accepts issues."
@@ -97,6 +111,7 @@ pub(super) fn deliver(
     workspace: &Path,
     directory: &Path,
     post_timeout: Duration,
+    before_post: impl FnOnce() -> Result<(), Outcome>,
 ) -> Outcome {
     let review = confirmation.review;
     if review.checked_payload().is_none() {
@@ -152,6 +167,9 @@ pub(super) fn deliver(
         ],
     );
     post.input = Some(body.as_bytes().to_vec());
+    if let Err(outcome) = before_post() {
+        return outcome;
+    }
     let Ok(result) = execute_with_stdout(&post, post_timeout) else {
         return Outcome::Uncertain;
     };

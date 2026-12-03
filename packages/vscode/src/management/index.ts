@@ -18,8 +18,9 @@ const COMMANDS: Readonly<Record<string, ManagementScreen>> = {
 };
 
 /** Registers the distinct native management view and its real command entry points. */
-export function registerManagementVscode(context: vscode.ExtensionContext, host: AirkctlExplorerHost, airkctl: Airkctl): vscode.Disposable {
-    const controller = new ManagementController(context, host, airkctl);
+export function registerManagementVscode(context: vscode.ExtensionContext, host: AirkctlExplorerHost, airkctl: Airkctl,
+    openFeedback: () => Promise<void>): vscode.Disposable {
+    const controller = new ManagementController(context, host, airkctl, openFeedback);
     return vscode.Disposable.from(
         controller,
         vscode.window.registerWebviewViewProvider(MANAGEMENT_VIEW_ID, controller, { webviewOptions: { retainContextWhenHidden: true } }),
