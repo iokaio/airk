@@ -796,8 +796,9 @@ fn cookieless_admin_reads_and_cross_plane_refusals() -> Result<()> {
             .context("native canonical ToolResult")?;
         if !indexed {
             assert_eq!(
-                browser, native,
-                "unindexed I3 refusal must retain both complete original envelopes"
+                normalize_unindexed_grant_fingerprint(browser.clone())?,
+                normalize_unindexed_grant_fingerprint(native.clone())?,
+                "unindexed I3 refusals must match apart from their installed grant fingerprints"
             );
             assert_eq!(browser_result["isError"], true);
             let refused = &browser_result["structuredContent"];
@@ -866,6 +867,43 @@ fn cookieless_admin_reads_and_cross_plane_refusals() -> Result<()> {
     service.shutdown_reviewed()
 }
 
+fn normalize_unindexed_grant_fingerprint(mut envelope: Value) -> Result<Value> {
+    // docs/split/selection-authority-spec.md §2.1–2.2. The installed
+    // selection authority fingerprint hashes the private grant nonce, so
+    // a browser request and a native Admin slot have distinct identities.
+    // Preserve every other field and the original formatting of the text mirror.
+    let tool = envelope
+        .pointer_mut("/result/result")
+        .context("canonical ToolResult")?;
+    let field = "/scope_observation/fingerprint";
+    let fingerprint = tool["structuredContent"]
+        .pointer(field)
+        .context("scope fingerprint")?;
+    let digest: airk_core::identity::Sha256Digest = serde_json::from_value(fingerprint.clone())?;
+    let text = tool
+        .pointer("/content/0/text")
+        .and_then(Value::as_str)
+        .context("scope text mirror")?;
+    let mirror: Value = serde_json::from_str(text)?;
+    ensure!(
+        mirror.pointer(field) == Some(fingerprint),
+        "scope fingerprint mirror differs"
+    );
+    let original = format!("\"{digest}\"");
+    ensure!(
+        text.matches(&original).count() == 1,
+        "scope fingerprint is ambiguous in text mirror"
+    );
+    let normalized = "<installed-grant-fingerprint>";
+    let text = text.replacen(&original, &format!("\"{normalized}\""), 1);
+    *tool["structuredContent"]
+        .pointer_mut(field)
+        .context("scope fingerprint")? = json!(normalized);
+    *tool
+        .pointer_mut("/content/0/text")
+        .context("scope text mirror")? = json!(text);
+    Ok(envelope)
+}
 fn native_admin_call(
     service: &common::Service,
     session: &airk_core::native_admin::NativeAdminSessionSecret,
