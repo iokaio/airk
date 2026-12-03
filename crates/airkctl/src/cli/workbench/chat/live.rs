@@ -489,12 +489,14 @@ impl Chat {
             ),
             "/search" if !arg.is_empty() => self.search(cx, arg.into(), None),
             "/more" if arg.is_empty() => {
+                self.check_search_scope()?;
                 let cursor = self.search.cursor.clone().ok_or_else(|| {
                     owner_error("usage", "The current Search page has no continuation.")
                 })?;
                 self.search(cx, self.search.query.clone(), Some(cursor))
             }
             "/excerpt" => {
+                self.check_search_scope()?;
                 let entry = self.search.passage(arg).ok_or_else(|| {
                     owner_error(
                         "usage",
@@ -630,6 +632,9 @@ impl Chat {
         }
         let (verb, data) = arg.split_once(' ').ok_or_else(evidence_usage)?;
         if verb == "add" {
+            if data.parse::<usize>().is_ok() {
+                self.check_search_scope()?;
+            }
             let item = if data == "screen" {
                 let mut item = self.screen.clone().ok_or_else(|| {
                     owner_error(
@@ -673,6 +678,8 @@ impl Chat {
                     "Use /evidence forget to discard an excerpt before adding another.",
                 ));
             }
+            airk_core::workbench_packet::validate_evidence_draft(&item)
+                .map_err(|_| evidence_usage())?;
             self.draft.evidence.push(item);
         } else {
             let mut words = data.split_whitespace();
@@ -1076,22 +1083,54 @@ impl Chat {
         Ok(())
     }
 
+    fn check_search_scope(&mut self) -> Result<(), ErrorLine> {
+        let Some(binding) = &self.search.binding else {
+            return Err(owner_error(
+                "workbench_search_unavailable",
+                "Search before selecting a passage.",
+            ));
+        };
+        let check = self
+            .scope
+            .search_binding()
+            .and_then(|current| binding.verify(&current));
+        if check.is_err() {
+            self.search = search::SearchPage::default();
+        }
+        check
+    }
+
     fn search(
         &mut self,
         cx: &mut Context,
         query: String,
         cursor: Option<String>,
     ) -> Result<(), ErrorLine> {
+        let previous = self.search.binding.take();
         self.search = search::SearchPage::default();
-        let mut arguments = Map::from_iter([("query".into(), Value::String(query.clone()))]);
-        if let Some(cursor) = cursor {
-            arguments.insert("cursor".into(), Value::String(cursor));
-        }
-        let response = self.scope.tool("airk_search", arguments)?;
+        let continuing = cursor.is_some();
+        let response = self.scope.search(&query, cursor)?;
         if let ControlResponse::ToolResult { result } = &response
             && result["isError"] != true
-            && let Some(page) = search::SearchPage::read(&query, &super::super::native_body(result))
         {
+            let page = search::SearchPage::read(&query, &super::super::native_body(result))
+                .ok_or_else(|| {
+                    owner_error(
+                        "workbench_search_unavailable",
+                        "The ranked search response has invalid scope or provenance.",
+                    )
+                })?;
+            let binding = page.binding.as_ref().expect("read binds the search page");
+            binding.verify(&self.scope.search_binding()?)?;
+            if continuing && let Some(previous) = previous {
+                previous.verify(binding)?;
+            }
+            if binding.scope.selection.scope_identity != self.draft.read_scope_id {
+                return Err(owner_error(
+                    "workbench_scope_changed",
+                    "Search again in the current scope.",
+                ));
+            }
             console_write(writeln!(cx.io.stderr, "{}", page.summary()))?;
             self.search = page;
         }

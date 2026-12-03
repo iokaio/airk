@@ -25,7 +25,7 @@ pub(super) struct Scope {
     window: Incarnation,
     lease: WindowLease,
     grant: Option<GrantedScope>,
-    observation_arguments: Map<String, Value>,
+    selection_arguments: Map<String, Value>,
     renew_at: Instant,
 }
 
@@ -38,9 +38,29 @@ impl Scope {
             window: Incarnation::from_bytes([2; 16]),
             lease: WindowLease::from_bytes([3; 32]),
             grant: None,
-            observation_arguments: Map::new(),
+            selection_arguments: Map::new(),
             renew_at,
         }
+    }
+
+    #[cfg(all(test, windows))]
+    pub(super) fn fixture_grant(
+        &mut self,
+        selection: WindowScopeSelection,
+        identity: airk_core::identity::Sha256Digest,
+    ) {
+        self.selection_arguments = Map::from_iter([
+            (
+                "project_ids".into(),
+                serde_json::json!(selection.project_ids),
+            ),
+            ("index_ids".into(), serde_json::json!(selection.index_ids)),
+            ("member_availability".into(), "report".into()),
+        ]);
+        self.grant = Some(GrantedScope {
+            selection,
+            identity,
+        });
     }
 
     pub fn open(
@@ -81,7 +101,7 @@ impl Scope {
             window: window_id,
             lease,
             grant: None,
-            observation_arguments: Map::from_iter([
+            selection_arguments: Map::from_iter([
                 ("project_ids".into(), serde_json::json!([project])),
                 ("index_ids".into(), serde_json::json!(indexes)),
                 ("member_availability".into(), "report".into()),
@@ -151,11 +171,29 @@ impl Scope {
         })
     }
 
+    pub fn search(
+        &self,
+        query: &str,
+        cursor: Option<String>,
+    ) -> Result<ControlResponse, ErrorLine> {
+        // Explicit selectors request ranked, provenance-bearing rows for singleton windows too.
+        let mut arguments = self.selection_arguments.clone();
+        arguments.insert("query".into(), Value::String(query.to_owned()));
+        if let Some(cursor) = cursor {
+            arguments.insert("cursor".into(), Value::String(cursor));
+        }
+        self.tool("airk_search", arguments)
+    }
+
     pub fn observe(&self) -> Result<SelectedScopeObservation, ErrorLine> {
+        self.search_binding().map(|binding| binding.scope)
+    }
+
+    pub fn search_binding(&self) -> Result<super::search::SearchBinding, ErrorLine> {
         // Require the combined owner even for one index. The singleton
         // discovery projection does not carry SelectedScopeObservation.
         // Use the admitted selection, independent of individual status reads.
-        let response = self.tool("airk_status", self.observation_arguments.clone())?;
+        let response = self.tool("airk_status", self.selection_arguments.clone())?;
         let ControlResponse::ToolResult { result } = response else {
             return Err(crate::service::refusal(&response));
         };
@@ -164,16 +202,18 @@ impl Scope {
             return Err(super::super::super::native_read_failure(&body));
         }
 
-        let scope: SelectedScopeObservation =
-            serde_json::from_value(body["selection"].clone()).map_err(|_| scope_unavailable())?;
+        let binding = super::search::SearchBinding::read(&body).ok_or_else(scope_unavailable)?;
         if !self
             .grant
             .as_ref()
-            .is_some_and(|grant| grant.matches(&scope))
+            .is_some_and(|grant| grant.matches(&binding.scope))
         {
-            return Err(scope_unavailable());
+            return Err(owner_error(
+                "workbench_scope_changed",
+                "The window scope changed. Search again.",
+            ));
         }
-        Ok(scope)
+        Ok(binding)
     }
 
     pub fn renew(&mut self) -> Result<(), ErrorLine> {

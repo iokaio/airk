@@ -501,10 +501,10 @@ async fn publish_evidence(fixture: &Fixture) -> Result<()> {
         matches!(activated, ControlResponse::Registered { project } if !project.paused),
         "fixture index was not resumed"
     );
-    publish_job(fixture, JobKind::Index, [68; 16]).await?;
+    publish_job(fixture, 0, JobKind::Index, [68; 16]).await?;
     if cfg!(feature = "local-inference") {
-        publish_job(fixture, JobKind::ModelSetup, [69; 16]).await?;
-        publish_job(fixture, JobKind::Vectors, [70; 16]).await?;
+        publish_job(fixture, 0, JobKind::ModelSetup, [69; 16]).await?;
+        publish_job(fixture, 0, JobKind::Vectors, [70; 16]).await?;
     }
     let paused = airk_cli::service_runtime::request(
         control,
@@ -521,15 +521,16 @@ async fn publish_evidence(fixture: &Fixture) -> Result<()> {
     Ok(())
 }
 
-async fn publish_job(
+pub(super) async fn publish_job(
     fixture: &Fixture,
+    index: usize,
     kind: airk_core::service::JobKind,
     nonce: [u8; 16],
 ) -> Result<()> {
     use airk_core::service::{JobOutcome, RequestKey};
 
     let control = &fixture.control;
-    let project = fixture.registrations[0].binding;
+    let project = fixture.registrations[index].binding;
     let ControlResponse::RequestEpoch { namespace, epoch } =
         airk_cli::service_runtime::request(control, ControlMethod::RequestEpoch).await?
     else {

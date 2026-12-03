@@ -2,14 +2,74 @@
 //! Terminal projection of canonical ranked Search passages.
 use airk_core::{
     Hit,
-    combined_reads::{QualifiedOrigin, materialize_combined_read},
+    combined_reads::{
+        PublicationVector, QualifiedOrigin, SelectedScopeObservation, materialize_combined_read,
+    },
     workbench_packet::ExcerptLines,
 };
 use serde_json::Value;
 use std::fmt::Write;
 
+pub(super) struct SearchBinding {
+    pub scope: SelectedScopeObservation,
+    publications: PublicationVector,
+}
+
+impl SearchBinding {
+    pub fn read(body: &Value) -> Option<Self> {
+        let scope: SelectedScopeObservation =
+            serde_json::from_value(body.get("selection")?.clone()).ok()?;
+        let publications: PublicationVector =
+            serde_json::from_value(body.get("publication_vector")?.clone()).ok()?;
+        publications.validate().ok()?;
+        if !publications
+            .members
+            .iter()
+            .map(|member| member.index_id)
+            .eq(scope.index_ids.iter().copied())
+        {
+            return None;
+        }
+        Some(Self {
+            scope,
+            publications,
+        })
+    }
+
+    pub fn verify(&self, current: &Self) -> Result<(), super::ErrorLine> {
+        if self.scope != current.scope
+            || self.publications.authority != current.publications.authority
+        {
+            return Err(super::owner_error(
+                "workbench_scope_changed",
+                "The search scope changed. Search again.",
+            ));
+        }
+        if self.publications.members != current.publications.members {
+            return Err(super::owner_error(
+                "workbench_publication_changed",
+                "An index publication changed. Search again.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn includes(&self, origin: &QualifiedOrigin) -> bool {
+        origin.validate().is_ok()
+            && origin
+                .project_ids
+                .iter()
+                .all(|project| self.scope.project_ids.contains(project))
+            && self.publications.members.iter().any(|member| {
+                member.index_id == origin.index_id
+                    && member.publication.as_ref() == Some(&origin.publication)
+            })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct SearchPage {
+    pub binding: Option<SearchBinding>,
     pub query: String,
     pub cursor: Option<String>,
     pub passages: Vec<Passage>,
@@ -31,15 +91,19 @@ impl Passage {
 impl SearchPage {
     pub fn read(query: &str, body: &Value) -> Option<Self> {
         let materialized = materialize_combined_read(body).ok()?;
+        let binding = SearchBinding::read(&materialized)?;
         let passages = materialized["ranking"]
             .as_array()?
             .iter()
             .filter_map(|row| {
+                hit_member(row["result_pointer"].as_str()?).map(|member| (row, member))
+            })
+            .map(|(row, member)| {
                 let pointer = row["result_pointer"].as_str()?;
-                let member = hit_member(pointer)?;
                 let origin: QualifiedOrigin = serde_json::from_value(row["origin"].clone()).ok()?;
                 let selected = materialized.get("members")?.get(member)?;
-                if selected["index_id"].as_str()? != origin.index_id.to_string()
+                if !binding.includes(&origin)
+                    || selected["index_id"].as_str()? != origin.index_id.to_string()
                     || selected["outcome"] != "complete"
                     || selected["is_error"] == true
                 {
@@ -49,8 +113,9 @@ impl SearchPage {
                     serde_json::from_value(materialized.pointer(pointer)?.clone()).ok()?;
                 Some(Passage { origin, hit })
             })
-            .collect();
+            .collect::<Option<Vec<_>>>()?;
         Some(Self {
+            binding: Some(binding),
             query: query.to_owned(),
             cursor: body["cursor"].as_str().map(str::to_owned),
             passages,
@@ -84,7 +149,9 @@ impl SearchPage {
                 },
             );
         }
-        if !self.passages.is_empty() {
+        if self.passages.is_empty() {
+            output.push_str("No selectable passages were returned.");
+        } else {
             output.push_str(
                 "\n/excerpt <number> opens a passage. /evidence add <number> attaches it.",
             );

@@ -8,29 +8,8 @@ use std::os::windows::process::CommandExt;
 #[ignore = "writes requested UI review captures with a disposable Windows I4 install"]
 fn capture_ui_review() -> Result<()> {
     let node = std::env::var_os("AIRK_TEST_UI_NODE").context("select the review Node runtime")?;
-    let client = std::env::var_os("AIRK_TEST_I4_AIRKCTL").context("select the matching CLI")?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let install = I4Fixture::prepare(&std::env::temp_dir().canonicalize()?, Path::new(&client))?;
-    let fixture = Fixture::prepare_topology(
-        RuntimeTopology {
-            dedicated_is_indexed: true,
-            count: 3,
-            helper: false,
-            removed_last_parent: None,
-            shared: false,
-            same_source_aliases: false,
-            agent_code: true,
-        },
-        Some((&install.airk, &install.control)),
-    )?;
-    // The console picker opens the selected project's defaults on F2.
-    Connection::open(install.control.join("service-1.4.sqlite3"))?.execute(
-        "INSERT INTO project_default_indexes VALUES(?1,?2)",
-        params![
-            fixture.projects[2].to_string(),
-            fixture.indexes[2].to_string()
-        ],
-    )?;
+    let (install, fixture) = review_fixture()?;
     let service = install.start()?;
     let capture = (|| -> Result<()> {
         let installed = service.installation();
@@ -57,4 +36,153 @@ fn capture_ui_review() -> Result<()> {
     })();
     service.shutdown()?;
     capture
+}
+
+fn review_fixture() -> Result<(I4Fixture, Fixture)> {
+    let client = std::env::var_os("AIRK_TEST_I4_AIRKCTL").context("select the matching CLI")?;
+    let install = I4Fixture::prepare(&std::env::temp_dir().canonicalize()?, Path::new(&client))?;
+    let fixture = Fixture::prepare_topology(
+        RuntimeTopology {
+            dedicated_is_indexed: true,
+            count: 3,
+            helper: false,
+            removed_last_parent: None,
+            shared: false,
+            same_source_aliases: false,
+            agent_code: true,
+        },
+        Some((&install.airk, &install.control)),
+    )?;
+    // The console picker opens the selected project's defaults on F2.
+    Connection::open(install.control.join("service-1.4.sqlite3"))?.execute(
+        "INSERT INTO project_default_indexes VALUES(?1,?2)",
+        params![
+            fixture.projects[2].to_string(),
+            fixture.indexes[2].to_string()
+        ],
+    )?;
+    Ok((install, fixture))
+}
+
+#[tokio::test]
+async fn console_refuses_stale_passages_after_live_publication_and_catalog_changes() -> Result<()> {
+    use airk_cli::service_runtime::request;
+    use airk_core::{
+        catalog_management::{CatalogOperation, CatalogRequest},
+        service::{JobKind, RequestKey},
+    };
+    let (install, fixture) = review_fixture()?;
+    let service = install.start()?;
+    let installed = service.installation();
+    let source = Path::new(&fixture.registrations[2].root);
+    let exchange = fixture.owner.path().join("passage-observations");
+    fs::create_dir(&exchange)?;
+    let mut command = Command::new("python");
+    command
+        .creation_flags(0x0800_0000)
+        .args(["-B", "scripts/ui-review/passage_revision.py"])
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .arg(&installed.airkctl)
+        .arg(&installed.control)
+        .arg(source)
+        .arg(&exchange);
+    let mut terminal = OwnedProcess::start_with_process_limit(command, 8)?;
+    async fn ready(terminal: &mut OwnedProcess, exchange: &Path, stage: &str) -> Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(45);
+        while !exchange.join(format!("{stage}.ready")).exists() {
+            ensure!(
+                terminal.child.try_wait()?.is_none() && Instant::now() < deadline,
+                "console failed before {stage}: {}",
+                fs::read_to_string(exchange.join("failure.txt")).unwrap_or_default()
+            );
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        Ok(())
+    }
+    ready(&mut terminal, &exchange, "publication").await?;
+    let project = fixture.registrations[2].binding;
+    let response = request(
+        &fixture.control,
+        ControlMethod::Pause {
+            project,
+            paused: false,
+        },
+    )
+    .await?;
+    ensure!(
+        matches!(response, ControlResponse::Registered { project } if !project.paused),
+        "index did not resume"
+    );
+    let excerpt = source.join("api/relationship.ts");
+    let mut changed = fs::read(&excerpt)?;
+    changed.extend_from_slice(b"\n// The private fixture published another indexed revision.\n");
+    fs::write(excerpt, changed)?;
+    super::management_evidence::publish_job(&fixture, 2, JobKind::Index, [83; 16]).await?;
+    fs::write(exchange.join("publication.done"), b"published")?;
+
+    ready(&mut terminal, &exchange, "scope").await?;
+    let ControlResponse::RequestEpoch { namespace, epoch } =
+        request(&fixture.control, ControlMethod::RequestEpoch).await?
+    else {
+        anyhow::bail!("fixture request epoch unavailable")
+    };
+    let mutation = CatalogRequest {
+        caller: Incarnation::from_bytes([84; 16]),
+        key: RequestKey {
+            namespace,
+            epoch,
+            nonce: Incarnation::from_bytes([85; 16]),
+        },
+        expected_catalog_revision: pipe::clock(&fixture.control).await?.revision,
+        operation: CatalogOperation::CreateProject {
+            id: airk_core::index_catalog::QueryProjectId::from_identity(Incarnation::from_bytes(
+                [86; 16],
+            )),
+            name: "New fixture scope".into(),
+        },
+    };
+    let ControlResponse::CatalogPreview { preview_digest, .. } = request(
+        &fixture.control,
+        ControlMethod::CatalogPreview {
+            request: mutation.clone(),
+        },
+    )
+    .await?
+    else {
+        anyhow::bail!("catalog scope change did not preview")
+    };
+    let response = request(
+        &fixture.control,
+        ControlMethod::CatalogApply {
+            request: mutation,
+            preview_digest,
+        },
+    )
+    .await?;
+    ensure!(
+        matches!(response, ControlResponse::CatalogApplied { .. }),
+        "catalog scope change did not apply"
+    );
+    fs::write(exchange.join("scope.done"), b"catalog advanced")?;
+    let deadline = Instant::now() + Duration::from_secs(40);
+    loop {
+        if let Some(status) = terminal.child.try_wait()? {
+            ensure!(
+                status.success(),
+                "terminal failed: {}",
+                fs::read_to_string(exchange.join("failure.txt")).unwrap_or_default()
+            );
+            break;
+        }
+        ensure!(Instant::now() < deadline, "terminal verification timed out");
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    let scope_refusal = fs::read_to_string(exchange.join("scope-refusal.txt"))?;
+    ensure!(
+        scope_refusal == "scoped_read_unavailable",
+        "unexpected stale window refusal: {scope_refusal}"
+    );
+    eprintln!("Console refused the superseded window using {scope_refusal}");
+    service.shutdown()?;
+    Ok(())
 }

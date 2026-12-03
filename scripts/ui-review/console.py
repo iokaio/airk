@@ -64,7 +64,7 @@ def wait_for(child, width, marker):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         frame = cells(width, 36)
-        if any(value in frame for value in ((marker,) if isinstance(marker, str) else marker)):
+        if marker in frame:
             return frame
         if child.poll() is not None:
             raise RuntimeError(f"Console exited with {child.returncode}: {frame}")
@@ -112,11 +112,11 @@ def capture(client, control, source, output, catalog_root, width, explicit):
             key(ord(ch.upper()), ch)
         wait_for(child, width, "> /search settlement")
         key(win32con.VK_F2)
-        save("search", "AIRK WORKBENCH  /  Evidence")
+        save("search", "/excerpt <number> opens a passage")
         for ch in "/excerpt 1":
             key(ord(ch.upper()), ch)
         key(win32con.VK_F2)
-        save("excerpt", ("Select the number of a passage", '"origin":'))
+        save("excerpt", '"hit":')
         key(win32con.VK_F10)
         if child.wait(timeout=12):
             raise RuntimeError("console exited unsuccessfully")

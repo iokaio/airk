@@ -347,3 +347,5 @@ fn terminal_draft_controls_keep_origin_and_invalidate_only_the_edited_draft() {
     assert_eq!(request.prompt(), "How do I use Workbench Help?");
     assert!(request.history().is_empty() && request.attachment_bytes().is_empty());
 }
+
+mod passages;

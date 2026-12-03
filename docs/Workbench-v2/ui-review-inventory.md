@@ -35,6 +35,10 @@ The isolated Windows debug I4 fixture owned the service, client and three synthe
 
 Decision 56 gives the current ready preview an expandable attachment with its exact UTF-8 text, byte count, budget and SHA-256. The browser checks the receipt against the supplied bytes before enabling Send. A blocked preview clears the attachment. An empty ready preview says that no attachment will be sent. Decision 21 continues to govern saved records. [Browser composer][ac] · [Generated ready, empty and blocked cases](../../fixtures/split/i3/browser_preview_cases.json)
 
+### Workbench console correction
+
+The singleton query now uses the same scoped ranking as the other Workbench clients. On the same fictional project, the console listed `api/relationship.ts:1` with its native publication and opened its indexed line with `/excerpt 1`. Both entry forms passed at both widths. Each action rechecks the full window observation and publication vector. A new publication under the same catalog revision invalidates the entire page and its continuation. The inventory above retains the original baseline counts. [120-column Search](design/ui-review/after/console-default-120-search.txt) · [80-column passage](design/ui-review/after/console-explicit-80-excerpt.txt)
+
 ## Retirement candidates
 
 The following entries have a surviving owner for some or all of their functions. The retirement table predates several packet integrations. Preserve its remaining per-row proof obligations, including rows 61, 94, 114, 166 and 244. Reviewers need a caller trace and the requested clean compile, Clippy and full VS Code suite before removing a contribution. [Retirement table](retirement.md) · [Management parity](management-parity.md) · [Integration ledger](ledger.md)
