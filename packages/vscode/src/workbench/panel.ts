@@ -14,7 +14,7 @@ import { originArgs } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
 import { nativeSavedSourceState } from '../sourceVerification';
 import {
-    draftFor, editItem, includedContextItems, initialComposer, initialFeedback, nativePreview, previewBytes,
+    composerEditMode, draftFor, editItem, includedContextItems, initialComposer, initialFeedback, nativePreview, previewBytes,
     receiptAttachmentBytes, initialState, projectSearch, withQuery, type WorkbenchNativePort,
 } from './model';
 import { indexedRelativePath, parseWebviewMessage, type ComposerState, type ContextDraft, type IndexedRoot, type MissingRoot, type SearchState, type WebviewMessage } from './contracts';
@@ -309,6 +309,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (message.type === 'composer.skill') {
             this.composer({ skillName: message.name, skillText: message.text }); return;
         }
+        if (message.type === 'composer.helpChat') {
+            this.composer({ helpChat: message.enabled }); return;
+        }
         if (message.type === 'composer.context') {
             this.composer({ contextEnabled: message.enabled }); return;
         }
@@ -494,8 +497,12 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (!preview?.request || preview.blocked) throw new Error(preview?.blocked ? `Send is blocked: ${preview.blocked.reason}.` : 'Preview and freeze the native packet before Send.');
         if (!client) throw new Error('Choose a verified client before Send.');
         if (!client.capabilitiesVerified) throw new Error('The selected client capabilities are not verified.');
-        const editMode = this.state.composer.askBeforeEditing ? 'ask_before_editing' : 'automatic';
-        if (!client.editModes.includes(editMode) || editMode === 'ask_before_editing' && !client.permissionRelay) throw new Error(`The selected client does not support ${this.state.composer.askBeforeEditing ? 'Ask before editing with a verified permission relay' : 'automatic edit mode'}.`);
+        const editMode = composerEditMode(preview.request.skill, this.state.composer.askBeforeEditing);
+        if (!client.editModes.includes(editMode) || editMode === 'ask_before_editing' && !client.permissionRelay) {
+            const required = editMode === 'read_only' ? 'Help chat in read-only mode'
+                : editMode === 'ask_before_editing' ? 'Ask before editing with a verified permission relay' : 'automatic edit mode';
+            throw new Error(`The selected client does not support ${required}.`);
+        }
         if (previewBytes(preview) !== receiptAttachmentBytes(preview)
             || createHash('sha256').update(preview.request.attachment_utf8, 'utf8').digest('hex') !== preview.request.packet_sha256) throw new Error('The native preview bytes or digest and receipt differ. Send is refused.');
         const scope = this.selectedScope();
@@ -515,7 +522,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const binding = preview.binding;
             if (receipt.adapter_id !== (binding?.adapter_id ?? client.id) || receipt.adapter_version !== (binding?.adapter_version ?? client.version) || receipt.executable !== (binding?.executable ?? client.executable)
                 || receipt.destination !== (binding?.destination ?? client.destination) || receipt.effective_edit_mode !== editMode
-                || receipt.intended_write_folder !== (binding?.intended_write_folder ?? client.workingDirectory) || receipt.packet_id !== preview.request.packet_id
+                || receipt.intended_write_folder !== (binding ? binding.intended_write_folder : client.workingDirectory) || receipt.packet_id !== preview.request.packet_id
                 || receipt.packet_sha256 !== preview.request.packet_sha256 || receipt.read_scope_id !== preview.request.read_scope_id)
                 throw new Error('The Workbench admission receipt differs from the approved packet/client binding.');
             this.state = { ...this.state, composer: { ...this.state.composer, sending: false, turn } }; this.send();
@@ -626,7 +633,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (receipt.context_enabled !== request.context_enabled || receipt.attachment_budget_bytes !== request.attachment_budget_bytes) throw new Error('The native receipt context capture differs from the approved preview.');
         if (preview.binding && (preview.binding.adapter_id !== client.id || preview.binding.adapter_version !== client.version
             || preview.binding.destination !== client.destination || preview.binding.executable !== client.executable
-            || preview.binding.effective_edit_mode !== editMode || preview.binding.turn_kind !== 'work'
+            || preview.binding.effective_edit_mode !== editMode || preview.binding.turn_kind !== (editMode === 'read_only' ? 'read_only' : 'work')
             || JSON.stringify(preview.binding.history) !== JSON.stringify({ kind: 'fresh' }))) throw new Error('The native preview binding differs from the selected client, scope or mode.');
         const history = draft.history.filter(item => item.kept).map(({ role, text }) => ({ role, text }));
         if (JSON.stringify(request.history) !== JSON.stringify(history)) throw new Error('The native history differs from the approved preview.');

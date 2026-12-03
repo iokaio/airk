@@ -83,6 +83,7 @@
     {"kind":"vscode_action","id":"composer.preview","topic":"workbench-preview","section":"review-the-frozen-attachment"},
     {"kind":"vscode_action","id":"composer.skill","topic":"workbench-instructions","section":"choose-an-activity-skill"},
     {"kind":"vscode_action","id":"composer.ask","topic":"workbench-client-and-permission","section":"check-the-selected-client-s-capability"},
+    {"kind":"vscode_action","id":"composer.helpChat","topic":"workbench-client-and-permission","section":"check-the-selected-client-s-capability"},
     {"kind":"vscode_action","id":"composer.client","topic":"workbench-client-and-permission","section":"check-the-selected-client-s-capability"},
     {"kind":"vscode_action","id":"composer.clients","topic":"workbench-manage-agents","section":"check-the-client-list"},
     {"kind":"vscode_action","id":"composer.history","topic":"workbench-curate-history","section":"check-the-outgoing-history"},
@@ -332,6 +333,7 @@
       "choose-an-activity-skill"
     ],
     "workbench-activity-skills": [
+      "help-chat",
       "search",
       "context",
       "brief",
@@ -350,7 +352,7 @@
   "pending": [
     {"kind":"browser_trust","id":"Decision 25 HTTP token","owner":"local trust","reason":"Persistent token and launch proof are a separate release dependency"},
     {"kind":"legacy_help","id":"Active Explorer and hook administration","owner":"shared interface and hooks","reason":"Keep controls with live callers and migrate remaining legacy topics with their owning surfaces"},
-    {"kind":"help_chat","id":"enforced read-only and no children","owner":"agent host","reason":"No adapter has passed the enforced Help-only policy and 20 attempted-edit trials"},
+    {"kind":"help_chat","id":"enforced read-only and no children","owner":"agent host","reason":"The Claude Help chat path is implemented with read-only policy and children disabled. The 20 installed attempted-edit trials and real Claude journeys are pending. Other adapters refuse Help chat."},
     {"kind":"skill_turn_preview","id":"Editor release picker","owner":"shared interface","reason":"Browser and terminal support release instruction selection; the editor currently accepts explicit visible skill text"},
     {"kind":"cli_family","id":"remaining Decision 18 equivalents","owner":"CLI","reason":"The current Workbench parser paths are checked. Remaining operator equivalents await delivery."}
   ]

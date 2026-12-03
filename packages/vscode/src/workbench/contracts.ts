@@ -77,6 +77,7 @@ export interface ComposerState {
     readonly prompt: string;
     readonly skillName: string;
     readonly skillText: string;
+    readonly helpChat: boolean;
     readonly history: readonly DraftHistory[];
     readonly contextEnabled: boolean;
     readonly attachmentBudgetBytes: number;
@@ -153,6 +154,7 @@ export type WebviewMessage =
     | { readonly type: 'composer.prompt'; readonly text: string }
     | { readonly type: 'composer.skill'; readonly name: string; readonly text: string }
     | { readonly type: 'composer.context'; readonly enabled: boolean }
+    | { readonly type: 'composer.helpChat'; readonly enabled: boolean }
     | { readonly type: 'composer.budget'; readonly bytes: number }
     | { readonly type: 'composer.client'; readonly id: string }
     | { readonly type: 'composer.ask'; readonly enabled: boolean }
@@ -207,7 +209,7 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
             && !/[\u0000-\u001f\u007f]/.test(row.root) && keys.length === 2 ? { type: 'index', root: row.root } : undefined;
         case 'composer.prompt': return typeof row.text === 'string' && utf8(row.text) <= 8192 && keys.length === 2 ? { type: row.type, text: row.text } : undefined;
         case 'composer.skill': return typeof row.name === 'string' && typeof row.text === 'string' && utf8(row.name) <= 128 && utf8(row.text) <= 4096 && keys.length === 3 ? { type: row.type, name: row.name, text: row.text } : undefined;
-        case 'composer.context': case 'composer.ask': return typeof row.enabled === 'boolean' && keys.length === 2 ? { type: row.type, enabled: row.enabled } as WebviewMessage : undefined;
+        case 'composer.context': case 'composer.ask': case 'composer.helpChat': return typeof row.enabled === 'boolean' && keys.length === 2 ? { type: row.type, enabled: row.enabled } as WebviewMessage : undefined;
         case 'composer.budget': return Number.isSafeInteger(row.bytes) && Number(row.bytes) >= 4096 && Number(row.bytes) <= 32768 && keys.length === 2 ? { type: row.type, bytes: Number(row.bytes) } : undefined;
         case 'composer.client': return typeof row.id === 'string' && row.id.length <= 128 && keys.length === 2 ? { type: row.type, id: row.id } : undefined;
         case 'composer.history': return Number.isSafeInteger(row.index) && Number(row.index) >= 0 && typeof row.kept === 'boolean' && keys.length === 3 ? { type: row.type, index: Number(row.index), kept: row.kept } : undefined;

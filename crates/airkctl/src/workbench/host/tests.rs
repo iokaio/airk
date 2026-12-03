@@ -14,6 +14,7 @@ use std::{
 };
 
 mod codex;
+mod help_chat_route;
 
 const FIXTURE_ROLE: &str = "AIRK_TEST_WORKBENCH_FIXTURE";
 const FIXTURE_TEST: &str = "workbench::host::tests::claude_fixture_subprocess";
@@ -1115,6 +1116,10 @@ fn claude_fixture_subprocess() {
         writeln!(output, "{frame}").unwrap();
         output.flush().unwrap();
     };
+    if role.starts_with("help-chat") {
+        help_chat_route::fixture(&role, &mut input, send);
+        return;
+    }
     if role == "acp-approval" {
         acp_fixture(&mut input, send);
         return;

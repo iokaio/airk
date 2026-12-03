@@ -47,6 +47,12 @@ agree. Content is channel-neutral (`channel: null`); shipped artifact identity
 supplies its actual channel. UI bundles and the static website consume the
 same manifest; they do not maintain another manual or parse Rust literals.
 
+Workbench Help chat reads this release catalog through the same I1
+`airk_help` handler as offline Help lookup. Its tool is attached by the
+Workbench host only after Help-chat admission. Calls carry an unselected
+scope and one topic. Release Help text and search results carry no indexed
+project context.
+
 The manifest, native input and authored/generator inputs participate in the
 applicable runtime, extension and container source identities. Static rendering
 must retain full topic content and use safe HTML handling; a successful content

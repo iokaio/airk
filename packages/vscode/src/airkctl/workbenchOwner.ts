@@ -5,7 +5,7 @@ import type {
     WorkbenchFeedbackDraft, WorkbenchFeedbackForm, WorkbenchFeedbackResult, WorkbenchFeedbackReview,
     WorkbenchOwnerOutcome, WorkbenchOwnerRequest, WorkbenchTurnSnapshot,
 } from '../generated/i2';
-import type { WorkbenchNativePort, ComposerDraft } from '../workbench/model';
+import { composerEditMode, type WorkbenchNativePort, type ComposerDraft } from '../workbench/model';
 import type { ComposerClient, PreviewProjection } from '../workbench/contracts';
 import { AirkctlSession, SessionError, type WorkbenchOwnerChannel } from './session';
 
@@ -16,7 +16,7 @@ const invalid = (message: string): Error => Object.assign(new Error(message), { 
 interface PreviewOwner {
     readonly generation: number; readonly conversationId: string; readonly clickId: string;
     readonly packet: TurnRequest; readonly scope: SelectedScopeObservation; readonly binding: WorkbenchAdmissionBinding;
-    readonly adapterId: string; readonly editMode: 'automatic' | 'ask_before_editing'; claimed: boolean;
+    readonly adapterId: string; readonly editMode: 'automatic' | 'ask_before_editing' | 'read_only'; claimed: boolean;
 }
 interface ActiveAttempt { readonly generation: number; turn?: WorkbenchTurnSnapshot; readonly conversationId: string; readonly clickId: string; stopping?: Promise<WorkbenchTurnSnapshot> }
 export class WorkbenchOwnerError extends Error {
@@ -29,6 +29,9 @@ function refusalMessage(code: string): string {
         case 'workbench_client_auth_unavailable': return 'Could not verify sign-in for the selected client.';
         case 'workbench_codex_import_timeout': return 'Codex is waiting for its local session import. Wait for it to finish before sending again.';
         case 'workbench_codex_startup_unavailable': return 'Codex did not finish starting. Check the CLI before sending again.';
+        case 'workbench_help_read_only_unavailable': return 'The selected client could not verify the Help-only tool policy.';
+        case 'workbench_help_api_key_required': return 'Claude Help chat requires an Anthropic API key. API usage may be billed.';
+        case 'workbench_help_scope_refused': return 'Help chat requires a fresh read-only turn without project context.';
         default: return `Workbench owner refused the request: ${code}`;
     }
 }
@@ -78,11 +81,11 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         this.requireFeedbackIdle();
         this.previews.clear();
         const revision = String(viewedRevision && /^[0-9a-f]{32}$/.test(String(viewedRevision)) ? viewedRevision : id());
-        const clickId = id(), editMode = draft.askBeforeEditing ? 'ask_before_editing' : 'automatic';
+        const clickId = id(), editMode = composerEditMode(draft.skill, draft.askBeforeEditing);
         const result = await this.request(channel, { prepare_turn: {
             conversation_id: conversationId, viewed_revision: revision,
             captured_scope: scope, adapter_id: draft.client.id, working_directory: this.workingDirectory(),
-            history: { kind: 'fresh' }, turn_kind: 'work', edit_mode: editMode,
+            history: { kind: 'fresh' }, turn_kind: editMode === 'read_only' ? 'read_only' : 'work', edit_mode: editMode,
             draft: {
                 revision, read_scope_id: scope.selection.scope_identity, destination: draft.client.destination, prompt: draft.prompt,
                 history: draft.history.map(item => ({ entry: { role: item.role, text: item.text }, choice: item.kept ? 'keep' : 'exclude' })),
@@ -112,7 +115,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         if (!pending || pending.claimed || !channel?.current() || pending.generation !== this.generation || pending.conversationId !== this.conversationId)
             throw invalid('The preview claim was already consumed or belongs to a lost owner.');
         if (!scope || JSON.stringify(scope) !== JSON.stringify(pending.scope)) throw invalid('The Workbench scope changed after preview.');
-        const editMode = askBeforeEditing ? 'ask_before_editing' : 'automatic';
+        const editMode = composerEditMode(preview.request.skill, askBeforeEditing);
         if (client.id !== pending.adapterId || editMode !== pending.editMode || client.id !== pending.binding.adapter_id
             || editMode !== pending.binding.effective_edit_mode || JSON.stringify(preview.request) !== JSON.stringify(pending.packet)
             || !preview.binding || JSON.stringify(preview.binding) !== JSON.stringify(pending.binding)) throw invalid('The prepared Workbench binding changed before Send.');

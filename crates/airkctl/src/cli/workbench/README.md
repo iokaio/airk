@@ -50,6 +50,8 @@ Use `/draft show` to inspect the draft and `/context list` to inspect evidence I
 
 Use `/history add` with a native role and text JSON object. Keep, exclude or undo a choice against the one-based entry number. `/skill list` reads the release instructions also used by the browser picker. `/skill select <name>`, `/skill base on|off` and `/skill clear` control those fragments. `/skill set` accepts the native name and text for an explicit skill. Each accepted edit assigns a fresh draft revision. An active turn keeps its frozen request and cursor.
 
+Type `/help-chat` followed by a question and press F2 to preview a fresh, read-only Help turn without project evidence or children. Use F6 and the ordinary confirmation to Send. Claude Help chat requires an Anthropic API key and API usage may be billed. Use `/help <topic>` for canonical guide lookup on any supported console.
+
 Type `/feedback` and press F2 to open the same issue review form as `airkctl feedback`. The console keeps its draft and any active turn while the form is open. If the service is stopped, run `airkctl service start`. An empty project needs an indexed scope.
 
 With `--json`, redirect stdout to a separate sink for native results and typed events. Terminal paint and prompts use the diagnostics console. A redirected input gets typed one-shot guidance. Use the existing `workbench preview` command to prepare inert input in a pipe.

@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import type { SelectedScopeObservation } from '../generated/i2';
 import { WorkbenchOwnerClient, WorkbenchOwnerError } from '../airkctl/workbenchOwner';
 import { AirkctlSession, FrameReader } from '../airkctl/session';
-import { nativePreview } from '../workbench/model';
+import { draftFor, initialComposer, nativePreview } from '../workbench/model';
 
 const hex = (value: string) => value.repeat(32);
 const scope: SelectedScopeObservation = { identity: 'ab'.repeat(32), index_ids: ['idx_' + hex('1')], project_ids: [], member_availability: 'report',
@@ -144,6 +144,43 @@ test('prepared packets are claimed once and binding changes never reach the nati
     const refreshed = nativePreview(await f.client.prepare(draft, '8'.repeat(32)));
     await assert.rejects(f.client.send(refreshed, { ...client, id: 'other' }, false, scope), /binding changed/);
     assert.equal(f.children[0].requests.filter(request => 'send' in request).length, 1);
+});
+
+test('editor Help freezes a fresh guide-only draft and sends without child authority', async t => {
+    const helpClient = { ...client, editModes: ['read_only' as const] };
+    const f = factory(request => {
+        if ('prepare_turn' in request) {
+            const outcome = preparedOutcome(), draft = request.prepare_turn.draft;
+            return { ...outcome, binding: { ...outcome.binding, effective_edit_mode: 'read_only', intended_write_folder: null, turn_kind: 'read_only' },
+                result: { ...outcome.result, outcome: { ...outcome.result.outcome,
+                    request: { ...outcome.result.outcome.request, prompt: draft.prompt, skill: draft.skill, context_enabled: false },
+                    receipt: { ...outcome.result.outcome.receipt, context_enabled: false } } } };
+        }
+        if ('send' in request) {
+            const turn = snapshot(request.send.packet.packet_id);
+            return { status: 'turn', turn: { ...turn, receipt: { ...turn.receipt,
+                effective_edit_mode: 'read_only', intended_write_folder: null, turn_kind: 'read_only' } } };
+        }
+        return hostHandler(request);
+    });
+    t.after(() => { f.client.close(); f.session.dispose(); });
+    const outgoing = draftFor({ ...initialComposer(), helpChat: true, contextEnabled: true,
+        askBeforeEditing: true, prompt: 'Where is Help?', clients: [helpClient], selectedClient: client.id,
+    }, scope);
+    const preview = nativePreview(await f.client.prepare(outgoing, '8'.repeat(32)));
+    await f.client.send(preview, helpClient, true, scope);
+    const prepare = f.children[0].requests.find(request => 'prepare_turn' in request).prepare_turn;
+    assert.deepEqual(prepare.history, { kind: 'fresh' });
+    assert.deepEqual(prepare.draft.history, []);
+    assert.equal(prepare.draft.context_enabled, false);
+    assert.deepEqual(prepare.draft.evidence, []);
+    assert.equal(prepare.draft.skill.name, 'Help chat');
+    assert.equal(prepare.edit_mode, 'read_only');
+    const send = f.children[0].requests.find(request => 'send' in request).send;
+    assert.equal(send.edit_mode, 'read_only');
+    assert.equal(send.turn_kind, 'read_only');
+    assert.equal(send.allow_subagents, false);
+    assert.deepEqual(send.packet, preview.request);
 });
 
 test('feedback preparation and Submit use only generated owner frames', async () => {

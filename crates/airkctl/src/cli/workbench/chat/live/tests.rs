@@ -326,4 +326,15 @@ fn terminal_draft_controls_keep_origin_and_invalidate_only_the_edited_draft() {
         Ok(Action::Display(_))
     ));
     assert_eq!(draft.revision, revision);
+
+    set_help_question(&mut draft, "How do I use Workbench Help?");
+    assert!(is_help_draft(&draft));
+    assert!(!draft.context_enabled);
+    assert!(draft.history.is_empty() && draft.evidence.is_empty());
+    let view = crate::cli::workbench::chat::freeze_turn(&draft, draft.revision, first);
+    let TurnOutcome::Ready { request, .. } = view.outcome else {
+        panic!("Help draft must prepare");
+    };
+    assert_eq!(request.prompt(), "How do I use Workbench Help?");
+    assert!(request.history().is_empty() && request.attachment_bytes().is_empty());
 }

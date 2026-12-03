@@ -53,6 +53,7 @@ use windows_sys::Win32::System::{
 
 mod browser;
 mod children;
+mod help_chat;
 pub(crate) use browser::open_browser;
 
 const MAX_TURNS: usize = 32;
@@ -306,6 +307,7 @@ struct Host<'a> {
     preview_adapter: PreviewAdapter,
     picker: fn() -> Vec<crate::contract::workbench_owner::WorkbenchClientCapability>,
     recording: Result<Option<Recorder>, RecordingRefusal>,
+    help_root: Option<PathBuf>,
     recording_claims:
         BTreeMap<TurnKey, Result<airk_ipc::workbench_recording::Claim, RecordingRefusal>>,
     turns: BTreeMap<TurnKey, Turn>,
@@ -335,6 +337,7 @@ impl<'a> Host<'a> {
                 Ok(None)
             },
             recording_claims: BTreeMap::new(),
+            help_root: None,
             channel,
             bound_kind: None,
             lease: Instant::now() + Duration::from_millis(OWNER_LEASE_MS),
@@ -742,6 +745,20 @@ impl<'a> Host<'a> {
     fn preview(&mut self, input: WorkbenchPrepareTurn) -> Result<Value, Refusal> {
         let owner = self.selection_owner()?;
         self.previews.remove(input.conversation_id);
+        if help_chat::selected(input.draft.skill.as_ref()) {
+            help_chat::require(
+                &input.adapter_id,
+                &input.history,
+                input.turn_kind,
+                input.edit_mode,
+                input.draft.context_enabled
+                    || !input.draft.evidence.is_empty()
+                    || !input.draft.history.is_empty(),
+            )?;
+            if !help_chat::has_api_key(std::env::var("ANTHROPIC_API_KEY").ok().as_deref()) {
+                return Err(help_chat::AUTH_UNAVAILABLE);
+            }
+        }
         check_route(
             &input.adapter_id,
             &input.history,
@@ -828,7 +845,8 @@ impl<'a> Host<'a> {
                     .retain(|(conversation, _), _| *conversation != conversation_id);
                 self.previews.remove(conversation_id);
                 for (key, turn) in &mut self.turns {
-                    if key.0 == conversation_id && turn.children.is_some() {
+                    if key.0 == conversation_id && (turn.children.is_some() || turn.help.is_some())
+                    {
                         turn.stop(now, true, &mut self.outcomes);
                     }
                 }
@@ -856,6 +874,24 @@ impl<'a> Host<'a> {
         if self.turns.len() >= MAX_TURNS {
             return Err("workbench_admission_capacity");
         }
+        let raw = input.packet.get();
+        let submitted: Option<TurnRequest> = (raw.len() <= MAX_TURN_REQUEST_JSON_BYTES)
+            .then(|| serde_json::from_str(raw).ok())
+            .flatten();
+        if let Some(packet) = submitted
+            .as_ref()
+            .filter(|packet| help_chat::selected(packet.skill()))
+        {
+            help_chat::require(
+                &input.adapter_id,
+                &input.history,
+                input.turn_kind,
+                input.edit_mode,
+                packet.context_enabled()
+                    || !packet.attachment_bytes().is_empty()
+                    || !packet.history().is_empty(),
+            )?;
+        }
         check_route(
             &input.adapter_id,
             &input.history,
@@ -871,7 +907,17 @@ impl<'a> Host<'a> {
         {
             return Err("workbench_subagents_off");
         }
-        let prepared = self.prepare(&input, now)?;
+        let prepared = self.prepare(&input, submitted, now)?;
+        let help = if help_chat::selected(prepared.confirmed.skill()) {
+            let root = self
+                .help_root
+                .clone()
+                .or_else(help_chat::installed_runtime)
+                .ok_or(help_chat::UNAVAILABLE)?;
+            Some(help_chat::Session::new(root))
+        } else {
+            None
+        };
         let children = input
             .allow_subagents
             .then(|| {
@@ -880,6 +926,7 @@ impl<'a> Host<'a> {
             .transpose()?;
         let mut turn = Turn::admit(self.owner_id, input, prepared, now)?;
         turn.children = children;
+        turn.help = help;
         turn.recorded = match &self.recording {
             Ok(recorder) => match recording_claim.transpose() {
                 Ok(claim) => recorder
@@ -911,15 +958,17 @@ impl<'a> Host<'a> {
         Ok(initial)
     }
 
-    fn prepare(&mut self, input: &SendTurn, now: Instant) -> Result<Prepared, Refusal> {
+    fn prepare(
+        &mut self,
+        input: &SendTurn,
+        submitted: Option<TurnRequest>,
+        now: Instant,
+    ) -> Result<Prepared, Refusal> {
         let mismatch = BINDING_MISMATCH;
         let key = (input.conversation_id, input.click_id);
         let claim = self.claims.take(key, now);
-        let raw = input.packet.get();
-        if raw.len() > MAX_TURN_REQUEST_JSON_BYTES {
-            return Err(mismatch);
-        }
-        let submitted: TurnRequest = serde_json::from_str(raw).map_err(|_| mismatch)?;
+        let submitted = submitted.ok_or(mismatch)?;
+        let help = help_chat::selected(submitted.skill());
         let mut native = if let Some(claim) = claim {
             let binding = claim.binding;
             if submitted != claim.packet
@@ -966,6 +1015,17 @@ impl<'a> Host<'a> {
         {
             return Err(mismatch);
         }
+        if help
+            && !help_chat::has_api_key(
+                native
+                    .launch
+                    .environment
+                    .get("ANTHROPIC_API_KEY")
+                    .map(String::as_str),
+            )
+        {
+            return Err(help_chat::AUTH_UNAVAILABLE);
+        }
         native.launch.content = claude::turn_content(&submitted);
         Ok(native)
     }
@@ -995,6 +1055,7 @@ struct Turn {
     input: SendTurn,
     snapshot: TurnSnapshot,
     prepared: Option<Launch>,
+    help: Option<help_chat::Session>,
     recorded: Result<Option<RecordedTurn>, RecordingRefusal>,
     link: Option<Link>,
     children: Option<Box<children::Supervisor>>,
@@ -1075,6 +1136,7 @@ impl Turn {
             startup_refusal: None,
             interrupt_deadline: None,
             prepared: Some(prepared.launch),
+            help: None,
             recorded: Ok(None),
             link: None,
             children: None,
@@ -1230,7 +1292,9 @@ impl Turn {
     fn spawn_link(&self, launch: &Launch) -> anyhow::Result<Link> {
         let mode = self.input.edit_mode;
         let history = &self.input.history;
-        if let Some(children) = &self.children {
+        if self.help.is_some() {
+            Link::spawn_help(launch, help_chat::arguments())
+        } else if let Some(children) = &self.children {
             children.spawn_coordinator(launch, mode, history)
         } else if let Some((outer, leaf)) = &self.child_job {
             Link::spawn_in(launch, mode, history, Some((outer, leaf.clone())), None)
@@ -1257,13 +1321,27 @@ impl Turn {
                     self.snapshot.stop_status = StopStatus::Running;
                     self.changed();
                     if !initialized {
-                        self.lost(now, outcomes);
+                        if self.help.is_some() {
+                            self.refuse_startup(help_chat::UNAVAILABLE, now, outcomes);
+                        } else {
+                            self.lost(now, outcomes);
+                        }
                     }
+                }
+                Err(_) if self.help.is_some() => {
+                    self.refuse_startup(help_chat::UNAVAILABLE, now, outcomes)
                 }
                 Err(_) => self.lost(now, outcomes),
             }
         }
         if self.drain_deadline.is_none() {
+            if let Some(help) = self.help.as_mut() {
+                match help.take_reply() {
+                    Ok(Some(frame)) => self.send_vendor(frame, now, outcomes),
+                    Ok(None) => {}
+                    Err(code) => self.refuse_startup(code, now, outcomes),
+                }
+            }
             let events = self
                 .link
                 .as_ref()
@@ -1296,6 +1374,9 @@ impl Turn {
                             })));
                         }
                     }
+                    Event::Closed if self.help.is_some() && !self.fenced => {
+                        self.refuse_startup(help_chat::UNAVAILABLE, now, outcomes);
+                    }
                     Event::Closed if self.codex_starting() => self.codex_stdout_closed = true,
                     Event::Closed => self.lost(now, outcomes),
                 }
@@ -1326,6 +1407,12 @@ impl Turn {
                     "workbench_codex_startup_unavailable"
                 };
                 self.refuse_startup(code, now, outcomes);
+            } else if self.drain_deadline.is_none()
+                && self.help.is_some()
+                && !self.fenced
+                && now >= self.ack_deadline
+            {
+                self.refuse_startup(help_chat::UNAVAILABLE, now, outcomes);
             } else if self.drain_deadline.is_none()
                 && (self
                     .interrupt_deadline
@@ -1396,7 +1483,13 @@ impl Turn {
             }
         }
 
-        let expected_mode = claude::reported_permission_mode(self.input.edit_mode);
+        if self.help.is_some() && self.handle_help(&frame, now, outcomes) {
+            return;
+        }
+        let expected_mode = self.help.as_ref().map_or_else(
+            || claude::reported_permission_mode(self.input.edit_mode),
+            |_| help_chat::MODE,
+        );
         let session_verified =
             self.input.history == History::Fresh || self.snapshot.vendor_session_id.is_some();
         match frame["type"].as_str() {
@@ -1419,20 +1512,7 @@ impl Turn {
                     self.refuse_startup(code, now, outcomes);
                     return;
                 }
-                if let Some(launch) = self.prepared.take() {
-                    // The receipt is already in the actor ledger. Record the
-                    // attempt before enqueueing any vendor prompt bytes.
-                    self.fenced = true;
-                    let input =
-                        claude::user_message(&self.input.click_id.to_string(), launch.content);
-                    if !self
-                        .link
-                        .as_ref()
-                        .is_some_and(|link| link.enqueue(input, None))
-                    {
-                        self.lost(now, outcomes);
-                    }
-                }
+                self.send_claude_prompt(now, outcomes);
             }
             Some("system") if frame["subtype"] == "init" && self.fenced => {
                 if frame["permissionMode"].as_str() != Some(expected_mode) {
@@ -1484,6 +1564,80 @@ impl Turn {
             }
             _ => {}
         }
+    }
+
+    fn send_claude_prompt(&mut self, now: Instant, outcomes: &mut Vec<Value>) {
+        if let Some(launch) = self.prepared.take() {
+            // The receipt is already in the actor ledger. Fence the attempt
+            // before enqueueing any vendor prompt bytes.
+            self.fenced = true;
+            self.send_vendor(
+                claude::user_message(&self.prompt_id.to_string(), launch.content),
+                now,
+                outcomes,
+            );
+        }
+    }
+
+    fn handle_help(&mut self, frame: &Value, now: Instant, outcomes: &mut Vec<Value>) -> bool {
+        let init_id = self.init_id();
+        let probe_id = format!("{init_id}-help");
+        let help = self.help.as_mut().expect("Help turn");
+        let response = &frame["response"];
+        let verified = match frame["type"].as_str() {
+            Some("control_response") if response["request_id"] == init_id => {
+                if help.version.is_some()
+                    || response["subtype"] != "success"
+                    || response["response"]["current_permission_mode"] != help_chat::MODE
+                    || !response["pending_permission_requests"]
+                        .as_array()
+                        .is_some_and(Vec::is_empty)
+                {
+                    Err(help_chat::UNAVAILABLE)
+                } else if let Some(version) = help_chat::version(&response["response"]) {
+                    help.version = Some(version);
+                    Ok(None)
+                } else {
+                    Err(help_chat::UNAVAILABLE)
+                }
+            }
+            Some("control_response") if response["request_id"] == probe_id => {
+                if !self.fenced && help.probe_sent && help_chat::status_verified(response) {
+                    self.ack_deadline = now + ACK_LIMIT;
+                    self.send_claude_prompt(now, outcomes);
+                    return true;
+                }
+                Err(help_chat::UNAVAILABLE)
+            }
+            Some("control_request") => help.handle(frame, self.fenced),
+            Some("system") if frame["subtype"] == "init" => {
+                if help_chat::init_verified(frame, help.version) {
+                    help.runtime_verified = true;
+                    Ok(None)
+                } else {
+                    Err(help_chat::UNAVAILABLE)
+                }
+            }
+            Some("system") if frame["tag"] == "managed_mcp_arrived" => Err(help_chat::UNAVAILABLE),
+            Some("result" | "stream_event") if !self.fenced || !help.runtime_verified => {
+                Err(help_chat::UNAVAILABLE)
+            }
+            _ => return false,
+        };
+        match verified {
+            Ok(reply) => {
+                let probe = help.version.is_some() && help.listed && !help.probe_sent;
+                help.probe_sent |= probe;
+                if let Some(reply) = reply {
+                    self.send_vendor(reply, now, outcomes);
+                }
+                if probe && self.drain_deadline.is_none() {
+                    self.send_vendor(help_chat::probe(&probe_id), now, outcomes);
+                }
+            }
+            Err(code) => self.refuse_startup(code, now, outcomes),
+        }
+        true
     }
 
     fn vendor_acp(&mut self, frame: &Value, now: Instant, outcomes: &mut Vec<Value>) {
@@ -1952,6 +2106,7 @@ impl Turn {
         self.retire_permissions(outcomes);
         self.interrupt_deadline = None;
         self.prepared = None;
+        self.help = None;
         if self.link.is_some() || self.children.is_some() || self.child_job.is_some() {
             if self.drain_deadline.is_none() {
                 self.drain_deadline = Some(now + DRAIN_LIMIT);

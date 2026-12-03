@@ -7,6 +7,8 @@ use airk_core::{
 use clap::Subcommand;
 use std::io::Write;
 
+pub(crate) const HELP_CHAT_SKILL: &str = "Help chat";
+
 #[cfg(windows)]
 mod acp;
 #[cfg(windows)]
@@ -52,6 +54,15 @@ pub(crate) fn owner_refusal_message(code: &str) -> &str {
             "The selected client is not signed in. Use its login command in the client list."
         }
         auth::AUTH_UNAVAILABLE => "Could not verify sign-in for the selected client.",
+        "workbench_help_read_only_unavailable" => {
+            "The selected client could not verify the Help-only tool policy."
+        }
+        "workbench_help_api_key_required" => {
+            "Claude Help chat requires an Anthropic API key. API usage may be billed."
+        }
+        "workbench_help_scope_refused" => {
+            "Help chat requires a fresh read-only turn without project context."
+        }
         _ => code,
     }
 }

@@ -19,7 +19,7 @@ use crate::{
         WorkbenchBilling, WorkbenchOwnerOutcome as Outcome, WorkbenchOwnerRequest as Request,
         WorkbenchPrepareTurn, WorkbenchSendTurn,
     },
-    workbench::{ConsoleEditMode, ConsoleOptions},
+    workbench::{ConsoleEditMode, ConsoleOptions, HELP_CHAT_SKILL},
 };
 use airk_core::{
     combined_reads::SelectedScopeObservation,
@@ -32,7 +32,7 @@ use airk_core::{
     workbench_admission::{
         EditMode, History, TurnKind, WorkbenchAdmissionBinding, WorkbenchAdmissionControl,
     },
-    workbench_packet::{EvidenceDraft, EvidenceEdit, TurnRequest, TurnResult},
+    workbench_packet::{EvidenceDraft, EvidenceEdit, TurnRequest, TurnResult, VisibleSkill},
     workbench_records::reads::{READ_WORK_TOOL, TRAIL_QUERY_TOOL, WorkList, WorkListView},
 };
 #[cfg(windows)]
@@ -81,6 +81,7 @@ const COMMANDS: &str = concat!(
     "/clients            List installed client capabilities\n",
     "/client <adapter>   Select a client for subsequent previews\n",
     "/help [topic]       Open canonical Workbench Help\n",
+    "/help-chat <question>  Preview a read-only Help chat turn\n",
     "/feedback           Review a public issue before posting\n",
     "/scoring            Inspect service-owned scoring\n",
     "/record-action <JSON>  Run a native save or transfer operation\n",
@@ -361,7 +362,7 @@ impl Chat {
                                 Some("/send") => "Confirm Send",
                                 Some(
                                     "/preview" | "/draft" | "/context" | "/evidence" | "/history"
-                                    | "/skill",
+                                    | "/skill" | "/help-chat",
                                 ) => "Outgoing preview",
                                 Some("/permission") => "Permissions",
                                 Some("/subagents") => "Sub-agents",
@@ -539,6 +540,16 @@ impl Chat {
                 self.read_screen(cx, operation, arg)
             }
             "/help" if !arg.is_empty() => self.read_tool(cx, "airk_help", "topic", arg),
+            "/help-chat" if !LIVE_TURN_OWNER => Err(live_owner_unavailable()),
+            "/help-chat" if !arg.trim().is_empty() => {
+                set_help_question(&mut self.draft, arg);
+                self.edits = DraftEdits::default();
+                self.edit(cx)
+            }
+            "/help-chat" => Err(owner_error(
+                "usage",
+                "Enter /help-chat followed by the question.",
+            )),
             "/help" => console_write(writeln!(cx.io.stderr, "{COMMANDS}\n{}", draft::COMMANDS)),
             "/evidence" => self.evidence(cx, arg),
             #[cfg(windows)]
@@ -619,7 +630,8 @@ impl Chat {
 
     fn child_policy(&mut self, cx: &mut Context, enable: bool) -> Result<(), ErrorLine> {
         if enable
-            && (self.edit_mode == EditMode::ReadOnly
+            && (is_help_draft(&self.draft)
+                || self.edit_mode == EditMode::ReadOnly
                 || !Self::client_route(&self.adapter)?.children_available)
         {
             return Err(owner_error(
@@ -803,7 +815,19 @@ impl Chat {
             ))?;
             return show_value(cx, &result);
         }
-        let edit_mode = self.edit_mode;
+        let help = is_help_draft(&self.draft);
+        let edit_mode = if help {
+            EditMode::ReadOnly
+        } else {
+            self.edit_mode
+        };
+        let allow_subagents = !help && self.allow_subagents;
+        if help {
+            console_write(writeln!(
+                cx.io.stderr,
+                "Help chat uses release documentation. Claude API usage may be billed."
+            ))?;
+        }
         let turn_kind = if edit_mode == EditMode::ReadOnly {
             TurnKind::ReadOnly
         } else {
@@ -834,7 +858,7 @@ impl Chat {
             &binding,
             billing,
             &captured_scope,
-            self.allow_subagents,
+            allow_subagents,
         )?;
         match result.outcome {
             TurnOutcome::Ready { request, .. }
@@ -842,6 +866,9 @@ impl Chat {
                     && request.read_scope_id() == self.draft.read_scope_id
                     && request.destination() == binding.destination
                     && binding.adapter_id == self.adapter
+                    && (!help
+                        || request.skill() == self.draft.skill.as_ref()
+                            && !request.context_enabled())
                     && binding.effective_edit_mode == edit_mode
                     && binding.turn_kind == turn_kind =>
             {
@@ -849,7 +876,7 @@ impl Chat {
                     packet: request,
                     scope: captured_scope,
                     binding: *binding,
-                    allow_subagents: self.allow_subagents,
+                    allow_subagents,
                 });
                 Ok(())
             }
@@ -1255,6 +1282,24 @@ fn with_feedback_renewal(
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     })
+}
+
+fn set_help_question(draft: &mut TurnDraft, question: &str) {
+    draft.prompt = question.to_owned();
+    draft.context_enabled = false;
+    draft.evidence.clear();
+    draft.history.clear();
+    draft.skill = Some(VisibleSkill {
+        name: HELP_CHAT_SKILL.into(),
+        text: "Use AIRK release Help to answer the question and cite relevant topics.".into(),
+    });
+}
+
+fn is_help_draft(draft: &TurnDraft) -> bool {
+    draft
+        .skill
+        .as_ref()
+        .is_some_and(|skill| skill.name == HELP_CHAT_SKILL)
 }
 
 fn render_preview(

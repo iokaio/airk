@@ -108,11 +108,35 @@ verified interactive permission relay. Otherwise expose the actual availability
 and offer safe read-only work or continuation in the terminal. Never replace
 Ask with automatic approval. Propose Options and Help use `read_only` turns.
 These admit no edit tools, write approvals, or children. If the selected
-adapter cannot enforce these
-conditions, the host refuses the send. Ordinary Help navigation starts no
-process. A cwd is an intended write folder. A separate
+adapter cannot enforce these conditions, the host refuses the send.
+Ordinary Help navigation starts no process. A cwd is an intended write folder. A separate
 enforcement observation requires platform and adapter evidence. No path rule
 silently expands when the vendor asks for more access.
+
+The release `Help chat` skill selects a stricter policy than an ordinary
+read-only turn. The console, local browser helper, and editor use the same
+native Preview, claim, Send, read, and Stop path. Preview requires fresh
+history, disabled project context, and no draft history or evidence. Send
+independently verifies the frozen packet and rejects attachments, prior
+history, and child authority. The working folder and selection remain part
+of owner admission.
+
+The Claude lane uses bare, restricted startup with an empty built-in tool
+list, strict MCP configuration, and `dontAsk`. It requires a configured
+Anthropic API key and may incur API usage charges. The only registered MCP
+server is SDK-local: the private stdio relay exposes `airk_help` with one
+topic argument and invokes canonical I1 Help with an unselected scope. It
+gives the vendor no service locator or grant and never delegates a command.
+The host requires the executable version in the initialize reply
+(Claude Code 2.1.296 or a later 2.1 patch) and the exact connected MCP roster
+with SDK provenance before sending the question. It checks the runtime init
+inventory and drains on an unexpected server, tool, plugin, or permission
+request. The relay verifies the reply's release source, version, and topic
+before serializing it on the bounded vendor pipe. Owner closure and scope
+revocation stop an active Help turn and discard a pending reply. `EndConversation` is
+the vendor's lifecycle tool. Codex, Grok, Antigravity, and other clients
+return `workbench_help_read_only_unavailable` until their adapters can
+enforce the complete Help policy.
 
 Only the human who owns the bound page, panel or terminal console
 can answer. The host maps its permission ID to the exact current vendor

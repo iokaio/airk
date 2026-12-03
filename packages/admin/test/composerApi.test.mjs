@@ -29,6 +29,34 @@ test('a signed-out client keeps its login guidance in the browser picker', async
   assert.equal(result.clients[0].statusLabel, 'Not signed in. Run `codex login`.');
 });
 
+test('Help preview reaches the owner as a fresh guide-only turn, and relays a typed refusal', async () => {
+  const selection = { expected_catalog_revision: 1, project_ids: [project], index_ids: ['idx_' + '2'.repeat(32)] };
+  const client = { id: 'codex', version: 'fixture', destination: 'fake Codex', modes: ['read_only'] };
+  const skill = { name: 'Help chat', text: 'Use release Help.' };
+  const calls = [];
+  const api = composerApi(project, async (_, op, body) => {
+    calls.push([op, body]);
+    if (op === 'workbench.scope') return { kind: 'ok', envelope: { result: {
+      identity: '3'.repeat(64), index_ids: selection.index_ids, project_ids: selection.project_ids,
+      selection: { owner: 'admin', scope_identity: '4'.repeat(64), catalog_revision: 1 },
+    } } };
+    return { kind: 'failed', envelope: { error: { code: 'workbench_help_read_only_unavailable' } } };
+  });
+  await assert.rejects(api.prepare(selection, request.conversation_id, request.click_id,
+    client, '/fixture', 'read_only', request.owner_generation,
+    { prompt: 'Where is the guide?', context: false, skill, evidence: [] }, () => {}),
+  { message: 'workbench_help_read_only_unavailable' });
+  assert.deepEqual(calls.map(([op]) => op), ['workbench.scope', 'workbench.prepare_turn']);
+  const [, prepare] = calls[1];
+  assert.deepEqual(prepare.history, { kind: 'fresh' });
+  assert.equal(prepare.draft.read_scope_id, '4'.repeat(64));
+  assert.equal(prepare.turn_kind, 'read_only');
+  assert.equal(prepare.edit_mode, 'read_only');
+  assert.deepEqual(prepare.draft.skill, skill);
+  assert.equal(prepare.draft.context_enabled, false);
+  assert.deepEqual(prepare.draft.evidence, []);
+});
+
 test('the browser API sends a Deny choice to the project exactly once', async () => {
   const calls = [];
   const api = composerApi(project, async (...args) => { calls.push(args); return relayed(request.permission_id); });

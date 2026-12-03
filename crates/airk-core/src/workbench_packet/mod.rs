@@ -238,6 +238,10 @@ impl TurnRequest {
         self.skill.as_ref()
     }
 
+    pub fn context_enabled(&self) -> bool {
+        self.context_enabled
+    }
+
     pub fn attachment_bytes(&self) -> &[u8] {
         self.attachment_utf8.as_bytes()
     }

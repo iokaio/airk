@@ -63,13 +63,21 @@ export function nativePreview(value: unknown): PreviewProjection {
 }
 export function previewBytes(preview: PreviewProjection): number { return preview.request ? new TextEncoder().encode(preview.request.attachment_utf8).length : 0; }
 export function receiptAttachmentBytes(preview: PreviewProjection): number | undefined { return nonnegative(object(preview.receipt).attachment_bytes); }
+const helpChatSkill = { name: 'Help chat', text: 'Use AIRK release Help to answer the question and cite relevant topics.' };
+
+export function composerEditMode(skill: { name: string } | null, askBeforeEditing: boolean) {
+    return skill?.name === helpChatSkill.name ? 'read_only' : askBeforeEditing ? 'ask_before_editing' : 'automatic';
+}
+
 export function draftFor(state: ComposerState, scope: SelectedScopeObservation, clients = state.clients): ComposerDraft {
-    return { prompt: state.prompt, skill: state.skillName || state.skillText ? { name: state.skillName, text: state.skillText } : null,
-        history: state.history, contextEnabled: state.contextEnabled, attachmentBudgetBytes: state.attachmentBudgetBytes,
-        items: state.items, client: clients.find(client => client.id === state.selectedClient), askBeforeEditing: state.askBeforeEditing, scope };
+    const skill = state.helpChat ? helpChatSkill : state.skillName || state.skillText ? { name: state.skillName, text: state.skillText } : null;
+    const help = skill?.name === helpChatSkill.name;
+    return { prompt: state.prompt, skill,
+        history: help ? [] : state.history, contextEnabled: !help && state.contextEnabled, attachmentBudgetBytes: state.attachmentBudgetBytes,
+        items: help ? [] : state.items, client: clients.find(client => client.id === state.selectedClient), askBeforeEditing: state.askBeforeEditing, scope };
 }
 export function initialComposer(): ComposerState {
-    return { revision: 0, prompt: '', skillName: '', skillText: '', history: [], contextEnabled: true, attachmentBudgetBytes: 4096,
+    return { revision: 0, prompt: '', skillName: '', skillText: '', helpChat: false, history: [], contextEnabled: true, attachmentBudgetBytes: 4096,
         askBeforeEditing: false, items: [], clients: [], selectedClient: '', sending: false };
 }
 export function initialFeedback(): import('./contracts').FeedbackState {

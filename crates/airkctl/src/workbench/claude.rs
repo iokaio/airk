@@ -355,6 +355,19 @@ impl Link {
         Self::spawn_in(launch, mode, history, None, None)
     }
 
+    pub fn spawn_help(launch: &Launch, args: Vec<String>) -> anyhow::Result<Self> {
+        #[cfg(test)]
+        let args = launch.fixture_args.clone().unwrap_or(args);
+        let mut environment = launch.environment.clone();
+        environment.retain(|key, _| {
+            !matches!(
+                key.to_ascii_uppercase().as_str(),
+                "ANTHROPIC_AUTH_TOKEN" | "CLAUDE_CODE_OAUTH_TOKEN"
+            )
+        });
+        Self::spawn_command(launch, args, environment, None)
+    }
+
     pub fn spawn_in(
         launch: &Launch,
         mode: EditMode,
@@ -362,16 +375,25 @@ impl Link {
         containment: Option<(&ChildJob, std::sync::Arc<ChildJob>)>,
         coordinator: Option<&str>,
     ) -> anyhow::Result<Self> {
-        let (outer, job) = match containment {
-            Some((outer, leaf)) => (Some(outer), leaf),
-            None => (None, std::sync::Arc::new(ChildJob::unassigned()?)),
-        };
         let mut args = launch.arguments(mode, history);
         let mut environment = launch.environment.clone();
         if let Some(locator) = coordinator {
             attach_coordinator(launch, &mut args, locator)?;
             environment.insert(super::children::pipe::LOCATOR.into(), locator.into());
         }
+        Self::spawn_command(launch, args, environment, containment)
+    }
+
+    fn spawn_command(
+        launch: &Launch,
+        args: Vec<String>,
+        environment: BTreeMap<String, String>,
+        containment: Option<(&ChildJob, std::sync::Arc<ChildJob>)>,
+    ) -> anyhow::Result<Self> {
+        let (outer, job) = match containment {
+            Some((outer, leaf)) => (Some(outer), leaf),
+            None => (None, std::sync::Arc::new(ChildJob::unassigned()?)),
+        };
         let mut child = if let Some(outer) = outer {
             job.spawn_guarded_nested_command(
                 outer,

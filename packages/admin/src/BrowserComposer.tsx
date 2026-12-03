@@ -24,6 +24,9 @@ function workbenchRefusal(code: string): string {
     case 'workbench_codex_startup_unavailable': return 'Codex did not finish starting. Check the CLI before sending again.';
     case 'workbench_client_not_signed_in': return 'The selected client is not signed in. Use its login command in the client list.';
     case 'workbench_client_auth_unavailable': return 'Could not verify sign-in for the selected client.';
+    case 'workbench_help_read_only_unavailable': return 'The selected client could not verify the Help-only tool policy.';
+    case 'workbench_help_api_key_required': return 'Claude Help chat requires an Anthropic API key. API usage may be billed.';
+    case 'workbench_help_scope_refused': return 'Help chat requires a fresh read-only turn without project context.';
     default: return 'The helper refused the request · ' + code;
   }
 }
@@ -87,7 +90,8 @@ export function BrowserComposer(props: {
   const [includeBase, setIncludeBase] = useState(true);
   const [activity, setActivity] = useState('');
   const selectedActivity = activityInstructions.find(row => row.name === activity);
-  const instruction = visibleInstruction(includeBase, selectedActivity);
+  const helpChat = activity === 'Help chat';
+  const instruction = visibleInstruction(!helpChat && includeBase, selectedActivity);
   const [context, setContext] = useState(true);
   const indexes = composerIndexes(project);
   const folders = [...new Set(indexes.flatMap(index => index.roots.filter(root => !root.missing).map(root => root.path)))];
@@ -95,6 +99,7 @@ export function BrowserComposer(props: {
   const [helper, setHelper] = useState<Awaited<ReturnType<ReturnType<typeof composerApi>['capabilities']>>>();
   const [clientId, setClientId] = useState('');
   const [edit, setEdit] = useState<EditMode>('ask_before_editing');
+  const effectiveEdit = helpChat ? 'read_only' : edit;
   const [problem, setProblem] = useState('');
   const [hint, setHint] = useState('');
   const [preview, setPreview] = useState<BrowserPreview>();
@@ -111,7 +116,7 @@ export function BrowserComposer(props: {
   const client = helper?.clients.find(candidate => candidate.id === clientId);
   const phase = transcript.turn?.phase;
   const inFlight = Boolean(address && phase !== 'terminal');
-  const ready = Boolean(prompt.trim() && textBytes(prompt) <= 8192 && client?.modes.includes(edit) && folders.includes(folder));
+  const ready = Boolean(prompt.trim() && textBytes(prompt) <= 8192 && client && (helpChat || client.modes.includes(effectiveEdit)) && folders.includes(folder));
 
   function invalidate() {
     revision.current++;
@@ -171,7 +176,7 @@ export function BrowserComposer(props: {
     })().catch(error => {
       if (stop.signal.aborted) return;
       if (error instanceof Error && ['workbench_codex_import_timeout', 'workbench_codex_startup_unavailable',
-          'workbench_client_not_signed_in', 'workbench_client_auth_unavailable'].includes(error.message)) {
+          'workbench_client_not_signed_in', 'workbench_client_auth_unavailable', 'workbench_help_read_only_unavailable'].includes(error.message)) {
         currentTurn.current = undefined;
         setAddress(undefined);
         setHint(workbenchRefusal(error.message));
@@ -189,7 +194,10 @@ export function BrowserComposer(props: {
     setBusy(true);
     setProblem('');
     try { await work(); }
-    catch (error) { if (mounted.current) setProblem(message(error, 'The helper request failed.')); }
+    catch (error) {
+      if (mounted.current) setProblem(error instanceof Error && error.message.startsWith('workbench_help_')
+        ? workbenchRefusal(error.message) : message(error, 'The helper request failed.'));
+    }
     finally {
       locked.current = false;
       if (mounted.current) setBusy(false);
@@ -203,8 +211,8 @@ export function BrowserComposer(props: {
     const check = () => { if (!mounted.current || ticket !== revision.current) throw Error('The draft changed. Prepare a new preview.'); };
     void action(async () => {
       const selection = projectSelection(project, indexes.map(index => index.id).sort());
-      const next = await api.prepare(selection, conversation, browserId(), client, folder, edit, helper.generation,
-        { prompt, context, skill: instruction, evidence: items.map(item => item.evidence) }, check);
+      const next = await api.prepare(selection, conversation, browserId(), client, folder, effectiveEdit, helper.generation,
+        { prompt, context: !helpChat && context, skill: instruction, evidence: helpChat ? [] : items.map(item => item.evidence) }, check);
       setPreview(next);
     });
   }
@@ -269,10 +277,10 @@ export function BrowserComposer(props: {
           {candidate.id} · {candidate.statusLabel || candidate.version}
         </option>)}
       </select></label>
-      <label>Editing<select data-help-action="edit-mode" value={edit} disabled={busy || inFlight || !client}
+      {helpChat ? <p>Read only. Release documentation only. Claude API usage may be billed.</p> : <label>Editing<select data-help-action="edit-mode" value={edit} disabled={busy || inFlight || !client}
         onChange={event => { const mode = client?.modes.find(value => value === event.currentTarget.value); if (mode) { setEdit(mode); invalidate(); } }}>
         {client?.modes.map(mode => <option key={mode} value={mode}>{MODE_LABELS[mode]}</option>)}
-      </select></label>
+      </select></label>}
       <label>Working folder<select data-help-action="working-folder" value={folder} disabled={busy || inFlight}
         onChange={event => { setFolder(event.currentTarget.value); invalidate(); }}>
         <option value="">Choose a project folder</option>
@@ -285,8 +293,8 @@ export function BrowserComposer(props: {
     <fieldset disabled={busy || inFlight}>
       <legend>Outgoing instructions</legend>
       <label class="wb-disclosure"><input type="checkbox" data-help-action="base-instruction"
-        checked={includeBase} onChange={event => { setIncludeBase(event.currentTarget.checked); invalidate(); }} /> Include base instruction</label>
-      {includeBase ? <pre class="wb-compose-text">{baseInstruction}</pre> : null}
+        disabled={helpChat} checked={!helpChat && includeBase} onChange={event => { setIncludeBase(event.currentTarget.checked); invalidate(); }} /> Include base instruction</label>
+      {!helpChat && includeBase ? <pre class="wb-compose-text">{baseInstruction}</pre> : null}
       <label>Activity skill<select data-help-action="activity-skill" value={activity}
         onChange={event => { setActivity(event.currentTarget.value); invalidate(); }}>
         <option value="">None</option>
@@ -294,9 +302,9 @@ export function BrowserComposer(props: {
       </select></label>
       {selectedActivity ? <pre class="wb-compose-text">{selectedActivity.text}</pre> : null}
     </fieldset>
-    <ComposerContext enabled={context} disabled={busy || inFlight} items={items}
+    {!helpChat ? <ComposerContext enabled={context} disabled={busy || inFlight} items={items}
       onEnabled={value => { setContext(value); invalidate(); }}
-      onChange={item => { props.onContext(item); invalidate(); }} />
+      onChange={item => { props.onContext(item); invalidate(); }} /> : null}
     <div class="wb-actions">
       <button type="button" class="secondary" disabled={!ready || busy || checkingClients || inFlight} data-help-action="prepare-turn" onClick={prepare}>Preview outgoing turn</button>
       <button type="button" disabled={preview?.outcome.status !== 'ready' || !ready || busy || checkingClients || inFlight} data-help-action="send-turn" onClick={send}>Send</button>

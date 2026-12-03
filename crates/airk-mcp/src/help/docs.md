@@ -1035,7 +1035,7 @@ words: workbench client, approval request, intended write folder, enforceable re
 
 Inspect the selected executable, effective permission mode and intended folder before sending. An advisory folder describes the intended location. A verified restriction describes the enforced boundary. Ordinary turns may show permission prompts for the active request. Match the request to the correct agent and action before answering.
 
-The client shows what it enforces and who can approve an action. Help chat requires verified read-only enforcement and has no child or write approval controls. Until a client qualifies, use guide search.
+The host verifies a read-only tool policy before sending a Help question. Select Help chat in the browser or editor, or enter `/help-chat` followed by the question in the console. Review the outgoing message before Send. Help chat uses release documentation. If the selected client cannot enforce the policy, use guide search.
 
 ## workbench-start
 title: Where do I start with the Workbench search panel?
@@ -1080,6 +1080,9 @@ The cited locations reopen at their saved revision, and the report distinguishes
 ## workbench-activity-skills
 title: Which activity skill should I include in a Workbench turn?
 words: choose workbench skill, skill catalog, activity instruction, release turn instruction
+
+### Help chat
+Use AIRK release Help to answer the question and cite relevant topics.
 
 ### Search
 Check coverage before interpreting a hit. Preserve its root, relative location and indexed revision.

@@ -3098,14 +3098,27 @@ Options:
 
           [default: .]
 
-      --all
-          Follow every continuation at the first page's revision
-
       --data-dir <DATA_DIR>
           The project's data folder (default: the installation's data location)
 
+      --revision <REVISION>
+          Pin the page to this catalog revision (defaults to the continuation's revision)
+
       --collection <COLLECTION>
           [default: default]
+
+      --limit <LIMIT>
+          Maximum rows returned in one page
+
+          [default: 32]
+
+      --max-bytes <MAX_BYTES>
+          Maximum serialized bytes in one page
+
+          [default: 49152]
+
+      --all
+          Follow every continuation at the first page's revision
 
       --runtime-dir <RUNTIME_DIR>
           The service's control directory (default: --service-runtime-dir, else the installation's)
@@ -4777,14 +4790,14 @@ Options:
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
 
-      --all
-          Export retained logs locally (200 MB high-water, FIFO purge to 100 MB)
+      --project-binding <PROJECT_BINDING>
+          Read only this registered service project from the live service
 
       --service-project <SERVICE_PROJECT>
           A registered project binding
 
-      --raw
-          Open the separate local raw job-error ring (may contain paths/error values)
+      --all
+          Export retained logs locally (200 MB high-water, FIFO purge to 100 MB)
 
       --root <ROOT>
           The project folder (default: the current folder)
@@ -4794,11 +4807,14 @@ Options:
       --data-dir <DATA_DIR>
           The project's data folder (default: the installation's data location)
 
-      --output-file <OUTPUT_FILE>
-          Capture raw retained diagnostics into a new local file without buffering stdout (U79)
+      --raw
+          Open the separate local raw job-error ring (may contain paths/error values)
 
       --collection <COLLECTION>
           [default: default]
+
+      --output-file <OUTPUT_FILE>
+          Capture raw retained diagnostics into a new local file without buffering stdout (U79)
 
       --format <FORMAT>
           [default: json]
