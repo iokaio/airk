@@ -993,7 +993,7 @@
     {
       "i2": {
         "exit_code": 1,
-        "stderr": "{\"airkctl_error\":1,\"class\":\"refused\",\"code\":\"operation_failed\",\"retryable\":false,\"message\":\"usage report days must be 1..30\"}\n",
+        "stderr": "{\"airkctl_error\":1,\"class\":\"refused\",\"code\":\"operation_failed\",\"retryable\":false,\"message\":\"usage report days must be 1..30\",\"native\":{\"message\":\"usage report days must be 1..30\",\"status\":\"usage_read_failed\"}}\n",
         "stdout": ""
       },
       "i3": {
@@ -1048,7 +1048,7 @@
     {
       "i2": {
         "exit_code": 1,
-        "stderr": "{\"airkctl_error\":1,\"class\":\"refused\",\"code\":\"operation_failed\",\"retryable\":false,\"message\":\"native usage read unavailable\"}\n",
+        "stderr": "{\"airkctl_error\":1,\"class\":\"refused\",\"code\":\"operation_failed\",\"retryable\":false,\"message\":\"native usage read unavailable\",\"native\":{\"message\":\"native usage read unavailable\",\"native\":{\"error\":{\"code\":\"capacity_limited\",\"retry_after_ms\":125},\"future_native\":{\"retained\":true}},\"status\":\"usage_read_failed\"}}\n",
         "stdout": "{\"error\":{\"code\":\"capacity_limited\",\"retry_after_ms\":125},\"future_native\":{\"retained\":true}}\n"
       },
       "i3": {

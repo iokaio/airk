@@ -58,7 +58,8 @@ export interface NativeObservation {
     readonly httpStatus: number | null;
     readonly ok: boolean;
     readonly error?: string;
-    readonly retryable: boolean;
+    readonly retryable: boolean | null;
+    readonly retryAfterMs?: number;
     readonly capturedAt: string;
     readonly signals: ResultSignals;
     readonly nativeError?: ErrorLine;
@@ -92,6 +93,7 @@ export type ScoringSetting = keyof typeof SCORING_KEYS;
 export type ScoringAction = (typeof SCORING_ACTIONS)[number];
 export type ScoringChange = Extract<ManagementMessage, { type: 'scoring-setting' | 'scoring-acquisition' }>;
 
+export type ManagementExportFormat = 'json' | 'markdown';
 export type ManagementMessage =
     | { readonly type: 'ready' }
     | { readonly type: 'screen'; readonly screen: ManagementScreen }
@@ -109,7 +111,7 @@ export type ManagementMessage =
     | { readonly type: 'open-guides' }
     | { readonly type: 'feedback' }
     | { readonly type: 'service-command' }
-    | { readonly type: 'copy' | 'save'; readonly selected: readonly string[] };
+    | { readonly type: 'copy' | 'save'; readonly selected: readonly string[]; readonly format?: ManagementExportFormat };
 
 export function screenOf(value: unknown): ManagementScreen | undefined {
     return typeof value === 'string' && MANAGEMENT_SCREENS.some(screen => screen.id === value) ? value as ManagementScreen : undefined;
@@ -119,7 +121,7 @@ const jsonBytes = (value: unknown): number => { try { return Buffer.byteLength(J
 export function parseManagementMessage(value: unknown): ManagementMessage | undefined {
     const row = rec(value);
     if (!row || !Object.keys(row).every(key => ['type', 'screen', 'operation', 'body', 'indexIds', 'projectIds', 'client', 'project',
-        'recordClass', 'expectedRevision', 'capture', 'retention', 'enabled', 'topic', 'selected', 'setting', 'action', 'profileSha256'].includes(key))) return undefined;
+        'recordClass', 'expectedRevision', 'capture', 'retention', 'enabled', 'topic', 'selected', 'setting', 'action', 'profileSha256', 'format'].includes(key))) return undefined;
     if (row.type === 'ready' || row.type === 'refresh' || row.type === 'agent-repair' || row.type === 'agent-disconnect' || row.type === 'service-command' || row.type === 'open-guides' || row.type === 'feedback') return Object.keys(row).length === 1 ? { type: row.type } : undefined;
     if (row.type === 'screen') { const screen = screenOf(row.screen); return screen && Object.keys(row).length === 2 ? { type: 'screen', screen } : undefined; }
     if (row.type === 'native') {
@@ -155,7 +157,8 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
     }
     if (row.type === 'help') return typeof row.topic === 'string' && row.topic.length <= 256 ? { type: 'help', topic: row.topic.trim() } : undefined;
     if (row.type === 'copy' || row.type === 'save') return Array.isArray(row.selected) && row.selected.length <= 256
-        && row.selected.every(id => typeof id === 'string' && /^[a-zA-Z0-9_.-]{1,160}$/.test(id)) ? { type: row.type, selected: row.selected as string[] } : undefined;
+        && row.selected.every(id => typeof id === 'string' && /^[a-zA-Z0-9_.-]{1,160}$/.test(id)) && (row.format === undefined || row.format === 'json' || row.format === 'markdown')
+        ? { type: row.type, selected: row.selected as string[], ...(row.format === undefined ? {} : { format: row.format }) } : undefined;
     return undefined;
 }
 
@@ -169,6 +172,17 @@ export function reviewedScoringStatus(observations: readonly NativeObservation[]
         || typeof status.search_enabled !== 'boolean' || typeof status.screen_context_enabled !== 'boolean'
         || typeof status.ordinary_retrieval !== 'boolean' || !Array.isArray(status.routes)) return undefined;
     return status as WorkbenchScoringStatus;
+}
+
+/** Only a native refusal may establish retryability. Transport loss leaves it unknown. */
+export function retryObservation(value: unknown): Pick<NativeObservation, 'retryable' | 'retryAfterMs'> {
+    const error = rec(value);
+    const retryable = typeof error?.retryable === 'boolean' ? error.retryable : null;
+    return {
+        retryable,
+        ...(typeof error?.retry_after_ms === 'number' && Number.isSafeInteger(error.retry_after_ms) && error.retry_after_ms >= 0
+            ? { retryAfterMs: error.retry_after_ms } : {}),
+    };
 }
 
 export function resultSignals(value: unknown): ResultSignals {
@@ -196,10 +210,17 @@ export function resultSignals(value: unknown): ResultSignals {
     return { readiness: readiness.slice(0, 32), coverage: coverage.slice(0, 32), continuation: continuation.slice(0, 16), truncated };
 }
 
-export function exportManagement(state: Pick<ManagementState, 'screen' | 'ready' | 'observations'>, selected: readonly string[] = []): string {
+export function exportManagement(state: Pick<ManagementState, 'screen' | 'ready' | 'observations'>, selected: readonly string[] = [],
+    format: ManagementExportFormat = 'json'): string {
     const selectedSet = new Set(selected), observations = state.observations.filter(item => !selectedSet.size || selectedSet.has(item.id));
-    return `${JSON.stringify({ schema: 'airk.management.export/1', screen: state.screen, readiness: state.ready,
+    const document = `${JSON.stringify({ schema: 'airk.management.export/1', screen: state.screen, readiness: state.ready,
         selection: selectedSet.size ? [...selectedSet] : 'complete', complete: !selectedSet.size,
         omitted_observations: state.observations.length - observations.length,
         observations }, null, 2)}\n`;
+    if (format === 'json') return document;
+    let fenceLength = 3;
+    for (const [run] of document.matchAll(/`+/g)) fenceLength = Math.max(fenceLength, run.length + 1);
+    const fence = '`'.repeat(fenceLength);
+    const coverage = selectedSet.size ? 'Selected observations' : 'Complete observations';
+    return `# AIRK management — ${coverage}\n\n${fence}json\n${document}${fence}\n`;
 }

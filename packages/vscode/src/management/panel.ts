@@ -6,7 +6,8 @@ import type { Airkctl } from '../airkctl';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import {
     MANAGEMENT_VIEW_ID, MANAGEMENT_OPERATIONS, MAX_MANAGEMENT_COPY_BYTES, MUTATING_OPERATIONS, exportManagement,
-    parseManagementMessage, reviewedScoringStatus, type ScoringChange, type ManagementMessage, type ManagementScreen, type ManagementState, type NativeObservation,
+    parseManagementMessage, reviewedScoringStatus, type ScoringChange, type ManagementExportFormat,
+    type ManagementMessage, type ManagementScreen, type ManagementState, type NativeObservation,
 } from './contracts';
 import { ManagementNative } from './native';
 import { managementHtml } from './webview';
@@ -16,6 +17,7 @@ interface Surface { readonly webview: vscode.Webview }
 export class ManagementController implements vscode.WebviewViewProvider, vscode.Disposable {
     private readonly native: ManagementNative;
     private readonly surfaces = new Set<vscode.Webview>();
+    private readonly actionObservations = new Map<ManagementScreen, NativeObservation[]>();
     private editor?: vscode.WebviewPanel;
     private disposed = false;
     private generation = 0;
@@ -71,8 +73,8 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         if (message.type === 'ready') { this.sendAll(); return; }
         if (message.type === 'screen') { await this.select(message.screen); return; }
         if (message.type === 'refresh') { await this.read(); return; }
-        if (message.type === 'copy') { await this.copy(message.selected); return; }
-        if (message.type === 'save') { await this.save(message.selected); return; }
+        if (message.type === 'copy') { await this.copy(message.selected, message.format); return; }
+        if (message.type === 'save') { await this.save(message.selected, message.format); return; }
         if (message.type === 'service-command') { await vscode.commands.executeCommand('airk.serviceStart'); return; }
         if (message.type === 'feedback') { await this.openFeedback(); return; }
         if (message.type === 'native') {
@@ -142,12 +144,13 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
                 action + '? This changes the local AIRK Service.', { modal: true }, 'Apply reviewed change');
             if (answer !== 'Apply reviewed change' || !admitted()) return;
             const receipt = await this.native.changeScoring(message, directory);
+            await this.append(Promise.resolve(receipt));
             const status = await this.native.scoringStatus();
             if (!this.disposed) {
                 // A screen switch must never replay the mutation. Keep its
                 // receipt alongside the fresh status if the scoring screen is still open.
                 if (this.state.screen === 'scoring') {
-                    this.state = { ...this.state, observations: [...this.state.observations, receipt, status] };
+                    this.state = { ...this.state, observations: [...this.state.observations, status] };
                     this.sendAll();
                 }
                 if (!receipt.ok) void vscode.window.showErrorMessage(receipt.error ?? 'The scoring change was not confirmed.');
@@ -160,7 +163,7 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
 
     private async select(screen: ManagementScreen): Promise<void> {
         this.generation++;
-        this.state = { ...this.state, screen, error: undefined, observations: [], busy: false };
+        this.state = { ...this.state, screen, error: undefined, observations: this.actionObservations.get(screen) ?? [], busy: false };
         this.sendAll(); await this.read();
     }
 
@@ -176,7 +179,7 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         try {
             const result = await this.native.read(this.state.screen);
             if (generation !== this.generation || this.disposed) return;
-            this.state = { ...this.state, busy: false, observations: result.observations, workspaceChoices: result.workspaceChoices,
+            this.state = { ...this.state, busy: false, observations: [...result.observations, ...(this.actionObservations.get(this.state.screen) ?? [])], workspaceChoices: result.workspaceChoices,
                 workspaceFolders: result.workspaceFolders, ready: this.native.readiness() };
         } catch (error) {
             if (generation !== this.generation || this.disposed) return;
@@ -188,32 +191,36 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
     private async append(work: Promise<NativeObservation>): Promise<void> {
         try {
             const observation = await work;
-            this.state = { ...this.state, observations: [...this.state.observations, observation], ready: this.native.readiness() };
+            if (this.disposed) return;
+            const held = this.actionObservations.get(observation.screen) ?? [];
+            this.actionObservations.set(observation.screen, [...held, observation]);
+            if (observation.screen === this.state.screen) {
+                this.state = { ...this.state, observations: [...this.state.observations, observation], ready: this.native.readiness() };
+            }
         } catch (error) { this.state = { ...this.state, error: error instanceof Error ? error.message : String(error) }; }
         this.sendAll();
     }
 
-    private text(selected: readonly string[]): string {
-        return exportManagement(this.state, selected);
-    }
-    private async copy(selected: readonly string[]): Promise<void> {
-        const text = this.text(selected);
+    private async copy(selected: readonly string[], format: ManagementExportFormat = 'json'): Promise<void> {
+        const text = exportManagement(this.state, selected, format);
         if (Buffer.byteLength(text, 'utf8') > MAX_MANAGEMENT_COPY_BYTES) {
-            await vscode.window.showWarningMessage('This management export exceeds 1 MiB. It was not copied; use Save complete JSON or Save selected JSON instead.'); return;
+            await vscode.window.showWarningMessage('This management export exceeds 1 MiB. Save the export as a file.'); return;
         }
         await vscode.env.clipboard.writeText(text);
-        void vscode.window.showInformationMessage(selected.length ? 'Selected AIRK management results copied as JSON.' : 'Complete AIRK management results copied as JSON.');
+        void vscode.window.showInformationMessage(selected.length ? 'Selected AIRK management results copied.' : 'Complete AIRK management results copied.');
     }
-    private async save(selected: readonly string[]): Promise<void> {
-        const target = await vscode.window.showSaveDialog({ title: 'Save AIRK management JSON', saveLabel: 'Save export', filters: { JSON: ['json'] } });
+    private async save(selected: readonly string[], format: ManagementExportFormat = 'json'): Promise<void> {
+        const text = exportManagement(this.state, selected, format);
+        const filters: Record<string, string[]> = format === 'markdown' ? { Markdown: ['md'] } : { JSON: ['json'] };
+        const target = await vscode.window.showSaveDialog({ title: 'Save AIRK management results', saveLabel: 'Save export', filters });
         if (!target) return;
-        await vscode.workspace.fs.writeFile(target, Buffer.from(this.text(selected), 'utf8'));
-        void vscode.window.showInformationMessage('AIRK management results saved as complete structured JSON.');
+        await vscode.workspace.fs.writeFile(target, Buffer.from(text, 'utf8'));
+        void vscode.window.showInformationMessage(selected.length ? 'Selected AIRK management results saved.' : 'Complete AIRK management results saved.');
     }
     private send(webview: vscode.Webview): void { void webview.postMessage({ type: 'state', state: structuredClone(this.state) }); }
     private sendAll(): void { for (const webview of this.surfaces) this.send(webview); }
     dispose(): void {
         if (this.disposed) return;
-        this.disposed = true; this.generation++; this.surfaces.clear(); this.editor?.dispose(); this.editor = undefined; this.native.dispose();
+        this.disposed = true; this.generation++; this.surfaces.clear(); this.actionObservations.clear(); this.editor?.dispose(); this.editor = undefined; this.native.dispose();
     }
 }

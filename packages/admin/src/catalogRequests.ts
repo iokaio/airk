@@ -14,7 +14,7 @@ export function itemOf(value: unknown): Item | null {
   const r = rec(value);
   const kind = str(r?.kind);
   const inner = rec(r?.value);
-  return kind !== null && inner !== null ? { kind, value: inner } : null;
+  return kind !== null && inner !== null ? { ...r, kind, value: inner } : null;
 }
 export interface CatalogListProps {
   kind: CatalogKind;
@@ -38,10 +38,13 @@ export interface CatalogCallbacks {
   currentContext?: () => unknown;
   changed?: () => void;
 }
+type AcceptedPage = { input: unknown; output: Extract<CallResult, { kind: 'ok' }>; continuation: unknown };
+
 export function createCatalogRequests(callbacks: CatalogCallbacks) {
   const { run, setItems, setCursor, setHeader } = callbacks;
   let bound: CatalogContext | null = null, generation = 0, sequence = 0, disposed = false;
   let items: Item[] = [], cursor: unknown = null, header: CatalogHeader | null = null, problem: string | null = null;
+  let pages: AcceptedPage[] = [];
   // Filters and reload generations share the same native catalog namespace.
   let pinnedNamespace: string | null = null;
   let lastCall: CatalogContext | null = null;
@@ -52,7 +55,7 @@ export function createCatalogRequests(callbacks: CatalogCallbacks) {
     const context = Object.freeze({ ...value, generation: ++generation });
     if (!disposed) {
       if (bound !== null && value.session !== bound.session) pinnedNamespace = null;
-      bound = context; sequence++; items = []; cursor = null; header = null; problem = null; lastCall = null;
+      bound = context; sequence++; items = []; pages = []; cursor = null; header = null; problem = null; lastCall = null;
     }
     return context;
   };
@@ -68,9 +71,10 @@ export function createCatalogRequests(callbacks: CatalogCallbacks) {
     if (after === null) cursor = null;
     problem = null; lastCall = context;
     const filter = { indexId: context.indexId, projectId: context.projectId };
-    const result = await run(OPS.catalogPage, body.catalogPage(context.kind, filter, after, expected));
-    if (!live()) return;
-    const page = result.kind === 'ok' ? rec(rec(result.envelope.result)?.page) : null;
+    const input = body.catalogPage(context.kind, filter, after, expected);
+    const result = await run(OPS.catalogPage, input);
+    if (!live() || result.kind !== 'ok') return;
+    const page = rec(rec(result.envelope.result)?.page);
     if (page === null) return;
     const namespace = str(page.namespace), revision = num(page.revision);
     if (namespace === null || revision === null || (pinnedNamespace !== null && namespace !== pinnedNamespace) || (header !== null && namespace !== header.namespace) || (after !== null &&
@@ -86,6 +90,8 @@ export function createCatalogRequests(callbacks: CatalogCallbacks) {
       .filter((item): item is Item => item !== null);
     const merged = after === null ? got : [...items, ...got];
     pinnedNamespace = namespace;
+    const accepted = { input, output: result, continuation };
+    pages = after === null ? [accepted] : [...pages, accepted];
     items = merged; cursor = continuation; header = { namespace, revision };
     setItems(merged);
     if (!live()) return;
@@ -101,8 +107,8 @@ export function createCatalogRequests(callbacks: CatalogCallbacks) {
   return { load, bind,
     dispose: () => { disposed = true; sequence++; },
     view: (context: CatalogContext) => current(context)
-      ? { items, cursor, header, problem, callCurrent: lastCall === context }
-      : { items: [] as Item[], cursor: null, header: null, problem: null, callCurrent: false },
+      ? { items, cursor, header, pages, problem, callCurrent: lastCall === context }
+      : { items: [] as Item[], cursor: null, header: null, pages: [], problem: null, callCurrent: false },
   };
 }
 export type IndexDetailCache = { current: { id: string; detail: Rec } | null };

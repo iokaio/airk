@@ -4,7 +4,8 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import {
-    MANAGEMENT_OPERATIONS, MANAGEMENT_SCREENS, exportManagement, parseManagementMessage, reviewedScoringStatus, resultSignals, type ManagementState, type NativeObservation,
+    MANAGEMENT_OPERATIONS, MANAGEMENT_SCREENS, exportManagement, parseManagementMessage, reviewedScoringStatus,
+    resultSignals, retryObservation, type ManagementState, type NativeObservation,
 } from '../management/contracts';
 import { managementHtml } from '../management/webview';
 
@@ -17,7 +18,7 @@ const state = (observations: readonly NativeObservation[]): Pick<ManagementState
     screen: 'jobs', ready: { trusted: true, nativeEnabled: true, service: 'ready' }, observations,
 });
 
-test('management destinations cover every Preserve row with distinct titles', () => {
+test('management destinations expose their reviewed operation groups', () => {
     assert.deepEqual(MANAGEMENT_SCREENS.map(screen => screen.id), ['indexes', 'jobs', 'service', 'workspace', 'agents', 'records', 'scoring', 'help']);
     assert.equal(new Set(MANAGEMENT_SCREENS.map(screen => screen.title)).size, MANAGEMENT_SCREENS.length);
     assert.ok(MANAGEMENT_OPERATIONS.indexes.includes('catalog.index_setup_apply'));
@@ -96,6 +97,29 @@ test('complete and selected exports retain envelopes and disclose omitted rows',
     assert.equal(selected.observations[0].operation, 'requests.list');
 });
 
+test('Markdown complete and selected exports preserve the exact JSON and fence embedded markup', () => {
+    const first = observation('one', 'jobs.get'), second = {
+        ...observation('two', 'requests.list'),
+        output: { error: { retryable: false, retry_after_ms: 412, native: '````<script>unsafe</script>' }, review: 'original' },
+    };
+    const input = state([first, second]);
+    for (const selection of [[], ['two']]) {
+        const markdown = exportManagement(input, selection, 'markdown');
+        const expected = exportManagement(input, selection);
+        assert.ok(markdown.includes('\n`````json\n' + expected + '`````\n'));
+    }
+    assert.deepEqual(parseManagementMessage({ type: 'save', selected: ['two'], format: 'markdown' }),
+        { type: 'save', selected: ['two'], format: 'markdown' });
+    assert.equal(parseManagementMessage({ type: 'copy', selected: [], format: 'html' }), undefined);
+});
+
+test('management retains the original retry decision and distinguishes an unknown outcome', () => {
+    assert.deepEqual(retryObservation({ code: 'busy', retryable: true, retry_after_ms: 412 }),
+        { retryable: true, retryAfterMs: 412 });
+    assert.deepEqual(retryObservation({ code: 'stale', retryable: false }), { retryable: false });
+    assert.deepEqual(retryObservation({ transport: true }), { retryable: null });
+});
+
 test('management HTML is an accessible, self-contained IDE view', () => {
     const html = managementHtml('nonce_value');
     assert.match(html, /ARIA|aria-label=/);
@@ -104,6 +128,7 @@ test('management HTML is an accessible, self-contained IDE view', () => {
     assert.match(html, /aria-live="polite"/);
     assert.match(html, /Copy complete JSON/);
     assert.match(html, /Save selected JSON/);
+    assert.match(html, /Save selected Markdown/);
     assert.match(html, /Content-Security-Policy/);
     assert.doesNotMatch(html, /https:\/\//);
     assert.match(html, /record-disclosure/);

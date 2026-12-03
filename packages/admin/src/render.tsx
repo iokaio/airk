@@ -6,6 +6,7 @@ import type { ComponentChildren, JSX } from 'preact';
 import { useRef, useState } from 'preact/hooks';
 import { call, isUnknownOutcome, preparationAdmissionRefused, preparationOf, reviewOf, type CallResult } from './api';
 import type { Operation } from './operations';
+import { completeEvidenceMarkdown } from './evidenceExports';
 
 // C0 except tab/newline, DEL, C1, ALM, LRM/RLM, LRE..RLO, LRI..PDI, BOM.
 const INVISIBLE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f؜‎‏‪-‮⁦-⁩﻿]/g;
@@ -29,8 +30,8 @@ export function Text(props: { value: string }): JSX.Element {
 }
 
 /** Exports are attachment-only JSON blobs (M3), never text/html. */
-function download(name: string, value: unknown): void {
-  const blob = new Blob([`${JSON.stringify(value, null, 2)}\n`], { type: 'application/json' });
+function download(name: string, text: string, type: string): void {
+  const blob = new Blob([text], { type });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -40,22 +41,33 @@ function download(name: string, value: unknown): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-function copy(value: unknown): void {
-  void navigator.clipboard?.writeText(`${JSON.stringify(value, null, 2)}\n`);
-}
-
-export function JsonBlock(props: { value: unknown; name: string }): JSX.Element {
+export function JsonBlock(props: { value: unknown; name: string; markdownHeading?: string }): JSX.Element {
   const text = JSON.stringify(props.value, null, 2) ?? 'undefined';
+  const [copyError, setCopyError] = useState(false);
+  const copy = async (content: string) => {
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopyError(false);
+    } catch {
+      setCopyError(true);
+    }
+  };
+  const markdown = () => completeEvidenceMarkdown(props.value, undefined, props.markdownHeading);
   return (
     <div class="json">
       <div class="json-actions">
-        <button type="button" class="small" onClick={() => copy(props.value)}>
+        <button type="button" class="small" onClick={() => void copy(text + '\n')}>
           Copy JSON
         </button>
-        <button type="button" class="small" onClick={() => download(props.name, props.value)}>
+        <button type="button" class="small" onClick={() => download(props.name, text + '\n', 'application/json')}>
           Download JSON
         </button>
+        {props.markdownHeading ? <>
+          <button type="button" class="small" onClick={() => void copy(markdown())}>Copy Markdown</button>
+          <button type="button" class="small" onClick={() => download(props.name.replace(/\.json$/, '.md'), markdown(), 'text/markdown')}>Download Markdown</button>
+        </> : null}
       </div>
+      {copyError ? <p role="alert">Clipboard access failed. Download the result to keep a copy.</p> : null}
       <pre>{visible(text)}</pre>
     </div>
   );

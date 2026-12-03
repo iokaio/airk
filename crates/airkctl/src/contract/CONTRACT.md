@@ -38,6 +38,12 @@ only this client's cached native session. AdminChunk uses the Core-generated
 typed chunk; AdminClosed confirms its captured close. Cookie/CSRF never enter
 I2 fields, native values, stdout/stderr or debug output.
 
+The one-shot CLI prints successful usage documents in their requested format.
+A failed usage document keeps the original stdout behavior and includes the
+complete `UsageReadFailed` response in the JSON error line's native field.
+The CLI's process error code and the Admin HTTP envelope may differ. Both
+retain the service result and its details.
+
 RawValue is retained from the framed input before any Value conversion so its
 64KiB body budget/depth is not changed by intermediate canonicalization. The
 same-host deadline starts at complete frame receipt, before the bounded input

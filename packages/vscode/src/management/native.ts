@@ -9,7 +9,7 @@ import type { AdminUiObservation, AdminUiRequest, Operation } from '../adminUiCo
 import type { ErrorLine } from '../generated/i2';
 import {
     MANAGEMENT_OPERATIONS, type ManagementReadiness, type ManagementScreen, type NativeObservation,
-    type WorkspaceChoice, resultSignals, SCORING_KEYS, type ScoringChange,
+    type WorkspaceChoice, resultSignals, retryObservation, SCORING_KEYS, type ScoringChange,
 } from './contracts';
 
 export interface ManagementNativeDependencies {
@@ -51,7 +51,8 @@ export class ManagementNative implements vscode.Disposable {
 
     private observation(screen: ManagementScreen, operation: string, input: unknown, output: unknown, status: number | null, ok: boolean, error?: string, nativeError?: ErrorLine): NativeObservation {
         const id = `${screen}-${++this.serial}`;
-        return { id, screen, operation, input, output, httpStatus: status, ok, retryable: !ok, capturedAt: new Date().toISOString(),
+        return { id, screen, operation, input, output, httpStatus: status, ok,
+            ...(ok ? { retryable: false } : retryObservation(nativeError ?? record(output)?.error)), capturedAt: new Date().toISOString(),
             signals: resultSignals(output), ...(error ? { error } : {}), ...(nativeError ? { nativeError } : {}) };
     }
 
@@ -73,7 +74,8 @@ export class ManagementNative implements vscode.Disposable {
             try { output = JSON.parse(raw.reply.body); } catch { /* Preserve the exact non-JSON body below. */ }
             const envelope = record(output);
             const ok = raw.reply.httpStatus >= 200 && raw.reply.httpStatus < 300 && envelope?.ok !== false;
-            const error = ok ? undefined : typeof envelope?.error === 'string' ? envelope.error : `Native management returned HTTP ${raw.reply.httpStatus}.`;
+            const errorBody = record(envelope?.error);
+            const error = ok ? undefined : typeof errorBody?.code === 'string' ? errorBody.code : `Native management returned HTTP ${raw.reply.httpStatus}.`;
             return this.observation(screen, operation, input, output, raw.reply.httpStatus, ok, error);
         } catch (error) {
             return this.observation(screen, operation, input, null, null, false, error instanceof Error ? error.message : String(error));

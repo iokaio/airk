@@ -121,6 +121,10 @@ function addScreenControls(root) {
         button('Save complete JSON', () => vscode.postMessage({ type: 'save', selected: [] }), true),
         button('Copy selected JSON', () => { const ids = selectedIds(); if (ids.length) vscode.postMessage({ type: 'copy', selected: ids }); }, true),
         button('Save selected JSON', () => { const ids = selectedIds(); if (ids.length) vscode.postMessage({ type: 'save', selected: ids }); }, true),
+        button('Copy complete Markdown', () => vscode.postMessage({ type: 'copy', selected: [], format: 'markdown' }), true),
+        button('Save complete Markdown', () => vscode.postMessage({ type: 'save', selected: [], format: 'markdown' }), true),
+        button('Copy selected Markdown', () => { const ids = selectedIds(); if (ids.length) vscode.postMessage({ type: 'copy', selected: ids, format: 'markdown' }); }, true),
+        button('Save selected Markdown', () => { const ids = selectedIds(); if (ids.length) vscode.postMessage({ type: 'save', selected: ids, format: 'markdown' }); }, true),
         button('Feedback and issue reporting', () => vscode.postMessage({ type: 'feedback' }), true));
     root.append(actions);
     if (state.screen === 'service') root.append(button('Start AIRK Service', () => vscode.postMessage({ type: 'service-command' }), true));
@@ -176,7 +180,10 @@ function renderObservation(observation) {
     signals.append(signal('Readiness', observation.signals.readiness.join('; ') || 'Not reported'), signal('Coverage', observation.signals.coverage.join('; ') || 'Not reported'),
         signal('Continuation', observation.signals.continuation.length ? JSON.stringify(observation.signals.continuation) : 'None reported'),
         signal('Truncation', observation.signals.truncated ? 'Native result reports truncation or omission' : 'None reported'),
-        signal('Error', observation.error || 'None'), signal('Retry', observation.retryable ? 'Explicit refresh required; no automatic replay' : 'Not needed'));
+        signal('Error', observation.error || 'None'),
+        signal('Retry', observation.ok ? 'Not needed' : observation.retryable === true ? 'Native response permits retry' :
+            observation.retryable === false ? 'Native response refuses retry' : 'Outcome unconfirmed. Check the original request.'),
+        signal('Retry after', observation.retryAfterMs === undefined ? 'Unreported' : observation.retryAfterMs + ' ms'));
     body.append(signals, text('p', 'Captured ' + observation.capturedAt + (observation.httpStatus === null ? '' : ' · HTTP ' + observation.httpStatus), 'muted'),
         text('h3', 'Complete input'), text('pre', JSON.stringify(observation.input, null, 2)), text('h3', 'Complete output'), text('pre', JSON.stringify(observation.output, null, 2)));
     details.className = 'operation'; details.append(summary, body); return details;

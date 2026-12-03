@@ -84,6 +84,28 @@ test('serial catalog first/continuation pages preserve calls, rows, cursor, head
   ]);
 });
 
+test('catalog export keeps the original accepted page envelopes and crosses no scope', { skip: Boolean(capture) }, async () => {
+  const continuation = { namespace: 'ns-A', revision: 7, after: 'index-A' };
+  const native = ok({ status: 'catalog_page', page: { namespace: 'ns-A', revision: 7, items: [{
+    kind: 'index', value: { id: 'index-A' }, future_field: { provenance: true },
+  }], continuation, truncated: true, future_count: 11 } });
+  const input = { catalog_page: { request: { kind: 'indexes', index_id: null, project_id: null,
+    after: null, expected_catalog_revision: null, limit: 32, max_bytes: 49152 } } };
+  let reads = 0;
+  const requests = createCatalogRequests({ run: async () => ++reads === 1 ? native : failed, setItems() {}, setCursor() {}, setHeader() {} });
+  const binding = { kind: 'indexes', indexId: null, projectId: null, reload: 0, session: undefined };
+  const context = requests.bind(binding);
+  await requests.load(null, { kind: 'indexes', onRevision() {} }, context);
+  assert.deepEqual(requests.view(context).pages, [{ input, output: native, continuation }]);
+  assert.deepEqual(requests.view(context).items, native.envelope.result.page.items);
+  await requests.load(null, { kind: 'indexes', onRevision() {} }, context);
+  assert.equal(requests.view(context).cursor, null, 'failed reload clears the live pagination control');
+  assert.deepEqual(requests.view(context).pages[0].continuation, continuation, 'exports retain the last accepted cursor');
+  const replacement = requests.bind({ ...binding, reload: 1 });
+  assert.deepEqual(requests.view(context).pages, []);
+  assert.deepEqual(requests.view(replacement).pages, []);
+});
+
 test('serial failed catalog page publishes no derived state', async () => {
   const trace = [];
   const requests = createCatalogRequests({ run: async () => failed,

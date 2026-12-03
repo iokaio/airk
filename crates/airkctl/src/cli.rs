@@ -2380,12 +2380,17 @@ fn usage_document_response(cx: &mut Context, response: ControlResponse) -> u8 {
             }
             None => json_line(cx, &document),
         },
-        ControlResponse::UsageReadFailed { message, native } => {
-            // `airk` printed a failed native read's complete result first.
+        ref other @ ControlResponse::UsageReadFailed {
+            ref message,
+            ref native,
+        } => {
+            // Preserve the historical stdout and the full native failure in the error line.
             if let Some(native) = native {
-                let _ = json_line(cx, &native);
+                let _ = json_line(cx, native);
             }
-            fail(cx, &crate::registration::failed(&message))
+            let mut error = crate::registration::failed(message);
+            error.native = serde_json::to_value(other).ok();
+            fail(cx, &error)
         }
         other => fail(cx, &crate::service::refusal(&other)),
     }
