@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Scoped cookieless routes. Browser queries acquire native scope per request.
+//! Scoped browser routes. Browser queries acquire native scope per request.
 #[cfg(test)]
 mod tests;
 
@@ -85,6 +85,8 @@ pub(super) fn transport_facts<'a>(
         method: &facts.method,
         host: &facts.host,
         origin: &facts.origin,
+        fetch_site: &facts.fetch_site,
+        request_header: &facts.request_header,
         content_type: &facts.content_type,
         content_length: facts.content_length,
         upgrade: facts.upgrade,
@@ -111,28 +113,14 @@ impl AdminPlane {
     pub(super) async fn handle_project<B>(
         &self,
         request: Request<B>,
-        peer: Option<&ConnectionPeer>,
-        port: u16,
+        peer: &ConnectionPeer,
+        route: LocalRoute<'_>,
         draining: bool,
     ) -> HttpResponse
     where
         B: Body<Data = Bytes> + Send + 'static,
         B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
-        let Some(peer) = peer else {
-            return refusal(AdminCode::AdminPeerRefused);
-        };
-        let uri = request.uri();
-        let target = uri.path_and_query().map_or("", |value| value.as_str());
-        let facts = request_facts(&request, target.to_owned(), port, peer.proof().await);
-        let checked = transport_facts(&facts, uri, Some(peer));
-        let route = match local::admit(&checked) {
-            Ok(route) => route,
-            Err(code) => return refusal(code),
-        };
-        if facts.authorization > 0 {
-            return refusal(AdminCode::AdminBearerRefused);
-        }
         if route.requires_retained_peer()
             && let Err(code) = peer.workbench_peer().await
         {

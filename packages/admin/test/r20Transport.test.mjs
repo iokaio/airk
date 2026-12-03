@@ -111,8 +111,8 @@ test('a direct service bookmark loads its shell even when Health does not answer
     assert.equal(host.rendered[0].props.browserView, 'overview');
     assert.equal(requests.length, 1);
     assert.equal(requests[0][0], '/admin/api/v1/call/service.health');
-    assert.equal(requests[0][1].credentials, 'omit');
-    assert.deepEqual(requests[0][1].headers, { 'Content-Type': 'application/json' });
+    assert.equal(requests[0][1].credentials, 'same-origin');
+    assert.deepEqual(requests[0][1].headers, { 'Content-Type': 'application/json', 'X-AIRK-Request': '1' });
     assert.equal(host.storage.size, 0);
   } finally { host.close(); }
 });
@@ -132,8 +132,8 @@ test('an old project reply cannot enter a replacement project view', async () =>
     pending = module.callProject(projectId, 'project.describe', {});
     await Promise.resolve();
     assert.equal(requested[0], '/admin/api/v1/spaces/' + projectId + '/call/project.describe');
-    assert.equal(requested[1].credentials, 'omit');
-    assert.deepEqual(requested[1].headers, { 'Content-Type': 'application/json' });
+    assert.equal(requested[1].credentials, 'same-origin');
+    assert.deepEqual(requested[1].headers, { 'Content-Type': 'application/json', 'X-AIRK-Request': '1' });
     module.adoptBrowserSpace('prj_' + '26'.repeat(16), null);
     release(JSON.stringify(envelope('project.describe', { state: 'unindexed', project_id: projectId })));
     assert.deepEqual(await pending, { kind: 'no_session' });

@@ -17,9 +17,10 @@ start/status to its verified I4 CLI; it implements no second startup policy.
   raw-development sibling fallback. Release images and unverified installation
   records do not. Packaged/debug-pair directories use verified I4 setup.
 - No arguments: observe status then request the existing canonical service
-  start if needed. User-style arguments: report that `airk` takes no commands
-  and observe state only. A resolver failure starts no process; full original
-  CLI errors remain visible.
+  start if needed. `airk open`, `airk workbench open` and `airk rotate`
+  pass through to the verified client with its original arguments and exit
+  status. Other arguments report the service state and name the CLI. A
+  resolver failure starts no process.
 
 ```console
 cargo nextest run --profile ci -p airk-installer --no-default-features --lib --locked --timings -E 'test(manual_start::)'

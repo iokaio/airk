@@ -163,6 +163,8 @@ pub struct LocalRequest<'a> {
     pub method: &'a str,
     pub host: &'a [String],
     pub origin: &'a [String],
+    pub fetch_site: &'a [String],
+    pub request_header: &'a [String],
     pub content_type: &'a [String],
     pub content_length: Option<u64>,
     pub upgrade: bool,
@@ -189,6 +191,19 @@ fn json_content_type(values: &[String]) -> bool {
         .is_some_and(|essence| essence.trim().eq_ignore_ascii_case("application/json")))
 }
 
+/// Missing Fetch Metadata is allowed for native HTTP clients and older browsers.
+pub fn fetch_site_allowed<'a>(
+    mut values: impl Iterator<Item = &'a [u8]>,
+    allow_none: bool,
+) -> bool {
+    match values.next() {
+        None => true,
+        Some(b"same-origin") => values.next().is_none(),
+        Some(b"none") if allow_none => values.next().is_none(),
+        Some(_) => false,
+    }
+}
+
 pub fn admit_transport(request: &LocalRequest<'_>, api: Option<bool>) -> Result<(), AdminCode> {
     if !request.origin_form || !request.loopback_connection {
         return Err(AdminCode::AdminHostRefused);
@@ -212,11 +227,19 @@ pub fn admit_transport(request: &LocalRequest<'_>, api: Option<bool>) -> Result<
     if !matches!(request.origin, [only] if only == &origin) && (api || !request.origin.is_empty()) {
         return Err(AdminCode::AdminOriginRefused);
     }
+    if !fetch_site_allowed(
+        request.fetch_site.iter().map(|value| value.as_bytes()),
+        !api,
+    ) {
+        return Err(AdminCode::AdminOriginRefused);
+    }
     if request.peer != PeerProof::SameUser {
         return Err(AdminCode::AdminPeerRefused);
     }
     if api {
-        if !json_content_type(request.content_type) {
+        if !matches!(request.request_header, [value] if value == "1")
+            || !json_content_type(request.content_type)
+        {
             return Err(AdminCode::AdminMalformedRequest);
         }
         if request

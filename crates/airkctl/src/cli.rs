@@ -118,6 +118,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Open the AIRK project picker or a saved browser screen.
+    Open {
+        #[arg(long, default_value = "/admin")]
+        path: String,
+    },
+    /// Replace the browser HTTP access token and invalidate browser cookies.
+    #[command(alias = "rotate-token")]
+    Rotate,
     /// Review and submit a public bug report, feature request or feedback.
     Feedback,
     /// Workbench evidence, indexing, records and terminal chat.
@@ -3447,6 +3455,28 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
 
 fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
     match command {
+        Command::Open { path } => {
+            let root = match window_control(cx, &selection) {
+                Ok(root) => root,
+                Err(code) => return code,
+            };
+            match crate::admin::endpoint(&root, VERSION)
+                .and_then(|endpoint| crate::admin::open_path(&root, &endpoint, &path))
+            {
+                Ok(()) => 0,
+                Err(error) => fail(cx, &error),
+            }
+        }
+        Command::Rotate => {
+            let root = match window_control(cx, &selection) {
+                Ok(root) => root,
+                Err(code) => return code,
+            };
+            match crate::admin::rotate(&root, VERSION) {
+                Ok(()) => 0,
+                Err(error) => fail(cx, &error),
+            }
+        }
         Command::Feedback => feedback::run(cx),
         Command::Workbench { action, .. } => workbench::run(cx, selection, action),
         Command::Version => version(cx),
@@ -3711,6 +3741,9 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
         data_dir: cli.data_dir,
         collection: cli.collection,
     };
+    if !native_owner && matches!(&cli.command, Command::Open { .. } | Command::Rotate) {
+        return not_yet_served(&mut cx);
+    }
     if !native_owner && matches!(&cli.command, Command::Feedback) {
         return feedback::interactive_required(&mut cx);
     }

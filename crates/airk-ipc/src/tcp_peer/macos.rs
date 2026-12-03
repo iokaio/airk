@@ -177,18 +177,25 @@ const _: () = assert!(size_of::<SocketFdinfo>() == 792);
 /// the PID list cannot be read. Unreadable processes and descriptors (for
 /// example ones that exit or close during the scan) are skipped.
 pub(super) fn own_tcp_sockets(uid: u32) -> Option<Vec<OwnSocket>> {
-    let mut sockets = Vec::new();
-    for pid in uid_pids(uid)? {
-        for fd in socket_fds(pid).unwrap_or_default() {
-            if sockets.len() >= MAX_SOCKETS {
-                return Some(sockets);
-            }
-            if let Some(socket) = tcp_endpoints(pid, fd) {
-                sockets.push(socket);
-            }
-        }
-    }
-    Some(sockets)
+    Some(
+        own_socket_fds(uid)?
+            .filter_map(|(pid, fd)| tcp_endpoints(pid, fd).map(|(socket, _, _)| socket))
+            .collect(),
+    )
+}
+
+fn own_socket_fds(uid: u32) -> Option<impl Iterator<Item = (c_int, c_int)>> {
+    Some(
+        uid_pids(uid)?
+            .into_iter()
+            .flat_map(|pid| {
+                socket_fds(pid)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(move |fd| (pid, fd))
+            })
+            .take(MAX_SOCKETS),
+    )
 }
 
 fn uid_pids(uid: u32) -> Option<Vec<c_int>> {
@@ -249,7 +256,7 @@ fn socket_fds(pid: c_int) -> Option<Vec<c_int>> {
     )
 }
 
-fn tcp_endpoints(pid: c_int, fd: c_int) -> Option<OwnSocket> {
+fn tcp_endpoints(pid: c_int, fd: c_int) -> Option<(OwnSocket, u64, u64)> {
     let mut info = std::mem::MaybeUninit::<SocketFdinfo>::zeroed();
     let size = c_int::try_from(size_of::<SocketFdinfo>()).ok()?;
     // SAFETY: `info` is writable for `size` bytes and outlives the call.
@@ -276,7 +283,11 @@ fn tcp_endpoints(pid: c_int, fd: c_int) -> Option<OwnSocket> {
     let ini = unsafe { &info.psi.soi_proto.pri_tcp.tcpsi_ini };
     let local = endpoint(ini.insi_vflag, &ini.insi_laddr, ini.insi_lport)?;
     let remote = endpoint(ini.insi_vflag, &ini.insi_faddr, ini.insi_fport)?;
-    Some(OwnSocket { local, remote })
+    Some((
+        OwnSocket { local, remote },
+        info.psi.soi_so,
+        ini.insi_gencnt,
+    ))
 }
 
 /// An IPv4 (or IPv4-mapped IPv6) endpoint from `in_sockinfo` fields.
@@ -292,4 +303,29 @@ fn endpoint(vflag: u8, address: &[u8; 16], port: c_int) -> Option<SocketAddrV4> 
     // `ntohs((u_short)insi_lport)`); truncation keeps those 16 bits.
     let port = u16::from_be(port as u16);
     Some(SocketAddrV4::new(ip.into(), port))
+}
+
+/// Repeat the libproc lookup for the same process/FD and socket generation.
+/// A retained TCP end keeps the tuple associated with this connection.
+pub(super) fn recheck(peer: std::net::SocketAddr, local: std::net::SocketAddr) -> Option<bool> {
+    let (peer, local) = (super::v4(peer)?, super::v4(local)?);
+    let target = OwnSocket {
+        local: peer,
+        remote: local,
+    };
+    // SAFETY: geteuid takes no pointers.
+    let uid = unsafe { libc::geteuid() };
+    for (pid, fd) in own_socket_fds(uid)? {
+        let Some((socket, identity, generation)) = tcp_endpoints(pid, fd) else {
+            continue;
+        };
+        if socket == target
+            && identity != 0
+            && uid_pids(uid)?.contains(&pid)
+            && tcp_endpoints(pid, fd) == Some((target, identity, generation))
+        {
+            return Some(true);
+        }
+    }
+    None
 }

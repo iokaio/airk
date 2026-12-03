@@ -11,17 +11,30 @@ observations and carries out the admitted route.
 
 ## Local trust under decision 20
 
-The browser uses the scoped bookmark and local peer admission. Private native Admin retains its independent slot proofs.
+Browser HTTP requires a credential under decision 25 in addition to local peer admission. Native Admin uses its independent slot proofs.
 
-The predecessor sign-in and page-management endpoints are retired. The
+`POST /admin/api/v1/launch` uses Bearer and the ordinary Admin API checks.
+It keys a bounded in-memory grant by the SHA-256 digest of the proof and
+holds the requested shell path for 60 seconds.
+`GET /admin/enter?l=<proof>` consumes that grant, sets a host-only HMAC cookie
+with `HttpOnly; SameSite=Strict; Path=/admin; Max-Age=34560000`, and returns
+303 to the stored path. Rotation invalidates the cookie and pending grants.
+The page at that path can be opened with a valid cookie across service restarts.
+Missing or invalid credentials on shell navigation return a static 401 page.
+
+The
 registered helper supplies project-scoped turn observations. Browser durable
 trail observations still need an admitted record provider.
 
 Supply the actual listener Host and Origin facts and the same-account
 peer proof to the I3 decision for every served route. Apply the retained
 process refusal before any Workbench helper, event, or source lookup.
-A desktop opener or terminal HTTP client uses the same admission as a
-browser. Serve a bookmarkable project shell after admission. Resolve
+The desktop opener requests a proof over a separate verified, same-account
+loopback connection. `Sec-Fetch-Site` values other than `same-origin` and
+`none` are refused on both HTTP planes. Admin API POSTs also refuse `none`. `/mcp` and `/api/v1/tools*` require
+`ConnectionPeer::proof()` and return `403 peer_refused` when proof is absent
+or foreign. Both send `X-Frame-Options: DENY` and
+`Cross-Origin-Resource-Policy: same-origin`. Serve a bookmarkable project shell after admission. Resolve
 its project in the catalog on the scoped request and show unknown,
 missing or unindexed state without selecting another project or
 triggering work. Present roots and complete catalog metadata are
@@ -54,11 +67,10 @@ replacement and helper EOF invalidate that registration and its private
 event cursor domain. A reconnect only observes, and another project
 cannot use the helper by supplying its IDs.
 
-Remove browser launch, session and page-lease custody only as their
-callers move to this path. Keep the private native Admin channel, its
+The retired page credentials and leases remain historical. Keep the private native Admin channel, its
 existing I1/I2 wire, deadlines, request custody and canonical dispatch.
 The browser cannot enter that private slot or use it as admission.
-[I3 admission proposal](../../../airk-endpoint/src/admin_contract/CONTRACT.md#proposed-local-trust-under-decision-20)
+[I3 admission proposal](../../../airk-endpoint/src/admin_contract/CONTRACT.md#local-trust-under-decision-20)
 · [Design and deletion inventory](../../../../docs/Workbench-v2/local-trust.md)
 
 ### Browser permission answers under decision 24

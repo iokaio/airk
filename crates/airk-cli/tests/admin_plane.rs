@@ -299,8 +299,19 @@ fn bookmark_port(url: &str) -> u16 {
         .unwrap()
 }
 
+fn admin_bearer(service: &common::Service) -> Result<String> {
+    let ControlResponse::HttpEndpoint {
+        endpoint: Some(endpoint),
+    } = service.request(ControlMethod::HttpEndpoint)
+    else {
+        anyhow::bail!("fixture HTTP endpoint unavailable");
+    };
+    let token = airk_ipc::http_access::load(&service.control, &endpoint)?;
+    Ok(format!("Bearer {token}"))
+}
+
 #[test]
-fn cookieless_admin_reads_and_cross_plane_refusals() -> Result<()> {
+fn authenticated_admin_reads_and_cross_plane_refusals() -> Result<()> {
     let source = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     let service = common::Service::reviewed(source.path(), data.path(), "admin-plane");
@@ -316,18 +327,21 @@ fn cookieless_admin_reads_and_cross_plane_refusals() -> Result<()> {
     let port = bookmark_port(&stdout);
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://{host}");
+    let bearer = admin_bearer(&service)?;
+    let authenticated = [("Authorization", bearer.as_str())];
     let api = |target: &str, extra: &[(&str, &str)], body: &str| -> Result<Reply> {
         let mut headers = vec![
             ("Host", host.as_str()),
             ("Origin", origin.as_str()),
             ("Sec-Fetch-Site", "same-origin"),
+            ("X-AIRK-Request", "1"),
             ("Content-Type", "application/json"),
         ];
         headers.extend_from_slice(extra);
         exchange(port, http_request("POST", target, &headers, body))
     };
 
-    // Admitted root navigation redirects to the cookieless project picker.
+    // Unauthenticated navigation gets the static browser entry instructions.
     let shell = exchange(
         port,
         http_request("GET", "/admin/", &[("Host", host.as_str())], ""),
@@ -339,6 +353,17 @@ fn cookieless_admin_reads_and_cross_plane_refusals() -> Result<()> {
         );
         return service.shutdown_reviewed();
     }
+    assert_eq!(shell.status, 401);
+    assert!(String::from_utf8_lossy(&shell.body).contains("airk open"));
+    let shell = exchange(
+        port,
+        http_request(
+            "GET",
+            "/admin/",
+            &[("Host", host.as_str()), authenticated[0]],
+            "",
+        ),
+    )?;
     assert_eq!(shell.status, 308);
     assert_eq!(
         shell.header("location"),
@@ -364,7 +389,7 @@ fn cookieless_admin_reads_and_cross_plane_refusals() -> Result<()> {
         http_request(
             "GET",
             "/admin/spaces/service/manage/index-library",
-            &[("Host", host.as_str())],
+            &[("Host", host.as_str()), authenticated[0]],
             "",
         ),
     )?;
@@ -383,7 +408,6 @@ fn cookieless_admin_reads_and_cross_plane_refusals() -> Result<()> {
         );
         assert!(retired.header("set-cookie").is_none());
     }
-    let authenticated: [(&str, &str); 0] = [];
     let health = api(
         "/admin/api/v1/call/service.health",
         &authenticated,
@@ -448,7 +472,10 @@ fn cookieless_admin_reads_and_cross_plane_refusals() -> Result<()> {
         &[("Cookie", "airk_admin=retired"), ("X-AIRK-CSRF", "retired")],
         "\"health\"",
     )?;
-    assert_eq!(with_old_headers.status, 200);
+    assert_eq!(
+        (with_old_headers.status, with_old_headers.code().as_str()),
+        (401, "admin_session_invalid")
+    );
     assert!(with_old_headers.header("set-cookie").is_none());
     let unknown = api(
         "/admin/api/v1/call/no.such_operation",
@@ -519,7 +546,12 @@ fn cookieless_admin_reads_and_cross_plane_refusals() -> Result<()> {
     });
     let grant = json!({"admin_scope_grant": {"selection": scope}}).to_string();
     assert_eq!(
-        api("/admin/api/v1/call/search.select_scope", &[], &grant)?.status,
+        api(
+            "/admin/api/v1/call/search.select_scope",
+            &authenticated,
+            &grant
+        )?
+        .status,
         404
     );
 
@@ -555,10 +587,10 @@ fn cookieless_admin_reads_and_cross_plane_refusals() -> Result<()> {
     };
     let project_search = project_api("search.call");
     assert_eq!(
-        api(&project_api("project.describe"), &[], "{}")?.status,
+        api(&project_api("project.describe"), &authenticated, "{}")?.status,
         200
     );
-    let owner_policy = api(&project_api("agents.settings_apply"), &[], "{}")?;
+    let owner_policy = api(&project_api("agents.settings_apply"), &authenticated, "{}")?;
     assert_eq!(
         (owner_policy.status, owner_policy.code().as_str()),
         (409, "settings_owner_required")
@@ -576,6 +608,7 @@ fn cookieless_admin_reads_and_cross_plane_refusals() -> Result<()> {
                     ("Host", host.as_str()),
                     ("Origin", origin.as_str()),
                     ("Sec-Fetch-Site", "same-origin"),
+                    ("X-AIRK-Request", "1"),
                     ("Content-Type", "application/json"),
                 ];
                 headers.extend_from_slice(&authenticated);
@@ -984,10 +1017,19 @@ fn paired_browser_bookmark_reads_record_and_reaches_registered_helper() -> Resul
     let port = bookmark_port(&url);
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://{host}");
+    let bearer = admin_bearer(&service)?;
     let project = scope.project_id;
     let shell = format!("/admin/spaces/{project}/workbench/records");
     for _ in 0..2 {
-        let response = exchange(port, http_request("GET", &shell, &[("Host", &host)], ""))?;
+        let response = exchange(
+            port,
+            http_request(
+                "GET",
+                &shell,
+                &[("Host", &host), ("Authorization", &bearer)],
+                "",
+            ),
+        )?;
         assert_eq!(response.status, 200);
         assert!(response.header("set-cookie").is_none());
         assert!(String::from_utf8_lossy(&response.body).contains("/admin/assets/app."));
@@ -1002,6 +1044,8 @@ fn paired_browser_bookmark_reads_record_and_reaches_registered_helper() -> Resul
                 &[
                     ("Host", &host),
                     ("Origin", &origin),
+                    ("Authorization", &bearer),
+                    ("X-AIRK-Request", "1"),
                     ("Content-Type", "application/json"),
                 ],
                 &body.to_string(),

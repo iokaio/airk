@@ -101,12 +101,11 @@ STARTS = {
     ("crates/airk-process/src/bounded_command.rs", "spawn"):
         "primitive: std spawn without error dialogs; callers build the command",
     ("crates/airk-installer/src/manual_start.rs", "airkctl"):
-        "external: the airkctl installed beside airk, for `airk` with no or user-style "
-        "arguments (split plan §5.1, U94); airkctl verifies the installation and admits "
-        "the service-detached role",
+        "external: the verified paired airkctl for service status/start and the "
+        "explicit browser open and token rotation commands (Workbench decision 25)",
     ("crates/airkctl/src/admin.rs", "browse"):
-        "external: the desktop's default handler (`cmd /C start`, `open`, `xdg-open`) for "
-        "`airkctl admin open`'s owner-only redirect file; the launch code is never an argument",
+        "external: the desktop default handler (ShellExecuteW, open or xdg-open) "
+        "receives a single-use browser entry URL under Workbench decision 25",
     ("crates/airk-service/src/setup_role/effects.rs", "start"):
         "external: the installed airkctl `service start` from the setup role's start step "
         "(U94: one start implementation); setup waits for it",

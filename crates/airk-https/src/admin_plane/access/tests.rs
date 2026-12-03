@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: Apache-2.0
+use super::*;
+use crate::admin_plane::ConnectionPeer;
+use airk_endpoint::admin_contract::{PeerProof, local::PROJECT_PICKER};
+use http::Request;
+use http_body_util::{BodyExt, Full};
+use serde_json::json;
+
+const PORT: u16 = 41234;
+const HOST: &str = "127.0.0.1:41234";
+const ORIGIN: &str = "http://127.0.0.1:41234";
+
+#[tokio::test]
+async fn browser_access_semantics() -> anyhow::Result<()> {
+    let plane = AdminPlane::new(
+        Arc::new(|_| Box::pin(async { panic!("unexpected dispatch") })),
+        airk_core::identity::Incarnation::from_bytes([1; 16]),
+    );
+    let request =
+        |method: &str, target: &str, host: &str, headers: &[(&str, &str)], body: String| {
+            let mut builder = Request::builder()
+                .method(method)
+                .uri(target)
+                .header("host", host);
+            for (name, value) in headers {
+                builder = builder.header(*name, *value);
+            }
+            builder.body(Full::new(Bytes::from(body))).unwrap()
+        };
+    let handle = |request| {
+        plane.handle(
+            request,
+            Some(ConnectionPeer::proven(PeerProof::SameUser)),
+            PORT,
+            false,
+        )
+    };
+    let bearer = format!("Bearer {TEST_SECRET}");
+    let auth = [("authorization", bearer.as_str())];
+    let missing = handle(request("GET", PROJECT_PICKER, HOST, &[], String::new())).await;
+    assert_eq!(missing.status(), 401);
+    let mut cases = vec![json!(["missing_credential", missing.status().as_u16()])];
+    let locked_html = missing.into_body().collect().await?.to_bytes();
+    assert!(
+        std::str::from_utf8(&locked_html)?.contains(&format!("airk open --path {PROJECT_PICKER}"))
+    );
+
+    let body = json!({"target":PROJECT_PICKER}).to_string();
+    let response = handle(request(
+        "POST",
+        http_access::LAUNCH_PATH,
+        HOST,
+        &[
+            auth[0],
+            ("origin", ORIGIN),
+            ("content-type", "application/json"),
+        ],
+        body.clone(),
+    ))
+    .await;
+    assert_eq!(response.status(), 400);
+    cases.push(json!([
+        "missing_request_header",
+        response.status().as_u16()
+    ]));
+    let post_headers = [
+        auth[0],
+        ("origin", ORIGIN),
+        ("content-type", "application/json"),
+        ("x-airk-request", "1"),
+    ];
+    let mut headers = post_headers.to_vec();
+    headers.push(("sec-fetch-site", "none"));
+    let refused = handle(request(
+        "POST",
+        http_access::LAUNCH_PATH,
+        HOST,
+        &headers,
+        body.clone(),
+    ))
+    .await;
+    assert_eq!(refused.status(), 403);
+    cases.push(json!(["api_fetch_site_none", refused.status().as_u16()]));
+    let response = handle(request(
+        "POST",
+        http_access::LAUNCH_PATH,
+        HOST,
+        &post_headers,
+        body,
+    ))
+    .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let reply: LaunchReply =
+        serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+    assert_ne!(reply.proof, TEST_SECRET);
+    let enter = format!("/admin/enter?l={}", reply.proof);
+    let response = handle(request(
+        "GET",
+        &enter,
+        HOST,
+        &[("sec-fetch-site", "none")],
+        String::new(),
+    ))
+    .await;
+    assert_eq!(response.status(), 303);
+    cases.push(json!([
+        "launch_exchange",
+        response.status().as_u16(),
+        response.headers()[header::LOCATION].to_str()?
+    ]));
+    assert_eq!(response.headers()[header::LOCATION], PROJECT_PICKER);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
+    let set_cookie = response.headers()[header::SET_COOKIE].to_str()?;
+    let (cookie, attributes) = set_cookie.split_once("; ").unwrap();
+    assert_eq!(
+        attributes,
+        "HttpOnly; SameSite=Strict; Path=/admin; Max-Age=34560000"
+    );
+    assert!(!cookie.contains(TEST_SECRET));
+    let cookie = [("cookie", cookie)];
+    let wrong = [("authorization", "Bearer wrong")];
+    let cross = [cookie[0], ("sec-fetch-site", "cross-site")];
+    let foreign = [cookie[0], ("origin", "http://elsewhere.invalid")];
+    for (name, target, host, headers, status) in [
+        ("valid_bearer", PROJECT_PICKER, HOST, auth.as_slice(), 200),
+        ("valid_cookie", PROJECT_PICKER, HOST, cookie.as_slice(), 200),
+        ("wrong_token", PROJECT_PICKER, HOST, wrong.as_slice(), 401),
+        ("cross_site", PROJECT_PICKER, HOST, cross.as_slice(), 403),
+        ("bad_origin", PROJECT_PICKER, HOST, foreign.as_slice(), 403),
+        (
+            "bad_host",
+            PROJECT_PICKER,
+            "elsewhere.invalid",
+            cookie.as_slice(),
+            403,
+        ),
+        ("reused_launch_proof", enter.as_str(), HOST, &[], 401),
+        (
+            "forged_launch_proof",
+            "/admin/enter?l=forged",
+            HOST,
+            &[],
+            401,
+        ),
+    ] {
+        let response = handle(request("GET", target, host, headers, String::new())).await;
+        assert_eq!(response.status(), status);
+        cases.push(json!([name, response.status().as_u16()]));
+        assert!(!response.headers().contains_key(header::SET_COOKIE));
+    }
+    let emitted = json!({"schema":"airk.i3.access-cases/1", "cases":cases});
+    let pinned: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/split/i3/browser_access_cases.json"
+    ))?;
+    assert_eq!(emitted, pinned);
+    println!("{emitted}");
+    let mut rotated = HeaderMap::new();
+    rotated.insert(header::COOKIE, HeaderValue::from_str(cookie[0].1)?);
+    assert_eq!(
+        credential(&rotated, &"d".repeat(64)),
+        Err(AdminCode::AdminSessionInvalid)
+    );
+    Ok(())
+}
+
+#[test]
+fn launch_expiry_rotation_and_restart_consume_or_refuse_proofs() {
+    let service = BrowserAccess::default();
+    let now = Instant::now();
+    let expired = service
+        .issue(PROJECT_PICKER.into(), TEST_SECRET, now)
+        .unwrap();
+    let refusal = service
+        .redeem(&expired, TEST_SECRET, now + LAUNCH_AGE)
+        .err();
+    assert_eq!(refusal, Some(AdminCode::AdminSessionInvalid));
+    println!("{}", json!({"expired_launch_proof":refusal}));
+    let forged = "f".repeat(64);
+    assert!(matches!(
+        service.redeem(&forged, TEST_SECRET, now),
+        Err(AdminCode::AdminSessionInvalid)
+    ));
+    let issued = service
+        .issue(PROJECT_PICKER.into(), TEST_SECRET, now)
+        .unwrap();
+    assert!(
+        service
+            .pending
+            .lock()
+            .unwrap()
+            .contains_key(&<[u8; 32]>::from(Sha256::digest(issued.as_bytes())))
+    );
+    let restarted = BrowserAccess::default();
+    assert!(matches!(
+        restarted.redeem(&issued, TEST_SECRET, now),
+        Err(AdminCode::AdminSessionInvalid)
+    ));
+    assert!(matches!(
+        service.redeem(&issued, &"b".repeat(64), now),
+        Err(AdminCode::AdminSessionInvalid)
+    ));
+    assert!(matches!(
+        service.redeem(&issued, TEST_SECRET, now),
+        Err(AdminCode::AdminSessionInvalid)
+    ));
+}

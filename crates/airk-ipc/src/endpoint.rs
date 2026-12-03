@@ -16,8 +16,11 @@ mod unix;
 use self::unix as platform;
 pub use platform::require_existing_root;
 mod handle_policy;
+#[cfg(target_os = "macos")]
+pub(crate) use handle_policy::require_no_extended_acl;
 #[cfg(windows)]
 pub use handle_policy::require_private_pending_metadata_handle;
+pub(crate) use handle_policy::require_secret_file_handle;
 pub use handle_policy::{
     require_private_directory_handle, require_private_metadata_handle,
     require_protected_parent_handle,

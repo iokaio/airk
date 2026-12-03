@@ -605,7 +605,7 @@ pub(crate) fn open() -> u8 {
     host::open()
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub(crate) fn open() -> u8 {
     // No platform capability is advertised before the native owner is qualified.
     5

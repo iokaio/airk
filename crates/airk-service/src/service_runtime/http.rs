@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The native service owns the retained loopback HTTP socket (local trust
-//! plan C: plain TCP, no TLS identity). Every request is the built-in local
-//! agent session (U110); the service never opens or creates a credential
-//! ledger, and deletes a retired one on upgrade (local trust plan B). An
+//! plan C: plain TCP, no TLS identity). Decision 25 protects browser routes
+//! with a persistent owner-private token. MCP keeps its tokenless, same-user
+//! local agent session. The service deletes the older per-agent credential
+//! ledger on upgrade (local trust plan B). An
 //! upgraded installation's first start reads the HTTPS build's endpoint
 //! record as a legacy predecessor: it keeps the port and publishes the next
 //! generation over HTTP. The old CA and TLS files are retired by setup, in
@@ -148,7 +149,14 @@ impl Owner {
                 delivery_guard_factory: super::arbiter::policy_delivery::factory(state),
             },
         )?;
-        gateway.set_admin(state.admin.clone());
+        airk_ipc::http_access::initialize(&state.control_root, &descriptor)?;
+        gateway.set_admin(Arc::new(
+            state
+                .admin
+                .as_ref()
+                .clone()
+                .with_browser_access(state.control_root.clone(), descriptor.clone()),
+        ));
         http_endpoint::publish_descriptor(
             &root,
             &binding,

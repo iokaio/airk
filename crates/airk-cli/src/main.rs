@@ -257,6 +257,21 @@ async fn run() -> Result<()> {
     if let Some(role) = airk_cli::role_admission::parse(&arguments) {
         return airk_cli::role_admission::run(role?).await;
     }
+    let browser = match &arguments[1..] {
+        [command, ..] if command == "open" || command == "rotate" || command == "rotate-token" => {
+            true
+        }
+        [command, open, ..] if command == "workbench" && open == "open" => true,
+        _ => false,
+    };
+    if browser {
+        let code =
+            airk_cli::manual_start::browser_client(&std::env::current_exe()?, &arguments[1..])?;
+        if code != 0 {
+            std::process::exit(code);
+        }
+        return Ok(());
+    }
     // §5.1 (U94): no arguments starts the installed service; any other
     // arguments explain that airkctl is the CLI. Nothing else is parsed.
     let outcome = airk_cli::manual_start::run(&std::env::current_exe()?, arguments.len() > 1);

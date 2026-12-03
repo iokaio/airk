@@ -6,7 +6,9 @@
 pub mod control;
 pub mod endpoint;
 pub mod frame;
+pub mod http_access;
 pub mod install_reader;
 pub mod private_record;
+pub mod tcp_peer;
 pub mod workbench;
 pub mod workbench_recording;

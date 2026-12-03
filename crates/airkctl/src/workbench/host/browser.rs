@@ -20,6 +20,8 @@ pub(crate) fn open_browser(
     project: Option<QueryProjectId>,
     version: &str,
 ) -> Result<()> {
+    let descriptor =
+        crate::admin::endpoint(root, version).map_err(|error| anyhow::anyhow!(error.code))?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -57,11 +59,14 @@ pub(crate) fn open_browser(
         else {
             bail!("Workbench helper registration refused");
         };
-        ensure!(port != 0, "Workbench listener unavailable");
-        let url = format!("http://127.0.0.1:{port}/admin/spaces/{project}/workbench/compose");
+        ensure!(
+            port == descriptor.url.port() && observation.instance == descriptor.service_instance,
+            "Workbench listener identity changed"
+        );
+        let path = format!("/admin/spaces/{project}/workbench/compose");
         serve(stream, &mut host, || {
-            crate::admin::browse(Path::new(&url))
-                .map_err(|_| anyhow::anyhow!("could not open Workbench"))
+            crate::admin::open_path(root, &descriptor, &path)
+                .map_err(|error| anyhow::anyhow!(error.code))
         })
         .await
     })

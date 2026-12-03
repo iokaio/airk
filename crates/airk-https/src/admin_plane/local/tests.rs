@@ -42,12 +42,17 @@ fn post(path: String, origin: &str, body: Value) -> Request<Full<Bytes>> {
         .header("host", "localhost:9332")
         .header("origin", origin)
         .header("content-type", "application/json")
+        .header("x-airk-request", "1")
+        .header(
+            "authorization",
+            format!("Bearer {}", super::super::TEST_SECRET),
+        )
         .body(Full::new(Bytes::from(body.to_string())))
         .unwrap()
 }
 
 #[tokio::test]
-async fn cookieless_scoring_status_is_read_only_and_matches_native() {
+async fn bearer_scoring_status_is_read_only_and_matches_native() {
     use airk_core::workbench_scoring::Request as ScoringRequest;
     use airk_endpoint::admin_contract::{Authorization, Effect};
     use hyper::header::{HOST, ORIGIN, SET_COOKIE};
@@ -159,7 +164,7 @@ async fn cookieless_scoring_status_is_read_only_and_matches_native() {
 }
 
 #[tokio::test]
-async fn project_scope_describes_the_selected_bookmark_without_cookie() {
+async fn project_scope_describes_the_selected_bookmark_with_bearer() {
     let plane = plane();
     for (project, state) in [(PROJECT, "unindexed"), (OTHER, "not_found")] {
         let request = post(

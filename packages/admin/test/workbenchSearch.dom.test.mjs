@@ -57,7 +57,7 @@ test('browser Workbench retains search through explicit indexing, opens the inde
     for await (const chunk of req) chunks.push(chunk);
     const request = JSON.parse(Buffer.concat(chunks).toString());
     const operation = req.url.split('/').at(-1);
-    calls.push({ operation, request, url: req.url, csrf: req.headers['x-airk-csrf'], cookie: req.headers.cookie, origin: req.headers.origin });
+    calls.push({ operation, request, url: req.url, csrf: req.headers['x-airk-csrf'], cookie: req.headers.cookie, origin: req.headers.origin, requestHeader: req.headers['x-airk-request'], authorization: req.headers.authorization });
     const data = respond(operation, request, indexed);
     res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end(envelope(operation, data));
   });
@@ -72,7 +72,7 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   await browser.call('Emulation.setDeviceMetricsOverride', { width: 320, height: 730, deviceScaleFactor: 1, mobile: false });
   await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
   const origin = 'http://127.0.0.1:' + server.address().port;
-  await browser.call('Network.setCookie', { name: 'test-ambient-cookie', value: 'fixture-only', url: origin });
+  await browser.call('Network.setCookie', { name: 'airk_local', value: 'fixture-only', url: origin, path: '/admin', httpOnly: true, sameSite: 'Strict' });
   await browser.call('Page.navigate', { url: origin + path });
   await browser.observed('document.querySelector(".wb-search h1")?.textContent==="AIRK Workbench"');
   assert.equal(await browser.evaluate('location.pathname'), path);
@@ -163,7 +163,7 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   await browser.evaluate('document.querySelector(".wb-activities [aria-current]").focus()');
   assert.equal(await browser.evaluate('getComputedStyle(document.activeElement).outlineStyle'), 'solid');
   assert.deepEqual(await browser.evaluate('window.violations'), []);
-  assert.ok(calls.every(call => call.csrf === undefined && call.cookie === undefined && call.origin === origin));
+  assert.ok(calls.every(call => call.csrf === undefined && call.authorization === undefined && call.cookie === 'airk_local=fixture-only' && call.origin === origin && call.requestHeader === '1'));
   assert.ok(calls.every(call => !call.url.includes('Payments.xlsx') && !call.url.includes('session') && !call.url.includes('select_scope')));
   assert.ok(calls.filter(call => call.operation === 'search.call').every(call =>
     call.url === '/admin/api/v1/spaces/' + project + '/call/search.call' && call.request.selection.project_ids[0] === project));
@@ -370,7 +370,7 @@ test('browser composer starts on Send, answers a permission on click and stops i
     for await (const chunk of req) chunks.push(chunk);
     const request = JSON.parse(Buffer.concat(chunks).toString());
     const operation = req.url.split('/').at(-1);
-    calls.push({ operation, request, url: req.url, csrf: req.headers['x-airk-csrf'], cookie: req.headers.cookie, origin: req.headers.origin });
+    calls.push({ operation, request, url: req.url, csrf: req.headers['x-airk-csrf'], cookie: req.headers.cookie, origin: req.headers.origin, requestHeader: req.headers['x-airk-request'], authorization: req.headers.authorization });
     const ok = result => res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end(envelope(operation, result));
     if (operation === 'workbench.capabilities') return ok({ status: 'capabilities', owner_generation: advertisedGeneration, clients: [
       { adapter_id: 'fixture-client', adapter_version: advertisedGeneration === generation ? '1.1' : '2.0', available: true, executable: 'C:\\Fixture\\client.exe',
@@ -451,6 +451,7 @@ test('browser composer starts on Send, answers a permission on click and stops i
   };
   await browser.call('Emulation.setDeviceMetricsOverride', { width: 320, height: 730, deviceScaleFactor: 1, mobile: false });
   await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+  await browser.call('Network.setCookie', { name: 'airk_local', value: 'fixture-only', url: origin, path: '/admin', httpOnly: true, sameSite: 'Strict' });
   await browser.call('Page.navigate', { url: origin + searchPath });
   await browser.observed('document.querySelector("#wb-query")');
   await type('#wb-query', query);
@@ -536,7 +537,7 @@ test('browser composer starts on Send, answers a permission on click and stops i
   assert.deepEqual(claim.request, { conversation_id: prepared.conversation_id, click_id: clickId });
   assert.deepEqual(calls.find(call => call.operation === 'events').request,
     { workbench: { scope: { kind: 'turn', conversation_id: prepared.conversation_id, click_id: clickId }, start_at: 'retained' } });
-  assert.ok(calls.every(call => call.cookie === undefined && call.csrf === undefined && call.origin === origin));
+  assert.ok(calls.every(call => call.cookie === 'airk_local=fixture-only' && call.csrf === undefined && call.origin === origin && call.requestHeader === '1' && call.authorization === undefined));
   try {
     await browser.evaluate('{const allow=' + button('Allow once') + ';allow.click();allow.click()}');
     await browser.observed(button('Check helper') + '.disabled');

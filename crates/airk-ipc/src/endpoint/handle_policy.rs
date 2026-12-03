@@ -8,6 +8,7 @@ use std::fs::File;
 enum Policy {
     PrivateDirectory,
     PrivateMetadata,
+    SecretFile,
     #[cfg(windows)]
     PrivatePendingMetadata,
     ProtectedParent,
@@ -28,6 +29,10 @@ pub fn require_private_pending_metadata_handle(
     require(file, Policy::PrivatePendingMetadata)
 }
 
+pub(crate) fn require_secret_file_handle(file: &File) -> Result<()> {
+    require(file, Policy::SecretFile)
+}
+
 pub fn require_protected_parent_handle(file: &File) -> Result<()> {
     require(file, Policy::ProtectedParent)
 }
@@ -36,7 +41,7 @@ fn require(file: &File, policy: Policy) -> Result<()> {
     let metadata = file.metadata()?;
     ensure!(
         match policy {
-            Policy::PrivateMetadata => metadata.is_file(),
+            Policy::PrivateMetadata | Policy::SecretFile => metadata.is_file(),
             #[cfg(windows)]
             Policy::PrivatePendingMetadata => metadata.is_file(),
             _ => metadata.is_dir(),
@@ -51,11 +56,11 @@ fn require(file: &File, policy: Policy) -> Result<()> {
         let mode = metadata.mode();
         match policy {
             Policy::PrivateDirectory => ensure!(
-                metadata.uid() == user && mode & 0o777 == 0o700,
+                metadata.uid() == user && mode & 0o7777 == 0o700,
                 "directory is not owner-private"
             ),
-            Policy::PrivateMetadata => ensure!(
-                metadata.uid() == user && metadata.nlink() == 1 && mode & 0o777 == 0o600,
+            Policy::PrivateMetadata | Policy::SecretFile => ensure!(
+                metadata.uid() == user && metadata.nlink() == 1 && mode & 0o7777 == 0o600,
                 "metadata file is not owner-private"
             ),
             Policy::ProtectedParent => ensure!(
@@ -76,7 +81,7 @@ fn require(file: &File, policy: Policy) -> Result<()> {
             metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
             "redirected private policy object"
         );
-        if matches!(policy, Policy::PrivateMetadata) {
+        if matches!(policy, Policy::PrivateMetadata | Policy::SecretFile) {
             let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
             // SAFETY: the live owned file and initialized fixed output are valid.
             ensure!(
@@ -100,7 +105,8 @@ mod windows {
         Security::{
             ACCESS_ALLOWED_ACE,
             Authorization::{ConvertSidToStringSidW, GetSecurityInfo, SE_FILE_OBJECT},
-            DACL_SECURITY_INFORMATION, GetAce, OWNER_SECURITY_INFORMATION,
+            DACL_SECURITY_INFORMATION, GetAce, GetSecurityDescriptorControl,
+            OWNER_SECURITY_INFORMATION, SE_DACL_PRESENT, SE_DACL_PROTECTED,
         },
         System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE},
     };
@@ -172,6 +178,19 @@ mod windows {
         );
         // SAFETY: GetSecurityInfo returned a nonnull ACL in the live descriptor.
         let count = unsafe { (*dacl).AceCount };
+        let secret = matches!(policy, Policy::SecretFile);
+        if secret {
+            let (mut control, mut revision) = (0, 0);
+            // SAFETY: the OS allocation is live and both output scalars are writable.
+            ensure!(
+                unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) }
+                    != 0
+                    && control & (SE_DACL_PRESENT | SE_DACL_PROTECTED)
+                        == SE_DACL_PRESENT | SE_DACL_PROTECTED
+                    && count == 1,
+                "secret file needs a protected owner-only DACL"
+            );
+        }
         for index in 0..u32::from(count) {
             let mut ace = std::ptr::null_mut();
             // SAFETY: index is inside the native ACL; output pointer lives here.
@@ -181,7 +200,7 @@ mod windows {
             );
             // SAFETY: successful GetAce returns an ACE with a valid header.
             let header = unsafe { &*ace.cast::<windows_sys::Win32::Security::ACE_HEADER>() };
-            if header.AceType == ACCESS_DENIED_ACE_TYPE as u8 {
+            if !secret && header.AceType == ACCESS_DENIED_ACE_TYPE as u8 {
                 continue;
             }
             ensure!(
@@ -192,7 +211,12 @@ mod windows {
             // SAFETY: native ACE type and minimum layout were checked above.
             let allowed = unsafe { &*ace.cast::<ACCESS_ALLOWED_ACE>() };
             let principal = sid_string(std::ptr::addr_of!(allowed.SidStart).cast_mut().cast())?;
-            if parent {
+            if secret {
+                ensure!(
+                    header.AceFlags == 0 && allowed.Mask != 0 && principal == user,
+                    "secret file has an inherited or foreign ACL entry"
+                );
+            } else if parent {
                 ensure!(
                     !crate::endpoint::foreign_write_grant(&principal, &user, allowed.Mask),
                     "parent grants foreign mutation"
@@ -208,6 +232,35 @@ mod windows {
         }
         Ok(())
     }
+}
+
+/// A Darwin extended ACL can grant access independently of the mode bits.
+#[cfg(target_os = "macos")]
+pub(crate) fn require_no_extended_acl(file: &File) -> Result<()> {
+    use std::{ffi::c_void, os::fd::AsRawFd};
+    unsafe extern "C" {
+        fn acl_get_fd(fd: libc::c_int) -> *mut c_void;
+        fn acl_free(acl: *mut c_void) -> libc::c_int;
+    }
+    // SAFETY: __error returns the calling thread's errno slot and the file
+    // remains open. Clear errno so only this lookup can report ENOENT.
+    let acl = unsafe {
+        *libc::__error() = 0;
+        acl_get_fd(file.as_raw_fd())
+    };
+    if acl.is_null() {
+        let error = std::io::Error::last_os_error();
+        ensure!(
+            error.raw_os_error() == Some(libc::ENOENT),
+            "cannot prove the absence of an extended ACL"
+        );
+        return Ok(());
+    }
+    // SAFETY: libSystem documents 1 as the special ACL removal sentinel.
+    if acl.addr() != 1 {
+        unsafe { acl_free(acl) };
+    }
+    anyhow::bail!("secret path has an extended ACL")
 }
 
 #[cfg(test)]

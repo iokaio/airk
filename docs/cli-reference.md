@@ -76,6 +76,7 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl library show`](#airkctl-library-show)
 - [`airkctl map`](#airkctl-map)
 - [`airkctl model-catalog`](#airkctl-model-catalog)
+- [`airkctl open`](#airkctl-open)
 - [`airkctl outline`](#airkctl-outline)
 - [`airkctl parse`](#airkctl-parse)
 - [`airkctl pause`](#airkctl-pause)
@@ -86,6 +87,7 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl related`](#airkctl-related)
 - [`airkctl relationships`](#airkctl-relationships)
 - [`airkctl resume`](#airkctl-resume)
+- [`airkctl rotate`](#airkctl-rotate)
 - [`airkctl scope`](#airkctl-scope)
 - [`airkctl scope default`](#airkctl-scope-default)
 - [`airkctl scope defaults`](#airkctl-scope-defaults)
@@ -196,6 +198,8 @@ AIRK command-line client: reaches the AIRK service through its local control end
 Usage: airkctl [OPTIONS] <COMMAND>
 
 Commands:
+  open           Open the AIRK project picker or a saved browser screen
+  rotate         Replace the browser HTTP access token and invalidate browser cookies
   feedback       Review and submit a public bug report, feature request or feedback
   workbench      Workbench evidence, indexing, records and terminal chat
   arbiter        Explicit optional model configuration, provisioning and recovery
@@ -3552,6 +3556,44 @@ Options:
           Print help
 ```
 
+## airkctl open
+
+```text
+Open the AIRK project picker or a saved browser screen
+
+Usage: airkctl open [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --path <PATH>
+          [default: /admin]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
 ## airkctl outline
 
 ```text
@@ -4131,6 +4173,41 @@ Options:
 Resume work paused with `pause`
 
 Usage: airkctl resume [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl rotate
+
+```text
+Replace the browser HTTP access token and invalidate browser cookies
+
+Usage: airkctl rotate [OPTIONS]
 
 Options:
       --output <OUTPUT>

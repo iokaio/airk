@@ -5,6 +5,25 @@ group G1 as the `airk-cli` module `ipc` and extracted as a crate in group G6,
 11 November 2026 ([split plan](../../docs/split/split-plan.md) §10.1–§10.2;
 [dependency inventory](../../docs/split/inventory/dependencies.md) A4).
 
+## Browser HTTP secret under Workbench decision 25
+
+`http_access` owns `<control>/http-1/access-token.json` (`airk.http-access-token/1`).
+Its closed JSON contains `schema`, `installation`, `user`, `namespace`,
+`generation` and a 64-character lowercase hexadecimal `token` generated from
+32 OS CSPRNG bytes. The limit is 1,024 bytes. Bind the record to the verified
+endpoint installation, user and namespace. Open its parent and leaf without
+following redirection and validate the actual file owner, permissions and link
+count before reading. Windows requires a protected DACL with one non-inherited
+allow entry for the current user. Unix requires mode `0600` in a `0700` directory.
+First start publishes without clobber. Explicit rotation serializes replacements
+and increments the record generation. Typed file refusals contain no secret.
+
+`tcp_peer` observes either end of the held loopback connection. An opener uses
+it to verify the listener account before sending a credential. Windows holds a
+process handle while repeating the socket lookup. Linux repeats the UID and
+inode observation from `/proc/net/tcp`. macOS repeats the libproc process, file
+descriptor and socket observation. Ambiguous or unavailable evidence fails closed.
+
 ## Purpose
 
 Combined ContextAction delivery extends private native validation with bounded

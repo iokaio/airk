@@ -297,13 +297,24 @@ impl Gateway {
     #[cfg(test)]
     async fn handle<B>(
         &self,
-        request: Request<B>,
+        mut request: Request<B>,
         canceled: CancellationToken,
     ) -> Response<OutputBody>
     where
         B: Body<Data = Bytes> + Send + 'static,
         B::Error: fmt::Display + Into<Box<dyn std::error::Error + Send + Sync>>,
     {
+        if request
+            .extensions()
+            .get::<crate::admin_plane::ConnectionPeer>()
+            .is_none()
+        {
+            request
+                .extensions_mut()
+                .insert(crate::admin_plane::ConnectionPeer::proven(
+                    airk_endpoint::admin_contract::PeerProof::SameUser,
+                ));
+        }
         self.handle_on_connection(
             request,
             canceled,
@@ -389,6 +400,13 @@ impl Gateway {
             "x-content-type-options",
             http::HeaderValue::from_static("nosniff"),
         );
+        parts
+            .headers
+            .insert("x-frame-options", http::HeaderValue::from_static("DENY"));
+        parts.headers.insert(
+            "cross-origin-resource-policy",
+            http::HeaderValue::from_static("same-origin"),
+        );
         cleanup.armed = false;
         Response::from_parts(
             parts,
@@ -427,6 +445,26 @@ impl Gateway {
         if request.headers().contains_key(http::header::ORIGIN) {
             return Err(error(StatusCode::FORBIDDEN, "origin_refused"));
         }
+        if !airk_endpoint::admin_contract::local::fetch_site_allowed(
+            request
+                .headers()
+                .get_all("sec-fetch-site")
+                .iter()
+                .map(http::HeaderValue::as_bytes),
+            true,
+        ) {
+            return Err(error(StatusCode::FORBIDDEN, "origin_refused"));
+        }
+        let peer = request
+            .extensions()
+            .get::<crate::admin_plane::ConnectionPeer>();
+        match peer {
+            Some(peer)
+                if peer.is_loopback()
+                    && peer.proof().await == airk_endpoint::admin_contract::PeerProof::SameUser => {
+            }
+            _ => return Err(error(StatusCode::FORBIDDEN, "peer_refused")),
+        }
         // The planes stay separate (L6): the exact admin cookie is refused
         // here, after the existing Host and `Origin` checks.
         let cookies: Vec<String> = request
@@ -435,7 +473,17 @@ impl Gateway {
             .iter()
             .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
             .collect();
-        if airk_endpoint::admin_contract::bearer_plane_cookie(&cookies).is_some() {
+        if airk_endpoint::admin_contract::bearer_plane_cookie(&cookies).is_some()
+            || cookies
+                .iter()
+                .flat_map(|line| line.split(';'))
+                .any(|value| {
+                    value
+                        .trim()
+                        .split_once('=')
+                        .is_some_and(|(name, _)| name == airk_ipc::http_access::COOKIE_NAME)
+                })
+        {
             return Err(error(StatusCode::FORBIDDEN, "cookie_on_bearer_plane"));
         }
         // U110: `/mcp` takes no credential. Any `Authorization` header is

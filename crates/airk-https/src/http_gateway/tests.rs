@@ -193,6 +193,7 @@ impl RemoteTools for Echo {
 }
 struct Fixture {
     _root: tempfile::TempDir,
+    endpoint: EndpointDescriptor,
     gateway: Gateway,
     token: String,
     checks: Arc<AtomicUsize>,
@@ -251,6 +252,7 @@ fn fixture(port: u16) -> anyhow::Result<Fixture> {
     )?;
     Ok(Fixture {
         _root: root,
+        endpoint,
         gateway,
         token,
         checks,
@@ -267,6 +269,68 @@ fn request(f: &Fixture, path: &str) -> Request<Full<Bytes>> {
         .body(Full::new(Bytes::from_static(b"{}")))
         .unwrap()
 }
+#[tokio::test]
+async fn tokenless_tool_http_refuses_foreign_peer_and_cross_site() -> anyhow::Result<()> {
+    use airk_endpoint::admin_contract::PeerProof;
+    let f = fixture(57421)?;
+    for (path, method) in [
+        ("/mcp", "GET"),
+        ("/api/v1/tools", "GET"),
+        ("/api/v1/tools/airk_search", "POST"),
+    ] {
+        for (peer, fetch_site, refusal_code) in [
+            (PeerProof::OtherUser, None, Some("peer_refused")),
+            (PeerProof::Unavailable, None, Some("peer_refused")),
+            (
+                PeerProof::SameUser,
+                Some("cross-site"),
+                Some("origin_refused"),
+            ),
+            (PeerProof::SameUser, None, None),
+        ] {
+            let mut request = request(&f, path);
+            *request.method_mut() = method.parse()?;
+            request.headers_mut().remove(http::header::AUTHORIZATION);
+            request
+                .extensions_mut()
+                .insert(crate::admin_plane::ConnectionPeer::proven(peer));
+            if let Some(fetch_site) = fetch_site {
+                request
+                    .headers_mut()
+                    .insert("sec-fetch-site", http::HeaderValue::from_static(fetch_site));
+            }
+            let response = f.gateway.handle(request, CancellationToken::new()).await;
+            println!(
+                "{}",
+                serde_json::json!({"route":path,"peer":peer,"fetch_site":fetch_site,"status":response.status().as_u16()})
+            );
+            assert_eq!(response.headers()["x-frame-options"], "DENY");
+            assert_eq!(
+                response.headers()["cross-origin-resource-policy"],
+                "same-origin"
+            );
+            assert!(
+                !response
+                    .headers()
+                    .contains_key("access-control-allow-origin")
+            );
+            if let Some(code) = refusal_code {
+                assert_eq!(response.status(), StatusCode::FORBIDDEN);
+                let body = response.into_body().collect().await?.to_bytes();
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(&body)?["error"]["code"],
+                    code
+                );
+            } else if path == "/mcp" {
+                assert_ne!(response.status(), StatusCode::FORBIDDEN);
+            } else {
+                assert_eq!(response.status(), StatusCode::OK);
+            }
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn every_request_revalidates_native_admission_before_reusing_its_session_context()
 -> anyhow::Result<()> {
@@ -429,6 +493,83 @@ async fn real_loopback_http_gateway_serves_tokenless_canonical_json_and_drains()
     Ok(())
 }
 
+#[tokio::test]
+async fn browser_launch_and_rotation_cross_real_loopback() -> anyhow::Result<()> {
+    use crate::admin_plane::AdminPlane;
+    use airk_ipc::http_access::{self, LaunchReply};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn request(
+        port: u16,
+        method: &str,
+        path: &str,
+        headers: &str,
+        body: &str,
+    ) -> anyhow::Result<String> {
+        let mut socket =
+            tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        let wire = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{headers}Connection: close\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        socket.write_all(wire.as_bytes()).await?;
+        let mut bytes = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), socket.read_to_end(&mut bytes)).await??;
+        Ok(String::from_utf8(bytes)?)
+    }
+
+    let held = BoundEndpoint::bind(None)?;
+    let port = held.port()?;
+    let f = fixture(port)?;
+    let root = f._root.path();
+    crate::local_ipc::prepare_root(&root.join("http-1"))?;
+    http_access::initialize(root, &f.endpoint)?;
+    let key = http_access::load(root, &f.endpoint)?;
+    f.gateway.set_admin(Arc::new(
+        AdminPlane::new(
+            Arc::new(|_| Box::pin(async { anyhow::bail!("unexpected dispatch") })),
+            f.endpoint.service_instance,
+        )
+        .with_browser_access(root.to_owned(), f.endpoint.clone()),
+    ));
+    let shutdown = CancellationToken::new();
+    let stop = shutdown.clone();
+    let gateway = f.gateway.clone();
+    let serve = tokio::spawn(async move { gateway.run(held, stop).await });
+
+    let client = async {
+        let bookmark = airk_endpoint::admin_contract::local::PROJECT_PICKER;
+        let body = serde_json::json!({"target":bookmark}).to_string();
+        let headers = format!("Origin: http://127.0.0.1:{port}\r\nX-AIRK-Request: 1\r\nAuthorization: Bearer {key}\r\nContent-Type: application/json\r\n");
+        let launched = request(port, "POST", http_access::LAUNCH_PATH, &headers, &body).await?;
+        anyhow::ensure!(launched.starts_with("HTTP/1.1 200"), "launch request refused");
+        anyhow::ensure!(!launched.contains(&key), "secret was returned in launch response");
+        let (_, reply) = launched.split_once("\r\n\r\n").context("launch response missing body")?;
+        let LaunchReply { proof } = serde_json::from_str(reply)?;
+        let entry = format!("{}?l={proof}", http_access::ENTER_PATH);
+        let entered = request(port, "GET", &entry, "Sec-Fetch-Site: none\r\n", "").await?;
+        anyhow::ensure!(entered.starts_with("HTTP/1.1 303"), "entry proof refused");
+        anyhow::ensure!(entered.contains(&format!("\r\nlocation: {bookmark}\r\n")), "entry did not redirect to clean bookmark");
+        anyhow::ensure!(!entered.contains(&key) && !entered.contains(&proof), "entry response disclosed a proof");
+        let cookie = entered.lines().find_map(|line| line.strip_prefix("set-cookie: "))
+            .and_then(|value| value.split_once(';')).context("cookie absent")?.0;
+        let cookie = format!("Cookie: {cookie}\r\nSec-Fetch-Site: same-origin\r\n");
+        let before_rotation = request(port, "GET", bookmark, &cookie, "").await?;
+        anyhow::ensure!(before_rotation.starts_with("HTTP/1.1 200"), "cookie was refused");
+        let replay = request(port, "GET", &entry, "", "").await?;
+        anyhow::ensure!(replay.starts_with("HTTP/1.1 401"), "used proof was admitted");
+        http_access::rotate(root, &f.endpoint)?;
+        let after_rotation = request(port, "GET", bookmark, &cookie, "").await?;
+        anyhow::ensure!(after_rotation.starts_with("HTTP/1.1 401"), "old cookie survived rotation");
+        anyhow::ensure!(after_rotation.contains("airk open --path"), "locked page omitted its open command");
+        println!("rotated_cookie: {}", after_rotation.lines().next().unwrap_or_default());
+        Ok::<_, anyhow::Error>(())
+    }.await;
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(5), serve).await???;
+    client
+}
+
 #[cfg(windows)]
 #[tokio::test]
 async fn admin_local_trust_admits_project_bookmarks_on_real_loopback() -> anyhow::Result<()> {
@@ -481,7 +622,7 @@ async fn admin_local_trust_admits_project_bookmarks_on_real_loopback() -> anyhow
                 ("", "")
             };
             let wire = format!(
-                "{method} {path} HTTP/1.1\r\nHost: {host}\r\n{origin}{headers}Connection: close\r\n\r\n{body}"
+                "{method} {path} HTTP/1.1\r\nHost: {host}\r\n{origin}{headers}X-AIRK-Request: 1\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\r\n{body}", crate::admin_plane::TEST_SECRET
             );
             socket.write_all(wire.as_bytes()).await?;
             let mut bytes = Vec::new();
@@ -694,13 +835,15 @@ async fn real_http_scope_refusal_preserves_fresh_403_and_fences_old_unsent_evide
         };
         // Use the actual native gateway dispatch to bind the old validated read
         // context, then hold its real result unsent before any socket write.
+        let mut old_request = request(&f, "/api/v1/tools/airk_search");
+        old_request
+            .extensions_mut()
+            .insert(crate::admin_plane::ConnectionPeer::proven(
+                airk_endpoint::admin_contract::PeerProof::SameUser,
+            ));
         let response = f
             .gateway
-            .handle_on_connection(
-                request(&f, "/api/v1/tools/airk_search"),
-                CancellationToken::new(),
-                delivery.clone(),
-            )
+            .handle_on_connection(old_request, CancellationToken::new(), delivery.clone())
             .await;
         assert_eq!(response.status(), StatusCode::OK);
         let old_body = response.into_body().collect().await?.to_bytes();
@@ -1709,7 +1852,12 @@ async fn a_live_http_connection_keeps_an_answer_open_past_120_seconds_to_its_res
 -> anyhow::Result<()> {
     let f = fixture(57443)?;
     let (server_socket, client_socket) = tokio::io::duplex(65536);
-    let server = tokio::spawn(f.gateway.clone().serve_accepted(server_socket, None));
+    let server = tokio::spawn(f.gateway.clone().serve_accepted(
+        server_socket,
+        Some(crate::admin_plane::ConnectionPeer::proven(
+            airk_endpoint::admin_contract::PeerProof::SameUser,
+        )),
+    ));
     let (mut sender, connection) =
         hyper::client::conn::http1::handshake(TokioIo::new(client_socket)).await?;
     let client = tokio::spawn(connection);

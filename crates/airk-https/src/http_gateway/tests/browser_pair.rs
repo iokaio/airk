@@ -181,11 +181,15 @@ async fn request(port: u16, path: &str, body: Option<Value>) -> anyhow::Result<S
         Some(body) => {
             let body = body.to_string();
             format!(
-                "POST {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                "POST {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nX-AIRK-Request: 1\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                crate::admin_plane::TEST_SECRET,
                 body.len()
             )
         }
-        None => format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"),
+        None => format!(
+            "GET {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\r\n",
+            crate::admin_plane::TEST_SECRET
+        ),
     };
     client.write_all(wire.as_bytes()).await?;
     let mut bytes = Vec::new();

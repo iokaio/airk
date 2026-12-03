@@ -174,7 +174,34 @@ fn open(
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn open(
+    cx: &mut Context,
+    selection: Selection,
+    project: Option<airk_core::index_catalog::QueryProjectId>,
+) -> u8 {
+    // The browser is independent of the optional native agent helper.
+    let Some(project) = project else {
+        return unavailable(
+            cx,
+            "workbench_project_required",
+            "Name a catalog project with --project.",
+        );
+    };
+    let root = match super::window_control(cx, &selection) {
+        Ok(root) => root,
+        Err(code) => return code,
+    };
+    let path = format!("/admin/spaces/{project}/workbench/compose");
+    match crate::admin::endpoint(&root, super::VERSION)
+        .and_then(|endpoint| crate::admin::open_path(&root, &endpoint, &path))
+    {
+        Ok(()) => 0,
+        Err(error) => super::fail(cx, &error),
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn open(_: &mut Context, _: Selection, _: Option<airk_core::index_catalog::QueryProjectId>) -> u8 {
     crate::workbench::open()
 }

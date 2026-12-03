@@ -475,6 +475,7 @@ dependencies = [
  "airk-core",
  "airk-process",
  "anyhow",
+ "getrandom 0.3.4",
  "libc",
  "serde",
  "serde_json",

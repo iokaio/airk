@@ -14,8 +14,8 @@ handler [`admin_plane`](../../../airk-https/src/admin_plane/CONTRACT.md).
 `POST /admin/api/v1/call/workbench.scoring_status` accepts the empty
 `ScoringStatusRequest` object after the loopback Host, exact Origin,
 same-account peer and standard JSON admission checks. This
-installation-wide management read uses no session cookie or CSRF token
-and does not renew a session. A successful I3 envelope retains the native
+installation-wide management read requires the browser cookie or a valid
+Bearer credential under decision 25. A successful I3 envelope retains the native
 `WorkbenchScoring` result with its `WorkbenchScoringStatus` payload.
 The operation row uses `admin_local_read` authorization. Scoring settings
 and acquisition writes require the authenticated private owner channel
@@ -23,7 +23,7 @@ under [decision 21](../../../../docs/Workbench-v2/decisions.md).
 
 ## Local trust under decision 20
 
-These routes use cookieless admission. Project turn subscriptions observe
+Decision 25 adds browser HTTP credentials to the transport checks below. Project turn subscriptions observe
 the helper registered to that project. Browser durable trail streaming
 remains unavailable until its record provider is admitted.
 
@@ -39,7 +39,9 @@ remains unavailable until its record provider is admitted.
   accepts POST with exactly that Origin and existing JSON bounds.
   Apply the same rule to non-browser HTTP clients. Refuse any present
   foreign, null, joined or repeated Origin. Refuse OPTIONS and upgrades.
-  Fetch Metadata, credentials and user-agent strings grant no authority.
+  If `Sec-Fetch-Site` is present, require one `same-origin` value on API
+  POSTs or one `same-origin` or `none` value for navigation and assets.
+  Every `/admin/api/v1/*` request also requires one `X-AIRK-Request: 1`.
 - Require verified same-account native peer proof for every served
   route. Require the retained process proof on scoped Workbench shells,
   operations and subscriptions. Refuse unavailable or mismatched proof
@@ -74,9 +76,16 @@ remains unavailable until its record provider is admitted.
   delivery witness. The stable native refusal codes and the accepted
   same-account risk are defined by the Admin plane.
   [Browser permission answers](../../../airk-https/src/admin_plane/CONTRACT.md#browser-permission-answers-under-decision-24)
-- Retire `/admin/launch`, exchange, logout, bootstrap and renewal
-  routes. Browser cookies, CSRF and page credentials create no
-  authority. Their browser-only DTOs and admission refusals are retired. Keep typed project,
+- Admitted requests carry a valid `airk_local` cookie or `Authorization: Bearer`.
+  Only Bearer can issue a launch proof at `POST /admin/api/v1/launch`.
+  Its closed request is `{ "target": "<shell path>" }` and its closed 200
+  response is `{ "proof": "<64 lowercase hex>" }`. `GET /admin/enter?l=<proof>`
+  consumes the proof once and returns 303 to the stored clean path. Both
+  responses use `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+  Failed browser navigation shows a 401 static page with `airk open` or the
+  exact bookmark command. API failures use the I3 refusal envelope.
+  The retired `/admin/launch`, logout, bootstrap, and renewal routes return 404.
+  Keep typed project,
   selection, event and mutation-recovery identities. They have exact
   native scope and resource custody. No ID authenticates a browser.
 
@@ -235,7 +244,7 @@ deadlines.
 
 - Leaf module: only serde, serde_json and schemars. It must not import any
   other module of this crate.
-- Incoming credential headers are redacted; HTTP issues no browser credentials.
+- Secret-bearing headers and entry URLs stay outside service logs and receipts. The entry exchange issues only a derived browser cookie.
 - Decisions take injected observations and an injected clock; no I/O.
 - Contract values change only with a reviewed fixture change. Fixture
   expectations are written by hand in the generator, never computed by it.

@@ -137,6 +137,8 @@ fn local_trust_cases() {
             target: case[1].as_str().unwrap(),
             host: &host,
             origin: &origin,
+            fetch_site: &[],
+            request_header: &["1".into()],
             peer: serde_json::from_value(case[4].clone()).unwrap(),
             loopback_connection: case[5].as_bool().unwrap(),
             origin_form: case[6].as_bool().unwrap(),

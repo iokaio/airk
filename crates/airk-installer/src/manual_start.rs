@@ -145,7 +145,18 @@ pub fn started(code: i32, stdout: &str, stderr: &str) -> Outcome {
     }
 }
 
-/// Any user-style arguments: nothing is started.
+/// Forward the browser entry commands through the verified lightweight client.
+pub fn browser_client(airk: &Path, arguments: &[std::ffi::OsString]) -> anyhow::Result<i32> {
+    let program = resolve_airkctl(airk, installed_pair(), cfg!(debug_assertions))
+        .map_err(anyhow::Error::msg)?;
+    Ok(airkctl(&program)
+        .args(arguments)
+        .status()?
+        .code()
+        .unwrap_or(1))
+}
+
+/// Any other user-style arguments: nothing is started.
 pub fn takes_no_commands(state: Option<&str>) -> Outcome {
     let state = match state {
         Some("running") => "The AIRK service is running.",
@@ -160,9 +171,13 @@ pub fn takes_no_commands(state: Option<&str>) -> Outcome {
     }
 }
 
+fn airkctl(program: &Path) -> Command {
+    Command::new(program)
+}
+
 /// Run the verified paired `airkctl` with `--output json` and `arguments`.
-fn airkctl(program: &Path, arguments: &[&str]) -> std::io::Result<(i32, String, String)> {
-    let output = Command::new(program)
+fn captured_airkctl(program: &Path, arguments: &[&str]) -> std::io::Result<(i32, String, String)> {
+    let output = airkctl(program)
         .args(["--output", "json"])
         .args(arguments)
         .stdin(Stdio::null())
@@ -191,7 +206,7 @@ pub fn run(airk: &Path, user_arguments: bool) -> Outcome {
         Err(_) if user_arguments => return takes_no_commands(None),
         Err(message) => return Outcome { message, code: 1 },
     };
-    let status = airkctl(&program, &["service", "status"]);
+    let status = captured_airkctl(&program, &["service", "status"]);
     let status = match status {
         Ok((_, stdout, _)) => serde_json::from_str::<Value>(stdout.trim()).ok(),
         Err(error) if user_arguments => {
@@ -209,7 +224,7 @@ pub fn run(airk: &Path, user_arguments: bool) -> Outcome {
     if let Some(health) = status.as_ref().and_then(running_health) {
         return already_running(health);
     }
-    match airkctl(&program, &["service", "start"]) {
+    match captured_airkctl(&program, &["service", "start"]) {
         Ok((code, stdout, stderr)) => started(code, &stdout, &stderr),
         Err(error) => missing(&program, &error),
     }

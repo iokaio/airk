@@ -348,7 +348,7 @@ impl Drop for AgentParitySession {
 }
 
 #[tokio::test]
-async fn cookieless_scoring_status_matches_the_owner_channel() -> Result<()> {
+async fn bearer_scoring_status_matches_the_owner_channel() -> Result<()> {
     use airk_core::workbench_scoring::Request;
     use bytes::Bytes;
     use http_body_util::{BodyExt, Full};
@@ -374,6 +374,8 @@ async fn cookieless_scoring_status_matches_the_owner_channel() -> Result<()> {
     assert!(scoring.ordinary_retrieval);
 
     let listener = http::HttpMcpSession::start(&fixture.control, http::Scope::none())?;
+    let token = airk_ipc::http_access::load(&fixture.control, &listener.endpoint)?;
+    let bearer = format!("Bearer {token}");
     let port = listener.endpoint.url.port();
     let address = (std::net::Ipv4Addr::LOCALHOST, port);
     let host = format!("127.0.0.1:{port}");
@@ -392,6 +394,8 @@ async fn cookieless_scoring_status_matches_the_owner_channel() -> Result<()> {
         let request = hyper::Request::post("/admin/api/v1/call/workbench.scoring_status")
             .header("host", &host)
             .header("origin", &origin)
+            .header("authorization", &bearer)
+            .header("x-airk-request", "1")
             .header("content-type", "application/json")
             .body(Full::new(Bytes::from_static(body.as_bytes())))?;
         let response = client.send_request(request).await?;

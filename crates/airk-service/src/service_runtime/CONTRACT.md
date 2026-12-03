@@ -206,7 +206,11 @@ and `worker_start_during_a_census_fence_is_admission_pending`.
 ## The local agent session only (23 November 2026, local trust plan B, change-log entry 68)
 
 - Startup never opens or creates the credential ledger
-  (`http-1/credentials.json`); the HTTPS owner holds no credential store.
+  (`http-1/credentials.json`). Workbench decision 25 adds the separate
+  `http-1/access-token.json` record before the browser listener is published.
+  The HTTP Admin adapter reopens that private file for admission so explicit
+  rotation revokes cookies and grants during the next request. MCP uses same-account
+  native TCP peer proof and retains its tokenless agent session.
   On upgrade, before the folder is prepared, it deletes a retired ledger and
   its `credential-<id>.token` files, exact names inside `http-1` only, never
   following links, and the folder itself if it is then empty

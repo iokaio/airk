@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Open or print the bookmark for an AIRK Admin space.
+mod launch;
+
 use crate::contract::{ErrorLine, ExitClass};
 use airk_core::{
     index_catalog::QueryProjectId,
     service::{ControlMethod, ControlResponse},
+    service_http::EndpointDescriptor,
 };
 use std::{ffi::OsString, path::Path};
 
@@ -26,12 +29,12 @@ fn failed(code: &str, message: &str) -> ErrorLine {
     ErrorLine::new(ExitClass::Refused, code, false, message)
 }
 
-fn bookmark(port: u16, project: Option<QueryProjectId>, page: Option<&str>) -> String {
+fn bookmark(project: Option<QueryProjectId>, page: Option<&str>) -> String {
     let space = project.map_or_else(|| "service".to_owned(), |id| id.to_string());
     let screen = page
         .filter(|page| PAGES.contains(page))
         .unwrap_or("index-library");
-    format!("http://127.0.0.1:{port}/admin/spaces/{space}/manage/{screen}")
+    format!("/admin/spaces/{space}/manage/{screen}")
 }
 
 /// Resolve the current loopback listener over private native control.
@@ -41,10 +44,18 @@ pub fn url(
     project: Option<QueryProjectId>,
     page: Option<&str>,
 ) -> Result<String, ErrorLine> {
+    let port = endpoint(control, version)?.url.port();
+    Ok(format!(
+        "http://127.0.0.1:{port}{}",
+        bookmark(project, page)
+    ))
+}
+
+pub(crate) fn endpoint(control: &Path, version: &str) -> Result<EndpointDescriptor, ErrorLine> {
     match crate::service::request(control, ControlMethod::HttpEndpoint, version)? {
         ControlResponse::HttpEndpoint {
             endpoint: Some(endpoint),
-        } if endpoint.validate().is_ok() => Ok(bookmark(endpoint.url.port(), project, page)),
+        } if endpoint.validate().is_ok() => Ok(*endpoint),
         ControlResponse::HttpEndpoint { .. } => Err(failed(
             "admin_listener_unavailable",
             "the AIRK loopback listener is unavailable",
@@ -76,23 +87,45 @@ pub fn local_desktop(
 }
 
 /// Open a validated local bookmark with the desktop's default handler.
-pub(crate) fn browse(path: &Path) -> Result<(), ErrorLine> {
-    #[cfg(windows)]
-    let mut command = {
-        let mut command = std::process::Command::new("cmd");
-        command.args(["/C", "start", ""]).arg(path);
-        command
+#[cfg(windows)]
+fn browse(url: &str) -> Result<(), ErrorLine> {
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let url: Vec<u16> = url.encode_utf16().chain([0]).collect();
+    let verb: Vec<u16> = "open".encode_utf16().chain([0]).collect();
+    // SAFETY: the URL and verb are NUL-terminated. Null optional arguments
+    // select the current desktop and default URL handler.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            url.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
     };
+    if result as isize > 32 {
+        Ok(())
+    } else {
+        Err(failed(
+            "admin_open_failed",
+            "The desktop could not open AIRK.",
+        ))
+    }
+}
+
+#[cfg(unix)]
+fn browse(url: &str) -> Result<(), ErrorLine> {
     #[cfg(target_os = "macos")]
     let mut command = {
         let mut command = std::process::Command::new("open");
-        command.arg(path);
+        command.arg(url);
         command
     };
     #[cfg(all(unix, not(target_os = "macos")))]
     let mut command = {
         let mut command = std::process::Command::new("xdg-open");
-        command.arg(path);
+        command.arg(url);
         command
     };
     let status = command
@@ -100,12 +133,7 @@ pub(crate) fn browse(path: &Path) -> Result<(), ErrorLine> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .map_err(|error| {
-            failed(
-                "admin_open_failed",
-                &format!("the browser could not be started: {error}"),
-            )
-        })?;
+        .map_err(|_| failed("admin_open_failed", "The browser could not be started."))?;
     if status.success() {
         Ok(())
     } else {
@@ -123,11 +151,27 @@ pub fn open(
     project: Option<QueryProjectId>,
     page: Option<&str>,
 ) -> Result<(), ErrorLine> {
+    open_path(
+        control,
+        &endpoint(control, version)?,
+        &bookmark(project, page),
+    )
+}
+
+pub(crate) fn open_path(
+    control: &Path,
+    endpoint: &EndpointDescriptor,
+    path: &str,
+) -> Result<(), ErrorLine> {
     local_desktop(
         |name| std::env::var_os(name),
         cfg!(all(unix, not(target_os = "macos"))),
     )?;
-    browse(Path::new(&url(control, version, project, page)?))
+    browse(&launch::url(control, endpoint, path)?)
+}
+
+pub(crate) fn rotate(control: &Path, version: &str) -> Result<(), ErrorLine> {
+    airk_ipc::http_access::rotate(control, &endpoint(control, version)?).map_err(launch::failure)
 }
 
 #[cfg(test)]
@@ -137,13 +181,13 @@ mod tests {
     #[test]
     fn admin_bookmarks_name_the_service_or_explicit_project() {
         assert_eq!(
-            bookmark(41234, None, None),
-            "http://127.0.0.1:41234/admin/spaces/service/manage/index-library"
+            bookmark(None, None),
+            "/admin/spaces/service/manage/index-library"
         );
         let project: QueryProjectId = "prj_11111111111111111111111111111111".parse().unwrap();
         assert_eq!(
-            bookmark(41234, Some(project), Some("overview")),
-            "http://127.0.0.1:41234/admin/spaces/prj_11111111111111111111111111111111/manage/overview"
+            bookmark(Some(project), Some("overview")),
+            "/admin/spaces/prj_11111111111111111111111111111111/manage/overview"
         );
     }
 

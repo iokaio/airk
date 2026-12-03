@@ -223,6 +223,8 @@ fn table_parsers_find_the_peer_end_of_the_connection() {
         Some(1000)
     );
     assert_eq!(peer::linux_peer_uid(&proc_table, other, server), None);
+    let unowned = proc_table.replace("1001        0 2 1", "0        0 0 1");
+    assert_eq!(peer::linux_peer_uid(&unowned, client, server), None);
 }
 
 #[test]
@@ -260,7 +262,13 @@ fn request(
     headers: &[(&str, &str)],
     body: &str,
 ) -> Request<Full<Bytes>> {
-    let mut builder = Request::builder().method(method).uri(target);
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(target)
+        .header("x-airk-request", "1");
+    if !headers.iter().any(|(name, _)| *name == "authorization") {
+        builder = builder.header("authorization", format!("Bearer {TEST_SECRET}"));
+    }
     for (name, value) in headers {
         builder = builder.header(*name, *value);
     }
@@ -342,7 +350,7 @@ fn private_slot(plane: &AdminPlane) -> (String, String) {
 struct PrivateSlot(String, String);
 
 #[tokio::test]
-async fn static_routes_need_no_session_and_carry_the_contract_headers() {
+async fn static_routes_require_a_local_credential_and_carry_the_contract_headers() {
     let (plane, _) = plane(1);
     let (status, _, refusal) = answer(
         &plane,
@@ -421,7 +429,7 @@ async fn static_routes_need_no_session_and_carry_the_contract_headers() {
     )
     .await;
     assert_eq!((status, code_of(&body).as_str()), (404, "admin_not_found"));
-    // Planes stay separate: a bearer is refused even on a static route.
+    // Static routes refuse the wrong Bearer credential.
     let (status, _, body) = answer(
         &plane,
         request("GET", "/admin/", &[HOST, ("authorization", "Bearer x")], ""),

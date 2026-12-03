@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Same-account loopback Admin HTTP and private native Admin dispatch.
+mod access;
 mod assets;
 mod confirm;
 mod events;
@@ -13,6 +14,8 @@ mod secrets;
 mod tests;
 mod workbench;
 
+#[cfg(test)]
+pub(crate) use access::TEST_SECRET;
 /// The embedded admin bundle's I4 digests `(inventory, bundle)` (split Phase 7).
 pub use assets::digests as embedded_asset_digests;
 pub use local::{BrowserCatalog, BrowserWorkbench};
@@ -136,6 +139,7 @@ impl Drop for AdminRequestPermit {
 }
 
 /// The admin plane of one service instance. Request custody lives in memory.
+#[derive(Clone)]
 pub struct AdminPlane {
     dispatch: Dispatch,
     instance: Incarnation,
@@ -150,6 +154,7 @@ pub struct AdminPlane {
     selection: Option<SelectionAuthority>,
     /// Without it a search under an A2 grant answers `not_yet_served`.
     selection_reader: Option<SelectionReader>,
+    browser_access: access::BrowserAccess,
     browser_catalog: Option<BrowserCatalog>,
     browser_workbench: Option<BrowserWorkbench>,
     browser_event_source: Option<BrowserEventSource>,
@@ -296,6 +301,7 @@ impl AdminPlane {
             scope_check: None,
             selection: None,
             selection_reader: None,
+            browser_access: access::BrowserAccess::default(),
             browser_catalog: None,
             browser_workbench: None,
             browser_event_source: None,
@@ -317,21 +323,8 @@ impl AdminPlane {
         parent: airk_mcp::read_attempt::ReadAttemptContext,
     ) -> Self {
         Self {
-            dispatch: self.dispatch.clone(),
-            instance: self.instance,
-            clock: self.clock.clone(),
-            random: self.random.clone(),
-            secrets: self.secrets.clone(),
-            native: self.native.clone(),
-            native_admission: self.native_admission.clone(),
-            scope_check: self.scope_check.clone(),
-            selection: self.selection.clone(),
-            selection_reader: self.selection_reader.clone(),
-            browser_catalog: self.browser_catalog.clone(),
-            browser_workbench: self.browser_workbench.clone(),
-            browser_event_source: self.browser_event_source.clone(),
-            delivery_guard_factory: self.delivery_guard_factory.clone(),
             read_parent: Some(parent),
+            ..self.clone()
         }
     }
 
@@ -393,11 +386,6 @@ impl AdminPlane {
             .uri()
             .path_and_query()
             .map_or_else(String::new, |target| target.as_str().to_owned());
-        if target.starts_with("/admin/spaces/") || target.starts_with("/admin/api/v1/spaces/") {
-            return self
-                .handle_project(request, peer.as_ref(), port, draining)
-                .await;
-        }
         // Admission applies to static routes too. The TCP observation is
         // cached per accepted connection.
         let proof = match &peer {
@@ -409,18 +397,60 @@ impl AdminPlane {
             contract::PathMatch::Route { route } => Some(route),
             _ => None,
         };
-        let request_transport = local::transport_facts(&facts, request.uri(), peer.as_ref());
-        if let Err(code) =
-            contract::local::admit_transport(&request_transport, route.as_ref().map(Route::is_api))
-        {
+        let scoped = contract::local::route(&facts.target);
+        let launch = facts.target == airk_ipc::http_access::LAUNCH_PATH;
+        let enter = request.uri().path() == airk_ipc::http_access::ENTER_PATH;
+        let is_api = if launch || enter {
+            Some(launch)
+        } else {
+            scoped
+                .as_ref()
+                .map(contract::local::LocalRoute::is_api)
+                .or_else(|| route.as_ref().map(Route::is_api))
+        };
+        let transport = local::transport_facts(&facts, request.uri(), peer.as_ref());
+        if let Err(code) = contract::local::admit_transport(&transport, is_api) {
             return refusal(code);
+        }
+        let secret = match self.browser_access.secret().await {
+            Ok(secret) => secret,
+            Err(code) => return refusal(code),
+        };
+        if enter {
+            return self.browser_access.enter(request.uri(), &secret);
+        }
+        let credential = access::credential(request.headers(), &secret);
+        if launch {
+            return if draining {
+                refusal(AdminCode::ServiceDraining)
+            } else if credential == Ok(access::Credential::Bearer) {
+                self.browser_access
+                    .launch(request.into_body(), &secret)
+                    .await
+            } else {
+                refusal(AdminCode::AdminBearerRefused)
+            };
+        }
+        if let Err(code) = credential {
+            return if !request.headers().contains_key(http::header::AUTHORIZATION)
+                && access::is_bookmark(&facts.target)
+            {
+                access::locked(&facts.target)
+            } else {
+                refusal(code)
+            };
+        }
+        if facts.target.starts_with("/admin/spaces/")
+            || facts.target.starts_with("/admin/api/v1/spaces/")
+        {
+            let (Some(peer), Some(scoped)) = (peer.as_ref(), scoped) else {
+                return refusal(AdminCode::AdminPeerRefused);
+            };
+            return self.handle_project(request, peer, scoped, draining).await;
         }
         let Some(route) = route else {
             return refusal(AdminCode::AdminNotFound);
         };
-        if facts.authorization > 0 {
-            return refusal(AdminCode::AdminBearerRefused);
-        }
         if draining && route.is_api() {
             return refusal(AdminCode::ServiceDraining);
         }
@@ -1321,10 +1351,6 @@ fn values(headers: &HeaderMap, name: &'static str) -> Vec<String> {
         .collect()
 }
 
-fn count(headers: &HeaderMap, name: &'static str) -> u32 {
-    u32::try_from(headers.get_all(name).iter().count()).unwrap_or(u32::MAX)
-}
-
 struct RequestFacts {
     listener_port: u16,
     method: String,
@@ -1334,7 +1360,8 @@ struct RequestFacts {
     content_type: Vec<String>,
     content_length: Option<u64>,
     upgrade: bool,
-    authorization: u32,
+    fetch_site: Vec<String>,
+    request_header: Vec<String>,
     peer: PeerProof,
 }
 
@@ -1364,7 +1391,8 @@ fn request_facts<B>(
         content_type: values(headers, "content-type"),
         content_length,
         upgrade,
-        authorization: count(headers, "authorization"),
+        fetch_site: values(headers, "sec-fetch-site"),
+        request_header: values(headers, "x-airk-request"),
         peer,
     }
 }

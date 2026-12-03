@@ -345,6 +345,7 @@ impl AdminPlane {
             scope_check: self.scope_check.clone(),
             selection: self.selection.clone(),
             selection_reader,
+            browser_access: Default::default(),
             browser_catalog: None,
             browser_workbench: None,
             browser_event_source: None,

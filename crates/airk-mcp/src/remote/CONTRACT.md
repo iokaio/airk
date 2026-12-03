@@ -1,9 +1,12 @@
 # Authenticated HTTP read sessions
 
 Owner: `airk-mcp::remote::http` (`HttpReadService`, `BoundedSessions`). The
-loopback HTTP gateway (`airk-https` `http_gateway.rs`; plain TCP since local
-trust plan C, its only allowed browser origin `http://127.0.0.1:<port>`)
-admits every request,
+loopback HTTP gateway (`airk-https` `http_gateway.rs`) admits every request.
+Under Workbench decision 25 it requires same-account TCP peer proof on `/mcp`
+and `/api/v1/tools*` while retaining the tokenless agent session. The gateway
+rejects Origin and permits `Sec-Fetch-Site` only when absent, `same-origin` or
+`none`. It sends `X-Frame-Options: DENY` and `Cross-Origin-Resource-Policy: same-origin`.
+The gateway
 mints the transport read-attempt context and bounds each response stream with
 its `OutputBody` (32 MiB output budget, 120 s or, for a call marked an Answer,
 Answer's ceiling).

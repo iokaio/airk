@@ -214,21 +214,25 @@ export async function callProject(project: string, operation: ProjectOperation, 
   return currentSession() === session ? result : { kind: 'no_session' };
 }
 
+export function sendBrowserPost(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
+  return fetch(path, {
+    method: 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    redirect: 'error',
+    referrerPolicy: 'no-referrer',
+    headers: { 'Content-Type': 'application/json', 'X-AIRK-Request': '1' },
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
+  });
+}
+
 async function postBrowser(path: string, body: unknown, acknowledgment = false): Promise<CallResult> {
   let response: Response;
   const controller = acknowledgment ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), 15_000) : null;
   try {
-    response = await fetch(path, {
-      method: 'POST',
-      credentials: 'omit',
-      cache: 'no-store',
-      redirect: 'error',
-      referrerPolicy: 'no-referrer',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      ...(controller ? { signal: controller.signal } : {}),
-    });
+    response = await sendBrowserPost(path, body, controller?.signal);
   } catch {
     if (timer !== null) clearTimeout(timer);
     return { kind: 'transport', status: null, message: NOT_RUNNING };

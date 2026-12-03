@@ -174,6 +174,11 @@ out of ordinary logs, including rejection, timeout and teardown paths.
 
 ## Page lease and process lifetime
 
+For browser Workbench open, the CLI obtains its one-use entry proof through
+Bearer admission on the verified loopback listener. The browser exchanges it at
+`/admin/enter` and lands on the project compose route. Agent helper ownership
+continues on the retained private service connection where the native helper is supported.
+
 The bridge proves its live same-human native peer and launcher before it can
 bind the host. For a browser, 1E uses the existing Admin session and
 anti-forgery checks and the platform peer observer. It binds a separate

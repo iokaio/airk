@@ -3,6 +3,7 @@ import type {
   BrowserTurnAddress, WorkbenchEventStreamRequest, WorkbenchOwnerEvent, WorkbenchTurnSnapshot,
 } from '../../contracts-gen/i3';
 import { fields } from '../../ui/src/workbench/search';
+import { sendBrowserPost } from './api';
 import { projectId } from './browserRoutes';
 import { currentSession } from './session';
 
@@ -96,10 +97,7 @@ export async function streamTurn(
   const request: WorkbenchEventStreamRequest = {
     workbench: { scope: { kind: 'turn', conversation_id: address.conversation_id, click_id: address.click_id }, start_at: 'retained' },
   };
-  const response = await fetch('/admin/api/v1/spaces/' + project + '/events', {
-    method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
-    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request), signal,
-  });
+  const response = await sendBrowserPost('/admin/api/v1/spaces/' + project + '/events', request, signal);
   if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('application/x-ndjson')) {
     throw Error('Live replies are unavailable. Check the current turn status.');
   }
