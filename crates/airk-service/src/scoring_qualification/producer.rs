@@ -3,6 +3,13 @@
 
 mod artifacts;
 mod evidence;
+#[cfg(any(
+    test,
+    all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows")
+))]
+mod quality;
+#[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+pub(crate) mod resident;
 
 use super::image::HeldFile;
 use airk_core::{
@@ -75,6 +82,24 @@ struct Admission {
     source_tree: String,
     target: Target,
     files: BTreeMap<String, FilePin>,
+}
+
+impl ReleaseLock {
+    fn validate(&self, invocation: &Invocation, catalog: Sha256Digest) -> Result<()> {
+        ensure!(
+            self.schema == RELEASE_LOCK_SCHEMA
+                && self.release_qualification
+                && self.target == Target::WindowsX64
+                && self.release_tag == concat!("v", env!("CARGO_PKG_VERSION"))
+                && self.source_commit == invocation.source_commit
+                && self.source_tree == invocation.source_tree
+                && self.catalog_sha256 == catalog
+                && invocation.run_id > 0
+                && invocation.run_attempt > 0,
+            "invalid or stale scoring release lock"
+        );
+        Ok(())
+    }
 }
 
 fn read(root: &OpenedDirectory, path: &str) -> Result<Vec<u8>> {
@@ -158,17 +183,10 @@ pub fn produce_windows(
         "scoring release lock differs from independent review pin"
     );
     let lock: ReleaseLock = serde_json::from_slice(&lock_bytes)?;
+    lock.validate(&invocation, pins.catalog)?;
     ensure!(
-        lock.schema == RELEASE_LOCK_SCHEMA
-            && lock.release_qualification
-            && lock.target == admission.target
-            && lock.release_tag == admission.release_tag
-            && lock.source_commit == invocation.source_commit
-            && lock.source_tree == invocation.source_tree
-            && lock.catalog_sha256 == pins.catalog
-            && lock.export_cuda == pin(&cuda)
-            && lock.export_d3d12 == pin(&webgpu),
-        "invalid or stale scoring release lock or export receipt"
+        lock.export_cuda == pin(&cuda) && lock.export_d3d12 == pin(&webgpu),
+        "export receipt differs from the reviewed scoring release lock"
     );
     let catalog = Catalog::decode(&catalog_bytes)?;
     artifacts::verify_release_parts(&catalog)?;
@@ -192,6 +210,7 @@ pub fn produce_windows(
         &install_bytes,
         &binding,
         &lock,
+        false,
     )?;
     let dispositions = windows.validate(&binding, pins.signing, &catalog, &lock)?;
 

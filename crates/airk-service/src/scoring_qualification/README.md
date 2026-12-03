@@ -85,8 +85,9 @@ EVIDENCE contains the native qualification inputs and independently reviewed rel
 The lock uses airk.workbench.scoring-release-lock/1 and requires
 release_qualification=true. The Rust ReleaseLock declaration owns the schema.
 It binds Windows target, release version and source, the catalog, build source
-digest, static ORT lock, and digest of the compact static_ort receipt object
-with map keys in lexical order. The lock pins both raw export receipts, the
+digest, the checked-in static ORT lock and the sealed Windows provider build
+receipt digest from the four-field static_ort receipt. The build receipt
+also binds the approved scoring-runtime.json and its aggregate link closure. The lock pins both raw export receipts, the
 frozen suite, publisher reference, review, native tolerances and comparison
 policy. The catalog digest binds every allowed ordered part. The producer
 refuses a shared release URL with conflicting pins. Local graph filenames
@@ -120,3 +121,30 @@ can resolve an authenticated profile only for an exact observed adapter and
 driver under the current backend policy. Production acquisition and
 presentation still need the actual resident scorer, installer wiring and
 reviewed workbench evidence.
+
+## Windows resident qualification entry
+
+The Windows candidate feature registers --workbench-scoring-qualification in
+the native service executable. The command takes --signed-dir, --input-dir,
+--scratch-dir, --output, --signing-sha256, --build-sha256, --catalog-sha256,
+--release-lock-sha256, --source-commit, --source-tree, --run-id and
+--run-attempt. The output basename is windows-evidence.json. The Python
+wrapper generates admission.json after reading a successful service receipt.
+
+Native admission holds the present Windows image and the paired client.
+It checks their reported release identities and offline Authenticode trust.
+It also holds and hashes the installed provider closure and the independently
+pinned review inputs. The copied catalog must match the catalog bytes
+compiled into the current image.
+
+The input codec in producer/quality.rs defines the bounded case and reference
+records. It requires exactly identified Search and Screen context cases for
+ServiceWire, askthefiles and munarium. The FP16 ranking must cover exactly the
+frozen original candidates, and ordinary and reference context selections
+must preserve required passages within the frozen byte budget.
+
+The current implementation stops after admission, case and provider checks
+with scoring_native_suite_unavailable. The native inference observations,
+max-input resource run, foreground/control and cancellation observations
+must come from the resident scorer and service owners. The command leaves
+windows-evidence.json absent until the complete suite can be measured.

@@ -171,6 +171,14 @@ fn error_line(error: &anyhow::Error) -> String {
 }
 fn run_cli() -> Result<()> {
     #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--workbench-scoring-qualification"))
+    {
+        return airk_service::windows_scoring_candidate::run_qualification(
+            std::env::args_os().skip(1),
+        );
+    }
+    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
     if std::env::args_os()
         .skip(1)
         .eq(["--verify-workbench-scoring-runtime"])

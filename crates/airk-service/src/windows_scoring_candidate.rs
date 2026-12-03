@@ -34,3 +34,8 @@ pub fn verify_runtime() -> Result<serde_json::Value> {
     );
     Ok(serde_json::json!({ "catalog_sha256": raw_digest(CATALOG) }))
 }
+
+/// One-shot staging qualification in the exact service executable.
+pub fn run_qualification(argv: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()> {
+    crate::scoring_qualification::producer::resident::execute(CATALOG, argv)
+}

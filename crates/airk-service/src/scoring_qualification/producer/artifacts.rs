@@ -21,6 +21,7 @@ use std::{
 };
 
 const METADATA: &str = "runtime/airk-runtime.json";
+const SCORING_RUNTIME: &str = "runtime/scoring-runtime.json";
 const SIGNER_POLICY: &str = include_str!("../../../../../scripts/signing-identity.json");
 const COMPILER_LOCK: &[u8] = include_bytes!("../../../../../Cargo.lock");
 const SOURCE_LOCK: &str =
@@ -90,6 +91,16 @@ struct Source {
     files: u64,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WindowsScoringRuntime {
+    schema: String,
+    sealed_sha256: Sha256Digest,
+    provider_build_sha256: Sha256Digest,
+    catalog_sha256: Sha256Digest,
+    files: BTreeMap<String, FilePin>,
+}
+
 fn valid_digest(value: &Value) -> bool {
     value
         .as_str()
@@ -120,7 +131,10 @@ fn safe_imports(imports: &Map<String, Value>) -> bool {
             })
 }
 
-pub(super) struct Pair([(PathBuf, HeldFile); 2]);
+pub(super) struct Pair {
+    images: [(PathBuf, HeldFile); 2],
+    provider_files: Vec<(PathBuf, HeldFile)>,
+}
 
 impl Pair {
     pub(super) fn verify(
@@ -130,6 +144,7 @@ impl Pair {
         install: &[u8],
         binding: &PackageBinding,
         review: &ReleaseLock,
+        running: bool,
     ) -> Result<Self> {
         let signing: Signing = serde_json::from_slice(signing)?;
         let install_sha256 = raw_digest(install);
@@ -138,6 +153,9 @@ impl Pair {
         let build: Build = serde_json::from_slice(build)?;
         let metadata_bytes = read(root, METADATA)?;
         let metadata = SplitRuntimeMetadata::decode(&metadata_bytes)?;
+        let scoring_runtime_bytes = read(root, SCORING_RUNTIME)?;
+        let scoring_runtime: WindowsScoringRuntime =
+            serde_json::from_slice(&scoring_runtime_bytes)?;
         let version = binding
             .release_tag
             .strip_prefix('v')
@@ -166,26 +184,19 @@ impl Pair {
                     .any(|line| line == "host: x86_64-pc-windows-msvc")
                 && build.rustc.len() <= 16_384
                 && review.static_ort_lock_sha256 == raw_digest(STATIC_ORT_LOCK)
-                && review.static_ort_receipt_sha256
-                    == raw_digest(&serde_json::to_vec(&build.static_ort)?)
-                && build.static_ort.len() == 6
-                && build.static_ort.get("target") == Some(&json!(Target::WindowsX64))
-                && [
-                    "build_receipt_sha256",
-                    "static_link_closure_sha256",
-                    "verified_inputs_sha256"
-                ]
-                .into_iter()
-                .all(|name| build.static_ort.get(name).is_some_and(valid_digest))
-                && [
-                    "static_link_supplement_sha256",
-                    "static_link_recovery_sha256"
-                ]
-                .into_iter()
-                .all(|name| build
-                    .static_ort
-                    .get(name)
-                    .is_some_and(|value| value.is_null() || valid_digest(value)))
+                && scoring_runtime.schema == "airk.workbench.windows-runtime/1"
+                && scoring_runtime.catalog_sha256 == binding.catalog_sha256
+                && scoring_runtime.provider_build_sha256 == review.static_ort_receipt_sha256
+                && nonzero(scoring_runtime.provider_build_sha256)
+                && nonzero(scoring_runtime.sealed_sha256)
+                && json!({
+                    "target": Target::WindowsX64,
+                    "build_receipt_sha256": scoring_runtime.provider_build_sha256,
+                    "static_link_closure_sha256": scoring_runtime.sealed_sha256,
+                    "verified_inputs_sha256": raw_digest(&scoring_runtime_bytes),
+                })
+                .as_object()
+                    == Some(&build.static_ort)
                 && safe_imports(&build.static_imports)
                 && safe_imports(&build.airkctl_static_imports)
                 && build.airkctl_static_imports.get("inference_symbols") == Some(&json!(false))
@@ -225,6 +236,13 @@ impl Pair {
         ensure!(
             inventory("airk-build.json", binding.build_sha256)
                 && inventory("airk-runtime.json", raw_digest(&metadata_bytes))
+                && inventory("scoring-runtime.json", raw_digest(&scoring_runtime_bytes))
+                && !scoring_runtime.files.is_empty()
+                && scoring_runtime.files.len() <= 128
+                && scoring_runtime
+                    .files
+                    .iter()
+                    .all(|(path, pin)| { pin.validate().is_ok() && inventory(path, pin.sha256) })
                 && inventory(service, binding.service.sha256)
                 && inventory(client, binding.client.sha256)
                 && metadata.airk_sha256 == binding.service.sha256
@@ -252,7 +270,7 @@ impl Pair {
             "profile": windows["artifact_signing"]["certificate_profile"],
             "publisher": windows["publisher"],
         });
-        let hold = |name: &str, expected: &FilePin| -> Result<_> {
+        let hold = |name: &str, expected: &FilePin, running: bool| -> Result<_> {
             let component = signing
                 .components
                 .get(name)
@@ -284,18 +302,52 @@ impl Pair {
             );
             let path = Path::new("runtime").join(name);
             let mut file = HeldFile::open(root, &path, true)?;
-            file.authenticate(expected, false)?;
+            file.authenticate(expected, running)?;
             Ok((path, file))
         };
-        Ok(Self([
-            hold(service, &binding.service)?,
-            hold(client, &binding.client)?,
-        ]))
+        let images = [
+            hold(service, &binding.service, running)?,
+            hold(client, &binding.client, false)?,
+        ];
+        let mut provider_files = Vec::new();
+        if running {
+            let manifest = PathBuf::from(SCORING_RUNTIME);
+            let mut open = HeldFile::open(root, &manifest, false)?;
+            open.authenticate(&super::pin(&scoring_runtime_bytes), false)?;
+            provider_files.push((manifest, open));
+            for (name, pin) in &scoring_runtime.files {
+                let path = Path::new("runtime").join(name);
+                ensure!(
+                    !Path::new(name).is_absolute()
+                        && Path::new(name)
+                            .components()
+                            .all(|component| matches!(component, std::path::Component::Normal(_))),
+                    "scoring provider path is outside the held runtime"
+                );
+                let mut file = HeldFile::open(root, &path, false)?;
+                file.authenticate(pin, false)?;
+                provider_files.push((path, file));
+            }
+        }
+        let pair = Self {
+            images,
+            provider_files,
+        };
+        pair.recheck(root)?;
+        Ok(pair)
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+    pub(super) fn paths(&self) -> [&Path; 2] {
+        [&self.images[0].0, &self.images[1].0]
     }
 
     pub(super) fn recheck(&self, root: &OpenedDirectory) -> Result<()> {
-        for (path, file) in &self.0 {
+        for (path, file) in &self.images {
             file.recheck(root, path, true)?;
+        }
+        for (path, file) in &self.provider_files {
+            file.recheck(root, path, false)?;
         }
         Ok(())
     }
@@ -609,9 +661,16 @@ mod tests {
             json!({"schema":1,"stdout":"KERNEL32.dll","external_onnxruntime_imports":false});
         let mut client_imports = imports.clone();
         client_imports["inference_symbols"] = json!(false);
+        let notice = super::super::pin(b"approved notice");
+        let provider_manifest = serde_json::to_vec(&json!({
+            "schema":"airk.workbench.windows-runtime/1","sealed_sha256":source,
+            "provider_build_sha256":source,"catalog_sha256":admin,
+            "files":{"scoring-notice.txt":notice}
+        }))?;
+        std::fs::write(runtime.path().join(SCORING_RUNTIME), &provider_manifest)?;
+        let manifest_sha = raw_digest(&provider_manifest);
         let ort = json!({"target":host,"build_receipt_sha256":source,
-            "static_link_closure_sha256":source,"verified_inputs_sha256":source,
-            "static_link_supplement_sha256":null,"static_link_recovery_sha256":null});
+            "static_link_closure_sha256":source,"verified_inputs_sha256":manifest_sha});
         let build = serde_json::to_vec(&json!({
             "schema":2,"source":{"sha256":source,"files":100},"profile":"release","runtime":metadata,
             "rustc":"rustc test\nhost: x86_64-pc-windows-msvc", "static_ort":ort,
@@ -624,7 +683,7 @@ mod tests {
         let inventory = serde_json::to_vec(&json!({
             "schema":1,"version":version,"os":"windows","arch":"x86_64",
             "files":{"airk-build.json":build_sha256,"airk-runtime.json":raw_digest(&metadata_bytes),
-                "airk.exe":service.sha256,"airkctl.exe":client.sha256}
+                "airk.exe":service.sha256,"airkctl.exe":client.sha256,"scoring-runtime.json":manifest_sha,"scoring-notice.txt":notice.sha256}
         }))?;
         let commit = "a".repeat(40);
         let tree = "b".repeat(40);
@@ -667,7 +726,7 @@ mod tests {
             "target":host,"release_tag":binding.release_tag,"source_commit":binding.source_commit,
             "source_tree":binding.source_tree,"catalog_sha256":admin,"source_inputs_sha256":source,
             "static_ort_lock_sha256":raw_digest(STATIC_ORT_LOCK),
-            "static_ort_receipt_sha256":raw_digest(&serde_json::to_vec(&ort)?),
+            "static_ort_receipt_sha256":source,
             "export_cuda":marker,"export_d3d12":marker,"frozen_suite":marker,
             "publisher_fp16_reference":marker,"review":marker,"frozen_tolerances":marker,
             "comparison_policy":{"frozen_definition":marker,"max_ndcg_loss_ppm":10,
@@ -682,6 +741,7 @@ mod tests {
             &inventory,
             &binding,
             &reviewed,
+            false,
         )?;
         pair.recheck(&dir)?;
         drop(pair);
@@ -693,7 +753,8 @@ mod tests {
                 &build,
                 &inventory,
                 &binding,
-                &reviewed
+                &reviewed,
+                false,
             )
             .is_err()
         );

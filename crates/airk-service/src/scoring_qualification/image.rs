@@ -42,6 +42,11 @@ impl HeldFile {
         }
     }
 
+    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+    pub(super) fn observed_len(&self) -> u64 {
+        self.before.len()
+    }
+
     pub(super) fn bytes(&mut self, limit: u64) -> Result<Vec<u8>> {
         ensure!(
             (1..=limit).contains(&self.before.len()),
