@@ -264,4 +264,33 @@ fn verify_workflow_claims(
 }
 
 #[cfg(test)]
+pub(super) fn authenticate_resident_fixture(
+    proof: &[u8],
+    signed: &[u8],
+    expected: &PackageBinding,
+    fixture: &serde_json::Value,
+) -> Result<()> {
+    let branch = if RELEASE_WORKFLOW.ends_with("/staging") {
+        "staging"
+    } else {
+        "main"
+    };
+    let root = TrustedRoot::from_json(&fixture["root"].to_string())?;
+    ensure!(
+        serde_json::from_slice::<serde_json::Value>(signed)? == fixture[branch],
+        "wrong synthetic fixture bundle"
+    );
+    authenticate_with_root(proof, signed, expected, &root)
+}
+
+#[cfg(test)]
+pub(super) fn resident_fixture_branch() -> &'static str {
+    if RELEASE_WORKFLOW.ends_with("/staging") {
+        "staging"
+    } else {
+        "main"
+    }
+}
+
+#[cfg(test)]
 mod tests;

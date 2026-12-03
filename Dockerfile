@@ -282,6 +282,12 @@ COPY scripts/check-tokenizer-calibration.py ./scripts/check-tokenizer-calibratio
 COPY scripts/check-usage-inputs.py ./scripts/check-usage-inputs.py
 COPY scripts/container-inputs.json ./scripts/container-inputs.json
 COPY scripts/signing-identity.json ./scripts/signing-identity.json
+COPY scripts/workbench-scoring/export_qwen.py ./scripts/workbench-scoring/export_qwen.py
+COPY scripts/workbench-scoring/qwen_graph.py ./scripts/workbench-scoring/qwen_graph.py
+COPY scripts/workbench-scoring/qwen-source-lock.json ./scripts/workbench-scoring/qwen-source-lock.json
+COPY scripts/workbench-scoring/smoke-profile-inputs.json ./scripts/workbench-scoring/smoke-profile-inputs.json
+COPY scripts/workbench-scoring/smoke-pairs.json ./scripts/workbench-scoring/smoke-pairs.json
+COPY scripts/workbench-scoring/smoke-tensors.json ./scripts/workbench-scoring/smoke-tensors.json
 COPY tools/parser-train/conversational-regression-v4.json ./tools/parser-train/conversational-regression-v4.json
 COPY tools/parser-train/evaluation.json ./tools/parser-train/evaluation.json
 COPY tools/parser-train/fixtures-v2.json ./tools/parser-train/fixtures-v2.json

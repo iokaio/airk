@@ -4,8 +4,11 @@
 
 mod bundle;
 mod image;
+pub mod producer;
 
-use airk_core::workbench_scoring::{PackageBinding, Qualification, Target, validate_qualification};
+use airk_core::workbench_scoring::{
+    AdapterFit, Catalog, PackageBinding, Profile, Qualification, Target, validate_qualification,
+};
 use airk_process::directory::OpenedDirectory;
 use anyhow::{Result, ensure};
 use image::HeldFile;
@@ -30,6 +33,8 @@ pub struct VerifiedQualification {
     root: OpenedDirectory,
     files: [(PathBuf, HeldFile); 4],
     proof: Qualification,
+    catalog: Catalog,
+    running: bool,
 }
 
 impl VerifiedQualification {
@@ -51,20 +56,38 @@ impl VerifiedQualification {
         self.recheck()?;
         Ok(&self.proof)
     }
+
+    /// Resolve an offer from this authenticated catalog using an exact live
+    /// adapter and driver observation. Vendor-only probing grants no offer.
+    pub fn offer_for(&self, observed: &AdapterFit) -> Result<Option<&Profile>> {
+        self.recheck()?;
+        ensure!(
+            self.running,
+            "an installed running image is required for a scoring offer"
+        );
+        let target = self.proof.binding.target;
+        Ok(self.catalog.profiles.iter().find(|profile| {
+            profile.fit == *observed && profile.runtime.backend == observed.backend(target)
+        }))
+    }
 }
 
 /// Verification for native setup. The service image is part of the staged pair.
 pub fn verify_staged(package: Package<'_>) -> Result<VerifiedQualification> {
-    verify(package, false)
+    verify(package, false, bundle::authenticate)
 }
 
 /// Verification for the resident service. The held service image must be the
 /// one mapped into this process in addition to matching the signed proof.
 pub fn verify_installed(package: Package<'_>) -> Result<VerifiedQualification> {
-    verify(package, true)
+    verify(package, true, bundle::authenticate)
 }
 
-fn verify(package: Package<'_>, running: bool) -> Result<VerifiedQualification> {
+fn verify(
+    package: Package<'_>,
+    running: bool,
+    authenticate: impl FnOnce(&[u8], &[u8], &PackageBinding) -> Result<()>,
+) -> Result<VerifiedQualification> {
     ensure!(
         Some(package.binding.target) == Target::HOST,
         "qualification target differs from this host"
@@ -76,8 +99,12 @@ fn verify(package: Package<'_>, running: bool) -> Result<VerifiedQualification> 
     let mut bundle = HeldFile::open(&root, bundle_path, false)?;
     let proof_bytes = proof.bytes(bundle::MAX_PROOF_BYTES)?;
     let bundle_bytes = bundle.bytes(bundle::MAX_PROOF_BYTES)?;
-    bundle::authenticate(&proof_bytes, &bundle_bytes, package.binding)?;
+    authenticate(&proof_bytes, &bundle_bytes, package.binding)?;
     let qualification = Qualification::decode(&proof_bytes)?;
+    ensure!(
+        serde_json::to_vec(&qualification)? == proof_bytes,
+        "scoring qualification is not the canonical native form"
+    );
     validate_qualification(package.catalog, package.binding, Some(&qualification))?;
 
     let mut service = HeldFile::open(&root, package.service, true)?;
@@ -94,6 +121,8 @@ fn verify(package: Package<'_>, running: bool) -> Result<VerifiedQualification> 
             (bundle_path.to_owned(), bundle),
         ],
         proof: qualification,
+        catalog: Catalog::decode(package.catalog)?,
+        running,
     };
     verified.recheck()?;
     Ok(verified)

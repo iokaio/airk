@@ -2,14 +2,14 @@
 
 **WB-4-SCORING, step 1.** The resident service owns optional
 Qwen3-Reranker-4B scoring for reranking human search results and selecting
-screen context. Decision 23 assigns CUDA to NVIDIA on Windows and Linux x64,
+screen context. Decisions 23 and 30 assign CUDA to discrete NVIDIA adapters on Windows and to NVIDIA on Linux x64,
 and WebGPU to the other supported GPU scenarios. Each route has its own native
 profile. The service loads at most one instance. Both settings start off. Ordinary search and context remain available
 from the same scoped native reads in every scoring state. At this baseline the
 resident executable is `airk` and the lightweight client is `airkctl`. Decision
 19 renames them `airksvc` and `airk` respectively. The ownership rule applies
 throughout the cutover. The proposed identities and numerical limits below
-require recorded contract review before implementation. [Decisions 12, 13, 18–21 and 23](decisions.md) · [Phase 4 and 5 plan](implementation-plan.md) ·
+require recorded contract review before implementation. [Decisions 12, 13, 18–21, 23 and 30](decisions.md) · [Phase 4 and 5 plan](implementation-plan.md) ·
 [Phase 0 build baseline](phase0/build-baseline.md)
 
 ## Target scoring profiles
@@ -220,6 +220,19 @@ and release. Preserve the existing service/OS headroom.
 | Linux x64 NVIDIA CUDA | 16 GiB usable device memory and 8 GiB available host RAM | 12 GiB device and 6 GiB host, measured independently on Linux |
 | WebGPU discrete memory | 8 GiB usable device memory and 6 GiB available host RAM | 5 GiB device and 4 GiB host |
 | WebGPU integrated/unified memory, including Apple Silicon | 6 GiB usable combined headroom | 4 GiB combined, with at least 2 GiB headroom left throughout |
+
+Windows shared-memory adapters use WebGPU W4/FP16. The target catalog
+marks them unverified until a native run qualifies the exact adapter,
+driver and provider fit. Under decision 36, unverified profiles use the
+same defaults and may be offered with the unverified label. Model asset
+integrity checks still apply. Each
+signed qualification row records its memory class and must match the
+catalog fit. The shared-memory reservation uses the lower of the
+adapter's observed available shared system-memory budget and the
+system's available RAM. Keep at least 2 GiB unreserved throughout the
+operation, with a 6 GiB minimum before admission and a 4 GiB combined
+peak ceiling. Missing telemetry and insufficient headroom have separate
+typed refusal reasons and lead to ordinary search or context.
 
 For shared memory count host and GPU allocations together without counting
 shared pages twice. Record device-reported limits alongside observed available

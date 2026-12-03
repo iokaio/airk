@@ -47,3 +47,76 @@ Windows evidence and two export receipts. The admitted files and SHA-256
 are the inputs to the native scoring qualification producer. The same run
 and attempt must supply the source-bound pair, evidence and proof. The
 proof job checks producer output before requesting a Sigstore signature.
+
+## Windows qualification producer
+
+The build-only example reads the exact output of the existing hosted Windows
+pair signer and independently admitted native qualification evidence. The
+workflow supplies the independently observed raw SHA-256 of admission.json.
+The hosted signing lane independently supplies the signing and final build
+receipt digests. Release review independently supplies the catalog and release
+lock digests. The producer checks those digests against the bytes it consumes.
+The Authenticode assertions come from the existing Windows signing owner and
+are bound by this digest and the signed pair receipt. The hosted producer
+checks the bound files and signer-policy fields and does not substitute its
+own platform trust check during assembly.
+
+```text
+cargo run --locked -p airk-service --example scoring_qualification -- --signed-dir SIGNED --evidence-dir EVIDENCE --admission-sha256 DIGEST --signing-sha256 SIGNING_DIGEST --build-sha256 BUILD_DIGEST --catalog-sha256 CATALOG_DIGEST --release-lock-sha256 LOCK_DIGEST --source-commit COMMIT --source-tree TREE --run-id RUN --run-attempt ATTEMPT --output RUNNER_TEMP/airk-scoring-qualification/proofs/scoring-qualification.json
+```
+
+Use absolute directories. SIGNED contains signing.json from
+`ci-windows-sign.py record --pair` and its unchanged runtime/ folder. The
+producer checks airk-build.json, airk-runtime.json, airk-install.json and
+both final images at the names owned by C7 metadata. It validates byte
+lengths and raw SHA-256 from held file handles. The workflow creates the
+output parent. The producer creates the output file exclusively, after
+validating all receipts.
+
+EVIDENCE contains the native qualification inputs and independently reviewed release-lock.json.
+
+| Input | Purpose |
+| --- | --- |
+| admission.json | `airk.workbench.scoring-admission/1` with `schema`, `release_tag`, `source_commit`, `source_tree`, `target` and `files`. The files object has exactly seven keys. They are signing.json, runtime/airk-build.json, runtime/airk-install.json, catalog.json, windows-evidence.json, export-cuda.json and export-d3d12.json. Each value has `bytes` and lowercase raw `sha256`. |
+| catalog.json | The package-target `airk.workbench.scoring-catalog/1` for the exact signed candidate, including all offered rows. |
+| windows-evidence.json | The reviewed same-attempt `airk.workbench.windows-scoring-evidence/1`. The Rust schema is in [producer/evidence.rs](producer/evidence.rs). It binds the exact final image lengths and hashes, signing, build and catalog digests, frozen suite and reference pins, independently reviewed compact evidence, and a row per catalog profile in the same order. |
+| export-cuda.json and export-d3d12.json | The unmodified W8 and W4 exporter receipts for the frozen INT-54 graph closures. The producer checks their checkpoint sources, frozen graph outputs, source implementations and matching catalog asset pins. The profile exporter digest is the raw SHA-256 of the compact typed exporter roster in receipt order with fields file, bytes and sha256. Each frozen exported file matches a complete logical asset. The validated catalog provides the ordered part pins, and every part source must belong to the exact AIRK release tag. |
+
+The lock uses airk.workbench.scoring-release-lock/1 and requires
+release_qualification=true. The Rust ReleaseLock declaration owns the schema.
+It binds Windows target, release version and source, the catalog, build source
+digest, static ORT lock, and digest of the compact static_ort receipt object
+with map keys in lexical order. The lock pins both raw export receipts, the
+frozen suite, publisher reference, review, native tolerances and comparison
+policy. The catalog digest binds every allowed ordered part. The producer
+refuses a shared release URL with conflicting pins. Local graph filenames
+live in profile-specific directories.
+
+Repository results are ordered ServiceWire, askthefiles, munarium. The
+measurements are ppm for proportions and thousandths for first useful ranks.
+CUDA and WebGPU use the same ordinary controls. Head-to-head deltas are
+case-weighted, with division truncated toward zero. The signed row includes
+its disposition, comparison metrics and thresholds for WebGPU, and the
+measured discrete or shared-memory class. Shared-memory certification
+requires the adapter's available shared system budget, system RAM headroom
+and a remaining 2 GiB margin.
+Aggregate deltas use each repository's case count as its weight. CUDA
+requires improving Search and Screen context. WebGPU permits equality on the
+ordinary floor; its two head-to-head comparisons and the frozen limits also
+record any reference gap. Each target row requires native prompt, tensor and
+ranking parity plus the actual live resource and behavior observations.
+The CUDA row includes its pinned FP16 publisher parity reference as well as
+the record for the exact exported model. A forced D3D12 smoke on an NVIDIA
+adapter is an input for validating that export. It cannot supply the
+separately offered Intel or other adapter fit. The evidence producer owns
+the independently frozen cases, raw results and review; the build-only
+example checks the compact reviewed input closure. It does not run
+inference or produce those observations.
+
+A successful example writes the unsigned canonical Rust proof. The workflow
+adds its own detached Sigstore attestation. A staged package check cannot
+authorize a live offer. The installed verifier checks the running image and
+can resolve an authenticated profile only for an exact observed adapter and
+driver under the current backend policy. Production acquisition and
+presentation still need the actual resident scorer, installer wiring and
+reviewed workbench evidence.

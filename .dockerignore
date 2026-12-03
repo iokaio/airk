@@ -15,6 +15,7 @@ fixtures/**
 packages/**
 !scripts/
 scripts/**
+scripts/workbench-scoring/**
 !third_party/
 third_party/**
 !tools/
@@ -314,6 +315,13 @@ packages/vscode/src/test/fixtures/**
 !scripts/provision-static-onnx-runtime.py
 !scripts/provision-static-onnx-tools.py
 !scripts/signing-identity.json
+!scripts/workbench-scoring/
+!scripts/workbench-scoring/export_qwen.py
+!scripts/workbench-scoring/qwen_graph.py
+!scripts/workbench-scoring/qwen-source-lock.json
+!scripts/workbench-scoring/smoke-profile-inputs.json
+!scripts/workbench-scoring/smoke-pairs.json
+!scripts/workbench-scoring/smoke-tensors.json
 !scripts/split_receipts.py
 !scripts/standalone-installer-contract.py
 !scripts/static-cmake-source-lock.json

@@ -15,8 +15,8 @@ mod control;
 mod proof;
 pub use control::{Availability, CONTEXT_KEY, Request, RouteStatus, SEARCH_KEY, Status};
 pub use proof::{
-    PackageBinding, Qualification, QualificationRow, SCHEMA as QUALIFICATION_SCHEMA,
-    validate_qualification,
+    Comparison, ComparisonPolicy, Disposition, MeasuredComparison, PackageBinding, Qualification,
+    QualificationRow, SCHEMA as QUALIFICATION_SCHEMA, validate_qualification,
 };
 
 #[cfg(test)]
@@ -229,6 +229,41 @@ pub struct AdapterFit {
     pub unified: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryClass {
+    Discrete,
+    Shared,
+}
+
+impl AdapterFit {
+    pub const fn memory_class(&self) -> MemoryClass {
+        if self.unified {
+            MemoryClass::Shared
+        } else {
+            MemoryClass::Discrete
+        }
+    }
+
+    pub const fn backend(&self, target: Target) -> Backend {
+        if matches!(target, Target::WindowsX64) && self.unified {
+            Backend::D3d12
+        } else {
+            backend(target, self.vendor)
+        }
+    }
+}
+
+pub const SHARED_MEMORY_SAFETY_MARGIN: u64 = 2 << 30;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryFitRefusal {
+    SharedBudgetUnavailable,
+    InsufficientSharedMemory,
+    InsufficientDiscreteMemory,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Runtime {
@@ -254,6 +289,29 @@ pub struct Limits {
 }
 
 impl Limits {
+    /// The OS/provider budget and available system memory are independent
+    /// ceilings. Keep the safety margin in both by taking their minimum.
+    pub fn memory_fit(
+        &self,
+        class: MemoryClass,
+        free_device: u64,
+        free_host: u64,
+        shared_budget: Option<u64>,
+    ) -> std::result::Result<(), MemoryFitRefusal> {
+        if class == MemoryClass::Shared {
+            let budget = shared_budget.ok_or(MemoryFitRefusal::SharedBudgetUnavailable)?;
+            let usable = budget.min(free_host);
+            if usable < self.min_free_host_bytes
+                || usable.saturating_sub(SHARED_MEMORY_SAFETY_MARGIN) < self.max_peak_host_bytes
+            {
+                return Err(MemoryFitRefusal::InsufficientSharedMemory);
+            }
+        } else if free_device < self.min_free_device_bytes || free_host < self.min_free_host_bytes {
+            return Err(MemoryFitRefusal::InsufficientDiscreteMemory);
+        }
+        Ok(())
+    }
+
     fn validate(&self, unified: bool) -> Result<()> {
         ensure!(
             (1..=8).contains(&self.max_candidates)
@@ -340,7 +398,7 @@ impl Profile {
             safe_label(&self.fit.class, 32)
                 && safe_label(&self.fit.device_id, 64)
                 && safe_label(&self.fit.driver, 96)
-                && self.runtime.backend == backend(self.target, self.fit.vendor)
+                && self.runtime.backend == self.fit.backend(self.target)
                 && self.profile_id == Self::id(self.target, self.runtime.backend, &self.fit.class),
             "scoring target, provider or profile identity differs"
         );
@@ -438,6 +496,7 @@ pub struct Catalog {
     pub target: Target,
     pub profiles: Vec<Profile>,
     pub unverified_radeon: bool,
+    pub unverified_shared_memory: bool,
 }
 
 impl Catalog {
@@ -466,6 +525,10 @@ impl Catalog {
         let mut fits = BTreeSet::new();
         for profile in &self.profiles {
             profile.validate()?;
+            ensure!(
+                !self.unverified_shared_memory || !profile.fit.unified,
+                "unverified shared-memory target cannot advertise a scoring offer"
+            );
             ensure!(
                 !self.unverified_radeon || profile.fit.vendor != Vendor::Radeon,
                 "unverified Radeon target cannot advertise a Radeon scoring offer"

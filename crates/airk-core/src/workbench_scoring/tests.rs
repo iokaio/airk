@@ -143,6 +143,7 @@ fn qualification_refuses_mismatched_and_edited_rosters() -> Result<()> {
             profile(target, Vendor::Intel),
         ],
         unverified_radeon: true,
+        unverified_shared_memory: true,
     };
     let bytes = serde_json::to_vec(&catalog)?;
     let mut conflicting_radeon = catalog.clone();
@@ -179,6 +180,13 @@ fn qualification_refuses_mismatched_and_edited_rosters() -> Result<()> {
                     profile_sha256: profile.digest()?,
                     target,
                     backend: profile.runtime.backend,
+                    memory_class: profile.fit.memory_class(),
+                    disposition: Disposition::Qualified,
+                    measured_comparison: if profile.runtime.backend == Backend::Cuda {
+                        None
+                    } else {
+                        Some(measured_comparison(catalog.profiles[0].digest()?))
+                    },
                     evidence: vec![NamedPin {
                         name: "reviewed.json".into(),
                         pin: FilePin {
@@ -217,6 +225,14 @@ fn qualification_refuses_mismatched_and_edited_rosters() -> Result<()> {
     let mut bad = proof.clone();
     bad.binding.release_tag = "v1.8.0".into();
     refusal(Some(&bad), "stale");
+    let mut bad = proof.clone();
+    bad.rows[0].memory_class = MemoryClass::Shared;
+    refusal(Some(&bad), "memory class");
+    let mut bad = proof.clone();
+    bad.rows[1].measured_comparison.as_mut().unwrap().references[0].ndcg_at_8_delta_ppm = -20_000;
+    refusal(Some(&bad), "disposition");
+    bad.rows[1].disposition = Disposition::QualifiedWithNotedGap;
+    validate_qualification(&bytes, &expected, Some(&bad))?;
     let mut edited = serde_json::to_value(&proof)?;
     edited["count"] = 2.into();
     assert!(Qualification::decode(&serde_json::to_vec(&edited)?).is_err());
@@ -241,4 +257,78 @@ fn scoring_settings_default_off_and_global_reset_is_owner_sensitive() {
     );
     assert!(request(serde_json::json!({"expected_revision":"absent","changes":[{"key":CONTEXT_KEY,"value":true}]})).changes_workbench_scoring());
     assert!(!request(serde_json::json!({"expected_revision":"absent","changes":[{"key":"trace.level","value":"off"}]})).changes_workbench_scoring());
+}
+
+fn measured_comparison(cuda: Sha256Digest) -> MeasuredComparison {
+    let evidence = FilePin {
+        bytes: 12,
+        sha256: pin(8),
+    };
+    let compare = |reference| Comparison {
+        reference_sha256: reference,
+        case_results: evidence.clone(),
+        ndcg_at_8_delta_ppm: 0,
+        first_useful_rank_delta_milli: 0,
+        top_8_agreement_ppm: 999_000,
+        screen_context_agreement_ppm: 999_000,
+        critical_passages_lost_delta: 0,
+    };
+    MeasuredComparison {
+        policy: ComparisonPolicy {
+            frozen_definition: evidence.clone(),
+            max_ndcg_loss_ppm: 10_000,
+            max_first_useful_rank_increase_milli: 1000,
+            min_top_8_agreement_ppm: 900_000,
+            min_screen_context_agreement_ppm: 900_000,
+            max_additional_critical_passages_lost: 0,
+        },
+        references: [compare(cuda), compare(pin(9))],
+    }
+}
+
+#[test]
+fn windows_shared_memory_routes_to_webgpu_and_preserves_system_headroom() -> Result<()> {
+    let target = Target::WindowsX64;
+    let mut shared = profile(target, Vendor::Nvidia);
+    assert_eq!(shared.fit.backend(target), Backend::Cuda);
+    shared.fit.unified = true;
+    assert_eq!(shared.fit.backend(target), Backend::D3d12);
+    shared.runtime.backend = Backend::D3d12;
+    shared.profile_id = Profile::id(target, Backend::D3d12, &shared.fit.class);
+    shared.limits.min_free_device_bytes = 0;
+    shared.limits.max_peak_device_bytes = 0;
+    shared.limits.min_free_host_bytes = 6 << 30;
+    shared.limits.max_peak_host_bytes = 4 << 30;
+    let gib = 1 << 30;
+    let fit = |available, budget| {
+        shared
+            .limits
+            .memory_fit(MemoryClass::Shared, 0, available, budget)
+    };
+    assert_eq!(fit(8 * gib, Some(6 * gib)), Ok(()));
+    assert_eq!(
+        fit(8 * gib, Some(6 * gib - 1)),
+        Err(MemoryFitRefusal::InsufficientSharedMemory),
+    );
+    assert_eq!(
+        fit(6 * gib - 1, Some(8 * gib)),
+        Err(MemoryFitRefusal::InsufficientSharedMemory),
+    );
+    assert_eq!(
+        fit(8 * gib, None),
+        Err(MemoryFitRefusal::SharedBudgetUnavailable)
+    );
+
+    let mut catalog = Catalog {
+        schema: CATALOG_SCHEMA.into(),
+        release_tag: "v1.9.0".into(),
+        target,
+        profiles: vec![shared],
+        unverified_radeon: true,
+        unverified_shared_memory: true,
+    };
+    assert!(Catalog::decode(&serde_json::to_vec(&catalog)?).is_err());
+    catalog.unverified_shared_memory = false;
+    assert!(Catalog::decode(&serde_json::to_vec(&catalog)?).is_ok());
+    Ok(())
 }
