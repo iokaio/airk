@@ -7,13 +7,21 @@ use anyhow::Result;
 mod named;
 #[cfg(windows)]
 pub use named::{AtomicJobChild, NamedJobOpen};
+#[cfg(windows)]
+mod children;
 
 #[cfg(windows)]
 pub struct ChildJob(
     std::os::windows::io::OwnedHandle,
-    std::sync::Mutex<Option<Vec<std::os::windows::io::OwnedHandle>>>,
+    std::sync::Mutex<DrainState>,
     u32,
 );
+#[cfg(windows)]
+#[derive(Default)]
+struct DrainState {
+    started: bool,
+    captured: Option<Vec<std::os::windows::io::OwnedHandle>>,
+}
 #[cfg(not(windows))]
 pub struct ChildJob;
 
@@ -63,11 +71,12 @@ impl ChildJob {
             WaitForSingleObject,
         };
         let deadline = std::time::Instant::now() + timeout;
-        let mut handles = self
+        let mut drain = self
             .1
             .lock()
             .map_err(|_| anyhow::anyhow!("job drain state unavailable"))?;
-        if handles.is_none() {
+        drain.started = true;
+        if drain.captured.is_none() {
             // A finite initial process ceiling bounds this snapshot. Lowering it
             // to one prevents any still-live job member from creating another
             // descendant while we capture exact waitable handles for termination.
@@ -171,7 +180,7 @@ impl ChildJob {
                     captured.push(process);
                 }
             }
-            *handles = Some(captured);
+            drain.captured = Some(captured);
         }
         // SAFETY: the owned anonymous job cannot be substituted by a reused PID.
         if unsafe { TerminateJobObject(self.0.as_raw_handle(), 1) } == 0 {
@@ -195,7 +204,7 @@ impl ChildJob {
                 return Err(std::io::Error::last_os_error().into());
             }
             let mut exited = true;
-            for handle in handles.as_ref().expect("job handles captured") {
+            for handle in drain.captured.as_ref().expect("job handles captured") {
                 match unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } {
                     0 => (),
                     258 => exited = false,
@@ -307,7 +316,7 @@ impl ChildJob {
         {
             return Err(std::io::Error::last_os_error().into());
         }
-        Ok(Self(handle, std::sync::Mutex::new(None), process_limit))
+        Ok(Self(handle, std::sync::Mutex::default(), process_limit))
     }
 }
 

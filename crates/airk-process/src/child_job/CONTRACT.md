@@ -21,3 +21,12 @@ See [Workbench lifecycle](../../../airkctl/src/workbench/CONTRACT.md).
 The Windows tests cover atomic assignment and the original helper's
 failure and abrupt-controller-exit behavior. Workbench's fake-client checks
 cover the argv launch and descendant drain through the new entry point.
+
+A guarded nested launch assigns the outer job first and the exclusive
+coordinator or child job second in the creation-time job list. Both
+jobs capture the process before user code runs. Stopping a leaf drains
+only that leaf. Draining the outer job covers all live leaves. Native
+launch holds the outer and leaf admission locks in that order through
+creation. Starting drain permanently closes launch admission even when
+observing or terminating the job needs another attempt.
+[Windows nested jobs](https://learn.microsoft.com/windows/win32/procthread/nested-jobs)

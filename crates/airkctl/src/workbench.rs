@@ -517,7 +517,7 @@ pub(crate) enum AgentCommand {
         #[arg(long)]
         child_request_id: String,
         #[arg(long, required = true)]
-        packet_stdin: bool,
+        prompt_stdin: bool,
     },
     Send {
         #[arg(long)]
@@ -555,11 +555,17 @@ pub(crate) fn agent(_command: AgentCommand, output: &mut dyn Write) -> u8 {
         return 8;
     }
     let id = airk_core::identity::Incarnation::from_bytes(bytes);
-    let reply = serde_json::json!({
-        "protocol":1,
-        "id":id,
-        "outcome":{"status":"refused","code":"workbench_child_authority_refused","retryable":false},
-    });
+    use crate::contract::workbench_agent::{
+        WORKBENCH_AGENT_PROTOCOL, WorkbenchAgentOutcome, WorkbenchAgentReplyFrame,
+    };
+    let reply = WorkbenchAgentReplyFrame {
+        protocol: WORKBENCH_AGENT_PROTOCOL,
+        id,
+        outcome: WorkbenchAgentOutcome::Refused {
+            code: "workbench_child_authority_refused".into(),
+            retryable: false,
+        },
+    };
     if serde_json::to_writer(&mut *output, &reply).is_err() || writeln!(output).is_err() {
         return 8;
     }

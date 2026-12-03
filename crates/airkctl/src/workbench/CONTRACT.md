@@ -296,6 +296,71 @@ There are no descendants between turns, even when the software cannot observe
 a child's exact vendor result. If the adapter cannot enforce off or separate
 children safely, it cannot advertise the corresponding mode.
 
+#### Native coordinator admission snapshot
+
+A host requests a child policy only when an owner-approved Send enables
+sub-agents and the adapter can enforce the restricted coordinator route.
+The authenticated recording registration takes a global settings
+snapshot through its retained parent binding, before enabling child
+admission. The reply carries the settings revision, initial count zero,
+the configured limit and its exact caution acceptance. The service
+retains the snapshot with that registration for matching readback.
+The read rechecks private-file access even if its metadata stamp is
+unchanged. Ordinary turns omit the request and reply fields. A missing
+or invalid policy closes the provisional registration and refuses
+enabled admission. Missing caution acceptance retains its typed
+refusal. The coordinator frame has no field for this policy, root or
+read scope.
+
+#### Restricted coordinator route (security review)
+
+A supported adapter exposes only the six `airk workbench agent`
+commands in the enabled coordinator profile. The adapter must delegate
+an exact executable and argument vector to the host or demonstrate an
+equivalent execution boundary. The host launches the command in the
+coordinator leaf job and verifies observed peer membership before
+processing a frame. Generic Bash, PowerShell, vendor agent teams, and
+child access to the coordinator channel remain unavailable.
+
+Claude Code's available-tool filter names tools and its command rules
+authorize calls to the shell tool. It does not provide an observed
+standalone coordinator command delegate in Workbench's stream adapter.
+Copilot has shell permission patterns and its ACP mode advertises
+tools, but Workbench has no observation that Copilot routes every
+executable request through a host-owned terminal delegate. Keep both
+coordinator profiles unavailable until narrower routes are qualified.
+[Claude CLI](https://code.claude.com/docs/en/cli-reference) ·
+[Copilot tool controls](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/allowing-tools) ·
+[ACP terminals](https://agentclientprotocol.com/protocol/v1/terminals)
+
+### Coordinator observations and dispatch
+
+The coordinator uses the closed `workbench-agent/1` frames in the I2
+contract. Start carries an adapter ID, request ID and prompt. The host
+constructs the child packet from the verified parent's admitted scope,
+destination policy and budget. Refuse extra fields, zero identities,
+empty or oversized prompts and invalid observation cursors. Start
+reserves its request ID before invoking the adapter. A
+matching repeat observes the original child. A changed adapter or packet
+under that ID is refused. Send reserves its message ID for the exact
+child and unchanged message. A lost adapter acknowledgment retains the
+original reservation. Read, Wait and List only observe. Stop first closes
+that child's admission and approval path. The owner retains its process
+capacity until drain is confirmed.
+
+The host matches the parent receipt, frozen scope and admitted
+destination before reserving or starting a child. A retained child
+cursor binds the parent owner generation, conversation, click and
+process owner plus the child ID. Its monotonic sequence identifies
+only that child's observations. A gap is explicit, and observing a child
+through the coordinator channel never includes a permission offer or
+answer. The human channel retains that authority.
+
+Project a waiting permission as **Needs you**, an acknowledged or
+streaming child as **Working**, a completed child as **Done**, a failed
+or uncertain child as **Blocked**, and a child with no active work as
+**Idle**. A terminal observation alone does not establish process drain.
+
 ## Native admission handoff
 
 Adopted in the Workbench wire decision. The framed Send follows a claim

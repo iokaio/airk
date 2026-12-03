@@ -476,15 +476,17 @@ CLI and I2 shapes are pinned in the
 
 | CLI tail after `workbench agent` | Method and exact arguments | Successful outcome |
 | --- | --- | --- |
-| `start --adapter <id> --child-request-id <id> --packet-stdin` | `start {adapter_id,child_request_id,packet}` | `child {child}` |
+| `start --adapter <id> --child-request-id <id> --prompt-stdin` | `start {adapter_id,child_request_id,prompt}` | `child {child}` |
 | `send --child-id <id> --message-id <id> --message-stdin` | `send {child_id,message_id,message}` | `child {child}` |
 | `read --child-id <id> [--cursor <json>]` | `read {child_id,cursor?}` | `child_read {child,events,next_cursor,gap}` |
 | `wait --child-id <id> --deadline-ms <ms> [--cursor <json>]` | `wait {child_id,deadline_ms,cursor?}` | `child_read {child,events,next_cursor,gap}` |
 | `stop --child-id <id>` | `stop {child_id}` | `child {child}` |
 | `list` | `list {}` | `children {children}` |
 
-The packet is the complete 1B frozen request read from stdin. The message is
-bounded UTF-8 text read unchanged from stdin. Neither goes into argv. A
+The start prompt and subsequent message are bounded UTF-8 text read
+unchanged from stdin and excluded from argv. The host builds the child
+packet from the verified parent admission. Start accepts no packet,
+destination, read scope or budget from the coordinator. A
 cursor argument is a strict JSON child cursor. Wait observes only the
 specified child. Its one deadline starts at complete frame receipt and uses
 I2's 1–125,000 ms envelope. Expiry

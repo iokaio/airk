@@ -2781,11 +2781,412 @@
       ],
       "type": "object"
     },
+    "WorkbenchAgentOutcome": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "child": {
+              "$ref": "#/$defs/WorkbenchChildSnapshot"
+            },
+            "status": {
+              "const": "child",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "child"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "child": {
+              "$ref": "#/$defs/WorkbenchChildSnapshot"
+            },
+            "events": {
+              "items": {
+                "$ref": "#/$defs/WorkbenchChildEvent"
+              },
+              "type": "array"
+            },
+            "gap": {
+              "type": "boolean"
+            },
+            "next_cursor": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WorkbenchChildCursor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "const": "child_read",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "child",
+            "events",
+            "next_cursor",
+            "gap"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "children": {
+              "items": {
+                "$ref": "#/$defs/WorkbenchChildSnapshot"
+              },
+              "type": "array"
+            },
+            "status": {
+              "const": "children",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "children"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "retryable": {
+              "type": "boolean"
+            },
+            "status": {
+              "const": "refused",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "code",
+            "retryable"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WorkbenchAgentReplyFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/WorkbenchAgentOutcome"
+        },
+        "protocol": {
+          "const": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "protocol",
+        "id",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "WorkbenchAgentRequest": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "start": {
+              "additionalProperties": false,
+              "properties": {
+                "adapter_id": {
+                  "type": "string"
+                },
+                "child_request_id": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "prompt": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "adapter_id",
+                "child_request_id",
+                "prompt"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "start"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "send": {
+              "additionalProperties": false,
+              "properties": {
+                "child_id": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "message_id": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "child_id",
+                "message_id",
+                "message"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "send"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "read": {
+              "additionalProperties": false,
+              "properties": {
+                "child_id": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "cursor": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/WorkbenchChildCursor"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "child_id"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "read"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "wait": {
+              "additionalProperties": false,
+              "properties": {
+                "child_id": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "cursor": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/WorkbenchChildCursor"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "deadline_ms": {
+                  "format": "uint64",
+                  "maximum": 125000,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "child_id",
+                "deadline_ms"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "wait"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "stop": {
+              "additionalProperties": false,
+              "properties": {
+                "child_id": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "child_id"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "stop"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "list": {
+              "additionalProperties": false,
+              "type": "object"
+            }
+          },
+          "required": [
+            "list"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WorkbenchAgentRequestFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "protocol": {
+          "const": 1,
+          "type": "integer"
+        },
+        "request": {
+          "$ref": "#/$defs/WorkbenchAgentRequest"
+        }
+      },
+      "required": [
+        "protocol",
+        "id",
+        "request"
+      ],
+      "type": "object"
+    },
     "WorkbenchBilling": {
       "enum": [
         "unknown"
       ],
       "type": "string"
+    },
+    "WorkbenchChildCursor": {
+      "additionalProperties": false,
+      "properties": {
+        "child_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "click_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "conversation_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "owner_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "parent_process_owner_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "sequence": {
+          "format": "uint32",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "owner_id",
+        "conversation_id",
+        "click_id",
+        "parent_process_owner_id",
+        "child_id",
+        "sequence"
+      ],
+      "type": "object"
+    },
+    "WorkbenchChildEvent": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "child": {
+              "$ref": "#/$defs/WorkbenchChildSnapshot"
+            },
+            "cursor": {
+              "$ref": "#/$defs/WorkbenchChildCursor"
+            },
+            "kind": {
+              "const": "child",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "cursor",
+            "child"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cursor": {
+              "$ref": "#/$defs/WorkbenchChildCursor"
+            },
+            "kind": {
+              "const": "output",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "cursor",
+            "text"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "WorkbenchChildSnapshot": {
       "additionalProperties": false,
@@ -4148,7 +4549,9 @@
     "WorkbenchTurnSnapshot",
     "WorkbenchAdmissionRequest",
     "WorkbenchOwnerRequestFrame",
-    "WorkbenchOwnerOutputFrame"
+    "WorkbenchOwnerOutputFrame",
+    "WorkbenchAgentRequestFrame",
+    "WorkbenchAgentReplyFrame"
   ],
   "title": "airkctl I2 contract"
 }

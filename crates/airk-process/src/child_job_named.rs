@@ -139,7 +139,7 @@ impl ChildJob {
             } != 0,
             io::Error::last_os_error()
         );
-        Ok(Self(handle, Mutex::new(None), 32))
+        Ok(Self(handle, Mutex::default(), 32))
     }
 
     /// This observes only an existing object. Native metadata and user/owner
@@ -188,7 +188,7 @@ impl ChildJob {
         );
         // Protected producer jobs start at 32. A previous drain may already
         // have closed creation at one while its descendants are still exiting.
-        Ok(NamedJobOpen::Owned(Self(handle, Mutex::new(None), 32)))
+        Ok(NamedJobOpen::Owned(Self(handle, Mutex::default(), 32)))
     }
 
     /// Atomically places the child in this exact job during CreateProcess.
@@ -271,7 +271,7 @@ impl ChildJob {
                     .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'),
             "helper spawn requires an absolute program and fixed native role"
         );
-        self.spawn_guarded_pipe(program, &[role.to_owned()], stderr, None, None)
+        self.spawn_guarded_pipe(program, &[role.to_owned()], stderr, None, None, None)
     }
 
     /// Atomically launch an already verified CLI in this job. Only its three
@@ -284,6 +284,17 @@ impl ChildJob {
         cwd: &Path,
         environment: &BTreeMap<String, String>,
     ) -> Result<AtomicJobChild> {
+        self.spawn_guarded_command_with_parent(program, args, cwd, environment, None)
+    }
+
+    pub(super) fn spawn_guarded_command_with_parent(
+        &self,
+        program: &Path,
+        args: &[String],
+        cwd: &Path,
+        environment: &BTreeMap<String, String>,
+        parent: Option<&Self>,
+    ) -> Result<AtomicJobChild> {
         ensure!(
             cwd.is_absolute(),
             "contained command working directory must be absolute"
@@ -295,7 +306,7 @@ impl ChildJob {
         );
         let directory: Vec<_> = directory.into_iter().chain(Some(0)).collect();
         let block = environment_block(environment)?;
-        self.spawn_guarded_pipe(program, args, None, Some(&directory), Some(&block))
+        self.spawn_guarded_pipe(program, args, None, Some(&directory), Some(&block), parent)
     }
 
     fn spawn_guarded_pipe(
@@ -305,6 +316,7 @@ impl ChildJob {
         stderr: Option<&File>,
         cwd: Option<&[u16]>,
         environment: Option<&[u16]>,
+        parent: Option<&Self>,
     ) -> Result<AtomicJobChild> {
         ensure!(
             program.is_absolute(),
@@ -325,6 +337,20 @@ impl ChildJob {
         }
         command.push(0);
         let application: Vec<_> = executable.into_iter().chain(Some(0)).collect();
+        // Take the outer lock first. A launch either joins both jobs before
+        // drain captures their members, or observes permanently closed admission.
+        let outer = parent
+            .map(|job| job.1.lock())
+            .transpose()
+            .map_err(|_| anyhow::anyhow!("outer job drain state unavailable"))?;
+        let leaf_state = self
+            .1
+            .lock()
+            .map_err(|_| anyhow::anyhow!("leaf job drain state unavailable"))?;
+        ensure!(
+            outer.as_ref().is_none_or(|state| !state.started) && !leaf_state.started,
+            "owned job is draining or drained"
+        );
         let (input_read, input_write) = std::io::pipe()?;
         let (output_read, output_write) = std::io::pipe()?;
         let (error_read, error_write) = std::io::pipe()?;
@@ -339,8 +365,14 @@ impl ChildJob {
             output.as_raw_handle(),
             error.as_raw_handle(),
         ];
-        let jobs = [self.0.as_raw_handle()];
-        let attributes = Attributes::new(&handles, &jobs)?;
+        let leaf = self.0.as_raw_handle();
+        let jobs = [parent.map_or(leaf, |job| job.0.as_raw_handle()), leaf];
+        let jobs = if parent.is_some() {
+            &jobs[..]
+        } else {
+            &jobs[1..]
+        };
+        let attributes = Attributes::new(&handles, jobs)?;
         // SAFETY: all zero values are valid defaults before explicit fields.
         let mut startup: STARTUPINFOEXW = unsafe { mem::zeroed() };
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
@@ -412,7 +444,7 @@ struct Attributes<'a> {
     borrowed_lists: std::marker::PhantomData<&'a [HANDLE]>,
 }
 impl<'a> Attributes<'a> {
-    fn new(handles: &'a [HANDLE; 3], jobs: &'a [HANDLE; 1]) -> Result<Self> {
+    fn new(handles: &'a [HANDLE; 3], jobs: &'a [HANDLE]) -> Result<Self> {
         let mut size = 0;
         // SAFETY: sizing query writes only the required byte count.
         unsafe {

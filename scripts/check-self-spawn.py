@@ -74,8 +74,8 @@ STARTS = {
         "one-shot: native W4 owner launches exactly one pipe-bound Workbench host and reaps it",
     ("crates/airkctl/src/workbench/claude.rs", "spawn"):
         "external: open a verified Workbench adapter in the owning turn's Windows job",
-    ("crates/airk-process/src/child_job_named.rs", "spawn_guarded_command"):
-        "primitive: verified caller's native argv, cwd and environment; assigned at creation",
+    ("crates/airk-process/src/child_job_named.rs", "spawn_guarded_command_with_parent"):
+        "primitive: verified native argv, cwd and environment; assigns the job chain at creation",
     ("crates/airk-process/src/child_job_named.rs", "spawn_guarded_pipe"):
         "primitive: atomic job assignment with explicit inherited stdio; no ambient handles",
     ("crates/airk-inference/src/embedding_client.rs", "spawn"):

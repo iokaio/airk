@@ -2,6 +2,20 @@
   "cases": [
     {
       "expect": {
+        "default_limit": 4,
+        "initial_child_count": 0,
+        "parent_closed_by_child_stop": false
+      },
+      "name": "coordinator policy is captured once and child recording binds a distinct leaf",
+      "steps": [
+        "coordinator_register",
+        "bind_parent",
+        "bind_separate_child",
+        "close_separate_child"
+      ]
+    },
+    {
+      "expect": {
         "hook_appends": 1,
         "live_turns_after_close": 0,
         "registrations": 1
@@ -190,6 +204,28 @@
         "schema": "airk.workbench.recording/1"
       }
     },
+    "bind_separate_child": {
+      "reply": {
+        "id": "00000000000000000000000000000012",
+        "reply": {
+          "participant_bound": {}
+        },
+        "schema": "airk.workbench.recording/1"
+      },
+      "request": {
+        "id": "00000000000000000000000000000012",
+        "request": {
+          "bind_child_participant": {
+            "child_id": "1100000000000000000000000000000c",
+            "client": "copilot",
+            "process_owner_id": "1100000000000000000000000000000d",
+            "session_id": "11000000000000000000000000000006",
+            "vendor_session_id": "child-vendor-session"
+          }
+        },
+        "schema": "airk.workbench.recording/1"
+      }
+    },
     "changed_claim": {
       "reply": {
         "id": "0000000000000000000000000000000e",
@@ -217,6 +253,72 @@
               "commitment": {
                 "transfer": {
                   "claim_transfer_sha256": "fefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefe"
+                }
+              },
+              "conversation_id": "11000000000000000000000000000008",
+              "packet_id": "1100000000000000000000000000000a",
+              "packet_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+              "read_scope_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+            },
+            "process_owner_id": "11000000000000000000000000000005"
+          }
+        },
+        "schema": "airk.workbench.recording/1"
+      }
+    },
+    "close_separate_child": {
+      "reply": {
+        "id": "00000000000000000000000000000013",
+        "reply": {
+          "child_closed": {}
+        },
+        "schema": "airk.workbench.recording/1"
+      },
+      "request": {
+        "id": "00000000000000000000000000000013",
+        "request": {
+          "close_child": {
+            "child_id": "1100000000000000000000000000000c",
+            "process_owner_id": "1100000000000000000000000000000d",
+            "session_id": "11000000000000000000000000000006"
+          }
+        },
+        "schema": "airk.workbench.recording/1"
+      }
+    },
+    "coordinator_register": {
+      "reply": {
+        "id": "00000000000000000000000000000011",
+        "reply": {
+          "turn_registered": {
+            "child_policy": {
+              "caution_accepted_for": 0,
+              "child_limit": 4,
+              "initial_child_count": 0,
+              "settings_revision": "absent"
+            },
+            "session_id": "11000000000000000000000000000006"
+          }
+        },
+        "schema": "airk.workbench.recording/1"
+      },
+      "request": {
+        "id": "00000000000000000000000000000011",
+        "request": {
+          "register_turn": {
+            "admitted": {
+              "capture_child_policy": true,
+              "client": "claude_code",
+              "expected_vendor_session_id": null,
+              "working_directory": "C:/fixture/source"
+            },
+            "challenge_id": "11000000000000000000000000000004",
+            "claim": {
+              "claim_id": "11000000000000000000000000000007",
+              "click_id": "11000000000000000000000000000009",
+              "commitment": {
+                "transfer": {
+                  "claim_transfer_sha256": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
                 }
               },
               "conversation_id": "11000000000000000000000000000008",

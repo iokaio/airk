@@ -6,6 +6,7 @@ use super::{
 };
 use crate::contract::workbench_admission::WorkbenchAdmissionClaim;
 use airk_core::{
+    agent_assist::settings::WorkbenchChildPolicy,
     identity::{Incarnation, Sha256Digest},
     workbench_records::{Client, WorkbenchId},
 };
@@ -25,14 +26,24 @@ use tokio::sync::mpsc;
 
 const LIMIT: Duration = Duration::from_millis(900);
 type TurnKey = (WorkbenchId, WorkbenchId);
+type RegisteredTurn = (WorkbenchId, Option<WorkbenchChildPolicy>);
+type JobWitness = (Incarnation, Option<Weak<ChildJob>>);
 
 pub(super) struct Recorder(mpsc::Sender<Command>);
 
+#[derive(Clone, Copy)]
+struct RecordingTarget {
+    session: WorkbenchId,
+    child: Option<WorkbenchId>,
+    process_owner: Incarnation,
+}
+
 pub(super) struct RecordedTurn {
-    pub session: WorkbenchId,
+    target: RecordingTarget,
     pub client: Client,
     pub last_vendor: Option<(String, Option<String>)>,
     pub job_sent: bool,
+    pub child_policy: Option<WorkbenchChildPolicy>,
 }
 
 enum Command {
@@ -41,16 +52,16 @@ enum Command {
         Claim,
         Incarnation,
         wire::Admitted,
-        sync::SyncSender<Option<WorkbenchId>>,
+        sync::SyncSender<Result<RegisteredTurn, Code>>,
     ),
-    Job(WorkbenchId, Weak<ChildJob>),
-    Vendor(WorkbenchId, Client, String, Option<String>),
-    Close(WorkbenchId),
+    Job(RecordingTarget, Weak<ChildJob>),
+    Vendor(RecordingTarget, Client, String, Option<String>),
+    Close(RecordingTarget),
 }
 
 struct State {
     notices: BTreeMap<TurnKey, (Incarnation, Incarnation)>,
-    jobs: BTreeMap<WorkbenchId, (Incarnation, Weak<ChildJob>)>,
+    jobs: BTreeMap<(WorkbenchId, Option<WorkbenchId>), JobWitness>,
 }
 
 impl Recorder {
@@ -86,14 +97,15 @@ impl Recorder {
         claim: Claim,
         receipt: &Receipt,
         cwd: &std::path::Path,
-    ) -> Option<RecordedTurn> {
+    ) -> Result<RecordedTurn, Code> {
+        let unavailable = Code::RecordingPeerUnverified;
         let client = match receipt.adapter_id.as_str() {
             "claude" => Client::ClaudeCode,
             "codex" => Client::Codex,
             "copilot" => Client::Copilot,
             "grok" => Client::Grok,
             "antigravity" | "agy" => Client::Antigravity,
-            _ => return None,
+            _ => return Err(unavailable),
         };
         let expected_vendor_session_id = match &receipt.history {
             History::Fresh => None,
@@ -101,7 +113,8 @@ impl Recorder {
         };
         let admitted = wire::Admitted {
             client,
-            working_directory: cwd.to_str()?.to_owned(),
+            working_directory: cwd.to_str().ok_or(unavailable)?.to_owned(),
+            capture_child_policy: receipt.allow_subagents,
             expected_vendor_session_id,
         };
         let (tx, rx) = sync::sync_channel(1);
@@ -112,13 +125,18 @@ impl Recorder {
                 admitted,
                 tx,
             ))
-            .ok()?;
-        let session = rx.recv_timeout(LIMIT).ok()??;
-        Some(RecordedTurn {
-            session,
+            .map_err(|_| unavailable)?;
+        let (session, child_policy) = rx.recv_timeout(LIMIT).map_err(|_| unavailable)??;
+        Ok(RecordedTurn {
+            target: RecordingTarget {
+                session,
+                child: None,
+                process_owner: receipt.process_owner_id,
+            },
             client,
             last_vendor: None,
             job_sent: false,
+            child_policy,
         })
     }
 
@@ -134,7 +152,7 @@ impl Recorder {
         {
             recorded.job_sent = self
                 .0
-                .try_send(Command::Job(recorded.session, link.job_observer()))
+                .try_send(Command::Job(recorded.target, link.job_observer()))
                 .is_ok();
         }
         if let Some(session) = session
@@ -145,7 +163,7 @@ impl Recorder {
             && self
                 .0
                 .try_send(Command::Vendor(
-                    recorded.session,
+                    recorded.target,
                     recorded.client,
                     session.into(),
                     turn.map(str::to_owned),
@@ -157,7 +175,21 @@ impl Recorder {
     }
 
     pub fn close(&self, turn: &RecordedTurn) -> bool {
-        self.0.try_send(Command::Close(turn.session)).is_ok() || self.0.is_closed()
+        self.0.try_send(Command::Close(turn.target)).is_ok() || self.0.is_closed()
+    }
+}
+
+pub(super) fn child_limit(
+    policy: Result<Option<&WorkbenchChildPolicy>, Code>,
+) -> Result<u32, &'static str> {
+    match policy {
+        Ok(Some(policy)) if policy.initial_child_count == 0 && policy.child_limit > 0 => {
+            Ok(policy.child_limit)
+        }
+        Err(Code::RecordingChildLimitCautionRequired) => {
+            Err("workbench_child_limit_caution_required")
+        }
+        _ => Err("workbench_settings_unavailable"),
     }
 }
 
@@ -299,22 +331,130 @@ impl State {
                 membership_id,
                 session_id,
                 process_owner_id,
-                child_id: None,
+                child_id,
                 hook_pid,
                 hook_creation_filetime,
             } => {
                 let member = membership_id.as_bytes() != &[0; 16]
                     && self
                         .jobs
-                        .get(&session_id)
+                        .get(&(session_id, child_id))
                         .filter(|(owner, _)| *owner == process_owner_id)
-                        .and_then(|(_, job)| job.upgrade())
+                        .and_then(|(_, job)| job.as_ref()?.upgrade())
                         .is_some_and(|job| member(&job, hook_pid, hook_creation_filetime.0));
                 Reply::HookMembership { member }
             }
-            Request::CheckHookMembership { .. } => Reply::HookMembership { member: false },
             _ => Code::RecordingPeerUnverified.into(),
         }
+    }
+
+    async fn register(
+        &mut self,
+        channel: &mut Channel,
+        claim: Claim,
+        process_owner_id: Incarnation,
+        admitted: wire::Admitted,
+    ) -> anyhow::Result<Result<RegisteredTurn, Code>> {
+        let Some((challenge_id, claim_id)) = self.notices.remove(&claim.key()) else {
+            return Ok(Err(Code::RecordingChallengeStale));
+        };
+        if claim_id != claim.claim_id {
+            return Ok(Err(Code::RecordingChallengeStale));
+        }
+        if self.jobs.len() >= 64 {
+            return Ok(Err(Code::RecordingCapacity));
+        }
+        let required = admitted.capture_child_policy;
+        let registered = self
+            .exchange(
+                channel,
+                Request::RegisterTurn {
+                    challenge_id,
+                    process_owner_id,
+                    claim,
+                    admitted,
+                },
+            )
+            .await?;
+        match registered {
+            Reply::TurnRegistered {
+                session_id,
+                child_policy,
+            } => {
+                if required && child_limit(Ok(child_policy.as_ref())).is_err() {
+                    self.close_registration(channel, session_id).await?;
+                    return Ok(Err(Code::RecordingChildSettingsUnavailable));
+                }
+                self.jobs
+                    .insert((session_id, None), (process_owner_id, Some(Weak::new())));
+                Ok(Ok((session_id, child_policy)))
+            }
+            Reply::Refused { code, .. } => Ok(Err(code)),
+            _ => Ok(Err(Code::RecordingBindingMismatch)),
+        }
+    }
+
+    async fn close_registration(
+        &mut self,
+        channel: &mut Channel,
+        session_id: WorkbenchId,
+    ) -> anyhow::Result<()> {
+        self.jobs.retain(|(session, _), _| *session != session_id);
+        let reply = self
+            .exchange(channel, Request::CloseTurn { session_id })
+            .await?;
+        // If closure is unconfirmed, losing the private connection also drops
+        // every live service registration under this recorder.
+        anyhow::ensure!(
+            matches!(reply, Reply::TurnClosed {}),
+            "recording close unconfirmed"
+        );
+        Ok(())
+    }
+
+    fn bind_job(&mut self, target: RecordingTarget, job: Weak<ChildJob>) {
+        if job.strong_count() == 0 {
+            return;
+        }
+        let key = (target.session, target.child);
+        if self.jobs.iter().any(|(other, (owner, witness))| {
+            *other != key
+                && (*owner == target.process_owner
+                    || witness
+                        .as_ref()
+                        .is_some_and(|observed| observed.ptr_eq(&job)))
+        }) {
+            return;
+        }
+        if let Some((owner, Some(observed))) = self.jobs.get_mut(&key) {
+            if *owner == target.process_owner && observed.ptr_eq(&Weak::new()) {
+                *observed = job;
+            }
+        } else if !self.jobs.contains_key(&key)
+            && target.child.is_some()
+            && self
+                .jobs
+                .get(&(target.session, None))
+                .is_some_and(|(_, parent)| {
+                    parent
+                        .as_ref()
+                        .is_some_and(|parent| parent.strong_count() != 0)
+                })
+            && self.jobs.len() < 64
+        {
+            self.jobs.insert(key, (target.process_owner, Some(job)));
+        }
+    }
+
+    fn close_child_job(&mut self, target: RecordingTarget) -> bool {
+        let key = (target.session, target.child);
+        if let Some((owner, job)) = self.jobs.get_mut(&key) {
+            return *owner == target.process_owner && job.take().is_some();
+        }
+        if self.jobs.contains_key(&(target.session, None)) && self.jobs.len() < 64 {
+            self.jobs.insert(key, (target.process_owner, None));
+        }
+        false
     }
 
     async fn command(&mut self, channel: &mut Channel, command: Command) -> anyhow::Result<()> {
@@ -325,61 +465,59 @@ impl State {
                 let _ = reply.send(());
             }
             Command::Register(claim, process_owner_id, admitted, reply) => {
-                let session = if let Some((challenge_id, claim_id)) =
-                    self.notices.remove(&claim.key())
-                    && claim_id == claim.claim_id
-                    && let Reply::TurnRegistered { session_id } = self
-                        .exchange(
+                let registered = self
+                    .register(channel, claim, process_owner_id, admitted)
+                    .await?;
+                if let Err(error) = reply.send(registered)
+                    && let Ok((session_id, _)) = error.0
+                {
+                    self.close_registration(channel, session_id).await?;
+                }
+            }
+            Command::Job(target, job) => self.bind_job(target, job),
+            Command::Vendor(target, client, vendor_session_id, vendor_turn_id) => {
+                let key = (target.session, target.child);
+                if self
+                    .jobs
+                    .get(&key)
+                    .is_some_and(|(owner, job)| *owner == target.process_owner && job.is_some())
+                {
+                    let request = match target.child {
+                        Some(child_id) => Request::BindChildParticipant {
+                            session_id: target.session,
+                            child_id,
+                            process_owner_id: target.process_owner,
+                            client,
+                            vendor_session_id,
+                        },
+                        None => Request::BindParticipant {
+                            session_id: target.session,
+                            child_id: None,
+                            client,
+                            vendor_session_id,
+                            vendor_turn_id,
+                            vendor_child_id: None,
+                        },
+                    };
+                    self.exchange(channel, request).await?;
+                }
+            }
+            Command::Close(target) => {
+                if let Some(child_id) = target.child {
+                    if self.close_child_job(target) {
+                        self.exchange(
                             channel,
-                            Request::RegisterTurn {
-                                challenge_id,
-                                process_owner_id,
-                                claim,
-                                admitted,
+                            Request::CloseChild {
+                                session_id: target.session,
+                                child_id,
+                                process_owner_id: target.process_owner,
                             },
                         )
-                        .await?
-                {
-                    if self.jobs.len() >= 64 {
-                        anyhow::bail!("recording slot unavailable");
-                    }
-                    self.jobs
-                        .insert(session_id, (process_owner_id, Weak::new()));
-                    Some(session_id)
-                } else {
-                    None
-                };
-                if reply.send(session).is_err()
-                    && let Some(session_id) = session
-                {
-                    self.jobs.remove(&session_id);
-                    self.exchange(channel, Request::CloseTurn { session_id })
                         .await?;
+                    }
+                } else {
+                    self.close_registration(channel, target.session).await?;
                 }
-            }
-            Command::Job(session, job) => {
-                if let Some((_, observed)) = self.jobs.get_mut(&session) {
-                    *observed = job;
-                }
-            }
-            Command::Vendor(session_id, client, vendor_session_id, vendor_turn_id) => {
-                self.exchange(
-                    channel,
-                    Request::BindParticipant {
-                        session_id,
-                        child_id: None,
-                        client,
-                        vendor_session_id,
-                        vendor_turn_id,
-                        vendor_child_id: None,
-                    },
-                )
-                .await?;
-            }
-            Command::Close(session_id) => {
-                self.jobs.remove(&session_id);
-                self.exchange(channel, Request::CloseTurn { session_id })
-                    .await?;
             }
         }
         Ok(())
@@ -441,6 +579,198 @@ mod tests {
         assert!(child.wait()?.success());
         assert!(!member(&job, pid, birth));
         assert!(!job.contains_live_process(retained.as_handle()));
+        Ok(())
+    }
+
+    #[test]
+    fn child_registration_closes_missing_policy_and_preserves_caution_refusal() -> anyhow::Result<()>
+    {
+        use airk_ipc::endpoint::{Listener, connect};
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(async {
+            let value = |byte| Incarnation::from_bytes([byte; 16]);
+            let session: WorkbenchId = value(1).try_into()?;
+            let mut state = State { notices: BTreeMap::new(), jobs: BTreeMap::new() };
+            let address = format!(r"\\.\pipe\airk-1.4-wb-recording-test-{}", new_id().map_err(anyhow::Error::msg)?);
+            let mut listener = Listener::bind(&address)?;
+            let (client, server) = tokio::join!(connect(&address), listener.accept());
+            let mut client = Channel::new(client?);
+            let mut server = Channel::new(server?);
+
+            for caution in [false, true] {
+                let claim = Claim {
+                    claim_id: value(2),
+                    conversation_id: value(3).try_into()?,
+                    click_id: value(4).try_into()?,
+                    packet_id: value(5),
+                    packet_sha256: Sha256Digest::from_bytes([6; 32]),
+                    read_scope_id: Sha256Digest::from_bytes([7; 32]),
+                    commitment: Commitment::prepared(value(8), value(2), value(5), Sha256Digest::from_bytes([6; 32])),
+                };
+                state.notices.insert(claim.key(), (value(9), claim.claim_id));
+                let admitted = wire::Admitted {
+                    client: Client::ClaudeCode, working_directory: "fixture".into(),
+                    capture_child_policy: true, expected_vendor_session_id: None,
+                };
+                let request = state.register(&mut client, claim, value(10), admitted);
+                let responds = async {
+                    let Some(Frame::Request(register)) = server.next().await? else {
+                        anyhow::bail!("expected registration");
+                    };
+                    assert!(matches!(register.request, Request::RegisterTurn { .. }));
+                    let reply = if caution { Code::RecordingChildLimitCautionRequired.into() }
+                        else { Reply::TurnRegistered { session_id: session, child_policy: None } };
+                    server.write(&ReplyFrame::new(register.id, reply)).await?;
+                    if !caution {
+                        let Some(Frame::Request(close)) = server.next().await? else {
+                            anyhow::bail!("missing close for rejected registration");
+                        };
+                        assert!(matches!(close.request, Request::CloseTurn { session_id } if session_id == session));
+                        server.write(&ReplyFrame::new(close.id, Reply::TurnClosed {})).await?;
+                    }
+                    Ok::<(), anyhow::Error>(())
+                };
+                let (registered, service) = tokio::time::timeout(
+                    Duration::from_secs(3), async { tokio::join!(request, responds) },
+                ).await?;
+                service?;
+                let code = registered?.expect_err("child settings must refuse registration");
+                let expected = if caution { "workbench_child_limit_caution_required" }
+                    else { "workbench_settings_unavailable" };
+                assert_eq!(child_limit(Err(code)), Err(expected));
+                assert!(state.jobs.is_empty());
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn child_recording_checks_the_exact_leaf_and_process_owner() -> anyhow::Result<()> {
+        let outer = ChildJob::unassigned()?;
+        let coordinator = std::sync::Arc::new(ChildJob::unassigned()?);
+        let child_job = std::sync::Arc::new(ChildJob::unassigned()?);
+        let exe = std::env::current_exe()?;
+        let cwd = std::env::temp_dir();
+        let args = [
+            "--ignored",
+            "--exact",
+            "workbench::recording::tests::membership_fixture",
+        ]
+        .map(String::from);
+        let mut parent = coordinator.spawn_guarded_nested_command(
+            &outer,
+            &exe,
+            &args,
+            &cwd,
+            &BTreeMap::new(),
+        )?;
+        let mut child =
+            child_job.spawn_guarded_nested_command(&outer, &exe, &args, &cwd, &BTreeMap::new())?;
+        let session = WorkbenchId::try_from(Incarnation::from_bytes([1; 16]))?;
+        let child_id = WorkbenchId::try_from(Incarnation::from_bytes([2; 16]))?;
+        let parent_owner = Incarnation::from_bytes([3; 16]);
+        let child_owner = Incarnation::from_bytes([4; 16]);
+        let mut state = State {
+            notices: BTreeMap::new(),
+            jobs: BTreeMap::from([
+                (
+                    (session, None),
+                    (parent_owner, Some(std::sync::Arc::downgrade(&coordinator))),
+                ),
+                (
+                    (session, Some(child_id)),
+                    (child_owner, Some(std::sync::Arc::downgrade(&child_job))),
+                ),
+            ]),
+        };
+        let identity =
+            |process: &airk_process::child_job::AtomicJobChild| -> anyhow::Result<(u32, FileTime)> {
+                let pid = process.id();
+                // SAFETY: both fixture processes have a retained job and still wait on stdin.
+                let handle = unsafe {
+                    OpenProcess(
+                        PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                        0,
+                        pid,
+                    )
+                };
+                anyhow::ensure!(!handle.is_null());
+                // SAFETY: successful OpenProcess returned a real owned handle.
+                let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+                Ok((
+                    pid,
+                    FileTime(airk_ipc::endpoint::process_creation_filetime(
+                        handle.as_handle(),
+                    )?),
+                ))
+            };
+        let query =
+            |process: (u32, FileTime), child_id, process_owner_id| Request::CheckHookMembership {
+                membership_id: Incarnation::from_bytes([5; 16]),
+                session_id: session,
+                process_owner_id,
+                child_id,
+                hook_pid: process.0,
+                hook_creation_filetime: process.1,
+            };
+        assert_eq!(
+            state.reply(query(identity(&child)?, Some(child_id), child_owner)),
+            Reply::HookMembership { member: true }
+        );
+        assert_eq!(
+            state.reply(query(identity(&parent)?, Some(child_id), child_owner)),
+            Reply::HookMembership { member: false }
+        );
+        assert_eq!(
+            state.reply(query(identity(&child)?, Some(child_id), parent_owner)),
+            Reply::HookMembership { member: false }
+        );
+        assert_eq!(
+            state.reply(query(identity(&child)?, None, parent_owner)),
+            Reply::HookMembership { member: false }
+        );
+        let aliases = [Incarnation::from_bytes([6; 16]), parent_owner];
+        let alias_id = WorkbenchId::try_from(Incarnation::from_bytes([7; 16]))?;
+        for process_owner in aliases {
+            state.bind_job(
+                RecordingTarget {
+                    session,
+                    child: Some(alias_id),
+                    process_owner,
+                },
+                std::sync::Arc::downgrade(&coordinator),
+            );
+        }
+        state.bind_job(
+            RecordingTarget {
+                session,
+                child: Some(alias_id),
+                process_owner: aliases[0],
+            },
+            std::sync::Arc::downgrade(&child_job),
+        );
+        assert!(!state.jobs.contains_key(&(session, Some(alias_id))));
+        let target = RecordingTarget {
+            session,
+            child: Some(child_id),
+            process_owner: child_owner,
+        };
+        assert!(state.close_child_job(target));
+        state.bind_job(target, std::sync::Arc::downgrade(&child_job));
+        assert_eq!(
+            state.reply(query(identity(&child)?, Some(child_id), child_owner)),
+            Reply::HookMembership { member: false }
+        );
+        drop(child.stdin.take());
+        assert!(child.wait()?.success());
+        assert_eq!(
+            state.reply(query(identity(&parent)?, None, parent_owner)),
+            Reply::HookMembership { member: true }
+        );
+        drop(parent.stdin.take());
+        assert!(parent.wait()?.success());
         Ok(())
     }
 }

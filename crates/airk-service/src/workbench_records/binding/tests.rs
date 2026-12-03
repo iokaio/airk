@@ -230,3 +230,89 @@ fn workbench_binding_scopes_receipts_and_stable_execution_identity() -> Result<(
     );
     Ok(())
 }
+
+#[cfg(windows)]
+#[test]
+fn workbench_child_receipt_keeps_gaps_under_its_own_turn_and_closes_independently() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let control = temp.path().join("control");
+    airk_ipc::endpoint::prepare_root(&control)?;
+    let repo = super::super::bind(&control)?;
+    let selected = binding(temp.path().canonicalize()?);
+    let registry = Registry::new(selected.service_instance, &control)?;
+    let turn = registry.register(selected.clone(), || true)?;
+    registry.bind_vendor(turn, "fixture-vendor")?;
+    let child = id(20);
+    let participant = HookParticipant {
+        child: Some(child),
+        client: HookClient::ClaudeCode,
+        vendor_session: "child-fixture-vendor".into(),
+        vendor_child: None,
+    };
+    for parent_id in [
+        selected.click,
+        selected.conversation,
+        selected.owner.try_into()?,
+        selected.process_owner.try_into()?,
+        selected.service_instance.try_into()?,
+        turn.session(),
+    ] {
+        assert!(
+            registry
+                .bind_child_session(
+                    turn,
+                    HookParticipant {
+                        child: Some(parent_id),
+                        ..participant.clone()
+                    }
+                )
+                .is_err()
+        );
+    }
+    registry.bind_child_session(turn, participant.clone())?;
+    let mut event = hook(&selected.cwd);
+    event.session = participant.vendor_session.clone();
+    let receipt = qualify_legacy_receipt(&event, ReceiptFence::Instance, true, true)
+        .expect("qualified recording route")
+        .expect("qualified child receipt");
+    let Some(WriteResult::Accepted(saved)) =
+        registry.append_hook_receipt(turn, &participant, &receipt, 10, None)?
+    else {
+        bail!("child receipt was not recorded");
+    };
+    let scope = RecordScope::new(selected.index, selected.roots.iter().copied());
+    let super::super::Lookup::Found(row) = repo.read_event(&scope, saved.id)? else {
+        bail!("child receipt missing from native reopen");
+    };
+    assert_eq!(row.session_id, turn.session());
+    assert_eq!(row.turn_id, Some(child));
+    assert!(
+        row.gaps
+            .iter()
+            .any(|gap| gap.kind == GapKind::CaptureTruncated)
+    );
+    registry.close_child_session(turn, child)?;
+    assert!(
+        registry
+            .append_hook_receipt(turn, &participant, &receipt, 20, None)?
+            .is_none()
+    );
+    assert!(
+        registry
+            .bind_child_session(turn, participant.clone())
+            .is_err()
+    );
+    assert!(
+        registry
+            .bind_child_session(
+                turn,
+                HookParticipant {
+                    child: Some(id(21)),
+                    ..participant
+                }
+            )
+            .is_err()
+    );
+    assert!(registry.is_live(turn));
+    Ok(())
+}

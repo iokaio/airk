@@ -622,16 +622,28 @@ impl<'a> Host<'a> {
         let prepared = self.prepare(&input, now)?;
         let mut turn = Turn::admit(self.owner_id, input, prepared, now)?;
         turn.recorded = match &self.recording {
-            Ok(recorder) => {
-                Ok(recorder
-                    .as_ref()
-                    .zip(recording_claim)
-                    .and_then(|(recorder, claim)| {
-                        recorder.register(claim, &turn.snapshot.receipt, &turn.cwd)
-                    }))
-            }
+            Ok(recorder) => recorder
+                .as_ref()
+                .zip(recording_claim)
+                .map(|(recorder, claim)| {
+                    recorder.register(claim, &turn.snapshot.receipt, &turn.cwd)
+                })
+                .transpose(),
             Err(refusal) => Err(*refusal),
         };
+        if turn.snapshot.receipt.allow_subagents {
+            let policy = turn
+                .recorded
+                .as_ref()
+                .map(|recorded| {
+                    recorded
+                        .as_ref()
+                        .and_then(|turn| turn.child_policy.as_ref())
+                })
+                .map_err(|code| *code);
+            turn.snapshot.receipt.child_limit = recording::child_limit(policy)?;
+        }
+        turn.changed();
         let initial = turn.reply();
         self.turns.insert(key, turn);
         Ok(initial)
@@ -760,10 +772,10 @@ impl Turn {
             effective_edit_mode: input.edit_mode,
             history: input.history.clone(),
             turn_kind: input.turn_kind,
-            allow_subagents: false,
+            allow_subagents: input.allow_subagents,
             child_limit: 0,
         };
-        let mut turn = Self {
+        let turn = Self {
             input,
             snapshot: TurnSnapshot {
                 receipt,
@@ -789,7 +801,6 @@ impl Turn {
             event_bytes: 0,
             sequence: 0,
         };
-        turn.changed();
         Ok(turn)
     }
 

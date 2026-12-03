@@ -396,3 +396,17 @@ the revision they just read. The Admin broker and generic console or
 session relays cannot invoke this method. The general AgentSettingsApply
 method refuses explicit changes to the Workbench catalog keys.
 [Settings owner](../airk-core/src/agent_assist/CONTRACT.md#workbench-v2-settings)
+
+For the native recording registration, the optional
+`admitted.capture_child_policy` requests one owner-verified global
+settings snapshot on the parent service binding. `TurnRegistered` may
+carry `child_policy` with the settings revision, initial count, limit
+and caution acceptance. Existing registrations omit both fields.
+Readback of the same live admission retains the captured policy.
+
+`BindChildParticipant` names an existing parent session, the child ID,
+its process owner, its adapter and its separate vendor session. The
+recording service associates evidence with the child only after the
+retained host confirms exact leaf-job membership. `CloseChild` closes
+that participant's admission and keeps its binding reserved for the
+parent lifetime. Parent closure revokes all child recording authority.

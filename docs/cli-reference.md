@@ -6691,7 +6691,7 @@ Options:
 ## airkctl workbench agent start
 
 ```text
-Usage: airkctl workbench agent start [OPTIONS] --adapter <ADAPTER> --child-request-id <CHILD_REQUEST_ID> --packet-stdin
+Usage: airkctl workbench agent start [OPTIONS] --adapter <ADAPTER> --child-request-id <CHILD_REQUEST_ID> --prompt-stdin
 
 Options:
       --adapter <ADAPTER>
@@ -6712,7 +6712,7 @@ Options:
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
 
-      --packet-stdin
+      --prompt-stdin
 
 
       --service-project <SERVICE_PROJECT>

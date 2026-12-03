@@ -76,6 +76,10 @@ fn workbench_recording_proposal_vectors() {
         serde_json::from_value(claim["packet_sha256"].clone()).unwrap(),
     ))
     .unwrap();
+    let child = "1100000000000000000000000000000c";
+    let child_process = "1100000000000000000000000000000d";
+    let mut coordinator_register = register.clone();
+    coordinator_register["register_turn"]["admitted"]["capture_child_policy"] = json!(true);
     let frames = json!({
         "prepared_staged":exchange(17,json!({"stage_prepared":{"claim":prepared}}),
             json!({"prepared_staged":{}})),
@@ -108,8 +112,26 @@ fn workbench_recording_proposal_vectors() {
         "changed_claim":exchange(14,changed,refused("recording_binding_mismatch")),
         "unsupported_host_image":exchange(15,open,refused("recording_image_unsupported")),
         "unsupported_protocol":future_host,
+        "coordinator_register":exchange(17,coordinator_register,json!({"turn_registered":{
+            "session_id":SESSION,"child_policy":{
+                "settings_revision":"absent","initial_child_count":0,
+                "child_limit":4,"caution_accepted_for":0
+            }
+        }})),
+        "bind_separate_child":exchange(18,json!({"bind_child_participant":{
+            "session_id":SESSION,"child_id":child,"process_owner_id":child_process,
+            "client":"copilot","vendor_session_id":"child-vendor-session"
+        }}),json!({"participant_bound":{}})),
+        "close_separate_child":exchange(19,json!({"close_child":{
+            "session_id":SESSION,"child_id":child,"process_owner_id":child_process
+        }}),json!({"child_closed":{}})),
     });
     let cases = json!([
+        {
+            "name":"coordinator policy is captured once and child recording binds a distinct leaf",
+            "steps":["coordinator_register","bind_parent","bind_separate_child","close_separate_child"],
+            "expect":{"default_limit":4,"initial_child_count":0,"parent_closed_by_child_stop":false}
+        },
         {
             "name":"authorized 1C send registers before input and closes with the turn",
             "steps":["host_open","issuer_authorize begins","turn_challenge",

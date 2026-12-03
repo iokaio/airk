@@ -198,6 +198,9 @@ macro_rules! settings {
 
 const WORKBENCH_CAPTURES: &[&str] = &["outline", "full_text"];
 const WORKBENCH_RETENTIONS: &[&str] = &["days_90", "until_removed"];
+mod workbench_children;
+pub use workbench_children::WorkbenchChildPolicy;
+
 const CHILD_LIMIT: &str = "workbench.childLimit";
 const CHILD_CAUTION: &str = "workbench.childLimitCautionAcceptedFor";
 pub const LOOPBACK_DISCLOSURE: &str = "workbench.readWork.loopbackFullText";
@@ -1209,6 +1212,13 @@ impl Store {
         self.parsed().document(&self.path, section)
     }
 
+    /// Sample owner-private settings for a new verified child admission.
+    pub fn fresh_workbench_child_policy(&self) -> Result<WorkbenchChildPolicy, &'static str> {
+        self.read_parsed()
+            .document(&self.path, "")
+            .workbench_child_policy()
+    }
+
     /// Apply legacy settings over generic and Admin routes.
     pub fn apply(&self, request: &SettingsApply) -> Result<SettingsDocument, (String, String)> {
         self.apply_with(request, WriteAuthority::Legacy)
@@ -1479,10 +1489,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn workbench_child_policy_rechecks_private_read_with_unchanged_stamp() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        struct ChangingAccess(Arc<AtomicBool>);
+        impl SettingsIo for ChangingAccess {
+            fn stamp(&self, _: &Path) -> Stamp {
+                Some((SystemTime::UNIX_EPOCH, 0))
+            }
+            fn read(&self, _: &Path) -> std::io::Result<Option<Vec<u8>>> {
+                if self.0.load(Ordering::Acquire) {
+                    Ok(None)
+                } else {
+                    Err(std::io::ErrorKind::PermissionDenied.into())
+                }
+            }
+            fn write(&self, _: &Path, _: &[u8]) -> std::io::Result<()> {
+                unreachable!("admission does not write settings")
+            }
+        }
+        let allowed = Arc::new(AtomicBool::new(true));
+        let store = Store::with_io(
+            PathBuf::from("fixture"),
+            Box::new(ChangingAccess(allowed.clone())),
+        );
+        assert_eq!(
+            store
+                .document("")
+                .workbench_child_policy()
+                .unwrap()
+                .child_limit,
+            4
+        );
+        allowed.store(false, Ordering::Release);
+        assert_eq!(
+            store.fresh_workbench_child_policy(),
+            Err("workbench_settings_unavailable")
+        );
+    }
+
+    #[test]
     fn workbench_settings_require_owner_and_validate_caution_atomically() {
         let (store, dir) = temp_store("workbench-owner", None);
         let first = store.document("");
         assert_eq!(first.digest, "3a3e78a6aea8051c");
+        let policy = first.workbench_child_policy().unwrap();
+        assert_eq!(policy.initial_child_count, 0);
+        assert_eq!(policy.child_limit, 4);
+        assert_eq!(policy.caution_accepted_for, 0);
         let change = |key: &str, value| SettingChange {
             key: key.into(),
             value: Some(value),
@@ -1511,6 +1564,21 @@ mod tests {
         request.changes[1] = change(CHILD_CAUTION, Value::from(8));
         let raised = store.apply_owner(&request).unwrap();
         assert_eq!(raised.digest, "c6b0be75691ad6b3");
+        let policy = raised.workbench_child_policy().unwrap();
+        assert_eq!(policy.settings_revision, raised.revision);
+        assert_eq!(policy.child_limit, 8);
+        assert_eq!(policy.caution_accepted_for, 8);
+        let mut unchecked = raised.clone();
+        unchecked
+            .entries
+            .iter_mut()
+            .find(|entry| entry.key == CHILD_CAUTION)
+            .unwrap()
+            .value = Value::from(0);
+        assert_eq!(
+            unchecked.workbench_child_policy(),
+            Err("workbench_child_limit_caution_required")
+        );
         assert_eq!(
             store.apply_owner(&request).unwrap_err().0,
             "settings_revision_changed"

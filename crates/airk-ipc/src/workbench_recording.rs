@@ -114,6 +114,18 @@ pub enum Request {
         #[serde(deserialize_with = "nullable")]
         vendor_child_id: Option<String>,
     },
+    BindChildParticipant {
+        session_id: WorkbenchId,
+        child_id: WorkbenchId,
+        process_owner_id: Incarnation,
+        client: Client,
+        vendor_session_id: String,
+    },
+    CloseChild {
+        session_id: WorkbenchId,
+        child_id: WorkbenchId,
+        process_owner_id: Incarnation,
+    },
     CloseTurn {
         session_id: WorkbenchId,
     },
@@ -135,11 +147,21 @@ pub enum Reply {
     PreparedStaged {},
     Authorized {},
     ChallengeReceived {},
-    TurnRegistered { session_id: WorkbenchId },
+    TurnRegistered {
+        session_id: WorkbenchId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        child_policy: Option<airk_core::agent_assist::settings::WorkbenchChildPolicy>,
+    },
     ParticipantBound {},
     TurnClosed {},
-    HookMembership { member: bool },
-    Refused { code: Code, retryable: bool },
+    ChildClosed {},
+    HookMembership {
+        member: bool,
+    },
+    Refused {
+        code: Code,
+        retryable: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -154,6 +176,8 @@ pub enum Code {
     RecordingImageUnsupported,
     RecordingProcessOutsideJob,
     RecordingCapacity,
+    RecordingChildSettingsUnavailable,
+    RecordingChildLimitCautionRequired,
 }
 
 impl From<Code> for Reply {
@@ -236,6 +260,8 @@ pub enum Authorization {
 pub struct Admitted {
     pub client: Client,
     pub working_directory: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub capture_child_policy: bool,
     #[serde(deserialize_with = "nullable")]
     pub expected_vendor_session_id: Option<String>,
 }

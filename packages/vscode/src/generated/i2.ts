@@ -713,7 +713,88 @@ export type WorkbenchAdmissionRequest = {
     workbench_admission_claim: WorkbenchAdmissionControl;
 };
 
+export type WorkbenchAgentOutcome = {
+    child: WorkbenchChildSnapshot;
+    status: "child";
+} | {
+    child: WorkbenchChildSnapshot;
+    events: Array<WorkbenchChildEvent>;
+    gap: boolean;
+    next_cursor: WorkbenchChildCursor | null;
+    status: "child_read";
+} | {
+    children: Array<WorkbenchChildSnapshot>;
+    status: "children";
+} | {
+    code: string;
+    retryable: boolean;
+    status: "refused";
+};
+
+export type WorkbenchAgentReplyFrame = {
+    id: string;
+    outcome: WorkbenchAgentOutcome;
+    protocol: number;
+};
+
+export type WorkbenchAgentRequest = {
+    start: {
+        adapter_id: string;
+        child_request_id: string;
+        prompt: string;
+    };
+} | {
+    send: {
+        child_id: string;
+        message: string;
+        message_id: string;
+    };
+} | {
+    read: {
+        child_id: string;
+        cursor?: WorkbenchChildCursor | null;
+    };
+} | {
+    wait: {
+        child_id: string;
+        cursor?: WorkbenchChildCursor | null;
+        deadline_ms: number;
+    };
+} | {
+    stop: {
+        child_id: string;
+    };
+} | {
+    list: {
+    };
+};
+
+export type WorkbenchAgentRequestFrame = {
+    id: string;
+    protocol: number;
+    request: WorkbenchAgentRequest;
+};
+
 export type WorkbenchBilling = "unknown";
+
+export type WorkbenchChildCursor = {
+    child_id: string;
+    click_id: string;
+    conversation_id: string;
+    owner_id: string;
+    parent_process_owner_id: string;
+    sequence: number;
+};
+
+export type WorkbenchChildEvent = {
+    child: WorkbenchChildSnapshot;
+    cursor: WorkbenchChildCursor;
+    kind: "child";
+} | {
+    cursor: WorkbenchChildCursor;
+    kind: "output";
+    text: string;
+};
 
 export type WorkbenchChildSnapshot = {
     adapter_id: string;

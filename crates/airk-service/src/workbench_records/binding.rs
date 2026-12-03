@@ -93,6 +93,7 @@ struct LiveTurn {
     live: Box<dyn Fn() -> bool + Send + Sync>,
     parent: Option<String>,
     children: BTreeMap<WorkbenchId, HookParticipant>,
+    closed_children: BTreeSet<WorkbenchId>,
     closed: bool,
 }
 
@@ -167,6 +168,7 @@ impl Registry {
             live: Box::new(live),
             parent: None,
             children: BTreeMap::new(),
+            closed_children: BTreeSet::new(),
             closed: false,
         };
         let admitted = handle(&turn);
@@ -200,18 +202,66 @@ impl Registry {
 
     /// The host has already bound this child's native process owner and vendor identity.
     pub fn bind_child(&self, handle: TurnHandle, child: HookParticipant) -> Result<()> {
+        ensure!(
+            child.vendor_child.as_deref().is_some_and(valid_vendor_id),
+            "Workbench vendor child identity is invalid"
+        );
+        self.bind_child_participant(handle, child)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn bind_child_session(
+        &self,
+        handle: TurnHandle,
+        child: HookParticipant,
+    ) -> Result<()> {
+        ensure!(
+            child.vendor_child.is_none(),
+            "expected a separate child CLI session"
+        );
+        self.bind_child_participant(handle, child)
+    }
+
+    fn bind_child_participant(&self, handle: TurnHandle, child: HookParticipant) -> Result<()> {
         let id = child.child.context("missing Workbench child identity")?;
         let mut turns = self.turns()?;
         let turn = live_turn(&mut turns, handle)?;
         let known = turn.children.get(&id);
+        let parent_identities = [
+            turn.binding.service_instance,
+            turn.binding.owner,
+            turn.binding.conversation.into(),
+            turn.binding.click.into(),
+            turn.binding.process_owner,
+            turn.session.into(),
+        ];
         ensure!(
-            valid_vendor_id(&child.vendor_session)
-                && child.vendor_child.as_deref().is_some_and(valid_vendor_id)
+            !parent_identities.contains(&Incarnation::from(id))
+                && valid_vendor_id(&child.vendor_session)
+                && !turn.closed_children.contains(&id)
                 && known.is_none_or(|prior| prior == &child)
-                && (known.is_some() || turn.children.len() < MAX_TURNS),
+                && (known.is_some() || turn.children.len() < MAX_TURNS)
+                && !turn.children.iter().any(|(existing_id, existing)| {
+                    *existing_id != id
+                        && existing.client == child.client
+                        && existing.vendor_session == child.vendor_session
+                        && existing.vendor_child == child.vendor_child
+                }),
             "Workbench child binding mismatch"
         );
         turn.children.insert(id, child);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn close_child_session(&self, handle: TurnHandle, child: WorkbenchId) -> Result<()> {
+        let mut turns = self.turns()?;
+        let turn = live_turn(&mut turns, handle)?;
+        ensure!(
+            turn.children.contains_key(&child),
+            "Workbench recording child binding unavailable"
+        );
+        turn.closed_children.insert(child);
         Ok(())
     }
 
@@ -305,7 +355,7 @@ impl Registry {
                     && turn.parent.as_deref() == Some(peer.vendor_session.as_str())
                     && peer.vendor_child.is_none()
             }
-            Some(id) => turn.children.get(&id) == Some(peer),
+            Some(id) => !turn.closed_children.contains(&id) && turn.children.get(&id) == Some(peer),
         };
         if !registered
             || event.client != peer.client
@@ -370,6 +420,7 @@ impl Registry {
             },
             id,
         );
+        draft.turn_id = Some(participant);
         if let super::Lookup::Found(prior) = self.repo.read_event(
             &RecordScope::new(turn.binding.index, turn.binding.roots.iter().copied()),
             id,
@@ -424,7 +475,7 @@ fn live_turn(turns: &mut BTreeMap<TurnKey, LiveTurn>, handle: TurnHandle) -> Res
     Ok(turn)
 }
 
-fn valid_vendor_id(id: &str) -> bool {
+pub(crate) fn valid_vendor_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)
 }
 

@@ -34,6 +34,8 @@ use tokio::{
     task::{JoinHandle, JoinSet},
 };
 
+mod children;
+
 const FIRST: Duration = Duration::from_secs(2);
 type HostRequest = (Request, oneshot::Sender<bool>);
 
@@ -56,7 +58,10 @@ struct BoundTurn {
     click: WorkbenchId,
     client: Client,
     participant: Option<HookParticipant>,
+    vendor_bound: bool,
     vendor_turn: Option<String>,
+    child_policy: Option<airk_core::agent_assist::settings::WorkbenchChildPolicy>,
+    children: BTreeMap<WorkbenchId, children::BoundChild>,
 }
 
 pub(super) struct ListenerTask(JoinHandle<()>);
@@ -426,25 +431,27 @@ impl Recording {
             return;
         }
         let target = self.turns.lock().ok().and_then(|turns| {
-            let mut matches = turns.values().filter(|turn| {
-                turn.participant.as_ref().is_some_and(|part| {
-                    part.client == event.client
-                        && part.vendor_session == event.session
-                        && part.vendor_child == event.agent
-                })
+            let mut matches = turns.values().flat_map(|turn| {
+                turn.participants()
+                    .filter(|(_, part)| {
+                        part.client == event.client
+                            && part.vendor_session == event.session
+                            && part.vendor_child == event.agent
+                    })
+                    .map(|(owner, part)| (turn.handle, turn.connection, owner, part))
             });
-            let first = matches.next()?;
-            matches.next().is_none().then(|| first.clone())
+            let (handle, connection, owner, participant) = matches.next()?;
+            matches
+                .next()
+                .is_none()
+                .then(|| (handle, connection, owner, participant.clone()))
         });
-        let Some(turn) = target else {
+        let Some((handle, connection, process_owner, participant)) = target else {
             return;
         };
-        if !self.registry.is_live(turn.handle) {
+        if !self.registry.is_live(handle) {
             return;
         }
-        let Some(participant) = turn.participant else {
-            return;
-        };
         let Ok(membership_id) = fresh() else {
             return;
         };
@@ -456,11 +463,11 @@ impl Recording {
         }
         let member = self
             .ask_host(
-                turn.connection,
+                connection,
                 Request::CheckHookMembership {
                     membership_id,
-                    session_id: turn.handle.session(),
-                    process_owner_id: turn.process_owner,
+                    session_id: handle.session(),
+                    process_owner_id: process_owner,
                     child_id: participant.child,
                     hook_pid: peer.pid(),
                     hook_creation_filetime: FileTime(peer.created_filetime()),
@@ -469,13 +476,9 @@ impl Recording {
             )
             .await;
         if member && peer.is_live() && Instant::now() < deadline {
-            let _ = self.registry.append_hook_receipt(
-                turn.handle,
-                &participant,
-                receipt,
-                unix_ms(),
-                None,
-            );
+            let _ =
+                self.registry
+                    .append_hook_receipt(handle, &participant, receipt, unix_ms(), None);
         }
     }
 }
@@ -572,6 +575,7 @@ impl LiveConnection {
                     .state
                     .upgrade()
                     .ok_or(Code::RecordingPeerUnverified)?;
+                let child_policy = children::capture_policy(admitted.capture_child_policy)?;
                 let cwd = PathBuf::from(admitted.working_directory);
                 if !cwd.is_absolute() || cwd.canonicalize().ok().as_ref() != Some(&cwd) {
                     return Err(mismatch);
@@ -622,11 +626,15 @@ impl LiveConnection {
                             click: claim.click_id,
                             client: admitted.client,
                             participant: None,
+                            vendor_bound: false,
                             vendor_turn: None,
+                            child_policy: child_policy.clone(),
+                            children: BTreeMap::new(),
                         },
                     );
                 Ok(Reply::TurnRegistered {
                     session_id: handle.session(),
+                    child_policy,
                 })
             }
             Request::ReadTurn {
@@ -647,6 +655,7 @@ impl LiveConnection {
                 })
                 .map(|turn| Reply::TurnRegistered {
                     session_id: turn.handle.session(),
+                    child_policy: turn.child_policy.clone(),
                 })
                 .ok_or(Code::RecordingChallengeStale),
             Request::BindParticipant {
@@ -668,7 +677,7 @@ impl LiveConnection {
                     .ok_or(mismatch)?;
                 if vendor_turn_id
                     .as_deref()
-                    .is_some_and(|id| !valid_vendor(id))
+                    .is_some_and(|id| !crate::workbench_records::binding::valid_vendor_id(id))
                     || turn
                         .vendor_turn
                         .as_ref()
@@ -684,6 +693,7 @@ impl LiveConnection {
                 if vendor_turn_id.is_some() {
                     turn.vendor_turn = vendor_turn_id;
                 }
+                turn.vendor_bound = true;
                 turn.participant = hook_client(client).map(|client| HookParticipant {
                     child: None,
                     client,
@@ -692,6 +702,24 @@ impl LiveConnection {
                 });
                 Ok(Reply::ParticipantBound {})
             }
+            Request::BindChildParticipant {
+                session_id,
+                child_id,
+                process_owner_id,
+                client,
+                vendor_session_id,
+            } => self.bind_child_participant(
+                session_id,
+                child_id,
+                process_owner_id,
+                client,
+                vendor_session_id,
+            ),
+            Request::CloseChild {
+                session_id,
+                child_id,
+                process_owner_id,
+            } => self.close_child(session_id, child_id, process_owner_id),
             Request::CloseTurn { session_id } => {
                 let mut turns = self
                     .owner
@@ -737,10 +765,6 @@ fn fresh() -> Result<Incarnation> {
         .map_err(|_| anyhow::anyhow!("recording identity unavailable"))?;
     ensure!(bytes != [0; 16], "recording identity unavailable");
     Ok(Incarnation::from_bytes(bytes))
-}
-
-fn valid_vendor(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
 }
 
 fn hook_client(client: Client) -> Option<HookClient> {
