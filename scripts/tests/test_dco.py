@@ -31,5 +31,20 @@ class DcoContracts(unittest.TestCase):
                 dco.validate(self.commit(message))
 
 
+    def test_local_staging_accepts_only_the_authorized_human_trailer(self):
+        trailer = "Signed-off-by: Example Author <author@example.test>"
+        human = dco.identity("Example Author <author@example.test>")
+        dco.validate_local(self.commit("Fix a fixture\n\n" + trailer), human)
+        for tail in (
+            trailer + "\nSigned-off-by: An Agent <agent@example.test>",
+            trailer + "\nAssisted-by: An Agent <agent@example.test>",
+            trailer + "\nCo-authored-by: An Agent <agent@example.test>",
+        ):
+            with self.subTest(tail=tail), self.assertRaises(ValueError):
+                dco.validate_local(self.commit("Fix a fixture\n\n" + tail), human)
+        with self.assertRaisesRegex(ValueError, "authorized human"):
+            dco.validate_local(self.commit("Fix a fixture\n\n" + trailer), ("another", "other@example.test"))
+
+
 if __name__ == "__main__":
     unittest.main()

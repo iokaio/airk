@@ -74,3 +74,29 @@ fn held_windows_image_denies_ordinary_write_and_delete_opens() -> Result<()> {
     image.recheck(&root, name, true)?;
     Ok(())
 }
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+#[test]
+#[ignore = "requires the reviewed release pair and downloaded production proof"]
+fn verify_downloaded_windows_qualification() -> Result<()> {
+    use std::{env, fs};
+
+    fn input(key: &str) -> Result<PathBuf> {
+        env::var_os(key)
+            .map(PathBuf::from)
+            .ok_or_else(|| anyhow::anyhow!("missing {key}"))
+    }
+
+    let runtime = input("AIRK_SCORING_VERIFY_RUNTIME")?;
+    let binding: PackageBinding =
+        serde_json::from_slice(&fs::read(input("AIRK_SCORING_VERIFY_BINDING")?)?)?;
+    let catalog = fs::read(input("AIRK_SCORING_VERIFY_CATALOG")?)?;
+    verify_staged(Package {
+        runtime: &runtime,
+        service: Path::new("airksvc.exe"),
+        client: Path::new("airk.exe"),
+        catalog: &catalog,
+        binding: &binding,
+    })?;
+    Ok(())
+}

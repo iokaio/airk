@@ -41,7 +41,7 @@ fn offline_sigstore_checks_signed_workflow_and_expected_release() -> Result<()> 
     let root = TrustedRoot::from_json(FIXTURE_ROOT)?;
     let expected = expected();
     authenticate_with_root(PROOF, FIXTURE_BUNDLE, &expected, &root)?;
-    let wrong_workflow = authenticate_with_root(
+    let previous_main_workflow = authenticate_with_root(
         PROOF,
         include_bytes!("../fixtures/wrong-workflow.json"),
         &expected,
@@ -50,10 +50,10 @@ fn offline_sigstore_checks_signed_workflow_and_expected_release() -> Result<()> 
     .unwrap_err();
     assert!(
         matches!(
-            wrong_workflow.downcast_ref::<sigstore_verify::Error>(),
+            previous_main_workflow.downcast_ref::<sigstore_verify::Error>(),
             Some(sigstore_verify::Error::IdentityMismatch { .. })
         ),
-        "{wrong_workflow:#}"
+        "{previous_main_workflow:#}"
     );
     assert!(
         authenticate_with_root(

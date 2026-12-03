@@ -60,6 +60,10 @@ on:
       - crates/airk-cli/admin-assets/**
   workflow_dispatch:
     inputs:
+      scoring_qualification_sha:
+        description: Scoring bundle only - exact reviewed staging commit for Windows x64 qualification
+        type: string
+        default: ''
       qualified_sha:
         description: Campaign only - exact final-qualified feat/advanced-split source SHA; empty preserves main
         type: string
@@ -126,8 +130,340 @@ jobs:
           python -m unittest discover -s scripts/tests -p test_release_promotion.py -v
           python -m unittest discover -s scripts/tests -p test_release_version.py -v
           python -m unittest discover -s scripts/tests -p test_extension_release.py -v
+  scoring-preflight:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/staging' && github.repository == 'iokaio/airk' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require the exact reviewed source and bundle-only inputs
+        env:
+          EXPECTED_SHA: ${{ inputs.scoring_qualification_sha }}
+          PUBLISH_RELEASE: ${{ inputs.publish }}
+          HISTORICAL_REPAIR: ${{ inputs.repair_1_4_4 }}
+          OLD_QUALIFIED_SHA: ${{ inputs.qualified_sha }}
+          RELEASE_CANDIDATE: ${{ inputs.candidate_run_id }}
+          RELEASE_REHEARSAL: ${{ inputs.signed_run_id }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/staging
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_REPOSITORY_ID" = 1418150478
+          test "$GITHUB_REPOSITORY_OWNER_ID" = 152147161
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$PUBLISH_RELEASE" = false
+          test "$HISTORICAL_REPAIR" = false
+          test "$CHANNEL" = stable
+          test -z "$OLD_QUALIFIED_SHA$RELEASE_CANDIDATE$RELEASE_REHEARSAL"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require the reviewed production build, qualification and producer entries
+        run: |
+          test -f scripts/workbench-scoring/build_windows_candidate.ps1
+          test -f scripts/workbench-scoring/qualify_windows_candidate.ps1
+          test -f crates/airk-service/examples/scoring_qualification.rs
+
+  scoring-windows-build:
+    needs: scoring-preflight
+    runs-on:
+      group: airk-scoring-build
+      labels: [self-hosted, Windows, X64, airk-scoring-windows-build]
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      AIRK_QUALIFICATION: 'true'
+    steps:
+      - name: Check the selected interactive Windows runner owner
+        shell: pwsh
+        run: |
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          $session = (Get-Process -Id $PID).SessionId
+          $expected = $env:AIRK_SCORING_NATIVE_OWNER_SID
+          $explorer = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=$session")
+          $owners = @($explorer | ForEach-Object {
+              $owner = Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid
+              if ($owner.ReturnValue -ne 0) { throw 'Cannot read interactive owner' }
+              $owner.Sid
+          } | Sort-Object -Unique)
+          if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted' -or $session -eq 0 -or
+              -not $expected -or $identity.User.Value -ne $expected -or
+              $identity.Owner.Value -ne $expected -or $owners.Count -ne 1 -or $owners[0] -ne $expected) {
+              throw 'Native scoring runner must use the approved interactive human'
+          }
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build the exact Windows scoring service and lightweight client
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $env:GITHUB_WORKSPACE 'artifacts/runtime/x86_64-pc-windows-msvc'
+          pwsh -NoProfile -File scripts/workbench-scoring/build_windows_candidate.ps1 -RuntimeDir $runtime
+          if ($LASTEXITCODE) { throw 'Native scoring candidate build failed' }
+          python -B scripts/ci-runtime.py seal --target x86_64-pc-windows-msvc --runtime-dir $runtime --transfer artifacts/scoring-unsigned
+          if ($LASTEXITCODE) { throw 'Native runtime seal failed' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: scoring-unsigned-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            artifacts/scoring-unsigned/runtime.zip
+            artifacts/scoring-unsigned/transfer.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  scoring-windows-sign:
+    needs: scoring-windows-build
+    runs-on: windows-2025
+    environment: native-signing
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      AIRK_QUALIFICATION: 'true'
+    outputs:
+      signing_sha256: ${{ steps.seal.outputs.signing_sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: scoring-unsigned-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/scoring-unsigned
+      - name: Restore the same-attempt release pair before signing
+        shell: pwsh
+        run: |
+          $transfer = Get-Content -LiteralPath artifacts/scoring-unsigned/transfer.json -Raw | ConvertFrom-Json
+          if ($transfer.build_attempt -ne [int]$env:GITHUB_RUN_ATTEMPT) { throw 'Wrong build attempt' }
+          python -B scripts/ci-runtime.py restore --target x86_64-pc-windows-msvc --runtime-dir artifacts/runtime/x86_64-pc-windows-msvc --transfer artifacts/scoring-unsigned
+          if ($LASTEXITCODE) { throw 'Native runtime restore failed' }
+          python -B scripts/ci-windows-sign.py prepare --pair
+          if ($LASTEXITCODE) { throw 'Windows signing preparation failed' }
+      - name: Select the verified Windows signing components
+        id: components
+        run: python -B scripts/ci-windows-sign.py list --runtime-dir artifacts/signed/x86_64-pc-windows-msvc/runtime
+      - name: Authenticate the Windows signing environment
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_SIGNING_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SIGNING_SUBSCRIPTION_ID }}
+      - name: Authenticode-sign the exact Windows pair
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          endpoint: https://wus2.codesigning.azure.net
+          signing-account-name: ioka-llc-signing
+          certificate-profile-name: WritingForgePro
+          files: ${{ steps.components.outputs.files }}
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          cache-dependencies: false
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+      - name: Verify both signatures and pin the signed-pair receipt
+        id: seal
+        shell: pwsh
+        run: |
+          python -B scripts/ci-windows-sign.py record --pair
+          if ($LASTEXITCODE) { throw 'Windows pair signing verification failed' }
+          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath artifacts/signed/x86_64-pc-windows-msvc/signing.json).Hash.ToLowerInvariant()
+          "signing_sha256=$sha" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: scoring-signed-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            artifacts/signed/x86_64-pc-windows-msvc/signing.json
+            artifacts/signed/x86_64-pc-windows-msvc/runtime/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  scoring-windows-qualify:
+    needs: scoring-windows-sign
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/staging' && github.repository == 'iokaio/airk' }}
+    runs-on:
+      group: airk-wb5-a6000-qualification
+      labels: [airk-wb5-a6000-qualification]
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      admission_sha256: ${{ steps.qualify.outputs.admission_sha256 }}
+    steps:
+      - name: Require the interactive runner admission for this staging attempt
+        shell: pwsh
+        run: |
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          if ($env:RUNNER_ENVIRONMENT -cne 'self-hosted' -or
+              $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or
+              $env:GITHUB_REF -cne 'refs/heads/staging' -or
+              $env:GITHUB_WORKFLOW_REF -cne 'iokaio/airk/.github/workflows/github-release.yml@refs/heads/staging' -or
+              (Get-Process -Id $PID).SessionId -eq 0 -or
+              $identity.User.Value -ne $env:AIRK_SCORING_NATIVE_OWNER_SID -or
+              $identity.Owner.Value -ne $env:AIRK_SCORING_NATIVE_OWNER_SID) {
+              throw 'Unexpected A6000 qualification context'
+          }
+          $admission = Join-Path $env:AIRK_SCORING_RUNNER_SESSION 'control/job-admission.json'
+          $checked = Get-Content -Raw -LiteralPath $admission | ConvertFrom-Json
+          if ($checked.job -cne $env:GITHUB_JOB -or $checked.commit -cne $env:GITHUB_SHA -or
+              $checked.run -cne $env:GITHUB_RUN_ID -or $checked.attempt -cne $env:GITHUB_RUN_ATTEMPT -or
+              $checked.budget.volume -cne 'D:' -or $checked.budget.required_floor_bytes -ne 214748364800) {
+              throw 'The A6000 pre-job admission is absent or for another attempt'
+          }
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: scoring-signed-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/airk-scoring-signed-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Qualify the Authenticode-signed final images
+        id: qualify
+        shell: pwsh
+        env:
+          SIGNED: ${{ runner.temp }}/airk-scoring-signed-${{ github.run_id }}-${{ github.run_attempt }}
+          EVIDENCE: ${{ runner.temp }}/airk-scoring-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          SIGNING_SHA256: ${{ needs.scoring-windows-sign.outputs.signing_sha256 }}
+        run: |
+          $receipt = Join-Path $env:SIGNED 'signing.json'
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $receipt).Hash.ToLowerInvariant() -cne $env:SIGNING_SHA256) {
+              throw 'Signed pair receipt differs from the hosted signing job'
+          }
+          pwsh -NoProfile -File scripts/workbench-scoring/qualify_windows_candidate.ps1 -SignedDir $env:SIGNED -EvidenceDir $env:EVIDENCE -SigningSha256 $env:SIGNING_SHA256
+          if ($LASTEXITCODE) { throw 'Windows exact-image qualification failed' }
+          $files = @('admission.json','catalog.json','windows-evidence.json','export-cuda.json','export-d3d12.json')
+          $observed = @(Get-ChildItem -LiteralPath $env:EVIDENCE -Force)
+          if (Compare-Object $files $observed.Name) { throw 'Unexpected evidence entries' }
+          foreach ($file in $observed) {
+              if ($file.PSIsContainer -or $file.Attributes -band [IO.FileAttributes]::ReparsePoint -or
+                  $file.Length -lt 1 -or $file.Length -gt 2097152) { throw 'Invalid evidence file' }
+          }
+          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $env:EVIDENCE 'admission.json')).Hash.ToLowerInvariant()
+          "admission_sha256=$sha" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: scoring-evidence-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/airk-scoring-evidence-${{ github.run_id }}-${{ github.run_attempt }}/*.json
+          if-no-files-found: error
+          retention-days: 1
+
+  scoring-qualification:
+    needs: [scoring-windows-sign, scoring-windows-qualify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: scoring-signed-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/airk-scoring-signed
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: scoring-evidence-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/airk-scoring-evidence
+      - name: Produce canonical proof for the qualified pair and this attempt
+        env:
+          SIGNING_SHA256: ${{ needs.scoring-windows-sign.outputs.signing_sha256 }}
+          ADMISSION_SHA256: ${{ needs.scoring-windows-qualify.outputs.admission_sha256 }}
+        run: |
+          signed="$RUNNER_TEMP/airk-scoring-signed"
+          evidence="$RUNNER_TEMP/airk-scoring-evidence"
+          read -r signed_digest _ < <(sha256sum "$signed/signing.json")
+          test "$signed_digest" = "$SIGNING_SHA256"
+          proof_dir="$RUNNER_TEMP/airk-scoring-qualification/proofs"
+          mkdir -p "$proof_dir"
+          cargo run --locked -p airk-service --example scoring_qualification -- \
+            --signed-dir "$signed" --evidence-dir "$evidence" \
+            --admission-sha256 "$ADMISSION_SHA256" \
+            --source-commit "$GITHUB_SHA" --source-tree "$(git rev-parse 'HEAD^{tree}')" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --output "$proof_dir/scoring-qualification.json"
+      - name: Bind the native proof to this workflow invocation
+        id: proof
+        env:
+          PROOF_DIR: ${{ runner.temp }}/airk-scoring-qualification
+        run: |
+          proof="$PROOF_DIR/proofs/scoring-qualification.json"
+          test -f "$proof"
+          test ! -L "$proof"
+          size="$(wc -c < "$proof")"
+          test "$size" -gt 0
+          test "$size" -le 2097152
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          invocation="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          jq -e \
+            --arg sha "$GITHUB_SHA" --arg tree "$tree" \
+            --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" '
+            .binding.source_commit == $sha and .binding.source_tree == $tree and
+            (.binding.run_id | tostring) == $run and (.binding.run_attempt | tostring) == $attempt and
+            .binding.target == "x86_64-pc-windows-msvc" and
+            (.binding.release_tag | type == "string" and length > 0)
+          ' "$proof" > /dev/null
+          jq --arg uri "$invocation" '.binding | {
+            releaseTag: .release_tag, target: .target,
+            sourceCommit: .source_commit, sourceTree: .source_tree, invocationId: $uri
+          }' "$proof" > "$PROOF_DIR/predicate.json"
+          digest="$(sha256sum "$proof")"
+          printf 'digest=sha256:%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
+      - name: Attest only the exact native qualification proof
+        id: attest
+        uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
+        with:
+          subject-name: scoring-qualification.json
+          subject-digest: ${{ steps.proof.outputs.digest }}
+          predicate-type: https://github.com/iokaio/airk/attestations/scoring-qualification/v1
+          predicate-path: ${{ runner.temp }}/airk-scoring-qualification/predicate.json
+          push-to-registry: false
+          create-storage-record: false
+      - name: Retain the raw Sigstore bundle for offline verification
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          PROOF_DIR: ${{ runner.temp }}/airk-scoring-qualification
+        run: |
+          test "$(wc -c < "$BUNDLE")" -le 2097152
+          jq -e '.mediaType == "application/vnd.dev.sigstore.bundle.v0.3+json" and
+            .dsseEnvelope.payloadType == "application/vnd.in-toto+json" and
+            (.dsseEnvelope.signatures | length) == 1' "$BUNDLE" > /dev/null
+          cp -- "$BUNDLE" "$PROOF_DIR/proofs/scoring-qualification.sigstore.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: airk-scoring-qualification-x86_64-pc-windows-msvc-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/airk-scoring-qualification/proofs/scoring-qualification.json
+            ${{ runner.temp }}/airk-scoring-qualification/proofs/scoring-qualification.sigstore.json
+          if-no-files-found: error
+          retention-days: 7
+
   preflight:
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/staging' && inputs.scoring_qualification_sha == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:

@@ -22,7 +22,7 @@ const STATEMENT_TYPE: &str = "https://in-toto.io/Statement/v1";
 const PREDICATE_TYPE: &str = "https://github.com/iokaio/airk/attestations/scoring-qualification/v1";
 const SUBJECT: &str = "scoring-qualification.json";
 const RELEASE_WORKFLOW: &str =
-    "https://github.com/iokaio/airk/.github/workflows/github-release.yml@refs/heads/main";
+    "https://github.com/iokaio/airk/.github/workflows/github-release.yml@refs/heads/staging";
 const REPOSITORY: &str = "https://github.com/iokaio/airk";
 const ISSUER: &str = "https://token.actions.githubusercontent.com";
 pub(super) const MAX_PROOF_BYTES: u64 = 2 * 1024 * 1024;

@@ -25,13 +25,14 @@ def guard():
                 or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"):
             raise ValueError("Campaign Azure signing requires the hosted Windows release workflow")
         return
+    ref = os.environ.get("GITHUB_REF")
     if (sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
-            or os.environ.get("GITHUB_REF") != "refs/heads/main"
+            or ref not in {"refs/heads/main", "refs/heads/staging"}
             or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
             or os.environ.get("GITHUB_WORKFLOW_REF") !=
-            "iokaio/airk/.github/workflows/github-release.yml@refs/heads/main"):
-        raise ValueError("Azure signing requires the manual AIRK main-branch hosted workflow")
+            f"iokaio/airk/.github/workflows/github-release.yml@{ref}"):
+        raise ValueError("Azure signing requires the manual AIRK main or staging hosted workflow")
 
 
 def paths():

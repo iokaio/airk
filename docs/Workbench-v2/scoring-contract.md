@@ -340,6 +340,14 @@ proof after pair signing and qualification and before wrapper assembly,
 outer signing or notarization. The proof and the attestation stay outside
 the image digest. The release inventory binds the completed wrapper bytes.
 
+Decision 29 assigns the Windows GPU qualification job to the interactive
+RTX A6000 workstation. Admit only the staging release workflow and the
+approved qualification attempt through a workflow-restricted ephemeral
+runner group. The Windows product build uses a different runner. Keep the
+signed pair's exact-image binding, local GPU evidence and hosted Sigstore
+signer gates in the same dispatch attempt.
+
+
 The approved release workflow attests the raw SHA-256 of the proof file as
 the only subject, named `scoring-qualification.json`. Retain the full
 `proofs/scoring-qualification.sigstore.json` bundle, with media type
@@ -365,12 +373,19 @@ only the held local proof and bundle and compiled policy. It performs zero
 network, OS trust-store discovery or helper-process calls.
 
 Pin GitHub's OIDC issuer `https://token.actions.githubusercontent.com` and
-Fulcio workflow SAN `https://github.com/iokaio/airk/.github/workflows/github-release.yml@refs/heads/main`.
+Fulcio workflow SAN `https://github.com/iokaio/airk/.github/workflows/github-release.yml@refs/heads/staging`.
 Check certificate repository ID `1418150478`, repository owner ID `152147161`,
 `github-hosted` runner, `workflow_dispatch` event, source commit and invocation
-URI against the signed predicate and approved producer binding. Preserve the
-current workflow path and require a recorded policy update before any other
-ref can sign Workbench scoring qualification. Missing root material, an
+URI against the signed predicate and approved producer binding. The user
+approved the staging signing ref on 2 December 2026. Require active
+repository rules on staging that limit ref creation and updates to repository
+administrators, prevent force pushes and deletion, and require linear
+history. Use a direct admin push and verify every new commit's human DCO
+sign-off locally before pushing. Reject agent trailers. Reserve this ref's
+manual release workflow for the Windows qualification pipeline. Keep the
+workflow path and
+require a recorded policy update before another ref can sign Workbench
+scoring qualification. Missing root material, an
 unknown or mismatched signer, proof from another publisher/run, or any
 fallback to bundle-supplied trust refuses. [Pinned public-good root](../../packages/vscode/src/airkctl/bootstrap/provenanceTrust.ts) ·
 [Existing bootstrap provenance policy](../../packages/vscode/src/airkctl/bootstrap/CONTRACT.md#publisher-provenance)

@@ -16,7 +16,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID, ObjectIdentifier
 
 
 REPO = "https://github.com/iokaio/airk"
-WORKFLOW = f"{REPO}/.github/workflows/github-release.yml@refs/heads/main"
+WORKFLOW = f"{REPO}/.github/workflows/github-release.yml@refs/heads/staging"
 ISSUER = "https://token.actions.githubusercontent.com"
 INVOCATION = f"{REPO}/actions/runs/1234/attempts/2"
 LOG = "rekor.scoring-fixture.invalid"
@@ -238,7 +238,7 @@ def generate(output):
     (output / "root.json").write_bytes(json_bytes(trusted_root) + b"\n")
     for filename, workflow, repo_id in [
         ("valid.json", WORKFLOW, "1418150478"),
-        ("wrong-workflow.json", WORKFLOW.replace("/main", "/other"), "1418150478"),
+        ("wrong-workflow.json", WORKFLOW.replace("/staging", "/main"), "1418150478"),
         ("wrong-repository.json", WORKFLOW, "9999999"),
     ]:
         leaf = make_leaf(ca, ca_key, ct_key, leaf_key, workflow, repo_id)

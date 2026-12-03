@@ -45,6 +45,15 @@ class WindowsSigningContracts(unittest.TestCase):
                        "GITHUB_WORKFLOW_REF": "iokaio/airk/.github/workflows/github-release.yml@refs/heads/main"}
         with patch.dict(os.environ, environment, clear=True), patch.object(signing.sys, "platform", "win32"):
             signing.guard()
+            with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/staging"}), self.assertRaises(ValueError):
+                signing.guard()
+            staging = "iokaio/airk/.github/workflows/github-release.yml@refs/heads/staging"
+            with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/staging", "GITHUB_WORKFLOW_REF": staging}):
+                signing.guard()
+                with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push"}), self.assertRaises(ValueError):
+                    signing.guard()
+                with patch.dict(os.environ, {"RUNNER_ENVIRONMENT": "self-hosted"}), self.assertRaises(ValueError):
+                    signing.guard()
             for key, value in (("GITHUB_REF", "refs/pull/1/merge"), ("GITHUB_EVENT_NAME", "pull_request"),
                                ("RUNNER_ENVIRONMENT", "self-hosted"), ("GITHUB_WORKFLOW_REF", "untrusted")):
                 with patch.dict(os.environ, {key: value}), self.assertRaises(ValueError):
