@@ -68,6 +68,16 @@ async fn retained_helper_connection_is_project_pinned_and_eof_revokes_it() -> Re
             HELPER_FRAME_DEADLINE,
         )
         .await?;
+        let frame: WorkbenchOwnerRequestFrame = read_helper_frame(&mut host, HELPER_REQUEST_BYTES)
+            .await?
+            .context("feedback form frame")?;
+        assert_eq!(
+            serde_json::from_str::<Value>(frame.request.get())?,
+            json!({"feedback_form":{}})
+        );
+        local_ipc::write_message(&mut host, &json!({"id":frame.id,"outcome":{"status":"feedback_form","form":{
+            "destination":"github.com/iokaio/airk-feedback","notice":"Public","kinds":[],"title_limit":120,"field_limit":4096,"body_limit":16384
+        }}}), HELPER_FRAME_DEADLINE).await?;
         for (offered_choice, outcome) in [
             (
                 "forged",
@@ -116,6 +126,15 @@ async fn retained_helper_connection_is_project_pinned_and_eof_revokes_it() -> Re
             selected.request(WorkbenchOwnerRequest::Capabilities {}, None).await,
             Ok(WorkbenchOwnerOutcome::Capabilities { clients }) if clients.is_empty()
         ));
+        use super::BrowserFeedbackRequest as Feedback;
+        let stale = Feedback::RequestReview {
+            owner_generation: Incarnation::from_bytes([8; 16]),
+            review_id: click,
+        };
+        assert_eq!(selected.feedback(stale).await, Err("feedback_review_stale"));
+        let form = selected.feedback(Feedback::Form {}).await.unwrap();
+        assert_eq!(form["owner_generation"], json!(generation));
+        assert_eq!(form["status"], "form");
         assert_eq!(
             selected
                 .decide_permission(decision(

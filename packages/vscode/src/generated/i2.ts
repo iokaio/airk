@@ -847,6 +847,11 @@ export type WorkbenchFeedbackForm = {
     title_limit: number;
 };
 
+export type WorkbenchFeedbackHandoff = {
+    prefilled_url?: string | null;
+    tracker_url: string;
+};
+
 export type WorkbenchFeedbackKind = "bug" | "feature" | "feedback";
 
 export type WorkbenchFeedbackKindForm = {
@@ -965,6 +970,14 @@ export type WorkbenchOwnerOutcome = {
     form: WorkbenchFeedbackForm;
     status: "feedback_form";
 } | {
+    review_id: Incarnation;
+    status: "feedback_review_pending";
+} | {
+    handoff?: WorkbenchFeedbackHandoff | null;
+    result: WorkbenchFeedbackResult;
+    review_id: Incarnation;
+    status: "feedback_review_finished";
+} | {
     result: WorkbenchFeedbackResult;
     status: "feedback_submitted";
 } | {
@@ -1027,6 +1040,14 @@ export type WorkbenchOwnerRequest = {
     };
 } | {
     feedback_form: {
+    };
+} | {
+    feedback_request_review: {
+        review_id: Incarnation;
+    };
+} | {
+    feedback_status: {
+        review_id: Incarnation;
     };
 } | {
     close_owner: {

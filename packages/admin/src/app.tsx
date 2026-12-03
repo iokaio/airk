@@ -135,6 +135,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
   const [, refreshPrepared] = useState(0);
   useEffect(() => onPreparationChange(() => refreshPrepared(value => value + 1)), [session]);
   const [gate, setGate] = useState<Gate>(props.initialGate);
+  const [feedbackProjects, setFeedbackProjects] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const content = useRef<HTMLElement>(null);
   const browser = props.browserView !== undefined;
@@ -286,7 +287,9 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
         {view('usage', <Usage />)}
         {view('search', browser ? <p><a href={PICKER}>Choose a project space to search its indexes.</a></p>
           : <SearchWorkspace route={pageRoute('search')} onView={navigateSearch} />)}
-        {view('help', <Help offlineFirst={browser} params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp} />)}
+        {view('help', <>{browser && page === 'help' ? <details onToggle={e => setFeedbackProjects(e.currentTarget.open)}>
+          <summary>Report feedback or an issue</summary>{feedbackProjects ? <BrowserProjects feedback /> : null}</details> : null}
+          <Help offlineFirst={browser} params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp} /></>)}
       </main>
     </div>
   );

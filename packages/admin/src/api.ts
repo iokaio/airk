@@ -206,7 +206,7 @@ export function observeBrowserHealth(): Promise<CallResult> {
   return postBrowser(CALL_PREFIX + 'service.health', 'health');
 }
 
-type ProjectOperation = 'project.describe' | 'search.call' | 'workbench.record.details' | ComposerOperation;
+type ProjectOperation = 'project.describe' | 'search.call' | 'workbench.record.details' | 'workbench.feedback' | ComposerOperation;
 export async function callProject(project: string, operation: ProjectOperation, request: unknown): Promise<CallResult> {
   const session = currentSession();
   if (session?.kind !== 'browser' || session.space !== project || !projectId(project)) return { kind: 'no_session' };

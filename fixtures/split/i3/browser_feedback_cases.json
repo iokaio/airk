@@ -1,0 +1,130 @@
+{
+  "draft": {
+    "action": "prepare",
+    "fields": [
+      "Workbench",
+      "Preserves <sample> text.",
+      "Café",
+      ""
+    ],
+    "include_diagnostics": false,
+    "kind": "feedback",
+    "owner_generation": "01010101010101010101010101010101",
+    "title": "Report sample"
+  },
+  "form": {
+    "field_limit": 4096,
+    "owner_generation": "01010101010101010101010101010101",
+    "report_types": [
+      {
+        "fields": [
+          {
+            "label": "Affected AIRK surface",
+            "required": true
+          },
+          {
+            "label": "Steps to reproduce with fictional data",
+            "required": true
+          },
+          {
+            "label": "Expected result",
+            "required": true
+          },
+          {
+            "label": "Actual result",
+            "required": true
+          },
+          {
+            "label": "Frequency",
+            "required": false
+          },
+          {
+            "label": "Impact",
+            "required": false
+          },
+          {
+            "label": "Workaround",
+            "required": false
+          }
+        ],
+        "kind": "bug",
+        "title": "Bug"
+      },
+      {
+        "fields": [
+          {
+            "label": "Use case or problem",
+            "required": true
+          },
+          {
+            "label": "Desired behavior",
+            "required": true
+          },
+          {
+            "label": "How to verify it works",
+            "required": true
+          },
+          {
+            "label": "Current workaround",
+            "required": false
+          },
+          {
+            "label": "Example using fictional data",
+            "required": false
+          }
+        ],
+        "kind": "feature",
+        "title": "Feature"
+      },
+      {
+        "fields": [
+          {
+            "label": "AIRK area",
+            "required": true
+          },
+          {
+            "label": "What worked or caused friction",
+            "required": true
+          },
+          {
+            "label": "Why",
+            "required": true
+          },
+          {
+            "label": "Suggested improvement",
+            "required": false
+          }
+        ],
+        "kind": "feedback",
+        "title": "Feedback"
+      }
+    ],
+    "status": "form",
+    "title_limit": 120
+  },
+  "prepared": {
+    "body": "Report type: Feedback\n\n## AIRK area\n\nWorkbench\n\n## What worked or caused friction\n\nPreserves <sample> text.\n\n## Why\n\nCafé\n",
+    "destination": "https://github.com/iokaio/airk-feedback",
+    "notice": "Everything you send will be publicly visible on GitHub, including any diagnostic details you include. The issue will be posted under your GitHub account. Review the full title and issue text before submitting.",
+    "owner_generation": "01010101010101010101010101010101",
+    "redactions": [],
+    "review_id": "02020202020202020202020202020202",
+    "status": "prepared",
+    "title": "Report sample"
+  },
+  "redacted": {
+    "body": "Report type: Feedback\n\n## AIRK area\n\nWorkbench\n\n## What worked or caused friction\n\nPreserves <sample> text.\n\n## Why\n\nCafé\n",
+    "destination": "https://github.com/iokaio/airk-feedback",
+    "notice": "Everything you send will be publicly visible on GitHub, including any diagnostic details you include. The issue will be posted under your GitHub account. Review the full title and issue text before submitting.",
+    "owner_generation": "01010101010101010101010101010101",
+    "redactions": [
+      {
+        "field": "Issue title",
+        "rule": "credential_key"
+      }
+    ],
+    "review_id": "03030303030303030303030303030303",
+    "status": "prepared",
+    "title": "[Redacted title]"
+  }
+}

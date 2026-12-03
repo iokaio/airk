@@ -642,9 +642,33 @@ the owner connection and cancel its lease renewal. The native sign-in check
 and delivery finish within their command bounds and the owner drains. The
 editor can reopen through a fresh owner, which reads the same per-user record.
 
-The browser helper requires its own approved interactive feedback binding
-before it can call the shared submission path. Browser project HTTP has no
-authority to submit through the VS Code owner frames.
+## Project helper feedback
+
+A live browser-page helper owns one immutable native feedback review in memory.
+The closed `workbench.feedback` project relay offers `form`, `prepare`,
+`request_review` and `status`. Each action after form addresses the same
+helper generation. A new preparation supersedes the old review, including
+when the edited draft fails validation. Reviews expire after five minutes.
+Replay, replacement, disconnection and preparation with redactions cannot
+release the reviewed text for posting.
+
+Requesting review starts a bounded interactive confirmation in the helper.
+The Windows helper requires a visible console it can verify as foreground at
+confirmation. It prints the exact filtered title, body, pinned destination,
+public notice and a fresh one-use challenge. Typed input in that console
+followed by F8 can confirm once. Esc cancels. An unsupported or redirected console refuses
+with `feedback_interactive_required`. A qualified confirmation enters the
+existing native `feedback::submit` path and its owner-private cross-client dispatch record.
+If that record reports a matching prior dispatch, the console prints the native
+duplicate warning and the exact review again. A fresh `duplicate` challenge
+and F8 authorize the retry for the held digest. Browser and private review
+requests accept no duplicate-risk digest. Status returns the detached result.
+Only a locally confirmed missing or signed-out GitHub CLI releases the
+native copy or prefilled-URL handoff. An uncertain outcome requires checking
+the tracker. The resident service never owns a feedback subprocess.
+
+The [semantic cases](../../../../fixtures/split/i3/browser_feedback_cases.json)
+contain the native form and exact filtered preview for the browser fixture.
 
 ## Qualification
 

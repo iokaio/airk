@@ -383,6 +383,243 @@
       ],
       "type": "object"
     },
+    "BrowserFeedbackRequest": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "form",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "prepare",
+              "type": "string"
+            },
+            "fields": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "include_diagnostics": {
+              "type": "boolean"
+            },
+            "kind": {
+              "$ref": "#/$defs/WorkbenchFeedbackKind"
+            },
+            "owner_generation": {
+              "$ref": "#/$defs/Incarnation"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "owner_generation",
+            "kind",
+            "title",
+            "fields",
+            "include_diagnostics"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "request_review",
+              "type": "string"
+            },
+            "owner_generation": {
+              "$ref": "#/$defs/Incarnation"
+            },
+            "review_id": {
+              "$ref": "#/$defs/Incarnation"
+            }
+          },
+          "required": [
+            "action",
+            "owner_generation",
+            "review_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "status",
+              "type": "string"
+            },
+            "owner_generation": {
+              "$ref": "#/$defs/Incarnation"
+            },
+            "review_id": {
+              "$ref": "#/$defs/Incarnation"
+            }
+          },
+          "required": [
+            "action",
+            "owner_generation",
+            "review_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "BrowserFeedbackResult": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "field_limit": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "owner_generation": {
+              "$ref": "#/$defs/Incarnation"
+            },
+            "report_types": {
+              "items": {
+                "$ref": "#/$defs/WorkbenchFeedbackKindForm"
+              },
+              "type": "array"
+            },
+            "status": {
+              "const": "form",
+              "type": "string"
+            },
+            "title_limit": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "status",
+            "owner_generation",
+            "report_types",
+            "title_limit",
+            "field_limit"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "body": {
+              "type": "string"
+            },
+            "destination": {
+              "type": "string"
+            },
+            "notice": {
+              "type": "string"
+            },
+            "owner_generation": {
+              "$ref": "#/$defs/Incarnation"
+            },
+            "redactions": {
+              "items": {
+                "$ref": "#/$defs/WorkbenchFeedbackRedaction"
+              },
+              "type": "array"
+            },
+            "review_id": {
+              "$ref": "#/$defs/Incarnation"
+            },
+            "status": {
+              "const": "prepared",
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "owner_generation",
+            "review_id",
+            "notice",
+            "destination",
+            "title",
+            "body",
+            "redactions"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "review_id": {
+              "$ref": "#/$defs/Incarnation"
+            },
+            "status": {
+              "const": "pending",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "review_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "handoff": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WorkbenchFeedbackHandoff"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "issue_url": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "outcome": {
+              "type": "string"
+            },
+            "review_id": {
+              "$ref": "#/$defs/Incarnation"
+            },
+            "status": {
+              "const": "finished",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "review_id",
+            "outcome",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "BrowserPermissionDecision": {
       "additionalProperties": false,
       "properties": {
@@ -2462,6 +2699,87 @@
         }
       ]
     },
+    "WorkbenchFeedbackField": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "label",
+        "required"
+      ],
+      "type": "object"
+    },
+    "WorkbenchFeedbackHandoff": {
+      "additionalProperties": false,
+      "properties": {
+        "prefilled_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tracker_url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tracker_url"
+      ],
+      "type": "object"
+    },
+    "WorkbenchFeedbackKind": {
+      "enum": [
+        "bug",
+        "feature",
+        "feedback"
+      ],
+      "type": "string"
+    },
+    "WorkbenchFeedbackKindForm": {
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/WorkbenchFeedbackField"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/WorkbenchFeedbackKind"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "fields"
+      ],
+      "type": "object"
+    },
+    "WorkbenchFeedbackRedaction": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "rule": {
+          "$ref": "#/$defs/SecretRule"
+        }
+      },
+      "required": [
+        "field",
+        "rule"
+      ],
+      "type": "object"
+    },
     "WorkbenchId": {
       "pattern": "^(0{0}[1-9a-f][0-9a-f]{31}|0{1}[1-9a-f][0-9a-f]{30}|0{2}[1-9a-f][0-9a-f]{29}|0{3}[1-9a-f][0-9a-f]{28}|0{4}[1-9a-f][0-9a-f]{27}|0{5}[1-9a-f][0-9a-f]{26}|0{6}[1-9a-f][0-9a-f]{25}|0{7}[1-9a-f][0-9a-f]{24}|0{8}[1-9a-f][0-9a-f]{23}|0{9}[1-9a-f][0-9a-f]{22}|0{10}[1-9a-f][0-9a-f]{21}|0{11}[1-9a-f][0-9a-f]{20}|0{12}[1-9a-f][0-9a-f]{19}|0{13}[1-9a-f][0-9a-f]{18}|0{14}[1-9a-f][0-9a-f]{17}|0{15}[1-9a-f][0-9a-f]{16}|0{16}[1-9a-f][0-9a-f]{15}|0{17}[1-9a-f][0-9a-f]{14}|0{18}[1-9a-f][0-9a-f]{13}|0{19}[1-9a-f][0-9a-f]{12}|0{20}[1-9a-f][0-9a-f]{11}|0{21}[1-9a-f][0-9a-f]{10}|0{22}[1-9a-f][0-9a-f]{9}|0{23}[1-9a-f][0-9a-f]{8}|0{24}[1-9a-f][0-9a-f]{7}|0{25}[1-9a-f][0-9a-f]{6}|0{26}[1-9a-f][0-9a-f]{5}|0{27}[1-9a-f][0-9a-f]{4}|0{28}[1-9a-f][0-9a-f]{3}|0{29}[1-9a-f][0-9a-f]{2}|0{30}[1-9a-f][0-9a-f]{1}|0{31}[1-9a-f][0-9a-f]{0})$",
       "type": "string"
@@ -3208,6 +3526,8 @@
     "BrowserPrepareTurn",
     "BrowserConfirmTurn",
     "BrowserTurnAddress",
+    "BrowserFeedbackRequest",
+    "BrowserFeedbackResult",
     "BrowserPermissionDecision",
     "BrowserPermissionOutcome",
     "BrowserPreview",

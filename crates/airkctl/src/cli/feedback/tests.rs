@@ -75,7 +75,7 @@ impl FakeGh {
         self.root.path()
     }
 
-    fn submit(&self, confirmed: Confirmed<'_>) -> Outcome {
+    pub(super) fn submit(&self, confirmed: Confirmed<'_>) -> Outcome {
         submit_with_budget(
             confirmed,
             Some(self.bin.as_os_str()),

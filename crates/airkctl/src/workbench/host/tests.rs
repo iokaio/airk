@@ -1595,6 +1595,61 @@ fn preview_claim_and_send_keeps_the_exact_cli_attachment() {
 }
 
 #[test]
+fn browser_feedback_owner_reuses_form_and_prepare_but_refuses_panel_submit() {
+    let mut helper =
+        Host::with_channel(OwnerChannel::BrowserHelper, &pending_packet_owner).unwrap();
+    hello(&mut helper, "browser_page");
+    let form = request(&mut helper, 1, json!({"feedback_form":{}})).unwrap();
+    assert_eq!(form["status"], "feedback_form");
+    let draft = json!({"kind":"feedback","title":"Report sample", "fields":["Workbench","Preserves <sample> text.","Café",""],"include_diagnostics":false});
+    let mut prepared = request(&mut helper, 2, json!({"feedback_prepare":draft})).unwrap();
+    assert_eq!(prepared["status"], "feedback_prepared");
+    let address = json!({"review_id":prepared["review"]["review_id"]});
+    assert_eq!(
+        request(&mut helper, 3, json!({"feedback_submit":{"review_id":address["review_id"], "duplicate_risk_digest":null}})).unwrap()["code"],
+        "feedback_owner_unverified"
+    );
+    assert_eq!(request(&mut helper, 7, json!({"feedback_request_review":{"review_id":address["review_id"],"duplicate_risk_digest":null}})).unwrap()["code"],"workbench_invalid_request");
+    let mut flagged = draft.clone();
+    flagged["title"] = json!("password: fixture-value");
+    let mut redacted = request(&mut helper, 4, json!({"feedback_prepare":flagged})).unwrap();
+    assert_eq!(
+        request(&mut helper, 5, json!({"feedback_request_review":address})).unwrap()["code"],
+        "feedback_review_stale"
+    );
+    let redacted_id = redacted["review"]["review_id"].clone();
+    assert_eq!(
+        request(
+            &mut helper,
+            6,
+            json!({"feedback_request_review":{"review_id":redacted_id}})
+        )
+        .unwrap()["code"],
+        "feedback_redacted"
+    );
+    assert!(prepared["review"]["prefill_url"].is_null());
+    assert!(redacted["review"]["prefill_url"].is_null());
+    assert!(!redacted.to_string().contains("fixture-value"));
+    // The host mints fresh review IDs. Normalize only these two identities in the retained cases.
+    prepared["review"]["review_id"] = json!(identity(2));
+    redacted["review"]["review_id"] = json!(identity(3));
+    let fixture = json!({"form":form, "draft":draft, "prepared":prepared, "redacted":redacted});
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/split/i3/browser_feedback_owner_cases.json");
+    if std::env::var("AIRK_WRITE_BROWSER_FEEDBACK_CASES").as_deref() == Ok("1") {
+        std::fs::write(
+            &path,
+            format!("{}\n", serde_json::to_string_pretty(&fixture).unwrap()),
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        fixture,
+        serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap()
+    );
+}
+
+#[test]
 fn browser_helper_refuses_recording_and_sends_the_exact_frozen_attachment() {
     assert_preview_and_send(OwnerKind::BrowserPage, "browser_page", "admin");
 }

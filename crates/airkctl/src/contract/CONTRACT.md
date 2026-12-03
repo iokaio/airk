@@ -1,5 +1,12 @@
 # `airkctl` contract module (I2)
 
+The private Workbench owner protocol shares `feedback_form` and
+`feedback_prepare` with the VS Code owner. A browser helper accepts
+`feedback_request_review` and `feedback_status` for a held review. It
+returns `feedback_review_pending` or `feedback_review_finished`. Only the
+VS Code panel owner accepts `feedback_submit`. See the
+[project helper contract](../workbench/CONTRACT.md#project-helper-feedback).
+
 Owner of the I2 contract between `airkctl` and its callers: the VS Code
 extension, scripts and users (split plan §4.2; draft in
 [contracts](../../../../docs/split/contracts.md) §3).

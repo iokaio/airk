@@ -95,6 +95,52 @@ export type BrowserConfirmTurn = {
     conversation_id: Incarnation;
 };
 
+export type BrowserFeedbackRequest = {
+    action: "form";
+} | {
+    action: "prepare";
+    fields: Array<string>;
+    include_diagnostics: boolean;
+    kind: WorkbenchFeedbackKind;
+    owner_generation: Incarnation;
+    title: string;
+} | {
+    action: "request_review";
+    owner_generation: Incarnation;
+    review_id: Incarnation;
+} | {
+    action: "status";
+    owner_generation: Incarnation;
+    review_id: Incarnation;
+};
+
+export type BrowserFeedbackResult = {
+    field_limit: number;
+    owner_generation: Incarnation;
+    report_types: Array<WorkbenchFeedbackKindForm>;
+    status: "form";
+    title_limit: number;
+} | {
+    body: string;
+    destination: string;
+    notice: string;
+    owner_generation: Incarnation;
+    redactions: Array<WorkbenchFeedbackRedaction>;
+    review_id: Incarnation;
+    status: "prepared";
+    title: string;
+} | {
+    review_id: Incarnation;
+    status: "pending";
+} | {
+    handoff?: WorkbenchFeedbackHandoff | null;
+    issue_url?: string | null;
+    message: string;
+    outcome: string;
+    review_id: Incarnation;
+    status: "finished";
+};
+
 export type BrowserPermissionDecision = {
     choice_id: string;
     click_id: Incarnation;
@@ -741,6 +787,29 @@ export type WorkbenchEventStreamRequest = {
 };
 
 export type WorkbenchEventSubscription = WorkbenchEventResume | WorkbenchEventStart;
+
+export type WorkbenchFeedbackField = {
+    label: string;
+    required: boolean;
+};
+
+export type WorkbenchFeedbackHandoff = {
+    prefilled_url?: string | null;
+    tracker_url: string;
+};
+
+export type WorkbenchFeedbackKind = "bug" | "feature" | "feedback";
+
+export type WorkbenchFeedbackKindForm = {
+    fields: Array<WorkbenchFeedbackField>;
+    kind: WorkbenchFeedbackKind;
+    title: string;
+};
+
+export type WorkbenchFeedbackRedaction = {
+    field: string;
+    rule: SecretRule;
+};
 
 export type WorkbenchId = string;
 

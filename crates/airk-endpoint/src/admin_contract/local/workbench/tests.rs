@@ -31,6 +31,109 @@ fn browser_confirmation_can_only_address_the_click() {
     ));
 }
 
+#[test]
+fn browser_feedback_only_accepts_the_four_closed_project_actions() {
+    use crate::admin_contract::local::{LocalRoute, Space, route};
+    use serde_json::json;
+    let op = "workbench.feedback";
+    let path = "/admin/api/v1/spaces/prj_01010101010101010101010101010101/call/workbench.feedback";
+    let admitted = route(path).unwrap();
+    assert!(matches!(
+        admitted,
+        LocalRoute::Call {
+            space: Space::Project(_),
+            ..
+        }
+    ));
+    assert!(admitted.requires_retained_peer());
+    assert!(route("/admin/api/v1/call/workbench.feedback").is_none());
+    let id = "01010101010101010101010101010101";
+    for request in [
+        json!({"action":"form"}),
+        json!({"action":"prepare","owner_generation":id,"kind":"feedback","title":"Sample","fields":[],"include_diagnostics":false}),
+        json!({"action":"request_review","owner_generation":id,"review_id":id}),
+        json!({"action":"status","owner_generation":id,"review_id":id}),
+    ] {
+        assert!(matches!(
+            decode(op, request.to_string().as_bytes()),
+            Ok(BrowserWorkbenchCall::Feedback(_))
+        ));
+        for key in [
+            "confirmed",
+            "repository",
+            "gh",
+            "project_id",
+            "answer",
+            "outcome",
+            "duplicate_risk_digest",
+        ] {
+            let mut forged = request.clone();
+            forged[key] = json!("untrusted");
+            assert!(matches!(
+                decode(op, forged.to_string().as_bytes()),
+                Err(AdminCode::AdminMalformedRequest)
+            ));
+        }
+    }
+    for bad in [
+        json!({"action":"submit"}),
+        json!({"action":"status","review_id":id}),
+        json!({"action":"request_review","owner_generation":id,"review_id":"invalid"}),
+    ] {
+        assert!(matches!(
+            decode(op, bad.to_string().as_bytes()),
+            Err(AdminCode::AdminMalformedRequest)
+        ));
+    }
+}
+
+#[test]
+fn browser_feedback_projection_matches_native_semantic_cases() {
+    use serde_json::{Value, json};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/split/i3");
+    let owner: Value = serde_json::from_slice(
+        &std::fs::read(root.join("browser_feedback_owner_cases.json")).unwrap(),
+    )
+    .unwrap();
+    let generation = Incarnation::from_bytes([1; 16]);
+    let project = |key: &str| {
+        serde_json::to_value(
+            feedback::BrowserFeedbackResult::from_owner(
+                generation,
+                serde_json::from_value(owner[key].clone()).unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let mut draft = owner["draft"].clone();
+    draft["action"] = json!("prepare");
+    draft["owner_generation"] = json!(generation);
+    let cases = json!({"form":project("form"), "prepared":project("prepared"), "redacted":project("redacted"), "draft":draft});
+    assert_eq!(cases["prepared"]["title"], "Report sample");
+    assert_eq!(
+        cases["prepared"]["destination"],
+        "https://github.com/iokaio/airk-feedback"
+    );
+    assert!(
+        cases["prepared"].get("prefill_url").is_none()
+            && cases["prepared"].get("tracker_url").is_none()
+    );
+    assert_eq!(cases["redacted"]["redactions"][0]["field"], "Issue title");
+    let path = root.join("browser_feedback_cases.json");
+    if std::env::var("AIRK_WRITE_BROWSER_FEEDBACK_CASES").as_deref() == Ok("1") {
+        std::fs::write(
+            &path,
+            format!("{}\n", serde_json::to_string_pretty(&cases).unwrap()),
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        cases,
+        serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap()
+    );
+}
+
 fn permission_decision(choice: &str) -> BrowserPermissionDecision {
     BrowserPermissionDecision {
         owner_generation: Incarnation::from_bytes([1; 16]),

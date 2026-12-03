@@ -2,6 +2,7 @@
 import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { browserPath, parseBrowserPath, PICKER, type BrowserRoute } from './browserRoutes';
+import { BrowserFeedback } from './BrowserFeedback';
 import { BrowserComposer } from './BrowserComposer';
 import type { ContextItem } from '../../ui/src/workbench/composeDraft';
 import { describeProject, type ProjectSpace } from './projectSpace';
@@ -102,7 +103,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
 
   const space = route.space;
   const project = observation?.state !== 'not_found' ? observation : undefined;
-  const manage = (view: 'overview' | 'agent-settings') => browserPath({ space, area: 'manage', view });
+  const manage = (view: 'overview' | 'agent-settings' | 'help') => browserPath({ space, area: 'manage', view });
   const search = browserPath({ space, area: 'workbench', view: 'search' });
   const records = browserPath({ space, area: 'workbench', view: 'records' });
   const chat = browserPath({ space, area: 'workbench', view: 'compose' });
@@ -122,6 +123,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
         <a href={records} aria-current={showRecords ? 'page' : undefined}>Records</a>
         <a href={chat} aria-current={route.view === 'compose' ? 'page' : undefined}>Agent chat</a>
         <a href={manage('agent-settings')} aria-current={route.view === 'agent-settings' ? 'page' : undefined}>Policy settings</a>
+        <a href={manage('help')} aria-current={route.view === 'help' ? 'page' : undefined}>Help and feedback</a>
       </nav>
     </header>
     <main class="wb-search" ref={main} tabIndex={-1}>
@@ -168,6 +170,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
               setContext(previous => previous.map(row => row.key === item.key ? item : row))} />
         </div> : null}
         {route.view === 'agent-settings' && !setup ? <AgentSettings readOnly /> : null}
+        {route.view === 'help' ? <BrowserFeedback key={space} project={space} /> : null}
         {route.view === 'help' ? <BundledHelp params={help.params} seq={help.seq}
           onNavigate={params => setHelp(previous => ({ params, seq: previous.seq + 1 }))} /> : null}
         {route.area === 'manage' && !['overview', 'search', 'agent-settings', 'help'].includes(route.view) ? <p>

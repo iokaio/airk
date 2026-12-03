@@ -3413,6 +3413,24 @@
       ],
       "type": "object"
     },
+    "WorkbenchFeedbackHandoff": {
+      "additionalProperties": false,
+      "properties": {
+        "prefilled_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tracker_url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tracker_url"
+      ],
+      "type": "object"
+    },
     "WorkbenchFeedbackKind": {
       "enum": [
         "bug",
@@ -4001,6 +4019,54 @@
         {
           "additionalProperties": false,
           "properties": {
+            "review_id": {
+              "$ref": "#/$defs/Incarnation"
+            },
+            "status": {
+              "const": "feedback_review_pending",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "review_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "handoff": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WorkbenchFeedbackHandoff"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "result": {
+              "$ref": "#/$defs/WorkbenchFeedbackResult"
+            },
+            "review_id": {
+              "$ref": "#/$defs/Incarnation"
+            },
+            "status": {
+              "const": "feedback_review_finished",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "review_id",
+            "result"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "result": {
               "$ref": "#/$defs/WorkbenchFeedbackResult"
             },
@@ -4318,6 +4384,48 @@
           },
           "required": [
             "feedback_form"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "feedback_request_review": {
+              "additionalProperties": false,
+              "properties": {
+                "review_id": {
+                  "$ref": "#/$defs/Incarnation"
+                }
+              },
+              "required": [
+                "review_id"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "feedback_request_review"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "feedback_status": {
+              "additionalProperties": false,
+              "properties": {
+                "review_id": {
+                  "$ref": "#/$defs/Incarnation"
+                }
+              },
+              "required": [
+                "review_id"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "feedback_status"
           ],
           "type": "object"
         },

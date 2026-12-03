@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scoped browser requests. Native scope, claims and Send packets are private.
+pub mod feedback;
 use crate::admin_contract::AdminCode;
 use airk_core::{
     identity::Incarnation,
@@ -113,6 +114,7 @@ pub enum BrowserWorkbenchCall {
     Read(BrowserTurnAddress),
     Stop(BrowserTurnAddress),
     DecidePermission(BrowserPermissionDecision),
+    Feedback(feedback::BrowserFeedbackRequest),
 }
 
 #[cfg(test)]
@@ -135,6 +137,7 @@ pub fn decode(operation: &str, body: &[u8]) -> Result<BrowserWorkbenchCall, Admi
         "workbench.admission.claim" => closed(body).map(BrowserWorkbenchCall::Confirm),
         "workbench.turn.read" => closed(body).map(BrowserWorkbenchCall::Read),
         "workbench.turn.stop" => closed(body).map(BrowserWorkbenchCall::Stop),
+        "workbench.feedback" => closed(body).map(BrowserWorkbenchCall::Feedback),
         PERMISSION_DECISION_OPERATION => closed(body).map(BrowserWorkbenchCall::DecidePermission),
         _ => Err(AdminCode::AdminOperationUnknown),
     }

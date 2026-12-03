@@ -308,6 +308,7 @@ struct Host<'a> {
         &crate::cli::feedback::form::Review,
         Option<&str>,
     ) -> crate::cli::feedback::OwnerSubmission,
+    browser_feedback: crate::cli::feedback::browser::BrowserFeedback,
 }
 
 impl<'a> Host<'a> {
@@ -342,6 +343,7 @@ impl<'a> Host<'a> {
             outcomes: Vec::new(),
             feedback: None,
             feedback_submit: crate::cli::feedback::submit_owner,
+            browser_feedback: Default::default(),
         })
     }
 
@@ -368,7 +370,7 @@ impl<'a> Host<'a> {
     }
 
     fn settled(&self) -> bool {
-        self.turns.values().all(|turn| !turn.active())
+        self.browser_feedback.settled() && self.turns.values().all(|turn| !turn.active())
     }
 
     fn tick(&mut self, now: Instant) {
@@ -389,6 +391,7 @@ impl<'a> Host<'a> {
         self.claims.close();
         self.previews.clear();
         self.feedback = None;
+        self.browser_feedback.close();
         for turn in self.turns.values_mut().filter(|turn| turn.active()) {
             turn.stop(now, owner_lost, &mut self.outcomes);
         }
@@ -514,7 +517,19 @@ impl<'a> Host<'a> {
                     turn.stop(now, false, &mut self.outcomes);
                     Ok(turn.reply())
                 }),
-            Request::FeedbackPrepare(input) => self.feedback_prepare(*input),
+            Request::FeedbackRequestReview { review_id } if self.is_browser_feedback_owner() => {
+                self.browser_feedback
+                    .request_review(review_id, now)
+                    .and_then(outcome)
+            }
+            Request::FeedbackStatus { review_id } if self.is_browser_feedback_owner() => self
+                .browser_feedback
+                .status(review_id, now)
+                .and_then(outcome),
+            Request::FeedbackRequestReview { .. } | Request::FeedbackStatus { .. } => {
+                Err("feedback_owner_unverified")
+            }
+            Request::FeedbackPrepare(input) => self.feedback_prepare(*input, now),
             Request::FeedbackSubmit(input) => self.feedback_submit(*input),
             Request::FeedbackDiscard {} => {
                 if self.bound_kind == Some(OwnerKind::VscodePanel) {
@@ -533,16 +548,29 @@ impl<'a> Host<'a> {
         Some(result.unwrap_or_else(refusal))
     }
 
+    fn is_browser_feedback_owner(&self) -> bool {
+        matches!(self.channel, OwnerChannel::BrowserHelper)
+            && self.bound_kind == Some(OwnerKind::BrowserPage)
+    }
+
     fn feedback_prepare(
         &mut self,
         draft: airk_core::workbench_owner::WorkbenchFeedbackDraft,
+        now: Instant,
     ) -> Result<Value, Refusal> {
-        if self.bound_kind != Some(OwnerKind::VscodePanel) {
+        let browser = self.is_browser_feedback_owner();
+        let client = if browser {
+            self.browser_feedback.invalidate()?;
+            "AIRK browser"
+        } else if self.bound_kind == Some(OwnerKind::VscodePanel) {
+            "VS Code"
+        } else {
             return Err("feedback_owner_unverified");
-        }
+        };
         self.feedback = None;
         let kind: WorkbenchFeedbackKind = draft.kind;
-        let review = crate::cli::feedback::prepare_owner(draft).map_err(|_| "feedback_invalid")?;
+        let review =
+            crate::cli::feedback::prepare_owner(draft, client).map_err(|_| "feedback_invalid")?;
         let review_id = new_id()?;
         let (title, body) = review.checked_payload().ok_or("feedback_invalid")?;
         let result = WorkbenchFeedbackReview {
@@ -564,20 +592,24 @@ impl<'a> Host<'a> {
                 })
                 .collect(),
             tracker_url: review.tracker().new_issue(),
-            prefill_url: review.prefill(),
+            prefill_url: if browser { None } else { review.prefill() },
         };
-        self.feedback = Some(PreparedFeedback {
-            review_id,
-            review,
-            duplicate_warning: false,
-        });
+        if browser {
+            self.browser_feedback.prepare(review_id, review, now);
+        } else {
+            self.feedback = Some(PreparedFeedback {
+                review_id,
+                review,
+                duplicate_warning: false,
+            });
+        }
         outcome(WorkbenchOwnerOutcome::FeedbackPrepared {
             review: Box::new(result),
         })
     }
 
     fn feedback_form(&self) -> Result<Value, Refusal> {
-        if self.bound_kind != Some(OwnerKind::VscodePanel) {
+        if self.bound_kind != Some(OwnerKind::VscodePanel) && !self.is_browser_feedback_owner() {
             return Err("feedback_owner_unverified");
         }
         let tracker = crate::cli::feedback::form::Tracker::release()

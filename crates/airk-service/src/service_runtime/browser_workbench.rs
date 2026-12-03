@@ -20,6 +20,7 @@ use airk_endpoint::admin_contract::local::workbench::{
     BrowserConfirmTurn, BrowserPermissionDecision, BrowserPermissionOutcome, BrowserPrepareTurn,
     BrowserPreview, BrowserPreviewBinding, BrowserPreviewOutcome, BrowserTurnAddress,
     BrowserTurnConfirmation, BrowserWorkbenchCall,
+    feedback::{BrowserFeedbackRequest, BrowserFeedbackResult},
 };
 use airk_ipc::workbench::{
     HELPER_FRAME_DEADLINE, HELPER_REPLY_BYTES, HELPER_REQUEST_BYTES, read_helper_frame,
@@ -726,6 +727,18 @@ impl Helper {
         }
     }
 
+    async fn feedback(&self, action: BrowserFeedbackRequest) -> Result<Value, Rejected> {
+        if action
+            .generation()
+            .is_some_and(|generation| generation != self.generation)
+        {
+            return Err("feedback_review_stale");
+        }
+        let reply = self.request(action.into_owner(), None).await?;
+        let public = BrowserFeedbackResult::from_owner(self.generation, reply)?;
+        serde_json::to_value(public).map_err(|_| "feedback_unavailable")
+    }
+
     async fn call(
         &self,
         state: &State,
@@ -744,6 +757,7 @@ impl Helper {
                     json!({"status":"capabilities","owner_generation":self.generation,"clients":clients}),
                 )
             }
+            BrowserWorkbenchCall::Feedback(action) => self.feedback(action).await,
             BrowserWorkbenchCall::Scope(_) => Err(SHIFTED),
             BrowserWorkbenchCall::Prepare(input) => self.prepare(state, project, *input).await,
             BrowserWorkbenchCall::Confirm(input) => self.confirm(state, project, input).await,

@@ -73,7 +73,24 @@ The browser cannot enter that private slot or use it as admission.
 [I3 admission proposal](../../../airk-endpoint/src/admin_contract/CONTRACT.md#local-trust-under-decision-20)
 · [Design and deletion inventory](../../../../docs/Workbench-v2/local-trust.md)
 
-### Browser permission answers under decision 24
+### Browser feedback review
+
+`POST /admin/api/v1/spaces/<project>/call/workbench.feedback` uses the existing
+browser admission and retained project helper. A form read returns report kinds
+and labels from the native form. Prepare takes the helper generation, report
+kind, title, ordered field values and a diagnostics opt-in. It returns the
+native public notice, destination, exact filtered title and body, findings and
+review ID. The browser shows those fields before enabling Submit. A finding
+requires another preview after editing.
+
+Submit sends `request_review` with the generation and ID. Only the helper can
+accept the separate foreground console confirmation. Status reads return
+pending or the detached native outcome. A confirmed missing or signed-out
+GitHub CLI can return handoff links derived from the pinned native tracker.
+The browser offers those links and copying as separate user actions. No HTTP
+action accepts confirmation, executable paths, credential data or repositories.
+
+## Browser permission answers under decision 24
 
 The user accepts that a same-account program, including the agent, can
 submit a browser permission answer. Apply the normal project-scoped I3

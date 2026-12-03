@@ -66,6 +66,12 @@ pub enum WorkbenchOwnerRequest {
     FeedbackSubmit(Box<WorkbenchFeedbackSubmit>),
     FeedbackDiscard {},
     FeedbackForm {},
+    FeedbackRequestReview {
+        review_id: Incarnation,
+    },
+    FeedbackStatus {
+        review_id: Incarnation,
+    },
     CloseOwner {},
 }
 
@@ -185,6 +191,13 @@ pub struct WorkbenchFeedbackResult {
     pub issue_url: Option<String>,
 }
 
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchFeedbackHandoff {
+    pub tracker_url: String,
+    pub prefilled_url: Option<String>,
+}
+
 impl WorkbenchSendTurn {
     pub fn same_binding(&self, other: &Self) -> bool {
         self.packet.get() == other.packet.get()
@@ -295,6 +308,14 @@ pub enum WorkbenchOwnerOutcome {
     FeedbackDiscarded {},
     FeedbackForm {
         form: Box<WorkbenchFeedbackForm>,
+    },
+    FeedbackReviewPending {
+        review_id: Incarnation,
+    },
+    FeedbackReviewFinished {
+        review_id: Incarnation,
+        result: Box<WorkbenchFeedbackResult>,
+        handoff: Option<WorkbenchFeedbackHandoff>,
     },
     FeedbackSubmitted {
         result: Box<WorkbenchFeedbackResult>,

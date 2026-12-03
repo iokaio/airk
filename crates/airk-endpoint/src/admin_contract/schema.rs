@@ -54,6 +54,8 @@ pub fn document() -> serde_json::Value {
     root::<super::local::workbench::BrowserPrepareTurn>(&mut generator, &mut roots);
     root::<super::local::workbench::BrowserConfirmTurn>(&mut generator, &mut roots);
     root::<super::local::workbench::BrowserTurnAddress>(&mut generator, &mut roots);
+    root::<super::local::workbench::feedback::BrowserFeedbackRequest>(&mut generator, &mut roots);
+    root::<super::local::workbench::feedback::BrowserFeedbackResult>(&mut generator, &mut roots);
     root::<super::local::workbench::BrowserPermissionDecision>(&mut generator, &mut roots);
     root::<super::local::workbench::BrowserPermissionOutcome>(&mut generator, &mut roots);
     root::<super::local::workbench::BrowserPreview>(&mut generator, &mut roots);

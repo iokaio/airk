@@ -76,6 +76,14 @@ remains unavailable until its record provider is admitted.
   delivery witness. The stable native refusal codes and the accepted
   same-account risk are defined by the Admin plane.
   [Browser permission answers](../../../airk-https/src/admin_plane/CONTRACT.md#browser-permission-answers-under-decision-24)
+- The project-scoped `workbench.feedback` operation uses the Rust
+  `BrowserFeedbackRequest` and `BrowserFeedbackResult` schemas. The service
+  selects the private helper registered for the project in the route. The
+  service-wide path has no feedback operation. The four closed actions are
+  `form`, `prepare`, `request_review` and `status`. The last two accept only
+  the original helper generation and review ID. Unknown fields and actions
+  fail admission. The native semantic fixture is
+  [browser_feedback_cases.json](../../../../fixtures/split/i3/browser_feedback_cases.json).
 - Admitted requests carry a valid `airk_local` cookie or `Authorization: Bearer`.
   Only Bearer can issue a launch proof at `POST /admin/api/v1/launch`.
   Its closed request is `{ "target": "<shell path>" }` and its closed 200

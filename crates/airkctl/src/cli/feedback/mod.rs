@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native feedback review and submission. The console owns the interactive gate.
 
+#[cfg(windows)]
+pub(crate) mod browser;
 mod custody;
 pub(crate) mod form;
 mod gh;
@@ -36,6 +38,7 @@ pub(crate) struct OwnerSubmission {
 
 pub(crate) fn prepare_owner(
     draft: crate::contract::workbench_owner::WorkbenchFeedbackDraft,
+    client: &'static str,
 ) -> Result<Review, PrepareError> {
     let tracker = Tracker::release().ok_or(PrepareError::Body)?;
     Review::prepare(
@@ -48,7 +51,7 @@ pub(crate) fn prepare_owner(
                 version: super::VERSION,
                 build: super::own_digest().filter(|digest| !digest.is_empty()),
                 platform: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
-                client: "VS Code",
+                client,
             }),
         },
     )
@@ -165,7 +168,7 @@ fn collect_and_submit(
                 continue;
             }
         };
-        show_review(cx, &review)?;
+        show_review(cx.io.stderr, &review)?;
         if !review.redactions().is_empty() {
             match prompt(
                 cx,
@@ -203,7 +206,7 @@ fn collect_and_submit(
         let outcome = match submit(confirmed) {
             Outcome::DuplicateRisk => {
                 writeln!(cx.io.stderr, "{DUPLICATE_WARNING}")?;
-                show_review(cx, &review)?;
+                show_review(cx.io.stderr, &review)?;
                 let duplicate_attempt = new_attempt()?;
                 let code = &duplicate_attempt[..8];
                 let label = format!(
@@ -294,19 +297,19 @@ fn collect(cx: &mut Context) -> io::Result<Option<Draft>> {
     }))
 }
 
-fn show_review(cx: &mut Context, review: &Review) -> io::Result<()> {
+fn show_review(output: &mut dyn io::Write, review: &Review) -> io::Result<()> {
     let (title, body) = review.checked_payload().ok_or(io::ErrorKind::InvalidData)?;
     writeln!(
-        cx.io.stderr,
+        output,
         "\n{NOTICE}\nDestination: https://{}\nExact title ({} bytes):\n{title}\nExact issue body ({} bytes):\n{body}",
         review.tracker().repository(),
         title.len(),
         body.len()
     )?;
     for item in review.redactions() {
-        writeln!(cx.io.stderr, "Redacted {} ({:?})", item.field, item.rule)?;
+        writeln!(output, "Redacted {} ({:?})", item.field, item.rule)?;
     }
-    cx.io.stderr.flush()
+    output.flush()
 }
 
 fn submit(confirmed: Confirmed<'_>) -> Outcome {

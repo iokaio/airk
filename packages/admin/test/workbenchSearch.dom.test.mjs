@@ -341,6 +341,108 @@ test('direct project bookmarks show approved metadata and fetch one record only 
   assert.deepEqual(await browser.evaluate('window.violations'), []);
 });
 
+test('Admin Help opens a project feedback form and only Submit queues the reviewed native bytes', {
+  skip: browserAvailable ? false : 'Edge is unavailable.',
+}, async t => {
+  const cases = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/browser_feedback_cases.json', import.meta.url)));
+  const calls = [], feedback = () => calls.filter(call => call.operation === 'workbench.feedback');
+  const generation = cases.form.owner_generation, review = cases.prepared.review_id;
+  let helper = false, consoleAvailable = true;
+  const helpPath = projectBase + '/manage/help';
+  const server = createServer(async (req, res) => {
+    if (req.method === 'GET' && req.url.startsWith('/admin/spaces/')) {
+      res.writeHead(200, { ...Object.fromEntries(cspFixture.kinds.shell),
+        'Set-Cookie': 'airk_local=fixture-feedback; HttpOnly; SameSite=Strict; Path=/admin' }).end(shell); return;
+    }
+    if (req.url === '/admin/assets/test.js' || req.url === '/admin/assets/test.css') {
+      const js = req.url.endsWith('.js');
+      res.writeHead(200, { 'Content-Type': js ? 'application/javascript' : 'text/css' }).end(js ? javascript : stylesheet); return;
+    }
+    if (req.method !== 'POST') { res.writeHead(404).end(); return; }
+    const parts = [];
+    for await (const part of req) parts.push(part);
+    const request = JSON.parse(Buffer.concat(parts).toString());
+    const operation = req.url.split('/').at(-1);
+    calls.push({ operation, request, path: req.url, cookie: req.headers.cookie, marker: req.headers['x-airk-request'] });
+    const ok = value => res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end(envelope(operation, value));
+    if (operation === 'catalog.page') return ok({ page: { namespace: generation, revision: 1, continuation: null,
+      items: [{ kind: 'project', value: { id: project, name: 'Sample project' } }] } });
+    if (operation === 'project.describe') return ok(describe());
+    if (operation !== 'workbench.feedback' || !helper) {
+      res.writeHead(409, Object.fromEntries(cspFixture.kinds.api)).end(JSON.stringify({ schema: 'airk-admin/1',
+        ok: false, error: { class: 'refused', code: 'workbench_helper_unavailable', retryable: false } })); return;
+    }
+    if (request.action === 'form') return ok(cases.form);
+    if (request.action === 'prepare') return ok(request.title === cases.draft.title ? cases.prepared : cases.redacted);
+    if (request.action === 'request_review') {
+      if (consoleAvailable) return ok({ status: 'pending', review_id: review });
+      res.writeHead(409, Object.fromEntries(cspFixture.kinds.api)).end(JSON.stringify({ schema: 'airk-admin/1',
+        ok: false, error: { class: 'refused', code: 'feedback_interactive_required', retryable: false } })); return;
+    }
+    if (request.action === 'status') return ok({ status: 'finished', review_id: review, outcome: 'gh_missing', message: 'GitHub CLI was not found.',
+      handoff: { tracker_url: cases.prepared.destination + '/issues/new', prefilled_url: null } });
+    res.writeHead(400).end();
+  });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const browser = await browserHarness();
+  t.after(() => browser.close());
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const button = text => '[...document.querySelectorAll("button")].find(b=>b.textContent.trim()===' + JSON.stringify(text) + ')';
+  const click = async label => browser.evaluate(button(label) + '.click()');
+  await browser.call('Page.navigate', { url: origin + '/admin/spaces/service/manage/help' });
+  const summary = '[...document.querySelectorAll("summary")].find(s=>s.textContent==="Report feedback or an issue")';
+  await browser.observed(summary);
+  assert.equal(calls.length, 0);
+  await browser.evaluate(summary + '.click()');
+  await browser.observed('document.querySelector(' + JSON.stringify('a[href="' + helpPath + '"]') + ')');
+  await browser.evaluate('document.querySelector(' + JSON.stringify('a[href="' + helpPath + '"]') + ').click()');
+  await browser.observed(button('Open feedback form'));
+  assert.equal(feedback().length, 0);
+  await click('Open feedback form'); await browser.observed('document.body.innerText.includes("workbench_helper_unavailable")');
+  assert.ok((await browser.evaluate('document.body.innerText')).includes('airkctl workbench open --project ' + project));
+  helper = true;
+  await click('Open feedback form'); await browser.observed('document.querySelector("#feedback-heading")?.parentElement.querySelector("select")');
+  const change = async (selector, value, event) => browser.evaluate('{const e=document.querySelector("#feedback-heading").parentElement.querySelector('
+    + JSON.stringify(selector) + ');e.value=' + JSON.stringify(value) + ';e.dispatchEvent(new Event(' + JSON.stringify(event) + ',{bubbles:true}))}');
+  await change('select', cases.draft.kind, 'change');
+  const title = 'input:not([type])';
+  await change(title, 'password: fixture-value', 'input');
+  const labels = cases.form.report_types.find(item => item.kind === cases.draft.kind).fields;
+  for (let i = 0; i < labels.length; i++) await change('fieldset label:nth-of-type(' + (i + 3) + ') textarea', cases.draft.fields[i], 'input');
+  await click('Preview issue'); await browser.observed(button('Submit'));
+  assert.equal(await browser.evaluate(button('Submit') + '.disabled'), true);
+  assert.ok((await browser.evaluate('document.body.innerText')).includes('Edit the flagged fields'));
+  await change(title, cases.draft.title, 'input');
+  await browser.observed('!' + button('Submit'));
+  await click('Preview issue'); await browser.observed(button('Submit') + ' && !' + button('Submit') + '.disabled');
+  const preview = '[...document.querySelectorAll("section")].find(s=>s.getAttribute("aria-label")==="Final public issue")';
+  assert.deepEqual(await browser.evaluate('[...' + preview + '.querySelectorAll("pre")].map(e=>e.textContent)'), [cases.prepared.title, cases.prepared.body]);
+  assert.ok((await browser.evaluate(preview + '.textContent')).includes(cases.prepared.notice));
+  assert.equal(await browser.evaluate(button('Copy issue text') + '===undefined'), true);
+  assert.deepEqual(feedback().map(c => c.request.action), ['form', 'form', 'prepare', 'prepare']);
+  assert.deepEqual(feedback().at(-1).request, cases.draft);
+  await browser.evaluate('{const b=' + button('Submit') + ';b.click();b.click()}');
+  await browser.observed(button('Check status') + ' && !' + button('Check status') + '.disabled');
+  assert.deepEqual(feedback().at(-1).request, { action: 'request_review', owner_generation: generation, review_id: review });
+  await click('Check status'); await browser.observed(button('Copy issue text'));
+  assert.deepEqual(feedback().at(-1).request, { action: 'status', owner_generation: generation, review_id: review });
+  assert.equal(feedback().filter(c => c.request.action === 'request_review').length, 1);
+  consoleAvailable = false;
+  await click('Open a new feedback form');
+  await browser.observed('document.querySelector("fieldset select") && !document.querySelector("fieldset").disabled');
+  await change('select', cases.draft.kind, 'change');
+  await change(title, cases.draft.title, 'input');
+  for (let i = 0; i < labels.length; i++) await change('fieldset label:nth-of-type(' + (i + 3) + ') textarea', cases.draft.fields[i], 'input');
+  await click('Preview issue'); await browser.observed(button('Submit'));
+  await click('Submit'); await browser.observed('document.body.innerText.includes("feedback_interactive_required")');
+  assert.equal(await browser.evaluate('document.querySelector("fieldset input").value'), cases.draft.title);
+  assert.equal(await browser.evaluate(button('Check status') + '===undefined'), true);
+  assert.ok(feedback().every(c => c.path === '/admin/api/v1/spaces/' + project + '/call/workbench.feedback'
+    && c.cookie === 'airk_local=fixture-feedback' && c.marker === '1'));
+  assert.deepEqual(await browser.evaluate('window.violations'), []);
+});
+
 test('browser composer starts on Send, answers a permission on click and stops its original helper while the answer is pending', {
   skip: browserAvailable ? false : 'Edge is unavailable.',
 }, async t => {

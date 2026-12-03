@@ -1497,6 +1497,8 @@ words: feedback, review a Workbench feedback report before sending
 
 ### Review feedback before sending
 
-Open the feedback form or inspect the client feedback command. Read the proposed text and diagnostic fields and remove anything private before submitting.
+In browser Workbench, open **Help and feedback** and choose **Open feedback form**. In browser Admin, open **Help**, expand **Report feedback or an issue**, and choose your project. If the project helper is unavailable, run the command shown in the form.
 
-The report matches the text and fields the person reviewed.
+Choose the report type and enter a title and details. Diagnostics are optional. Choose **Preview issue** to see the exact public title, body and GitHub destination. Edit any flagged fields and preview again before choosing **Submit**.
+
+The helper prints the same review in its console. Type the displayed challenge and press F8 to post, or press Esc to cancel. If the helper warns that an earlier submission may have posted, check the tracker before confirming the separate duplicate challenge. Choose **Check status** in the browser for the result.

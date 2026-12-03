@@ -165,15 +165,27 @@ fn plane(listing: CatalogListing, calls: Arc<Calls>) -> AdminPlane {
     }))
     .with_browser_workbench(Arc::new(move |project, request| {
         assert_eq!(project.to_string(), PROJECT);
-        assert!(matches!(request, BrowserWorkbenchCall::Capabilities));
+        use airk_endpoint::admin_contract::local::workbench::feedback::BrowserFeedbackRequest;
+        let result = match request {
+            BrowserWorkbenchCall::Capabilities => json!({"status":"capabilities","owner_generation":"11".repeat(16),"clients":[]}),
+            BrowserWorkbenchCall::Feedback(BrowserFeedbackRequest::Form {}) => json!({"status":"form","owner_generation":"11".repeat(16),"report_types":[],"title_limit":120,"field_limit":4096}),
+            _ => panic!("unexpected project helper request"),
+        };
         helper.helper.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async {
-            Ok(json!({"status":"capabilities","owner_generation":"11".repeat(16),"clients":[]}))
-        })
+        Box::pin(async move { Ok(result) })
     }))
 }
 
 async fn request(port: u16, path: &str, body: Option<Value>) -> anyhow::Result<String> {
+    request_status(port, path, body, 200).await
+}
+
+async fn request_status(
+    port: u16,
+    path: &str,
+    body: Option<Value>,
+    status: u16,
+) -> anyhow::Result<String> {
     let origin = format!("http://127.0.0.1:{port}");
     let host = format!("127.0.0.1:{port}");
     let mut client = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
@@ -195,7 +207,7 @@ async fn request(port: u16, path: &str, body: Option<Value>) -> anyhow::Result<S
     let mut bytes = Vec::new();
     tokio::time::timeout(Duration::from_secs(5), client.read_to_end(&mut bytes)).await??;
     let reply = String::from_utf8(bytes)?;
-    anyhow::ensure!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+    anyhow::ensure!(reply.starts_with(&format!("HTTP/1.1 {status} ")), "{reply}");
     anyhow::ensure!(!reply.contains("set-cookie:"));
     Ok(reply)
 }
@@ -239,10 +251,15 @@ async fn browser_bundle_cookieless_record_and_helper_on_real_loopback() -> anyho
             assert!(detail.contains(PRIVATE), "{detail}");
             let helper = request(port, &scoped("workbench.capabilities"), Some(json!({}))).await?;
             assert!(helper.contains("owner_generation"), "{helper}");
+            let feedback = scoped("workbench.feedback");
+            let form = request(port, &feedback, Some(json!({"action":"form"}))).await?;
+            assert!(form.contains("report_types"), "{form}");
+            let forged = request_status(port, &feedback, Some(json!({"action":"form","confirmed":true})),400).await?;
+            assert!(forged.contains("admin_malformed_request"), "{forged}");
         }
         assert_eq!(calls.titles.load(Ordering::SeqCst), 1);
         assert_eq!(calls.details.load(Ordering::SeqCst), 1);
-        assert_eq!(calls.helper.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.helper.load(Ordering::SeqCst), 2);
         Ok::<_, anyhow::Error>(())
     }.await;
     shutdown.cancel();
