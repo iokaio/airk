@@ -1,0 +1,41 @@
+# Workbench console mock images
+
+These seven 1360 × 820 PNGs illustrate the terminal views opened by `airk workbench` in the [console plan](../alt-airk.md). The Harbor Ledger project, paths, revisions, reply, pending choices, byte count and receipts are fictional. The preview illustrates the readable projection of a frozen packet. Its byte count stands in for the native receipt, and **Exact bytes** opens the full serialized attachment in the proposed interface.
+
+## Inputs and outputs
+
+`render.ps1` draws the fictional data included in the script with Windows Consolas. It reads the palette from the sibling Workbench mock sources and writes these files next to the script.
+
+| File | Console state |
+| --- | --- |
+| `01-start.png` | Project, indexed scope, intended write folder and client settings |
+| `02-search.png` | Indexed passages with partial coverage and a continuation |
+| `03-outgoing-preview.png` | Outgoing prompt, history, skill, pinned evidence and local omission |
+| `04-permission.png` | Streamed reply and a human permission choice |
+| `05-subagents.png` | Turn-scoped supervision and a child awaiting a human answer |
+| `06-records-and-trail.png` | Saved decision with revision-bound citation and retained witness status |
+| `07-command-palette.png` | Search, Preview, Send, Stop, permissions, children, records, Help and feedback |
+
+## Palette
+
+The frame uses the actual web mock frame colors. Evidence and the composer use the palette of the Workbench work cards. Status words carry their meaning in a monochrome terminal.
+
+| Terminal use | Exact RGB | Source and example |
+| --- | --- | --- |
+| Frame, surround and edge | `#18273A`, `#F2F4F8`, `#D8DEE8` | `NAV`, `MIST` and `EDGE` in [build.py](../mockups/build.py). These frame colors also occur in [the search image](../images/11-search-and-pin-quiet.png). |
+| Active view | `#5143B1` on `#EFEDFF` | `VIOLET` and `LILAC` in [build.py](../mockups/build.py), sampled in [the developer search image](../images/56-context-developer-search.png). |
+| Body, text and rules | `#FFFFFF`, `#172C32`, `#465D63`, `#D3DEDA` | `PAPER`, `INK`, `MUTED` and `LIGHT` in [drawing.py](../mockups/drawing.py), also used in [the packet preview](../images/15-packet-preview-quiet.png). |
+| Focus, prompt and verified state | `#EAF5EE`, `#E9F0EC`, `#006F60` on `#DDF2E8` | Search highlight from [render.py](../mockups/render.py) and `PANEL`, `TEAL` and `MINT` from [drawing.py](../mockups/drawing.py). The selected result and accepted row follow the work-card profiles in [preparation.json](../mockups/preparation.json) and [review.json](../mockups/review.json). |
+| Working and report/citation detail | `#315C83` on `#E5EEF5` | `BLUE` and `ICE` from [drawing.py](../mockups/drawing.py), also visible in [the packet preview](../images/15-packet-preview-quiet.png). |
+| Partial coverage, Needs you and unavailable detail | `#80541B` on `#FFF0CD`, `#7A5415` on `#FFF3D6`, `#58646B` | `GOLD`, `SAND` and `GRAY` from [drawing.py](../mockups/drawing.py). The permission surface and child attention state use `AMBER` and `SAND` in [build.py](../mockups/build.py). The labels follow the child board in [new-screens.json](../mockups/new-screens.json) and [its rendered image](../images/55-sub-agents-direct.png). |
+
+## Rerender
+
+Use PowerShell 7 on Windows with Consolas and the .NET drawing assembly available. From the repository root, run the [checked Windows execution procedure](../../../../CONTRIBUTING.md#checked-windows-execution) against the seven output paths and render.
+
+```powershell
+pwsh -NoProfile -File docs/Workbench-v2/design/cli-images/render.ps1 -CheckOnly
+pwsh -NoProfile -File docs/Workbench-v2/design/cli-images/render.ps1
+```
+
+`-CheckOnly` performs the drawing and layout bounds checks in memory. A render writes just the seven listed files. Open each PNG at native size to verify labels, clipping, focus and visual order after changes. Use the same Windows font and rendering environment for byte-for-byte comparison.
