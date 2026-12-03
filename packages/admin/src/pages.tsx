@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { VerificationPlan } from './verificationPlan';
 // Admin pages (split plan §7.3). Each page calls only admin-surface operations and
 // shows complete native results as text.
 import type { JSX } from 'preact';
@@ -216,6 +217,7 @@ export function Recovery(): JSX.Element {
   const afterValid = after === '' || isDigest(after);
   return (
     <Panel title="Repair plan">
+      <VerificationPlan onPlan={setId} />
       <div class="row">
         <Field label="Plan id" wide value={id} invalid={id !== '' && !valid} onInput={setId} />
         <button type="button" disabled={!valid} onClick={() => void runPlan(OPS.recoveryPlan, body.recoveryPlan(id))}>
@@ -539,7 +541,9 @@ export function ServiceWorkspace(props: { onLifecycle(action: 'stop' | 'restart'
 
 export function Logs(props: { target?: LogTarget } = {}): JSX.Element {
   const [logs, runLogs] = useCall();
-  const [limit, setLimit] = useState(200);
+  // The live diagnostic ring serves at most 32 records in a native reply.
+  const logTailLimit = 32;
+  const [limit, setLimit] = useState(logTailLimit);
   const [filter, setFilter] = useState(props.target);
   const job = props.target?.job, project = props.target?.project;
   useEffect(() => { setFilter(job || project ? { job, project } : undefined); }, [job, project]);
@@ -551,7 +555,7 @@ export function Logs(props: { target?: LogTarget } = {}): JSX.Element {
   return (
     <Panel title="Recent service logs">
       <div class="row">
-        <NumberField label="Limit" value={limit} min={1} max={MAX_PAGE_LIMIT} onInput={setLimit} />
+        <NumberField label="Limit" value={limit} min={1} max={logTailLimit} onInput={setLimit} />
         <button type="button" onClick={() => void runLogs(OPS.logsRecent, body.logsRecent(limit))}>
           Load recent logs
         </button>

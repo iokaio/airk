@@ -19,9 +19,10 @@ import { createIndexRequests, createJobRequests, type IndexInfo, type JobTransit
 export type { IndexInfo } from './activityRequests';
 import type { ComponentChildren, JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import type { CallResult } from './api';
+import { preparationOf, type CallResult } from './api';
+import { savedRequestPage } from '../../vscode/src/management/serviceRequestPage';
 import { body, isDigest, OPS } from './operations';
-import { Confirm, Field, Outcome, Panel, Text, useCall, type CallState } from './render';
+import { Confirm, Field, JsonBlock, Outcome, Panel, Text, useCall, type CallState } from './render';
 import { currentSession } from './session';
 
 type Rec = Record<string, unknown>;
@@ -162,6 +163,10 @@ export function Complete(props: { state: CallState; label?: string }): JSX.Eleme
     <details class="complete" open={props.state.result.kind !== 'ok'}>
       <summary>{props.label ?? 'Complete result (JSON)'}</summary>
       <Outcome state={props.state} />
+      <details>
+        <summary>Transport observation (JSON)</summary>
+        <JsonBlock name="airk-service-observation.json" value={props.state.result} />
+      </details>
     </details>
   );
 }
@@ -595,10 +600,12 @@ function EventTable(props: { timeline: Timeline; nameOf: (binding: string) => st
 }
 
 function RequestTable(props: { state: CallState; nameOf: (binding: string) => string; onLogs?(target: LogTarget): void }): JSX.Element | null {
+  const [index, setIndex] = useState(0);
   const value = resultOk(props.state);
   if (value === null) return props.state.phase === 'pending' ? <p class="muted">Loading saved requests…</p> : null;
   const pending = arr(value.pending).map(rec).filter((r): r is Rec => r !== null);
   const capacity = num(value.capacity);
+  const page = savedRequestPage(pending, index);
   return (
     <>
       <p class="muted small">
@@ -618,7 +625,7 @@ function RequestTable(props: { state: CallState; nameOf: (binding: string) => st
               </tr>
             </thead>
             <tbody>
-              {pending.map((request) => {
+              {page.rows.map((request) => {
                 const project = str(request.project) ?? '';
                 return (
                   <tr key={str(request.nonce) ?? ''}>
@@ -640,6 +647,11 @@ function RequestTable(props: { state: CallState; nameOf: (binding: string) => st
           </table>
         </div>
       )}
+      {page.pageCount > 1 && <div class="row">
+        <button type="button" class="secondary" disabled={page.current === 0} onClick={() => setIndex(page.current - 1)}>Previous requests</button>
+        <p role="status">Showing {page.offset + 1}–{page.offset + page.rows.length} of {pending.length} saved requests.</p>
+        <button type="button" class="secondary" disabled={page.current + 1 === page.pageCount} onClick={() => setIndex(page.current + 1)}>Next requests</button>
+      </div>}
     </>
   );
 }
@@ -686,6 +698,7 @@ function JobDetail(props: {
     retryBlocked={retry?.pending ? 'pending' : retry?.unknown ? 'unknown' : retry?.capacity ? 'capacity' : undefined}
     actionOrigin={acceptedTransition?.origin} timeline={props.timeline} nameOf={props.nameOf}
     onReload={() => void requests.openJob(id, context)}
+    onRecover={retry?.unknown && retry.result && preparationOf(retry.result) ? () => void requests.recoverRetry(context) : undefined}
     onChange={kind => { const acceptedId = str(requests.snapshot().record?.id); if (acceptedId !== null) void requests.jobChange(acceptedId, kind, context); }} />;
 }
 
@@ -699,6 +712,7 @@ function JobCard(props: {
   timeline: Timeline | null;
   nameOf: (binding: string) => string;
   onReload: () => void;
+  onRecover?: () => void;
   onChange: (kind: 'retry' | 'cancel') => void;
 }): JSX.Element {
   const r = props.record;
@@ -798,6 +812,7 @@ function JobCard(props: {
       ) : null}
       {props.retryBlocked === 'unknown' ? <p class="error" role="alert">The original retry outcome is unresolved. Another retry is blocked. Inspect saved requests and current jobs in Activity; the received outcome is retained below.</p>
         : props.retryBlocked === 'capacity' ? <p role="status">This session holds the limit of unresolved generated actions. Inspect saved requests before starting another retry.</p> : null}
+      {props.onRecover && <button type="button" onClick={props.onRecover}>Read original retry receipt</button>}
       {request ? (
         <p class={`request request-${request.state}`}>
           Request <code>{request.nonce}</code>: <Text value={REQUEST_STATE[request.state] ?? request.state} />

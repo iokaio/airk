@@ -625,7 +625,11 @@ enum RequestsCommand {
         kind: String,
     },
     /// List saved client requests and their outcomes.
-    List,
+    List {
+        /// Return the complete native journal observation, including capacity.
+        #[arg(long)]
+        full: bool,
+    },
     /// Submit, or resubmit after an unknown outcome, a saved request by its nonce.
     Retry {
         nonce: airk_core::identity::Incarnation,
@@ -2480,9 +2484,16 @@ fn requests(
                 Err(error) => fail(cx, &error),
             }
         }
-        // Each entry prints in its field order (nonce, project, kind), as `airk`
-        // printed its records; a JSON value would sort the keys.
-        RequestsCommand::List => match crate::journal::list(&control, VERSION) {
+        RequestsCommand::List { full: true } => {
+            match crate::journal::list_with_capacity(&control, VERSION) {
+                Ok((pending, capacity)) => {
+                    print_compact(cx, &ControlResponse::ClientRequests { pending, capacity })
+                }
+                Err(error) => fail(cx, &error),
+            }
+        }
+        // The default array preserves the existing entry order and field order.
+        RequestsCommand::List { full: false } => match crate::journal::list(&control, VERSION) {
             Ok(pending) => match serde_json::to_string(&pending) {
                 Ok(text) => {
                     let result = writeln!(cx.io.stdout, "{text}");

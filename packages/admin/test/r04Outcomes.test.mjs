@@ -201,6 +201,25 @@ test('actual API preserves unknown503/native409 evidence, and failure recovery n
   } finally { f.close(); }
 });
 
+test('Admin Jobs preserves a supplied retry delay and the complete native refusal', async () => {
+  const f = host();
+  try {
+    const reply = failed('registry_busy', { status: 409, native: { status: 'failure', code: 'registry_busy' } });
+    reply.body.error.retryable = true;
+    reply.body.error.retry_after_ms = 275;
+    const input = { logs: { limit: 32 } };
+    f.queue('logs.recent', reply);
+    const result = await actual.call('logs.recent', input);
+    assert.deepEqual(f.calls, [{ operation: 'logs.recent', body: input }]);
+    assert.equal(result.kind, 'failed');
+    assert.deepEqual(result.envelope, reply.body);
+    const outcome = actual.Outcome({ state: done('logs.recent', result) });
+    assert.match(text(outcome), /retryable\s+after 275 ms/);
+    assert.deepEqual(nodes(outcome).find(node => node?.type?.name === 'JsonBlock')?.props.value,
+      reply.body.error.native);
+  } finally { f.close(); }
+});
+
 test('actual Outcome explains unknown recovery without completed progress and retains complete native evidence', () => {
   const f = host();
   try {

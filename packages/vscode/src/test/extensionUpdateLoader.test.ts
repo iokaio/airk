@@ -529,13 +529,14 @@ test('update inventory admits only the five reviewed Workbench host modules',asy
     } finally {await f.close();}
 });
 
-test('update inventory admits only the five reviewed management host modules',async()=>{
+test('update inventory admits only the exact reviewed management host modules',async()=>{
     const f=await diskFixture();
     try {
-        for (const name of ['index','panel','contracts','native','webview']) f.files[`out/management/${name}.js`]='exports.reviewed=true;';
+        const modules = ['index','panel','contracts','native','webview','serviceWebview','serviceRequestPage'];
+        for (const name of modules) f.files[`out/management/${name}.js`]='exports.reviewed=true;';
         await f.write();
         const accepted=await readUpdatePayload(f.root);
-        for (const name of ['index','panel','contracts','native','webview']) assert.ok(accepted.files.has(`out/management/${name}.js`));
+        for (const name of modules) assert.ok(accepted.files.has(`out/management/${name}.js`));
         f.files['out/management/extra.js']='unreviewed';await f.write();
         await assert.rejects(readUpdatePayload(f.root),/Invalid AIRK update inventory entry/);
     } finally {await f.close();}

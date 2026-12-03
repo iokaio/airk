@@ -57,6 +57,8 @@
     "out/management/contracts.js",
     "out/management/native.js",
     "out/management/webview.js",
+    "out/management/serviceWebview.js",
+    "out/management/serviceRequestPage.js",
     "out/airkctl/**/*.js",
     "out/*.css",
     "images/*.png",

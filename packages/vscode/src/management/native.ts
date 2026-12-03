@@ -141,10 +141,11 @@ export class ManagementNative implements vscode.Disposable {
         if (screen === 'jobs') calls.push(
             () => this.adminCall(screen, 'events.page', { events: { project: null, cursor: null, limit: 32 } }),
             () => this.adminCall(screen, 'requests.list', { client_request_list: {} }),
-            () => this.adminCall(screen, 'logs.recent', { logs: { limit: 100 } }),
+            () => this.adminCall(screen, 'logs.recent', { logs: { limit: 32 } }),
             () => this.adminCall(screen, 'catalog.page', { catalog_page: { request: { kind: 'indexes', index_id: null, project_id: null,
                 after: null, expected_catalog_revision: null, limit: 32, max_bytes: 48 * 1024 } } }));
-        if (screen === 'service') calls.push(
+        if (screen === 'service') calls.push(() => this.command(screen, 'service.status', ['service', 'status'], {}));
+        if (screen === 'service' && this.readiness().service === 'ready') calls.push(
             () => this.adminCall(screen, 'service.health', 'health'),
             () => this.adminCall(screen, 'service.resources', 'resources'),
             () => this.adminCall(screen, 'storage.inventory', { storage_inventory: {} }),

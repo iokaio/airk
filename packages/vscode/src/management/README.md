@@ -15,3 +15,14 @@ Run the extension compile and test suite from the repository root:
 ```text
 npm test --prefix packages/vscode
 ```
+
+The Jobs and Service controls use the existing Admin operations and the verified
+`airkctl service status` command. The Jobs view uses the native event cursor and
+pages through a retained saved-request snapshot. The browser Activity page uses
+the same display pager. Scoped log views filter only the loaded native tail and
+show its coverage. The complete response remains available in the observations.
+
+Retry and verification-plan actions retain the initial preparation and send it
+only on explicit confirmation. A receipt check uses the original preparation.
+The storage form displays the complete plan and requires the exact path before
+the native owner checks the digest and applies the purge.

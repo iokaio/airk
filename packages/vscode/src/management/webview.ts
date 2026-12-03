@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { MANAGEMENT_OPERATIONS, MANAGEMENT_SCREENS } from './contracts';
+import { serviceControls } from './serviceWebview';
 
 const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
 export function managementHtml(nonce: string): string {
@@ -115,6 +116,7 @@ function addScoringControls(root) {
     }
     root.append(card);
 }
+${serviceControls}
 function addScreenControls(root) {
     const actions = text('div', '', 'actions');
     actions.append(button('Refresh', refresh), button('Copy complete JSON', () => vscode.postMessage({ type: 'copy', selected: [] }), true),
@@ -130,7 +132,11 @@ function addScreenControls(root) {
         actions.append(button('Export catalog rows', () => vscode.postMessage({ type: 'export-catalog', selected: selectedIds() }), true));
     }
     root.append(actions);
-    if (state.screen === 'service') root.append(button('Start AIRK Service', () => vscode.postMessage({ type: 'service-command' }), true));
+    if (state.screen === 'jobs') addJobsControls(root);
+    if (state.screen === 'service') {
+        root.append(button('Start AIRK Service', () => vscode.postMessage({ type: 'service-command' }), true));
+        addServiceRecoveryControls(root);
+    }
     if (state.screen === 'workspace') {
         const card = text('section', '', 'card'); card.append(text('h2', 'Read scope'),
             text('p', 'Select index sets to read their members. Also select indexes to narrow the read within those sets.', 'muted'));

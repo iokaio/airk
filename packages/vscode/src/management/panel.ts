@@ -86,14 +86,18 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         if (message.type === 'service-command') { await vscode.commands.executeCommand('airk.serviceStart'); return; }
         if (message.type === 'feedback') { await this.openFeedback(); return; }
         if (message.type === 'native') {
-            if (!(MANAGEMENT_OPERATIONS[this.state.screen] as readonly string[]).includes(message.operation)) {
+            const screen = this.state.screen;
+            if (!(MANAGEMENT_OPERATIONS[screen] as readonly string[]).includes(message.operation)) {
                 void vscode.window.showErrorMessage(`AIRK Management (v2): ${message.operation} is not available on this screen.`); return;
             }
             if (MUTATING_OPERATIONS.has(message.operation)) {
                 const answer = await vscode.window.showWarningMessage(`Run ${message.operation} with the exact displayed JSON request? Its original outcome will be retained; uncertain mutations are never replayed automatically.`, { modal: true }, 'Run exact request');
-                if (answer !== 'Run exact request') return;
+                if (answer !== 'Run exact request' || this.disposed || screen !== this.state.screen) {
+                    this.sendAll();
+                    return;
+                }
             }
-            await this.append(this.native.call(this.state.screen, message.operation, message.body)); return;
+            await this.append(this.native.call(screen, message.operation, message.body)); return;
         }
         if (message.type === 'workspace') {
             const ready = this.native.readiness();
@@ -190,9 +194,11 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
     private async read(): Promise<void> {
         const generation = ++this.generation;
         const ready = this.native.readiness();
-        this.state = { ...this.state, ready, busy: ready.service === 'ready' || this.state.screen === 'help', error: undefined };
+        const readable = ready.service === 'ready' || this.state.screen === 'help'
+            || this.state.screen === 'service' && (ready.service === 'stopped' || ready.service === 'refused');
+        this.state = { ...this.state, ready, busy: ready.trusted && ready.nativeEnabled && readable, error: undefined };
         this.sendAll();
-        if (!ready.trusted || !ready.nativeEnabled || ready.service !== 'ready' && this.state.screen !== 'help') {
+        if (!ready.trusted || !ready.nativeEnabled || !readable) {
             this.state = { ...this.state, busy: false, error: 'Native management requires a trusted workspace, enabled native execution and a ready AIRK Service. Existing results are retained; use the lifecycle command or Refresh after recovery.' };
             this.sendAll(); return;
         }

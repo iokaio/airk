@@ -212,7 +212,8 @@ test('package contributions expose the distinct view and declare its compiled mo
     const manifest = JSON.parse(readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'));
     assert.deepEqual(manifest.files.filter((name: string) => name.startsWith('out/management/')), [
         'out/management/index.js', 'out/management/panel.js', 'out/management/contracts.js',
-        'out/management/native.js', 'out/management/webview.js']);
+        'out/management/native.js', 'out/management/webview.js', 'out/management/serviceWebview.js',
+        'out/management/serviceRequestPage.js']);
     assert.ok(manifest.contributes.views.airk.some((view: { id: string }) => view.id === 'airk.management.v2'));
     assert.ok(manifest.contributes.commands.some((command: { command: string }) => command.command === 'airk.management2.help'));
     assert.ok(manifest.contributes.commands.some((command: { command: string }) => command.command === 'airk.feedback'));

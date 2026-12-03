@@ -213,8 +213,16 @@ pub fn submit(
 
 /// M6: the journaled requests.
 pub fn list(control: &Path, version: &str) -> Result<Vec<PendingClientRequest>, ErrorLine> {
+    list_with_capacity(control, version).map(|(pending, _)| pending)
+}
+
+/// M6: only the typed journal observation may reach a caller, including in full output.
+pub(crate) fn list_with_capacity(
+    control: &Path,
+    version: &str,
+) -> Result<(Vec<PendingClientRequest>, usize), ErrorLine> {
     match crate::service::request(control, ControlMethod::ClientRequestList {}, version)? {
-        ControlResponse::ClientRequests { pending, .. } => Ok(pending),
+        ControlResponse::ClientRequests { pending, capacity } => Ok((pending, capacity)),
         other => Err(crate::service::refusal(&other)),
     }
 }

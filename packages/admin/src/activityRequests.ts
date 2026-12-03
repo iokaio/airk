@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Activity's request/state owners. Session observations are injected and opaque.
-import type { CallResult } from './api';
+import { preparationOf, recoverPreparedResult, type CallResult } from './api';
 import { body, MAX_INDEX_LIST_LIMIT, OPS, type Operation } from './operations';
 import { generatedAction } from './generatedActions';
 type Rec = Record<string, unknown>;
@@ -89,6 +89,9 @@ export function createJobRequests(callbacks: JobCallbacks) {
       throw error;
     }
     if (custody && intent) custody.settle(intent, result, callbacks.observedAt?.() ?? 0);
+    adoptOutcome(jobId, kind, result, ticket, captured);
+  };
+  const adoptOutcome = (jobId: string, kind: 'retry' | 'cancel', result: CallResult, ticket: number, captured: typeof context): void => {
     if (!live(ticket, captured) || selected !== jobId) return;
     const updated = rec(okValue(result)?.job);
     const updatedId = str(updated?.id);
@@ -104,7 +107,24 @@ export function createJobRequests(callbacks: JobCallbacks) {
     }
     setJobRecord(updated);
   };
-  return { openJob, jobChange, bind,
+  const recoverRetry = async (captured = context): Promise<void> => {
+    if (!current() || captured !== context || !retryOwner || retryId !== selected) return;
+    const custody = retryOwner;
+    const { intent, result } = custody.snapshot();
+    if (!intent || !result || !preparationOf(result) || !custody.beginObservation(intent)) return;
+    const jobId = selected;
+    const ticket = ++generation;
+    actionId = jobId;
+    let observed: CallResult;
+    try { observed = await recoverPreparedResult(result); }
+    catch {
+      custody.settle(intent, result, callbacks.observedAt?.() ?? 0);
+      return;
+    }
+    custody.settle(intent, observed, callbacks.observedAt?.() ?? 0);
+    adoptOutcome(jobId, 'retry', observed, ticket, captured);
+  };
+  return { openJob, jobChange, recoverRetry, bind,
     dispose: () => { disposed = true; generation++; releaseRetry(); },
     snapshot: () => ({ record: current() ? accepted : null, selected,
       detailCurrent: current() && detailId === selected,

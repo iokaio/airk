@@ -43,6 +43,12 @@ export function generatedAction(context: object, key: string, changed?: () => vo
       held.pending = null; held.result = result; held.at = at;
       notify();
     },
+    beginObservation(intent: GeneratedIntent): boolean {
+      if (disposed || held.intent !== intent || held.pending !== null || held.result === null || !isUnknownOutcome(held.result)) return false;
+      held.pending = intent;
+      notify();
+      return true;
+    },
     snapshot: () => ({ pending: held.pending !== null, unknown: held.result !== null && isUnknownOutcome(held.result),
       capacity: capacity(), intent: held.intent, result: held.result, at: held.at }),
     dispose(): void {

@@ -12,13 +12,13 @@ const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 // Native Help can contain meaningful trailing whitespace; encode it in strings.
 const JAVASCRIPT_SUPPORTED = Object.freeze({ 'template-literal': false });
 // Pure contract modules shared by the host, the webview and the Assistance server.
-const CONTRACTS = ['src/adminUiContract.ts', 'src/explorerContracts.ts', 'src/uiPilotContract.ts', 'src/explorerRoutes.ts', 'src/explorerFeatures.ts', 'src/explorerErrors.ts', 'src/explorerStatus.ts', 'src/explorerStrategies.ts', 'src/explorerStrategyDrafts.ts', 'src/explorerStrategyPlanner.ts', 'src/explorerDrafts.ts', 'src/indexingCatalog.ts', 'src/indexingSplit.ts', 'src/agentFacts.ts', 'src/publications.ts'];
+const CONTRACTS = ['src/adminUiContract.ts', 'src/management/serviceRequestPage.ts', 'src/explorerContracts.ts', 'src/uiPilotContract.ts', 'src/explorerRoutes.ts', 'src/explorerFeatures.ts', 'src/explorerErrors.ts', 'src/explorerStatus.ts', 'src/explorerStrategies.ts', 'src/explorerStrategyDrafts.ts', 'src/explorerStrategyPlanner.ts', 'src/explorerDrafts.ts', 'src/indexingCatalog.ts', 'src/indexingSplit.ts', 'src/agentFacts.ts', 'src/publications.ts'];
 const PILOT_RUNTIME_SOURCES = ['packages/ui/src/nativePilot.ts', 'packages/ui/src/pilotContract.ts', 'packages/vscode/src/uiPilotContract.ts', 'packages/vscode/scripts/build-explorer.cjs'];
 const SHARED_MANAGEMENT_INPUTS = [
     ...['activity.tsx', 'activityRequests.ts', 'agents.tsx', 'api.ts', 'app.tsx', 'bundledHelp.tsx',
         'catalogRequests.ts', 'concurrencyNote.tsx', 'dataRootDefault.ts', 'envelope.ts', 'folderPicker.tsx', 'generatedActions.ts', 'help.tsx',
         'indexLibrary.tsx', 'operations.ts', 'pages.tsx', 'pageVisibility.ts', 'pilotPane.tsx', 'preparedActions.tsx', 'preparedMutations.ts',
-        'progress.tsx', 'render.tsx', 'SearchScreen.tsx', 'scopeConcurrency.ts', 'session.ts', 'usage.tsx',
+        'progress.tsx', 'render.tsx', 'verificationPlan.tsx', 'SearchScreen.tsx', 'scopeConcurrency.ts', 'session.ts', 'usage.tsx',
         'EvidenceToolsScreen.tsx', 'ReviewScreen.tsx', 'StrategiesScreen.tsx', 'browserEvidenceRoutes.ts', 'browserReview.ts',
         'evidenceExports.ts', 'guidedEvidence.ts', 'strategyRunner.ts', 'strategyWorkspace.ts', 'workflowLifetime.ts', 'WorkbenchExportControls.tsx'].map(file => `../admin/src/${file}`),
     ...['browserPilot.ts', 'helpMarkdown.ts', 'helpRoute.ts', 'helpSchema.ts', 'helpSearch.ts', 'helpToolPresentation.ts',

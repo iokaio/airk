@@ -65,9 +65,13 @@ The bounded [CLI journal](service-client-adapters.md) accepts enqueue and guarde
 ```text
 airkctl service requests --runtime-dir <control> prepare-configuration --project <binding> --file <draft.json>
 airkctl service requests --runtime-dir <control> list
+airkctl service requests --runtime-dir <control> list --full
 airkctl service requests --runtime-dir <control> retry <nonce>
 airkctl service requests --runtime-dir <control> forget <nonce>
 ```
+
+The full list includes the native status, pending records and journal capacity.
+The default list returns the pending-record array for existing callers.
 
 Exact replay returns the original job: repeating an acknowledged clear cannot erase later observations. Forgetting does not cancel native work. Unknown outcomes retain caller, epoch, nonce, guards and file selectors.
 

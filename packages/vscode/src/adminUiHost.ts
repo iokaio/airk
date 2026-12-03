@@ -8,7 +8,7 @@ type Pending = { operation: Operation; body: unknown; acknowledgment: { kind: 'o
 const PREPARED = new Set<Operation>(['jobs.retry', 'catalog.policy_resume', 'catalog.split_recover', 'recovery.plan_create', 'service.stop', 'service.restart']);
 /** Private host custody, deliberately absent from Memento and renderer state. */
 export class AdminUiHost {
-    private captured?: { identity: AdminIdentity; pending: Map<string, Pending> };
+    private captured?: { identity: AdminIdentity; pending: Map<string, Pending>; preparingJobRetry: boolean };
     constructor(private readonly session: AirkctlSession) {}
     close(): Promise<void> {
         const held = this.captured; this.captured = undefined;
@@ -28,18 +28,25 @@ export class AdminUiHost {
             if (admitAdminUiRequest(request, context())) throw Error('admin_ui_context_changed');
             const identity = this.session.captureAdmin();
             if (this.captured && this.captured.identity !== identity) this.captured = undefined;
-            this.captured ??= { identity, pending: new Map() };
+            this.captured ??= { identity, pending: new Map(), preparingJobRetry: false };
             return { epoch: request.epoch, serviceInstance: identity.serviceInstance, pending: [...this.captured.pending.values()] };
         }
         const held = this.captured;
         if (!held || !this.session.adminCurrent(held.identity)) throw Error('admin_ui_context_changed');
         const requestBody = request.payload.body as Record<string, unknown> | null;
+        const handle = requestBody && typeof requestBody === 'object' ? requestBody.prepared ?? requestBody.recover ?? requestBody.acknowledged : undefined;
+        const preparingJobRetry = context().management === true && request.operation === 'jobs.retry' && handle === undefined;
         if (PREPARED.has(request.operation)) {
-            const handle = requestBody && typeof requestBody === 'object' ? requestBody.prepared ?? requestBody.recover ?? requestBody.acknowledged : undefined;
             if (handle !== undefined) {
                 if (typeof handle !== 'string' || held.pending.get(handle)?.operation !== request.operation)
                     throw Error('admin_ui_original_preparation_required');
             } else if (held.pending.size >= 32) throw Error('admin_ui_preparation_capacity');
+        }
+        if (preparingJobRetry) {
+            if (held.preparingJobRetry || [...held.pending.values()].some(entry => entry.operation === request.operation)) {
+                throw Error('admin_ui_original_preparation_required');
+            }
+            held.preparingJobRetry = true;
         }
         let observedStatus: number | null = null;
         try {
@@ -68,6 +75,8 @@ export class AdminUiHost {
         } catch {
             return { epoch: request.epoch, current: context().epoch === request.epoch && this.captured === held,
                 reply: { transport: true, httpStatus: observedStatus, message: 'The original native Admin outcome was not received. Recover the original prepared action; do not submit a replacement.' } } satisfies AdminUiObservation;
+        } finally {
+            if (preparingJobRetry) held.preparingJobRetry = false;
         }
     }
 }
