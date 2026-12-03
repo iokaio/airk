@@ -2740,7 +2740,9 @@ fn tool_call_response(cx: &mut Context, response: ControlResponse, local_help: b
             let printed = print_json(cx, &result);
             if result["isError"].as_bool().unwrap_or(false) {
                 if let Some(body) = result.get("structuredContent")
-                    && body["error"]["code"] == "tool_disabled"
+                    && (body["error"]["code"] == "tool_disabled"
+                        || (body["error"]["code"] == airk_core::agent_scope::SCOPE_UNAVAILABLE
+                            && body["error"]["query_submitted"] == false))
                 {
                     return fail(cx, &workbench::native_read_failure(body));
                 }

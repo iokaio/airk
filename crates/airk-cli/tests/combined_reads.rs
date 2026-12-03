@@ -19,6 +19,8 @@ mod retention;
 mod split;
 
 mod combined_reads {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    pub(super) mod management_evidence;
     mod management_runtime;
     #[cfg(windows)]
     mod scope_host;
@@ -284,17 +286,23 @@ struct AgentParitySession {
 
 impl AgentParitySession {
     fn start(fixture: &Fixture) -> Result<Self> {
-        Self::with_full_responses(fixture, false)
+        Self::start_at(&fixture.control)
     }
 
     fn with_full_responses(fixture: &Fixture, full_responses: bool) -> Result<Self> {
-        Self::spawn(fixture, full_responses, |reader, server, options| {
-            airkctl::cli::session::serve_streams(reader, server, options)
-        })
+        Self::spawn(
+            &fixture.control,
+            full_responses,
+            airkctl::cli::session::serve_streams,
+        )
+    }
+
+    fn start_at(control: &Path) -> Result<Self> {
+        Self::spawn(control, false, airkctl::cli::session::serve_streams)
     }
 
     fn spawn(
-        fixture: &Fixture,
+        control: &Path,
         full_responses: bool,
         serve: impl FnOnce(
             std::net::TcpStream,
@@ -313,7 +321,7 @@ impl AgentParitySession {
         let reader = server.try_clone()?;
         let mut options =
             airkctl::cli::session::Options::new(env!("CARGO_PKG_VERSION"), "0".repeat(64));
-        options.control_root = Some(fixture.control.clone());
+        options.control_root = Some(control.to_path_buf());
         options.full_responses = full_responses;
         options.capabilities = vec!["window-scope/1".into(), "admin-management/1".into()];
         let thread = std::thread::spawn(move || serve(reader, server, options));
@@ -1112,6 +1120,16 @@ fn settle_genesis(control: &Path, installer: Sha256Digest) -> Result<()> {
     Ok(())
 }
 
+struct RuntimeTopology {
+    dedicated_is_indexed: bool,
+    count: usize,
+    helper: bool,
+    removed_last_parent: Option<bool>,
+    shared: bool,
+    same_source_aliases: bool,
+    agent_code: bool,
+}
+
 impl Fixture {
     fn new(dedicated_is_indexed: bool) -> Result<Self> {
         Self::with_indexes(dedicated_is_indexed, 3)
@@ -1157,6 +1175,33 @@ impl Fixture {
         same_source_aliases: bool,
         agent_code: bool,
     ) -> Result<Self> {
+        Self::prepare_topology(
+            RuntimeTopology {
+                dedicated_is_indexed,
+                count,
+                helper,
+                removed_last_parent,
+                shared,
+                same_source_aliases,
+                agent_code,
+            },
+            None,
+        )
+    }
+
+    fn prepare_topology(
+        topology: RuntimeTopology,
+        installed: Option<(&Path, &Path)>,
+    ) -> Result<Self> {
+        let RuntimeTopology {
+            dedicated_is_indexed,
+            count,
+            helper,
+            removed_last_parent,
+            shared,
+            same_source_aliases,
+            agent_code,
+        } = topology;
         ensure!(
             (3..=32).contains(&count),
             "fixture index count outside bound"
@@ -1168,8 +1213,10 @@ impl Fixture {
             None => tempfile::tempdir()?,
         };
         let base = owner.path().canonicalize()?;
-        let candidate = fixture_candidate(&base, helper)?;
-        let control = base.join("control");
+        let (candidate, control) = match installed {
+            Some((image, control)) => (image.to_path_buf(), control.to_path_buf()),
+            None => (fixture_candidate(&base, helper)?, base.join("control")),
+        };
         airk_cli::local_ipc::prepare_root(&control)?;
         let namespace = Incarnation::from_bytes([110; 16]);
         drop(ServiceRegistry::open(&control, namespace)?);
@@ -1252,6 +1299,16 @@ impl Fixture {
             }
             airk_store::service::data_scope::bind(&data, &control, namespace)?;
             let collection = format!("combined{n}");
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            if installed.is_some() {
+                match n {
+                    0 => {
+                        combined_reads::management_evidence::write_documents_and_citations(&source)?
+                    }
+                    2 => combined_reads::management_evidence::write_relationship_target(&source)?,
+                    _ => {}
+                }
+            }
             let kernel = airk_kernel::Kernel::open_service_collection(
                 &source,
                 Some(data.clone()),

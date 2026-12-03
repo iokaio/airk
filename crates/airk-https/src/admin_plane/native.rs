@@ -347,6 +347,7 @@ impl AdminPlane {
             selection_reader,
             browser_access: Default::default(),
             browser_catalog: None,
+            browser_evidence_cursors: Default::default(),
             browser_workbench: None,
             browser_event_source: None,
             delivery_guard_factory: self.delivery_guard_factory.clone(),

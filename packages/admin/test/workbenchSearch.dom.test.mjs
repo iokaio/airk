@@ -117,9 +117,8 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   assert.match(await browser.evaluate('document.querySelector(".wb-citations").textContent'), /<img src=x/);
   assert.equal(await browser.evaluate('document.querySelector(".wb-citations img")'), null);
   const firstReads = calls.filter(call => call.operation === 'search.call').map(call => call.request.method.tools_call);
-  assert.deepEqual(firstReads.map(read => read.tool), ['find_code', 'document_facts']);
+  assert.deepEqual(firstReads.map(read => read.tool), ['airk_find_code']);
   assert.equal(firstReads[0].arguments.query, query);
-  assert.equal(firstReads[1].arguments.name, query);
   assert.ok(firstReads.every(read => read.selection === 'admin' && read.response_mode === 'full'));
   assert.deepEqual(firstReads[0].arguments.index_ids, indexes.slice(0, 2).map(index => index.id));
 
@@ -158,7 +157,7 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   await click('Return to project');
   await browser.observed('document.querySelector(".wb-project-coverage").textContent.includes("Payments")');
   await browser.observed('document.querySelector("#wb-query")?.value===' + JSON.stringify(query));
-  await browser.evaluate('document.querySelector("#wb-query").focus()');
+  await browser.evaluate('const kind=document.querySelector("#wb-search-kind"); kind.value="documents"; kind.dispatchEvent(new Event("change",{bubbles:true})); document.querySelector("#wb-query").focus()');
   await key('Enter', 13);
   await browser.observed('document.querySelector(".wb-status").textContent.includes("Complete coverage")');
   assert.equal(await browser.evaluate('document.querySelector("#wb-missing")'), null);
@@ -167,10 +166,10 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   await browser.observed('document.querySelector(".wb-viewer pre")?.textContent===' + JSON.stringify(settlement));
   assert.equal(await browser.evaluate('document.activeElement?.id'), 'wb-viewer-title');
   const lastRead = calls.filter(call => call.operation === 'search.call').at(-1).request.method.tools_call;
-  assert.equal(lastRead.tool, 'read_file');
+  assert.equal(lastRead.tool, 'airk_read_file');
   assert.deepEqual(lastRead.arguments, { path: 'Payments.xlsx', revision: indexes[2].publication.token,
     start_line: 2, end_line: 2, follow_moves: false, max_bytes: 8192, known_hash: worksheet.citation.content_hash,
-    project_ids: [project], index_ids: [indexes[2].id] });
+    verification: 'report', project_ids: [project], index_ids: [indexes[2].id], member_availability: 'report' });
   await key('Escape', 27);
   await browser.observed('!document.querySelector(".wb-viewer") && document.activeElement.textContent==="Open citation"');
   const beforeCuration = calls.length;
@@ -208,9 +207,128 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   await key('Enter', 13);
   await browser.observed('document.querySelector(".wb-coverage")?.textContent.includes("Search is limited to the selected index.")');
   const narrowed = calls.slice(beforeSwitch).filter(call => call.operation === 'search.call');
-  assert.deepEqual(narrowed.map(call => call.request.selection.index_ids), [[indexes[1].id], [indexes[1].id]]);
+  assert.deepEqual(narrowed.map(call => call.request.selection.index_ids), [[indexes[1].id]]);
   assert.ok(narrowed.every(call => call.request.selection.expected_catalog_revision === revision));
   assert.ok(narrowed.every(call => call.request.selection.project_ids[0] === project));
+});
+
+test('Evidence drops captures, cursors and late pages when its index or bookmark changes', {
+  skip: browserAvailable ? false : 'Edge is unavailable.',
+}, async t => {
+  const path = projectBase + '/workbench/search';
+  const reads = [];
+  let currentRevision = revision;
+  let refuseCapture = false;
+  let held;
+  const server = createServer(async (req, res) => {
+    if (req.url === path) return res.writeHead(200, Object.fromEntries(cspFixture.kinds.shell)).end(shell);
+    if (req.url === '/admin/assets/test.js' || req.url === '/admin/assets/test.css') {
+      const js = req.url.endsWith('.js');
+      return res.writeHead(200, { 'Content-Type': js ? 'application/javascript' : 'text/css' }).end(js ? javascript : stylesheet);
+    }
+    if (req.method !== 'POST') return res.writeHead(404).end();
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const args = JSON.parse(Buffer.concat(chunks).toString());
+    const operation = req.url.split('/').at(-1);
+    const data = respond(operation, args);
+    if (operation === 'project.describe') {
+      data.name = 'Evidence revision ' + currentRevision;
+      data.catalog_revision = currentRevision;
+    } else if (operation === 'catalog.page') {
+      data.page.revision = currentRevision;
+      if (refuseCapture) data.page.items = [];
+    } else if (operation === 'catalog.detail') {
+      data.detail.revision = currentRevision;
+    } else if (operation === 'search.call') {
+      reads.push(args);
+      const response = data.result.structuredContent;
+      response.selection.selection.catalog_revision = currentRevision;
+      for (const member of response.members) member.result.structuredContent.scope_observation.selection.catalog_revision = currentRevision;
+      response.cursor = 'fixture-cursor-' + reads.length;
+      data.result.content[0].text = JSON.stringify(response);
+      if (args.method.tools_call.arguments.cursor && held) {
+        const page = held;
+        page.started.resolve();
+        await page.release.promise;
+      }
+    }
+    res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end(envelope(operation, data));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => {
+    held?.release.resolve();
+    return new Promise(resolve => server.close(resolve));
+  });
+  const browser = await browserHarness();
+  t.after(async () => {
+    try { await browser.close(); }
+    finally { t.diagnostic(JSON.stringify({ browser_ownership: browser.observation })); }
+  });
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  await browser.call('Network.setCookie', { name: 'airk_local', value: 'fixture-only', url: origin, path: '/admin', httpOnly: true, sameSite: 'Strict' });
+  await browser.call('Page.navigate', { url: origin + path });
+  const button = label => '[...document.querySelectorAll("button")].find(b=>b.textContent.trim()===' + JSON.stringify(label) + ')';
+  const read = button('Read project evidence');
+  const next = button('Load next native page');
+  const result = 'document.querySelector(\'[aria-label="Project evidence"] pre\')';
+  const exportControl = 'document.querySelector(\'[aria-label="Project evidence"] .wb-export\')';
+  const select = 'document.querySelector(\'[aria-label="Project evidence"] select\')';
+  const empty = '!' + next + ' && !' + result + ' && !' + exportControl;
+  const chooseIndex = index => browser.evaluate('{const select=' + select + ';select.value=' + JSON.stringify(index.id)
+    + ';select.dispatchEvent(new Event("change",{bubbles:true}));}');
+  const startHeldPage = async () => {
+    const page = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+    held = page;
+    await browser.evaluate(next + '.click()');
+    await Promise.race([page.started.promise, once(server, 'error', { signal: AbortSignal.timeout(5000) })]);
+    return page;
+  };
+  await browser.observed(button('Evidence'));
+  await browser.evaluate(button('Evidence') + '.click()');
+  await browser.observed(read + ' && !' + read + '.disabled');
+  await browser.evaluate('window.evidencePagesRead=0; const originalEvidenceFetch=window.fetch; window.fetch=async (...args)=>{'
+    + 'const reply=await originalEvidenceFetch(...args);if(String(args[0]).endsWith("search.call")'
+    + '&&JSON.parse(args[1].body).method.tools_call.arguments.cursor){await reply.clone().text();window.evidencePagesRead++;}return reply;}');
+  await browser.evaluate(read + '.click()');
+  await browser.observed(next + ' && ' + result + ' && ' + exportControl);
+  await chooseIndex(indexes[1]);
+  await browser.observed(empty + ' && !' + read + '.disabled');
+  await browser.evaluate(read + '.click()');
+  await browser.observed(next);
+  assert.deepEqual(reads.at(-1).selection.index_ids, [indexes[1].id]);
+  assert.equal(reads.at(-1).method.tools_call.arguments.cursor, undefined);
+
+  const oldIndex = await startHeldPage();
+  assert.equal(reads.at(-1).method.tools_call.arguments.cursor, 'fixture-cursor-2');
+  await chooseIndex(indexes[0]);
+  await browser.observed(empty + ' && !' + read + '.disabled');
+  oldIndex.release.resolve();
+  await browser.observed('window.evidencePagesRead === 1 && ' + empty);
+  await browser.evaluate(read + '.click()');
+  await browser.observed(next);
+  assert.deepEqual(reads.at(-1).selection.index_ids, [indexes[0].id]);
+  assert.equal(reads.at(-1).method.tools_call.arguments.cursor, undefined);
+
+  const oldRevision = await startHeldPage();
+  currentRevision++;
+  refuseCapture = true;
+  await browser.evaluate(button('Refresh project') + '.click()');
+  await browser.observed('document.querySelector(".wb-project-coverage h2").textContent === "Evidence revision " + ' + currentRevision);
+  await browser.observed(empty + ' && ' + read + '.disabled && document.querySelector(\'[aria-label="Project evidence"] [role="alert"]\')?.textContent.includes("No readable indexes")');
+  oldRevision.release.resolve();
+  await browser.observed('window.evidencePagesRead === 2 && ' + empty + ' && ' + read + '.disabled');
+  assert.equal(await browser.evaluate(select + '.value'), '');
+  refuseCapture = false;
+  await browser.evaluate(button('Refresh project') + '.click()');
+  await browser.observed('!' + read + '.disabled');
+  await browser.evaluate(read + '.click()');
+  await browser.observed(next);
+  assert.equal(reads.at(-1).selection.expected_catalog_revision, currentRevision);
+  assert.deepEqual(reads.at(-1).selection.index_ids, indexes.slice(0, 2).map(index => index.id));
+  assert.equal(reads.at(-1).method.tools_call.arguments.cursor, undefined);
+  assert.equal(reads.length, 6);
 });
 
 const page = disclosure => ({
@@ -571,7 +689,7 @@ test('browser composer starts on Send, answers a permission on click and stops i
     }
     if (operation === 'workbench.turn.stop') { stopped = true; return ok({ status: 'turn', turn: turn() }); }
     const result = respond(operation, request);
-    if (operation === 'search.call' && request.method.tools_call.tool === 'read_file' &&
+    if (operation === 'search.call' && request.method.tools_call.tool === 'airk_read_file' &&
         request.method.tools_call.arguments.path === 'src/csv.rs') {
       result.result.structuredContent.members[0].result.structuredContent.hits[0].text = originalExcerpt;
     }

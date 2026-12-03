@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scoped browser routes. Browser queries acquire native scope per request.
+pub(super) mod evidence;
 #[cfg(test)]
 mod tests;
 
@@ -362,23 +363,40 @@ impl AdminPlane {
                 Ok(checked) => checked,
                 Err(code) => return Ok(native(operation, ControlResponse::Failure { code })),
             };
-        let random = (self.random)().ok_or(AdminCode::AdminInternal)?;
-        let mut nonce = [0; 16];
-        nonce.copy_from_slice(&random[..16]);
-        let selection_ref = SelectionScopeRef {
+        let evidence_tool = airk_core::tool_names::operation(&tool).to_owned();
+        let checked = SelectionScopeRef {
             owner: SelectionOwnerKind::Admin,
-            grant_nonce: Incarnation::from_bytes(nonce),
+            grant_nonce: Incarnation::from_bytes([0; 16]),
             service_instance: self.instance,
             scope_identity,
             catalog_revision,
         };
-        if !(authority.register)(&selection_ref) {
-            return Ok(scope_refusal(operation));
-        }
-        let hold = Arc::new(SelectionHold {
-            authority: authority.clone(),
-            nonce: selection_ref.grant_nonce,
-        });
+        let retained = self.browser_evidence_cursors.lookup(
+            arguments.get("cursor"),
+            &evidence_tool,
+            &selection,
+            &checked,
+        );
+        let (selection_ref, hold) = match retained {
+            Some(retained) => retained,
+            None => {
+                let random = (self.random)().ok_or(AdminCode::AdminInternal)?;
+                let mut nonce = [0; 16];
+                nonce.copy_from_slice(&random[..16]);
+                let selection_ref = SelectionScopeRef {
+                    grant_nonce: Incarnation::from_bytes(nonce),
+                    ..checked
+                };
+                if !(authority.register)(&selection_ref) {
+                    return Ok(scope_refusal(operation));
+                }
+                let hold = Arc::new(SelectionHold {
+                    authority: authority.clone(),
+                    nonce: selection_ref.grant_nonce,
+                });
+                (selection_ref, hold)
+            }
+        };
         // The transport can still be flushing after Hyper has consumed the
         // final frame. Keep the selection on the original delivery context.
         context
@@ -388,7 +406,7 @@ impl AdminPlane {
             caller,
             read_attempt: None,
             parent_context: Some(context),
-            selection,
+            selection: selection.clone(),
             scope_identity,
             selection_ref,
             tool,
@@ -397,6 +415,15 @@ impl AdminPlane {
             client: usage_client,
         })
         .await;
+        if caller == SelectedReadCaller::Browser && operation == "search.call" {
+            self.browser_evidence_cursors.retain(
+                &response,
+                &evidence_tool,
+                selection,
+                selection_ref,
+                &hold,
+            );
+        }
         let response = match (caller, response) {
             (
                 SelectedReadCaller::BrowserDetail(reference),

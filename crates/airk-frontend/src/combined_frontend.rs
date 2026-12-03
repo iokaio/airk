@@ -177,6 +177,14 @@ trait Session: Send + Sync + 'static {
         &'a self,
         control: &'a Path,
         selected: &'a QuerySelection,
+    ) -> Pending<'a, Snapshot<Self::Authority, Self::Child>> {
+        self.snapshot_with_corpus_requirement(control, selected, false)
+    }
+    fn snapshot_with_corpus_requirement<'a>(
+        &'a self,
+        control: &'a Path,
+        selected: &'a QuerySelection,
+        require_whole_corpus: bool,
     ) -> Pending<'a, Snapshot<Self::Authority, Self::Child>>;
     /// A new child connection for one member.
     fn connect(
@@ -250,10 +258,11 @@ impl Session for SelectionScope {
     fn discovery_grant(&self) -> (&'static str, Value) {
         ("selected_scope", Value::Null)
     }
-    fn snapshot<'a>(
+    fn snapshot_with_corpus_requirement<'a>(
         &'a self,
         control: &'a Path,
         selected: &'a QuerySelection,
+        require_whole_corpus: bool,
     ) -> Pending<'a, Snapshot<SelectionReadAuthority, SelectionRequest>> {
         let (root, selection_ref, window, selected) = (
             control.to_path_buf(),
@@ -263,7 +272,13 @@ impl Session for SelectionScope {
         );
         Box::pin(async move {
             tokio::task::spawn_blocking(move || {
-                read_selection_snapshot(&root, &selection_ref, &window, &selected)
+                read_selection_snapshot(
+                    &root,
+                    &selection_ref,
+                    &window,
+                    &selected,
+                    require_whole_corpus,
+                )
             })
             .await?
         })
@@ -406,10 +421,11 @@ impl Session for OpenScope {
     fn discovery_grant(&self) -> (&'static str, Value) {
         ("open_scope", Value::Null)
     }
-    fn snapshot<'a>(
+    fn snapshot_with_corpus_requirement<'a>(
         &'a self,
         control: &'a Path,
         selected: &'a QuerySelection,
+        _require_whole_corpus: bool,
     ) -> Pending<'a, Snapshot<OpenReadAuthority, OpenRequest>> {
         let (root, selection_ref, namespace, selected) = (
             control.to_path_buf(),
@@ -565,8 +581,9 @@ fn read_selection_snapshot(
     selection_ref: &SelectionScopeRef,
     window: &WindowScopeSelection,
     selected: &QuerySelection,
+    require_whole_corpus: bool,
 ) -> Result<Snapshot<SelectionReadAuthority, SelectionRequest>> {
-    use airk_catalog_control::catalog_authority::build_selection_read_authority;
+    use airk_catalog_control::catalog_authority;
     selected.validate()?;
     let revision = selection_ref.catalog_revision;
     ensure!(
@@ -608,7 +625,7 @@ fn read_selection_snapshot(
     };
     let mut memberships = Vec::new();
     for index_id in &window.index_ids {
-        let authority = build_selection_read_authority(
+        let authority = catalog_authority::build_selection_read_authority(
             &mut registry,
             &request(*index_id, window.project_ids.clone()),
         )?;
@@ -632,7 +649,10 @@ fn read_selection_snapshot(
     let mut members = Vec::new();
     for member in &resolved.members {
         let child = request(member.index_id, member.project_ids());
-        let authority = build_selection_read_authority(&mut registry, &child)?;
+        let authority = catalog_authority::build_selection_read_authority(&mut registry, &child)?;
+        if require_whole_corpus {
+            catalog_authority::require_whole_corpus(&mut registry, window.namespace, &authority)?;
+        }
         ensure!(
             authority.project_ids == member.project_ids(),
             ScopeReadRefused
@@ -842,7 +862,7 @@ pub fn observe_selection(
         index_ids: Some(window.index_ids.clone()),
         member_availability: MemberAvailability::Require,
     };
-    Ok(read_selection_snapshot(control, selection_ref, window, &selected)?.resolved)
+    Ok(read_selection_snapshot(control, selection_ref, window, &selected, false)?.resolved)
 }
 
 /// The combined facade of a U105 open agent read of more than one whole
@@ -2587,8 +2607,24 @@ impl<S: Session> Backend<S> {
                     ));
                 }
             };
-            let before = match self.selection.snapshot(&self.control, &selected).await {
+            let require_whole_corpus =
+                matches!(native.as_str(), "airk_status" | "airk_diagnostics");
+            let before = match self
+                .selection
+                .snapshot_with_corpus_requirement(&self.control, &selected, require_whole_corpus)
+                .await
+            {
                 Ok(before) => before,
+                Err(error)
+                    if error
+                        .is::<airk_catalog_control::catalog_authority::PartialCorpusScope>() =>
+                {
+                    return Ok(failure(
+                        airk_core::agent_scope::SCOPE_UNAVAILABLE,
+                        Some(false),
+                        &self.selection.requested(),
+                    ));
+                }
                 Err(_) => {
                     return Ok(failure(
                         "combined_scope_unavailable",

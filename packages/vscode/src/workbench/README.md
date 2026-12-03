@@ -4,6 +4,17 @@ This Phase 2 slice is a separate IDE-native implementation. The editor panel shi
 
 Search uses one combined `airk_find_code` request over the indexed roots that belong to this workspace. Missing workspace child folders, member coverage, local context and local brief pins are panel state. Opening a result reuses VS Code's editor so a dirty buffer is not replaced. Search, capability listing, and Preview never start an agent CLI. Help opens the bundled guide before a project is selected.
 
+The Evidence form runs the native read families through the same verified
+window session. Choose an originating index for source-bound operations.
+Each request retains its full reply, and a continuation uses the original
+arguments and the cursor issued to this scope. Citation checks accept pasted
+report text or an array of reviewed citations with indexed paths, line ranges
+and optional native revision or hash selectors. Search, Evidence and
+source-open exports use the existing native retained-result projector.
+Complete source-open exports preserve the exact native request, hash,
+publication, location and verification receipt. The editor displays
+dirty-buffer state separately.
+
 Composer evidence edits are presentation drafts. First Preview lazily opens one private framed `airkctl workbench open` owner for that panel. Preparation sends only generated I2 owner requests and retains the exact native `TurnRequest`, receipt, admission binding, and selected-scope observation; TypeScript never builds or serializes attachment packet bytes. Explicit Send claims that one preview once, rechecks the current native scope and draft binding, and asks the owner to launch the selected agent. Stop and panel close remain owner operations, and panel disposal closes the owner.
 
 Feedback and issue reporting opens the same panel owner form from Workbench,

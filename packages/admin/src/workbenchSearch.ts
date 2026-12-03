@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Browser Workbench reads use explicit per-request scope for the bookmarked project.
 import type { QualifiedOrigin } from '../../contracts-gen/i3';
+import { citationRead, defaultCodeSearch, selectedEvidenceIndexes, type EvidenceRequest, type VerifiedRead } from '../../vscode/src/workbench/evidenceReads';
 import { call, callProject, type CallResult } from './api';
 import { projectSelection } from './projectSpace';
 import type { KnownSpace } from './recordBrowser';
@@ -220,7 +221,7 @@ function contextOrigin(raw: ReturnType<typeof fields>, citation: SearchCitation)
 }
 
 type Selection = ReturnType<typeof projectSelection>;
-type NativePacket = { operation: string; request: unknown; response: CallResult };
+export type NativePacket = { operation: string; request: unknown; response: CallResult };
 
 export type WorkbenchSearchResult = {
   query: string;
@@ -240,17 +241,34 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       check: CheckCurrent, retain: (packet: NativePacket) => void) => {
     check();
     // Explicit subset fields keep singleton reads on the combined owner too.
-    const method = body.searchCall(tool, { ...args, project_ids: selection.project_ids, index_ids: selection.index_ids }, 'full');
+    const arguments_ = tool === 'airk_query_scope'
+      ? args : { ...args, project_ids: selection.project_ids, index_ids: selection.index_ids, member_availability: 'report' };
+    const method = body.searchCall(tool, arguments_, 'full');
     const request = { selection, method };
     const reply = await scoped(project.id, 'search.call', request);
     check();
     if (reply.kind === 'failed') retain({ operation: tool, request, response: reply });
     const original = resultOf(reply);
     const raw = searchBody(original), observation = fields(fields(raw.selection).selection);
+    if (fields(original.result).isError === true && !Array.isArray(raw.members)) {
+      retain({ operation: tool, request, response: reply });
+      throw Error(string(fields(raw.error).code) || 'The native evidence request was refused.');
+    }
     const binding: ReturnedScopeBinding = {
       scopeIdentity: string(observation.scope_identity), catalogRevision: selection.expected_catalog_revision,
       indexIds: selection.index_ids, projectIds: selection.project_ids,
     };
+    if (tool === 'airk_query_scope') {
+      const scope = fields(raw.selection);
+      if (raw.schema !== 'airk.query-scope/1' || scope.owner !== 'admin'
+          || !/^[0-9a-f]{64}$/.test(string(scope.scope_identity))
+          || raw.catalog_revision !== selection.expected_catalog_revision
+          || scope.catalog_revision !== selection.expected_catalog_revision) {
+        throw Error('The native query scope does not match the bookmarked project revision.');
+      }
+      retain({ operation: tool, request, response: reply });
+      return raw;
+    }
     if (!returnedSearchScopeMatches(original, binding)) {
       throw Error(string(fields(raw.error).code) || 'The result did not match the bookmarked project scope.');
     }
@@ -265,7 +283,25 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
   };
 
   return {
-    async search(query: string, workspace: string | undefined, check: CheckCurrent, selectedIndex?: string): Promise<WorkbenchSearchResult> {
+    async captureEvidence(check: CheckCurrent) {
+      const scope = await catalog(port, project, check);
+      if (!scope.indexes.length) throw Error('No readable indexes are available in this project.');
+      const indexes = scope.indexes.map(({ id, name }) => ({ id, name }));
+      const readEvidence = async (input: EvidenceRequest, current: CheckCurrent, retain: (packet: NativePacket) => void): Promise<VerifiedRead> => {
+        let packet: NativePacket | undefined;
+        const selection = projectSelection(project, selectedEvidenceIndexes(input, indexes.map(index => index.id)).sort());
+        const { index_ids: _selected, ...arguments_ } = input.arguments;
+        const payload = await read(selection, input.tool, arguments_, current, observed => {
+          packet = observed;
+          retain(observed);
+        });
+        if (!packet) throw Error('The service omitted the read receipt.');
+        return { payload, observation: packet };
+      };
+      return { indexes, read: readEvidence };
+    },
+
+    async search(query: string, workspace: string | undefined, check: CheckCurrent, selectedIndex?: string, kind: 'code' | 'documents' = 'code'): Promise<WorkbenchSearchResult> {
       const scope = await catalog(port, project, check, selectedIndex);
       const result: WorkbenchSearchResult = {
         query, citations: [], coverage: [...scope.excluded], missing: [], native: [], notices: [],
@@ -291,27 +327,23 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       }
       const selection = projectSelection(project, scope.indexes.map(index => index.id).sort());
       result.selection = selection;
-      const slices = [
-        { label: 'Code', tool: 'find_code', args: { query, limit: 32, max_bytes: 65536, detail: true }, project: projectCode },
-        { label: 'Documents', tool: 'document_facts', args: { name: query, limit: 32, max_bytes: 65536, compact: false }, project: projectDocuments },
-      ] as const;
-      for (const slice of slices) {
-        try {
-          const raw = await read(selection, slice.tool, slice.args, check, packet => result.native.push(packet));
-          const projected = slice.project(raw, scope.indexes);
-          result.citations.push(...projected.citations);
-          result.coverage.push(...projected.coverage);
-          result.partial ||= projected.partial;
-        } catch (error) {
-          check();
-          const reason = error instanceof Error ? error.message : 'Search could not be completed.';
-          result.coverage.push(...scope.indexes.map(index => ({
-            indexId: index.id, name: index.name, kind: slice.label, state: 'unavailable' as const, reasons: [reason],
-          })));
-          result.partial = true;
-        }
+      const input = kind === 'code' ? defaultCodeSearch(query)
+        : { tool: 'airk_document_facts', arguments: { name: query, limit: 32, max_bytes: 65536, compact: false } };
+      const projectResults = kind === 'code' ? projectCode : projectDocuments;
+      try {
+        const raw = await read(selection, input.tool, input.arguments, check, packet => result.native.push(packet));
+        const projected = projectResults(raw, scope.indexes);
+        result.citations = [...new Map(projected.citations.map(citation => [citation.key, citation])).values()];
+        result.coverage.push(...projected.coverage);
+        result.partial ||= projected.partial;
+      } catch (error) {
+        check();
+        const reason = error instanceof Error ? error.message : 'Search could not be completed.';
+        result.coverage.push(...scope.indexes.map(index => ({
+          indexId: index.id, name: index.name, kind: kind === 'code' ? 'Code' as const : 'Documents' as const, state: 'unavailable' as const, reasons: [reason],
+        })));
+        result.partial = true;
       }
-      result.citations = [...new Map(result.citations.map(citation => [citation.key, citation])).values()];
       return result;
     },
 
@@ -319,13 +351,18 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       if (!result.selection || !result.citations.includes(citation)) throw Error('Search again to open this citation.');
       const selection = projectSelection(project, [citation.indexId]);
       let native: NativePacket | undefined;
-      const raw = await read(selection, 'read_file', {
-        path: citation.path, revision: citation.revision, start_line: citation.range.start, end_line: citation.range.end,
-        follow_moves: false, max_bytes: 8192, ...(citation.hash ? { known_hash: citation.hash } : {}),
-      }, check, packet => { native = packet; });
-      const content = citedText(raw, citation);
-      const origin = content && !content.truncated ? contextOrigin(raw, citation) : undefined;
-      return { content, native, origin, error: content ? undefined : 'The indexed text for this exact citation is unavailable. Search again to find the current publication.' };
+      const input = citationRead({ path: citation.path, revision: citation.revision, hash: citation.hash,
+        start: citation.range.start, end: citation.range.end });
+      try {
+        const raw = await read(selection, input.tool, input.arguments, check, packet => { native = packet; });
+        const content = citedText(raw, citation);
+        const origin = content && !content.truncated ? contextOrigin(raw, citation) : undefined;
+        return { content, native, origin, error: content ? undefined : 'The indexed text for this exact citation is unavailable. Search again to find the current publication.' };
+      } catch (error) {
+        check();
+        if (!native) throw error;
+        return { native, error: error instanceof Error ? error.message : 'The source read failed.' };
+      }
     },
   };
 }

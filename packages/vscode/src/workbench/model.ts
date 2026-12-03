@@ -148,7 +148,8 @@ export function projectSearch(payload: Record<string, unknown>, indexes: readonl
             results.push({ id: id(generation, member.index_id, memberIndex, locationIndex), generation, indexId: member.index_id, indexName: index.name, root: index.root, relative,
                 startLine: start, endLine: end, name, role: text(native.role, 'evidence', 128), text: text(native.why, text(native.signature, ''), 1024), sourceState: location.source_state, coverage: member.coverage,
                 truncated: native.truncated === true,
-                origin: { index_id: member.index_id, source_root_id: location.origin.source_root_id, project_ids: [...location.origin.project_ids], source_relative_path: relative,
+                ...(typeof native.content_hash === 'string' ? { contentHash: native.content_hash } : {}),
+                origin: { index_id: member.index_id, source_root_id: location.origin.source_root_id, project_ids: [...location.origin.project_ids], source_relative_path: location.origin.source_relative_path,
                     publication: publication as SearchLocation['origin']['publication'] } });
         }
     }

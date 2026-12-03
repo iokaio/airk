@@ -223,6 +223,15 @@ Tests: `connection_setup_contract_tests::begin_side_catalog_admission_pending_is
 catalog-control `catalog_admission::tests::begin_side_transients_are_typed_and_delivery_still_refuses`
 and `worker_start_during_a_census_fence_is_admission_pending`.
 
+## Corpus status and diagnostics (Workbench decision 38)
+
+For Status and Diagnostics, the admitted project and index selection must
+cover every enabled source root in full. Use the narrowed selection to
+check catalog coverage before member admission or fan-out. A partial
+selection returns one native `scoped_read_unavailable` refusal with
+`query_submitted: false` on I1, CLI, I2 and I3. A supported selection can
+report `member_deadline_exhausted` if member work exceeds its actual deadline.
+
 ## The local agent session only (23 November 2026, local trust plan B, change-log entry 68)
 
 - Startup never opens or creates the credential ledger

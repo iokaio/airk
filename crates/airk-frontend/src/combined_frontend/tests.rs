@@ -773,7 +773,8 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
         index_ids: None,
         member_availability: MemberAvailability::Report,
     };
-    let windowed = read_selection_snapshot(&control, &window_ref, &window, &project_selection)?;
+    let windowed =
+        read_selection_snapshot(&control, &window_ref, &window, &project_selection, false)?;
     assert_eq!(
         windowed
             .members

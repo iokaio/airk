@@ -283,11 +283,17 @@ impl Kernel {
                 (1024..=MAX_RECEIPT_BYTES).contains(&receipt_budget),
                 VerificationReplyBudget
             );
+            // Reserve space for the longest native scope owner spelling on
+            // every transport. The dated receipt still observes the actual owner.
+            let mut sizing = value.clone();
+            if let Some(owner) = sizing.pointer_mut("/scope_observation/selection/owner") {
+                *owner = serde_json::to_value(airk_core::scoped_reads::SelectionOwnerKind::Window)?;
+            }
             let receipt = self.verify_returned_sources_allocated_before(
                 &value,
                 budget,
                 None,
-                receipt_budget_for_reply(&value)?.min(receipt_budget),
+                receipt_budget_for_reply(&sizing)?.min(receipt_budget),
                 true,
             )?;
             attach_response(&mut value, receipt)?;

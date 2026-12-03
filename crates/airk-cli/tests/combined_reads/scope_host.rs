@@ -322,7 +322,7 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
     browser.ok("workbench.turn.stop", second).await?;
 
     let owner = fixture_command()?.spawn()?;
-    let mut editor = AgentParitySession::spawn(&f, true, |reader, server, options| {
+    let mut editor = AgentParitySession::spawn(&f.control, true, |reader, server, options| {
         airkctl::cli::session::serve_scope_fixture(reader, server, options, owner)
     })?;
     let first_scope = editor_scope(&mut editor, &wide)?;

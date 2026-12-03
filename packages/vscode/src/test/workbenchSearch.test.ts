@@ -18,12 +18,17 @@ async function until(predicate: () => boolean, message: string): Promise<void> {
     }
 }
 const indexIds = fixture.expected.agent_evidence.members.map((member: any) => member.index_id);
-const selectedScope = { identity: 'ab'.repeat(32), index_ids: [...indexIds], member_availability: 'report', project_ids: [], selection: { catalog_revision: 1, owner: 'window', scope_identity: 'cd'.repeat(32) } };
+const originProject = 'prj_' + '09'.repeat(16);
+const selectedScope = { identity: 'ab'.repeat(32), index_ids: [...indexIds], member_availability: 'report', project_ids: [originProject], selection: { catalog_revision: 1, owner: 'window', scope_identity: 'cd'.repeat(32) } };
 const roots = indexIds.map((id: string, at: number) => ({ id, name: at === 0 ? 'Exporter' : 'Importer', root: at === 0 ? path.resolve('/workspace/exporter') : path.resolve('/workspace/importer') }));
 function combinedPayload() {
     const expected = fixture.expected;
+    const agentEvidence = structuredClone(expected.agent_evidence);
+    for (const member of agentEvidence.members) {
+        for (const location of member.locations) location.origin.project_ids = [originProject];
+    }
     return {
-        schema: 'airk.combined-read/1', partial: false, truncated: false, agent_evidence: expected.agent_evidence,
+        schema: 'airk.combined-read/1', partial: false, truncated: false, agent_evidence: agentEvidence,
         operation: 'find_code', request: { query: 'settlement date', limit: 2 }, selection: structuredClone(selectedScope),
         members: fixture.input.native_member_results.map((result: unknown) => ({ result })),
         publications: expected.publications, publication_vector: { members: expected.publications.map((publication: unknown) => publication) },
@@ -43,7 +48,7 @@ function loadWithVscode(stub: any) {
         return { api: require('../workbench/index'), panelApi: require('../workbench/panel'), exportApi: require('../workbench/export') };
     } finally { loader._load = original; }
 }
-function vscodeFixture() {
+function vscodeFixture(savedSourceState: 'matched' | 'mismatch' = 'matched') {
     const commands = new Map<string, (...args: any[]) => any>(), posted: any[] = [], invocations: string[][] = [];
     const signals: AbortSignal[] = [];
     let receive: ((value: unknown) => void) | undefined;
@@ -69,11 +74,30 @@ function vscodeFixture() {
         invocations.push([...argv]); if (options.signal) signals.push(options.signal);
         if (argv[2] === 'airk_read_file') {
             const args = JSON.parse(argv[argv.indexOf('--args') + 1]);
-            const member = { schema: 'airk.read-file/1', hits: [{ text: 'original cited line' }] };
+            const hit = combinedPayload().agent_evidence.members.find((row: any) => row.index_id === args.index_ids[0]).locations[0].origin;
+            const hash = '16'.repeat(32), root = roots.find((entry: { id: string }) => entry.id === args.index_ids[0])?.root;
+            const matched = savedSourceState === 'matched';
+            const member = { schema: 'airk.read-file/1',
+                hits: [{ text: 'original cited line', citation: { path: args.path, content_hash: hash } }],
+                read: { requested_path: args.path, resolved_path: args.path, status: 'content', original_root: root },
+                source_verification: {
+                    schema: 'airk.saved-source-verification/1', method: 'sha256-full-saved-source/1',
+                    status: matched ? 'verified' : 'incomplete', requirements_satisfied: matched,
+                    inventory_complete: true, all_references_accounted: true, source_rows_omitted: 0,
+                    publication_fence: 'current', observed_from_unix_ms: 100, observed_to_unix_ms: 105,
+                    counts: { references: 1, requested_sources: 1, checked_sources: 1,
+                        matched_sources: Number(matched), mismatched_sources: Number(!matched), unchecked_sources: 0 },
+                    origins: [{ id: 'origin-0', publication: args.revision }],
+                    sources: [{ id: 'source-0', origin_id: 'origin-0', state: savedSourceState,
+                        original_root: root, source_relative_path: hit.source_relative_path, expected_hash: hash,
+                        observed_hash: matched ? hash : '17'.repeat(32), reference_ids: ['ref-0'],
+                        observed_from_unix_ms: 101, observed_to_unix_ms: 104 }],
+                    references: [{ id: 'ref-0', source_id: 'source-0' }],
+                } };
             return { exitCode: 0, class: 'success', stdout: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({
                 schema: 'airk.combined-read/1', members: [{ index_id: args.index_ids[0], outcome: 'complete', result: {
                     content: [{ type: 'text', text: JSON.stringify(member) }], structuredContent: member, isError: false,
-                } }], ranking: [],
+                } }], ranking: [{ index_id: args.index_ids[0], origin: hit }],
             }) }] }), stderr: '' };
         }
         return { exitCode: 0, class: 'success', stdout: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(combinedPayload()) }] }), stderr: '' };
@@ -140,6 +164,58 @@ test('the editor copies or saves the exact native export for the chosen retained
         { ...capture, format: 'markdown', selection: { mode: 'subset', filter: 'payout', rows: [id] } }]);
 });
 
+test('the Evidence form retains one complete native request and sends its receipt to the shared export', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const exports: unknown[] = [];
+    Object.assign(f.stub.workspace, { isTrusted: true });
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host,
+        output: { appendLine: () => {} },
+        exportEvidence: async (pages: unknown, current: () => boolean) => {
+            assert.ok(current());
+            exports.push(pages);
+        },
+    });
+    await panel.open();
+    const args = { query: 'settlement date', mode: 'hybrid', language: 'rust', path_prefix: 'src/', limit: 6 };
+    f.send({ type: 'evidence.read', tool: 'airk_search', arguments: args });
+    await until(() => panel.snapshot().evidence?.busy === false, 'evidence read not retained');
+    const [call] = f.invocations;
+    assert.equal(f.invocations.length, 1);
+    assert.deepEqual(call.slice(0, 4), ['tools', 'call', 'airk_search', '--args']);
+    const observed = panel.snapshot().evidence?.observations[0];
+    assert.deepEqual(observed.request.arguments, { ...args, index_ids: selectedScope.index_ids,
+        project_ids: selectedScope.project_ids, member_availability: 'report', response_mode: 'full' });
+    assert.deepEqual(observed.response.content[0].type, 'text');
+    f.send({ type: 'evidence.export', target: 'evidence' });
+    await until(() => exports.length === 1, 'the captured result did not reach the shared export');
+    assert.deepEqual(exports, [[observed]]);
+    assert.equal(f.invocations.length, 1, 'export never reruns the read');
+    panel.dispose();
+});
+
+test('reviewed citation JSON keeps exact verification selectors and shares duplicate metadata reads', async () => {
+    const { checkEvidenceCitations } = require('../workbench/evidenceReads');
+    const requests: unknown[] = [];
+    const hash = '0a'.repeat(32);
+    const payload = { members: [{ index_id: indexIds[0], outcome: 'complete',
+        result: { read: { status: 'move_candidate', resolved_path: 'src/new.rs' } } }] };
+    const report = await checkEvidenceCitations(JSON.stringify([
+        { path: 'src/old.rs', start_line: 1, end_line: 2, known_hash: hash, follow_moves: true },
+        { path: 'src/old.rs', start_line: 3, end_line: 4, known_hash: hash, follow_moves: true },
+        { path: '../external.rs', start_line: 1, end_line: 1 },
+    ]), async (request: unknown) => {
+        requests.push(request);
+        return { observation: { request, response: payload }, payload };
+    });
+    assert.deepEqual(requests, [{ tool: 'airk_file_info', arguments: {
+        path: 'src/old.rs', known_hash: hash, follow_moves: true, verification: 'report',
+    } }]);
+    assert.equal(report.checks[0].members[0].state, 'move_candidate');
+    assert.equal(report.checks[1].members[0].state, 'move_candidate');
+    assert.equal(report.checks[2].status, 'outside_collection');
+    assert.deepEqual(report.reads[0].response, payload);
+});
+
 test('the editor panel preserves query around local indexing and local context/pin actions', async () => {
     const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub); const opened: string[] = [];
     const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, openIndexing: async (root: string) => { opened.push(root); } });
@@ -175,6 +251,16 @@ test('opening a result keeps the dirty editor and the webview uses strict access
     panel.dispose();
 });
 
+test('opening a changed saved source retains the native receipt without navigating', async () => {
+    const f = vscodeFixture('mismatch'), { panelApi } = loadWithVscode(f.stub);
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} } });
+    await panel.open('settlement date');
+    await assert.rejects(panel.openResult(panel.snapshot().results[0].id), /saved source changed after indexing/);
+    assert.ok(panel.snapshot().sourceOpen?.observation.response);
+    assert.equal(f.posted.find(value => value?.opened), undefined);
+    panel.dispose();
+});
+
 test('result opening refuses traversal and rejects source or workspace escapes', async () => {
     const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
     const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} } });
@@ -202,22 +288,63 @@ test('a whole indexed workspace is not reported as missing and dot metadata fold
     panel.dispose();
 });
 
-test('single-origin reads stay one member for singleton and multi-member Project sets', async () => {
-    for (const memberCount of [1, 3]) {
+test('context and pin narrow the live WindowScope without an OpenScope selector', async () => {
+    const otherProject = 'prj_' + '0b'.repeat(16);
+    for (const pin of [false, true]) {
         const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
-        const first = roots[0];
-        f.host.windowScope.searchScopeChoices = () => ({ indexes: roots.map((root: { id: string; name: string; root: string }) => ({ id: root.id, name: root.name, tombstone: false, backing: { root: root.root } })),
-            indexSets: { [first.id]: ['prj_' + first.id.slice(-32)], ...(memberCount === 3 ? { [roots[1].id]: ['prj_' + first.id.slice(-32)] } : {}) } });
+        const retryScope = f.host.windowScope.retryScope();
+        f.host.windowScope.retryScope = () => ({ ...retryScope, window_scope_selection: {
+            ...retryScope.window_scope_selection, project_ids: [originProject, otherProject],
+        } });
         const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} } });
-        await panel.open('settlement date'); const result = panel.snapshot().results.find((row: { indexId: string }) => row.indexId === first.id)!;
-        await panel.contextResult(result.id, false);
-        const read = f.invocations.find(argv => argv[2] === 'airk_read_file')!;
-        const args = JSON.parse(read[read.indexOf('--args') + 1]);
-        assert.deepEqual(args.index_ids, [first.id], `${memberCount}-member set kept one exact origin`);
-        assert.equal(read.filter(value => value === '--set').length, 0, 'a shared set is not sent for a follow-up');
+        await panel.open('settlement date');
+        const result = panel.snapshot().results[0];
+        await panel.contextResult(result.id, pin);
+        const [read] = f.invocations.filter(argv => argv[2] === 'airk_read_file');
+        assert.deepEqual(read.slice(5), ['--output', 'json']);
+        const args = JSON.parse(read[4]);
+        assert.deepEqual(args.index_ids, [result.indexId]);
+        assert.deepEqual(args.project_ids, [originProject]);
         assert.equal(args.origin_publication, result.origin.publication.token);
+        assert.equal(args.revision, result.origin.publication.token);
+        assert.equal(args.path, result.relative);
+        assert.equal(panel.snapshot().composer.items[0].pinned, pin);
         panel.dispose();
     }
+});
+
+test('a cited origin outside the current WindowScope is refused before invoking I2', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} } });
+    await panel.open('settlement date');
+    const result = panel.snapshot().results[0];
+    const previous = f.host.windowScope.retryScope();
+    f.host.windowScope.retryScope = () => ({ ...previous, window_scope_selection: {
+        ...previous.window_scope_selection, project_ids: ['prj_' + '0b'.repeat(16)],
+    } });
+    await assert.rejects(panel.contextResult(result.id, true), /outside the current search scope/);
+    assert.equal(f.invocations.length, 1);
+    assert.deepEqual(panel.snapshot().composer.items, []);
+    panel.dispose();
+});
+
+test('closing Workbench during source verification does not navigate the editor', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const invoke = f.session.invoke;
+    let release: (() => void) | undefined;
+    f.session.invoke = async (argv, options) => {
+        if (argv[2] === 'airk_read_file') await new Promise<void>(resolve => { release = resolve; });
+        return invoke(argv, options);
+    };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} } });
+    await panel.open('settlement date');
+    const pending = panel.openResult(panel.snapshot().results[0].id);
+    await until(() => !!release, 'source verification did not start');
+    f.disposePanel();
+    release!();
+    await assert.rejects(pending, /newer search replaced/);
+    assert.equal(f.posted.some(value => value?.opened || value?.command === 'vscode.open'), false);
+    panel.dispose();
 });
 
 test('superseding and disposing searches abort admitted helper reads', async () => {
@@ -563,8 +690,7 @@ test('removed evidence contributes zero bytes and an oversized explicit pin bloc
     await panel.open('settlement date'); const first = panel.snapshot().results[0];
     f.send({ type: 'context', id: first.id }); await until(() => panel.snapshot().composer.items.length === 1, 'context read did not complete');
     const read = f.invocations.find(argv => argv[2] === 'airk_read_file');
-    assert.equal(read?.filter(value => value === '--index').length, 1);
-    assert.equal(read?.filter(value => value === '--set').length, 0, 'the shared set does not union the originating read');
+    assert.deepEqual(read?.slice(5), ['--output', 'json'], 'context reads keep the current WindowScope transport');
     const args = JSON.parse(read![read!.indexOf('--args') + 1]);
     assert.deepEqual(args.index_ids, [first.indexId]);
     assert.deepEqual(args.project_ids, first.origin.project_ids);

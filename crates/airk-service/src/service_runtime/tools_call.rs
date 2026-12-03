@@ -262,6 +262,51 @@ pub(super) async fn selection_read(
     }
     let (backend, arguments) = match grant.selection.index_ids.as_slice() {
         [index_id] if !uses_combined_arguments(&arguments) => {
+            if matches!(
+                airk_core::tool_names::operation(&tool),
+                "status" | "diagnostics"
+            ) {
+                let control = state.control_root.clone();
+                let selection = grant.selection.clone();
+                let selection_ref = grant.selection_ref;
+                let index_id = *index_id;
+                let coverage = tokio::task::spawn_blocking(move || {
+                    use airk_catalog_control::catalog_authority::{self, SelectionConnectRequest};
+
+                    let mut registry =
+                        airk_store::service::registry::ServiceRegistry::open_saved(&control)?;
+                    let authority = catalog_authority::build_selection_read_authority(
+                        &mut registry,
+                        &SelectionConnectRequest {
+                            selection_ref,
+                            window_selection: selection.clone(),
+                            index_id,
+                        },
+                    )?;
+                    catalog_authority::require_whole_corpus(
+                        &mut registry,
+                        selection.namespace,
+                        &authority,
+                    )
+                })
+                .await
+                .map_err(|error| SelectionRead::Failed(error.into()))?;
+                if let Err(error) = coverage {
+                    if error.is::<airk_catalog_control::catalog_authority::PartialCorpusScope>() {
+                        let scope = airk_mcp::remote::ScopedScope::Selection {
+                            window_scope_selection: grant.selection.clone(),
+                            scope_identity: grant.scope_identity,
+                        };
+                        return Ok(airk_mcp::remote::scoped_scope_setup_failure(
+                            &scope,
+                            super::scope_grant::SCOPE_UNAVAILABLE,
+                            false,
+                            None,
+                        ));
+                    }
+                    return Err(setup_refusal(error));
+                }
+            }
             let standalone_lexical = context.can_bind_standalone_lexical_repair()
                 && airk_core::tool_names::operation(&tool) == "search"
                 && arguments.get("mode").and_then(Value::as_str) == Some("lexical")

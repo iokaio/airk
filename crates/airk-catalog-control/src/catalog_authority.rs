@@ -6,8 +6,8 @@ use airk_core::{
     catalog_management::{CatalogEntity, CatalogItem, CatalogSource},
     identity::Incarnation,
     index_catalog::{
-        IndexDefinition, IndexId, MAX_SELECTION, MAX_SOURCE_ROOTS, Membership, QueryProject,
-        SourceImportState, unique_bounded,
+        IndexDefinition, IndexId, MAX_SELECTION, MAX_SOURCE_ROOTS, Membership, PathScope,
+        QueryProject, SourceImportState, unique_bounded,
     },
     scoped_reads::{ScopeReadRefused, SelectionScopeRef, SourceDescriptor},
     service::WindowScopeSelection,
@@ -273,12 +273,62 @@ pub fn build_open_read_authority(
         return Err(ScopeReadRefused.into());
     };
     require_policy_ready(registry, &index)?;
+    let sources = catalog_sources(registry, namespace, revision, request.index_id)?;
+    validate_open_snapshot(request, index, sources)
+}
+
+/// A valid selection cannot observe corpus totals when any enabled root has
+/// no whole-root atom. This refusal is knowable before a worker is admitted.
+#[derive(Debug)]
+pub struct PartialCorpusScope;
+
+impl std::fmt::Display for PartialCorpusScope {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(airk_core::agent_scope::SCOPE_UNAVAILABLE)
+    }
+}
+
+impl std::error::Error for PartialCorpusScope {}
+
+pub fn require_whole_corpus(
+    registry: &mut ServiceRegistry,
+    namespace: Incarnation,
+    authority: &SelectionReadAuthority,
+) -> Result<()> {
+    let sources = catalog_sources(
+        registry,
+        namespace,
+        authority.selection.catalog_revision,
+        authority.index_id,
+    )?;
+    ensure!(
+        sources
+            .iter()
+            .filter(|source| source.enabled)
+            .all(|source| {
+                authority.atoms.iter().any(|(_, atom)| {
+                    atom.source_root_id == source.id
+                        && atom.kind == PathScope::Subtree
+                        && atom.path.is_empty()
+                })
+            }),
+        PartialCorpusScope
+    );
+    Ok(())
+}
+
+fn catalog_sources(
+    registry: &mut ServiceRegistry,
+    namespace: Incarnation,
+    revision: airk_core::index_catalog::CatalogRevision,
+    index_id: IndexId,
+) -> Result<Vec<CatalogSource>> {
     let mut sources = Vec::new();
     let mut after = None;
     for _ in 0..MAX_OPEN_SOURCE_PAGES {
         let page = registry.catalog_page(&airk_core::catalog_management::CatalogPageRequest {
             kind: airk_core::catalog_management::CatalogKind::Sources,
-            index_id: Some(request.index_id),
+            index_id: Some(index_id),
             project_id: None,
             after: after.take(),
             expected_catalog_revision: Some(revision),
@@ -298,7 +348,7 @@ pub fn build_open_read_authority(
         }
         match page.continuation {
             Some(next) => after = Some(next),
-            None => return validate_open_snapshot(request, index, sources),
+            None => return Ok(sources),
         }
     }
     Err(ScopeReadRefused.into())

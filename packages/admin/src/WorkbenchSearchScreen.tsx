@@ -8,11 +8,12 @@ import { FolderPicker } from './folderPicker';
 import { PageVisible } from './pageVisibility';
 import { currentSession } from './session';
 import type { KnownSpace } from './recordBrowser';
-import { browseWorkbenchFolders, browserWorkbenchSearch, type WorkbenchSearchResult } from './workbenchSearch';
+import { browseWorkbenchFolders, browserWorkbenchSearch, type WorkbenchSearchResult, type NativePacket } from './workbenchSearch';
 import { WorkbenchRecordTransfer } from './WorkbenchRecordTransfer';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
+import { evidenceExportPages, WorkbenchEvidenceScreen } from './WorkbenchEvidenceScreen';
 
-type Activity = 'Search' | 'Context' | 'Brief' | 'Records';
+type Activity = 'Search' | 'Evidence' | 'Context' | 'Brief' | 'Records';
 type Curation = 'Context' | 'Brief';
 type Viewer = {
   citation: SearchCitation;
@@ -20,7 +21,7 @@ type Viewer = {
   text?: string;
   error?: string;
   truncated?: boolean;
-  native?: unknown;
+  native?: NativePacket;
   origin?: QualifiedOrigin;
 };
 
@@ -31,6 +32,7 @@ export function WorkbenchSearchScreen(props: {
   onChatContext?(item: ContextItem): boolean;
 }): JSX.Element {
   const [query, setQuery] = useState('');
+  const [kind, setKind] = useState<'code' | 'documents'>('code');
   const [workspace, setWorkspace] = useState<string>();
   const [index, setIndex] = useState('');
   const [picker, setPicker] = useState(false);
@@ -40,11 +42,8 @@ export function WorkbenchSearchScreen(props: {
   const [problem, setProblem] = useState('');
   const [kept, setKept] = useState<Record<Curation, SearchCitation[]>>({ Context: [], Brief: [] });
   const [viewer, setViewer] = useState<Viewer>();
-  const exportPages = useMemo(() => result?.native.flatMap(packet => {
-    const reply = packet.response;
-    return reply.kind === 'ok' ? [{ request: packet.request, response: reply.envelope.result }]
-      : reply.kind === 'failed' ? [{ request: packet.request, response: reply.envelope }] : [];
-  }) ?? [], [result]);
+  const exportPages = useMemo(() => evidenceExportPages(result?.native ?? []), [result]);
+  const sourceExportPages = useMemo(() => evidenceExportPages(viewer?.native ? [viewer.native] : []), [viewer]);
   const [chatNote, setChatNote] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const opener = useRef<HTMLElement>();
@@ -97,7 +96,7 @@ export function WorkbenchSearchScreen(props: {
     setViewer(undefined);
     setResult(undefined);
     try {
-      const next = await port.search(requested, workspace, check, index || undefined);
+      const next = await port.search(requested, workspace, check, index || undefined, kind);
       if (current(ticket)) setResult(next);
     } catch (error) {
       if (current(ticket)) setProblem(error instanceof Error ? error.message : 'Search is unavailable.');
@@ -181,7 +180,7 @@ export function WorkbenchSearchScreen(props: {
   return <section class="wb-search" aria-labelledby="wb-title">
     <h1 id="wb-title">AIRK Workbench</h1>
     <div class="wb-activities" role="navigation" aria-label="Workbench activities">
-      {(['Search', 'Context', 'Brief', 'Records'] as const).map(label =>
+      {(['Search', 'Evidence', 'Context', 'Brief', 'Records'] as const).map(label =>
         <button key={label} type="button" class={activity === label ? '' : 'secondary'}
           aria-current={activity === label ? 'page' : undefined} onClick={() => navigate(label)}>{label}</button>)}
     </div>
@@ -193,6 +192,12 @@ export function WorkbenchSearchScreen(props: {
             onInput={event => setQuery(event.currentTarget.value)} />
           <button type="submit" data-help-action="search" aria-disabled={busy || undefined}>{busy ? 'Searching…' : 'Search'}</button>
         </div>
+        <label for="wb-search-kind">Search type</label>
+        <select id="wb-search-kind" value={kind} disabled={busy}
+          onChange={event => setKind(event.currentTarget.value === 'documents' ? 'documents' : 'code')}>
+          <option value="code">Code</option>
+          <option value="documents">Documents</option>
+        </select>
       </form>
       <details class="wb-guides">
         <summary>Role guide</summary>
@@ -250,6 +255,7 @@ export function WorkbenchSearchScreen(props: {
         </details> : null}
       </div> : null}
     </> : null}
+    {activity === 'Evidence' && visible ? <WorkbenchEvidenceScreen port={port} project={props.project.id} /> : null}
     {viewer ? <section class="wb-viewer" aria-labelledby="wb-viewer-title" onKeyDown={event => {
       if (event.key === 'Escape') { event.stopPropagation(); closeViewer(); }
     }}>
@@ -269,6 +275,7 @@ export function WorkbenchSearchScreen(props: {
         <button type="button" class="secondary" data-help-action="pin-excerpt" onClick={() => addToChat(true)}>Pin excerpt for chat</button>
         {chatNote ? <span role="status">{chatNote}</span> : null}
       </div> : null}
+      {sourceExportPages.length ? <WorkbenchExportControls project={props.project.id} kind="evidence" pages={sourceExportPages} /> : null}
       <details>
         <summary>Indexed publication</summary>
         <code class="wb-locator">{viewer.citation.revision}</code>

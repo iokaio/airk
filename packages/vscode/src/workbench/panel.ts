@@ -6,8 +6,12 @@ import type { AirkctlSession } from '../airkctl/session';
 import type { WorkbenchExportPage } from '../generated/i3';
 import { WorkbenchOwnerClient, WorkbenchOwnerError } from '../airkctl/workbenchOwner';
 import { AirkctlToolSession } from '../airkctl/tools';
+import { citationRead, defaultCodeSearch, type EvidenceRequest } from './evidenceReads';
+import { readEditorEvidence, WorkbenchEvidenceController } from './evidencePanel';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { originArgs } from '../explorerSearch';
+import { displayPath } from '../explorerSource';
+import { nativeSavedSourceState } from '../sourceVerification';
 import {
     draftFor, editItem, includedContextItems, initialComposer, initialFeedback, nativePreview, previewBytes,
     receiptAttachmentBytes, initialState, projectSearch, withQuery, type WorkbenchNativePort,
@@ -38,10 +42,17 @@ export interface WorkbenchSearchDependencies {
 export class WorkbenchSearchPanel implements vscode.Disposable {
     private panel?: vscode.WebviewPanel;
     private state: SearchState = initialState();
+    private readonly evidenceTools = new WorkbenchEvidenceController({
+        readScope: () => this.deps.host.windowScope.retryScope(),
+        scopeArguments: () => this.combinedScopeArguments(),
+        transport: () => this.evidenceTransport(),
+        current: () => this.state.evidence,
+        changed: evidence => { this.state = { ...this.state, evidence }; this.send(); },
+    });
     private disposed = false;
     private generation = 0;
     private activeTransport?: AirkctlToolSession;
-    private retainedSearch?: WorkbenchExportPage;
+
     private selectedSets = new Map<string, readonly string[]>();
     private previewGeneration = 0;
     private feedbackGeneration = 0;
@@ -93,7 +104,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.listeners.push(panel.webview.onDidReceiveMessage(raw => { const message = parseWebviewMessage(raw); if (!message) { this.error('The Workbench request is invalid or exceeds its byte limit.'); return; } void this.receive(message).catch(error => this.error(error instanceof Error ? error.message : String(error))); }),
             panel.onDidDispose(() => {
                 if (this.panel === panel) {
-                    this.panel = undefined; this.generation++; this.feedbackGeneration++; this.cancelRead(); this.closeNative();
+                    this.panel = undefined; this.generation++; this.feedbackGeneration++; this.cancelRead(); this.evidenceTools.cancel(); this.closeNative();
                     this.state = { ...this.state, feedback: { ...this.state.feedback, open: false, form: undefined,
                         review: undefined, consumedReviewId: undefined, duplicateWarningReviewId: undefined,
                         confirmedDuplicateDigest: undefined, result: undefined, busy: false, submitting: false, error: undefined } };
@@ -107,9 +118,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (!query) { this.error('Enter a search query.'); return; }
         this.cancelRead();
         const generation = ++this.generation;
-        this.retainedSearch = undefined;
+
         this.cancelPreview();
-        this.state = { ...withQuery(this.state, query, true), generation, composer: { ...this.state.composer, revision: this.state.composer.revision + 1, preview: undefined, previewError: undefined } }; this.send();
+        this.state = { ...withQuery(this.state, query, true), generation, searchRead: undefined, sourceOpen: undefined, composer: { ...this.state.composer, revision: this.state.composer.revision + 1, preview: undefined, previewError: undefined } }; this.send();
         let transport: AirkctlToolSession | undefined;
         try {
             const { indexes, sets, missing } = await this.workspaceIndexes();
@@ -117,20 +128,16 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (!indexes.length) {
                 this.state = { ...this.state, busy: false, initialized: true, error: missing.length ? 'No indexed folders are available yet. Index a listed workspace folder, then retry; the query is retained.' : 'No AIRK index belongs to the active workspace.', results: [], coverage: [], partial: true, missing, roots: [] }; this.send(); return;
             }
-            transport = new AirkctlToolSession(this.deps.session, { window: true }, {
-                windowReadScope: () => this.deps.host.windowScope.retryScope(),
-                windowReadFailed: code => this.deps.host.windowScope.refused(code),
-            });
+            transport = this.evidenceTransport();
             this.activeTransport = transport;
-            const request = { name: 'airk_find_code', arguments: {
-                query, limit: 32, max_bytes: 65536, detail: true, response_mode: 'full', ...this.combinedScopeArguments(),
-            } };
-            const response = await transport.request('tools/call', request, 90_000);
+            const scope = JSON.stringify(this.deps.host.windowScope.retryScope());
+            const observed = await readEditorEvidence(transport, defaultCodeSearch(query), this.combinedScopeArguments());
             if (generation !== this.generation || this.disposed) return;
-            if (this.deps.exportEvidence) this.retainedSearch = { request, response };
-            const payload = toolBody(response);
+            if (scope !== JSON.stringify(this.deps.host.windowScope.retryScope())) throw new Error('The workspace scope changed during the read.');
+            this.state = { ...this.state, searchRead: observed.observation };
+            const payload = toolBody(observed.observation.response);
             this.deps.host.windowScope.observeSelectedScope?.(payload.selection);
-            this.state = projectSearch(payload, indexes, missing, this.state); this.send();
+            this.state = { ...projectSearch(payload, indexes, missing, this.state), searchRead: observed.observation }; this.send();
         } catch (error) {
             if (generation !== this.generation || this.disposed) return;
             this.error(error instanceof Error ? error.message : String(error));
@@ -138,6 +145,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             transport?.close();
             if (this.activeTransport === transport) this.activeTransport = undefined;
         }
+    }
+
+    private evidenceTransport(): AirkctlToolSession {
+        return new AirkctlToolSession(this.deps.session, { window: true }, {
+            windowReadScope: () => this.deps.host.windowScope.retryScope(),
+            windowReadFailed: code => this.deps.host.windowScope.refused(code),
+        });
     }
 
     async workspaceIndexes(): Promise<{ indexes: IndexedRoot[]; sets: string[]; missing: MissingRoot[] }> {
@@ -181,8 +195,49 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (!folder) throw new Error('The indexed source is not open in this workspace window.');
         const workspaceRoot = path.resolve(folder.uri.fsPath);
         if (!inside(target, workspaceRoot)) throw new Error('The cited Workbench path escapes its workspace folder.');
-        const uri = vscode.Uri.joinPath(folder.uri, path.relative(workspaceRoot, target));
+        const observed = await this.readCitedSource(result);
+        this.state = { ...this.state, sourceOpen: { citation: result, observation: observed.observation, dirty: false } };
+        this.send();
+        const payload = toolBody(observed.observation.response);
+        const members = Array.isArray(payload.members) ? payload.members.map(record) : [];
+        if (members.length !== 1 || members[0].index_id !== result.indexId || members[0].outcome !== 'complete') {
+            throw new Error('The cited index did not return a complete source observation.');
+        }
+        const wrapper = record(members[0].result);
+        const member = wrapper.structuredContent ? record(wrapper.structuredContent) : wrapper;
+        const read = record(member.read);
+        const hit = Array.isArray(member.hits) ? record(member.hits[0]) : {};
+        const indexed = record(hit.citation);
+        const ranked = Array.isArray(payload.ranking) ? payload.ranking.map(record) : [];
+        const origin = record(ranked.find(row => row.index_id === result.indexId)?.origin);
+        const original = typeof read.original_root === 'string' ? displayPath(read.original_root) : '';
+        const sourceRelative = indexedRelativePath(origin.source_relative_path);
+        const hash = typeof indexed.content_hash === 'string' ? indexed.content_hash : '';
+        if (read.status !== 'content' || read.requested_path !== relative || read.resolved_path !== relative || indexed.path !== relative
+            || origin.source_root_id !== result.origin.source_root_id || sourceRelative !== result.origin.source_relative_path
+            || !sourceRelative || !path.isAbsolute(original) || !/^[a-f0-9]{64}$/.test(hash)
+            || result.contentHash && result.contentHash !== hash) {
+            throw new Error('The native response did not bind the exact cited source and hash.');
+        }
+        const savedState = nativeSavedSourceState({
+            content_hash: hash,
+            source: { root: read.original_root, relative_path: sourceRelative },
+            source_verification: member.source_verification,
+        }, hash, result.origin.publication.token);
+        if (savedState !== 'matches_index') {
+            const reason = savedState === 'changed_since_index' ? 'The saved source changed after indexing.'
+                : savedState === 'missing' ? 'The saved source is missing.'
+                : 'The saved source could not be verified at the cited publication.';
+            throw new Error(reason);
+        }
+        const cited = path.resolve(original, ...sourceRelative.split('/'));
+        const parent = (vscode.workspace.workspaceFolders ?? []).find(item =>
+            item.uri.scheme === folder.uri.scheme && inside(cited, path.resolve(item.uri.fsPath)));
+        if (!inside(cited, original) || !parent) throw new Error('The verified source is outside this workspace.');
+        const uri = vscode.Uri.joinPath(parent.uri, path.relative(path.resolve(parent.uri.fsPath), cited));
         const dirty = vscode.workspace.textDocuments.some(document => document.uri.toString() === uri.toString() && document.isDirty);
+        this.state = { ...this.state, sourceOpen: { citation: { ...result, contentHash: hash }, observation: observed.observation, dirty } };
+        this.send();
         if (/\.(txt|md|rs|ts|tsx|js|jsx|json|toml|yaml|yml|py|c|h|cpp|cc|java|kt|go|cs)$/i.test(result.relative)) {
             await vscode.window.showTextDocument(uri, { viewColumn: vscode.ViewColumn.Active, preview: true, selection: new vscode.Range(result.startLine - 1, 0, result.startLine - 1, 0), preserveFocus: false });
         } else {
@@ -193,12 +248,19 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
 
     private async receive(message: WebviewMessage): Promise<void> {
         if (message.type === 'ready') { this.send(); return; }
-        if (message.type === 'export') {
-            const captured = this.retainedSearch, panel = this.panel, generation = this.generation;
+        if (message.type === 'export' || message.type === 'evidence.export') {
+            const snapshot = () => message.type === 'export' ? this.state.searchRead
+                : message.target === 'source' ? this.state.sourceOpen
+                : this.state.evidence;
+            const captured = snapshot(), panel = this.panel, generation = this.generation;
+            const scope = JSON.stringify(this.deps.host.windowScope.retryScope());
             const current = () => !!panel && panel === this.panel && generation === this.generation
-                && captured === this.retainedSearch && !this.disposed && vscode.workspace.isTrusted;
-            if (!captured || !this.deps.exportEvidence || !current()) throw Error('No retained Workbench search is available.');
-            await this.deps.exportEvidence([captured], current);
+                && scope === JSON.stringify(this.deps.host.windowScope.retryScope())
+                && captured === snapshot() && !this.disposed && vscode.workspace.isTrusted;
+            const pages = captured && ('observation' in captured ? [captured.observation]
+                : 'observations' in captured ? [...captured.observations] : [captured]);
+            if (!pages?.length || !this.deps.exportEvidence || !current()) throw Error('No retained Workbench evidence is available.');
+            await this.deps.exportEvidence(pages, current);
             return;
         }
         if (message.type === 'help') {
@@ -206,6 +268,11 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             return;
         }
         if (message.type === 'search') { await this.search(message.query); return; }
+        if (message.type === 'evidence.read' || message.type === 'evidence.check' || message.type === 'evidence.next') {
+            await this.evidenceTools.run(message);
+            return;
+        }
+
         if (message.type === 'open') { await this.openResult(message.id); return; }
         if (message.type === 'context' || message.type === 'pin') { await this.contextResult(message.id, message.type === 'pin'); return; }
         if (message.type === 'index') {
@@ -309,30 +376,47 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.state = { ...this.state, context, pinned };
         this.send();
     }
-    private async readContextText(result: SearchState['results'][number]): Promise<{ text: string; truncated: boolean }> {
-        const generation = result.generation, sets = this.selectedSets.get(result.indexId) ?? [];
-        if (generation !== this.state.generation || !sets.length) throw new Error('The originating selection is no longer current.');
-        const transport = new AirkctlToolSession(this.deps.session, { open: { indexes: [result.indexId], sets: [] } });
+    private async readCitedSource(result: SearchState['results'][number]) {
+        const panel = this.panel, generation = this.generation;
+        if (this.disposed || !panel || result.generation !== generation
+            || !this.selectedSets.get(result.indexId)?.length) throw new Error('The originating selection is no longer current.');
+        const scope = this.combinedScopeArguments();
+        const projects = result.origin.project_ids;
+        if (!scope.index_ids.includes(result.indexId) || !projects.length
+            || !projects.every(id => scope.project_ids.includes(id))) {
+            throw new Error('The cited origin is outside the current search scope.');
+        }
+        const input: EvidenceRequest = citationRead({ path: result.relative, revision: result.origin.publication.token,
+            hash: result.contentHash, start: result.startLine, end: result.endLine });
+        input.arguments = { ...input.arguments, ...originArgs(result.origin) };
+        const transport = this.evidenceTransport();
+        const binding = JSON.stringify(this.deps.host.windowScope.retryScope());
         try {
-            const response = await transport.request('tools/call', { name: 'airk_read_file', arguments: {
-                path: result.relative, start_line: result.startLine, end_line: result.endLine, max_bytes: 8192,
-                ...originArgs(result.origin), response_mode: 'full',
-            } }, 30_000);
-            if (generation !== this.state.generation || !this.state.results.some(item => item.id === result.id && item.origin.publication.token === result.origin.publication.token)) throw new Error('A newer search replaced this result.');
-            const payload = toolBody(response);
-            const members = Array.isArray(payload.members) ? payload.members.map(record) : [];
-            if (members.length && (members.length !== 1 || members[0].index_id !== result.indexId)) throw new Error('AIRK returned crossed combined member identities for this exact source read.');
-            const memberResult = members.length ? record(members[0].result) : payload;
-            const structured = record(memberResult.structuredContent);
-            const nested = Object.keys(structured).length ? structured : memberResult;
-            const hit = Array.isArray(nested.hits) ? nested.hits[0] : undefined;
-            if (!hit || typeof hit !== 'object' || typeof (hit as Record<string, unknown>).text !== 'string') throw new Error('AIRK returned no exact source excerpt for this result.');
-            const row = hit as Record<string, unknown>;
-            const citation = record(row.citation);
-            if (citation.path !== undefined && citation.path !== result.relative) throw new Error('AIRK returned a different source for this citation.');
-            if (citation.publication !== undefined && citation.publication !== result.origin.publication.token) throw new Error('AIRK returned a different indexed revision for this citation.');
-            return { text: String(row.text), truncated: row.truncated === true };
+            const response = await readEditorEvidence(transport, input, { ...scope, index_ids: [result.indexId], project_ids: projects }, 30_000);
+            if (this.disposed || panel !== this.panel || generation !== this.generation
+                || binding !== JSON.stringify(this.deps.host.windowScope.retryScope())
+                || !this.state.results.some(item => item.id === result.id && item.origin.publication.token === result.origin.publication.token)) {
+                throw new Error('A newer search replaced this result, or its workspace scope changed.');
+            }
+            return response;
         } finally { transport.close(); }
+    }
+
+    private async readContextText(result: SearchState['results'][number]): Promise<{ text: string; truncated: boolean }> {
+        const observed = await this.readCitedSource(result);
+        const payload = toolBody(observed.observation.response);
+        const members = Array.isArray(payload.members) ? payload.members.map(record) : [];
+        if (members.length && (members.length !== 1 || members[0].index_id !== result.indexId)) throw new Error('AIRK returned crossed combined member identities for this exact source read.');
+        const memberResult = members.length ? record(members[0].result) : payload;
+        const structured = record(memberResult.structuredContent);
+        const nested = Object.keys(structured).length ? structured : memberResult;
+        const hit = Array.isArray(nested.hits) ? nested.hits[0] : undefined;
+        if (!hit || typeof hit !== 'object' || typeof (hit as Record<string, unknown>).text !== 'string') throw new Error('AIRK returned no exact source excerpt for this result.');
+        const row = hit as Record<string, unknown>;
+        const citation = record(row.citation);
+        if (citation.path !== undefined && citation.path !== result.relative) throw new Error('AIRK returned a different source for this citation.');
+        if (citation.publication !== undefined && citation.publication !== result.origin.publication.token) throw new Error('AIRK returned a different indexed revision for this citation.');
+        return { text: String(row.text), truncated: row.truncated === true };
     }
     private async refreshClients(): Promise<void> {
         const captured = ++this.previewGeneration;
@@ -502,7 +586,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.state = { ...this.state, busy: false, initialized: true, error: message }; this.send();
     }
     private send(): void {
-        void this.panel?.webview.postMessage({ type: 'state', state: { ...this.state, exportReady: !!this.retainedSearch } });
+        void this.panel?.webview.postMessage({ type: 'state', state: { ...this.state, exportReady: !!this.state.searchRead && !!this.deps.exportEvidence } });
     }
     private cancelRead(): void { this.activeTransport?.close(); this.activeTransport = undefined; }
     private cancelPreview(): void { this.previewGeneration++; }
@@ -551,7 +635,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         native?.close?.();
         this.native = this.deps.native;
     }
-    dispose(): void { if (this.disposed) return; this.disposed = true; this.generation++; this.feedbackGeneration++; this.cancelRead(); this.closeNative(); for (const listener of this.listeners.splice(0)) listener.dispose(); this.panel?.dispose(); this.panel = undefined; }
+    dispose(): void { if (this.disposed) return; this.disposed = true; this.generation++; this.feedbackGeneration++; this.cancelRead(); this.evidenceTools.cancel(); this.closeNative(); for (const listener of this.listeners.splice(0)) listener.dispose(); this.panel?.dispose(); this.panel = undefined; }
 }
 
 const WORKBENCH2_VIEW_TYPE_CONST = 'airk.workbench2';

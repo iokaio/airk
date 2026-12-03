@@ -5,6 +5,7 @@ import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { WorkbenchSearchPanel } from './panel';
 import { chooseWorkbenchExport } from './export';
 import { AirkctlToolSession } from '../airkctl/tools';
+import { normalizeSelection } from './evidenceReads';
 
 export interface WorkbenchVscodeRegistration extends vscode.Disposable {
     openFeedback(): Promise<void>;
@@ -16,8 +17,13 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
     const open = () => panel.open();
     const searchSelection = async () => {
         const editor = vscode.window.activeTextEditor;
-        const selected = editor?.document.getText(editor.selection).replace(/\s+/g, ' ').trim().slice(0, 4096);
-        await panel.open(selected || undefined);
+        const selected = editor?.document.getText(editor.selection) ?? '';
+        const query = normalizeSelection(selected);
+        if (selected.trim() && !query) {
+            await vscode.window.showWarningMessage('Select a search query of up to 4,096 UTF-8 bytes.');
+            return;
+        }
+        await panel.open(query);
     };
     const runRecordRequest = async () => {
         const request = vscode.window.activeTextEditor?.document.getText();

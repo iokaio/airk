@@ -138,7 +138,7 @@ export function respond(operation, request, indexed = false) {
   if (operation === 'search.call') {
     const { tool, arguments: args } = (request.method ?? request).tools_call;
     const selected = accepted.filter(index => args.index_ids.includes(index.id));
-    const body = packet(tool, selected, args);
+    const body = packet(tool.replace(/^airk_/, ''), selected, args);
     return { status: 'tool_result', result: { content: [{ type: 'text', text: JSON.stringify(body) }], structuredContent: body } };
   }
   return {};

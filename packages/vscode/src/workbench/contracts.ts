@@ -5,6 +5,8 @@ import type {
     WorkbenchFeedbackKind, WorkbenchFeedbackResult, WorkbenchFeedbackReview, WorkbenchTurnSnapshot, WorkbenchEditMode,
 } from '../generated/i2';
 
+import { evidenceRequest, type EvidenceObservation, type EvidenceRequest, type checkEvidenceCitations } from './evidenceReads';
+
 export const WORKBENCH2_VIEW_TYPE = 'airk.workbench2';
 export const MAX_QUERY_BYTES = 4096;
 export interface IndexedRoot { readonly id: string; readonly name: string; readonly root: string }
@@ -14,6 +16,7 @@ export interface SearchLocation {
     readonly generation: number;
     readonly indexId: string;
     readonly indexName: string;
+    readonly contentHash?: string;
     readonly root: string;
     readonly relative: string;
     readonly startLine: number;
@@ -124,8 +127,23 @@ export interface SearchState {
     readonly composer: ComposerState;
     readonly feedback: FeedbackState;
     readonly scope?: SelectedScopeObservation;
+    readonly searchRead?: EvidenceObservation;
+    readonly evidence?: {
+        readonly busy: boolean;
+        readonly observations: readonly EvidenceObservation[];
+        readonly batch?: Awaited<ReturnType<typeof checkEvidenceCitations>>;
+        readonly hasNext?: boolean;
+        readonly error?: string;
+    };
+    readonly sourceOpen?: { readonly citation: SearchLocation; readonly observation: EvidenceObservation; readonly dirty: boolean };
 }
+export type EvidenceMessage =
+    | { readonly type: 'evidence.read'; readonly input: EvidenceRequest }
+    | { readonly type: 'evidence.check'; readonly source: string; readonly indexId?: string }
+    | { readonly type: 'evidence.next' }
+    | { readonly type: 'evidence.export'; readonly target: 'evidence' | 'source' };
 export type WebviewMessage =
+    | EvidenceMessage
     | { readonly type: 'ready' }
     | { readonly type: 'help' }
     | { readonly type: 'export' }
@@ -171,6 +189,19 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
     const row = value as Record<string, unknown>, keys = Object.keys(row);
     switch (row.type) {
         case 'ready': case 'help': case 'export': return keys.length === 1 ? { type: row.type } : undefined;
+        case 'evidence.read': {
+            const input = evidenceRequest(row.tool, row.arguments);
+            return keys.length === 3 && input && utf8(JSON.stringify(input.arguments)) <= 30 * 1024 ? { type: row.type, input } : undefined;
+        }
+        case 'evidence.check':
+            return typeof row.source === 'string' && utf8(row.source) <= 65536
+                && (keys.length === 2 && row.indexId === undefined || keys.length === 3
+                    && typeof row.indexId === 'string' && /^idx_[a-f0-9]{32}$/.test(row.indexId))
+                ? { type: row.type, source: row.source, ...(typeof row.indexId === 'string' ? { indexId: row.indexId } : {}) } : undefined;
+        case 'evidence.next':
+            return keys.length === 1 ? { type: row.type } : undefined;
+        case 'evidence.export':
+            return keys.length === 2 && (row.target === 'evidence' || row.target === 'source') ? { type: row.type, target: row.target } : undefined;
         case 'search': { const query = searchQuery(row.query); return query !== undefined && keys.length === 2 ? { type: 'search', query } : undefined; }
         case 'open': case 'context': case 'pin': return typeof row.id === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(row.id) && keys.length === 2 ? { type: row.type, id: row.id } as WebviewMessage : undefined;
         case 'index': return typeof row.root === 'string' && row.root.length > 0 && row.root.length <= 4096

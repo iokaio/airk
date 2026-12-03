@@ -46,8 +46,11 @@ the requested project and explicit selection, checked at the current
 catalog revision. Hold native read scope through delivery and retain
 the current root, revision, privacy, budgets and refusal semantics.
 Bind browser cursor and reviewed mutation custody to the service
-incarnation, project and its typed audience or operation. Cursor mapping
-may be evicted within resource limits. An unknown mutation outcome still
+incarnation, project and its typed audience or operation. The project
+evidence endpoint retains the exact native grant of a bounded issued
+cursor. A continuation is reauthorized against the current catalog and its
+explicit selection before reusing that grant. Eviction releases the grant,
+and a cursor with no retained grant receives the native refusal. An unknown mutation outcome still
 goes only to observation or its matching receipt read. A public handle
 does not authorize an HTTP request. Scope and custody do not follow
 a tab, cookie, or elapsed login timer.

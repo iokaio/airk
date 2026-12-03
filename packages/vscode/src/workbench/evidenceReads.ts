@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: Apache-2.0
+// Workbench Evidence uses the same scoped tools as CLI and existing evidence views.
+import { parseCitations, type ParsedCitation } from '../explorerContracts';
+import { absentFromIndex, publicationOf, type NativeTool } from '../explorerEvidenceCore';
+import { nativeSavedSourceState, readResultBody } from '../sourceVerification';
+
+export const EVIDENCE_READS = {
+    airk_search: ['Search passages', { query: '', mode: 'hybrid', language: '', path_prefix: '', limit: 32 }],
+    airk_find_code: ['Find code', { query: '' }],
+    airk_symbols: ['Symbols', { name: '', path_prefix: '', limit: 50 }],
+    airk_code_facts: ['Code facts', { name: '', path_prefix: '', limit: 50 }],
+    airk_references: ['Textual references', { name: '', path_prefix: '', order: 'path', limit: 50 }],
+    airk_relationships: ['Relationships', { symbol: '', direction: 'outgoing', hops: 1, limit: 50 }],
+    airk_outline: ['Outline', { path: '', limit: 100 }],
+    airk_document_facts: ['Document facts', { kind: '', name: '', path_prefix: '', limit: 50 }],
+    airk_file_info: ['Source verification', { path: '' }],
+    airk_read_file: ['Read indexed lines', { path: '', start_line: 1, end_line: 20 }],
+    airk_context: ['Read around an indexed line', { path: '', line: 1 }],
+    airk_list_files: ['List indexed files', { prefix: '', limit: 50 }],
+    airk_imports: ['Imports', { path_prefix: '', limit: 50 }],
+    airk_status: ['Index status', {}],
+    airk_diagnostics: ['Index diagnostics', {}],
+    airk_capabilities: ['Index capabilities', {}],
+    airk_query_scope: ['Query scope', { view: 'projects' }],
+} as const satisfies Partial<Record<NativeTool | 'airk_find_code', readonly [string, Record<string, unknown>]>>;
+
+export type EvidenceOperation = keyof typeof EVIDENCE_READS;
+export type EvidenceInput = Record<string, unknown>;
+export type EvidenceRequest = { tool: EvidenceOperation; arguments: EvidenceInput };
+export type EvidenceObservation = { request: unknown; response: unknown };
+export type VerifiedRead = { observation: EvidenceObservation; payload: EvidenceInput };
+
+const object = (value: unknown): EvidenceInput | undefined =>
+    value && typeof value === 'object' && !Array.isArray(value) ? value as EvidenceInput : undefined;
+
+export function normalizeSelection(text: string): string | undefined {
+    const query = text.replace(/\s+/g, ' ').trim();
+    return query && !/[\u0000-\u001f\u007f]/.test(query) && new TextEncoder().encode(query).length <= 4096 ? query : undefined;
+}
+
+export function defaultCodeSearch(query: string): EvidenceRequest {
+    return { tool: 'airk_find_code', arguments: { query, limit: 32, max_bytes: 65536, detail: true } };
+}
+
+export function evidenceRequest(tool: unknown, args: unknown): EvidenceRequest | undefined {
+    const value = object(args);
+    if (typeof tool !== 'string' || !Object.hasOwn(EVIDENCE_READS, tool) || !value) return undefined;
+    return { tool: tool as EvidenceOperation, arguments: value };
+}
+
+export const ORIGIN_READS: readonly EvidenceOperation[] = [
+    'airk_file_info', 'airk_read_file', 'airk_context', 'airk_outline', 'airk_imports', 'airk_relationships',
+];
+
+export function selectedEvidenceIndexes(input: EvidenceRequest, admitted: readonly string[]): string[] {
+    const subset = input.arguments.index_ids;
+    const indexIds = subset === undefined ? [...admitted] : subset;
+    if (!Array.isArray(indexIds) || !indexIds.length || !indexIds.every(id => admitted.includes(id))
+        || new Set(indexIds).size !== indexIds.length) {
+        throw new Error('Choose indexes within the current evidence scope.');
+    }
+    if (ORIGIN_READS.includes(input.tool) && indexIds.length !== 1) {
+        throw new Error('This source read needs one originating index.');
+    }
+    return indexIds;
+}
+
+/** Decode the native body without changing or discarding the response envelope. */
+export function evidencePayload(response: unknown): EvidenceInput | undefined {
+    const body = readResultBody(response);
+    if (body !== response || !Array.isArray(body.content)) return body;
+    const text = object(body.content[0])?.text;
+    if (typeof text !== 'string') return undefined;
+    try { return object(JSON.parse(text)); } catch { return undefined; }
+}
+
+export function continuationOf(payload: EvidenceInput): string | undefined {
+    const root = payload.cursor, page = object(payload.page)?.cursor;
+    const cursor = root ?? page;
+    return !(root != null && page != null) && typeof cursor === 'string' && cursor.length > 0
+        && new TextEncoder().encode(cursor).length <= 32768 ? cursor : undefined;
+}
+
+type BatchCitation = ParsedCitation & { selectors?: EvidenceInput };
+
+function reviewedCitations(source: string): { citations: BatchCitation[]; limited: boolean } {
+    if (new TextEncoder().encode(source).length > 65536) throw new Error('The citation report exceeds 64 KiB.');
+    if (!source.trimStart().startsWith('[')) return parseCitations(source);
+    const entries: unknown = JSON.parse(source);
+    if (!Array.isArray(entries)) throw new Error('Enter an array of reviewed citations.');
+    const citations = entries.slice(0, 50).map(raw => {
+        const row = object(raw);
+        if (typeof row?.path !== 'string' || !row.path || typeof row.start_line !== 'number' || typeof row.end_line !== 'number'
+            || !Number.isSafeInteger(row.start_line) || row.start_line < 1 || !Number.isSafeInteger(row.end_line) || row.end_line < row.start_line) {
+            throw new Error('Each reviewed citation needs an indexed path and a valid start_line and end_line.');
+        }
+        const keys = new Set(['path', 'start_line', 'end_line', 'revision', 'known_hash', 'artifact_id', 'follow_moves']);
+        if (Object.keys(row).some(key => !keys.has(key))) throw new Error('Reviewed citation JSON contains an unsupported field.');
+        const { path, start_line: startLine, end_line: endLine, ...selectors } = row;
+        return { path, startLine, endLine, text: path + ':' + startLine + '–' + endLine, selectors,
+            absolute: /^[\\/]|[\\:\u0000-\u001f\u007f]/.test(path) || path.split('/').some(part => !part || part === '.' || part === '..') };
+    });
+    return { citations, limited: entries.length > 50 };
+}
+
+/** Bound distinct native file-info requests, retaining the original scope and verification selectors. */
+export async function checkEvidenceCitations(
+    source: string,
+    read: (request: EvidenceRequest) => Promise<VerifiedRead>,
+) {
+    const parsed = reviewedCitations(source);
+    if (!parsed.citations.length) throw new Error('Enter citations such as src/example.rs:10–12.');
+    const argumentsOf = (citation: BatchCitation) => ({ path: citation.path, ...citation.selectors, verification: 'report' });
+    const requests = new Map(parsed.citations.filter(citation => !citation.absolute).map(citation => {
+        const args = argumentsOf(citation);
+        return [JSON.stringify(args), args];
+    }));
+    const reads: EvidenceObservation[] = [];
+    const membersByRequest = new Map<string, EvidenceInput[]>();
+    for (const [key, args] of [...requests].slice(0, 25)) {
+        const result = await read({ tool: 'airk_file_info', arguments: args });
+        reads.push(result.observation);
+        const { payload } = result;
+        if (Array.isArray(payload.members)) {
+            membersByRequest.set(key, payload.members.map(object).filter((member): member is EvidenceInput => !!member));
+        }
+    }
+    const checks = parsed.citations.map(citation => {
+        const members = membersByRequest.get(JSON.stringify(argumentsOf(citation))) ?? [];
+        return { citation, status: citation.absolute ? 'outside_collection' : members.length ? 'checked' : 'unchecked',
+            members: members.map(member => {
+                const info = evidencePayload(member.result);
+                const hash = citation.selectors?.known_hash ?? info?.content_hash;
+                const resolution = object(info?.read);
+                const moved = resolution?.status === 'move_candidate' || resolution?.basis === 'unique_compatible_content'
+                    && typeof resolution.resolved_path === 'string' && resolution.resolved_path !== citation.path;
+                const state = !info ? 'unchecked'
+                    : moved ? 'move_candidate'
+                    : absentFromIndex(info) ? 'not_found'
+                    : Number.isSafeInteger(info.indexed_lines) && citation.endLine > Number(info.indexed_lines) ? 'line_out_of_range'
+                    : typeof hash === 'string' ? nativeSavedSourceState(info, hash, publicationOf(info)) : 'unchecked';
+                return { index_id: member.index_id, outcome: member.outcome, state };
+            }),
+        };
+    });
+    return { source, checks, reads, limited: parsed.limited || requests.size > 25 };
+}
+
+export interface SourceCitation {
+    path: string;
+    revision: string;
+    hash?: string;
+    start: number;
+    end: number;
+}
+
+export function citationRead(citation: SourceCitation): EvidenceRequest {
+    return { tool: 'airk_read_file', arguments: {
+        path: citation.path, revision: citation.revision, ...(citation.hash ? { known_hash: citation.hash } : {}),
+        start_line: citation.start, end_line: citation.end, follow_moves: false, max_bytes: 8192, verification: 'report',
+    } };
+}
