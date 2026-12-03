@@ -43,7 +43,7 @@ use airk_core::{
 };
 use serde_json::Value;
 mod admin;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod workbench;
 use std::{
     collections::{HashMap, VecDeque},
@@ -275,7 +275,7 @@ where
         input,
         output,
         options,
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         crate::workbench::broker::Broker::default(),
     )
 }
@@ -304,7 +304,8 @@ fn serve_streams_with<R, W>(
     input: R,
     output: W,
     options: Options,
-    #[cfg(windows)] workbench: crate::workbench::broker::Broker,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    workbench: crate::workbench::broker::Broker,
 ) -> u8
 where
     R: Read + Send + 'static,
@@ -380,7 +381,7 @@ where
             scope_mutation: Mutex::new(()),
             scope: Mutex::new(ScopeState::default()),
             admin: admin::Admin::default(),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             workbench: Mutex::new(workbench),
             clock: timing.clock.clone(),
         }),
@@ -406,9 +407,9 @@ where
         poll_at: u64::MAX,
         closing: None,
         window_closing: false,
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         workbench_pending: None,
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         workbench_feedback_pending: None,
         admin_closing: 0,
     };
@@ -488,7 +489,7 @@ enum Event {
     Maintained(Box<Effects>),
     WindowClosed,
     AdminClosed,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     WorkbenchFinished(Box<crate::contract::workbench_owner::WorkbenchOwnerReply>),
     OutputClosed,
 }
@@ -1031,7 +1032,7 @@ fn split_error_line(stderr: String) -> (String, Option<ErrorLine>) {
 
 struct Shared {
     admin: admin::Admin,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     workbench: Mutex<crate::workbench::broker::Broker>,
     clock: Arc<dyn Clock>,
     version: String,
@@ -1054,7 +1055,7 @@ struct Shared {
 struct ScopeState {
     generation: u64,
     held: Option<WindowScopeSelection>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     identity: Option<airk_core::identity::Sha256Digest>,
     closing: bool,
 }
@@ -1090,7 +1091,7 @@ impl Shared {
         }
         scope.generation = scope.generation.wrapping_add(1);
         scope.held = held;
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         {
             scope.identity = _identity;
         }
@@ -1744,9 +1745,9 @@ struct Session {
     closing: Option<u64>,
     window_closing: bool,
     admin_closing: usize,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     workbench_pending: Option<Incarnation>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     workbench_feedback_pending: Option<Incarnation>,
 }
 
@@ -1822,7 +1823,7 @@ impl Session {
                     self.maintaining = false;
                     self.apply(*effects, false);
                 }
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
                 Some(Event::WorkbenchFinished(reply)) => {
                     if self.workbench_feedback_pending == Some(reply.id) {
                         self.workbench_feedback_pending = None;
@@ -1843,7 +1844,7 @@ impl Session {
 
     fn in_flight(&self) -> usize {
         let count = self.entries.len();
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         let count = count
             + usize::from(self.workbench_pending.is_some())
             + usize::from(self.workbench_feedback_pending.is_some());
@@ -1969,12 +1970,12 @@ impl Session {
             self.shared.epoch.fetch_add(1, Ordering::SeqCst);
             scope.generation = scope.generation.wrapping_add(1);
             scope.held = None;
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             {
                 scope.identity = None;
             }
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         self.close_workbench();
         self.delivered = 0;
         self.acked = None;
@@ -2153,13 +2154,13 @@ impl Session {
             let mut scope = self.shared.scope();
             scope.generation = scope.generation.wrapping_add(1);
             scope.held = None;
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             {
                 scope.identity = None;
             }
             scope.closing = true;
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         self.close_workbench();
         if self.subscription.take().is_some() {
             self.emit(SessionEvent::Closing);
@@ -2204,7 +2205,7 @@ impl Session {
         } else {
             Vec::new()
         };
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         let capabilities = {
             let mut capabilities = capabilities;
             if self.owner.is_some() && self.window.is_some() {
@@ -2251,7 +2252,7 @@ impl Session {
             .and_then(|hello| serde_json::from_str::<Hello>(hello.get()).ok())
             .is_some_and(|hello| hello.protocol != u64::from(SESSION_PROTOCOL));
         let Ok(request) = serde_json::from_str::<SessionRequest>(raw.get()) else {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             if self.greeted
                 && let Some((id, request)) = workbench::decode(raw)
             {
@@ -2269,7 +2270,7 @@ impl Session {
             return;
         };
         let id = request.id;
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         if self.workbench_pending == Some(id) || self.workbench_feedback_pending == Some(id) {
             return self.respond(id, failed(SessionFailure::SessionInvalidRequest));
         }

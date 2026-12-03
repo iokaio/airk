@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = {
     ("crates/airkctl/src/workbench/broker.rs", "launch"):
         "one private Workbench host for a verified per-window or interactive console owner "
-        "under decision 1 and the native recording handoff; each provider Job dies with its host",
+        "under decision 1 and the native recording handoff; each provider job drains on host exit",
     ("crates/airk-ingest/src/pdf_worker.rs", "extract_inner"):
         "one isolated PDF parse per document, in a Windows job or Unix process group "
         "with the 512 MiB / 10 s CPU / 15 s limits; killed with its job",
@@ -65,11 +65,15 @@ LEGACY_PENDING = {
 # built; the caller is listed separately).
 STARTS = {
     ("crates/airkctl/src/workbench/broker.rs", "launch"):
-        "one-shot: native W4 owner launches exactly one pipe-bound Workbench host and reaps it",
+        "one-shot: native W4 owner launches exactly one private-channel Workbench host and reaps it",
     ("crates/airkctl/src/workbench/auth.rs", "capture"):
-        "external: explicit picker-only account status in an atomically assigned Windows job",
+        "external: explicit picker-only account status in a native Workbench job",
     ("crates/airkctl/src/workbench/claude.rs", "spawn_command"):
         "external: open the selected adapter in the turn or nested leaf job, with a dedicated Help argument policy",
+    ("crates/airk-process/src/child_job/posix.rs", "spawn"):
+        "one-shot: the temporary Workbench reaper runs the same CLI image and retains the private owner socket",
+    ("crates/airk-process/src/child_job/posix.rs", "serve_reaper"):
+        "primitive: the reaper starts the admitted vendor in its private group and confirms drain after owner EOF",
     ("crates/airk-process/src/child_job_named.rs", "spawn_guarded_command_with_parent"):
         "primitive: verified native argv, cwd and environment; assigns the job chain at creation",
     ("crates/airk-process/src/child_job_named.rs", "spawn_guarded_pipe"):

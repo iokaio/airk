@@ -2,7 +2,7 @@
 //! Installed peer verification for both native recording clients.
 use super::{Authorization, Channel, ROLE, Reply, Request};
 use crate::{
-    endpoint::{self, WindowsPipePeer},
+    endpoint::{self, NativePeer},
     install_reader::Verified,
 };
 use airk_core::{
@@ -18,7 +18,7 @@ pub async fn connect_verified(installation: &Verified) -> Result<(Channel, Incar
     tokio::time::timeout(TIMEOUT, async {
         let root = Path::new(&installation.record.locations.state);
         let mut health = endpoint::connect(&endpoint::endpoint(root, "control")?).await?;
-        let health_peer = health.server_peer()?;
+        let health_peer = endpoint::server_peer(&health)?;
         ensure!(
             verified_image(&health_peer, installation),
             "recording service image differs"
@@ -53,12 +53,9 @@ pub async fn connect_verified(installation: &Verified) -> Result<(Channel, Incar
             "recording service identity differs"
         );
         let stream = endpoint::connect(&endpoint::endpoint(root, ROLE)?).await?;
-        let peer = stream.server_peer()?;
+        let peer = endpoint::server_peer(&stream)?;
         ensure!(
-            health_peer.is_live()
-                && peer.is_live()
-                && peer.pid() == health_peer.pid()
-                && peer.created_filetime() == health_peer.created_filetime(),
+            matching_service_peer(&health_peer, &peer),
             "recording service peer differs"
         );
         Ok((Channel::new(stream), observation.instance))
@@ -66,8 +63,32 @@ pub async fn connect_verified(installation: &Verified) -> Result<(Channel, Incar
     .await?
 }
 
-fn verified_image(peer: &WindowsPipePeer, installation: &Verified) -> bool {
-    peer.is_live()
+fn matching_service_peer(health: &NativePeer, recording: &NativePeer) -> bool {
+    endpoint::peer_image_is_current(health)
+        && endpoint::peer_image_is_current(recording)
+        && endpoint::same_live_peer(health, recording)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn pid_reuse_recording_client_requires_live_health_and_recording_witnesses() -> Result<()> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("/bin/cat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()?;
+    let health = NativePeer::from_child(&mut child)?;
+    let recording = NativePeer::from_child(&mut child)?;
+    assert!(matching_service_peer(&health, &recording));
+    drop(child.stdin.take());
+    assert!(child.wait()?.success());
+    assert_eq!(health.pid(), recording.pid());
+    assert!(!matching_service_peer(&health, &recording));
+    Ok(())
+}
+
+fn verified_image(peer: &NativePeer, installation: &Verified) -> bool {
+    endpoint::peer_image_is_current(peer)
         && peer
             .image_path()
             .canonicalize()

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The foreground terminal owns the reviewed preview and the human Send.
 
-#[cfg(windows)]
 mod link;
 mod project;
 mod scope;
@@ -35,7 +34,6 @@ use airk_core::{
     workbench_packet::{EvidenceDraft, EvidenceEdit, TurnRequest, TurnResult, VisibleSkill},
     workbench_records::reads::{READ_WORK_TOOL, TRAIL_QUERY_TOOL, WorkList, WorkListView},
 };
-#[cfg(windows)]
 use link::Owner;
 use scope::Scope;
 use serde_json::{Map, Value, value::to_raw_value};
@@ -50,7 +48,6 @@ use terminal::{Input, Terminal};
 
 use super::super::super::{CLI_NAME, Output, VERSION, json_line, window_control_path};
 
-const LIVE_TURN_OWNER: bool = cfg!(windows);
 const TICK: Duration = Duration::from_millis(125);
 const INPUT_LIMIT: usize = 65_536;
 const ACTIVITY_LIMIT: usize = 128 * 1024;
@@ -103,7 +100,6 @@ struct Active {
 }
 
 struct Chat {
-    #[cfg(windows)]
     owner: Owner,
     scope: Scope,
     conversation: Incarnation,
@@ -159,25 +155,12 @@ impl Chat {
                     "The intended working folder is unavailable.",
                 )
             })?;
-        if !LIVE_TURN_OWNER && (options.adapter.is_some() || options.edit_mode.is_some()) {
-            return Err(live_owner_unavailable());
-        }
-        let adapter = options.adapter.unwrap_or_else(|| {
-            if LIVE_TURN_OWNER {
-                "claude".into()
-            } else {
-                "local-preview".into()
-            }
-        });
+        let adapter = options.adapter.unwrap_or_else(|| "claude".into());
         let edit_mode = options
             .edit_mode
             .unwrap_or(ConsoleEditMode::Automatic)
             .into();
-        let destination = if LIVE_TURN_OWNER {
-            Self::client_route(&adapter)?.destination
-        } else {
-            adapter.clone()
-        };
+        let destination = Self::client_route(&adapter)?.destination;
         let indexes = if options.index.is_empty() {
             project.default_indexes.clone()
         } else {
@@ -191,10 +174,8 @@ impl Chat {
         }
         let scope = Scope::open(control, project.id, indexes.clone())?;
         let observed = scope.observe()?;
-        #[cfg(windows)]
         let owner = Owner::open(&scope)?;
         Ok(Self {
-            #[cfg(windows)]
             owner,
             scope,
             conversation: id()?,
@@ -406,20 +387,11 @@ impl Chat {
     }
 
     fn exchange(&mut self, request: Request) -> Result<Outcome, ErrorLine> {
-        #[cfg(windows)]
-        return self.owner.exchange(&self.scope, request);
-        #[cfg(unix)]
-        {
-            drop(request);
-            Err(live_owner_unavailable())
-        }
+        self.owner.exchange(&self.scope, request)
     }
 
     fn owner_id(&self) -> Option<Incarnation> {
-        #[cfg(windows)]
-        return Some(self.owner.owner_id);
-        #[cfg(unix)]
-        None
+        Some(self.owner.owner_id)
     }
 
     fn introduction(&self) -> String {
@@ -436,18 +408,11 @@ impl Chat {
             let _ = writeln!(detail, "Read index: {id}");
         }
         detail.push_str("\nType /search <query> and press F2, or type a prompt and press Enter to preview it.\nF1 lists actions.");
-        if LIVE_TURN_OWNER {
-            detail.push_str(" Press F6 to review confirmation after a preview.");
-        } else {
-            detail.push_str(
-                " Live agent turns are unavailable on this platform. Ctrl+J adds a draft line.",
-            );
-        }
+        detail.push_str(" Press F6 to review confirmation after a preview.");
         detail
     }
 
     fn renew(&mut self) -> Result<(), ErrorLine> {
-        #[cfg(windows)]
         self.owner
             .renew(&self.scope)
             .map_err(|error| unknown_if_active(error, self.active.is_some()))?;
@@ -469,11 +434,6 @@ impl Chat {
         let (verb, arg) = line.split_once(' ').unwrap_or((&line, ""));
         match verb {
             "/preview" if arg.is_empty() => self.prepare(cx),
-            "/send" | "/permission" | "/stop" | "/subagents" | "/client" | "/clients"
-                if !LIVE_TURN_OWNER =>
-            {
-                Err(live_owner_unavailable())
-            }
             "/send" if self.review.is_some() && self.active.is_none() => {
                 let challenge = id()?;
                 console_write(writeln!(
@@ -540,7 +500,6 @@ impl Chat {
                 self.read_screen(cx, operation, arg)
             }
             "/help" if !arg.is_empty() => self.read_tool(cx, "airk_help", "topic", arg),
-            "/help-chat" if !LIVE_TURN_OWNER => Err(live_owner_unavailable()),
             "/help-chat" if !arg.trim().is_empty() => {
                 set_help_question(&mut self.draft, arg);
                 self.edits = DraftEdits::default();
@@ -552,7 +511,6 @@ impl Chat {
             )),
             "/help" => console_write(writeln!(cx.io.stderr, "{COMMANDS}\n{}", draft::COMMANDS)),
             "/evidence" => self.evidence(cx, arg),
-            #[cfg(windows)]
             "/clients" if arg.is_empty() => show_value(cx, &crate::workbench::client_routes()),
             "/client" if !arg.is_empty() => self.select_client(cx, arg),
             "/records" => self.read_records(cx, arg),
@@ -597,12 +555,6 @@ impl Chat {
     fn client_route(
         adapter: &str,
     ) -> Result<airk_core::workbench_owner::WorkbenchClientCapability, ErrorLine> {
-        #[cfg(unix)]
-        {
-            let _ = adapter;
-            Err(live_owner_unavailable())
-        }
-        #[cfg(windows)]
         crate::workbench::client_routes()
             .into_iter()
             .find(|client| client.adapter_id == adapter)
@@ -806,15 +758,6 @@ impl Chat {
         }
         let captured_scope = self.scope.observe()?;
         self.draft.read_scope_id = captured_scope.selection.scope_identity;
-        if !LIVE_TURN_OWNER {
-            let result =
-                airk_core::workbench_packet::freeze_turn(&self.draft, self.draft.revision, id()?);
-            console_write(writeln!(
-                cx.io.stderr,
-                "Local preview. Live Send is unavailable on this platform."
-            ))?;
-            return show_value(cx, &result);
-        }
         let help = is_help_draft(&self.draft);
         let edit_mode = if help {
             EditMode::ReadOnly
@@ -915,14 +858,7 @@ impl Chat {
         if !matches!(self.exchange(claim)?, Outcome::WorkbenchAdmissionHeld {}) {
             return Err(owner_lost());
         }
-        #[cfg(windows)]
-        if let Some(code) = self.owner.take_recording_refusal() {
-            console_write(writeln!(
-                cx.io.stderr,
-                "Recording unavailable ({})",
-                serde_json::to_string(&code).expect("typed recording code")
-            ))?;
-        }
+        let recording_gap = self.owner.take_recording_refusal();
         let Outcome::Turn { turn } = self
             .exchange(Request::Send(Box::new(WorkbenchSendTurn {
                 conversation_id: self.conversation,
@@ -946,6 +882,20 @@ impl Chat {
             cursor: None,
         });
         self.check_turn(&turn)?;
+        if let Some(code) = recording_gap {
+            if cx.output == Output::Json {
+                check_output(json_line(
+                    cx,
+                    &serde_json::json!({"status":"recording_gap","code":code}),
+                ))?;
+            } else {
+                console_write(writeln!(
+                    cx.io.stderr,
+                    "Recording unavailable ({})",
+                    serde_json::to_string(&code).expect("typed recording code")
+                ))?;
+            }
+        }
         render_turn(cx, &turn)
     }
 
@@ -1394,7 +1344,6 @@ fn render_preview(
 
 impl Drop for Chat {
     fn drop(&mut self) {
-        #[cfg(windows)]
         self.owner.close(&self.scope);
     }
 }
@@ -1579,13 +1528,6 @@ fn console_stopped_service_preserves_the_refusal_and_explains_recovery() {
     assert!(guidance.message.contains("airkctl service start"));
     let unrelated = owner_error("workbench_permission_stale", "The permission expired.");
     assert_eq!(with_recovery(unrelated.clone()), unrelated);
-}
-
-fn live_owner_unavailable() -> ErrorLine {
-    owner_error(
-        "workbench_terminal_owner_unavailable",
-        "Live Workbench agent turns are unavailable on this platform.",
-    )
 }
 
 fn unknown_if_active(error: ErrorLine, active: bool) -> ErrorLine {

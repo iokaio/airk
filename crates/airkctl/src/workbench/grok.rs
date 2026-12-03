@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Grok's private ACP launch. The installed Windows client has not witnessed an effective edit mode.
 use super::protocol::EditMode;
+#[cfg(windows)]
 use std::path::PathBuf;
 
 pub(super) const DESTINATION: &str = "Grok subscription";
@@ -9,6 +10,7 @@ pub(super) const UNAVAILABLE: &str =
     "Grok has no verified ACP edit mode. Sign in with grok login in a terminal.";
 pub(super) const EDIT_MODES: &[EditMode] = &[];
 
+#[cfg(windows)]
 pub(super) fn executable() -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("USERPROFILE")?);
     if !home.is_absolute() {

@@ -37,15 +37,17 @@ use airk_core::{
 use airk_ipc::frame::{read_frame_limited, write_frame_limited};
 use airk_ipc::workbench_recording::Code as RecordingRefusal;
 use serde_json::{Value, json};
+#[cfg(windows)]
+use std::os::windows::io::AsRawHandle;
 use std::{
     collections::{BTreeMap, VecDeque},
     io::{Read, Write},
-    os::windows::io::AsRawHandle,
     path::{Path, PathBuf},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
+#[cfg(windows)]
 use windows_sys::Win32::System::{
     Console::GetConsoleProcessList, Pipes::GetNamedPipeServerProcessId,
     RemoteDesktop::ProcessIdToSessionId,
@@ -103,6 +105,7 @@ fn reply(id: Incarnation, outcome: Value) -> Value {
     json!({"id":id,"outcome":outcome})
 }
 
+#[cfg(windows)]
 pub(super) fn open() -> u8 {
     let Ok((input, output)) = airk_process::private_stdio::private_streams() else {
         return 1;
@@ -140,6 +143,7 @@ pub(super) fn open() -> u8 {
     code
 }
 
+#[cfg(windows)]
 fn pipe_server(stream: &impl AsRawHandle) -> Option<u32> {
     let mut peer = 0;
     // SAFETY: the caller holds a live handle and peer is writable storage.
@@ -147,21 +151,24 @@ fn pipe_server(stream: &impl AsRawHandle) -> Option<u32> {
     (observed != 0).then_some(peer)
 }
 
+#[cfg(windows)]
 fn matched_pipe_peer(input: Option<u32>, output: Option<u32>) -> Option<u32> {
     let peer = input?;
     (peer != 0 && peer != std::process::id() && output == Some(peer)).then_some(peer)
 }
 
-#[derive(Clone, Copy)]
 enum OwnerChannel {
+    #[cfg(windows)]
     NativeStdio(u32),
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    NativeStdio(airk_process::unix_peer::UnixPeer),
     BrowserHelper,
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     Fixture(OwnerKind),
 }
 
 impl OwnerChannel {
-    fn accepts(self, kind: OwnerKind) -> bool {
+    fn accepts(&self, kind: OwnerKind) -> bool {
         match self {
             Self::NativeStdio(_) if kind == OwnerKind::VscodePanel => true,
             Self::NativeStdio(peer) if kind == OwnerKind::TerminalConsole => {
@@ -169,12 +176,18 @@ impl OwnerChannel {
             }
             Self::NativeStdio(_) => false,
             Self::BrowserHelper => kind == OwnerKind::BrowserPage,
-            #[cfg(test)]
-            Self::Fixture(expected) => kind == expected,
+            #[cfg(all(test, windows))]
+            Self::Fixture(expected) => kind == *expected,
         }
     }
 
-    fn binding_live(self, kind: Option<OwnerKind>) -> bool {
+    fn binding_live(&self, kind: Option<OwnerKind>) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Self::NativeStdio(peer) = self
+            && !peer.image_is_current()
+        {
+            return false;
+        }
         match (self, kind) {
             (Self::NativeStdio(peer), Some(OwnerKind::TerminalConsole)) => {
                 shares_terminal_console(peer)
@@ -184,7 +197,9 @@ impl OwnerChannel {
     }
 }
 
-fn shares_terminal_console(launcher: u32) -> bool {
+#[cfg(windows)]
+fn shares_terminal_console(launcher: &u32) -> bool {
+    let launcher = *launcher;
     let mut session = 0;
     // SAFETY: the PID belongs to the retained pipe launcher, and session is writable.
     if unsafe { ProcessIdToSessionId(launcher, &mut session) } == 0 || session == 0 {
@@ -214,6 +229,50 @@ fn shares_terminal_console(launcher: u32) -> bool {
     let mut processes = vec![0; count];
     let count = member(&mut processes);
     includes_both(&processes, count)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) fn open() -> u8 {
+    use airk_process::{private_stdio::private_streams, unix_peer::UnixPeer};
+    let Ok((input, output)) = private_streams() else {
+        return 1;
+    };
+    let Ok(launcher) = UnixPeer::from_inherited_parent(&input) else {
+        return 1;
+    };
+    let Ok(writer) = UnixPeer::from_inherited_parent(&output) else {
+        return 1;
+    };
+    // SAFETY: getppid is a native observation of this exact child.
+    if launcher.pid() != unsafe { libc::getppid() } as u32
+        || !launcher.same_live_process(&writer)
+        || !std::env::current_exe()
+            .and_then(|path| path.canonicalize())
+            .ok()
+            .zip(launcher.image_path().canonicalize().ok())
+            .is_some_and(|(expected, actual)| expected == actual)
+        || !launcher.image_is_current()
+    {
+        return 1;
+    }
+    let Ok(mut host) =
+        Host::with_channel(OwnerChannel::NativeStdio(launcher), &pending_packet_owner)
+    else {
+        return 8;
+    };
+    serve(input, output, &mut host, || true)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn shares_terminal_console(launcher: &airk_process::unix_peer::UnixPeer) -> bool {
+    use std::{fs::File, os::fd::AsRawFd};
+    let Ok(terminal) = File::open("/dev/tty") else {
+        return false;
+    };
+    // SAFETY: tcgetpgrp reads the retained tty, and getpgrp reads this process.
+    let (foreground, own_group) =
+        unsafe { (libc::tcgetpgrp(terminal.as_raw_fd()), libc::getpgrp()) };
+    foreground > 1 && foreground == own_group && launcher.in_group(foreground as u32)
 }
 
 fn serve(
@@ -315,11 +374,12 @@ struct Host<'a> {
     feedback: Option<PreparedFeedback>,
     feedback_delivery: Option<FeedbackDelivery>,
     feedback_submit: fn(&crate::cli::feedback::form::Review, Option<&str>) -> OwnerSubmission,
+    #[cfg(windows)]
     browser_feedback: crate::cli::feedback::browser::BrowserFeedback,
 }
 
 impl<'a> Host<'a> {
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     fn new(kind: OwnerKind, admission: &'a NativeAdmission<'a>) -> Result<Self, Refusal> {
         Self::with_channel(OwnerChannel::Fixture(kind), admission)
     }
@@ -356,6 +416,7 @@ impl<'a> Host<'a> {
             feedback: None,
             feedback_delivery: None,
             feedback_submit: crate::cli::feedback::submit_owner,
+            #[cfg(windows)]
             browser_feedback: Default::default(),
         })
     }
@@ -384,9 +445,11 @@ impl<'a> Host<'a> {
     }
 
     fn settled(&self) -> bool {
-        self.feedback_delivery.is_none()
-            && self.browser_feedback.settled()
-            && self.turns.values().all(|turn| !turn.active())
+        #[cfg(windows)]
+        if !self.browser_feedback.settled() {
+            return false;
+        }
+        self.feedback_delivery.is_none() && self.turns.values().all(|turn| !turn.active())
     }
 
     fn tick(&mut self, now: Instant) {
@@ -408,6 +471,7 @@ impl<'a> Host<'a> {
         self.claims.close();
         self.previews.clear();
         self.feedback = None;
+        #[cfg(windows)]
         self.browser_feedback.close();
         for turn in self.turns.values_mut().filter(|turn| turn.active()) {
             turn.stop(now, owner_lost, &mut self.outcomes);
@@ -440,8 +504,11 @@ impl<'a> Host<'a> {
                     owner_kind,
                 } if self.channel.accepts(owner_kind) => {
                     self.bound_kind = Some(owner_kind);
-                    if let OwnerChannel::NativeStdio(peer) = self.channel {
-                        self.recording = Ok(Recorder::start(self.owner_id, peer));
+                    if let OwnerChannel::NativeStdio(peer) = &self.channel {
+                        #[cfg(windows)]
+                        let peer = *peer;
+                        self.recording = recording::socket_peer_attestation()
+                            .map(|()| Recorder::start(self.owner_id, peer));
                     }
                     self.lease = now + Duration::from_millis(OWNER_LEASE_MS);
                     let lease_ms = self.deadline().map_or(0, |_| OWNER_LEASE_MS);
@@ -529,11 +596,13 @@ impl<'a> Host<'a> {
                     turn.stop(now, false, &mut self.outcomes);
                     Ok(turn.reply())
                 }),
+            #[cfg(windows)]
             Request::FeedbackRequestReview { review_id } if self.is_browser_feedback_owner() => {
                 self.browser_feedback
                     .request_review(review_id, now)
                     .and_then(outcome)
             }
+            #[cfg(windows)]
             Request::FeedbackStatus { review_id } if self.is_browser_feedback_owner() => self
                 .browser_feedback
                 .status(review_id, now)
@@ -559,17 +628,19 @@ impl<'a> Host<'a> {
     }
 
     fn is_browser_feedback_owner(&self) -> bool {
-        matches!(self.channel, OwnerChannel::BrowserHelper)
+        cfg!(windows)
+            && matches!(self.channel, OwnerChannel::BrowserHelper)
             && self.bound_kind == Some(OwnerKind::BrowserPage)
     }
 
     fn feedback_prepare(
         &mut self,
         draft: airk_core::workbench_owner::WorkbenchFeedbackDraft,
-        now: Instant,
+        _now: Instant,
     ) -> Result<Value, Refusal> {
         let browser = self.is_browser_feedback_owner();
         let client = if browser {
+            #[cfg(windows)]
             self.browser_feedback.invalidate()?;
             "AIRK browser"
         } else {
@@ -604,7 +675,8 @@ impl<'a> Host<'a> {
             prefill_url: if browser { None } else { review.prefill() },
         };
         if browser {
-            self.browser_feedback.prepare(review_id, review, now);
+            #[cfg(windows)]
+            self.browser_feedback.prepare(review_id, review, _now);
         } else {
             self.feedback = Some(PreparedFeedback {
                 review_id,
@@ -900,6 +972,14 @@ impl<'a> Host<'a> {
         )?;
         let recording_claim = self.recording_claims.remove(&key);
         if input.allow_subagents
+            && matches!(
+                self.recording,
+                Err(RecordingRefusal::RecordingPeerProofUnavailable)
+            )
+        {
+            return Err("workbench_children_peer_proof_unavailable");
+        }
+        if input.allow_subagents
             && (self.bound_kind == Some(OwnerKind::BrowserPage)
                 || input.turn_kind == TurnKind::ReadOnly
                 || recording_claim.is_none()
@@ -1060,8 +1140,8 @@ struct Turn {
     link: Option<Link>,
     children: Option<Box<children::Supervisor>>,
     child_job: Option<(
-        std::sync::Arc<airk_process::child_job::ChildJob>,
-        std::sync::Arc<airk_process::child_job::ChildJob>,
+        std::sync::Arc<super::native::ChildJob>,
+        std::sync::Arc<super::native::ChildJob>,
     )>,
     prompt_id: Incarnation,
     waiting_for_replay: bool,
@@ -2180,9 +2260,9 @@ fn outside_root(path: &Path, root: &Path) -> Option<bool> {
     Some(!target.starts_with(root))
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests;
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub(crate) use tests::{
     feedback_bridge_fixture, feedback_issue_pid, fixture_process_handle, native_handles,
     require_handles_signalled_until,

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Claude Code's bounded, private NDJSON stream and its exact Windows job.
+//! Claude Code's bounded, private NDJSON stream and its native job.
+use super::native::{AtomicJobChild, ChildJob};
 use super::{
-    acp, antigravity, auth, codex, grok,
+    acp, auth, codex,
     protocol::{EditMode, History},
 };
+#[cfg(windows)]
+use super::{antigravity, grok};
 use crate::contract::workbench_admission::WorkbenchAdmissionBinding;
-use airk_process::child_job::{AtomicJobChild, ChildJob};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -49,6 +51,7 @@ pub(super) struct Launch {
 pub(super) const NATIVE_DESTINATION: &str = "Claude Code configured account";
 pub(super) const ADAPTER_VERSION: &str = "claude-stream/1";
 
+#[cfg(windows)]
 pub(super) fn configured_executable(id: &str) -> Option<PathBuf> {
     let (base, relative) = match id {
         "claude" => (
@@ -70,6 +73,23 @@ pub(super) fn configured_executable(id: &str) -> Option<PathBuf> {
     }
     let path = base.join(relative).canonicalize().ok()?;
     path.is_file().then_some(path)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) fn configured_executable(id: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let name = match id {
+        "claude" | "copilot" | "codex" | "grok" | "agy" => id,
+        _ => return None,
+    };
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .filter(|directory| directory.is_absolute())
+        .find_map(|directory| {
+            let program = directory.join(name).canonicalize().ok()?;
+            let info = program.metadata().ok()?;
+            (info.is_file() && info.permissions().mode() & 0o111 != 0).then_some(program)
+        })
 }
 
 pub(super) fn configured_route(adapter: &str) -> Option<(&'static str, &'static str)> {
@@ -106,7 +126,7 @@ pub(super) fn native_launch(
         return Err(unavailable);
     }
     let environment = client_environment(&binding.adapter_id);
-    #[cfg(feature = "test-support")]
+    #[cfg(all(windows, feature = "test-support"))]
     let canary = super::standalone_canary::for_launch(&cwd).map_err(|_| unavailable)?;
     Ok(Launch {
         executable,
@@ -118,9 +138,12 @@ pub(super) fn native_launch(
         codex: binding.adapter_id == "codex",
         #[cfg(test)]
         fixture_args: None,
-        #[cfg(feature = "test-support")]
+        #[cfg(all(windows, feature = "test-support"))]
         canary,
-        #[cfg(all(test, not(feature = "test-support")))]
+        #[cfg(all(
+            any(test, feature = "test-support"),
+            not(all(windows, feature = "test-support"))
+        ))]
         canary: None,
     })
 }
@@ -141,7 +164,23 @@ pub(super) fn client_environment(adapter: &str) -> BTreeMap<String, String> {
                         "COPILOT_GITHUB_TOKEN" | "GH_TOKEN" | "GITHUB_TOKEN"
                     )
             );
+            let posix_profile = cfg!(unix)
+                && matches!(
+                    upper.as_str(),
+                    "HOME"
+                        | "USER"
+                        | "LOGNAME"
+                        | "TMPDIR"
+                        | "LANG"
+                        | "LC_ALL"
+                        | "XDG_CONFIG_HOME"
+                        | "XDG_DATA_HOME"
+                        | "XDG_STATE_HOME"
+                        | "XDG_CACHE_HOME"
+                        | "XDG_RUNTIME_DIR"
+                );
             if !credential
+                && !posix_profile
                 && !matches!(
                     upper.as_str(),
                     "APPDATA"
@@ -512,7 +551,7 @@ impl Link {
             && self.child.try_wait().is_ok_and(|status| status.is_some())
     }
 
-    #[cfg(test)]
+    #[cfg(all(windows, test))]
     pub fn members(&self) -> Vec<u32> {
         self.job.member_pids().unwrap()
     }

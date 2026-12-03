@@ -20,3 +20,5 @@ pub use child_job::{AtomicJobChild, NamedJobOpen};
 pub mod child_group;
 #[cfg(unix)]
 pub use child_group::GroupChild;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod unix_peer;

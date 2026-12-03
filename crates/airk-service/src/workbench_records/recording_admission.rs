@@ -6,10 +6,14 @@ use airk_core::{
     service::WindowLease,
     workbench_records::WorkbenchId,
 };
-use airk_ipc::workbench_recording::{
-    Authorization, CHALLENGE_TIMEOUT, Claim, Code, Commitment, FileTime,
-};
+#[cfg(target_os = "linux")]
+use airk_ipc::endpoint;
+use airk_ipc::endpoint::NativePeer;
+#[cfg(not(target_os = "linux"))]
+use airk_ipc::workbench_recording::FileTime;
+use airk_ipc::workbench_recording::{Authorization, CHALLENGE_TIMEOUT, Claim, Code, Commitment};
 use both::*;
+use std::sync::Arc;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Instant,
@@ -27,22 +31,61 @@ const MAX_HOSTS: usize = 64;
 const MAX_FENCES: usize = 4096;
 type Click = (WorkbenchId, WorkbenchId);
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(not(target_os = "linux"))]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ProcessIdentity {
     pub pid: u32,
     pub creation: FileTime,
 }
 
+#[cfg(not(target_os = "linux"))]
 impl ProcessIdentity {
-    pub fn from_peer(peer: &airk_ipc::endpoint::WindowsPipePeer) -> Self {
+    pub fn from_peer(peer: &Arc<NativePeer>) -> Self {
         Self {
             pid: peer.pid(),
-            creation: FileTime(peer.created_filetime()),
+            creation: FileTime(airk_ipc::endpoint::peer_birth(peer)),
         }
     }
 
-    fn valid(self) -> bool {
+    fn valid(&self) -> bool {
         self.pid != 0 && self.creation.0 != 0
+    }
+
+    fn same_live(&self, other: &Self) -> bool {
+        self == other
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone)]
+pub(crate) enum ProcessIdentity {
+    Live(Arc<NativePeer>),
+    #[cfg(test)]
+    Fixture(u32, u64),
+}
+
+#[cfg(target_os = "linux")]
+impl ProcessIdentity {
+    pub fn from_peer(peer: &Arc<NativePeer>) -> Self {
+        Self::Live(peer.clone())
+    }
+
+    fn valid(&self) -> bool {
+        match self {
+            Self::Live(peer) => peer.is_live(),
+            #[cfg(test)]
+            Self::Fixture(pid, incarnation) => *pid != 0 && *incarnation != 0,
+        }
+    }
+
+    fn same_live(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Live(a), Self::Live(b)) => endpoint::same_live_peer(a, b),
+            #[cfg(test)]
+            (Self::Fixture(a, left), Self::Fixture(b, right)) => a == b && left == right,
+            #[cfg(test)]
+            _ => false,
+        }
     }
 }
 
@@ -54,22 +97,29 @@ pub(crate) struct LiveGrant {
 }
 
 pub(crate) struct WindowAuthorization<'a> {
-    pub issuer: ProcessIdentity,
     pub window_id: Incarnation,
     pub lease: &'a WindowLease,
     pub claim: Claim,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Issuer {
     Window(ProcessIdentity),
     Browser(ProcessIdentity),
 }
 
 impl Issuer {
-    fn process(self) -> ProcessIdentity {
+    fn process(&self) -> &ProcessIdentity {
         match self {
             Self::Window(process) | Self::Browser(process) => process,
+        }
+    }
+
+    fn same_live(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Window(a), Self::Window(b)) | (Self::Browser(a), Self::Browser(b)) => {
+                a.same_live(b)
+            }
+            _ => false,
         }
     }
 }
@@ -208,7 +258,6 @@ impl Admission {
                     return Err(RecordingBindingMismatch);
                 }
                 resolve(WindowAuthorization {
-                    issuer,
                     window_id,
                     lease,
                     claim,
@@ -249,7 +298,7 @@ impl Admission {
         let host = self
             .hosts
             .get_mut(&generation)
-            .filter(|host| host.issuer == issuer)
+            .filter(|host| host.issuer.same_live(&issuer))
             .ok_or(RecordingPeerUnverified)?;
         if zero(challenge) || self.challenge_fences.contains(&challenge) {
             return Err(RecordingBindingMismatch);

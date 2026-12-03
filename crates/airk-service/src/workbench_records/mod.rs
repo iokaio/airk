@@ -4,7 +4,7 @@
 pub mod binding;
 mod policy;
 pub(crate) mod reads;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) mod recording_admission;
 
 use airk_core::workbench_records::{Capture, RetentionMode};

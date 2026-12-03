@@ -146,7 +146,7 @@ supply host or stream observations within their own evidence limits.
 ## Private host-to-service handoff
 
 This contract adds a private I1 endpoint for the
-Windows native Workbench host, W4 issuer and registered browser helper.
+native Workbench host, W4 issuer and registered browser helper.
 It leaves 1C Send and the existing hook methods under their current
 contracts.
 
@@ -231,8 +231,7 @@ parent or child adapter, and confirm the approved vendor session on a
 resume. `member` is Boolean.
 
 1. The host sends `open` after `hello` on the verified owner channel.
-   Use the existing retained launcher from that channel for both launcher
-   fields. The service admits one live connection per owner generation
+   Use the existing retained launcher proof from that channel. The service admits one live connection per owner generation
    from the qualified host process. An I1 disconnect ends that connection's
    recording authority. Reconnection cannot take over its challenges or
    live turns.
@@ -241,8 +240,8 @@ resume. `member` is Boolean.
    confirmation. Transfer authorization precedes the native transfer.
    Prepared authorization follows staging and precedes Send. Verify the same live
    launcher object the host verified. The service matches the attested
-   issuer's PID and creation time to the launcher pinned by the host,
-   retains that issuer, and verifies it owns the window and grant used
+   issuer to the retained launcher witness and verifies that the issuer owns
+   the window and grant used
    for authorization. Add a native peer pin when the qualified launcher
    opens W1, and require the same pin for W4 changes used by this path.
    The current W1 `owner_pid` field is advisory. An unpinned W1/W4
@@ -385,6 +384,7 @@ challenge past its deadline is expired.
 | --- | --- |
 | `recording_protocol_unsupported` | Unsupported version or missing private protocol. |
 | `recording_peer_unverified` | Wrong native host, launcher, issuer, connection or service instance. Return this before disclosing challenge state. |
+| `recording_peer_proof_unavailable` | No socket-bound or approved independently retained Linux pidfd for the required process. Report an optional recording gap and allow Send to proceed. |
 | `recording_scope_stale` | No live peer-pinned Window grant, changed generation or scope digest, or no unambiguous admitted index. |
 | `recording_binding_mismatch` | Changed commitment, click, process owner, participant or resume identity, or an invalid native registration. |
 | `recording_challenge_expired` | A deadline elapsed for the original peer and challenge. |
@@ -425,3 +425,21 @@ image/version mismatch and a bound receipt with unsupported result.
 Verify old/new pairs independently. Report unavailable pairings and
 platform proof separately, using actual wire and runtime evidence before
 advertising support. [Phase 0 client observations](../../../../docs/Workbench-v2/phase0/client-matrix.md)
+
+### POSIX process witnesses
+
+Installed-pair checks apply to Linux and macOS. The attested Window issuer
+must be the live direct parent of its recording host. A Browser recording
+connection must match the process and generation of its registered helper.
+For hook admission, the host proves group membership for the exact live
+turn or child. Stale or unverifiable observations refuse the challenge.
+
+Linux pins the socket-bound pidfd for each Window or Browser issuer.
+Subsequent requests must match the same live process. The Window host
+relays the launcher pidfd it obtained through the inherited owner channel
+and the service checks that it still names the host's direct parent. For
+hooks, the service relays the pidfd it obtained from the installed hook's
+connection. The host checks that witness against the exact retained turn
+or child group. Linux uses `"1"` in the existing wire creation fields.
+Windows FILETIME and macOS process start microseconds remain opaque within
+the same-host connection.

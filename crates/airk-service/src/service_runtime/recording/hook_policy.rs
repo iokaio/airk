@@ -26,13 +26,13 @@ fn enabled_with(
         return false;
     };
     // Remove Windows verbatim prefixes before repository matching, including UNC paths.
-    let canonical = locate::normalize(cwd, true);
+    let canonical = locate::normalize(cwd, cfg!(windows));
     let event = receipt.event();
     let silent = agent_hooks::silent_folders(control);
     [canonical.as_str(), event.cwd.as_str()]
         .into_iter()
         .all(|path| {
-            !locate::silenced(&silent, path, true)
+            !locate::silenced(&silent, path, cfg!(windows))
                 && agent_hooks::event_enabled(
                     &resolve(event.profile.as_deref(), path),
                     &event.event,
@@ -47,5 +47,5 @@ pub(super) async fn check_membership(
     permitted() && membership.await && permitted()
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests;

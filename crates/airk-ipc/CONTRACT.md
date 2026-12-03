@@ -429,3 +429,31 @@ recording service associates evidence with the child only after the
 retained host confirms exact leaf-job membership. `CloseChild` closes
 that participant's admission and keeps its binding reserved for the
 parent lifetime. Parent closure revokes all child recording authority.
+
+### Workbench native peer observations
+
+Linux and macOS use owner-private Unix sockets. Linux reads SO_PEERCRED
+and retains the socket-bound process through SO_PEERPIDFD. Without that
+option, accepted connections cannot prove process identity. Inherited
+Workbench owner stdio can retain a pidfd for its direct parent if
+getppid identifies the socket credential before pidfd_open and still
+identifies that parent immediately afterward. Later Linux liveness,
+group and image checks rely on the retained pidfd. No procfs start-time
+comparison grants acceptance. Without a pidfd the owner is refused
+with a typed peer-proof error. macOS combines LOCAL_PEERCRED,
+getpeereid and LOCAL_PEERPID with live process birth and membership
+observations. Recording and the children route add issuer or live-group
+checks. Ordinary native I1 operations use the same-user connection path.
+
+The private Linux recording stream can relay one close-on-exec pidfd with
+the first byte of a bounded frame. The Open request carries the host's
+retained direct-parent witness. The membership request carries the
+service's socket-attested hook witness. The sender must already be the
+verified installed process for its role. The receiver checks the fd type,
+its kernel-reported PID and liveness before using it. The Linux creation
+fields carry the reserved string value `"1"` and the recording JSON frame shape is
+unchanged. Windows and macOS retain their existing native creation values.
+An absent Linux witness in a request that needs one yields
+`recording_peer_proof_unavailable`. An unexpected frame-start descriptor
+or multiple descriptors at a frame start are rejected. The recording client compares the health and recording
+peers while both process witnesses are live.

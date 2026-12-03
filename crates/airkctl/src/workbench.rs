@@ -9,41 +9,43 @@ use std::io::Write;
 
 pub(crate) const HELP_CHAT_SKILL: &str = "Help chat";
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod acp;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod antigravity;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod auth;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) mod broker;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod children;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod claims;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod claude;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod codex;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod grok;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod host;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod native;
 #[cfg(all(test, windows))]
 pub(crate) use host::{
     feedback_bridge_fixture, feedback_issue_pid, fixture_process_handle, native_handles,
     require_handles_signalled_until,
 };
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod preview;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod protocol;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod recording;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) mod window;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) fn owner_refusal_message(code: &str) -> &str {
     match code {
         codex::IMPORT_TIMEOUT => codex::IMPORT_MESSAGE,
@@ -808,11 +810,11 @@ pub(crate) enum AgentCommand {
 }
 
 pub(crate) fn child_mcp(input: &mut dyn std::io::Read, output: &mut dyn Write) -> u8 {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {
         children::mcp::serve(input, output)
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = (input, output);
         1
@@ -824,11 +826,11 @@ pub(crate) fn agent(
     input: &mut dyn std::io::Read,
     output: &mut dyn Write,
 ) -> u8 {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     if let Some(code) = children::command(command, input, output) {
         return code;
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let _ = (command, input);
     let mut bytes = [0; 16];
     if getrandom::fill(&mut bytes).is_err() {
@@ -860,14 +862,14 @@ pub(crate) fn run(command: Command, output: &mut dyn Write) -> u8 {
     agent(action, &mut std::io::empty(), output)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) fn client_routes() -> Vec<airk_core::workbench_owner::WorkbenchClientCapability> {
     acp::picker_clients(None)
 }
 
 pub(crate) fn clients(output: &mut dyn Write) -> u8 {
     use serde_json::json;
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let clients = {
         let mut clients = acp::picker_clients(Some(auth::check));
         // A one-shot picker has no live recording owner for the child route.
@@ -876,7 +878,7 @@ pub(crate) fn clients(output: &mut dyn Write) -> u8 {
         }
         clients
     };
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let clients: Vec<serde_json::Value> = Vec::new();
     let reply = json!({"schema":"airk.workbench.clients/1","clients":clients});
     if serde_json::to_writer(&mut *output, &reply).is_err() || writeln!(output).is_err() {
@@ -886,10 +888,10 @@ pub(crate) fn clients(output: &mut dyn Write) -> u8 {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) use host::open_browser;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) fn open() -> u8 {
     host::open()
 }

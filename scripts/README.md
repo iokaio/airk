@@ -22,6 +22,10 @@ receipts remain separate inputs/outputs; they are not a substitute for source.
 Each workflow README states prerequisites, commands, output locations and limits.
 A source migration or passing lightweight test is not model or release qualification.
 
+Repository checks run [the Linux peer custody lint](dev/check-native-peer-custody.py).
+It checks the Workbench attestation sources for Linux start ticks or direct
+numeric process lookups outside the native peer owner.
+
 ## Windows checkout permissions
 
 The [checkout permissions helper](dev/protect-airk-checkout.ps1) shows

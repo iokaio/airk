@@ -526,12 +526,12 @@ pub(super) async fn prompt_context(
     .unwrap_or_default()
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(super) fn recording_receipts_enabled(state: &State) -> bool {
     state.recording.get().is_some()
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub(super) fn recording_receipts_enabled(_: &State) -> bool {
     false
 }

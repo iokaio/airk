@@ -8,10 +8,10 @@ use airk_core::{
 use serde::{Deserialize, Serialize};
 
 mod channel;
-pub use channel::{Channel, Opening};
-#[cfg(windows)]
+pub use channel::{Channel, Opening, Witness};
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod client;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub use client::{authorize, connect_verified};
 
 pub const ROLE: &str = "workbench-recording";
@@ -173,6 +173,7 @@ pub enum Reply {
 pub enum Code {
     RecordingProtocolUnsupported,
     RecordingPeerUnverified,
+    RecordingPeerProofUnavailable,
     RecordingScopeStale,
     RecordingBindingMismatch,
     RecordingChallengeExpired,
@@ -273,6 +274,13 @@ pub struct Admitted {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct FileTime(pub u64);
+
+#[cfg(target_os = "linux")]
+impl FileTime {
+    /// The existing wire slot is mandatory and nonzero. The separately
+    /// retained pidfd, never this value, authenticates the Linux process.
+    pub const LINUX_PIDFD: Self = Self(1);
+}
 
 impl TryFrom<String> for FileTime {
     type Error = &'static str;

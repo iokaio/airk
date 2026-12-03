@@ -21,17 +21,21 @@ use airk_ipc::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
-    os::windows::{io::AsRawHandle, process::CommandExt},
     path::Path,
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
+#[cfg(windows)]
+use std::os::windows::{io::AsRawHandle, process::CommandExt};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::os::{fd::OwnedFd, unix::net::UnixStream};
+
 pub(crate) use super::window::GrantedScope;
 
 mod terminal;
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests;
 pub use terminal::TerminalWorkbenchOwner;
 
@@ -63,11 +67,11 @@ pub(crate) struct Broker {
     held: BTreeMap<Key, Packet>,
     spent: BTreeSet<Key>,
     recording_refusal: Option<wire::Code>,
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     fixture: Option<Fixture>,
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(all(windows, any(test, feature = "test-support")))]
     next_host: Option<Host>,
-    #[cfg(feature = "test-support")]
+    #[cfg(all(windows, feature = "test-support"))]
     fixture_host: bool,
 }
 
@@ -121,27 +125,29 @@ impl Broker {
     }
 
     fn launch(&mut self, kind: WorkbenchOwnerKind) -> io::Result<Host> {
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(all(windows, any(test, feature = "test-support")))]
         if let Some(host) = self.next_host.take() {
             return Ok(host);
         }
         Host::launch(kind)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     pub(crate) fn with_feedback_fixture(mut child: Child) -> io::Result<Self> {
         let output = child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
+        let input = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
         Ok(Self {
-            next_host: Some(Host::attach(child, output)?),
+            next_host: Some(Host::attach(child, input, output)?),
             ..Self::default()
         })
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(all(windows, feature = "test-support"))]
     pub(crate) fn with_scope_fixture(mut child: Child) -> io::Result<Self> {
         let output = child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
+        let input = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
         Ok(Self {
-            next_host: Some(Host::attach(child, output)?),
+            next_host: Some(Host::attach(child, input, output)?),
             fixture_host: true,
             ..Self::default()
         })
@@ -171,6 +177,14 @@ impl Broker {
                 protocol: 1,
                 owner_kind,
             } if owner_kind == kind && self.host.is_none() => {
+                #[cfg(target_os = "linux")]
+                airk_process::unix_peer::require_inherited_owner_proof().map_err(|error| {
+                    if error.is::<airk_process::unix_peer::SocketPeerProofUnavailable>() {
+                        "workbench_owner_peer_proof_unavailable"
+                    } else {
+                        "workbench_owner_unverified"
+                    }
+                })?;
                 let mut host = self
                     .launch(kind)
                     .map_err(|_| "workbench_owner_unverified")?;
@@ -315,11 +329,11 @@ impl Broker {
         coordinates: Authorization,
         deadline: Instant,
     ) -> Result<(), wire::Code> {
-        #[cfg(test)]
+        #[cfg(all(test, windows))]
         if let Some(fixture) = self.fixture.as_mut() {
             return (fixture.authorize)(authority, owner, coordinates);
         }
-        #[cfg(feature = "test-support")]
+        #[cfg(all(windows, feature = "test-support"))]
         if self.fixture_host {
             return Err(wire::Code::RecordingPeerUnverified);
         }
@@ -361,7 +375,7 @@ impl Broker {
     }
 
     fn relay(&mut self, request: Request, deadline: Instant) -> Result<Outcome, &'static str> {
-        #[cfg(test)]
+        #[cfg(all(test, windows))]
         if let Some(fixture) = self.fixture.as_mut() {
             return (fixture.exchange)(request);
         }
@@ -402,6 +416,7 @@ fn authorize(
         RecordingCapacity, RecordingChallengeExpired, RecordingImageUnsupported,
         RecordingPeerUnverified,
     };
+    super::recording::socket_peer_attestation()?;
     let crate::install::Discovery::Verified(install) = crate::install::discover() else {
         return Err(RecordingImageUnsupported);
     };
@@ -489,6 +504,7 @@ impl FeedbackReply {
 }
 
 impl Host {
+    #[cfg(windows)]
     fn launch(kind: WorkbenchOwnerKind) -> io::Result<Self> {
         let mut command = Command::new(std::env::current_exe()?);
         use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
@@ -506,21 +522,42 @@ impl Host {
         Self::from_child(child)
     }
 
-    fn from_child(mut child: Child) -> io::Result<Self> {
-        let stdout = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
-        Self::attach(child, stdout)
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn launch(kind: WorkbenchOwnerKind) -> io::Result<Self> {
+        if kind == WorkbenchOwnerKind::BrowserPage {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let (parent, peer) = UnixStream::pair()?;
+        let input: OwnedFd = peer.try_clone()?.into();
+        let output: OwnedFd = peer.into();
+        let child = Command::new(std::env::current_exe()?)
+            .args(["workbench", "open"])
+            .stdin(Stdio::from(input))
+            .stdout(Stdio::from(output))
+            .stderr(Stdio::null())
+            .spawn()?;
+        Self::attach(child, OwnerInput(parent.try_clone()?), parent)
     }
 
-    fn attach(child: Child, mut stdout: impl io::Read + Send + 'static) -> io::Result<Self> {
+    #[cfg(windows)]
+    fn from_child(mut child: Child) -> io::Result<Self> {
+        let stdout = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
+        let stdin = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
+        Self::attach(child, stdin, stdout)
+    }
+
+    fn attach(
+        child: Child,
+        mut stdin: impl io::Write + Send + 'static,
+        mut stdout: impl io::Read + Send + 'static,
+    ) -> io::Result<Self> {
         let (input, requests) = mpsc::sync_channel(2);
         let output = Arc::new(Mutex::new(Replies::default()));
-        let mut host = Self {
+        let host = Self {
             child: Some(child),
             input: Some(input),
             output: output.clone(),
         };
-        let child = host.child.as_mut().expect("owned host process");
-        let mut stdin = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
         std::thread::Builder::new()
             .name("workbench-broker-input".into())
             .spawn(move || {
@@ -623,6 +660,7 @@ impl Drop for Host {
     }
 }
 
+#[cfg(windows)]
 fn settle_host(mut child: Child, until: Instant) {
     use windows_sys::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::WaitForSingleObject};
     let millis = until.saturating_duration_since(Instant::now()).as_millis() as u32;
@@ -634,12 +672,50 @@ fn settle_host(mut child: Child, until: Instant) {
     let _ = child.wait();
 }
 
-#[cfg(test)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+struct OwnerInput(UnixStream);
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl io::Write for OwnerInput {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.write(bytes)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl Drop for OwnerInput {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(std::net::Shutdown::Write);
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn settle_host(mut child: Child, until: Instant) {
+    let until = until.max(Instant::now() + Duration::from_millis(250));
+    loop {
+        if child.try_wait().is_ok_and(|status| status.is_some()) {
+            return;
+        }
+        let remaining = until.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        std::thread::park_timeout(Duration::from_millis(10).min(remaining));
+    }
+    // Each vendor reaper retains its ownership after abrupt host death.
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(all(test, windows))]
 type IssueAuthorization = Box<
     dyn FnMut(&WindowAuthority<'_>, Incarnation, Authorization) -> Result<(), wire::Code> + Send,
 >;
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 struct Fixture {
     exchange: Box<dyn FnMut(Request) -> Result<Outcome, &'static str> + Send>,
     authorize: IssueAuthorization,

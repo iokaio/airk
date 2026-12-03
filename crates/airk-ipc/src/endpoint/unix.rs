@@ -107,6 +107,13 @@ impl Listener {
             inode: (metadata.dev(), metadata.ino()),
         })
     }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub async fn accept_attested(&mut self) -> Result<(Stream, super::NativePeer)> {
+        let stream = self.accept().await?;
+        let peer = super::NativePeer::from_socket(&stream).map_err(|_| super::PeerRejected)?;
+        Ok((stream, peer))
+    }
+
     pub async fn accept(&mut self) -> Result<Stream> {
         let (stream, _) = self.listener.accept().await?;
         // SAFETY: geteuid has no pointer arguments.

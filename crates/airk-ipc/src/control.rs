@@ -61,7 +61,11 @@ pub async fn request_once(
     version: &str,
     expected_instance: Option<airk_core::identity::Incarnation>,
 ) -> Result<ControlResponse> {
-    request_once_inner(root, method, version, expected_instance, None).await
+    Ok(
+        request_once_inner(root, method, version, expected_instance, None, false)
+            .await?
+            .0,
+    )
 }
 
 /// A one-shot request confined to the caller's original monotonic deadline.
@@ -72,7 +76,30 @@ pub async fn request_once_before(
     expected_instance: Option<airk_core::identity::Incarnation>,
     deadline: tokio::time::Instant,
 ) -> Result<ControlResponse> {
-    request_once_inner(root, method, version, expected_instance, Some(deadline)).await
+    Ok(request_once_inner(
+        root,
+        method,
+        version,
+        expected_instance,
+        Some(deadline),
+        false,
+    )
+    .await?
+    .0)
+}
+
+/// Retain the native service process before making a one-shot request.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub async fn request_once_attested(
+    root: &Path,
+    method: ControlMethod,
+    version: &str,
+) -> Result<(ControlResponse, local_ipc::NativePeer)> {
+    let (response, peer) = request_once_inner(root, method, version, None, None, true).await?;
+    Ok((
+        response,
+        peer.context("native service witness unavailable")?,
+    ))
 }
 
 /// How long one control request waits for its response.
@@ -209,7 +236,8 @@ async fn request_once_inner(
     version: &str,
     expected_instance: Option<airk_core::identity::Incarnation>,
     caller_deadline: Option<tokio::time::Instant>,
-) -> Result<ControlResponse> {
+    attest_peer: bool,
+) -> Result<(ControlResponse, Option<local_ipc::NativePeer>)> {
     let response_deadline = response_budget(&method);
     let original_deadline = native_deadline(&method)?;
     let original_deadline = original_deadline.into_iter().chain(caller_deadline).min();
@@ -231,6 +259,9 @@ async fn request_once_inner(
     } else {
         tokio::time::timeout(Duration::from_secs(5), connect).await??
     };
+    let peer = attest_peer
+        .then(|| local_ipc::server_peer(&stream))
+        .transpose()?;
     let request = ControlRequest {
         protocol: PROTOCOL_VERSION,
         expected_instance,
@@ -253,7 +284,7 @@ async fn request_once_inner(
             "incompatible native service identity"
         );
     }
-    Ok(response)
+    Ok((response, peer))
 }
 
 fn host_read_clock() -> airk_core::read_attempt::ReadClock {

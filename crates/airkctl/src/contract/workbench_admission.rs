@@ -77,9 +77,14 @@ impl WorkbenchAdmissionIssuer {
     }
 }
 
-/// A same-boot monotonic clock shared by Windows native peers.
+/// A same-boot monotonic clock shared by native peers.
 #[cfg(windows)]
 pub fn native_claim_clock_ms() -> u64 {
     // SAFETY: this system clock query has no arguments or ownership transfer.
     unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn native_claim_clock_ms() -> u64 {
+    airk_process::monotonic::now_ns().map_or(u64::MAX, |ns| ns / 1_000_000)
 }

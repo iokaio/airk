@@ -2,13 +2,19 @@
 //! Antigravity ACP uses a private session worker and the user's normal CLI profile.
 use super::protocol::EditMode;
 use serde_json::Value;
+#[cfg(windows)]
 use std::path::PathBuf;
 
 pub(super) const DESTINATION: &str = "Google Antigravity subscription";
 pub(super) const SIGN_IN: &str = "Sign in with agy acp --login in a terminal.";
+#[cfg(windows)]
 pub(super) const UNAVAILABLE: &str = "Antigravity's Windows tool and child limits are unverified. Sign in with agy acp --login in a terminal.";
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) const UNAVAILABLE: &str =
+    "Antigravity tool and child limits are unverified. Sign in with agy acp --login in a terminal.";
 pub(super) const EDIT_MODES: &[EditMode] = &[];
 
+#[cfg(windows)]
 pub(super) fn executable() -> Option<PathBuf> {
     let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
     if !local.is_absolute() {

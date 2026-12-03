@@ -2,7 +2,6 @@
 //! The terminal's physical owner holds a native W4 selection.
 
 use super::{ErrorLine, SelectedScopeObservation, VERSION, owner_error};
-#[cfg(windows)]
 use crate::workbench::broker::WindowAuthority;
 use crate::workbench::window::GrantedScope;
 use airk_core::{
@@ -118,7 +117,6 @@ impl Scope {
         Ok(scope)
     }
 
-    #[cfg(windows)]
     pub fn authority(&self) -> WindowAuthority<'_> {
         WindowAuthority {
             instance: self.instance,

@@ -178,7 +178,7 @@ impl Registry {
         Ok(admitted)
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn is_live(&self, handle: TurnHandle) -> bool {
         self.turns()
             .is_ok_and(|mut turns| live_turn(&mut turns, handle).is_ok())
@@ -211,7 +211,7 @@ impl Registry {
         self.bind_child_participant(handle, child)
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn bind_child_session(
         &self,
         handle: TurnHandle,
@@ -255,7 +255,7 @@ impl Registry {
         Ok(())
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn close_child_session(&self, handle: TurnHandle, child: WorkbenchId) -> Result<()> {
         let mut turns = self.turns()?;
         let turn = live_turn(&mut turns, handle)?;
@@ -585,7 +585,7 @@ pub struct RecordingReceipt<'a> {
     cwd: PathBuf,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 impl RecordingReceipt<'_> {
     pub(crate) fn event(&self) -> &HookEvent {
         self.event

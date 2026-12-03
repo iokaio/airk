@@ -76,11 +76,11 @@ impl Registry {
             .cloned()
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(super) fn recording_helper(
         &self,
         generation: Incarnation,
-        peer: &local_ipc::WindowsPipePeer,
+        peer: &local_ipc::NativePeer,
     ) -> Option<RecordingHelper> {
         self.entries
             .lock()
@@ -138,32 +138,29 @@ struct Helper {
     closed: CancellationToken,
     requests: mpsc::Sender<Command>,
     conversations: tokio::sync::Mutex<Conversations>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     recording: Option<RecordingHelper>,
 }
 
 /// Immutable evidence from the retained, installed-image-verified helper
 /// registration. Only the native registration owns this credential.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[derive(Clone)]
 pub(super) struct RecordingHelper {
     pub(super) project: QueryProjectId,
     pub(super) generation: Incarnation,
-    pub(super) peer: Arc<local_ipc::WindowsPipePeer>,
+    pub(super) peer: Arc<local_ipc::NativePeer>,
     pub(super) closed: CancellationToken,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 impl RecordingHelper {
     pub(super) fn live(&self) -> bool {
-        !self.closed.is_cancelled() && self.peer.is_live()
+        !self.closed.is_cancelled() && local_ipc::peer_image_is_current(&self.peer)
     }
 
-    fn matches(&self, peer: &local_ipc::WindowsPipePeer) -> bool {
-        self.live()
-            && peer.is_live()
-            && self.peer.pid() == peer.pid()
-            && self.peer.created_filetime() == peer.created_filetime()
+    fn matches(&self, peer: &local_ipc::NativePeer) -> bool {
+        self.live() && local_ipc::same_live_peer(&self.peer, peer)
     }
 }
 
@@ -388,8 +385,14 @@ pub(super) async fn register(
     project: Option<QueryProjectId>,
     folder: &str,
     generation: Incarnation,
-    #[cfg(windows)] peer: Option<Arc<local_ipc::WindowsPipePeer>>,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))] peer: Option<
+        Arc<local_ipc::NativePeer>,
+    >,
 ) -> Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if !peer.as_ref().is_some_and(|peer| peer.is_live()) {
+        return refusal(&mut stream, NO_HELPER).await;
+    }
     let result = resolve_registration(&state, project, folder, generation).await;
     let (project, port) = match result {
         Ok(binding) => binding,
@@ -398,7 +401,9 @@ pub(super) async fn register(
     let registry = &state.browser_workbench;
     let (requests, commands) = mpsc::channel(2);
     let closed = registry.closed.child_token();
-    #[cfg(windows)]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let live_peer = peer.clone().expect("native helper peer verified");
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let recording = match (peer, state.recording.get()) {
         (Some(peer), Some(recording))
             if tokio::time::timeout(
@@ -423,7 +428,7 @@ pub(super) async fn register(
         ready: AtomicBool::new(false),
         closed,
         conversations: Default::default(),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         recording,
     });
     let registration = match registry.reserve(project, helper.clone()) {
@@ -436,9 +441,25 @@ pub(super) async fn register(
         HELPER_FRAME_DEADLINE,
     )
     .await?;
+    #[cfg(windows)]
+    let result = drive(stream, &helper, commands).await;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let result = tokio::select! {
+        result = drive(stream, &helper, commands) => result,
+        _ = observe_helper_exit(&live_peer) => Ok(()),
+    };
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let result = drive(stream, &helper, commands).await;
     drop(registration);
     result
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+async fn observe_helper_exit(peer: &local_ipc::NativePeer) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_millis(100));
+    while peer.image_is_current() {
+        tick.tick().await;
+    }
 }
 
 async fn refusal(stream: &mut local_ipc::Stream, code: Rejected) -> Result<()> {
@@ -456,7 +477,9 @@ async fn resolve_registration(
     folder: &str,
     generation: Incarnation,
 ) -> Result<(QueryProjectId, u16), Rejected> {
-    if !cfg!(windows) || generation.as_bytes() == &[0; 16] || state.draining.load(Ordering::Acquire)
+    if !cfg!(any(windows, target_os = "linux", target_os = "macos"))
+        || generation.as_bytes() == &[0; 16]
+        || state.draining.load(Ordering::Acquire)
     {
         return Err(NO_HELPER);
     }
@@ -671,7 +694,7 @@ pub(super) struct Scope {
     pub(super) resolved: ResolvedSelection,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 impl Scope {
     pub(super) fn recording_live(&self) -> bool {
         self.gate
@@ -1034,7 +1057,7 @@ impl Helper {
         if !matches!(held, WorkbenchOwnerOutcome::WorkbenchAdmissionHeld {}) {
             return Err(refused(&held));
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         if let (Some(recorder), Some(helper), Ok(conversation_id), Ok(click_id)) = (
             state.recording.get(),
             self.recording.clone(),

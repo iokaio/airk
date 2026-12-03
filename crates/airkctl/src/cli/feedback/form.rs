@@ -63,7 +63,7 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) const ALL: [Self; 3] = [Self::Bug, Self::Feature, Self::Feedback];
 
     pub(crate) fn title(self) -> &'static str {

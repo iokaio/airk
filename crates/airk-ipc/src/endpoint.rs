@@ -26,6 +26,46 @@ pub use handle_policy::{
     require_protected_parent_handle,
 };
 pub use platform::{Listener, Stream, connect, current_user, prepare_root, require_owner_private};
+
+#[cfg(windows)]
+pub type NativePeer = WindowsPipePeer;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use airk_process::unix_peer::UnixPeer as NativePeer;
+
+#[cfg(windows)]
+pub fn server_peer(stream: &Stream) -> Result<NativePeer> {
+    stream.server_peer()
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn server_peer(stream: &Stream) -> Result<NativePeer> {
+    NativePeer::from_socket(stream)
+}
+
+#[cfg(windows)]
+pub fn peer_birth(peer: &NativePeer) -> u64 {
+    peer.created_filetime()
+}
+
+#[cfg(target_os = "macos")]
+pub fn peer_birth(peer: &NativePeer) -> u64 {
+    peer.birth()
+}
+/// Both witnesses must identify the same live native process.
+#[cfg(windows)]
+pub fn same_live_peer(a: &NativePeer, b: &NativePeer) -> bool {
+    a.pid() == b.pid()
+        && a.created_filetime() == b.created_filetime()
+        && a.is_live()
+        && b.is_live()
+        && a.is_live()
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn same_live_peer(a: &NativePeer, b: &NativePeer) -> bool {
+    a.same_live_process(b)
+}
+
 #[cfg(windows)]
 pub use platform::{
     WindowsPipePeer, create_root, open_verified_process, process_creation_filetime,
@@ -34,6 +74,16 @@ pub use platform::{
 
 #[cfg(windows)]
 pub use platform::with_current_user_job_security;
+
+#[cfg(windows)]
+pub fn peer_image_is_current(peer: &NativePeer) -> bool {
+    peer.is_live()
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn peer_image_is_current(peer: &NativePeer) -> bool {
+    peer.image_is_current()
+}
 
 /// Windows access rights that let a holder change a folder or what it holds:
 /// write/add file, append/add subfolder, write extended attributes, delete

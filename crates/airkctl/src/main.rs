@@ -4,6 +4,14 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use airk_process::child_job::posix::{REAPER_ROLE, serve_reaper};
+        let mut args = std::env::args_os().skip(1);
+        if args.next().as_deref() == Some(std::ffi::OsStr::new(REAPER_ROLE)) {
+            return ExitCode::from(if serve_reaper(args).is_ok() { 0 } else { 1 });
+        }
+    }
     // Match the pre-split CLI and session request threads. Clap constructs the
     // complete command tree even for a small command; its debug derives exceed
     // the Windows main thread's default stack before parsing finishes.

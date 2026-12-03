@@ -2,6 +2,9 @@
 //! Windows descendant containment. Never changes host job policy or requests breakaway.
 use anyhow::Result;
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod posix;
+
 #[cfg(windows)]
 #[path = "child_job_named.rs"]
 mod named;

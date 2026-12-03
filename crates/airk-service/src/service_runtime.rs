@@ -38,7 +38,7 @@ mod native_admin;
 mod open_reads;
 mod policy_writer;
 mod record_transfer;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod recording;
 mod registration;
 mod resolve;
@@ -121,7 +121,7 @@ struct State {
     workbench_reads: crate::workbench_records::reads::Owner,
     browser_workbench: browser_workbench::Registry,
     record_transfer_reviews: record_transfer::Reviews,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     recording: std::sync::OnceLock<Arc<recording::Recording>>,
 }
 
@@ -427,11 +427,11 @@ where
 async fn connection(
     mut stream: Stream,
     state: Arc<State>,
-    #[cfg(windows)] peer: Option<local_ipc::WindowsPipePeer>,
+    #[cfg(windows)] peer: Option<local_ipc::NativePeer>,
 ) -> Result<()> {
     #[cfg(windows)]
     let peer = peer.map(Arc::new);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let hook_deadline = Instant::now() + Duration::from_secs(5);
     let Some((request, length)): Option<(ControlRequest, usize)> = local_ipc::read_message_sized(
         &mut stream,
@@ -448,6 +448,26 @@ async fn connection(
         length <= request.method.request_frame_budget(),
         "invalid native frame length"
     );
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let attestation = if matches!(
+        &request.method,
+        ControlMethod::WorkbenchRegisterHelper { .. }
+            | ControlMethod::WindowOpen { .. }
+            | ControlMethod::WindowScopeGrant { .. }
+            | ControlMethod::AgentHookReceipt { .. }
+    ) {
+        Some(local_ipc::server_peer(&stream))
+    } else {
+        None
+    };
+    #[cfg(target_os = "linux")]
+    let proof_unavailable = attestation.as_ref().is_some_and(|result| {
+        result
+            .as_ref()
+            .is_err_and(|error| error.is::<airk_process::unix_peer::SocketPeerProofUnavailable>())
+    });
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let peer = attestation.and_then(Result::ok).map(Arc::new);
     let instance_matches = request
         .expected_instance
         .is_none_or(|expected| expected == state.instance);
@@ -459,13 +479,24 @@ async fn connection(
             owner_id,
         } = &request.method
     {
+        #[cfg(target_os = "linux")]
+        if proof_unavailable {
+            return local_ipc::write_message(
+                &mut stream,
+                &ControlResponse::Failure {
+                    code: "workbench_helper_peer_proof_unavailable".into(),
+                },
+                airk_ipc::workbench::HELPER_FRAME_DEADLINE,
+            )
+            .await;
+        }
         return browser_workbench::register(
             stream,
             state,
             *project,
             working_directory,
             *owner_id,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             peer,
         )
         .await;
@@ -617,7 +648,7 @@ async fn connection(
             ControlMethod::WorkbenchRecordsOwner { request } => {
                 record_transfer::respond(state.clone(), request).await
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             ControlMethod::WindowOpen { label, owner_pid } => {
                 let (response, shutdown) = canonical_control(
                     state.clone(),
@@ -639,7 +670,7 @@ async fn connection(
                 debug_assert!(!shutdown);
                 response
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             ControlMethod::WindowScopeGrant {
                 window_id,
                 lease,
@@ -675,11 +706,11 @@ async fn connection(
                         expected: service_sha256,
                         actual: &state.executable_sha256,
                     },
-                    cfg!(windows),
+                    cfg!(any(windows, target_os = "linux", target_os = "macos")),
                     agent_hooks::recording_receipts_enabled(&state),
                 ) {
                     Ok(qualified) => {
-                        #[cfg(windows)]
+                        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
                         if let (Some(recording), Some(peer), Some(receipt)) =
                             (state.recording.get(), peer.as_deref(), qualified.as_ref())
                         {
@@ -704,10 +735,15 @@ async fn connection(
                     } else {
                         ReceiptFence::Ordinary
                     };
-                    if qualify_legacy_receipt(event, fence, cfg!(windows), false)
-                        .ok()
-                        .flatten()
-                        .is_none()
+                    if qualify_legacy_receipt(
+                        event,
+                        fence,
+                        cfg!(any(windows, target_os = "linux", target_os = "macos")),
+                        false,
+                    )
+                    .ok()
+                    .flatten()
+                    .is_none()
                     {
                         event.command_result = None;
                     }
@@ -1939,11 +1975,11 @@ async fn serve_owned(
         workbench_reads: crate::workbench_records::reads::Owner::new()?,
         browser_workbench: browser_workbench::Registry::default(),
         record_transfer_reviews: record_transfer::Reviews::default(),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         recording: std::sync::OnceLock::new(),
         _answer_jobs: answer_jobs,
     });
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let _recording = recording::Recording::start(&state).ok();
     agent_hooks::install_settings(&state.control_root);
     #[cfg(feature = "local-inference")]

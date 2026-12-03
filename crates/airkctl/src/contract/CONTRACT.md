@@ -1030,3 +1030,7 @@ their owning contracts.
   conversation/snapshot lookup, mutation keys and lost-result discovery,
   large transfer/chunk bounds, and public `read_work`/trail allowlists.
   Define applicable typed refusal codes at their canonical operations.
+
+Linux and macOS broker the same Workbench owner frames over an inherited
+private Unix socket. The host verifies that both streams identify its
+live native launcher before reading owner frames.

@@ -4,29 +4,29 @@ use crate::contract::{
     MAX_BUFFERED_EVENT_BYTES, MAX_INVOKE_DEADLINE_MS, MAX_REQUEST_FRAME_BYTES,
     workbench_agent::{WorkbenchAgentReplyFrame, WorkbenchAgentRequestFrame},
 };
-use airk_ipc::endpoint::{
-    self, Listener, WindowsPipePeer, read_message_limited, write_message_limited,
-};
-use airk_process::child_job::ChildJob;
+use crate::workbench::native::{ChildJob, member};
+use airk_ipc::endpoint::{self, Listener, NativePeer, read_message_limited, write_message_limited};
 use anyhow::{Result, ensure};
 use std::{
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
 use tokio::sync::{oneshot, watch};
+#[cfg(windows)]
 use windows_sys::Win32::{
     Foundation::FILETIME,
     System::Threading::{GetCurrentProcess, GetProcessTimes},
 };
 
 pub(in crate::workbench) const LOCATOR: &str = "AIRK_WORKBENCH_CHILD_PIPE";
+#[cfg(windows)]
 const CHILD_PIPE_PREFIX: &str = r"\\.\pipe\airk-1.4-wb-child-";
 const WIRE_LIMIT: usize = MAX_BUFFERED_EVENT_BYTES + MAX_REQUEST_FRAME_BYTES;
 const IO_LIMIT: Duration = Duration::from_secs(2);
 const CALL_LIMIT: Duration = Duration::from_millis(MAX_INVOKE_DEADLINE_MS + 2_000);
 
 pub(in crate::workbench) struct Call {
-    pub peer: WindowsPipePeer,
+    pub peer: NativePeer,
     pub received_at: Instant,
     pub request: WorkbenchAgentRequestFrame,
     pub answer: oneshot::Sender<WorkbenchAgentReplyFrame>,
@@ -40,8 +40,7 @@ pub(in crate::workbench) struct Gate {
 
 impl Gate {
     pub fn bind(job: Arc<ChildJob>) -> Result<Self> {
-        let random = super::super::protocol::new_id().map_err(anyhow::Error::msg)?;
-        let address = format!("{CHILD_PIPE_PREFIX}{random}");
+        let (address, _directory) = address()?;
         let locator = format!("{}:{}:{address}", std::process::id(), creation_time()?);
         let (sender, calls) = mpsc::sync_channel(1);
         let (shutdown, mut stopped) = watch::channel(());
@@ -50,6 +49,8 @@ impl Gate {
             .name("workbench-child-pipe".into())
             .spawn(move || {
                 let run = async move {
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    let _directory = _directory;
                     let mut listener = Listener::bind(&address)?;
                     ready.send(())?;
                     loop {
@@ -58,7 +59,7 @@ impl Gate {
                             Err(error) if error.is::<endpoint::PeerRejected>() => continue,
                             Err(error) => return Err::<(), _>(error),
                         };
-                        if !job.contains_live_process(peer.process_handle()) {
+                        if !member(&job, &peer) {
                             continue;
                         }
                         let Ok(Some(request)) =
@@ -67,7 +68,7 @@ impl Gate {
                         else {
                             continue;
                         };
-                        if !job.contains_live_process(peer.process_handle()) {
+                        if !member(&job, &peer) {
                             continue;
                         }
                         let received_at = Instant::now();
@@ -108,6 +109,28 @@ impl Gate {
     }
 }
 
+#[cfg(windows)]
+fn address() -> Result<(String, ())> {
+    let random = super::super::protocol::new_id().map_err(anyhow::Error::msg)?;
+    Ok((format!("{CHILD_PIPE_PREFIX}{random}"), ()))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn address() -> Result<(String, tempfile::TempDir)> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::Builder::new()
+        .prefix("airk-wb-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")?;
+    let path = directory.path().join("children.sock");
+    let address = path
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("invalid child socket path"))?;
+    Ok((address.to_owned(), directory))
+}
+
+#[cfg(windows)]
 fn creation_time() -> Result<u64> {
     let mut creation = FILETIME::default();
     let mut exit = FILETIME::default();
@@ -127,6 +150,50 @@ fn creation_time() -> Result<u64> {
         "Workbench host process identity unavailable"
     );
     Ok((u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime))
+}
+
+#[cfg(target_os = "macos")]
+fn creation_time() -> Result<u64> {
+    Ok(NativePeer::open(std::process::id())?.birth())
+}
+
+#[cfg(target_os = "linux")]
+fn creation_time() -> Result<u64> {
+    // Keep the locator format shared with the other platforms. Linux does
+    // not use the legacy creation field to authenticate the host.
+    Ok(0)
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn host_matches(peer: &NativePeer, pid: u32, creation: u64) -> bool {
+    peer.pid() == pid && endpoint::peer_birth(peer) == creation && peer.is_live()
+}
+
+#[cfg(target_os = "linux")]
+fn host_matches(peer: &NativePeer, pid: u32, creation: u64) -> bool {
+    creation == 0
+        && peer.pid() == pid
+        && std::env::current_exe()
+            .and_then(|path| path.canonicalize())
+            .ok()
+            .zip(peer.image_path().canonicalize().ok())
+            .is_some_and(|(expected, actual)| expected == actual)
+        && peer.is_live_ancestor()
+}
+
+fn valid_address(address: &str) -> bool {
+    #[cfg(windows)]
+    return address.starts_with(CHILD_PIPE_PREFIX);
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let Some(path) = address.strip_prefix("/tmp/airk-wb-") else {
+            return false;
+        };
+        let Some(name) = path.strip_suffix("/children.sock") else {
+            return false;
+        };
+        !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    }
 }
 
 pub(super) fn runtime() -> Result<tokio::runtime::Runtime> {
@@ -151,14 +218,14 @@ pub(super) fn invoke(
     let created: u64 = parts.next().unwrap_or_default().parse()?;
     let address = parts.next().unwrap_or_default();
     ensure!(
-        address.starts_with(CHILD_PIPE_PREFIX),
+        valid_address(address),
         "invalid Workbench child pipe endpoint"
     );
     runtime.block_on(async {
         let mut stream = endpoint::connect(address).await?;
-        let peer = stream.server_peer()?;
+        let peer = endpoint::server_peer(&stream)?;
         ensure!(
-            peer.pid() == pid && peer.created_filetime() == created && peer.is_live(),
+            host_matches(&peer, pid, created),
             "Workbench host proof unavailable"
         );
         write_message_limited(&mut stream, request, IO_LIMIT, MAX_REQUEST_FRAME_BYTES).await?;
@@ -167,14 +234,68 @@ pub(super) fn invoke(
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("Workbench child authority ended"))?;
         ensure!(
-            reply.id == request.id && reply.protocol == request.protocol,
+            peer.is_live() && reply.id == request.id && reply.protocol == request.protocol,
             "Workbench child reply binding mismatch"
         );
         Ok(reply)
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests {
+    use super::*;
+    use std::{
+        os::{fd::OwnedFd, unix::net::UnixStream},
+        process::{Command, Stdio},
+    };
+
+    #[test]
+    fn pid_reuse_children_requires_a_live_ancestor() -> Result<()> {
+        let (_parent, inherited) = UnixStream::pair()?;
+        let input: OwnedFd = inherited.into();
+        let report = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                concat!(module_path!(), "::pid_custody_fixture")
+                    .split_once("::")
+                    .unwrap()
+                    .1,
+                "--ignored",
+            ])
+            .stdin(Stdio::from(input))
+            .output()?;
+        ensure!(
+            report.status.success(),
+            "child fixture: {}",
+            String::from_utf8_lossy(&report.stdout)
+        );
+        ensure!(
+            String::from_utf8_lossy(&report.stdout).contains("1 passed"),
+            "child fixture did not run"
+        );
+        let mut child = Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()?;
+        let stale = NativePeer::from_child(&mut child)?;
+        let reused = stale.pid();
+        drop(child.stdin.take());
+        assert!(child.wait()?.success());
+        assert!(!host_matches(&stale, reused, 0));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "launches with an independently attested stdio parent"]
+    fn pid_custody_fixture() -> Result<()> {
+        let parent = NativePeer::from_inherited_parent(&std::io::stdin())?;
+        assert!(host_matches(&parent, parent.pid(), 0));
+        assert!(!host_matches(&parent, parent.pid() + 1, 0));
+        Ok(())
+    }
+}
+
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use crate::contract::workbench_agent::{WORKBENCH_AGENT_PROTOCOL, WorkbenchAgentRequest};

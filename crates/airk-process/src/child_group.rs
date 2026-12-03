@@ -328,7 +328,7 @@ impl Drop for GroupChild {
     }
 }
 
-fn peek(pid: u32) -> io::Result<Option<ExitStatus>> {
+pub(crate) fn peek(pid: u32) -> io::Result<Option<ExitStatus>> {
     let mut info = unsafe { std::mem::zeroed::<libc::siginfo_t>() };
     // SAFETY: bounded non-reaping query for this exact owned child, with sized output.
     if unsafe {

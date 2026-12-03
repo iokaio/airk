@@ -1,4 +1,6 @@
-# Windows child job
+# Native child jobs
+
+## Windows
 
 `ChildJob` owns a live Windows Job Object with kill-on-close and a finite
 process ceiling. `spawn_guarded` preserves the fixed-role helper entry point.
@@ -30,3 +32,31 @@ launch holds the outer and leaf admission locks in that order through
 creation. Starting drain permanently closes launch admission even when
 observing or terminating the job needs another attempt.
 [Windows nested jobs](https://learn.microsoft.com/windows/win32/procthread/nested-jobs)
+
+## Linux and macOS Workbench jobs
+
+The POSIX Workbench job owns one vendor group or holds the coordinator
+and child domains for an entire turn. The launcher starts a reaper in
+a private session and creates the vendor process group before vendor
+code executes. Outer drain closes admission and signals every reaper.
+A leaf stops independently. Owner loss closes the private launch socket.
+The reaper survives until it observes native drain. A leader exit is a
+separate observation.
+
+Linux attempts to place the vendor in a delegated cgroup v2 before exec.
+When supported, it applies the per-leaf process ceiling and uses cgroup.kill
+and cgroup.events for settlement. The reaper signals the group and uses
+subreaper adoption, pidfd signals and ECHILD to drain escaped and double-forked
+descendants. The fallback has no kernel process ceiling. Work started by an
+unrelated external launcher is outside this ownership guarantee.
+Workbench checks group membership while the authenticated process pidfd
+is live. The recording host receives the service's retained hook pidfd
+on its private recording stream. Linux never reopens a requested hook PID
+to decide membership.
+
+On macOS the reaper keeps the vendor leader unreaped to reserve its group
+identity while checking members. The group includes descendants that
+double-fork and keep membership. Drain cannot cover a descendant that
+changes group or session or uses an external launcher. macOS has no
+unprivileged orphan adoption or supported fork-tracking event.
+[Apple process event definitions](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/event.h)

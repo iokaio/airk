@@ -15,7 +15,7 @@ pub(super) struct Owner {
 }
 
 impl Owner {
-    #[cfg(test)]
+    #[cfg(all(windows, test))]
     pub(super) fn fixture(owner_id: Incarnation, renew_at: Instant) -> Self {
         Self {
             broker: Broker::default(),

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A user-started helper keeps the agent job and uses a retained service pipe.
+//! A user-started helper owns the agent job and uses a retained native service connection.
 use super::{
     Host, OwnerChannel, Recorder, RecordingRefusal, RequestFrame, TICK, pending_packet_owner, reply,
 };
@@ -22,6 +22,8 @@ pub(crate) fn open_browser(
     project: Option<QueryProjectId>,
     version: &str,
 ) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    airk_process::unix_peer::require_socket_peer_proof()?;
     let descriptor =
         crate::admin::endpoint(root, version).map_err(|error| anyhow::anyhow!(error.code))?;
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -30,8 +32,12 @@ pub(crate) fn open_browser(
     let mut host = Host::with_channel(OwnerChannel::BrowserHelper, &pending_packet_owner)
         .map_err(|code| anyhow::anyhow!(code))?;
     runtime.block_on(async {
+        #[cfg(windows)]
         let health =
             airk_ipc::control::request_once(root, ControlMethod::Health, version, None).await?;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let (health, health_peer) =
+            airk_ipc::control::request_once_attested(root, ControlMethod::Health, version).await?;
         let ControlResponse::Health { observation } = health else {
             bail!("Workbench service identity unavailable");
         };
@@ -42,6 +48,17 @@ pub(crate) fn open_browser(
             .into();
         let address = endpoint::endpoint(root, "control")?;
         let mut stream = endpoint::connect(&address).await?;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let service_peer = {
+            let peer = endpoint::server_peer(&stream)?;
+            ensure!(
+                health_peer.pid() == observation.process_id
+                    && endpoint::same_live_peer(&health_peer, &peer)
+                    && peer.image_is_current(),
+                "Workbench service peer differs"
+            );
+            peer
+        };
         endpoint::write_message(
             &mut stream,
             &ControlRequest {
@@ -71,7 +88,11 @@ pub(crate) fn open_browser(
                 .map(Some)
                 .ok_or(RecordingRefusal::RecordingPeerUnverified);
         let path = format!("/admin/spaces/{project}/workbench/compose");
-        serve(stream, &mut host, || {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let owner_live = || service_peer.image_is_current();
+        #[cfg(windows)]
+        let owner_live = || true;
+        serve(stream, &mut host, owner_live, || {
             crate::admin::open_path(root, &descriptor, &path)
                 .map_err(|error| anyhow::anyhow!(error.code))
         })
@@ -86,6 +107,7 @@ async fn send(output: &mut (impl AsyncWrite + Unpin), frame: &serde_json::Value)
 pub(super) async fn serve(
     stream: Stream,
     host: &mut Host<'_>,
+    owner_live: impl Fn() -> bool,
     open_page: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let (mut input, mut output) = tokio::io::split(stream);
@@ -93,6 +115,7 @@ pub(super) async fn serve(
         endpoint::read_message_limited(&mut input, HELPER_FRAME_DEADLINE, HELPER_REQUEST_BYTES)
             .await?
             .context("Workbench service hello absent")?;
+    ensure!(owner_live(), "Workbench service exited");
     let id = hello.id;
     let body = host
         .request(hello, Instant::now())
@@ -113,10 +136,19 @@ pub(super) async fn serve(
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut disconnected = false;
     while !host.closed || !host.settled() {
+        if !disconnected && !owner_live() {
+            disconnected = true;
+            host.close(Instant::now(), true);
+        }
         tokio::select! {
             _ = tick.tick() => host.tick(Instant::now()),
             next = requests.recv(), if !disconnected && !host.closed => {
                 if let Some(frame) = next {
+                    if !owner_live() {
+                        disconnected = true;
+                        host.close(Instant::now(), true);
+                        continue;
+                    }
                     let id = frame.id;
                     if let Some(value) = host.request(frame, Instant::now())
                         && send(&mut output, &reply(id, value)).await.is_err()

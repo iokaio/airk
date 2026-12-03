@@ -11,8 +11,11 @@ use std::{
     time::Instant,
 };
 
+#[cfg(windows)]
 const TITLE: &str = "A fictional terminal suggestion";
+#[cfg(windows)]
 const SECRET: &str = "password: feedback-fixture-only";
+#[cfg(windows)]
 const BODY: &str = concat!(
     "Report type: Feedback\n",
     "\n## AIRK area\n\nTerminal\n",
@@ -20,6 +23,7 @@ const BODY: &str = concat!(
     "\n## Why\n\nI could review it.\n",
 );
 
+#[cfg(windows)]
 #[test]
 fn feedback_console_posts_reviewed_bytes_and_preserves_the_active_turn() {
     let gh = FakeGh::new();
@@ -181,8 +185,10 @@ fn console_with_active_turn(
     }
 }
 
+#[cfg(windows)]
 struct SharedOutput(Rc<RefCell<Vec<u8>>>);
 
+#[cfg(windows)]
 impl Write for SharedOutput {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.0.borrow_mut().write(bytes)
@@ -193,11 +199,13 @@ impl Write for SharedOutput {
     }
 }
 
+#[cfg(windows)]
 struct AnswerAfterReview<F> {
     lines: Cursor<Vec<u8>>,
     answer: Option<F>,
 }
 
+#[cfg(windows)]
 impl<F: FnOnce() -> String> Read for AnswerAfterReview<F> {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
         let count = self.lines.read(bytes)?;

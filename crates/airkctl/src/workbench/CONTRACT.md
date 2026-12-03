@@ -5,7 +5,9 @@ decision 19 its installed host entry is `airk workbench open`. The source
 crate is `airkctl`, and the built binary uses that name until the rename
 lands. Browser page helpers and VS Code panels enter through the same host.
 The VS Code UI ships inside the VSIX and reaches the service through the
-client and this host. The verified Windows terminal owner uses the same host entry. The macOS and Linux terminal client uses the native W4 read scope and supports inert previews. Admission, permissions and children require a verified platform agent host. The resident `airksvc` owns no agent, descendant,
+client and this host. The foreground terminal on Windows, Linux and macOS
+opens the same native host with its live W4 selection. The resident
+`airksvc` owns no agent, descendant,
 approval target or process handle.
 The [I2 contract](../contract/CONTRACT.md#workbench-lifecycle) owns the private
 messages and their negotiation. [Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
@@ -28,7 +30,7 @@ and raw scoring control requests. [Scoring contract](../../../../docs/Workbench-
 | Request | I2 frame correlation only. A later read can use a new request ID without authorizing another turn. |
 | Vendor session and vendor turn | Opaque, adapter-scoped identities captured from positive vendor evidence. They may be absent or arrive after admission. Never substitute the click or infer a vendor turn from a session ID. |
 | Process owner | Fresh AIRK identity for the turn's exact native containment and its observed launcher. A PID is diagnostic. Possession of the ID confers no authority. |
-| Human owner | Fresh identity for one live browser page or VS Code panel, or verified Windows terminal console. The host returns this generation as `hello.owner_id`. The generation is distinct from the service's read-scope window, browser process and turn process owner. |
+| Human owner | Fresh identity for one live browser page or VS Code panel, or verified native terminal console. The host returns this generation as `hello.owner_id`. The generation is distinct from the service's read-scope window, browser process and turn process owner. |
 
 At Send, confirm the bound human owner. Pin the 1B `packet_sha256` and
 packet identity, intended write folder, the canonical 1A
@@ -325,11 +327,14 @@ page or panel owner. Renewal carries proof of the original bound generation.
 [Window session](../../../../docs/split/contracts.md#25-window-plane-session-identity-scope-grant-assistance-handoffs-c3),
 [Admin peer and session proof](../../../airk-https/src/admin_plane/CONTRACT.md)
 
-The Windows terminal launcher uses the same private native channel and
-negotiates `terminal_console` in protocol 1. The terminal host inherits
-the launcher's live console. The host checks that the verified pipe peer
+The terminal launcher uses the same private native channel and
+negotiates `terminal_console` in protocol 1. On Windows, the terminal host
+inherits the launcher's live console and checks that the verified pipe peer
 and the host both belong to that console in the same interactive Windows
 session before binding the owner. Loss of that proof closes the owner.
+On Linux and macOS, stdin and stdout must be inherited ends of the private
+duplex socket with the live direct parent running the same AIRK executable.
+Terminal binding also requires the foreground terminal group.
 The terminal client checks live terminal input and keeps human
 confirmation separate from draft and preview input. Terminal claims
 use the same W4 scope and owner-generation checks as panel claims.
@@ -347,8 +352,8 @@ Contain each turn before releasing CLI execution. Use the existing Windows
 `ChildJob` anonymous job, kill-on-close and atomic guarded spawn with explicit
 stdio handles. The guarded runner enters that job before releasing the CLI and
 all permitted descendants. The helper never inherits the job handle or opts
-out of containment. On Unix use the existing process-group owner and qualify
-owner-loss cleanup and escape handling before advertising availability.
+out of containment. Linux and macOS use private groups and surviving reapers.
+[Native child job guarantees](../../../airk-process/src/child_job/CONTRACT.md)
 No service API or workbench command accepts an arbitrary PID, process name
 or existing job for adoption or kill. The lease and job authority remain
 live handles in the owner, separate from observable IDs.
@@ -364,7 +369,8 @@ children continue. Whole-turn Stop still overrides all child controls.
 Keep controls idempotent and block sends by the closing owner or on the
 settling turn. A blocked reader or bounded event queue cannot hold the owner
 or its native drain lock. Overflow retains an explicit gap.
-`stopped` needs proof that the exact owned tree is drained or never started. Unavailable
+`stopped` needs proof of native job or process-group drain or proof that
+launch never started. Unavailable
 observation or deadline expiry yields `stop_unconfirmed` (**Stop unconfirmed**).
 Retain the job owner and capacity during uncertain cleanup and publish later
 confirmation if observed. Windows kill-on-close covers abrupt death of the
@@ -450,12 +456,27 @@ or workspace root field. The shared AIRK MCP tool count stays unchanged.
 
 The native pipe binds before vendor launch. The locator names the pipe
 and its retained host process. The locator alone grants no authority.
+On Linux, an older kernel without SO_PEERPIDFD can admit the inherited
+owner channel under independently verified direct-parent custody. The
+socket peer must match getppid before and after pidfd_open. The private
+stdio descriptors must identify the same live parent, with the launcher
+image and foreground group checked against the retained pidfd. A missing
+pidfd produces `workbench_owner_peer_proof_unavailable`. The host refuses
+separately accepted peer connections. The children and browser
+helper report `workbench_children_peer_proof_unavailable` and
+`workbench_helper_peer_proof_unavailable`, respectively. Recording
+reports `recording_peer_proof_unavailable` as a gap and the main
+turn proceeds without recording. On Linux, the private children client
+checks the socket-bound host pidfd, the host executable and live ancestry.
+The host independently checks the caller's exact coordinator group.
+
 Both the initial handshake and each call require an OS-attested
 same-account process in the exact coordinator leaf. The host verifies
 membership before reading a request and again before dispatch. Child
 vendors run in sibling leaves and receive no locator. A copied locator
 cannot grant a child or an outside same-account process access.
-The server verifies the host PID and creation time against its pipe.
+On Windows and macOS the client checks the host PID and native creation
+value against the connected host.
 
 Claude Code uses the strict per-launch MCP configuration and six exact
 allowed tool names. Copilot uses its additional MCP configuration for
@@ -587,8 +608,7 @@ claim IDs, even for different clicks, and repeated conversation/click pairs
 before reserving either. Reserve the claim ID and click before writing the
 claim. A failed write leaves the transfer spent. This owner uses the earlier of
 the remaining owner or scope lifetime and five seconds for its private
-transfer deadline. The deadline is a same-boot Windows monotonic clock
-value in milliseconds. It stays outside the claim object. Serialize scope
+transfer deadline. The deadline is a same-boot native monotonic clock value in milliseconds. It stays outside the claim object. Serialize scope
 replacement and transfer under the same native owner lock.
 
 The authenticated I2 control has two request bodies under

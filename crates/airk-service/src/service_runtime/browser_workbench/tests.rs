@@ -1,6 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 
+#[cfg(target_os = "linux")]
+#[test]
+fn pid_reuse_browser_helper_cannot_reuse_a_dead_registration() -> anyhow::Result<()> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("/bin/cat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()?;
+    let peer = Arc::new(local_ipc::NativePeer::from_child(&mut child)?);
+    let checking = local_ipc::NativePeer::from_child(&mut child)?;
+    let helper = RecordingHelper {
+        project: QueryProjectId::from_identity(Incarnation::from_bytes([1; 16])),
+        generation: Incarnation::from_bytes([2; 16]),
+        peer,
+        closed: CancellationToken::new(),
+    };
+    assert!(helper.matches(&checking));
+    drop(child.stdin.take());
+    assert!(child.wait()?.success());
+    assert_eq!(checking.pid(), helper.peer.pid());
+    assert!(!helper.matches(&checking));
+    Ok(())
+}
+
 #[tokio::test]
 async fn retained_helper_connection_is_project_pinned_and_eof_revokes_it() -> Result<()> {
     let project: QueryProjectId = "prj_01010101010101010101010101010101".parse()?;
@@ -13,7 +37,7 @@ async fn retained_helper_connection_is_project_pinned_and_eof_revokes_it() -> Re
         closed: registry.closed.child_token(),
         requests,
         conversations: Default::default(),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         recording: None,
     });
     let registration = registry.reserve(project, helper.clone()).unwrap();

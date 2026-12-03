@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded dispatch for one admitted coordinator and its sibling child jobs.
 use super::*;
+use crate::workbench::native::{ChildJob, member};
 use crate::{
     contract::{
         MAX_INVOKE_STDIN_BYTES,
@@ -18,7 +19,6 @@ use airk_core::{
     service_events::workbench_lifecycle::WorkbenchChildSnapshot,
     workbench_packet::{TurnDraft, TurnOutcome, freeze_turn},
 };
-use airk_process::child_job::ChildJob;
 use std::sync::Arc;
 
 const AUTHORITY: Refusal = "workbench_child_authority_refused";
@@ -133,7 +133,7 @@ impl Supervisor {
             .is_ok()
     }
 
-    #[cfg(test)]
+    #[cfg(all(windows, test))]
     pub fn outer_members(&self) -> Vec<u32> {
         self.outer.member_pids().unwrap()
     }
@@ -197,7 +197,7 @@ impl Supervisor {
             .as_ref()
             .and_then(|gate| gate.calls.try_recv().ok())
             && !call.answer.is_closed()
-            && self.leaf.contains_live_process(call.peer.process_handle())
+            && member(&self.leaf, &call.peer)
         {
             self.call(parent, call, now, outcomes);
         }
@@ -231,9 +231,7 @@ impl Supervisor {
         }
         if let Some(wait) = self.wait.take()
             && !wait.call.answer.is_closed()
-            && self
-                .leaf
-                .contains_live_process(wait.call.peer.process_handle())
+            && member(&self.leaf, &wait.call.peer)
         {
             let result = self.read(&receipt, wait.child, wait.cursor);
             if now >= wait.deadline || ready(&result) {

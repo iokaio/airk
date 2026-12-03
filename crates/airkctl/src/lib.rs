@@ -31,5 +31,5 @@ pub mod start;
 pub mod tools;
 pub mod uninstall;
 pub(crate) mod workbench;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub use workbench::broker::TerminalWorkbenchOwner;

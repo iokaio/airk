@@ -208,7 +208,7 @@ fn scoring(
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn open(
     cx: &mut Context,
     selection: Selection,
@@ -222,6 +222,15 @@ fn open(
     {
         return crate::workbench::open();
     }
+    web(cx, selection, project)
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(super) fn web(
+    cx: &mut Context,
+    selection: Selection,
+    project: Option<airk_core::index_catalog::QueryProjectId>,
+) -> u8 {
     let control = match selection.control {
         Some(control) => control,
         None => match super::installed(cx) {
@@ -231,6 +240,14 @@ fn open(
     };
     match crate::workbench::open_browser(&control, project, super::VERSION) {
         Ok(()) => 0,
+        #[cfg(target_os = "linux")]
+        Err(error) if error.is::<airk_process::unix_peer::SocketPeerProofUnavailable>() => {
+            unavailable(
+                cx,
+                "workbench_helper_peer_proof_unavailable",
+                "The Linux kernel cannot attest to the browser helper's socket peer.",
+            )
+        }
         Err(_) => unavailable(
             cx,
             "workbench_helper_unavailable",
@@ -239,41 +256,18 @@ fn open(
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn open(
     cx: &mut Context,
     selection: Selection,
     project: Option<airk_core::index_catalog::QueryProjectId>,
     _allow_owner_stream: bool,
 ) -> u8 {
-    // The browser is independent of the optional native agent helper.
-    let Some(project) = project else {
-        return unavailable(
-            cx,
-            "workbench_project_required",
-            "Name a catalog project with --project.",
-        );
-    };
-    let root = match super::window_control(cx, &selection) {
-        Ok(root) => root,
-        Err(code) => return code,
-    };
-    let path = format!("/admin/spaces/{project}/workbench/compose");
-    match crate::admin::endpoint(&root, super::VERSION)
-        .and_then(|endpoint| crate::admin::open_path(&root, &endpoint, &path))
-    {
-        Ok(()) => 0,
-        Err(error) => super::fail(cx, &error),
-    }
+    web(cx, selection, project)
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-fn open(
-    _: &mut Context,
-    _: Selection,
-    _: Option<airk_core::index_catalog::QueryProjectId>,
-    _: bool,
-) -> u8 {
+fn web(_: &mut Context, _: Selection, _: Option<airk_core::index_catalog::QueryProjectId>) -> u8 {
     crate::workbench::open()
 }
 

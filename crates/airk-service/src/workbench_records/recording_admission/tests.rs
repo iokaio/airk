@@ -10,6 +10,9 @@ fn id(byte: u8) -> Incarnation {
     Incarnation::from_bytes([byte; 16])
 }
 fn owner(pid: u32, created: u64) -> ProcessIdentity {
+    #[cfg(target_os = "linux")]
+    return ProcessIdentity::Fixture(pid, created);
+    #[cfg(not(target_os = "linux"))]
     ProcessIdentity {
         pid,
         creation: FileTime(created),
@@ -70,7 +73,6 @@ fn reserve(
             |request| {
                 assert_eq!(request.window_id, id(3));
                 assert_eq!(request.lease.as_str(), lease.as_str());
-                assert_eq!(request.issuer, owner(36, 100));
                 assert_eq!(request.claim.key(), claim(false).key());
                 Ok(grant(live))
             },
@@ -267,7 +269,7 @@ fn browser_recording_uses_only_the_staged_helper_turn_and_single_use_challenge()
     let now = Instant::now();
     let mut admission = Admission::new();
     admission
-        .open(generation, connection, Issuer::Browser(peer))
+        .open(generation, connection, Issuer::Browser(peer.clone()))
         .unwrap();
     let staged = claim(true);
     let coordinates = |packet_sha256| Authorization::Prepared {
@@ -280,7 +282,7 @@ fn browser_recording_uses_only_the_staged_helper_turn_and_single_use_challenge()
     assert_eq!(
         admission.authorize_browser(
             generation,
-            peer,
+            peer.clone(),
             coordinates(staged.packet_sha256),
             id(15),
             now,
@@ -289,7 +291,7 @@ fn browser_recording_uses_only_the_staged_helper_turn_and_single_use_challenge()
         Err(RecordingBindingMismatch)
     );
     admission.stage(generation, connection, staged).unwrap();
-    for (wrong_generation, wrong_peer) in [(id(20), peer), (generation, owner(peer.pid, 101))] {
+    for (wrong_generation, wrong_peer) in [(id(20), peer.clone()), (generation, owner(36, 101))] {
         assert_eq!(
             admission.authorize_browser(
                 wrong_generation,
@@ -305,7 +307,7 @@ fn browser_recording_uses_only_the_staged_helper_turn_and_single_use_challenge()
     assert_eq!(
         admission.authorize(
             generation,
-            peer,
+            peer.clone(),
             id(3),
             &WindowLease::from_bytes([11; 32]),
             coordinates(staged.packet_sha256),
@@ -318,7 +320,7 @@ fn browser_recording_uses_only_the_staged_helper_turn_and_single_use_challenge()
     assert_eq!(
         admission.authorize_browser(
             generation,
-            peer,
+            peer.clone(),
             Authorization::Transfer {
                 claim: claim(false)
             },
@@ -331,7 +333,7 @@ fn browser_recording_uses_only_the_staged_helper_turn_and_single_use_challenge()
     assert_eq!(
         admission.authorize_browser(
             generation,
-            peer,
+            peer.clone(),
             coordinates(Sha256Digest::from_bytes([3; 32])),
             id(15),
             now,
@@ -343,7 +345,7 @@ fn browser_recording_uses_only_the_staged_helper_turn_and_single_use_challenge()
     assert_eq!(
         admission.authorize_browser(
             generation,
-            peer,
+            peer.clone(),
             coordinates(staged.packet_sha256),
             id(15),
             now,

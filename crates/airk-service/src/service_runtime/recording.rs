@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Windows service endpoint for live recording. No generic control method routes here.
+//! Native service endpoint for live recording. No generic control method routes here.
 use super::{
     State,
     browser_workbench::{RecordingHelper, Scope as BrowserScope},
@@ -23,16 +23,15 @@ use airk_core::{
     workbench_records::{Client, WorkbenchId},
 };
 use airk_ipc::{
-    endpoint::{self, Listener, Stream, WindowsPipePeer},
+    endpoint::{self, Listener, NativePeer, Stream},
     install_reader::{self, Discovery},
     workbench_recording::{
-        self as wire, Channel, Code, FileTime, Frame, Opening, Reply, ReplyFrame, Request,
+        self as wire, Channel, Code, FileTime, Frame, Opening, Reply, ReplyFrame, Request, Witness,
     },
 };
 use anyhow::{Result, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    os::windows::io::{AsRawHandle, OwnedHandle},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
@@ -42,13 +41,22 @@ use tokio::{
     task::{JoinHandle, JoinSet},
 };
 
+#[cfg(windows)]
+use std::os::windows::io::{AsRawHandle, OwnedHandle};
+#[cfg(windows)]
+type Launcher = OwnedHandle;
+#[cfg(target_os = "macos")]
+type Launcher = NativePeer;
+#[cfg(target_os = "linux")]
+type Launcher = Arc<NativePeer>;
+
 mod children;
 mod hook_policy;
 
 const FIRST: Duration = Duration::from_secs(2);
 // Recording is optional and must leave time for Send under the 1C claim.
 const BROWSER_RECORDING_BUDGET: Duration = Duration::from_secs(2);
-type HostRequest = (Request, oneshot::Sender<bool>);
+type HostRequest = (Request, Witness, oneshot::Sender<bool>);
 
 pub(super) struct Recording {
     image: PathBuf,
@@ -85,6 +93,8 @@ impl Drop for ListenerTask {
 
 impl Recording {
     pub fn start(state: &Arc<State>) -> Result<ListenerTask> {
+        #[cfg(target_os = "linux")]
+        airk_process::unix_peer::require_socket_peer_proof()?;
         let pointer = airk_process::user_folders::install_pointer()?;
         let Discovery::Verified(installation) =
             install_reader::read(&pointer, |signing, images| {
@@ -94,25 +104,25 @@ impl Recording {
                     return super::i4_fixture::verify_images(root, signing, images)
                         .map_err(|error| ("installation_unverified".into(), error.to_string()));
                 }
-                let airk_core::install_record::Signing::Windows {
-                    publisher,
-                    identity_eku,
-                } = signing
-                else {
-                    return Err((
-                        "installation_unverified".into(),
-                        "Windows image required".into(),
-                    ));
-                };
-                airk_process::signature::verify(
-                    airk_process::signature::Claim::Windows {
+                use airk_core::install_record::Signing;
+                use airk_process::signature::Claim;
+                let claim = match signing {
+                    Signing::Windows {
+                        publisher,
+                        identity_eku,
+                    } => Claim::Windows {
                         publisher,
                         identity_eku,
                     },
-                    images,
-                )
-                .map(|_| ())
-                .map_err(|error| (error.code.into(), error.message))
+                    Signing::Macos { team_id } => Claim::Macos { team_id },
+                    Signing::Linux { signed, integrity } => Claim::Linux {
+                        signed: *signed,
+                        integrity,
+                    },
+                };
+                airk_process::signature::verify(claim, images)
+                    .map(|_| ())
+                    .map_err(|error| (error.code.into(), error.message))
             })
         else {
             anyhow::bail!("recording installation unavailable");
@@ -160,10 +170,10 @@ impl Recording {
         })))
     }
 
-    pub(super) async fn qualified(&self, peer: &WindowsPipePeer) -> bool {
+    pub(super) async fn qualified(&self, peer: &NativePeer) -> bool {
         use sha2::{Digest, Sha256};
 
-        if !peer.is_live() {
+        if !endpoint::peer_image_is_current(peer) {
             return false;
         }
         let candidate = peer.image_path().to_owned();
@@ -182,12 +192,12 @@ impl Recording {
         })
         .await
         .is_ok_and(|valid| valid)
-            && peer.is_live()
+            && endpoint::peer_image_is_current(peer)
     }
 
-    async fn serve(self: Arc<Self>, stream: Stream, peer: Arc<WindowsPipePeer>) -> Result<()> {
+    async fn serve(self: Arc<Self>, stream: Stream, peer: Arc<NativePeer>) -> Result<()> {
         let mut channel = Channel::new(stream);
-        let Some(first) = tokio::time::timeout(FIRST, channel.first()).await?? else {
+        let Some((first, witness)) = tokio::time::timeout(FIRST, channel.first()).await?? else {
             return Ok(());
         };
         let id = match &first {
@@ -214,6 +224,9 @@ impl Recording {
             .upgrade()
             .ok_or_else(|| anyhow::anyhow!("recording service closed"))?;
         let instance = state.instance;
+        if !matches!(first.request, Request::Open { .. }) {
+            witness.check_empty()?;
+        }
         match first.request {
             Request::Open {
                 expected_instance,
@@ -221,21 +234,16 @@ impl Recording {
                 launcher_pid,
                 launcher_creation_filetime,
             } if expected_instance == instance => {
-                let launcher = ProcessIdentity {
-                    pid: launcher_pid,
-                    creation: launcher_creation_filetime,
-                };
-                let Ok(launcher_handle) =
-                    endpoint::open_verified_process(launcher.pid, launcher.creation.0)
-                else {
-                    channel
-                        .write(&ReplyFrame::new(
-                            first.id,
-                            Code::RecordingPeerUnverified.into(),
-                        ))
-                        .await?;
-                    return Ok(());
-                };
+                let (launcher_handle, launcher) =
+                    match open_launcher(&peer, launcher_pid, launcher_creation_filetime, witness) {
+                        Ok(launcher) => launcher,
+                        Err(code) => {
+                            channel
+                                .write(&ReplyFrame::new(first.id, code.into()))
+                                .await?;
+                            return Ok(());
+                        }
+                    };
                 drop(state);
                 self.open_host(
                     channel,
@@ -309,7 +317,7 @@ impl Recording {
         mut channel: Channel,
         request_id: Incarnation,
         generation: Incarnation,
-        peer: Arc<WindowsPipePeer>,
+        peer: Arc<NativePeer>,
         issuer: Issuer,
         witness: HostWitness,
     ) -> Result<()> {
@@ -353,7 +361,7 @@ impl Recording {
 
     async fn authorize(
         self: &Arc<Self>,
-        peer: Arc<WindowsPipePeer>,
+        peer: Arc<NativePeer>,
         owner: Incarnation,
         window_id: Incarnation,
         lease: airk_core::service::WindowLease,
@@ -445,6 +453,7 @@ impl Recording {
                         conversation_id: claim.conversation_id,
                         click_id: claim.click_id,
                     },
+                    Witness::default(),
                     wait,
                 )
                 .await;
@@ -474,7 +483,7 @@ impl Recording {
     fn grant(
         &self,
         request: WindowAuthorization<'_>,
-        issuer: Arc<WindowsPipePeer>,
+        issuer: Arc<NativePeer>,
         deadline: Instant,
     ) -> Result<LiveGrant, Code> {
         let stale = Code::RecordingScopeStale;
@@ -483,7 +492,7 @@ impl Recording {
             .windows
             .lock()
             .map_err(|_| stale)?
-            .recording_scope(request.window_id, request.lease, request.issuer)
+            .recording_scope(request.window_id, request.lease, &issuer)
             .ok_or(stale)?;
         if grant.scope_identity != request.claim.read_scope_id {
             return Err(stale);
@@ -506,7 +515,6 @@ impl Recording {
         let state = self.state.clone();
         let lease = request.lease.clone();
         let window = request.window_id;
-        let identity = request.issuer;
         Ok(LiveGrant {
             index,
             roots,
@@ -516,7 +524,7 @@ impl Recording {
                         !state.draining.load(std::sync::atomic::Ordering::Acquire)
                             && state.windows.lock().is_ok_and(|windows| {
                                 windows
-                                    .recording_scope(window, &lease, identity)
+                                    .recording_scope(window, &lease, &issuer)
                                     .is_some_and(|current| {
                                         current.selection_ref == grant.selection_ref
                                     })
@@ -578,6 +586,7 @@ impl Recording {
         &self,
         connection: Incarnation,
         request: Request,
+        witness: Witness,
         deadline: Duration,
     ) -> bool {
         let sender = self
@@ -589,18 +598,13 @@ impl Recording {
             return false;
         };
         let (send, receive) = oneshot::channel();
-        sender.try_send((request, send)).is_ok()
+        sender.try_send((request, witness, send)).is_ok()
             && tokio::time::timeout(deadline, receive)
                 .await
                 .is_ok_and(|reply| matches!(reply, Ok(true)))
     }
 
-    pub async fn hook(
-        &self,
-        peer: &WindowsPipePeer,
-        receipt: &QualifiedReceipt<'_>,
-        deadline: Instant,
-    ) {
+    pub async fn hook(&self, peer: &NativePeer, receipt: &QualifiedReceipt<'_>, deadline: Instant) {
         if !self.qualified(peer).await {
             return;
         }
@@ -633,6 +637,15 @@ impl Recording {
         let Ok(membership_id) = fresh() else {
             return;
         };
+        #[cfg(target_os = "linux")]
+        let (creation, witness) = {
+            let Ok(witness) = Witness::from_peer(peer) else {
+                return;
+            };
+            (FileTime::LINUX_PIDFD, witness)
+        };
+        #[cfg(not(target_os = "linux"))]
+        let (creation, witness) = (FileTime(endpoint::peer_birth(peer)), Witness::default());
         let permitted = || {
             self.state
                 .upgrade()
@@ -653,14 +666,15 @@ impl Recording {
                             process_owner_id: process_owner,
                             child_id: participant.child,
                             hook_pid: peer.pid(),
-                            hook_creation_filetime: FileTime(peer.created_filetime()),
+                            hook_creation_filetime: creation,
                         },
+                        witness,
                         remaining,
                     )
                     .await
         };
         if hook_policy::check_membership(permitted, membership).await
-            && peer.is_live()
+            && endpoint::peer_image_is_current(peer)
             && Instant::now() < deadline
         {
             let _ =
@@ -670,22 +684,132 @@ impl Recording {
     }
 }
 
+#[cfg(windows)]
+fn open_launcher(
+    _: &NativePeer,
+    pid: u32,
+    creation: FileTime,
+    witness: Witness,
+) -> Result<(Launcher, ProcessIdentity), Code> {
+    witness
+        .check_empty()
+        .map_err(|_| Code::RecordingPeerUnverified)?;
+    let handle = endpoint::open_verified_process(pid, creation.0)
+        .map_err(|_| Code::RecordingPeerUnverified)?;
+    Ok((handle, ProcessIdentity { pid, creation }))
+}
+
+#[cfg(target_os = "macos")]
+fn open_launcher(
+    host: &NativePeer,
+    pid: u32,
+    creation: FileTime,
+    witness: Witness,
+) -> Result<(Launcher, ProcessIdentity), Code> {
+    witness
+        .check_empty()
+        .map_err(|_| Code::RecordingPeerUnverified)?;
+    let peer = NativePeer::open(pid).map_err(|_| Code::RecordingPeerUnverified)?;
+    if peer.birth() != creation.0 || host.parent_pid() != Some(peer.pid()) || !peer.is_live() {
+        return Err(Code::RecordingPeerUnverified);
+    }
+    Ok((peer, ProcessIdentity { pid, creation }))
+}
+
+#[cfg(target_os = "linux")]
+fn open_launcher(
+    host: &NativePeer,
+    pid: u32,
+    creation: FileTime,
+    witness: Witness,
+) -> Result<(Launcher, ProcessIdentity), Code> {
+    if creation != FileTime::LINUX_PIDFD {
+        return Err(Code::RecordingPeerUnverified);
+    }
+    let peer = Arc::new(witness.into_peer(pid).map_err(witness_refusal)?);
+    if !peer.image_is_current()
+        || host.parent_pid() != Some(peer.pid())
+        || !peer.is_live()
+        || !host.is_live()
+    {
+        return Err(Code::RecordingPeerUnverified);
+    }
+    let identity = ProcessIdentity::from_peer(&peer);
+    Ok((peer, identity))
+}
+
+#[cfg(target_os = "linux")]
+fn witness_refusal(error: anyhow::Error) -> Code {
+    if error.is::<airk_process::unix_peer::SocketPeerProofUnavailable>() {
+        Code::RecordingPeerProofUnavailable
+    } else {
+        Code::RecordingPeerUnverified
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn pid_reuse_recording_launcher_refuses_missing_and_exited_custody() -> Result<()> {
+    use std::{
+        os::fd::{FromRawFd, OwnedFd},
+        process::{Command, Stdio},
+    };
+    let mut child = Command::new("/bin/cat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()?;
+    let host = NativePeer::from_child(&mut child)?;
+    let pid = host.pid();
+    let relayed = Witness::from_peer(&host)?;
+    let parent = std::process::id();
+    // SAFETY: this fixture opens its own process, which cannot exit or recycle here.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, parent, 0) };
+    ensure!(fd >= 0, "could not retain the test launcher pidfd");
+    // SAFETY: pidfd_open returned a fresh owned descriptor.
+    let launcher =
+        NativePeer::from_relayed_pidfd(parent, unsafe { OwnedFd::from_raw_fd(fd as i32) })?;
+    let (accepted, _) = open_launcher(
+        &host,
+        parent,
+        FileTime::LINUX_PIDFD,
+        Witness::from_peer(&launcher)?,
+    )
+    .map_err(|code| anyhow::anyhow!("{code:?}"))?;
+    assert!(endpoint::same_live_peer(&launcher, &accepted));
+    assert!(matches!(
+        open_launcher(&host, pid, FileTime::LINUX_PIDFD, Witness::default()),
+        Err(Code::RecordingPeerProofUnavailable)
+    ));
+    drop(child.stdin.take());
+    assert!(child.wait()?.success());
+    assert!(matches!(
+        open_launcher(&host, pid, FileTime::LINUX_PIDFD, relayed),
+        Err(Code::RecordingPeerUnverified)
+    ));
+    Ok(())
+}
+
+#[cfg(windows)]
+fn launcher_live(handle: &Launcher) -> bool {
+    use windows_sys::Win32::{Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject};
+    // SAFETY: this connection retains the open launcher process object.
+    unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) == WAIT_TIMEOUT }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn launcher_live(handle: &Launcher) -> bool {
+    handle.image_is_current()
+}
+
 enum HostWitness {
-    Window(OwnedHandle),
+    Window(Launcher),
     Browser(RecordingHelper),
 }
 
 impl HostWitness {
     fn live(&self) -> bool {
-        use windows_sys::Win32::{
-            Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject,
-        };
-
         match self {
-            // SAFETY: this connection retains the open launcher process object.
-            Self::Window(handle) => unsafe {
-                WaitForSingleObject(handle.as_raw_handle(), 0) == WAIT_TIMEOUT
-            },
+            Self::Window(handle) => launcher_live(handle),
             Self::Browser(registration) => registration.live(),
         }
     }
@@ -710,7 +834,7 @@ impl LiveConnection {
         &self,
         mut channel: Channel,
         mut incoming: mpsc::Receiver<HostRequest>,
-        peer: Arc<WindowsPipePeer>,
+        peer: Arc<NativePeer>,
     ) -> Result<()> {
         loop {
             tokio::select! {
@@ -724,12 +848,15 @@ impl LiveConnection {
                     None => break,
                 },
                 call = incoming.recv() => {
-                    let Some((request, sender)) = call else { break; };
+                    let Some((request, witness, sender)) = call else { break; };
                     let challenge = matches!(request, Request::TurnChallenge { .. });
                     if sender.is_closed() { continue; }
-                    let reply = channel.exchange(fresh()?, request, wire::HOOK_TIMEOUT, |request| {
-                        self.request(request, &peer).unwrap_or_else(Reply::from)
-                    }).await?;
+                    let reply = channel.exchange_with_witness(
+                        fresh()?, request, witness, wire::HOOK_TIMEOUT, |request, witness| {
+                            witness.check_empty()?;
+                            Ok(self.request(request, &peer).unwrap_or_else(Reply::from))
+                        }
+                    ).await?;
                     let accepted = if challenge {
                         matches!(reply, Reply::ChallengeReceived {})
                     } else {
@@ -742,7 +869,7 @@ impl LiveConnection {
         Ok(())
     }
 
-    fn request(&self, request: Request, peer: &Arc<WindowsPipePeer>) -> Result<Reply, Code> {
+    fn request(&self, request: Request, peer: &Arc<NativePeer>) -> Result<Reply, Code> {
         let mismatch = Code::RecordingBindingMismatch;
         if !peer.is_live() || !self.witness.live() {
             return Err(Code::RecordingPeerUnverified);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The host's private I1 client. Recording failure cannot resend vendor input.
+use super::native::ChildJob;
 use super::{
     claude::Link,
     protocol::{History, Receipt, new_id},
@@ -12,13 +13,14 @@ use airk_core::{
 };
 use airk_ipc::workbench_recording::{
     self as wire, Channel, Claim, Code, Commitment, FileTime, Frame, Reply, ReplyFrame, Request,
+    Witness,
 };
-use airk_process::child_job::ChildJob;
 use serde::Deserialize;
 use serde_json::value::RawValue;
+#[cfg(windows)]
+use std::os::windows::io::AsHandle;
 use std::{
     collections::BTreeMap,
-    os::windows::io::AsHandle,
     sync::{Weak, mpsc as sync},
     time::Duration,
 };
@@ -96,6 +98,7 @@ enum Open {
     Window {
         launcher_pid: u32,
         launcher_creation_filetime: FileTime,
+        witness: Witness,
     },
     Browser {
         root: std::path::PathBuf,
@@ -103,7 +106,22 @@ enum Open {
     },
 }
 
+/// Recording relies on separately accepted connections, which cannot use the
+/// inherited launcher exception for kernels without a socket-bound pidfd.
+pub(super) fn socket_peer_attestation() -> Result<(), Code> {
+    #[cfg(target_os = "linux")]
+    airk_process::unix_peer::require_socket_peer_proof().map_err(|error| {
+        if error.is::<airk_process::unix_peer::SocketPeerProofUnavailable>() {
+            Code::RecordingPeerProofUnavailable
+        } else {
+            Code::RecordingPeerUnverified
+        }
+    })?;
+    Ok(())
+}
+
 impl Recorder {
+    #[cfg(windows)]
     pub fn start(generation: Incarnation, launcher: u32) -> Option<Self> {
         let owner = airk_process::client_owner::observe().ok()?;
         let handle = owner.windows_launcher(launcher)?;
@@ -113,6 +131,31 @@ impl Recorder {
             Open::Window {
                 launcher_pid: launcher,
                 launcher_creation_filetime: creation,
+                witness: Witness::default(),
+            },
+        )
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub fn start(
+        generation: Incarnation,
+        launcher: &airk_process::unix_peer::UnixPeer,
+    ) -> Option<Self> {
+        if !launcher.image_is_current() {
+            return None;
+        }
+        Self::spawn(
+            generation,
+            Open::Window {
+                launcher_pid: launcher.pid(),
+                #[cfg(target_os = "macos")]
+                launcher_creation_filetime: FileTime(launcher.birth()),
+                #[cfg(target_os = "linux")]
+                launcher_creation_filetime: FileTime::LINUX_PIDFD,
+                #[cfg(target_os = "macos")]
+                witness: Witness::default(),
+                #[cfg(target_os = "linux")]
+                witness: Witness::from_peer(launcher).ok()?,
             },
         )
     }
@@ -331,41 +374,53 @@ async fn run(
         );
     }
     let (mut channel, expected_instance) = wire::connect_verified(&installation).await?;
-    let request = match opening {
+    let (request, witness) = match opening {
         Open::Window {
             launcher_pid,
             launcher_creation_filetime,
-        } => Request::Open {
-            expected_instance,
-            owner_generation,
-            launcher_pid,
-            launcher_creation_filetime,
-        },
+            witness,
+        } => (
+            Request::Open {
+                expected_instance,
+                owner_generation,
+                launcher_pid,
+                launcher_creation_filetime,
+            },
+            witness,
+        ),
         Open::Browser { instance, .. } => {
             anyhow::ensure!(
                 instance == expected_instance,
                 "Workbench browser recording instance changed"
             );
-            Request::OpenBrowserHelper {
-                expected_instance,
-                owner_generation,
-            }
+            (
+                Request::OpenBrowserHelper {
+                    expected_instance,
+                    owner_generation,
+                },
+                Witness::default(),
+            )
         }
     };
     let mut state = State {
         notices: BTreeMap::new(),
         jobs: BTreeMap::new(),
     };
-    let opened = state.exchange(&mut channel, request).await?;
+    let opened = state
+        .exchange_with_witness(&mut channel, request, witness)
+        .await?;
     if opened != (Reply::Opened {}) {
         return Ok(());
     }
 
     loop {
         tokio::select! {
-            pushed = channel.next() => match pushed? {
-                Some(Frame::Request(request)) => channel.write(&ReplyFrame::new(request.id, state.reply(request.request))).await?,
-                Some(Frame::Reply(_)) => anyhow::bail!("unexpected recording reply"),
+            pushed = channel.next_with_witness() => match pushed? {
+                Some((Frame::Request(request), witness)) => {
+                    let reply = state.reply(request.request, witness);
+                    channel.write(&ReplyFrame::new(request.id, reply)).await?;
+                }
+                Some((Frame::Reply(_), _)) => anyhow::bail!("unexpected recording reply"),
                 None => break,
             },
             command = inbox.recv() => match command {
@@ -379,13 +434,29 @@ async fn run(
 
 impl State {
     async fn exchange(&mut self, channel: &mut Channel, request: Request) -> anyhow::Result<Reply> {
-        let id = new_id().map_err(anyhow::Error::msg)?;
-        channel
-            .exchange(id, request, LIMIT, |request| self.reply(request))
+        self.exchange_with_witness(channel, request, Witness::default())
             .await
     }
 
-    fn reply(&mut self, request: Request) -> Reply {
+    async fn exchange_with_witness(
+        &mut self,
+        channel: &mut Channel,
+        request: Request,
+        witness: Witness,
+    ) -> anyhow::Result<Reply> {
+        let id = new_id().map_err(anyhow::Error::msg)?;
+        channel
+            .exchange_with_witness(id, request, witness, LIMIT, |request, witness| {
+                Ok(self.reply(request, witness))
+            })
+            .await
+    }
+
+    fn reply(&mut self, request: Request, witness: Witness) -> Reply {
+        if !matches!(request, Request::CheckHookMembership { .. }) && witness.check_empty().is_err()
+        {
+            return Code::RecordingPeerUnverified.into();
+        }
         match request {
             Request::TurnChallenge {
                 challenge_id,
@@ -411,14 +482,20 @@ impl State {
                 hook_pid,
                 hook_creation_filetime,
             } => {
-                let member = membership_id.as_bytes() != &[0; 16]
-                    && self
-                        .jobs
-                        .get(&(session_id, child_id))
-                        .filter(|(owner, _)| *owner == process_owner_id)
-                        .and_then(|(_, job)| job.as_ref()?.upgrade())
-                        .is_some_and(|job| member(&job, hook_pid, hook_creation_filetime.0));
-                Reply::HookMembership { member }
+                let Some(job) = self
+                    .jobs
+                    .get(&(session_id, child_id))
+                    .filter(|(owner, _)| {
+                        *owner == process_owner_id && membership_id.as_bytes() != &[0; 16]
+                    })
+                    .and_then(|(_, job)| job.as_ref()?.upgrade())
+                else {
+                    return Reply::HookMembership { member: false };
+                };
+                match member(&job, hook_pid, hook_creation_filetime.0, witness) {
+                    Ok(member) => Reply::HookMembership { member },
+                    Err(code) => code.into(),
+                }
             }
             _ => Code::RecordingPeerUnverified.into(),
         }
@@ -606,12 +683,75 @@ impl State {
     }
 }
 
-fn member(job: &ChildJob, pid: u32, creation: u64) -> bool {
-    airk_ipc::endpoint::open_verified_process(pid, creation)
-        .is_ok_and(|peer| job.contains_live_process(peer.as_handle()))
+#[cfg(windows)]
+fn member(job: &ChildJob, pid: u32, creation: u64, witness: Witness) -> Result<bool, Code> {
+    witness
+        .check_empty()
+        .map_err(|_| Code::RecordingPeerUnverified)?;
+    Ok(airk_ipc::endpoint::open_verified_process(pid, creation)
+        .is_ok_and(|peer| job.contains_live_process(peer.as_handle())))
 }
 
-#[cfg(test)]
+#[cfg(target_os = "macos")]
+fn member(job: &ChildJob, pid: u32, creation: u64, witness: Witness) -> Result<bool, Code> {
+    witness
+        .check_empty()
+        .map_err(|_| Code::RecordingPeerUnverified)?;
+    Ok(airk_process::unix_peer::UnixPeer::open(pid)
+        .is_ok_and(|peer| peer.birth() == creation && job.contains_live_process(&peer)))
+}
+
+#[cfg(target_os = "linux")]
+fn member(job: &ChildJob, pid: u32, creation: u64, witness: Witness) -> Result<bool, Code> {
+    if creation != FileTime::LINUX_PIDFD.0 {
+        return Err(Code::RecordingPeerUnverified);
+    }
+    let peer = witness.into_peer(pid).map_err(|error| {
+        if error.is::<airk_process::unix_peer::SocketPeerProofUnavailable>() {
+            Code::RecordingPeerProofUnavailable
+        } else {
+            Code::RecordingPeerUnverified
+        }
+    })?;
+    Ok(job.contains_live_process(&peer))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn pid_reuse_recording_membership_requires_a_live_relayed_pidfd() -> anyhow::Result<()> {
+    use airk_ipc::endpoint::NativePeer;
+    use std::process::{Command, Stdio};
+    let job = ChildJob::unassigned()?;
+    let mut child = Command::new("/bin/cat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()?;
+    let peer = NativePeer::from_child(&mut child)?;
+    let pid = peer.pid();
+    let relayed = Witness::from_peer(&peer)?;
+    assert_eq!(
+        member(
+            &job,
+            pid,
+            FileTime::LINUX_PIDFD.0,
+            Witness::from_peer(&peer)?
+        ),
+        Ok(false)
+    );
+    assert_eq!(
+        member(&job, pid, FileTime::LINUX_PIDFD.0, Witness::default()),
+        Err(Code::RecordingPeerProofUnavailable)
+    );
+    drop(child.stdin.take());
+    assert!(child.wait()?.success());
+    assert_eq!(
+        member(&job, pid, FileTime::LINUX_PIDFD.0, relayed),
+        Err(Code::RecordingPeerUnverified)
+    );
+    Ok(())
+}
+
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use std::{
@@ -654,12 +794,12 @@ mod tests {
         // SAFETY: successful OpenProcess transfers this handle into the test.
         let retained = unsafe { OwnedHandle::from_raw_handle(raw) };
         let birth = airk_ipc::endpoint::process_creation_filetime(retained.as_handle())?;
-        assert!(member(&job, pid, birth));
-        assert!(!member(&foreign, pid, birth));
-        assert!(!member(&job, pid, birth + 1));
+        assert_eq!(member(&job, pid, birth, Witness::default()), Ok(true));
+        assert_eq!(member(&foreign, pid, birth, Witness::default()), Ok(false));
+        assert_eq!(member(&job, pid, birth + 1, Witness::default()), Ok(false));
         drop(child.stdin.take());
         assert!(child.wait()?.success());
-        assert!(!member(&job, pid, birth));
+        assert_eq!(member(&job, pid, birth, Witness::default()), Ok(false));
         assert!(!job.contains_live_process(retained.as_handle()));
         Ok(())
     }
@@ -933,19 +1073,31 @@ mod tests {
                 hook_creation_filetime: process.1,
             };
         assert_eq!(
-            state.reply(query(identity(&child)?, Some(child_id), child_owner)),
+            state.reply(
+                query(identity(&child)?, Some(child_id), child_owner),
+                Witness::default()
+            ),
             Reply::HookMembership { member: true }
         );
         assert_eq!(
-            state.reply(query(identity(&parent)?, Some(child_id), child_owner)),
+            state.reply(
+                query(identity(&parent)?, Some(child_id), child_owner),
+                Witness::default()
+            ),
             Reply::HookMembership { member: false }
         );
         assert_eq!(
-            state.reply(query(identity(&child)?, Some(child_id), parent_owner)),
+            state.reply(
+                query(identity(&child)?, Some(child_id), parent_owner),
+                Witness::default()
+            ),
             Reply::HookMembership { member: false }
         );
         assert_eq!(
-            state.reply(query(identity(&child)?, None, parent_owner)),
+            state.reply(
+                query(identity(&child)?, None, parent_owner),
+                Witness::default()
+            ),
             Reply::HookMembership { member: false }
         );
         let aliases = [Incarnation::from_bytes([6; 16]), parent_owner];
@@ -977,13 +1129,19 @@ mod tests {
         assert!(state.close_child_job(target));
         state.bind_job(target, std::sync::Arc::downgrade(&child_job));
         assert_eq!(
-            state.reply(query(identity(&child)?, Some(child_id), child_owner)),
+            state.reply(
+                query(identity(&child)?, Some(child_id), child_owner),
+                Witness::default()
+            ),
             Reply::HookMembership { member: false }
         );
         drop(child.stdin.take());
         assert!(child.wait()?.success());
         assert_eq!(
-            state.reply(query(identity(&parent)?, None, parent_owner)),
+            state.reply(
+                query(identity(&parent)?, None, parent_owner),
+                Witness::default()
+            ),
             Reply::HookMembership { member: true }
         );
         drop(parent.stdin.take());

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit picker account observations. The caller gets a fixed label, never raw CLI output.
 
+use super::native::ChildJob;
 use super::{claims::Refusal, claude};
-use airk_process::child_job::ChildJob;
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
