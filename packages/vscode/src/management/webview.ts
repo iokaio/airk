@@ -122,6 +122,7 @@ function addScreenControls(root) {
     if (state.screen === 'help') {
         const card = text('section', '', 'card'), topic = document.createElement('input'); topic.maxLength = 256; topic.placeholder = 'Topic id (leave empty for Help index)';
         card.append(text('h2', 'Native Help'), text('p', 'Offline screen guidance remains available without a selected project. Service-ready Help reads use the exact owner-channel result.', 'muted'),
+            button('Search bundled guides', () => vscode.postMessage({ type: 'open-guides' })),
             field('Help topic', topic), button('Read Help', () => vscode.postMessage({ type: 'help', topic: topic.value }))); root.append(card);
     }
     if (operations[state.screen]?.length) addNativeControls(root);

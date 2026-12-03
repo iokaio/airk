@@ -20,3 +20,14 @@ assert.deepEqual(rows.map(row=>row.hidden),[true,false,true]);assert.equal(count
 input.value='  PORTABLE CLI  ';listener();assert.deepEqual(rows.map(row=>row.hidden),[true,true,false]);
 input.value='';listener();assert.deepEqual(rows.map(row=>row.hidden),[false,false,false]);
 console.log('full-content search and article focus passed');
+if (process.argv[3]) {
+  const fixture = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+  rows.splice(0, rows.length, ...fixture.rows.map(({ href, search }) => ({ href, dataset: { search }, hidden: false })));
+  // A new index load observes the published search rows.
+  vm.runInNewContext(source, { document });
+  input.value = fixture.question;
+  listener();
+  const guide = rows.find(row => row.href === fixture.href);
+  assert.ok(guide && !guide.hidden, 'frozen query finds the exact published guide');
+  console.log('frozen Workbench search passed');
+}

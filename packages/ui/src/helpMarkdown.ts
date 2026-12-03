@@ -7,6 +7,20 @@ export type Block =
   | { kind: 'table'; headers: string[]; rows: string[][] }
   | { kind: 'code'; text: string };
 
+/** Stable section anchors used by the Workbench and the published Markdown renderer. */
+export function helpSections(values: readonly Block[]): Map<Extract<Block, { kind: 'heading' }>, string> {
+  const counts = new Map<string, number>();
+  const headings = new Map<Extract<Block, { kind: 'heading' }>, string>();
+  for (const block of values) {
+    if (block.kind !== 'heading') continue;
+    const base = block.text.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'section';
+    const count = (counts.get(base) ?? 0) + 1;
+    counts.set(base, count);
+    headings.set(block, count === 1 ? base : `${base}-${count}`);
+  }
+  return headings;
+}
+
 const MARKER = /^( *)([-*]|\d+[.)])\s+(.*)$/;
 const indent = (line: string): number => /^ */.exec(line)?.[0].length ?? 0;
 function cells(line: string): string[] {

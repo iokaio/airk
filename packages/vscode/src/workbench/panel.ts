@@ -155,6 +155,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
 
     private async receive(message: WebviewMessage): Promise<void> {
         if (message.type === 'ready') { this.send(); return; }
+        if (message.type === 'help') {
+            await vscode.commands.executeCommand('airk.explorer.open', 'help?focus=workbench-open-help');
+            return;
+        }
         if (message.type === 'search') { await this.search(message.query); return; }
         if (message.type === 'open') { await this.openResult(message.id); return; }
         if (message.type === 'context' || message.type === 'pin') { await this.contextResult(message.id, message.type === 'pin'); return; }

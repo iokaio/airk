@@ -6,6 +6,25 @@ import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {readFile} from 'node:fs/promises';
 import {browserAvailable,browserHarness} from './browserHarness.mjs';
+const noProject = JSON.parse(await readFile(new URL('../../../fixtures/split/workbench_help/no-project.json', import.meta.url), 'utf8'));
+async function checkWorkbenchGuide(browser, native) {
+  const guide = native.topics.find(topic => topic.id === noProject.topic);
+  assert.ok(guide);
+  await browser.evaluate(`{const input=document.querySelector('input[type="search"],input[aria-label="Search help"]');
+    input.value=${JSON.stringify(noProject.question)};input.dispatchEvent(new Event('input',{bubbles:true}));}`);
+  const results = `[...document.querySelectorAll('.bundled-help details li button,.help-index li button')].slice(0,3)`;
+  const match = results+`.find(button=>button.textContent.trim()===${JSON.stringify(guide.title)})`;
+  await browser.observed(match);
+  await browser.evaluate(match+'.click()');
+  await browser.observed(`document.querySelector('article')?.textContent.includes(${JSON.stringify(noProject.success)}) &&
+    document.querySelector('article')?.textContent.includes(${JSON.stringify(native.version)})`);
+  await browser.evaluate(`[...document.querySelectorAll('nav[aria-label="Guide sections"] button')]
+    .find(button=>button.textContent===${JSON.stringify(noProject.heading)}).click()`);
+  assert.equal(await browser.evaluate('document.activeElement.dataset.helpSection'), noProject.anchor);
+  await browser.evaluate(`{const input=document.querySelector('input[type="search"],input[aria-label="Search help"]');
+    input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));}`);
+}
+
 test('actual generated Admin module keeps offline native Help and complete tool JSON after escaped-string codegen',
  {skip:browserAvailable?false:'Chromium unavailable.'},async()=>{
   const assets=new URL('../../../crates/airk-cli/admin-assets/',import.meta.url);
@@ -31,6 +50,7 @@ test('actual generated Admin module keeps offline native Help and complete tool 
     const origin=`http://127.0.0.1:${server.address().port}`;
     await browser.call('Page.navigate',{url:origin+helpPath});
     await browser.observed(`document.querySelector('[aria-label="Offline Help"] input[type="search"]')`);
+    await checkWorkbenchGuide(browser, native);
     await browser.evaluate(`{const details=[...document.querySelectorAll('details')].find(node=>node.querySelector('summary')?.textContent==='Bundled public tool reference');details.open=true;const select=details.querySelector('select');select.value='help';select.dispatchEvent(new Event('change',{bubbles:true}));}`);
     await browser.observed(`document.body.textContent.includes('Complete native tool definition (JSON)')`);
     const raw=await browser.evaluate(`JSON.parse([...document.querySelectorAll('pre')].find(pre=>{try{return JSON.parse(pre.textContent)?.name==='help';}catch{return false;}}).textContent)`);
@@ -58,6 +78,7 @@ test('actual generated Explorer module keeps offline Help and the whole native t
       }});}`);
     await browser.evaluate(source);
     await browser.observed(`document.querySelector('input[aria-label="Search help"]')`);
+    await checkWorkbenchGuide(browser, native);
     await browser.evaluate(`{const details=[...document.querySelectorAll('details')].find(node=>node.querySelector('summary')?.textContent==='Bundled public tool reference');details.open=true;const select=details.querySelector('select');select.value='help';select.dispatchEvent(new Event('change',{bubbles:true}));}`);
     await browser.observed(`document.body.textContent.includes('Complete native tool definition (JSON)')`);
     const raw=await browser.evaluate(`JSON.parse([...document.querySelectorAll('pre')].find(pre=>{try{return JSON.parse(pre.textContent)?.name==='help';}catch{return false;}}).textContent)`);

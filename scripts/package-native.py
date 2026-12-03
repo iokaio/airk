@@ -332,6 +332,8 @@ def main():
     parser.add_argument("--signtool", default="signtool")
     add_cuda_arguments(parser)
     args = parser.parse_args()
+    subprocess.run([sys.executable, "-B", str(ROOT / "scripts/dev/check-workbench-help.py"),
+                    "--check"], cwd=ROOT, check=True)
     if args.local_artifact_signing and (args.target != "x86_64-pc-windows-msvc" or not args.signed_dir):
         parser.error("Local Artifact Signing packaging requires the Windows target and --signed-dir")
     source_manifest = None

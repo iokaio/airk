@@ -19,6 +19,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import zipfile
 from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
@@ -607,6 +608,8 @@ def main():
     parser.add_argument("--channel", choices=("preview", "stable"), default="stable")
     parser.add_argument("--stage-only", action="store_true", help="Verify an allowlisted development stage without creating a VSIX")
     args = parser.parse_args()
+    subprocess.run([sys.executable, "-B", str(ROOT / "scripts/dev/check-workbench-help.py"),
+                    "--check"], cwd=ROOT, check=True)
     output = (args.output or ROOT / "artifacts" / "extension" / UNIVERSAL).resolve()
     artifacts = (ROOT / "artifacts").resolve()
     if not output.is_relative_to(artifacts) or output == artifacts:

@@ -115,6 +115,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     <header>
       <strong>AIRK</strong>
       <a href={PICKER}>Project picker</a>
+      <a data-help-action="help" href={browserPath({ space: 'service', area: 'manage', view: 'help' })}>Help</a>
       <nav aria-label="Project navigation" onClick={navigate}>
         <a href={manage('overview')} aria-current={route.view === 'overview' ? 'page' : undefined}>Project</a>
         <a href={search} aria-current={showSearch ? 'page' : undefined}>Search</a>
@@ -144,13 +145,13 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
             </li>)}</ul> : null}
           </li>)}</ul> : null}
           <div class="wb-actions">
-            <button type="button" class="secondary" onClick={() => chooseIndex()}>Open Index Library</button>
-            <button type="button" class="secondary" onClick={() => setReload(n => n + 1)}>Refresh project</button>
+            <button type="button" class="secondary" data-help-action="project-index-library" onClick={() => chooseIndex()}>Open Index Library</button>
+            <button type="button" class="secondary" data-help-action="refresh-project" onClick={() => setReload(n => n + 1)}>Refresh project</button>
           </div>
         </section>
         {setup ? <section aria-label="Index setup">
           <div class="wb-actions">
-            <button type="button" class="secondary" onClick={() => { setSetup(undefined); setReload(n => n + 1); }}>Return to project</button>
+            <button type="button" class="secondary" data-help-action="return-to-project" onClick={() => { setSetup(undefined); setReload(n => n + 1); }}>Return to project</button>
             <a href={browserPath({ space: 'service', area: 'manage', view: 'activity' })} target="_blank" rel="noopener">Indexing activity</a>
           </div>
           <IndexLibrary params={setup.params} seq={setup.seq} onActivity={() =>

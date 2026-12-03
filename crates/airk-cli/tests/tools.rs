@@ -4152,3 +4152,52 @@ fn airkctl_session_opens_and_closes_its_window_on_a_live_service() -> anyhow::Re
     assert!(windows.is_empty(), "{windows:?}");
     Ok(())
 }
+
+#[test]
+fn workbench_help_resolves_a_frozen_guide_without_project_on_cli() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../fixtures/split/workbench_help/no-project.json"
+    ))
+    .unwrap();
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("missing root");
+    let state = base.path().join("missing state");
+    let service = common::BareService::start();
+    let read = |args: Value| {
+        evidence(
+            offline(&root, &state, &service)
+                .args([
+                    "workbench",
+                    "help",
+                    "--output",
+                    "json",
+                    "--args",
+                    &args.to_string(),
+                ])
+                .output()
+                .unwrap(),
+        )
+    };
+    let ranked = read(json!({"question": fixture["question"]}));
+    let selected = ranked["documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(3)
+        .find(|row| row["id"] == fixture["topic"])
+        .expect("frozen no-project guide in top three");
+    let guide = read(json!({"topic": selected["id"]}));
+    assert_eq!(guide["version"], ranked["version"]);
+    assert_eq!(guide["topic"], fixture["topic"]);
+    let body = guide["content"].as_str().unwrap();
+    assert_eq!(body, selected["text"].as_str().unwrap());
+    assert!(
+        body.lines()
+            .any(|line| line == format!("### {}", fixture["heading"].as_str().unwrap()))
+    );
+    assert!(
+        body.lines()
+            .any(|line| Some(line) == fixture["success"].as_str())
+    );
+    assert!(!root.exists() && !state.exists());
+}

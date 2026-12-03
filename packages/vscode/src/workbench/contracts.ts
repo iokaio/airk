@@ -108,6 +108,7 @@ export interface SearchState {
 }
 export type WebviewMessage =
     | { readonly type: 'ready' }
+    | { readonly type: 'help' }
     | { readonly type: 'search'; readonly query: string }
     | { readonly type: 'open'; readonly id: string }
     | { readonly type: 'context'; readonly id: string }
@@ -143,7 +144,7 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
     if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
     const row = value as Record<string, unknown>, keys = Object.keys(row);
     switch (row.type) {
-        case 'ready': return keys.length === 1 ? { type: 'ready' } : undefined;
+        case 'ready': case 'help': return keys.length === 1 ? { type: row.type } : undefined;
         case 'search': { const query = searchQuery(row.query); return query !== undefined && keys.length === 2 ? { type: 'search', query } : undefined; }
         case 'open': case 'context': case 'pin': return typeof row.id === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(row.id) && keys.length === 2 ? { type: row.type, id: row.id } as WebviewMessage : undefined;
         case 'index': return typeof row.root === 'string' && row.root.length > 0 && row.root.length <= 4096

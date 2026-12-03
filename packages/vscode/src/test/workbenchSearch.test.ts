@@ -484,3 +484,21 @@ test('a late context read cannot attach an excerpt to a newer search result', as
     assert.equal(panel.snapshot().composer.items.length, 0, 'late excerpt cannot populate the new search');
     panel.dispose();
 });
+
+test('Workbench Help opens the frozen guide with an empty editor workspace', async () => {
+    const f = vscodeFixture(), { api } = loadWithVscode(f.stub);
+    const guide = JSON.parse(fs.readFileSync(path.resolve(__dirname,
+        '../../../../fixtures/split/workbench_help/no-project.json'), 'utf8'));
+    f.stub.workspace.workspaceFolders.length = 0;
+    const owner = api.registerWorkbenchVscode(f.context, f.host, f.session, { appendLine: () => {} });
+    try {
+        await f.commands.get('airk.workbench2.open')!();
+        assert.match(f.panels[0].webview.html, /id="help"/);
+        f.send({ type: 'help' });
+        assert.ok(f.posted.some(message => message.command === 'airk.explorer.open'
+            && message.args[0] === `help?focus=${guide.topic}`));
+        assert.deepEqual(f.invocations, []);
+    } finally {
+        owner.dispose();
+    }
+});

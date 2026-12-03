@@ -7,6 +7,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 const SOURCE: &str = include_str!("docs.md");
+// Current installed names. Update both here when the executable rename lands.
+const EXECUTABLES: [(&str, &str); 2] = [("{{client}}", "airkctl"), ("{{service}}", "airk")];
+
+fn rendered_source() -> &'static str {
+    static RENDERED: OnceLock<String> = OnceLock::new();
+    RENDERED.get_or_init(|| {
+        EXECUTABLES
+            .iter()
+            .fold(SOURCE.to_owned(), |text, (token, name)| {
+                text.replace(token, name)
+            })
+    })
+}
 /// The longest question accepted.
 pub(super) const MAX_QUESTION_BYTES: usize = 500;
 
@@ -23,7 +36,12 @@ pub(super) struct Doc {
 /// `docs_are_well_formed` test keeps the file clean.
 pub(super) fn docs() -> &'static [Doc] {
     static DOCS: OnceLock<Vec<Doc>> = OnceLock::new();
-    DOCS.get_or_init(|| parse(SOURCE).into_iter().filter_map(Result::ok).collect())
+    DOCS.get_or_init(|| {
+        parse(rendered_source())
+            .into_iter()
+            .filter_map(Result::ok)
+            .collect()
+    })
 }
 
 /// Every document of `source`, or why one is malformed.
@@ -179,7 +197,9 @@ mod tests {
 
     #[test]
     fn docs_are_well_formed_unique_and_small() {
-        let parsed = parse(SOURCE);
+        let source = rendered_source();
+        assert!(!source.contains("{{client}}") && !source.contains("{{service}}"));
+        let parsed = parse(source);
         let bad: Vec<_> = parsed.iter().filter_map(|r| r.as_ref().err()).collect();
         assert!(bad.is_empty(), "malformed help documents: {bad:?}");
         let mut ids = BTreeSet::new();

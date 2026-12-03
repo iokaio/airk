@@ -1696,6 +1696,121 @@ async fn narrowed_deadline_expiring_inside_source_gate_refuses_actual_http_cut()
     Ok(())
 }
 
+/// Exercise the tokenless gateway and the open-read adapter. The fixture
+/// supplies only the service Help reader and has no projects or sources.
+#[tokio::test]
+async fn workbench_help_resolves_a_frozen_guide_without_project_on_mcp() -> anyhow::Result<()> {
+    use crate::http_backend::{OpenHooks, open_factory};
+    use airk_core::service::ControlResponse;
+    use serde_json::{Value, json};
+
+    let expected: Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/split/workbench_help/no-project.json"
+    ))?;
+    let mut f = fixture(57441)?;
+    let state = Arc::get_mut(&mut f.gateway.0).context("fixture gateway already shared")?;
+    state.sse_keep_alive_off = true;
+    state.validate = Arc::new(|_| {
+        Box::pin(async {
+            Ok(open_factory(OpenHooks {
+                reader: Arc::new(|read| {
+                    Box::pin(async move {
+                        assert_eq!(read.tool, "help");
+                        assert!(read.index_names.is_empty() && read.set_names.is_empty());
+                        assert!(read.configured_scope.is_none() && read.workspace.is_none());
+                        let result = airk_mcp::help::call_with_catalog(
+                            Value::Object(read.arguments),
+                            airk_mcp::open::local_catalog(),
+                        );
+                        ControlResponse::ToolResult {
+                            result: serde_json::to_value(result).unwrap(),
+                        }
+                    })
+                }),
+            }))
+        })
+    });
+    let post = |body: Value, session: Option<&http::HeaderValue>| {
+        let mut request = Request::builder()
+            .method(http::Method::POST)
+            .uri("/mcp")
+            .header("host", &f.gateway.0.authority)
+            .header("content-type", "application/json")
+            .header("accept", "application/json, text/event-stream");
+        if let Some(session) = session {
+            request = request.header("mcp-session-id", session);
+        }
+        f.gateway.handle(
+            request
+                .body(Full::new(Bytes::from(body.to_string())))
+                .unwrap(),
+            CancellationToken::new(),
+        )
+    };
+    let initialized = post(
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+            "protocolVersion":"2025-11-25","capabilities":{},
+            "clientInfo":{"name":"workbench-help-fixture","version":"1"}
+        }}),
+        None,
+    )
+    .await;
+    assert_eq!(initialized.status(), StatusCode::OK);
+    let session = initialized.headers()["mcp-session-id"].clone();
+    initialized.into_body().collect().await?;
+    let ready = post(
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        Some(&session),
+    )
+    .await;
+    assert!(ready.status().is_success());
+    ready.into_body().collect().await?;
+    let read = |id, arguments| {
+        let request = post(
+            json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{
+                "name":"airk_help","arguments":arguments
+            }}),
+            Some(&session),
+        );
+        async move {
+            let response = request.await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = response.into_body().collect().await?.to_bytes();
+            let data = std::str::from_utf8(&bytes)?
+                .lines()
+                .find_map(|line| line.strip_prefix("data:"))
+                .context("MCP response event missing")?;
+            let message: Value = serde_json::from_str(data.trim())?;
+            assert_eq!(message["id"], id);
+            let result = &message["result"];
+            assert_ne!(result["isError"], true, "{message}");
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap())
+                .map_err(anyhow::Error::from)
+        }
+    };
+    let ranked: Value = read(2, json!({"question": expected["question"]})).await?;
+    let selected = ranked["documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(3)
+        .find(|row| row["id"] == expected["topic"])
+        .context("frozen no-project guide in top three")?;
+    let guide: Value = read(3, json!({"topic": selected["id"]})).await?;
+    assert_eq!(guide["topic"], expected["topic"]);
+    assert_eq!(guide["version"], ranked["version"]);
+    let body = guide["content"].as_str().unwrap();
+    assert_eq!(body, selected["text"].as_str().unwrap());
+    let heading = format!("### {}", expected["heading"].as_str().unwrap());
+    assert!(body.lines().any(|line| line == heading));
+    assert!(
+        body.lines()
+            .any(|line| Some(line) == expected["success"].as_str())
+    );
+    f.gateway.close().await;
+    Ok(())
+}
+
 /// Public MCP refuses the retired Answer name before dispatch. A supported
 /// read with a progress token completes without an Answer heartbeat.
 #[tokio::test(start_paused = true)]

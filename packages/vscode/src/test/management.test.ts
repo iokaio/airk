@@ -40,6 +40,8 @@ test('management messages preserve exact inputs and reject unreviewed shapes', (
     assert.equal(parseManagementMessage({ type: 'agent-connect', client: 'gemini', project: 'C:\\repo' }), undefined);
     assert.deepEqual(parseManagementMessage({ type: 'record-disclosure', enabled: true }), { type: 'record-disclosure', enabled: true });
     assert.deepEqual(parseManagementMessage({ type: 'agent-disconnect' }), { type: 'agent-disconnect' });
+    assert.deepEqual(parseManagementMessage({ type: 'open-guides' }), { type: 'open-guides' });
+    assert.equal(parseManagementMessage({ type: 'open-guides', topic: '../project' }), undefined);
 });
 
 test('result signals disclose coverage continuation and truncation without dropping raw data', () => {
@@ -75,6 +77,7 @@ test('management HTML is an accessible, self-contained IDE view', () => {
     assert.match(html, /Content-Security-Policy/);
     assert.doesNotMatch(html, /https:\/\//);
     assert.match(html, /record-disclosure/);
+    assert.match(html, /Search bundled guides/);
 });
 
 test('package contributions expose the distinct view and declare its compiled modules', () => {

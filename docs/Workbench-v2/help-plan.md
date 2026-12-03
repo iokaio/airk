@@ -9,6 +9,45 @@ uses the [Phase 0 inventory](phase0/surface-inventory.md#62-native-help-topics-c
 [decisions 1–19](decisions.md), and
 [four role flows](design-recommendations-v2.md).
 
+## Committed-surface implementation
+
+The integrated implementation covers the browser and editor Workbench,
+the private owner and browser operations, the record and trail reads,
+and all current Workbench CLI command paths. The browser and editor
+link to release Help before project selection. Current installed names
+come from the Help source renderer and change there at the rename.
+
+The coverage checker runs in the repository check and both package
+entry points. It resolves each reviewed roster entry to a release
+guide and section. Run it with `--require-complete` for phase closure.
+The checked roster follows the registered Compose, Records, Search,
+management and terminal surfaces. A shipped item missing its guide
+fails the gate even if the independent roster has not been updated.
+
+The browser composer offers the published base and one activity skill
+as separate optional inputs. Removing either requires a fresh preview.
+The editor exposes its existing visible skill field. The shared
+interface and CLI owners still need to qualify release selection and
+independent removal in those previews. The agent-host
+owner owns Help chat enforcement and its 20 attempted-edit trials.
+
+Decision 8 still governs tokenless MCP. Decision 21 gives the browser
+a titles-first list and one-record expansion. The CLI and editor
+private owner reads retain access to admitted record text. The
+persistent HTTP authentication in Decision 25 is a separate dependency.
+
+Twelve automatic hook-addition and task-fact guides leave the release
+corpus. Hook install, status, repair, removal and recording guidance
+remain where the client still offers the operation. The checker
+rejects the twelve retired topic IDs if they reappear in the generated
+release Help. The Phase 0 inventory retains their historical
+dispositions.
+
+The local Help fixtures cover the release corpus only. They supply an
+independent query and exact section for the no-project journey, plus
+ranking questions for the committed tasks.
+[Coverage and Help fixtures](../../fixtures/split/workbench_help/README.md)
+
 ## Topics and skills to add
 
 Each row proposes a task topic and, where named, one skill for the

@@ -23,7 +23,7 @@ import { JsonBlock, Outcome, Text, useCall, visible, type CallState } from './re
 import { SharedPilotPane } from './pilotPane';
 import { BundledHelp, type BundledHelpProps } from './bundledHelp';
 import { paramsOf } from '../../ui/src/helpSchema';
-import { blocks, type Block } from '../../ui/src/helpMarkdown';
+import { blocks, helpSections, type Block } from '../../ui/src/helpMarkdown';
 
 type Rec = Record<string, unknown>;
 const rec = (value: unknown): Rec | null =>
@@ -134,6 +134,7 @@ export function Markdown(props: { source: string }): JSX.Element {
   return <MarkdownBlocks values={blocks(props.source)} />;
 }
 function MarkdownBlocks(props: { values: readonly Block[] }): JSX.Element {
+  const sections = helpSections(props.values);
   return (
     <div class="markdown">
       {props.values.map((block) => {
@@ -142,7 +143,7 @@ function MarkdownBlocks(props: { values: readonly Block[] }): JSX.Element {
             // Page headings use h2; document headings start at h3.
             const level = Math.min(6, block.level + 2);
             const Tag = `h${level}` as 'h3' | 'h4' | 'h5' | 'h6';
-            return <Tag>{inline(block.text)}</Tag>;
+            return <Tag data-help-section={sections.get(block)} tabIndex={-1}>{inline(block.text)}</Tag>;
           }
           case 'para':
             return <p>{inline(block.text)}</p>;

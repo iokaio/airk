@@ -29,7 +29,8 @@ test('every route has exactly one help topic and applicability follows the featu
 test('offline help includes every native engine topic, four role journeys, indexing/format guidance and public About links', () => {
     const catalog = build.helpCatalog(), index = new HelpIndex(catalog);
     for (const id of build.engineTopics()) {
-        const topic = catalog.topics.find(topic => topic.id === `engine.${id}`); assert.ok(topic, `offline engine guide ${id}`);
+        const topic = catalog.topics.find(topic => topic.id === `engine.${id}` || topic.id === id);
+        assert.ok(topic, `offline native guide ${id}`);
         // The merged guide consumes the exact Rust-emitted public content, not parsed Rust literals.
         assert.equal(topic.source, 'crates/airk-mcp/src/help/content.json'); assert.equal(topic.applicability, 'implemented'); assert.ok(topic.body.length > 40);
     }
@@ -62,4 +63,15 @@ test('the catalog build rejects unknown routes, unknown engine topics, links and
             assert.throws(() => build.helpCatalog(directory), message);
         } finally { fs.rmSync(directory, { recursive: true, force: true }); }
     }
+});
+
+test('Workbench guide inherits its canonical published ID and its exact no-project section', () => {
+    const fixture = JSON.parse(fs.readFileSync(path.resolve(__dirname,
+        '../../../../fixtures/split/workbench_help/no-project.json'), 'utf8'));
+    const index = new HelpIndex(build.helpCatalog());
+    const topic = index.topic(fixture.topic);
+    assert.ok(topic);
+    assert.deepEqual(topic.relatedAirkHelp, [fixture.topic]);
+    assert.ok(topic.body.includes(`### ${fixture.heading}\n`));
+    assert.ok(topic.body.includes(fixture.success));
 });

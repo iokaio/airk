@@ -98,6 +98,10 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
                 : 'Restrict saved record full text to the owner channels?', { modal: true }, message.enabled ? 'Allow full text locally' : 'Restrict full text');
             if (answer) await this.append(this.native.recordDisclosure(message.enabled));
         }
+        if (message.type === 'open-guides') {
+            await vscode.commands.executeCommand('airk.explorer.open', 'help?focus=workbench-open-help');
+            return;
+        }
         if (message.type === 'help') await this.append(this.native.help(message.topic));
     }
 

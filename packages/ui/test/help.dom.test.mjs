@@ -11,6 +11,7 @@ import { browserAvailable, browserHarness } from './browserHarness.mjs';
 const { build } = createRequire(new URL('../../vscode/package.json', import.meta.url))('esbuild');
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const manifest = JSON.parse(await readFile(new URL('../generated/help-manifest.json', import.meta.url), 'utf8'));
+const noProject = JSON.parse(await readFile(new URL('../../../fixtures/split/workbench_help/no-project.json', import.meta.url), 'utf8'));
 let browser;
 before(async () => { if (browserAvailable) browser = await browserHarness(); });
 after(async t => { try { await browser?.close(); } finally { t.diagnostic(JSON.stringify({browser_ownership:browser?.observation})); } });
@@ -56,6 +57,23 @@ for (const host of ['browser', 'editor']) {
           phrase, 'editor Help retains the first query after the mount effects flush');
       }
       await browser.observed(`document.querySelector('input[type="search"],input[aria-label="Search help"]')`);
+      const helpGuide = manifest.topics.find(topic => topic.id === noProject.topic);
+      assert.ok(helpGuide, 'frozen topic identity is in the shared release');
+      await browser.evaluate(`{const input=document.querySelector('input[type="search"],input[aria-label="Search help"]');
+        input.value=${JSON.stringify(noProject.question)};input.dispatchEvent(new Event('input',{bubbles:true}));}`);
+      const resultSelector = '.bundled-help details li button,.help-index li button';
+      await browser.observed(`[...document.querySelectorAll(${JSON.stringify(resultSelector)})].slice(0,3)
+        .some(button=>button.textContent.trim()===${JSON.stringify(helpGuide.title)})`);
+      await browser.evaluate(`[...document.querySelectorAll(${JSON.stringify(resultSelector)})].slice(0,3)
+        .find(button=>button.textContent.trim()===${JSON.stringify(helpGuide.title)}).click()`);
+      await browser.observed(`document.activeElement?.tagName==='ARTICLE' &&
+        document.activeElement.textContent.includes(${JSON.stringify(noProject.success)}) &&
+        document.activeElement.textContent.includes(${JSON.stringify(manifest.productVersion)})`);
+      await browser.evaluate(`[...document.querySelectorAll('nav[aria-label="Guide sections"] button')]
+        .find(button=>button.textContent===${JSON.stringify(noProject.heading)}).click()`);
+      assert.equal(await browser.evaluate('document.activeElement.dataset.helpSection'), noProject.anchor);
+      assert.equal(await browser.evaluate('window.unexpectedNativeCalls'), 0);
+
       const expected = manifest.topics.filter(topic => topic.body.toLowerCase().includes(phrase));
       assert.ok(expected.length, 'independent literal task phrase exists in emitted content');
       await browser.evaluate(enterPhrase);

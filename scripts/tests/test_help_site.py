@@ -61,11 +61,15 @@ def manifest():
             'native':native,**{key:copy.deepcopy(native[key]) for key in ('cliCommands','helpRequestSchema','tools')}}
 
 class Tags(HTMLParser):
-    def __init__(self):super().__init__();self.tags=[];self.links=[];self.ids=[]
+    def __init__(self):super().__init__();self.tags=[];self.links=[];self.ids=[];self.search_rows=[]
     def handle_starttag(self,tag,attrs):
         values=dict(attrs);self.tags.append(tag)
         if 'href' in values:self.links.append(values['href'])
         if 'id' in values:self.ids.append(values['id'])
+        if 'data-search' in values:
+            self.search_rows.append({'search': values['data-search']})
+        if tag == 'a' and self.search_rows and 'href' not in self.search_rows[-1]:
+            self.search_rows[-1]['href'] = values['href']
 
 class HelpSiteTests(unittest.TestCase):
     def test_complete_manifest_bytes_alias_pages_schema_and_search(self):
@@ -157,16 +161,53 @@ class HelpSiteTests(unittest.TestCase):
                     self.assertTrue((root/target).is_file(),(name,value))
                     if link.fragment and target in pages:self.assertIn(unquote(link.fragment),pages[target].ids,(name,value))
 
-    def test_generated_search_matches_full_content_and_moves_article_focus(self):
-        root=Path(__file__).resolve().parents[2]
-        pinned=root/'artifacts/tools/node-v24.15.0-win-x64/node.exe'
-        node=str(pinned) if pinned.is_file() else shutil.which('node')
-        if node is None:self.skipTest('Node unavailable')
+    def test_workbench_citation_parity_for_the_frozen_no_project_guide(self):
+        repository = Path(__file__).resolve().parents[2]
+        fixture = json.loads((repository / 'fixtures/split/workbench_help/no-project.json').read_text())
+        encoded = (repository / 'packages/ui/generated/help-manifest.json').read_bytes()
+        release = HELP.manifest_bytes(encoded, json.loads(encoded)['productVersion'])
+        topic = next(item for item in release['topics'] if item['id'] == fixture['topic'])
+        self.assertEqual(topic['relatedAirkHelp'], [fixture['topic']])
         with tempfile.TemporaryDirectory() as temporary:
-            source=Path(temporary)/'search.js';source.write_text(HELP.SEARCH,encoding='utf-8')
-            result=subprocess.run([node,str(Path(__file__).with_name('help-site-browser.cjs')),str(source)],capture_output=True,text=True,timeout=15)
-            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-            self.assertIn('full-content search and article focus passed',result.stdout)
+            root = Path(temporary) / 'help'
+            version = release['productVersion']
+            HELP.build(encoded, root, version, 'stable')
+            article = (root / 'topics' / f"{fixture['topic']}.html").read_text(encoding='utf-8')
+            self.assertIn(f'id="{fixture["anchor"]}">{fixture["heading"]}', article)
+            self.assertIn(fixture['success'], article)
+            self.assertIn(f'Product {version}', article)
+            parser = Tags()
+            parser.feed((root / 'index.html').read_text(encoding='utf-8'))
+            inputs = Path(temporary) / 'workbench-search.json'
+            inputs.write_text(json.dumps({
+                'question': fixture['question'],
+                'href': f"/help/topics/{fixture['topic']}.html",
+                'rows': parser.search_rows,
+            }), encoding='utf-8')
+            self.run_search_observer(root / 'search.js', inputs)
+        topic['body'] = topic['body'].replace(fixture['heading'], 'Different section')
+        with self.assertRaisesRegex(ValueError, 'Published Workbench citation source differs'):
+            HELP.manifest_bytes(json.dumps(release).encode(), release['productVersion'])
+
+    def run_search_observer(self, source, *arguments):
+        root = Path(__file__).resolve().parents[2]
+        pinned = root / 'artifacts/tools/node-v24.15.0-win-x64/node.exe'
+        node = str(pinned) if pinned.is_file() else shutil.which('node')
+        if node is None:
+            self.skipTest('Node unavailable')
+        observer = Path(__file__).with_name('help-site-browser.cjs')
+        result = subprocess.run([node, str(observer), str(source), *map(str, arguments)],
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('full-content search and article focus passed', result.stdout)
+        if arguments:
+            self.assertIn('frozen Workbench search passed', result.stdout)
+
+    def test_generated_search_matches_full_content_and_moves_article_focus(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / 'search.js'
+            source.write_text(HELP.SEARCH, encoding='utf-8')
+            self.run_search_observer(source)
 
     def test_bad_manifest_identity_unknown_topic_or_duplicate_native_projection_refused_before_output(self):
         changes=[lambda m:m.update(productVersion='1.8.34'),lambda m:m.update(extensionVersion='1.8.34'),

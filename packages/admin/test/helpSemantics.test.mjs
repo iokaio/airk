@@ -7,7 +7,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 const src = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
-const bundle = await build({ stdin: { contents: `export {typeText,paramsOf} from '../../ui/src/helpSchema'; export {Help,TopicPane} from './help';`, resolveDir: src, sourcefile: 'help-semantics.ts' },
+const bundle = await build({ stdin: { contents: `export {typeText,paramsOf} from '../../ui/src/helpSchema'; export {Help,TopicPane} from './help'; export {BundledHelp} from './bundledHelp';`, resolveDir: src, sourcefile: 'help-semantics.ts' },
   bundle: true, write: false, platform: 'node', format: 'esm', jsx: 'automatic', jsxImportSource: 'preact',
   plugins: [{ name: 'help-observation', setup(plugin) {
     plugin.onLoad({ filter: /help\.tsx$/ }, async args => ({ contents: `${await readFile(args.path, 'utf8')}\nexport {TopicPane};`, loader: 'tsx', resolveDir: src }));
@@ -86,4 +86,30 @@ test('Help failed continuation preserves previously loaded article and the exact
     assert.deepEqual(hooks.slots[8].observations[0], prior);
     assert.equal(hooks.slots[8].observations[1].envelope.error.code, 'service_draining');
   } finally { globalThis.fetch = fetch; delete globalThis.__helpHooks; delete globalThis.__helpSession; }
+});
+
+test('bundled Workbench Help finds the frozen guide before project setup', async () => {
+  const fixture = JSON.parse(await readFile(new URL('../../../fixtures/split/workbench_help/no-project.json', import.meta.url), 'utf8'));
+  const priorFetch = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = async () => { requests++; throw new Error('Bundled Help should be offline'); };
+  try {
+    const params = new URLSearchParams({ q: fixture.question });
+    const locations = [];
+    globalThis.__helpHooks = { cursor: 0, slots: [] };
+    const search = actual.BundledHelp({ params, onNavigate: next => locations.push(next) });
+    const ranked = nodes(search).filter(node => node.type === 'button' && node.props.class === 'link');
+    for (const button of ranked.slice(0, 3)) button.props.onClick();
+    const match = locations.find(location => location.get('guide') === fixture.topic);
+    assert.ok(match, 'expected guide must be in the top three');
+    globalThis.__helpHooks = { cursor: 0, slots: [] };
+    const guide = actual.BundledHelp({ params: match });
+    assert.ok(nodes(guide).some(node => node.type === 'button' && node.props.children === fixture.heading));
+    const markdown = nodes(guide).find(node => typeof node.props.source === 'string');
+    assert.ok(markdown.props.source.includes(fixture.success));
+    assert.equal(requests, 0);
+  } finally {
+    globalThis.fetch = priorFetch;
+    delete globalThis.__helpHooks;
+  }
 });

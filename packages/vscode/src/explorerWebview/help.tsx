@@ -10,7 +10,7 @@ import type { ScreenProps } from './workspaces';
 import { SharedPilotPane } from './pilotPane';
 import { HELP_STARTING_TASKS, helpStartingTopic } from '../../../ui/src/helpRoute';
 import { helpExcerpt, helpScore } from '../../../ui/src/helpSearch';
-import { blocks, type Block } from '../../../ui/src/helpMarkdown';
+import { blocks, helpSections, type Block } from '../../../ui/src/helpMarkdown';
 import { helpToolPresentation, renderHelpNode } from '../../../ui/src/helpToolPresentation';
 
 /** Inline `code` and **bold** only; everything renders as text, never HTML. */
@@ -24,9 +24,13 @@ export function Markdown(props: { text: string }) {
     return <MarkdownBlocks values={blocks(props.text)} />;
 }
 function MarkdownBlocks(props: { values: readonly Block[] }) {
+    const sections = helpSections(props.values);
     return <div class="markdown">{props.values.map(block => {
         switch (block.kind) {
-            case 'heading': return block.level === 1 ? <h2>{inline(block.text)}</h2> : <h3>{inline(block.text)}</h3>;
+            case 'heading': {
+                const Tag = block.level === 1 ? 'h2' : 'h3';
+                return <Tag data-help-section={sections.get(block)} tabIndex={-1}>{inline(block.text)}</Tag>;
+            }
             case 'para': return <p>{inline(block.text)}</p>;
             case 'code': return <pre class="log">{block.text}</pre>;
             case 'list': {
@@ -92,7 +96,7 @@ export function HelpScreen(props: ScreenProps) {
                     const topic=helpStartingTopic(catalog.topics,id);
                     return <button type="button" class="chip" disabled={!topic} key={id} onClick={()=>{if(topic){setTaskSelection(count=>count+1);setSelected(topic);setQuery('');setArea('');closeReference();}}}>{label}</button>;
                 })}</div>
-                <input ref={search} value={query} maxLength={256} aria-label="Search help" placeholder="Search Explorer and engine help (e.g. tester PDF)" onInput={event => setQuery((event.target as HTMLInputElement).value)} />
+                <input ref={search} value={query} maxLength={256} aria-label="Search help" placeholder="Search guides and command reference" onInput={event => setQuery((event.target as HTMLInputElement).value)} />
                 <label>Area <select value={area} onChange={event => setArea((event.target as HTMLSelectElement).value)}><option value="">All topics</option>
                     {[...new Set(catalog.topics.map(topic => topic.area))].sort().map(value => <option key={value} value={value}>{value}</option>)}</select></label>
                 <p class="muted" role="status">{topics.length} matching topic(s)</p>
@@ -143,6 +147,10 @@ export function HelpScreen(props: ScreenProps) {
                 ) : (
                     <section>
                         <p class="muted">{selected.area} · bundled {catalog.extensionVersion} · {selected.applicability === 'implemented' ? 'available in this version' : 'planned; not built in this version'}</p>
+                        {selected.id.startsWith('workbench-') ? <nav aria-label="Guide sections">{[...helpSections(blocks(selected.body))]
+                            .filter(([heading]) => heading.level > 1)
+                            .map(([heading, section]) => <button type="button" class="link" key={section}
+                                onClick={() => article.current?.querySelector<HTMLElement>(`[data-help-section="${section}"]`)?.focus()}>{heading.text}</button>)}</nav> : null}
                         <Markdown text={selected.body} />
                         <button type="button" class="ghost" onClick={()=>{search.current?.focus();search.current?.scrollIntoView({block:'start'});}}>Back to guides</button>
                         {selected.id === 'about-airk' && <nav class="actions" aria-label="AIRK public links">{Object.entries(ABOUT_LINKS).map(([destination, link]) =>

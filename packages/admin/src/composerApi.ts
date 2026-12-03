@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {
   BrowserConfirmTurn, BrowserPermissionDecision, BrowserPrepareTurn, BrowserPreview, BrowserTurnAddress, BrowserTurnConfirmation, EditMode,
-  EvidenceDraft, TurnDraft, WindowScopeSelection, WorkbenchOwnerEvent, WorkbenchStopStatus, WorkbenchTurnPhase,
+  EvidenceDraft, TurnDraft, VisibleSkill, WindowScopeSelection, WorkbenchOwnerEvent, WorkbenchStopStatus, WorkbenchTurnPhase,
   WorkbenchTurnSnapshot,
 } from '../../contracts-gen/i3';
 import { absoluteRoot, array, fields, rootKey, string } from '../../ui/src/workbench/search';
@@ -95,14 +95,14 @@ export function composerApi(project: string, invoke: ComposerCall) {
     },
     async prepare(selection: WindowScopeSelection, conversation: string, revision: string, client: ComposerClient,
         folder: string, edit: EditMode, owner: string,
-        input: { prompt: string; context: boolean; evidence: EvidenceDraft[] }, check: () => void) {
+        input: { prompt: string; context: boolean; evidence: EvidenceDraft[]; skill?: VisibleSkill | null }, check: () => void) {
       const scope = fields(await operation('workbench.scope', selection));
       check();
       if (!digest(scope.identity) || !matches(scope.project_ids, selection.project_ids) || !matches(scope.index_ids, selection.index_ids)
           || fields(scope.selection).catalog_revision !== selection.expected_catalog_revision) throw invalid();
       const draft: TurnDraft = {
         revision, read_scope_id: scope.identity, destination: client.destination, prompt: input.prompt,
-        history: [], skill: null, attachment_budget_bytes: null,
+        history: [], skill: input.skill ?? null, attachment_budget_bytes: null,
         context_enabled: input.context, evidence: input.context ? input.evidence : [],
       };
       const request: BrowserPrepareTurn = {

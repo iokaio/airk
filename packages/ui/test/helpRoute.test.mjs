@@ -23,7 +23,7 @@ test('Help routes refuse active selectors and bound text without interpreting it
 
 
 test('both Help hosts use the exact task landing labels and inert existing guide destinations',()=>{
-  assert.deepEqual(actual.HELP_STARTING_TASKS,[['indexing.library','Create an index'],['management.agents','Connect an agent'],['recovering-errors','Find missing results']]);
+  assert.deepEqual(actual.HELP_STARTING_TASKS,[['indexing.library','Create an index'],['management.agents','Connect an agent'],['recovering-errors','Find missing results'],['workbench-open-help','Find Workbench Help before setup']]);
   const native={id:'engine.indexing.library',body:'Preserved native guide'},local={id:'recovering-errors',body:'Preserved Explorer guide'};
   assert.equal(actual.helpStartingTopic([native,local],'indexing.library'),native);
   assert.equal(actual.helpStartingTopic([native,local],'recovering-errors'),local);

@@ -218,3 +218,67 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
         );
     }
 }
+
+#[test]
+fn workbench_help_finds_the_frozen_no_project_guide() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/split/workbench_help/no-project.json"
+    ))
+    .unwrap();
+    let ranked =
+        answer(serde_json::from_value(json!({"question": fixture["question"]})).unwrap()).unwrap();
+    let document = ranked["documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(3)
+        .find(|item| item["id"] == fixture["topic"])
+        .expect("expected guide in the first three results");
+    let guide =
+        answer(serde_json::from_value(json!({"topic": fixture["topic"]})).unwrap()).unwrap();
+    let text = guide["content"].as_str().unwrap();
+    assert_eq!(guide["version"], ranked["version"]);
+    assert_eq!(guide["topic"], fixture["topic"]);
+    assert_eq!(text, document["text"].as_str().unwrap());
+    assert!(text.contains(&format!("### {}", fixture["heading"].as_str().unwrap())));
+    assert!(
+        text.lines()
+            .any(|line| Some(line) == fixture["success"].as_str())
+    );
+}
+
+#[test]
+fn workbench_help_states_the_current_record_disclosure() {
+    let guide =
+        answer(serde_json::from_value(json!({"topic":"workbench-read-record"})).unwrap()).unwrap();
+    let body = guide["content"].as_str().unwrap();
+    for text in [
+        "Tokenless loopback defaults to titles only.",
+        "record existence, class, title, status, owner, citations and locators with exact revisions",
+        "Local programs running as you can read saved records when full text is enabled.",
+        "Turning it off revokes that access and invalidates older loopback cursors.",
+        "Private CLI and VS Code reads can return admitted full text independently of the loopback setting.",
+        "Expand one record's details to request that record's text or excerpts.",
+        "The browser makes no details request before expansion and cannot change disclosure policy.",
+        "Every read_work surface excludes conversation prompts, replies, attachments and hashes.",
+    ] {
+        assert!(body.contains(text), "missing record disclosure: {text}");
+    }
+}
+
+#[test]
+fn workbench_help_ranks_guides_for_committed_tasks() {
+    let fixtures: Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/split/workbench_help/ranking.json"
+    ))
+    .unwrap();
+    for case in fixtures.as_array().unwrap() {
+        let ranked =
+            answer(serde_json::from_value(json!({"question":case["question"]})).unwrap()).unwrap();
+        let rows = ranked["documents"].as_array().unwrap();
+        assert!(
+            rows.iter().take(3).any(|item| item["id"] == case["topic"]),
+            "{case} was missing in the first three documents: {ranked}"
+        );
+    }
+}

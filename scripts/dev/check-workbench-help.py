@@ -1,0 +1,209 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Check the reviewed Workbench Help roster against committed entry points and release Help."""
+import argparse
+from collections import Counter
+import importlib.util
+import json
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURE = "fixtures/split/workbench_help/coverage.json"
+MANIFEST = "packages/ui/generated/help-manifest.json"
+NATIVE = "crates/airk-mcp/src/help/content.json"
+
+
+def read_json(root, relative):
+    return json.loads((root / relative).read_text(encoding="utf-8"))
+
+
+def source_matches(root, relative, pattern):
+    text = (root / relative).read_text(encoding="utf-8")
+    matches = re.findall(pattern, text, flags=re.MULTILINE)
+    if not matches:
+        raise ValueError(f"Cannot identify Workbench registrations in {relative}")
+    return matches
+
+
+def rust_variants(root, relative, name):
+    pattern = rf"^pub(?:\([^\n]+\))? enum {name} \{{\n([\s\S]*?)^\}}"
+    body, = source_matches(root, relative, pattern)
+    variants = re.findall(r"^    ([A-Z][A-Za-z0-9]+)[ ,({]", body, flags=re.MULTILINE)
+    if not variants:
+        raise ValueError(f"No variants for {name} in {relative}")
+    return [re.sub(r"(?<!^)(?=[A-Z])", "_", variant).lower() for variant in variants]
+
+
+def production_roster(root, native):
+    """Read scoped registrations directly, so a new entry point also needs a guide."""
+    extension = read_json(root, "packages/vscode/package.json")
+    contributed = [
+        item["command"] for item in extension["contributes"]["commands"]
+        if item["command"].startswith("airk.workbench2.")
+    ]
+    commands = source_matches(root, "packages/vscode/src/workbench/index.ts",
+                              r"registerCommand\('(airk\.workbench2\.[a-zA-Z]+)'")
+    if Counter(contributed) != Counter(commands):
+        raise ValueError("Workbench VS Code command contributions differ from registrations")
+    view = source_matches(root, "packages/vscode/src/workbench/contracts.ts",
+                          r"^export const WORKBENCH2_VIEW_TYPE = '([^']+)';$")
+    actions = source_matches(root, "packages/vscode/src/workbench/contracts.ts",
+                             r"case '([a-zA-Z.]+)':")
+    actions = [action for action in actions if action != "ready"]
+
+
+    management_contract = "packages/vscode/src/management/contracts.ts"
+    management_index = "packages/vscode/src/management/index.ts"
+    management_commands = source_matches(root, management_index, r"^    '(airk\.management2\.[a-z]+)':")
+    contributions = [item["command"] for item in extension["contributes"]["commands"]
+                     if item["command"].startswith("airk.management2.")]
+    if Counter(contributions) != Counter(management_commands):
+        raise ValueError("VS Code Management command contributions differ from registrations")
+    management_screens = source_matches(root, management_contract, r"^    \{ id: '([a-z]+)', title:")
+    operations, = source_matches(root, management_contract, r"^export const MANAGEMENT_OPERATIONS.+? = \{\n([\s\S]+?)^\};")
+    management_operations = [
+        f"{screen}/{operation}"
+        for screen, entries in re.findall(r"([a-z]+):\s*\[([^\]]*)\]", operations)
+        for operation in re.findall(r"'([^']+)'", entries)
+    ]
+    messages = source_matches(root, management_contract, r"^    \| \{ readonly type: ([^;}\n]+)")
+    management_actions = [action for action in re.findall(r"'([^']+)'", " ".join(messages))
+                          if action != "ready"]
+
+    browser_contract = "crates/airk-endpoint/src/admin_contract/local.rs"
+    browser_workbench = "crates/airk-endpoint/src/admin_contract/local/workbench.rs"
+    browser_routes = "packages/admin/src/browserRoutes.ts"
+    native_views, = source_matches(root, browser_contract, r'if matches!\(view, ([^\n]+)\)')
+    browser_screens = re.findall(r'"([^"]+)"', native_views)
+    screen_types = source_matches(root, browser_routes, r"area: 'workbench'; view: ([^;}\n]+)")
+    if Counter(browser_screens) != Counter(re.findall(r"'([^']+)'", " ".join(screen_types))):
+        raise ValueError("Workbench browser screen types differ from native routes")
+    manage_types, = source_matches(root, browser_routes, r"MANAGE_VIEWS = \[([\s\S]+?)\] as const;")
+    browser_manage = re.findall(r"'([^']+)'", manage_types)
+    project_events, = source_matches(root, browser_contract, r'if rest == "(events)" \{')
+    project_api, = source_matches(root, browser_contract, r'target.strip_prefix\("(/admin/api/v1/spaces/)"\)')
+    event_routes = [f"{project_api}{{project}}/{project_events}"]
+    event_routes += source_matches(root, browser_contract, r'^        "([^"]+)" => \{\n            return Some\(LocalRoute::Events')
+    browser_ops = source_matches(root, browser_workbench, r'^        "(workbench\.[^"]+)" (?:if|=>)')
+    browser_ops += source_matches(root, browser_workbench, r'^pub const PERMISSION_DECISION_OPERATION: &str = "([^"]+)";')
+    browser_ops += source_matches(root, browser_contract, r'^pub const (?:RECORD_DETAILS|SCORING_STATUS)_OPERATION: &str = "([^"]+)";')
+    browser_actions = []
+    for component in ("BrowserProjectPage", "WorkbenchSearchScreen", "BrowserComposer", "ComposerContext", "ProjectRecords"):
+        browser_actions += source_matches(root, f"packages/admin/src/{component}.tsx", r'data-help-action="([a-z-]+)"')
+    activities, = source_matches(root, "packages/admin/src/WorkbenchSearchScreen.tsx", r"^type Activity = ([^;]+);$")
+    browser_activity = re.findall(r"'([^']+)'", activities)
+    host = rust_variants(root, "crates/airk-core/src/workbench_owner.rs", "WorkbenchOwnerRequest")
+    records = rust_variants(root, "crates/airk-core/src/workbench_records/record.rs", "RecordClass")
+    record_owner = rust_variants(root, "crates/airk-core/src/workbench_records/transfer/owner.rs", "Request")
+    read_schemas = source_matches(root, "crates/airk-core/src/workbench_records/reads.rs",
+                                  r'^pub const [A-Z_]+_SCHEMA: &str = "airk\.workbench\.([^"]+)/1";$')
+    read_schemas += source_matches(root, "crates/airk-core/src/workbench_records/reads/list.rs",
+                                   r'^pub const [A-Z_]+_SCHEMA: &str = "airk\.workbench\.([^"]+)/1";$')
+    browser_events = rust_variants(root, "crates/airk-endpoint/src/admin_contract/workbench_events.rs",
+                                   "WorkbenchEventSubscription")
+    mcp_list, = source_matches(root, "crates/airk-core/src/tool_names.rs",
+                               r"^pub const MCP_TOOLS: .*?= \[([\s\S]*?)\];")
+    public_mcp = re.findall(r'"([^"]+)"', mcp_list)
+    parser = read_json(root, "crates/airk-mcp/src/help/cli_commands.json")
+    if native["cliCommands"] != parser:
+        raise ValueError("Native Help command reference differs from the emitted client parser")
+    cli = [path for path in parser if path == "workbench" or path.startswith("workbench ")]
+    return {
+        "vscode_command": commands, "vscode_screen": view, "vscode_action": actions,
+        "management_command": management_commands, "management_screen": management_screens,
+        "management_operation": management_operations, "management_action": management_actions,
+        "host_request": host, "record_class": records, "record_read": read_schemas,
+        "record_owner": record_owner, "browser_route": event_routes, "browser_event": browser_events,
+        "browser_screen": browser_screens, "browser_management": browser_manage,
+        "browser_action": browser_actions, "browser_activity": browser_activity,
+        "browser_operation": sorted(set(browser_ops)), "mcp_tool": public_mcp, "cli_command": cli,
+    }
+
+
+def site_renderer(root):
+    spec = importlib.util.spec_from_file_location("airk_workbench_help_site", root / "scripts/help-site.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def compare_coverage(expected, pending, production, manifest, native, anchors):
+    """Return failures and outstanding work. A real registration cannot be pending."""
+    errors = []
+    rows = [*expected, *pending]
+    keys = [(row["kind"], row["id"]) for row in rows]
+    for key, count in Counter(keys).items():
+        if count != 1:
+            errors.append(f"Duplicate expectation {key[0]}: {key[1]}")
+    shipped = [(kind, identity) for kind, identities in production.items() for identity in identities]
+    for key, count in Counter(shipped).items():
+        if count != 1:
+            errors.append(f"Duplicate registration {key[0]}: {key[1]}")
+    shipped = set(shipped)
+    current = {(row["kind"], row["id"]) for row in expected}
+    for kind, identity in sorted(shipped - current):
+        errors.append(f"Uncovered shipped {kind}: {identity}")
+    for kind, identity in sorted(current - shipped):
+        errors.append(f"Expected registration is missing: {kind}: {identity}")
+
+    published = {topic["id"]: topic for topic in manifest["topics"]}
+    canonical = {topic["id"]: topic for topic in native["topics"]}
+    for row in expected:
+        topic_id = row.get("topic")
+        section = row.get("section")
+        article = published.get(topic_id)
+        topic = canonical.get(topic_id)
+        if (article is None or topic is None or section not in anchors.get(topic_id, ())
+                or article["body"] != f"# {topic['title']}\n\n{topic['text']}"):
+            errors.append(f"Missing or inconsistent Help mapping: {row['kind']}: {row['id']}")
+    for row in pending:
+        if not row.get("owner") or not row.get("reason"):
+            errors.append(f"Pending identity lacks owner or reason: {row['kind']}: {row['id']}")
+    return errors
+
+
+def run_check(root, require_complete=False):
+    fixture = read_json(root, FIXTURE)
+    native = read_json(root, NATIVE)
+    renderer = site_renderer(root)
+    encoded = (root / MANIFEST).read_bytes()
+    manifest = renderer.manifest_bytes(encoded, native["version"])
+    if manifest.get("native") != native:
+        raise ValueError("Shipping Help differs from the complete native Help projection")
+    anchors = renderer.Markdown(manifest["topics"]).anchors
+    errors = compare_coverage(fixture["expected"], fixture["pending"], production_roster(root, native),
+                              manifest, native, anchors)
+    for topic, expected in fixture["instruction_sections"].items():
+        # The first heading is the exact article title added by the shared projection.
+        if Counter(anchors.get(topic, ())[1:]) != Counter(expected):
+            errors.append(f"Missing or duplicate Workbench instruction sections: {topic}")
+    native_ids = {topic["id"] for topic in native["topics"]}
+    for topic in sorted(native_ids.intersection(fixture["retired_topics"])):
+        errors.append(f"Retired Help topic is still published: {topic}")
+    for topic in fixture['activity_topics']:
+        if anchors.get(topic, ()).count('activity-instruction') != 1:
+            errors.append(f'Missing or duplicate activity instruction: {topic}')
+    for row in fixture["pending"]:
+        print(f"PENDING {row['kind']}: {row['id']} ({row['owner']}) {row['reason']}")
+    print(f"Workbench Help checked {len(fixture['expected'])} mappings, "
+          f"{len(fixture['pending'])} pending, {len(errors)} errors")
+    for error in errors:
+        print(error, file=sys.stderr)
+    return int(bool(errors or (require_complete and fixture["pending"])))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", required=True)
+    parser.add_argument("--require-complete", action="store_true", help="Fail while a tracked phase gap remains")
+    args = parser.parse_args()
+    try:
+        return run_check(ROOT, args.require_complete)
+    except (KeyError, OSError, ValueError) as error:
+        print(f"Workbench Help check failed: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

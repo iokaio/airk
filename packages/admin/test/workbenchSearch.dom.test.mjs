@@ -26,7 +26,7 @@ const envelope = (operation, result) => JSON.stringify({ schema: 'airk-admin/1',
 
 const projectBase = '/admin/spaces/' + project;
 const records = projectBase + '/workbench/records';
-const transferGuidance = 'Export and import records from the CLI (airkctl records export or import) or VS Code.';
+const transferGuidance = 'Export and import records using workbench records owner in the client or Run Workbench Record Request in VS Code.';
 const missing = 'prj_' + 'bb'.repeat(16);
 const unindexed = 'prj_' + 'cc'.repeat(16);
 const record = { class: 'decision', id: '77'.repeat(16) };
@@ -467,7 +467,7 @@ test('browser composer starts on Send, answers a permission on click and stops i
   await browser.evaluate('document.querySelector(' + JSON.stringify('a[href="' + composePath + '"]') + ').click()');
   await browser.observed('document.querySelector(".wb-compose select")?.value==="fixture-client"');
   assert.equal(await browser.evaluate('location.pathname'), composePath);
-  assert.ok(await browser.evaluate('document.querySelector(".wb-compose input[type=checkbox]").checked'));
+  assert.ok(await browser.evaluate('document.querySelector(".wb-compose [data-help-action=include-context]").checked'));
   assert.match(await browser.evaluate('document.querySelector(".wb-compose").textContent'), /Ask before editing/);
 
   const area = '.wb-compose-controls textarea';
@@ -476,6 +476,26 @@ test('browser composer starts on Send, answers a permission on click and stops i
   await key('Enter', 13, '\r');
   assert.ok((await browser.evaluate('document.querySelector(' + JSON.stringify(area) + ').value')).includes('\n'));
   await type(area, prompt);
+  const base = 'Act only on the instruction the person sends.';
+  const skill = 'Check coverage before interpreting a hit.';
+  await browser.evaluate(`{const picker=document.querySelector('[data-help-action="activity-skill"]');
+    picker.value='Search';picker.dispatchEvent(new Event('change',{bubbles:true}));}`);
+  await press('Preview outgoing turn');
+  await browser.observed('document.querySelector(".wb-compose-preview")?.textContent.includes("Outgoing instructions")');
+  assert.ok(prepared.draft.skill.text.startsWith(base));
+  assert.ok(prepared.draft.skill.text.includes(skill));
+  await browser.evaluate(`document.querySelector('[data-help-action="base-instruction"]').click()`);
+  assert.equal(await browser.evaluate(button('Send') + '.disabled'), true);
+  await press('Preview outgoing turn');
+  await browser.observed('document.querySelector(".wb-compose-preview")?.textContent.includes("Outgoing instructions")');
+  assert.ok(prepared.draft.skill.text.includes(skill));
+  assert.ok(!prepared.draft.skill.text.includes(base));
+  await browser.evaluate(`{const picker=document.querySelector('[data-help-action="activity-skill"]');
+    picker.value='';picker.dispatchEvent(new Event('change',{bubbles:true}));}`);
+  await press('Preview outgoing turn');
+  await browser.observed('document.querySelector(".wb-compose-preview")');
+  assert.equal(prepared.draft.skill, null);
+  assert.equal(starts, 0);
   await inspect('reads_v1_payout');
   await press('Remove item');
   await browser.observed('[...document.querySelectorAll(".wb-compose .wb-citation summary")].some(node => node.textContent.includes("reads_v1_payout") && node.textContent.includes("Removed"))');
@@ -496,12 +516,12 @@ test('browser composer starts on Send, answers a permission on click and stops i
     + exporterText.length + ',area.value.length);}');
   await press('Keep selected text');
   await browser.observed('document.querySelector(".wb-compose .wb-citation summary")?.textContent.includes("Trimmed")');
-  await browser.evaluate('document.querySelector(".wb-compose input[type=checkbox]").click()');
+  await browser.evaluate('document.querySelector(".wb-compose [data-help-action=include-context]").click()');
   await press('Preview outgoing turn');
   await browser.observed('document.querySelector(".wb-compose-preview")?.textContent.includes("0 bytes of 4096")');
   assert.equal(prepared.draft.context_enabled, false);
   assert.deepEqual(prepared.draft.evidence, []);
-  await browser.evaluate('document.querySelector(".wb-compose input[type=checkbox]").click()');
+  await browser.evaluate('document.querySelector(".wb-compose [data-help-action=include-context]").click()');
   await press('Preview outgoing turn');
   await browser.observed('document.querySelector(".wb-compose-preview")?.textContent.includes("301 bytes of 4096")');
   assert.equal(starts, 0);

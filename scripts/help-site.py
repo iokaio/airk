@@ -41,7 +41,26 @@ def manifest_bytes(encoded, version):
                 or not all(isinstance(alias, str) for alias in topic['aliases'])):
             raise ValueError('Help manifest has an invalid or duplicate topic')
         seen.add(topic['id'])
+    verify_workbench_guide_sources(value)
     return value
+
+
+def verify_workbench_guide_sources(manifest):
+    """Keep the published Workbench citation ID and body bound to the native guide."""
+    published = {topic['id']: topic for topic in manifest['topics']
+                 if topic['id'].startswith('workbench-')}
+    native = {
+        topic['id']: topic for topic in manifest['native'].get('topics', ())
+        if topic['id'].startswith('workbench-') and topic['id'] != 'workbench-what'
+    }
+    if published.keys() != native.keys():
+        raise ValueError('Published Workbench guide IDs differ from native Help')
+    for identifier, article in published.items():
+        source = native[identifier]
+        if (article['title'] != source['title'] or article['area'] != 'guidance'
+                or article['body'] != f"# {source['title']}\n\n{source['text']}"
+                or article.get('relatedAirkHelp') != [identifier]):
+            raise ValueError(f'Published Workbench citation source differs: {identifier}')
 
 
 def topic_url(identifier):

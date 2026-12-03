@@ -7,6 +7,7 @@ import { helpExcerpt, helpScore } from '../../ui/src/helpSearch';
 import { helpToolPresentation, renderHelpNode } from '../../ui/src/helpToolPresentation';
 import { HELP_STARTING_TASKS, formatHelpLocation, parseHelpLocation } from '../../ui/src/helpRoute';
 import { Markdown } from './help';
+import { blocks, helpSections } from '../../ui/src/helpMarkdown';
 import { Text } from './render';
 
 export type BundledHelpProps = { params?: URLSearchParams; seq?: number; onNavigate?(params: URLSearchParams, replace: boolean): void };
@@ -37,7 +38,7 @@ export function BundledHelp(props: BundledHelpProps): JSX.Element {
   const tool = manifest.tools.find(entry => entry.name === toolName);
   return <section class="panel bundled-help" aria-label="Offline Help">
     <h2>Find a guide</h2>
-    <p>Installation, portable use, trust, indexes and recovery. Bundled AIRK {manifest.productVersion} guidance is available without a service connection.</p>
+    <p>Workbench, installation, indexes and recovery. Bundled AIRK {manifest.productVersion} guidance is available without a service connection.</p>
     <div class="actions" aria-label="Help starting tasks">{HELP_STARTING_TASKS.map(([id, label]) => <button type="button" class="secondary" key={id} onClick={() => navigate({ guide: id! })}>{label}</button>)}</div>
     <label>Search complete guides<input ref={search} type="search" value={query} maxLength={256} onInput={event => navigate({ query: event.currentTarget.value }, true)} /></label>
     <p role="status">{matches.length} matching guides</p>
@@ -53,6 +54,10 @@ export function BundledHelp(props: BundledHelpProps): JSX.Element {
     </details>
     {topic ? <article ref={article} tabIndex={-1}><h3><Text value={topic.title} /></h3>
       <p class="muted">Bundled {manifest.productVersion} · <Text value={topic.area} /> · {topic.applicability === 'implemented' ? 'available in this version' : 'planned'}</p>
+      {topic.id.startsWith('workbench-') ? <nav aria-label="Guide sections">{[...helpSections(blocks(topic.body))]
+        .filter(([heading]) => heading.level > 1)
+        .map(([heading, section]) => <button type="button" class="link" key={section}
+          onClick={() => article.current?.querySelector<HTMLElement>(`[data-help-section="${section}"]`)?.focus()}>{heading.text}</button>)}</nav> : null}
       <Markdown source={topic.body} />
       <button type="button" class="secondary" onClick={() => navigate({ guide: null })}>Back to guides</button>
     </article> : null}

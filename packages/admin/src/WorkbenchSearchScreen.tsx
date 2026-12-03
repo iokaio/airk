@@ -159,11 +159,11 @@ export function WorkbenchSearchScreen(props: {
       {citation.text ? <p>{citation.text}</p> : null}
       <div class="wb-actions">
         <button type="button" class="secondary" disabled={!found} aria-disabled={busy || viewer?.status === 'loading' || undefined}
-          onClick={event => { if (found) void open(found, event.currentTarget); }}>Open citation</button>
-        <button type="button" class="secondary" aria-pressed={inContext} onClick={() => toggle('Context', citation)}>
+          data-help-action="open-citation" onClick={event => { if (found) void open(found, event.currentTarget); }}>Open citation</button>
+        <button type="button" class="secondary" aria-pressed={inContext} data-help-action="context" onClick={() => toggle('Context', citation)}>
           {inContext ? 'Remove from context' : 'Add to context'}
         </button>
-        <button type="button" class="secondary" aria-pressed={pinned} onClick={() => toggle('Brief', citation)}>
+        <button type="button" class="secondary" aria-pressed={pinned} data-help-action="brief" onClick={() => toggle('Brief', citation)}>
           {pinned ? 'Unpin from brief' : 'Pin to brief'}
         </button>
       </div>
@@ -184,7 +184,7 @@ export function WorkbenchSearchScreen(props: {
         <div class="wb-search-input">
           <input id="wb-query" ref={input} type="search" autocomplete="off" value={query}
             onInput={event => setQuery(event.currentTarget.value)} />
-          <button type="submit" aria-disabled={busy || undefined}>{busy ? 'Searching…' : 'Search'}</button>
+          <button type="submit" data-help-action="search" aria-disabled={busy || undefined}>{busy ? 'Searching…' : 'Search'}</button>
         </div>
       </form>
       <details class="wb-guides">
@@ -192,7 +192,7 @@ export function WorkbenchSearchScreen(props: {
         <ul>{ROLE_GUIDES.map(guide => <li key={guide.role}>
           <strong>{guide.role}</strong>
           <p>{guide.question}</p>
-          <button type="button" class="secondary" onClick={() => { setQuery(guide.query); input.current?.focus(); }}>
+          <button type="button" class="secondary" data-help-action="role-query" onClick={() => { setQuery(guide.query); input.current?.focus(); }}>
             Use {guide.role} search
           </button>
         </li>)}</ul>
@@ -201,10 +201,10 @@ export function WorkbenchSearchScreen(props: {
         <p>{workspace ? <>Check for missing indexes in <code>{workspace}</code></>
           : 'Choose a workspace folder to check for missing indexes.'}</p>
         <div class="wb-actions">
-          <button type="button" class="secondary" disabled={busy} onClick={() => setPicker(true)}>
+          <button type="button" class="secondary" disabled={busy} data-help-action="choose-workspace" onClick={() => setPicker(true)}>
             {workspace ? 'Change workspace folder' : 'Choose workspace folder'}
           </button>
-          <button type="button" class="secondary" onClick={props.onIndexLibrary}>Index library</button>
+          <button type="button" class="secondary" data-help-action="index-library" onClick={props.onIndexLibrary}>Index library</button>
         </div>
       </div>
       {picker ? <FolderPicker title="Choose a workspace folder" initial={workspace ?? ''} readListing={browseWorkbenchFolders} onPick={chooseWorkspace}
@@ -219,7 +219,7 @@ export function WorkbenchSearchScreen(props: {
           <h2 id="wb-missing">Missing indexes</h2>
           <ul>{result.missing.map(folder => <li key={folder.path}>
             <strong>{folder.name}</strong>
-            <button type="button" class="secondary" onClick={() => {
+            <button type="button" class="secondary" data-help-action="index-folder" onClick={() => {
               if (active.current && session.current === currentSession()) props.onIndexFolder(folder.path);
             }}>Index this folder</button>
           </li>)}</ul>
@@ -237,7 +237,7 @@ export function WorkbenchSearchScreen(props: {
     }}>
       <div class="wb-viewer-header">
         <h2 id="wb-viewer-title" ref={viewerTitle} tabIndex={-1}>Indexed source</h2>
-        <button type="button" class="secondary" onClick={closeViewer}>Close viewer</button>
+        <button type="button" class="secondary" data-help-action="close-viewer" onClick={closeViewer}>Close viewer</button>
       </div>
       <p class="wb-locator">{viewer.citation.indexName} · <code>{viewer.citation.relative}</code> · {viewer.citation.label}</p>
       {viewer.citation.liveRange && viewer.citation.sourceState === 'moved'
@@ -247,8 +247,8 @@ export function WorkbenchSearchScreen(props: {
       {viewer.text !== undefined ? <pre>{viewer.text}</pre> : null}
       {viewer.truncated ? <p>Only part of the cited span fits the response budget.</p> : null}
       {viewer.origin && props.onChatContext ? <div class="wb-actions">
-        <button type="button" class="secondary" onClick={() => addToChat(false)}>Add excerpt to chat</button>
-        <button type="button" class="secondary" onClick={() => addToChat(true)}>Pin excerpt for chat</button>
+        <button type="button" class="secondary" data-help-action="add-excerpt" onClick={() => addToChat(false)}>Add excerpt to chat</button>
+        <button type="button" class="secondary" data-help-action="pin-excerpt" onClick={() => addToChat(true)}>Pin excerpt for chat</button>
         {chatNote ? <span role="status">{chatNote}</span> : null}
       </div> : null}
       <details>

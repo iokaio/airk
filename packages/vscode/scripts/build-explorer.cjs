@@ -76,9 +76,12 @@ function nativeHelpContent(file = path.resolve(root, '../..', 'crates/airk-mcp/s
 }
 function engineTopics(content = nativeHelpContent()) { return new Set(content.topics.map(topic => topic.id)); }
 function engineGuides(content = nativeHelpContent()) {
-    return content.topics.map(({ id, title, text }) => ({ id: `engine.${id}`, title: `Engine: ${title}`, area: 'engine',
-        aliases: [id, ...id.split('-')], applicability: 'implemented', relatedAirkHelp: [id],
-        source: 'crates/airk-mcp/src/help/content.json', body: `# ${title}\n\n${text}` }));
+    return content.topics.map(({ id, title, text }) => {
+        const workbench = id.startsWith('workbench-') && id !== 'workbench-what';
+        return { id: workbench ? id : `engine.${id}`, title: workbench ? title : `Engine: ${title}`, area: workbench ? 'guidance' : 'engine',
+            aliases: [id, ...id.split('-')], applicability: 'implemented', relatedAirkHelp: [id],
+            source: 'crates/airk-mcp/src/help/content.json', body: `# ${title}\n\n${text}` };
+    });
 }
 function sharedHelpManifest(catalog, content = nativeHelpContent()) {
     if (catalog.extensionVersion !== content.version) throw new Error('Shared Help product and extension versions differ.');

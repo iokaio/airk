@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { BrowserPreview, BrowserTurnAddress, EditMode, Omission } from '../../contracts-gen/i3';
+import type { BrowserPreview, BrowserTurnAddress, EditMode, Omission, VisibleSkill } from '../../contracts-gen/i3';
 import { browserId, textBytes, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import type { KnownSpace } from './recordBrowser';
+import { activityInstructions, baseInstruction, visibleInstruction } from '../../ui/src/workbench/instructions';
 import { callProject } from './api';
 import { ComposerContext } from './ComposerContext';
 import { composerApi, type ComposerClient } from './composerApi';
@@ -17,7 +18,7 @@ const MODE_LABELS: Record<EditMode, string> = {
 };
 const message = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
-function Preview(props: { value: BrowserPreview; client: ComposerClient; items: ContextItem[]; prompt: string }): JSX.Element {
+function Preview(props: { value: BrowserPreview; client: ComposerClient; items: ContextItem[]; prompt: string; instruction: VisibleSkill | null }): JSX.Element {
   const { outcome, binding } = props.value;
   const names = new Map(props.items.map(item => [item.evidence.id, item.title]));
   const omissions: Omission[] = outcome.status === 'ready' ? outcome.receipt.omissions : outcome.omissions;
@@ -41,6 +42,9 @@ function Preview(props: { value: BrowserPreview; client: ComposerClient; items: 
     </dl>
     {binding.intended_write_folder && !props.client.writeRootEnforced ? <p>This client can write elsewhere.</p> : null}
     <details><summary>Prompt</summary><pre class="wb-compose-text">{props.prompt}</pre></details>
+    {props.instruction ? <details><summary>Outgoing instructions</summary>
+      <pre class="wb-compose-text">{props.instruction.text}</pre>
+    </details> : null}
     {outcome.status === 'blocked' ? <p role="alert">{outcome.reason === 'oversized_pins'
       ? 'Pinned items exceed the attachment budget. Trim or unpin an item to prepare again.'
       : 'The helper blocked this preview · ' + outcome.reason.replaceAll('_', ' ')}</p> : null}
@@ -55,6 +59,10 @@ export function BrowserComposer(props: {
   const { project, items } = props;
   const [conversation] = useState(() => props.conversationId ?? browserId());
   const [prompt, setPrompt] = useState('');
+  const [includeBase, setIncludeBase] = useState(true);
+  const [activity, setActivity] = useState('');
+  const selectedActivity = activityInstructions.find(row => row.name === activity);
+  const instruction = visibleInstruction(includeBase, selectedActivity);
   const [context, setContext] = useState(true);
   const indexes = project.members.filter(member => member.state === 'catalogued' && member.roots.some(root => !root.missing));
   const folders = [...new Set(indexes.flatMap(index => index.roots.filter(root => !root.missing).map(root => root.path)))];
@@ -156,7 +164,7 @@ export function BrowserComposer(props: {
     void action(async () => {
       const selection = projectSelection(project, indexes.map(index => index.id).sort());
       const next = await api.prepare(selection, conversation, browserId(), client, folder, edit, helper.generation,
-        { prompt, context, evidence: items.map(item => item.evidence) }, check);
+        { prompt, context, skill: instruction, evidence: items.map(item => item.evidence) }, check);
       setPreview(next);
     });
   }
@@ -212,34 +220,46 @@ export function BrowserComposer(props: {
     {helper === null ? <p role="status">Start the Workbench helper for this project with <code>{'airkctl workbench open --project ' + project.id}</code>.</p> : null}
     {helper && !helper.clients.length ? <p role="status">No configured client is available from this helper.</p> : null}
     <div class="wb-actions"><button type="button" class="secondary" disabled={busy}
-      onClick={() => setReload(value => value + 1)}>Check helper</button></div>
+      data-help-action="check-helper" onClick={() => setReload(value => value + 1)}>Check helper</button></div>
     <div class="wb-compose-controls">
-      <label>Client<select value={clientId} disabled={busy || inFlight || !helper?.clients.length}
+      <label>Client<select data-help-action="client" value={clientId} disabled={busy || inFlight || !helper?.clients.length}
         onChange={event => choose(helper?.clients.find(candidate => candidate.id === event.currentTarget.value))}>
         <option value="">Choose a client</option>
         {helper?.clients.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.id} · {candidate.version}</option>)}
       </select></label>
-      <label>Editing<select value={edit} disabled={busy || inFlight || !client}
+      <label>Editing<select data-help-action="edit-mode" value={edit} disabled={busy || inFlight || !client}
         onChange={event => { const mode = client?.modes.find(value => value === event.currentTarget.value); if (mode) { setEdit(mode); invalidate(); } }}>
         {client?.modes.map(mode => <option key={mode} value={mode}>{MODE_LABELS[mode]}</option>)}
       </select></label>
-      <label>Working folder<select value={folder} disabled={busy || inFlight}
+      <label>Working folder<select data-help-action="working-folder" value={folder} disabled={busy || inFlight}
         onChange={event => { setFolder(event.currentTarget.value); invalidate(); }}>
         <option value="">Choose a project folder</option>
         {folders.map(path => <option key={path} value={path}>{path}</option>)}
       </select></label>
-      <label>Message<textarea rows={5} value={prompt} disabled={busy || inFlight}
+      <label>Message<textarea data-help-action="message" rows={5} value={prompt} disabled={busy || inFlight}
         onInput={event => { setPrompt(event.currentTarget.value); invalidate(); }} /></label>
       {textBytes(prompt) > 8192 ? <p role="alert">The message exceeds 8,192 bytes.</p> : null}
     </div>
+    <fieldset disabled={busy || inFlight}>
+      <legend>Outgoing instructions</legend>
+      <label class="wb-disclosure"><input type="checkbox" data-help-action="base-instruction"
+        checked={includeBase} onChange={event => { setIncludeBase(event.currentTarget.checked); invalidate(); }} /> Include base instruction</label>
+      {includeBase ? <pre class="wb-compose-text">{baseInstruction}</pre> : null}
+      <label>Activity skill<select data-help-action="activity-skill" value={activity}
+        onChange={event => { setActivity(event.currentTarget.value); invalidate(); }}>
+        <option value="">None</option>
+        {activityInstructions.map(row => <option key={row.name} value={row.name}>{row.name}</option>)}
+      </select></label>
+      {selectedActivity ? <pre class="wb-compose-text">{selectedActivity.text}</pre> : null}
+    </fieldset>
     <ComposerContext enabled={context} disabled={busy || inFlight} items={items}
       onEnabled={value => { setContext(value); invalidate(); }}
       onChange={item => { props.onContext(item); invalidate(); }} />
     <div class="wb-actions">
-      <button type="button" class="secondary" disabled={!ready || busy || inFlight} onClick={prepare}>Preview outgoing turn</button>
-      <button type="button" disabled={preview?.outcome.status !== 'ready' || !ready || busy || inFlight} onClick={send}>Send</button>
+      <button type="button" class="secondary" disabled={!ready || busy || inFlight} data-help-action="prepare-turn" onClick={prepare}>Preview outgoing turn</button>
+      <button type="button" disabled={preview?.outcome.status !== 'ready' || !ready || busy || inFlight} data-help-action="send-turn" onClick={send}>Send</button>
     </div>
-    {preview && client ? <Preview value={preview} client={client} items={items} prompt={prompt} /> : null}
+    {preview && client ? <Preview value={preview} client={client} items={items} prompt={prompt} instruction={instruction} /> : null}
     {problem ? <p role="alert">{problem}</p> : null}
     {address ? <section aria-label="Current turn">
       <h2>Current turn</h2>
@@ -256,12 +276,12 @@ export function BrowserComposer(props: {
           <div class="wb-actions">{permission.options.filter(option => option.choice_id === 'allow' || option.choice_id === 'deny')
             .map(option => <button type="button" key={option.choice_id}
               disabled={busy || !inFlight || submittedPermissions.current.has(permission.permission_id)}
-              onClick={() => answer(permission.permission_id, option.choice_id)}>{option.label}</button>)}</div>
+              data-help-action="answer-permission" onClick={() => answer(permission.permission_id, option.choice_id)}>{option.label}</button>)}</div>
         </div>)}
       </section> : null}
       <div class="wb-actions">
-        <button type="button" class="secondary" disabled={busy} onClick={() => { setHint(''); setObserve(value => value + 1); }}>Check turn status</button>
-        <button type="button" disabled={!inFlight} onClick={stop}>Stop</button>
+        <button type="button" class="secondary" disabled={busy} data-help-action="check-turn" onClick={() => { setHint(''); setObserve(value => value + 1); }}>Check turn status</button>
+        <button type="button" disabled={!inFlight} data-help-action="stop-turn" onClick={stop}>Stop</button>
       </div>
     </section> : null}
   </section>;

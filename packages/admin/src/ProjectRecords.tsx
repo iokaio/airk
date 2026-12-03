@@ -71,14 +71,14 @@ function RecordRow(props: { record: RecordSummary; project: KnownSpace; bookmark
 
   const href = browserPath({ space: project.id, area: 'workbench', view: 'records', record: record.ref.id });
   return <li class="wb-citation">
-    <h3>{bookmarked ? record.title : <a href={href}>{record.title}</a>}</h3>
+    <h3>{bookmarked ? record.title : <a data-help-action="open-record" href={href}>{record.title}</a>}</h3>
     <p>{record.status === 'expired' ? 'Expired' : record.status === 'not_found' ? 'Record unavailable' : 'Saved record'}</p>
     {record.owner ? <p>Owner {record.owner}</p> : null}
     {record.location ? <p class="wb-locator">{record.location}</p> : null}
     {record.citations.length ? <ul aria-label="Citations">{record.citations.map((citation, index) =>
       <li class="wb-locator" key={index}>{citation}</li>)}</ul> : null}
     {record.status === 'found' ? <label class="wb-disclosure">
-      <input type="checkbox" checked={expanded} aria-controls={detailsId}
+      <input data-help-action="record-details" type="checkbox" checked={expanded} aria-controls={detailsId}
         onChange={event => void toggle(event.currentTarget.checked)} /> Show details for {record.title}
     </label> : null}
     <div id={detailsId} hidden={!expanded}>
@@ -161,12 +161,12 @@ export function ProjectRecords(props: { project: KnownSpace; bookmark?: string }
             {RECORD_CLASSES.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
           </select></label>
           <label>Record ID<input value={id} onInput={event => setId(event.currentTarget.value)} autocomplete="off" /></label>
-          <button type="submit" disabled={busy || !members.length || !recordId(id.trim())}>Find record</button>
+          <button data-help-action="find-record" type="submit" disabled={busy || !members.length || !recordId(id.trim())}>Find record</button>
         </form>
       </details>
       <h2>Recently opened</h2>
       <p>Up to {HISTORY_LIMIT} records opened in this browser.</p>
-      <label>Filter recently opened records <input type="search" value={filter}
+      <label>Filter recently opened records <input data-help-action="filter-records" type="search" value={filter}
         onInput={event => setFilter(event.currentTarget.value)} /></label>
     </> : !busy && !problem && visible.length === 0 ? <p>Record list not available yet.</p> : null}
     {busy ? <p role="status">Loading record summaries…</p> : null}

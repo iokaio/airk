@@ -95,6 +95,7 @@ export type ManagementMessage =
     | { readonly type: 'record-settings'; readonly recordClass: string; readonly expectedRevision: string; readonly capture?: string; readonly retention?: string }
     | { readonly type: 'record-disclosure'; readonly enabled: boolean }
     | { readonly type: 'help'; readonly topic: string }
+    | { readonly type: 'open-guides' }
     | { readonly type: 'service-command' }
     | { readonly type: 'copy' | 'save'; readonly selected: readonly string[] };
 
@@ -107,7 +108,7 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
     const row = rec(value);
     if (!row || !Object.keys(row).every(key => ['type', 'screen', 'operation', 'body', 'indexIds', 'projectIds', 'client', 'project',
         'recordClass', 'expectedRevision', 'capture', 'retention', 'enabled', 'topic', 'selected'].includes(key))) return undefined;
-    if (row.type === 'ready' || row.type === 'refresh' || row.type === 'agent-repair' || row.type === 'agent-disconnect' || row.type === 'service-command') return Object.keys(row).length === 1 ? { type: row.type } : undefined;
+    if (row.type === 'ready' || row.type === 'refresh' || row.type === 'agent-repair' || row.type === 'agent-disconnect' || row.type === 'service-command' || row.type === 'open-guides') return Object.keys(row).length === 1 ? { type: row.type } : undefined;
     if (row.type === 'screen') { const screen = screenOf(row.screen); return screen && Object.keys(row).length === 2 ? { type: 'screen', screen } : undefined; }
     if (row.type === 'native') {
         const operation = typeof row.operation === 'string' ? row.operation : '';

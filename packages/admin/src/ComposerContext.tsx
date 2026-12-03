@@ -36,28 +36,28 @@ function ContextRow(props: { item: ContextItem; disabled: boolean; onChange(evid
       <p class="wb-locator"><code>{evidence.origin.publication.token}</code></p>
       <pre class="wb-compose-text">{evidenceText(evidence)}</pre>
       <div class="wb-actions">
-        <button type="button" class="secondary" disabled={disabled} onClick={() => {
+        <button type="button" class="secondary" disabled={disabled} data-help-action="remove-or-restore-item" onClick={() => {
           patch({ removed: !evidence.removed }); setMode(undefined); setProblem('');
         }}>{evidence.removed ? 'Restore item' : 'Remove item'}</button>
         {!evidence.removed ? <>
           <button type="button" class="secondary" disabled={disabled} aria-pressed={evidence.pinned}
-            onClick={() => patch({ pinned: !evidence.pinned })}>{evidence.pinned ? 'Unpin item' : 'Pin item'}</button>
+            data-help-action="pin-item" onClick={() => patch({ pinned: !evidence.pinned })}>{evidence.pinned ? 'Unpin item' : 'Pin item'}</button>
           <button type="button" class="secondary" disabled={disabled} onClick={() => { setMode('trim'); setProblem(''); }}>Trim excerpt</button>
           <button type="button" class="secondary" disabled={disabled} onClick={() => {
             replace(evidenceText(evidence)); setMode('edit'); setProblem('');
           }}>Edit excerpt</button>
           {evidence.edit !== 'original' ? <button type="button" class="secondary" disabled={disabled}
-            onClick={() => { patch({ edit: 'original' }); setMode(undefined); setProblem(''); }}>Restore original text</button> : null}
+            data-help-action="restore-item-text" onClick={() => { patch({ edit: 'original' }); setMode(undefined); setProblem(''); }}>Restore original text</button> : null}
         </> : null}
       </div>
       {mode === 'trim' ? <div class="wb-compose-edit">
         <label>Select the text to keep<textarea ref={original} readOnly rows={6} value={evidence.original_text} /></label>
-        <button type="button" class="secondary" disabled={disabled} onClick={trim}>Keep selected text</button>
+        <button type="button" class="secondary" disabled={disabled} data-help-action="trim-item" onClick={trim}>Keep selected text</button>
       </div> : null}
       {mode === 'edit' ? <div class="wb-compose-edit">
         <label>Edited excerpt<textarea rows={6} value={replacement} disabled={disabled}
           onInput={event => replace(event.currentTarget.value)} /></label>
-        <button type="button" class="secondary" disabled={disabled} onClick={save}>Save excerpt</button>
+        <button type="button" class="secondary" disabled={disabled} data-help-action="edit-item" onClick={save}>Save excerpt</button>
       </div> : null}
       {problem ? <p role="alert">{problem}</p> : null}
     </details>
@@ -70,7 +70,7 @@ export function ComposerContext(props: {
 }): JSX.Element {
   return <section aria-labelledby="wb-context-title">
     <h2 id="wb-context-title">Context</h2>
-    <label class="wb-disclosure"><input type="checkbox" checked={props.enabled} disabled={props.disabled}
+    <label class="wb-disclosure"><input data-help-action="include-context" type="checkbox" checked={props.enabled} disabled={props.disabled}
       onChange={event => props.onEnabled(event.currentTarget.checked)} /> Include context</label>
     {props.enabled ? props.items.length
       ? <ul class="wb-citations">{props.items.map(item => <ContextRow key={item.key} disabled={props.disabled} item={item}

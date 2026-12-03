@@ -786,3 +786,54 @@ fn workbench_record_list_semantic_vectors() {
         }
     }
 }
+
+#[test]
+fn workbench_read_decision_8_matches_private_and_opt_in_without_conversation() {
+    use airk_core::workbench_records::reads::{WorkDisclosureLevel, WorkReadClass, WorkStatus};
+    let fixture: Value = serde_json::from_str(REVIEW_FIXTURE).unwrap();
+    let records = WORK_ROWS
+        .lines()
+        .map(|line| WorkRecord::decode(line.as_bytes()).unwrap())
+        .collect::<Vec<_>>();
+    let evidence = &records[1];
+    let RecordBody::SelectedEvidence { ref source, .. } = evidence.body else {
+        panic!("retained evidence fixture is missing");
+    };
+    let case = cases(&fixture["work"])
+        .iter()
+        .find(|case| case["name"] == "setting_on_evidence")
+        .unwrap();
+    let reference = case["expected"]["result"]["ref"].clone();
+    let request: ReadWork = serde_json::from_value(json!({"ref":reference})).unwrap();
+    let now = case["now_ms"].as_u64().unwrap();
+    let roots = [source.source_root_id];
+    let mut public = WorkDisclosure {
+        index: evidence.index_id,
+        roots: &roots,
+        access: Some(WorkAccess::Loopback {
+            full_text: false,
+            policy_revision: 1,
+        }),
+    };
+    let (status, titles) = project_saved_work(&request, &public, Some(evidence), now);
+    assert_eq!(status, WorkStatus::Found);
+    assert!(titles.unwrap().full_text.is_none());
+    assert_eq!(
+        public.access.unwrap().level(),
+        WorkDisclosureLevel::TitlesOnly
+    );
+
+    public.access = Some(WorkAccess::Loopback {
+        full_text: true,
+        policy_revision: 2,
+    });
+    let enabled = project_saved_work(&request, &public, Some(evidence), now);
+    public.access = Some(WorkAccess::OwnerPrivate);
+    let private = project_saved_work(&request, &public, Some(evidence), now);
+    assert_eq!(private, enabled);
+    assert_eq!(
+        serde_json::to_value(private.1).unwrap(),
+        case["expected"]["result"]["record"]
+    );
+    assert!(serde_json::from_value::<WorkReadClass>(json!("conversation")).is_err());
+}
