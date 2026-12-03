@@ -265,6 +265,7 @@ pub enum MemoryFitRefusal {
     SharedBudgetUnavailable,
     InsufficientSharedMemory,
     InsufficientDiscreteMemory,
+    InsufficientHostMemory,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

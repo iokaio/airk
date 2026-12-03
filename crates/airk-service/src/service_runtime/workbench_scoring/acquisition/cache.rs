@@ -31,6 +31,19 @@ struct Ready {
     source: AcquisitionSource,
 }
 
+#[derive(Debug)]
+pub(super) enum AssetFailure {
+    Canceled,
+    Integrity,
+    Local(anyhow::Error),
+}
+
+impl From<io::Error> for AssetFailure {
+    fn from(error: io::Error) -> Self {
+        Self::Local(error.into())
+    }
+}
+
 pub(super) struct Cache {
     directory: OpenedDirectory,
     path: PathBuf,
@@ -102,11 +115,20 @@ impl Cache {
         Ok(Some(ready.source))
     }
 
-    pub(super) fn clear_ready(&self) -> Result<()> {
-        if let Some(raw) = private_record::read_private_at(&self.directory, READY, LIMIT)? {
-            private_record::remove_private_at(&self.directory, READY, &raw)?;
+    pub(super) fn source_for_recovery(&self) -> Result<Option<AcquisitionSource>> {
+        match self.source() {
+            Ok(source) => Ok(source),
+            Err(_) => {
+                // A corrupt private marker is disposable. Root custody and private
+                // metadata still have to pass the same checks as any cache removal.
+                self.clear_ready()?;
+                Ok(None)
+            }
         }
-        Ok(())
+    }
+
+    pub(super) fn clear_ready(&self) -> Result<()> {
+        self.remove(READY)
     }
 
     pub(super) fn ready(&self, source: AcquisitionSource) -> Result<()> {
@@ -132,8 +154,12 @@ impl Cache {
         Ok(Some(file))
     }
 
-    pub(super) fn verify(&self, asset: &Asset, cancel: &CancellationToken) -> Result<bool> {
-        let Some(file) = self.open_asset(&asset.name)? else {
+    pub(super) fn verify(
+        &self,
+        asset: &Asset,
+        cancel: &CancellationToken,
+    ) -> Result<bool, AssetFailure> {
+        let Some(file) = self.open_asset(&asset.name).map_err(AssetFailure::Local)? else {
             return Ok(false);
         };
         verify_file(file, asset, cancel)?;
@@ -174,13 +200,18 @@ impl Cache {
         stage: &str,
         asset: &Asset,
         cancel: &CancellationToken,
-    ) -> Result<()> {
+    ) -> Result<(), AssetFailure> {
         let file = self
-            .open_asset(stage)?
-            .context("staged scoring asset missing")?;
+            .open_asset(stage)
+            .and_then(|file| file.context("staged scoring asset missing"))
+            .map_err(AssetFailure::Local)?;
         verify_file(file, asset, cancel)?;
+        if cancel.is_cancelled() {
+            return Err(AssetFailure::Canceled);
+        }
         self.directory
-            .publish_file(OsStr::new(stage), OsStr::new(&asset.name), false)?;
+            .publish_file(OsStr::new(stage), OsStr::new(&asset.name), false)
+            .map_err(AssetFailure::Local)?;
         Ok(())
     }
 }
@@ -190,37 +221,42 @@ pub(super) fn copy_pinned(
     asset: &Asset,
     writer: &mut impl Write,
     cancel: &CancellationToken,
-) -> Result<()> {
-    ensure!(
-        file.metadata()?.len() == asset.bytes,
-        "scoring asset length differs"
-    );
+) -> Result<(), AssetFailure> {
+    if cancel.is_cancelled() {
+        return Err(AssetFailure::Canceled);
+    }
+    if file.metadata()?.len() != asset.bytes {
+        return Err(AssetFailure::Integrity);
+    }
     let mut reader = file.take(asset.bytes + 1);
     let mut digest = Sha256::new();
     let mut total = 0_u64;
     let mut buffer = [0; 64 * 1024];
     loop {
-        ensure!(!cancel.is_cancelled(), "scoring acquisition canceled");
+        if cancel.is_cancelled() {
+            return Err(AssetFailure::Canceled);
+        }
         let count = reader.read(&mut buffer)?;
         if count == 0 {
             break;
         }
         total += count as u64;
-        ensure!(
-            total <= asset.bytes,
-            "scoring asset exceeds its pinned length"
-        );
+        if total > asset.bytes {
+            return Err(AssetFailure::Integrity);
+        }
         digest.update(&buffer[..count]);
         writer.write_all(&buffer[..count])?;
     }
-    ensure!(
-        total == asset.bytes && Sha256Digest::from_bytes(digest.finalize().into()) == asset.sha256,
-        "scoring logical asset digest differs"
-    );
+    if cancel.is_cancelled() {
+        return Err(AssetFailure::Canceled);
+    }
+    if total != asset.bytes || Sha256Digest::from_bytes(digest.finalize().into()) != asset.sha256 {
+        return Err(AssetFailure::Integrity);
+    }
     Ok(())
 }
 
-fn verify_file(file: File, asset: &Asset, cancel: &CancellationToken) -> Result<()> {
+fn verify_file(file: File, asset: &Asset, cancel: &CancellationToken) -> Result<(), AssetFailure> {
     copy_pinned(file, asset, &mut io::sink(), cancel)
 }
 #[cfg(test)]
@@ -253,8 +289,11 @@ mod tests {
         incoming.write_all(b"edited")?;
         incoming.sync_all()?;
         drop(incoming);
-        assert!(cache.publish(&stage, &pin, &cancel).is_err());
-        assert!(!cache.verify(&pin, &cancel)?);
+        assert!(matches!(
+            cache.publish(&stage, &pin, &cancel),
+            Err(AssetFailure::Integrity)
+        ));
+        assert_eq!(cache.verify(&pin, &cancel).ok(), Some(false));
         assert_eq!(cache.source()?, None);
         cache.remove(&stage)?;
 
@@ -262,15 +301,30 @@ mod tests {
         incoming.write_all(b"pinned")?;
         incoming.sync_all()?;
         drop(incoming);
-        cache.publish(&stage, &pin, &cancel)?;
-        assert!(cache.verify(&pin, &cancel)?);
+        let canceled = CancellationToken::new();
+        canceled.cancel();
+        assert!(matches!(
+            cache.publish(&stage, &pin, &canceled),
+            Err(AssetFailure::Canceled)
+        ));
+        assert_eq!(cache.verify(&pin, &cancel).ok(), Some(false));
+        cache
+            .publish(&stage, &pin, &cancel)
+            .expect("pinned stage publishes");
+        assert_eq!(cache.verify(&pin, &cancel).ok(), Some(true));
         assert_eq!(cache.source()?, None);
         cache.ready(AcquisitionSource::GithubRelease)?;
         assert_eq!(cache.source()?, Some(AcquisitionSource::GithubRelease));
+        private_record::write_private_at(&cache.directory, READY, b"{", LIMIT, true)?;
+        assert!(cache.source().is_err());
+        assert_eq!(cache.source_for_recovery()?, None);
+        assert_eq!(cache.verify(&pin, &cancel).ok(), Some(true));
+        cache.ready(AcquisitionSource::VerifiedCache)?;
+        assert_eq!(cache.source()?, Some(AcquisitionSource::VerifiedCache));
         cache.clear_ready()?;
         cache.remove(&pin.name)?;
         assert_eq!(cache.source()?, None);
-        assert!(!cache.verify(&pin, &cancel)?);
+        assert_eq!(cache.verify(&pin, &cancel).ok(), Some(false));
         Ok(())
     }
 

@@ -6,12 +6,12 @@ use super::{
     smoke, write_receipt,
 };
 use airk_core::{
-    arbiter::{Asset, AssetRole, CompilerProfile},
+    arbiter::{Asset, AssetRole},
     identity::Sha256Digest,
     workbench_scoring::{AdapterFit, Backend, Limits, Vendor, raw_digest},
 };
 use airk_process::directory::OpenedDirectory;
-use airk_retrieval::arbiter::compiler::{Candidate, focus::compiler_profile};
+use airk_retrieval::arbiter::compiler::{Candidate, focus::workbench_compiler_profile};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
@@ -54,9 +54,8 @@ fn development_assets(path: &Path, sha256: &str) -> Result<AssetSet> {
         })
         .collect();
     let tokenizer = fs::read(path.join("tokenizer.json"))?;
-    let mut descriptor: CompilerProfile = serde_json::from_slice(&compiler_profile(&tokenizer)?)?;
-    descriptor.max_tokens = scorer::WIDTH;
-    AssetSet::admit(path, &roster, Some(&serde_json::to_vec(&descriptor)?))
+    let descriptor = workbench_compiler_profile(&tokenizer)?;
+    AssetSet::admit(path, &roster, Some(&descriptor))
 }
 
 #[test]
@@ -135,7 +134,7 @@ fn measure_dual_provider_qwen_in_resident_test_image() -> Result<()> {
             .collect();
         let maximum = assets.compile(&first.question, &maximum, &limits)?;
         let selection = if cuda {
-            scorer::Selection::Fitted(Backend::Cuda)
+            scorer::Selection::CompareCudaChunks
         } else {
             scorer::Selection::ForceD3d12OnA6000
         };
@@ -151,6 +150,11 @@ fn measure_dual_provider_qwen_in_resident_test_image() -> Result<()> {
                 "maximum_profile_batch":cases_per_batch == 8,
                 "backend":backend,"forced_development":!cuda,
                 "adapter":fit,"logits":observed.logits,
+                "chunk_parity":observed.chunk_parity,
+                "cuda_host_admission":cuda.then(|| serde_json::json!({
+                    "required_peak_bytes":super::batch::MEASURED_CUDA_HOST_BYTES,
+                    "safety_margin_bytes":super::batch::CUDA_HOST_MARGIN_BYTES,
+                })),
                 "tensors":observed.tensors,"prompts":observed.prompts,
                 "limits":limits,
                 "resources":observed.resources,

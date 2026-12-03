@@ -224,6 +224,18 @@ and release. Preserve the existing service/OS headroom.
 | WebGPU discrete memory | 8 GiB usable device memory and 6 GiB available host RAM | 5 GiB device and 4 GiB host |
 | WebGPU integrated/unified memory, including Apple Silicon | 6 GiB usable combined headroom | 4 GiB combined, with at least 2 GiB headroom left throughout |
 
+The RTX A6000 eight-candidate CUDA run measured 12,595,552,256 bytes
+of incremental peak host memory (11.73 GiB). The Windows CUDA qualification
+profile sets `max_peak_host_bytes` to 6,442,450,944 bytes (6 GiB), from the
+Windows CUDA row above. The observer takes the larger of the increase in
+scorer private commit and the loss of available physical RAM. Decisions 36
+and 42 record this overage as a noted gap for unverified scoring. CUDA
+admission compares currently available physical RAM to the observed demand
+plus a 2 GiB safety margin. Insufficient physical RAM returns the typed
+`insufficient_host_memory` reason and leads to ordinary retrieval. The
+6 GiB peak ceiling and 8 GiB floor remain qualification inputs. They do not
+cap runtime use. A signed qualification remains subject to its frozen limits.
+
 Windows shared-memory adapters use WebGPU W4/FP16. The target catalog
 marks them unverified until a native run qualifies the exact adapter,
 driver and provider fit. Under decision 36, unverified profiles use the

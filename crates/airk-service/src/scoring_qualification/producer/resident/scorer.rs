@@ -2,7 +2,7 @@
 //! Run the exact Qwen graph in the service's Windows process.
 
 use super::{
-    batch::{cuda_batch, sequential},
+    batch::{cuda_batch, cuda_host_fit, sequential},
     memory::{Adapter, Snapshot},
 };
 use crate::scoring_qualification::image::HeldFile;
@@ -21,7 +21,7 @@ use ort::{
     },
     logging::LogLevel,
     session::{RunOptions, Session, builder::GraphOptimizationLevel},
-    value::Tensor,
+    value::TensorRef,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -293,6 +293,8 @@ pub(super) struct Resources {
 }
 
 pub(super) struct ArmRun {
+    #[cfg(all(test, feature = "workbench-scoring-smoke"))]
+    pub(super) chunk_parity: Option<ChunkParity>,
     pub(super) logits: Vec<Vec<[f32; 2]>>,
     pub(super) tensors: Vec<Vec<Sha256Digest>>,
     pub(super) prompts: Vec<Vec<Sha256Digest>>,
@@ -327,9 +329,9 @@ fn score_chunk(
     let input = range.start * case.width..range.end * case.width;
     let result = session.run_with_options(
         ort::inputs![
-            "input_ids" => Tensor::from_array((shape, case.ids[input.clone()].to_vec()))?,
-            "attention_mask" => Tensor::from_array((shape, case.mask[input.clone()].to_vec()))?,
-            "position_ids" => Tensor::from_array((shape, case.positions[input].to_vec()))?,
+            "input_ids" => TensorRef::from_array_view((shape, &case.ids[input.clone()]))?,
+            "attention_mask" => TensorRef::from_array_view((shape, &case.mask[input.clone()]))?,
+            "position_ids" => TensorRef::from_array_view((shape, &case.positions[input]))?,
         ],
         options,
     )?;
@@ -344,6 +346,79 @@ fn score_chunk(
         "native Qwen readout shape or finiteness differs"
     );
     Ok(values.as_chunks::<2>().0.to_vec())
+}
+
+#[cfg(all(test, feature = "workbench-scoring-smoke"))]
+#[derive(Serialize)]
+pub(super) struct ChunkParity {
+    split_request_rows: usize,
+    split_request_chunk_rows: usize,
+    maximum_request_rows: usize,
+    maximum_request_chunk_rows: usize,
+    maximum_logit_error: f32,
+    split_logit_error: f32,
+    absolute_logit_tolerance: f32,
+    full_ranking_matches: bool,
+}
+
+#[cfg(all(test, feature = "workbench-scoring-smoke"))]
+fn compare_cuda_chunks(
+    session: &mut Session,
+    maximum: &Prepared,
+    options: &RunOptions,
+    chunk_rows: std::num::NonZeroUsize,
+) -> Result<ChunkParity> {
+    // The two-row request uses identical tensors in one batch and two
+    // one-row calls. The eight-row request compares actual production
+    // chunks against independently requested full pairs, avoiding an
+    // eight-row single call that exceeds the admitted arena.
+    const TOLERANCE: f32 = 0.125;
+    ensure!(maximum.rows() >= 2, "missing CUDA batch parity inputs");
+    let pair = score_chunk(session, maximum, options, 0..2)?;
+    let split = sequential(2, std::num::NonZeroUsize::MIN, |rows| {
+        score_chunk(session, maximum, options, rows)
+    })?;
+    let bounded = score(session, maximum, options, Some(chunk_rows))?;
+    let reference = sequential(
+        maximum.rows(),
+        std::num::NonZeroUsize::new(2).unwrap(),
+        |rows| score_chunk(session, maximum, options, rows),
+    )?;
+    let compare = |actual: &[[f32; 2]], expected: &[[f32; 2]]| -> Result<f32> {
+        ensure!(
+            actual.len() == expected.len(),
+            "CUDA score coverage differs"
+        );
+        let rank = |logits: &[[f32; 2]]| {
+            let difference = |i: usize| f64::from(logits[i][1]) - f64::from(logits[i][0]);
+            let mut order: Vec<_> = (0..logits.len()).collect();
+            order.sort_by(|&a, &b| difference(b).total_cmp(&difference(a)).then(a.cmp(&b)));
+            order
+        };
+        let error = actual
+            .iter()
+            .flatten()
+            .zip(expected.iter().flatten())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f32, f32::max);
+        ensure!(
+            error <= TOLERANCE && rank(actual) == rank(expected),
+            "CUDA split changes scores or ranking: error {error}, expected {expected:?}, actual {actual:?}"
+        );
+        Ok(error)
+    };
+    let split_logit_error = compare(&split, &pair)?;
+    let maximum_logit_error = compare(&bounded, &reference)?;
+    Ok(ChunkParity {
+        split_request_rows: 2,
+        split_request_chunk_rows: 1,
+        maximum_request_rows: maximum.rows(),
+        maximum_request_chunk_rows: chunk_rows.get(),
+        maximum_logit_error,
+        split_logit_error,
+        absolute_logit_tolerance: TOLERANCE,
+        full_ranking_matches: true,
+    })
 }
 
 fn assignments(profile: &Path, expected: &str) -> Result<usize> {
@@ -384,8 +459,11 @@ fn assignments(profile: &Path, expected: &str) -> Result<usize> {
     Ok(count)
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum Selection {
     Fitted(Backend),
+    #[cfg(all(test, feature = "workbench-scoring-smoke"))]
+    CompareCudaChunks,
     #[cfg(all(test, feature = "workbench-scoring-smoke"))]
     ForceD3d12OnA6000,
 }
@@ -403,14 +481,18 @@ pub(super) fn run(
     let (backend, d3d12_index) = match selection {
         Selection::Fitted(backend) => (backend, adapter.ordinal),
         #[cfg(all(test, feature = "workbench-scoring-smoke"))]
+        Selection::CompareCudaChunks => (Backend::Cuda, adapter.ordinal),
+        #[cfg(all(test, feature = "workbench-scoring-smoke"))]
         Selection::ForceD3d12OnA6000 => (Backend::D3d12, 0),
     };
     let before = adapter.snapshot()?;
     if backend == Backend::Cuda {
         ensure!(
-            !fit.unified && before.available_host >= limits.min_free_host_bytes,
+            !fit.unified,
             "native scoring fit refused: InsufficientDiscreteMemory"
         );
+        cuda_host_fit(before.available_host)
+            .map_err(|reason| anyhow::anyhow!("native scoring fit refused: {reason:?}"))?;
     } else {
         limits
             .memory_fit(
@@ -467,6 +549,12 @@ pub(super) fn run(
             .with_memory_pattern(backend != Backend::Cuda)?
             .with_config_entry("session.disable_cpu_ep_fallback", "1")?
             .with_execution_providers([provider.clone().error_on_failure()])?;
+        if backend == Backend::Cuda {
+            // ORT owns each mapped external initializer and drops its scoped staging
+            // tensor after the upload. Keep transient CPU provider buffers out of
+            // the CPU arena so a freed staging allocation is not kept for reuse.
+            builder = builder.with_config_entry("session.enable_cpu_mem_arena", "0")?;
+        }
         if profiled {
             builder = builder.with_profiling(scratch.join(format!("scorer-{trace}")))?;
         }
@@ -518,6 +606,16 @@ pub(super) fn run(
     cancellation.terminate()?;
     let cancelled_native_call = score(&mut session, maximum, &cancellation, chunk_rows).is_err();
 
+    #[cfg(all(test, feature = "workbench-scoring-smoke"))]
+    let chunk_parity = match selection {
+        Selection::CompareCudaChunks => Some(compare_cuda_chunks(
+            &mut session,
+            maximum,
+            &options,
+            chunk_rows.context("CUDA chunk plan absent")?,
+        )?),
+        _ => None,
+    };
     drop(session);
     let assigned = assignments(&trace, name)?;
     let after = adapter.snapshot()?;
@@ -564,6 +662,8 @@ pub(super) fn run(
     );
     assets.recheck()?;
     Ok(ArmRun {
+        #[cfg(all(test, feature = "workbench-scoring-smoke"))]
+        chunk_parity,
         logits,
         tensors,
         prompts,

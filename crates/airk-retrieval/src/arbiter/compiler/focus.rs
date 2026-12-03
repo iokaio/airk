@@ -180,6 +180,20 @@ impl Compiler {
 /// Emit the actual Rust-owned static512 compiler asset for qualification tools.
 #[cfg(any(test, feature = "test-support"))]
 pub fn compiler_profile(tokenizer_bytes: &[u8]) -> Result<Vec<u8>> {
+    let profile = bound_profile(tokenizer_bytes, 512)?;
+    let mut bytes = serde_json::to_vec_pretty(&profile)?;
+    bytes.push(b'\n');
+    Compiler::from_verified(&bytes, tokenizer_bytes)?;
+    Ok(bytes)
+}
+
+/// Emit the exact compiler asset for the Workbench scoring export.
+pub fn workbench_compiler_profile(tokenizer_bytes: &[u8]) -> Result<Vec<u8>> {
+    let profile = bound_profile(tokenizer_bytes, 1024)?;
+    Ok(serde_json::to_vec(&profile)?)
+}
+
+fn bound_profile(tokenizer_bytes: &[u8], max_tokens: usize) -> Result<CompilerProfile> {
     use airk_core::arbiter::{BoundToken, COMPILER_SCHEMA};
     use sha2::{Digest, Sha256};
     let tokenizer = tokenizers::Tokenizer::from_bytes(tokenizer_bytes)
@@ -198,17 +212,14 @@ pub fn compiler_profile(tokenizer_bytes: &[u8]) -> Result<Vec<u8>> {
         schema: COMPILER_SCHEMA.into(),
         recipe: CompilerRecipe::QwenRerankYesNoV1,
         tokenizer: Sha256Digest::from_bytes(Sha256::digest(tokenizer_bytes).into()),
-        max_tokens: 512,
+        max_tokens,
         max_options: 2,
         controls: CONTROLS.into_iter().map(bind).collect::<Result<_>>()?,
         symbols: SYMBOLS.into_iter().map(bind).collect::<Result<_>>()?,
     };
     profile.validate()?;
     validate_profile(&profile)?;
-    let mut bytes = serde_json::to_vec_pretty(&profile)?;
-    bytes.push(b'\n');
-    Compiler::from_verified(&bytes, tokenizer_bytes)?;
-    Ok(bytes)
+    Ok(profile)
 }
 
 #[cfg(test)]

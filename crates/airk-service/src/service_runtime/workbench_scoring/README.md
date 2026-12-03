@@ -17,6 +17,16 @@ checks durable assets and removes interrupted staging. Removal clears
 readiness before deleting the exact profile assets. Ordinary retrieval
 remains available while the model is absent.
 
+For a manual test, copy the intact INT-54 export directory to the test
+machine. Use the CUDA export for a CUDA offer and the WebGPU export for a
+WebGPU offer. Read `airk workbench scoring status` on that machine, then run
+`airk workbench scoring import --expected-revision <revision> --profile-sha256 <offer> <directory>`
+with the reported values. If the export has no compiler file, the service
+reconstructs the exact compiler from the pinned tokenizer and verifies it
+against the embedded profile. The graph, weights, tokenizer and notice must
+match that same profile. A subsequent status reports the result under
+`acquisition`.
+
 The ignored Windows service smoke selector uses one statically linked
 native provider and one pinned local export per private test process. It
 checks the compiler tensors against the frozen independent witness, exercises

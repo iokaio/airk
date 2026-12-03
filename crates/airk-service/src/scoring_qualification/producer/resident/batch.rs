@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CUDA arena planning for the fixed-width Qwen export.
 
+use airk_core::workbench_scoring::MemoryFitRefusal;
 use std::num::NonZeroUsize;
 
 const GIB: u64 = 1 << 30;
@@ -12,6 +13,18 @@ const ROW_BYTES: u64 = 3 * GIB;
 const ARENA_MARGIN: u64 = GIB;
 const DEVICE_MARGIN: u64 = 2 * GIB;
 const MEASURED_ROWS: u64 = 2;
+// Keep measured maximum staging/runtime demand plus OS headroom. The
+// qualification ceiling is a reporting limit, never a runtime RAM cap.
+pub(super) const MEASURED_CUDA_HOST_BYTES: u64 = 12_595_552_256;
+pub(super) const CUDA_HOST_MARGIN_BYTES: u64 = 2 * GIB;
+
+pub(super) fn cuda_host_fit(available_physical: u64) -> Result<(), MemoryFitRefusal> {
+    if available_physical.saturating_sub(CUDA_HOST_MARGIN_BYTES) < MEASURED_CUDA_HOST_BYTES {
+        Err(MemoryFitRefusal::InsufficientHostMemory)
+    } else {
+        Ok(())
+    }
+}
 
 pub(super) struct CudaBatch {
     pub(super) arena: u64,
@@ -53,6 +66,21 @@ mod tests {
         assert_eq!(smaller.rows.get(), 1);
         assert_eq!(smaller.arena, 10 * GIB);
         assert!(cuda_batch(11 * GIB - 1, 12 * GIB).is_none());
+    }
+
+    #[test]
+    fn cuda_fit_uses_live_physical_ram_and_keeps_margin_above_measured_demand() {
+        let required = MEASURED_CUDA_HOST_BYTES + CUDA_HOST_MARGIN_BYTES;
+        assert_eq!(
+            cuda_host_fit(8 << 30),
+            Err(MemoryFitRefusal::InsufficientHostMemory)
+        );
+        assert_eq!(
+            cuda_host_fit(required - 1),
+            Err(MemoryFitRefusal::InsufficientHostMemory)
+        );
+        assert_eq!(cuda_host_fit(required), Ok(()));
+        assert_eq!(cuda_host_fit(32 << 30), Ok(()));
     }
 
     #[test]
