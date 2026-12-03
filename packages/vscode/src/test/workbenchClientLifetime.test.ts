@@ -107,6 +107,7 @@ function fixture(attach=false,storageRoot?:string) {
     const scopeChanged=new Emitter<void>();
     const changed=new Emitter<void>(),configuration=new Emitter<{affectsConfiguration(key:string):boolean}>();
     const created:FakeClient[]=[],messages:unknown[]=[],removed:string[]=[],saved:WorkbenchSession[]=[],exports:Buffer[]=[],opened:Value[]=[];
+    const commands: unknown[][] = [];
     let response:(tool:string,client:FakeClient)=>Promise<{payload:Value}> = async tool=>({payload:{tag:tool}});
     let confirm=()=>Promise.resolve('Delete sessions');
     const store={
@@ -125,7 +126,7 @@ function fixture(attach=false,storageRoot?:string) {
     const stub={env:{clipboard:{writeText:async(value:string)=>{exports.push(Buffer.from(value));}}},EventEmitter:Emitter,ViewColumn:{Active:1},workspace:{
         getConfiguration:()=>({get:(_key:string,fallback:unknown)=>fallback,inspect:()=>({globalValue:native})}),
         onDidChangeConfiguration:configuration.event,fs:{writeFile:async(_uri:unknown,bytes:Uint8Array)=>{exports.push(Buffer.from(bytes));}},
-    },window:{showWarningMessage:()=>confirm(),showSaveDialog:async()=>({fsPath:'/fixture/export.json'})},commands:{executeCommand:async()=>undefined},
+    },window:{showWarningMessage:()=>confirm(),showSaveDialog:async()=>({fsPath:'/fixture/export.json'})},commands:{executeCommand:async(...args:unknown[])=>{commands.push(args);}},
         Uri:{file:(fsPath:string)=>({fsPath}),joinPath:(base:{fsPath:string},...parts:string[])=>({fsPath:[base.fsPath,...parts].join('/')} )}};
     const loader=Module as unknown as {_load:(name:string,...args:any[])=>any},original=loader._load;
     loader._load=function(name:string,...args:any[]){
@@ -155,7 +156,7 @@ function fixture(attach=false,storageRoot?:string) {
         onDidChangeVisibility:visibility.event,onDidDispose:release.event};
     if(attach){provider.resolveWebviewView(view as any);}
     else{void provider.refresh();} // Observe I4 before tests call the selection handler directly.
-    return {provider,state,store,created,messages,removed,saved,exports,opened,
+    return {provider,state,store,created,messages,removed,saved,exports,opened,commands,
         respond:(handler:typeof response)=>{response=handler;},confirm:(handler:typeof confirm)=>{confirm=handler;},
         scope:(identity:string|undefined)=>{scopeIdentity=identity;scopeGeneration++;scopeChanged.fire();},
         specs:()=>specs,replace:(next:LaunchSpec[])=>{specs=next;changed.fire();},
@@ -164,6 +165,22 @@ function fixture(attach=false,storageRoot?:string) {
         visible:(value:boolean)=>{view.visible=value;visibility.fire();},
     };
 }
+
+test('Workbench scope review opens Management while index setup keeps its Explorer entry', async () => {
+    const f = fixture();
+    try {
+        await f.state.select(A);
+        await f.state.message({ type: 'manage' });
+        f.state.session = undefined;
+        await f.state.message({ type: 'manage' });
+        assert.deepEqual(f.commands, [
+            ['airk.management2.workspace'],
+            ['airk.explorer.open', 'indexing/library?focus=workbench-return'],
+        ]);
+    } finally {
+        f.provider.dispose();
+    }
+});
 
 test('host draft updates are session-fenced, inert, coalesced and cannot be rolled back by queued result saves',async()=>{
     const f=fixture(true),gate=deferred<void>();
