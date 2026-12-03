@@ -53,6 +53,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private disposed = false;
     private generation = 0;
     private activeTransport?: AirkctlToolSession;
+    private scoringTimer?: ReturnType<typeof setTimeout>;
+    private scoringObservation = 0;
 
     private selectedSets = new Map<string, readonly string[]>();
     private previewGeneration = 0;
@@ -121,7 +123,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.listeners.push(panel.webview.onDidReceiveMessage(raw => { const message = parseWebviewMessage(raw); if (!message) { this.error('The Workbench request is invalid or exceeds its byte limit.'); return; } void this.receive(message).catch(error => this.error(error instanceof Error ? error.message : String(error))); }),
             panel.onDidDispose(() => {
                 if (this.panel === panel) {
-                    this.panel = undefined; this.generation++; this.feedbackGeneration++; this.cancelRead(); this.evidenceTools.cancel(); this.closeNative();
+                    this.panel = undefined; this.generation++; this.feedbackGeneration++; clearTimeout(this.scoringTimer); this.cancelRead(); this.evidenceTools.cancel(); this.closeNative();
                     this.state = { ...this.state, feedback: { ...this.state.feedback, open: false, form: undefined,
                         review: undefined, consumedReviewId: undefined, duplicateWarningReviewId: undefined,
                         confirmedDuplicateDigest: undefined, result: undefined, busy: false, submitting: false, error: undefined } };
@@ -137,7 +139,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const generation = ++this.generation;
 
         this.cancelPreview();
-        this.state = { ...withQuery(this.state, query, true), generation, searchRead: undefined, sourceOpen: undefined, composer: { ...this.state.composer, revision: this.state.composer.revision + 1, preview: undefined, previewError: undefined } }; this.send();
+        this.state = { ...withQuery(this.state, query, true), generation, scoring: undefined, searchRead: undefined, sourceOpen: undefined, composer: { ...this.state.composer, revision: this.state.composer.revision + 1, preview: undefined, previewError: undefined } }; this.send();
         let transport: AirkctlToolSession | undefined;
         try {
             const { indexes, sets, missing } = await this.workspaceIndexes();
@@ -155,12 +157,29 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const payload = toolBody(observed.observation.response);
             this.deps.host.windowScope.observeSelectedScope?.(payload.selection);
             this.state = { ...projectSearch(payload, indexes, missing, this.state), searchRead: observed.observation }; this.send();
+            void this.refreshScoring(generation);
         } catch (error) {
             if (generation !== this.generation || this.disposed) return;
             this.error(error instanceof Error ? error.message : String(error));
         } finally {
             transport?.close();
             if (this.activeTransport === transport) this.activeTransport = undefined;
+        }
+    }
+
+    private async refreshScoring(generation: number): Promise<void> {
+        clearTimeout(this.scoringTimer);
+        const observation = ++this.scoringObservation;
+        const scope = this.deps.host.windowScope.selectedScopeObservation();
+        if (!scope || !this.panel || !vscode.workspace.isTrusted || generation !== this.generation) return;
+        const status = await vscode.commands.executeCommand<import('../generated/i3').WorkbenchScoringStatus | undefined>('airk.management2.readScoringStatus').then(
+            value => value, () => undefined);
+        if (!this.panel || this.disposed || observation !== this.scoringObservation || generation !== this.generation || !vscode.workspace.isTrusted
+            || this.deps.host.windowScope.selectedScopeObservation()?.selection.scope_identity !== scope.selection.scope_identity) return;
+        this.state = { ...this.state, scoring: status };
+        this.send();
+        if (status?.acquisition?.phase === 'running') {
+            this.scoringTimer = setTimeout(() => { void this.refreshScoring(generation); }, 1000);
         }
     }
 
@@ -286,6 +305,15 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         }
         if (message.type === 'impact.open') {
             await vscode.commands.executeCommand(IMPACT_COMMAND);
+            return;
+        }
+        if (message.type === 'scoring.review') {
+            if (!this.state.initialized || !vscode.workspace.isTrusted || !this.deps.host.windowScope.selectedScopeObservation()) {
+                throw new Error('Select an active Workbench search scope to review local scoring.');
+            }
+            const generation = this.generation;
+            await vscode.commands.executeCommand('airk.management2.reviewSearchScoring');
+            await this.refreshScoring(generation);
             return;
         }
         if (message.type === 'search') { await this.search(message.query); return; }

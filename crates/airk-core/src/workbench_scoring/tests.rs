@@ -114,12 +114,12 @@ fn target_profile_names_and_routes_are_distinct() -> Result<()> {
     let web = profile(Target::WindowsX64, Vendor::Intel);
     assert_eq!(
         win.profile_id,
-        "workbench-qwen3-reranker-4b-cuda-w8-fp16-x86_64-pc-windows-msvc-v1"
+        "workbench-qwen3-reranker-0.6b-cuda-w8-fp16-x86_64-pc-windows-msvc-v1"
     );
     assert_eq!(linux.runtime.backend, Backend::Cuda);
     assert_eq!(
         web.profile_id,
-        "workbench-qwen3-reranker-4b-webgpu-w4-fp16-x86_64-pc-windows-msvc-d3d12-fixture-v1"
+        "workbench-qwen3-reranker-0.6b-webgpu-w4-fp16-x86_64-pc-windows-msvc-d3d12-fixture-v1"
     );
     assert_ne!(win.digest()?, linux.digest()?);
     assert_ne!(win.digest()?, web.digest()?);
@@ -330,5 +330,46 @@ fn windows_shared_memory_routes_to_webgpu_and_preserves_system_headroom() -> Res
     assert!(Catalog::decode(&serde_json::to_vec(&catalog)?).is_ok());
     catalog.unverified_shared_memory = false;
     assert!(Catalog::decode(&serde_json::to_vec(&catalog)?).is_ok());
+    Ok(())
+}
+
+#[test]
+fn cpu_scoring_has_an_independent_host_only_budget() -> Result<()> {
+    let target = Target::WindowsX64;
+    let mut cpu = profile(target, Vendor::Other);
+    cpu.fit = AdapterFit::cpu();
+    cpu.runtime.backend = Backend::Cpu;
+    cpu.profile_id =
+        "workbench-qwen3-reranker-0.6b-cpu-w4-fp32-x86_64-pc-windows-msvc-cpu-x86-64-v1".into();
+    cpu.limits.min_free_device_bytes = 0;
+    cpu.limits.max_peak_device_bytes = 0;
+    cpu.limits.min_free_host_bytes = 4 << 30;
+    cpu.limits.max_peak_host_bytes = 2 << 30;
+    cpu.validate()?;
+    assert_eq!(cpu.fit.memory_class(), MemoryClass::Host);
+    assert_eq!(
+        cpu.limits.memory_fit(MemoryClass::Host, 0, 4 << 30, None),
+        Ok(())
+    );
+    assert_eq!(
+        cpu.limits
+            .memory_fit(MemoryClass::Host, u64::MAX, (4 << 30) - 1, None),
+        Err(MemoryFitRefusal::InsufficientHostMemory)
+    );
+    Ok(())
+}
+
+#[test]
+fn pinned_a6000_d3d12_comparison_row_keeps_cuda_selection() -> Result<()> {
+    let target = Target::WindowsX64;
+    let mut row = profile(target, Vendor::Intel);
+    row.fit.vendor = Vendor::Nvidia;
+    row.fit.class = "rtx-a6000-d3d12".into();
+    row.profile_id = "workbench-qwen3-reranker-0.6b-webgpu-w4-fp16-x86_64-pc-windows-msvc-d3d12-rtx-a6000-d3d12-v1".into();
+    row.validate()?;
+    assert_eq!(row.fit.backend(target), Backend::Cuda);
+    row.fit.class = "unreviewed".into();
+    row.profile_id = Profile::id(target, Backend::D3d12, "unreviewed");
+    assert!(row.validate().is_err());
     Ok(())
 }

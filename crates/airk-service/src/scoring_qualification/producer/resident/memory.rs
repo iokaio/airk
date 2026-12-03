@@ -163,13 +163,21 @@ pub(super) struct Snapshot {
 }
 
 pub(crate) struct Adapter {
-    interface: Com,
+    interface: Option<Com>,
     pub(super) ordinal: i32,
     pub(super) fit: AdapterFit,
 }
 
 impl Adapter {
     pub(crate) fn open(expected: &AdapterFit) -> Result<Self> {
+        if expected.memory_class() == MemoryClass::Host {
+            ensure!(*expected == AdapterFit::cpu(), "invalid host scoring fit");
+            return Ok(Self {
+                interface: None,
+                ordinal: 0,
+                fit: expected.clone(),
+            });
+        }
         let mut pointer = std::ptr::null_mut();
         // SAFETY: writes an IDXGIFactory1 pointer for this interface IID.
         let factory = Com::new(
@@ -261,7 +269,7 @@ impl Adapter {
             query(adapter.raw(), &ADAPTER_THREE, &mut budget)
         };
         Ok(Self {
-            interface: Com::new(status, budget, "DXGI memory budget interface")?,
+            interface: Some(Com::new(status, budget, "DXGI memory budget interface")?),
             ordinal: ordinal as i32,
             fit: expected.clone(),
         })
@@ -270,6 +278,9 @@ impl Adapter {
     pub(super) fn snapshot(&self) -> Result<Snapshot> {
         let query = |segment| {
             let mut memory = VideoBudget::default();
+            let Some(interface) = &self.interface else {
+                return Ok(memory);
+            };
             // SAFETY: IDXGIAdapter3::QueryVideoMemoryInfo is slot 14, and
             // DXGI_QUERY_VIDEO_MEMORY_INFO has four unsigned 64-bit fields.
             let status = unsafe {
@@ -278,8 +289,8 @@ impl Adapter {
                     u32,
                     i32,
                     *mut VideoBudget,
-                ) -> i32 = std::mem::transmute(self.interface.slot(14));
-                observe(self.interface.raw(), 0, segment, &mut memory)
+                ) -> i32 = std::mem::transmute(interface.slot(14));
+                observe(interface.raw(), 0, segment, &mut memory)
             };
             ensure!(status >= 0, "GPU segment budget unavailable ({status:#x})");
             Ok(memory)
@@ -288,7 +299,7 @@ impl Adapter {
         let nonlocal = query(1)?;
         let (dedicated, shared) = match self.fit.memory_class() {
             MemoryClass::Shared => (VideoBudget::default(), local),
-            MemoryClass::Discrete => (local, nonlocal),
+            MemoryClass::Discrete | MemoryClass::Host => (local, nonlocal),
         };
         let mut status = MEMORYSTATUSEX {
             dwLength: size_of::<MEMORYSTATUSEX>() as u32,

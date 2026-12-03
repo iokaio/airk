@@ -499,6 +499,11 @@ pub(crate) enum RecordsCommand {
 
 #[derive(Subcommand)]
 pub(crate) enum SettingsCommand {
+    /// Review and change local reranking or screen-context scoring.
+    Scoring {
+        #[command(subcommand)]
+        action: ScoringCommand,
+    },
     /// Show the global settings document and its revision.
     Show,
     /// Set the limit for child starts per turn on the owner channel.
@@ -545,6 +550,24 @@ pub(crate) struct ScoringBinding {
 
 #[derive(Subcommand)]
 pub(crate) enum ScoringCommand {
+    /// Review the exact profile and confirm or cancel the download.
+    On {
+        #[arg(long)]
+        screen_context: bool,
+    },
+    /// Turn scoring off and review optional cache removal.
+    Off {
+        #[arg(long)]
+        screen_context: bool,
+    },
+    /// Submit the exact download already confirmed by the owner interface.
+    #[command(hide = true)]
+    Enable {
+        #[command(flatten)]
+        binding: ScoringBinding,
+        #[arg(long)]
+        screen_context: bool,
+    },
     /// Show enabled settings, local availability and ordinary retrieval.
     Status,
     /// Request an explicit model download for the offered profile.
@@ -564,14 +587,28 @@ pub(crate) enum ScoringCommand {
     Remove(ScoringBinding),
 }
 
-impl From<ScoringCommand> for airk_core::workbench_scoring::Request {
-    fn from(action: ScoringCommand) -> Self {
-        match action {
-            ScoringCommand::Status => Self::Status,
+impl ScoringCommand {
+    pub(crate) fn request(self) -> Option<airk_core::workbench_scoring::Request> {
+        use airk_core::workbench_scoring::{Request, ScoringUse};
+        Some(match self {
+            Self::On { .. } | Self::Off { .. } => return None,
+            Self::Enable {
+                binding,
+                screen_context,
+            } => Request::Enable {
+                expected_revision: binding.expected_revision,
+                profile_sha256: binding.profile_sha256,
+                purpose: if screen_context {
+                    ScoringUse::ScreenContext
+                } else {
+                    ScoringUse::Search
+                },
+            },
+            ScoringCommand::Status => Request::Status,
             ScoringCommand::Provision(ScoringBinding {
                 expected_revision,
                 profile_sha256,
-            }) => Self::Provision {
+            }) => Request::Provision {
                 expected_revision,
                 profile_sha256,
             },
@@ -582,7 +619,7 @@ impl From<ScoringCommand> for airk_core::workbench_scoring::Request {
                         profile_sha256,
                     },
                 directory,
-            } => Self::Import {
+            } => Request::Import {
                 expected_revision,
                 profile_sha256,
                 directory,
@@ -590,25 +627,25 @@ impl From<ScoringCommand> for airk_core::workbench_scoring::Request {
             ScoringCommand::Cancel(ScoringBinding {
                 expected_revision,
                 profile_sha256,
-            }) => Self::Cancel {
+            }) => Request::Cancel {
                 expected_revision,
                 profile_sha256,
             },
             ScoringCommand::Recover(ScoringBinding {
                 expected_revision,
                 profile_sha256,
-            }) => Self::Recover {
+            }) => Request::Recover {
                 expected_revision,
                 profile_sha256,
             },
             ScoringCommand::Remove(ScoringBinding {
                 expected_revision,
                 profile_sha256,
-            }) => Self::Remove {
+            }) => Request::Remove {
                 expected_revision,
                 profile_sha256,
             },
-        }
+        })
     }
 }
 

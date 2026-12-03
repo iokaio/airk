@@ -80,6 +80,14 @@ fn status(
 }
 
 impl Owner {
+    pub(in crate::service_runtime) fn cancel_active(&self) {
+        if let Ok(state) = self.state.lock()
+            && let Some(active) = &state.active
+        {
+            active.cancel.cancel();
+        }
+    }
+
     pub(super) fn busy(&self) -> bool {
         self.state.lock().is_ok_and(|state| {
             state

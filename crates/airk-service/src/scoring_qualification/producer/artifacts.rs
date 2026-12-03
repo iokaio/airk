@@ -25,7 +25,7 @@ const SCORING_RUNTIME: &str = "runtime/scoring-runtime.json";
 const SIGNER_POLICY: &str = include_str!("../../../../../scripts/signing-identity.json");
 const COMPILER_LOCK: &[u8] = include_bytes!("../../../../../Cargo.lock");
 const SOURCE_LOCK: &str =
-    include_str!("../../../../../scripts/workbench-scoring/qwen-source-lock.json");
+    include_str!("../../../../../scripts/workbench-scoring/qwen-06b-source-lock.json");
 const STATIC_ORT_LOCK: &[u8] =
     include_bytes!("../../../../../scripts/static-onnx-runtime-lock.json");
 const EXPORTER: &[u8] = include_bytes!("../../../../../scripts/workbench-scoring/export_qwen.py");
@@ -408,10 +408,35 @@ struct SourceLock {
     files: Vec<SourceFile>,
 }
 
+fn accepted_exporter(provider: Backend) -> Result<[ExportFile; 2]> {
+    let graph = if provider == Backend::Cpu {
+        (GRAPH_BUILDER.len() as u64, raw_digest(GRAPH_BUILDER))
+    } else {
+        // The verified CUDA and WebGPU exports precede the CPU-only padding trim.
+        (
+            11_293,
+            "a43f7793cfcb1ead0d03d2b1d8d9062213182a875c01cf2478919f68ffcd9a10".parse()?,
+        )
+    };
+    Ok([
+        ExportFile {
+            file: "export_qwen.py".into(),
+            bytes: EXPORTER.len() as u64,
+            sha256: raw_digest(EXPORTER),
+        },
+        ExportFile {
+            file: "qwen_graph.py".into(),
+            bytes: graph.0,
+            sha256: graph.1,
+        },
+    ])
+}
+
 pub(super) fn verify_export(bytes: &[u8], profile: &Profile) -> Result<()> {
     let report: ExportReceipt = serde_json::from_slice(bytes)?;
     let source: SourceLock = serde_json::from_str(SOURCE_LOCK)?;
     let (backend, bits) = match profile.runtime.backend {
+        Backend::Cpu => ("cpu", 4),
         Backend::Cuda => ("cuda", 8),
         Backend::D3d12 => ("webgpu", 4),
         _ => anyhow::bail!("unsupported Windows scoring provider"),
@@ -430,7 +455,7 @@ pub(super) fn verify_export(bytes: &[u8], profile: &Profile) -> Result<()> {
             && report.prompt_sha256.suffix
                 == "5ca215121bd0820099042d7d3949d5b77533e17ad13bb8e6104d37029e7ea54d".parse()?
             && report.block == 32
-            && report.quantized_parameters == 3_633_315_840
+            && report.quantized_parameters == 440_401_920
             && report.opset == 21
             && report.nodes > 0
             && report.graph_initializers > 0
@@ -444,21 +469,8 @@ pub(super) fn verify_export(bytes: &[u8], profile: &Profile) -> Result<()> {
             && report.elapsed_seconds >= 0.0,
         "export differs from the pinned checkpoint, prompt or quantized graph recipe"
     );
-    let exporter = [
-        ("export_qwen.py", EXPORTER),
-        ("qwen_graph.py", GRAPH_BUILDER),
-    ];
     ensure!(
-        report.exporter.len() == exporter.len()
-            && report
-                .exporter
-                .iter()
-                .zip(exporter)
-                .all(|(row, (name, file))| {
-                    row.file == name
-                        && row.bytes == file.len() as u64
-                        && row.sha256 == raw_digest(file)
-                })
+        report.exporter == accepted_exporter(profile.runtime.backend)?
             && profile.exporter_sha256 == raw_digest(&serde_json::to_vec(&report.exporter)?),
         "exporter implementation differs from profile and receipt"
     );
@@ -484,6 +496,7 @@ pub(super) fn verify_export(bytes: &[u8], profile: &Profile) -> Result<()> {
             && names.contains("model.onnx")
             && names.contains("tokenizer.json")
             && names.contains("LICENSE")
+            && names.contains("QWEN-ATTRIBUTION.txt")
             && names.iter().any(|name| name.starts_with("weights-"))
             && profile.assets.len() == names.len() + 1
             && profile
@@ -498,7 +511,7 @@ pub(super) fn verify_export(bytes: &[u8], profile: &Profile) -> Result<()> {
         let role = match file.file.as_str() {
             "model.onnx" => AssetRole::Model,
             "tokenizer.json" => AssetRole::Tokenizer,
-            "LICENSE" => AssetRole::Notice,
+            "LICENSE" | "QWEN-ATTRIBUTION.txt" => AssetRole::Notice,
             name if name
                 .strip_prefix("weights-")
                 .and_then(|s| s.strip_suffix(".bin"))
@@ -521,10 +534,7 @@ pub(super) fn verify_export(bytes: &[u8], profile: &Profile) -> Result<()> {
 }
 
 pub(super) fn verify_release_parts(catalog: &Catalog) -> Result<()> {
-    let release = format!(
-        "https://github.com/iokaio/airk/releases/download/{}/",
-        catalog.release_tag
-    );
+    const RELEASE: &str = "https://github.com/iokaio/airk/releases/download/scoring-models-wb2-r1/";
     let mut seen_urls = BTreeMap::new();
     for part in catalog
         .profiles
@@ -534,7 +544,7 @@ pub(super) fn verify_release_parts(catalog: &Catalog) -> Result<()> {
     {
         ensure!(
             primary_part(&part.url)
-                && matches!(part.backup_urls.as_slice(), [backup] if release_part(backup, &release)),
+                && matches!(part.backup_urls.as_slice(), [backup] if release_part(backup, RELEASE)),
             "scoring part requires the reviewed Hugging Face primary and matching release backup"
         );
         let pin = (part.bytes, part.sha256);
@@ -610,22 +620,14 @@ mod tests {
             .unwrap()
             .asset
             .name = "weights-00.bin".into();
-        let exporter = [
-            ("export_qwen.py", EXPORTER),
-            ("qwen_graph.py", GRAPH_BUILDER),
-        ]
-        .map(|(file, bytes)| ExportFile {
-            file: file.into(),
-            bytes: bytes.len() as u64,
-            sha256: raw_digest(bytes),
-        });
+        let exporter = accepted_exporter(Backend::Cuda)?;
         profile.exporter_sha256 = raw_digest(&serde_json::to_vec(&exporter)?);
         let outputs: Vec<_> = profile.assets.iter().filter(|row| row.asset.role != AssetRole::Compiler)
             .map(|row| json!({"file":row.asset.name,"bytes":row.asset.bytes,"sha256":row.asset.sha256})).collect();
         let source: Value = serde_json::from_str(SOURCE_LOCK)?;
         let receipt = json!({
             "publisher":PUBLISHER,"revision":SOURCE_REVISION,
-            "backend":"cuda","bits":8,"block":32,"quantized_parameters":3_633_315_840_u64,
+            "backend":"cuda","bits":8,"block":32,"quantized_parameters":440_401_920_u64,
             "opset":21,"nodes":400,"graph_initializers":200,"elapsed_seconds":1.0,
             "source_roster_sha256":raw_digest(SOURCE_LOCK.as_bytes()),
             "source_pins":source["files"],"exporter":exporter,"outputs":outputs,

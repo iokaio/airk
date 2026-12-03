@@ -1,7 +1,7 @@
 # Workbench v2 local Qwen scoring contract proposal
 
 **WB-4-SCORING, step 1.** The resident service owns optional
-Qwen3-Reranker-4B scoring for reranking human search results and selecting
+Qwen3-Reranker-0.6B scoring for reranking human search results and selecting
 screen context. Decisions 23 and 30 assign CUDA to discrete NVIDIA adapters on Windows and to NVIDIA on Linux x64,
 and WebGPU to the other supported GPU scenarios. Each route has its own native
 profile. The service loads at most one instance. Both settings start off. Ordinary search and context remain available
@@ -12,55 +12,37 @@ throughout the cutover. The proposed identities and numerical limits below
 require recorded contract review before implementation. [Decisions 12, 13, 18–21, 23 and 30](decisions.md) · [Phase 4 and 5 plan](implementation-plan.md) ·
 [Phase 0 build baseline](phase0/build-baseline.md)
 
+## Decision 49 opt-in
+
+Scoring starts off for every target. A fresh install downloads no scoring
+model. The owner reviews the selected profile, exact catalog bytes, GPU
+use and detected adapter before choosing Download or Cancel. Confirmation
+on the authenticated owner channel binds the offer and settings revision.
+Cancel leaves settings and the network untouched. Browser status can show
+the offer and download progress. Model availability and the opt-in do not
+depend on verification. Ordinary Search stays available during downloads.
+Disable returns ordinary results and leaves cache removal as a separate choice.
+
 ## Target scoring profiles
 
-Use the Qwen-published `Qwen/Qwen3-Reranker-4B` checkpoint at
-`22e683669bc0f0bd69640a1354a6d0aebcfeede5`. It is the checkpoint pinned by the
-prior 8-bit/FP16 research, which supplies source identity and a reference
-recipe. Workbench requires fresh task, target and installed-image evidence.
-The model card declares Apache-2.0. Record reviewed redistribution rights and
-exact SHA-256 and byte lengths for the applicable license and notices, including
-the export and redistributed runtime. [Pinned publisher files](https://huggingface.co/Qwen/Qwen3-Reranker-4B/tree/22e683669bc0f0bd69640a1354a6d0aebcfeede5) ·
-[Publisher metadata](https://huggingface.co/api/models/Qwen/Qwen3-Reranker-4B/tree/22e683669bc0f0bd69640a1354a6d0aebcfeede5) ·
-[Maintained reference pin set](../../scripts/arbiter-answer-eval/qwen_replay_conformance.py) ·
-[Working weight and compute choice](../arbiter/retrieval-strategy-combined.md)
+Decision 48 selects the Qwen-published [Qwen3-Reranker-0.6B checkpoint](https://huggingface.co/Qwen/Qwen3-Reranker-0.6B/tree/e61197ed45024b0ed8a2d74b80b4d909f1255473)
+at e61197ed45024b0ed8a2d74b80b4d909f1255473. The original weights file is
+1,191,588,280 bytes and has raw SHA-256
+27cd75a405b9c1b46b59abfd88aaa209e6fed2a1972cde9b70e7659537c5e65b.
+The nine authenticated export inputs include that single weights file, the
+tokenizer JSON, six small checkpoint files and the Apache-2.0 license. Six
+additional publisher metadata files establish provenance. The source lock gives
+raw SHA-256 and byte lengths for every file and Git blob IDs for the publisher
+Git files. The maintained attribution travels with each export.
+[Source lock](../../scripts/workbench-scoring/qwen-06b-source-lock.json)
 
-| Publisher file | Bytes | Raw SHA-256 |
-| --- | ---: | --- |
-| `model-00001-of-00002.safetensors` | 4,058,781,760 | `cf2e87cbf71fa628961532232e04dd6c19702a0a057f5e2aff95ea1aca4fd488` |
-| `model-00002-of-00002.safetensors` | 3,984,833,200 | `78946d22b7f6456ea7a5358dbdf3982de36c5bac1f166a5fd58e18e31db8048a` |
-| `tokenizer.json` | 11,422,654 | `aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4` |
+Before export or reference work, authenticate the files locally and offline.
+The exporter records the roster digest, tokenizer, prompt wrapper, script
+digests and complete output closure. Decision 47 authorizes publication of
+the 0.6B parts. The 4B research files stay on disk for a possible future profile.
+The release catalog only admits the 0.6B publisher, source and profile identities.
 
-| Small checkpoint file | Bytes | Publisher Git blob ID |
-| --- | ---: | --- |
-| `config.json` | 727 | `b0d564fb244100a8bbcb6499da05485440bae0d2` |
-| `generation_config.json` | 214 | `e4f1d3193e99a3e5d7047edf56e93a6e933fa31b` |
-| `tokenizer_config.json` | 9,706 | `7345216a0785dc7086e8c245b2a9d3896ce2b756` |
-| `special_tokens_map.json` | 613 | `ac23c0aaa2434523c494330aeb79c58395378103` |
-| `vocab.json` | 2,776,833 | `4783fe10ac3adce15ac8f358ef5462739852c569` |
-| `merges.txt` | 1,671,853 | `31349551d90c7606f325fe0f11bbb8bd5fa0d7c7` |
-| `chat_template.jinja` | 741 | `63b97f268a9ddb9c6b34e6d7d8ef531d1fee9cf4` |
-| `model.safetensors.index.json` | 32,819 | `c8dc285661c390e68d4864b34cbe7ec6f755b776` |
 
-The checkpoint comprises those eight small files, the two shards and
-`tokenizer.json`. The pinned model tree lists no `LICENSE` file. Include a
-twelfth input named `LICENSE` from the maintained
-Apache-2.0 text (11,357 bytes, SHA-256
-`c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4`).
-Retain the pinned Qwen model card's license declaration and the reviewed
-attribution and redistribution evidence alongside the receipt. The license
-text and rights evidence have distinct pins. [Apache-2.0 text](../../LICENSE) ·
-[Pinned Qwen model card](https://huggingface.co/Qwen/Qwen3-Reranker-4B/blob/22e683669bc0f0bd69640a1354a6d0aebcfeede5/README.md)
-
-Before reference work or export, authenticate every input from held local files
-offline. A reviewed source roster binds the publisher/revision, exact names,
-raw SHA-256 and byte lengths. Check the eight small files against the publisher
-Git blob IDs as well, and check the shards and tokenizer against their publisher
-LFS SHA-256 pins. Record all 12 observed raw digests and lengths, plus the
-reviewed source-roster digest and license/notice pins, in the export receipt.
-Fail on missing, unexpected or substituted inputs and keep network and alternate
-checkpoint lookup disabled. The reviewed raw SHA-256 pins for the eight small
-files must be established from authenticated bytes before admission.
 Bind the served tokenizer to the exact publisher JSON and the native
 `tokenizers` 0.23.2 build. Preserve the existing archive/part limits, including
 1 GiB per part and up to 16 parts per logical asset. Source checkpoint shards
@@ -87,8 +69,10 @@ target profile.
 
 | Route | Profile ID pattern | Runtime and execution provider |
 | --- | --- | --- |
-| Windows x64 and Linux x64 on NVIDIA | `workbench-qwen3-reranker-4b-cuda-w8-fp16-<target>-v1` | Statically pinned ONNX Runtime 1.30.0 with the native CUDA execution provider and Rust `ort` 2.0.0-rc.10. Pin the respective Windows or Linux CUDA toolchain, provider and driver/compute fit. |
-| Every other supported GPU scenario, including Apple Silicon and Intel macOS, Windows or Linux Radeon, Intel and other GPU vendors | `workbench-qwen3-reranker-4b-webgpu-w4-fp16-<target>-<backend>-<adapter-class>-v1` | Propose the in-process, statically built ONNX Runtime 1.30.0 native WebGPU execution provider with Dawn, using Metal on macOS, Direct3D 12 on Windows and Vulkan on Linux. |
+| Windows x64 and Linux x64 on NVIDIA | `workbench-qwen3-reranker-0.6b-cuda-w8-fp16-<target>-v1` | Statically pinned ONNX Runtime 1.30.0 with the native CUDA execution provider and Rust `ort` 2.0.0-rc.10. Pin the respective Windows or Linux CUDA toolchain, provider and driver/compute fit. |
+| Every other supported GPU scenario, including Apple Silicon and Intel macOS, Windows or Linux Radeon, Intel and other GPU vendors | `workbench-qwen3-reranker-0.6b-webgpu-w4-fp16-<target>-<backend>-<adapter-class>-v1` | Propose the in-process, statically built ONNX Runtime 1.30.0 native WebGPU execution provider with Dawn, using Metal on macOS, Direct3D 12 on Windows and Vulkan on Linux. |
+
+| Host CPU fallback | workbench-qwen3-reranker-0.6b-cpu-w4-fp32-<target>-cpu-x86-64-v1 | Native ONNX Runtime CPU provider. Block-32 Int4 MatMulNBits weights, FP32 operands and activations, and the same float32 two-logit output. The CPU graph, asset pins and fit are independent. |
 
 Use the full Rust target triple for `<target>`. Core owns the finite
 adapter-class and backend labels that appear in each release. Windows and
@@ -148,7 +132,7 @@ softmax. Preserve ordinary rank on exact ties.
 Reject malformed output, size violations or nonfinite scores for the entire
 optional result. Score communicates relative relevance. The graph emits no
 text or suggested operation. [Native compiler contract](../../crates/airk-retrieval/src/arbiter/compiler/CONTRACT.md) ·
-[Publisher readout](https://huggingface.co/Qwen/Qwen3-Reranker-4B/blob/22e683669bc0f0bd69640a1354a6d0aebcfeede5/README.md)
+[Publisher readout](https://huggingface.co/Qwen/Qwen3-Reranker-0.6B/blob/e61197ed45024b0ed8a2d74b80b4d909f1255473/README.md)
 
 Pin the exact UTF-8 wrapper components before export or reference comparison.
 The prefix SHA-256 is
@@ -212,29 +196,23 @@ A lost device, expired row or changed fit yields ordinary results, subject to
 canonical read liveness. Settle the old instance and its reservation before
 admitting a different profile. Never load a second target in parallel.
 
-The following are proposed starting admission floors and measured peak
-ceilings for qualification. Freeze exact byte limits in each profile's
-operating policy. Include initialization, provider staging, bounded workloads
-and release. Preserve the existing service/OS headroom.
+The initial fit limits apply to the 0.6B exports. Native measurements are
+required before claiming a qualified fit.
 
-| Target memory class | Minimum observed free before reservation | Maximum incremental scorer peak |
+| Target memory class | Minimum available before reservation | Incremental peak budget |
 | --- | --- | --- |
-| Windows x64 NVIDIA CUDA | 16 GiB usable device memory and 8 GiB available host RAM | 12 GiB device and 6 GiB host |
-| Linux x64 NVIDIA CUDA | 16 GiB usable device memory and 8 GiB available host RAM | 12 GiB device and 6 GiB host, measured independently on Linux |
-| WebGPU discrete memory | 8 GiB usable device memory and 6 GiB available host RAM | 5 GiB device and 4 GiB host |
-| WebGPU integrated/unified memory, including Apple Silicon | 6 GiB usable combined headroom | 4 GiB combined, with at least 2 GiB headroom left throughout |
+| NVIDIA CUDA | 6 GiB dedicated device memory and 4 GiB host RAM | 5 GiB device and 3 GiB host |
+| WebGPU discrete | 4 GiB dedicated device memory and 4 GiB host RAM | 3 GiB device and 3 GiB host |
+| WebGPU integrated or unified | 5 GiB in the lower of the adapter budget and live host RAM | 3 GiB combined and at least 2 GiB headroom |
+| CPU | 4 GiB host RAM | 2 GiB host and at least 2 GiB headroom |
 
-The RTX A6000 eight-candidate CUDA run measured 12,595,552,256 bytes
-of incremental peak host memory (11.73 GiB). The Windows CUDA qualification
-profile sets `max_peak_host_bytes` to 6,442,450,944 bytes (6 GiB), from the
-Windows CUDA row above. The observer takes the larger of the increase in
-scorer private commit and the loss of available physical RAM. Decisions 36
-and 42 record this overage as a noted gap for unverified scoring. CUDA
-admission compares currently available physical RAM to the observed demand
-plus a 2 GiB safety margin. Insufficient physical RAM returns the typed
-`insufficient_host_memory` reason and leads to ordinary retrieval. The
-6 GiB peak ceiling and 8 GiB floor remain qualification inputs. They do not
-cap runtime use. A signed qualification remains subject to its frozen limits.
+Decision 42 still requires live physical RAM to cover the admitted CUDA
+working set plus a 2 GiB safety margin. CUDA keeps separate arena and
+device headroom and splits batches into sequential chunks when needed.
+CPU admission uses live host RAM and the same safety margin. Fit failures
+retain the typed reason and the full ordinary results. The historical
+4B peak of 11.73 GiB is evidence only for that checkpoint.
+
 
 Windows shared-memory adapters use WebGPU W4/FP16. The target catalog
 marks them unverified until a native run qualifies the exact adapter,
@@ -259,13 +237,10 @@ the independently measured full asset, staging and cache closure before any
 acquisition. The common approved query, token, concurrency and elapsed limits
 continue to apply to every row. Freeze and qualify any narrower row limits.
 
-The CPU has no approved execution profile for these GPU-assigned graphs or
-evidence for equivalent provider math and resource bounds. Where CUDA or
-WebGPU is unavailable, unqualified, disabled or out of fit, plain search and
-ordinary screen context are the fallback. Bundled MiniLM retains its existing
-retrieval role. [Decision 23](decisions.md) ·
-[Supported service matrix](phase0/build-baseline.md#targets-signing-and-phase-6-windows-location) ·
-[Existing native resource policy](../../crates/airk-core/src/arbiter/resource_policy/CONTRACT.md)
+Offer the authenticated CPU profile if GPU use is off or no GPU route
+matches the hardware. CPU uses the same resident and single-model allowance.
+GPU providers still forbid implicit CPU execution. A matching GPU attempt
+that fails fit or execution falls back to the ordinary results for that read.
 
 ## Native reads, settings and lifetime
 

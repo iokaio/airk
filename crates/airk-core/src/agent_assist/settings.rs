@@ -682,6 +682,15 @@ pub struct SettingsApply {
 }
 
 impl SettingsApply {
+    pub fn enables_workbench_scoring(&self) -> bool {
+        self.changes.iter().any(|change| {
+            matches!(
+                change.key.as_str(),
+                crate::workbench_scoring::SEARCH_KEY | crate::workbench_scoring::CONTEXT_KEY
+            ) && change.value.as_ref().and_then(Value::as_bool) == Some(true)
+        })
+    }
+
     pub fn changes_workbench_scoring(&self) -> bool {
         (self.section.is_empty() && self.restore_all)
             || self.changes.iter().any(|change| {

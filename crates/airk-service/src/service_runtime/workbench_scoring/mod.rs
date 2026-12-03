@@ -45,10 +45,21 @@ impl Route {
     }
 }
 
-fn selected_offer(target: Target, detected: &[Vendor], routes: &[Route]) -> Option<Sha256Digest> {
+fn selected_offer(
+    target: Target,
+    detected: &[Vendor],
+    routes: &[Route],
+    use_gpu: bool,
+) -> Option<Sha256Digest> {
     routes
         .iter()
         .filter(|row| {
+            if row.backend == Backend::Cpu {
+                return true;
+            }
+            if !use_gpu {
+                return false;
+            }
             let selected_backend = if target == Target::WindowsX64 && row.shared {
                 Backend::D3d12
             } else {
@@ -57,11 +68,17 @@ fn selected_offer(target: Target, detected: &[Vendor], routes: &[Route]) -> Opti
             detected.contains(&row.vendor) && row.backend == selected_backend
         })
         .filter_map(|row| {
-            row.offer
-                .map(|offer| (row.backend != Backend::Cuda, row.vendor, offer))
+            row.offer.map(|offer| {
+                (
+                    row.backend == Backend::Cpu,
+                    row.backend != Backend::Cuda,
+                    row.vendor,
+                    offer,
+                )
+            })
         })
         .min()
-        .map(|(_, _, offer)| offer)
+        .map(|(_, _, _, offer)| offer)
 }
 
 fn routes(target: Option<Target>, detected: &[Vendor]) -> Vec<Route> {
@@ -80,7 +97,10 @@ fn routes(target: Option<Target>, detected: &[Vendor]) -> Vec<Route> {
     }
     if let Some(target) = target {
         for &vendor in detected {
-            if routes.iter().any(|route| route.vendor == vendor) {
+            if routes
+                .iter()
+                .any(|route| route.vendor == vendor && route.backend != Backend::Cpu)
+            {
                 continue;
             }
             routes.push(Route::pending(
@@ -100,6 +120,10 @@ fn enabled(settings: &SettingsDocument, key: &str) -> bool {
         .find(|entry| entry.key == key)
         .and_then(|entry| entry.value.as_bool())
         .unwrap_or(false)
+}
+
+pub(super) fn scoring_requested(settings: &SettingsDocument) -> bool {
+    enabled(settings, SEARCH_KEY) || enabled(settings, CONTEXT_KEY)
 }
 
 /// Bind the ordinary Answer lane to the worker's existing scoped authority.
@@ -140,10 +164,25 @@ pub(super) fn ordinary_application(
 }
 
 #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
-pub(super) fn gpu_allowed(state: &super::State) -> bool {
+pub(super) fn configured_gpu_allowed(state: &super::State) -> bool {
     matches!(state.supervisor.resource_status(),
         ControlResponse::Resources { observation, configuration_error: false, .. }
         if observation.configuration.allow_gpu)
+}
+
+#[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+pub(super) fn gpu_allowed(state: &super::State) -> bool {
+    state.scoring_runtime.gpu_policy_permits() && configured_gpu_allowed(state)
+}
+
+#[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+fn published_parts(profile: &airk_core::workbench_scoring::Profile) -> bool {
+    const PENDING: &str = "/resolve/0000000000000000000000000000000000000000/";
+    profile
+        .assets
+        .iter()
+        .flat_map(|asset| &asset.parts)
+        .all(|part| !part.url.contains(PENDING))
 }
 
 fn owner_failure(request: &Request, owner_channel: bool) -> Option<&'static str> {
@@ -165,7 +204,9 @@ pub(super) fn response(
     owner_channel: bool,
 ) -> ControlResponse {
     let failure = |code: &str| ControlResponse::Failure { code: code.into() };
-    let binding = request.owner_binding();
+    let binding = request
+        .owner_binding()
+        .map(|(revision, digest)| (revision.to_owned(), digest));
     if let Some(code) = owner_failure(&request, owner_channel) {
         return failure(code);
     }
@@ -173,10 +214,16 @@ pub(super) fn response(
         return failure("agent_settings_unavailable");
     };
     let settings = store.document("");
+    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+    let (mut request, mut settings) = (request, settings);
     let target = Target::HOST;
     let detected = probe::vendors();
     let routes = routes(target, &detected);
-    let offer = target.and_then(|target| selected_offer(target, &detected, &routes));
+    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+    let use_gpu = gpu_allowed(_state);
+    #[cfg(not(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows")))]
+    let use_gpu = false;
+    let offer = target.and_then(|target| selected_offer(target, &detected, &routes, use_gpu));
     #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
     let profile = offer.and_then(|digest| {
         crate::windows_scoring_candidate::admitted_profile(digest)
@@ -187,10 +234,13 @@ pub(super) fn response(
         if revision != settings.revision {
             return failure("settings_revision_changed");
         }
-        if matches!(request, Request::Provision { .. } | Request::Import { .. })
+        if matches!(request, Request::Enable { .. } | Request::Provision { .. })
             && offer != Some(digest)
         {
             return failure("scoring_offer_unavailable");
+        }
+        if matches!(request, Request::Provision { .. }) && !scoring_requested(&settings) {
+            return failure("scoring_download_confirmation_required");
         }
         #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
         {
@@ -198,6 +248,15 @@ pub(super) fn response(
             else {
                 return failure("scoring_offer_unavailable");
             };
+            let enabling = matches!(request, Request::Enable { .. });
+            let ready =
+                enabling && acquisition::ready_model_path(&_state.control_root, &chosen).is_ok();
+            if matches!(request, Request::Enable { .. } | Request::Provision { .. })
+                && !published_parts(&chosen)
+                && !ready
+            {
+                return failure("scoring_asset_publication_pending");
+            }
             let permit = if matches!(request, Request::Cancel { .. }) {
                 None
             } else {
@@ -206,12 +265,35 @@ pub(super) fn response(
                     Err(code) => return failure(code),
                 }
             };
-            if let Err(code) = _state.scoring_acquisition.request(
-                _state.control_root.clone(),
-                chosen,
-                request,
-                permit,
-            ) {
+            if let Request::Enable { purpose, .. } = &request {
+                use airk_core::agent_assist::settings::{SettingChange, SettingsApply};
+                let change = SettingsApply {
+                    expected_revision: settings.revision.clone(),
+                    section: String::new(),
+                    changes: vec![SettingChange {
+                        key: purpose.key().into(),
+                        value: Some(serde_json::Value::Bool(true)),
+                    }],
+                    restore_all: false,
+                    remove_section: false,
+                };
+                match _state.scoring_runtime.apply_settings(&change) {
+                    ControlResponse::AgentSettings { document } => settings = document,
+                    refused => return refused,
+                }
+                request = Request::Provision {
+                    expected_revision: settings.revision.clone(),
+                    profile_sha256: digest,
+                };
+            }
+            if !ready
+                && let Err(code) = _state.scoring_acquisition.request(
+                    _state.control_root.clone(),
+                    chosen,
+                    request,
+                    permit,
+                )
+            {
                 return failure(code);
             }
         }
@@ -239,6 +321,34 @@ pub(super) fn response(
                 .collect(),
             offer,
             ordinary_retrieval: true,
+            #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+            download: profile.as_ref().and_then(|profile| {
+                if !published_parts(profile)
+                    && acquisition::ready_model_path(&_state.control_root, profile).is_err()
+                {
+                    return None;
+                }
+                let bytes = profile
+                    .assets
+                    .iter()
+                    .try_fold(0_u64, |total, item| total.checked_add(item.asset.bytes))?;
+                Some(airk_core::workbench_scoring::DownloadOffer {
+                    model: airk_core::workbench_scoring::MODEL_NAME.into(),
+                    bytes,
+                    adapter: if profile.runtime.backend == Backend::Cpu {
+                        "CPU".into()
+                    } else {
+                        format!("{} ({})", profile.fit.class, profile.fit.device_id)
+                    },
+                    backend: profile.runtime.backend,
+                })
+            }),
+            #[cfg(not(all(
+                windows,
+                target_arch = "x86_64",
+                feature = "workbench-scoring-windows"
+            )))]
+            download: None,
             #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
             acquisition: profile.as_ref().and_then(|profile| {
                 _state
@@ -295,8 +405,8 @@ mod tests {
                 ..Route::pending(Vendor::Nvidia, Backend::Cuda, false)
             },
         ];
-        assert_eq!(selected_offer(target, &detected, &routes), Some(cuda));
-        assert_eq!(selected_offer(target, &detected, &routes[..1]), None);
+        assert_eq!(selected_offer(target, &detected, &routes, true), Some(cuda));
+        assert_eq!(selected_offer(target, &detected, &routes[..1], true), None);
         assert_eq!(
             force_profile(
                 target,
@@ -344,7 +454,8 @@ mod tests {
                     &[Route {
                         availability,
                         ..offer
-                    }]
+                    }],
+                    true,
                 ),
                 Some(digest)
             );
@@ -356,7 +467,8 @@ mod tests {
                 &[Route {
                     shared: false,
                     ..offer
-                }]
+                }],
+                true,
             ),
             None
         );
@@ -367,7 +479,8 @@ mod tests {
                 &[Route {
                     offer: None,
                     ..offer
-                }]
+                }],
+                true,
             ),
             None
         );

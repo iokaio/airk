@@ -45,8 +45,12 @@ def pack(weight, bits):
 
 
 class Graph:
-    def __init__(self, output, stack: ExitStack, bits):
+    def __init__(self, output, stack: ExitStack, bits, *, name="qwen3-reranker-4b", cpu=False):
         self.output = output
+        self.name = name
+        self.cpu = cpu
+        self.compute_type = T.FLOAT if cpu else T.FLOAT16
+        self.compute_dtype = np.float32 if cpu else np.float16
         self.stack = stack
         self.bits = bits
         self.nodes = []
@@ -106,7 +110,7 @@ class Graph:
         stable = self.node("Add", mean, self.constant(epsilon, np.float32))
         rms = self.node("Sqrt", stable)
         norm = self.node("Div", fp32, rms)
-        return self.node("Mul", self.node("Cast", norm, to=T.FLOAT16), weight)
+        return self.node("Mul", self.node("Cast", norm, to=self.compute_type), weight)
 
     def linear(self, value, name, weight):
         n, k = weight.shape
@@ -115,6 +119,9 @@ class Graph:
         packed = self.initializer(name + ".codes", codes)
         scales = self.initializer(name + ".scales", scale)
         if self.bits == 4:
+            if self.cpu:
+                # Keep scales on disk as FP16. MLAS consumes FP32 activations and scales.
+                scales = self.node("Cast", scales, to=T.FLOAT)
             return self.node("MatMulNBits", value, packed, scales, name=name, domain=DOM,
                              K=k, N=n, bits=4, block_size=BLOCK, accuracy_level=0)
 
@@ -138,7 +145,7 @@ class Graph:
         inputs = [helper.make_tensor_value_info(name, T.INT64, ["batch", WIDTH])
                   for name in ("input_ids", "attention_mask", "position_ids")]
         outputs = [helper.make_tensor_value_info("scores", T.FLOAT, ["batch", 2])]
-        graph = helper.make_graph(self.nodes, "qwen3-reranker-4b", inputs, outputs, self.tensors)
+        graph = helper.make_graph(self.nodes, self.name, inputs, outputs, self.tensors)
         model = helper.make_model(graph, ir_version=10, producer_name="AIRK",
                                   opset_imports=[helper.make_opsetid("", 21), helper.make_opsetid(DOM, 1)])
         path = self.output / "model.onnx"
@@ -157,23 +164,45 @@ def render(graph, tensors, config):
     groups = heads // kv_heads
 
     def retained(name):
-        return graph.initializer(name, tensors(name, fp32=False))
+        return graph.initializer(name, tensors(name, fp32=graph.cpu))
 
-    embedding = retained("model.embed_tokens.weight")
-    value = graph.node("Gather", embedding, "input_ids", axis=0)
+    # Keep the large tied embedding in FP16 on disk. Convert only gathered rows.
+    embedding = graph.initializer("model.embed_tokens.weight", tensors("model.embed_tokens.weight", fp32=False))
+    input_ids, mask, positions = "input_ids", "attention_mask", "position_ids"
+    sequence = WIDTH
+    if graph.cpu:
+        # Every compile left-pads to the ABI width. Keep enough tokens for the longest
+        # live row in the batch and preserve the original absolute rotary positions.
+        counts = graph.node("ReduceSum", mask, graph.constant([1]), keepdims=0)
+        longest = graph.node("ReduceMax", counts, graph.constant([0]), keepdims=1)
+        width = graph.node("Max", longest, graph.constant([1]))
+        start = graph.node("Sub", graph.constant([WIDTH]), width)
+        stop = graph.constant([WIDTH])
+        axis = graph.constant([1])
+        input_ids, mask, positions = (
+            graph.node("Slice", tensor, start, stop, axis)
+            for tensor in (input_ids, mask, positions)
+        )
+        sequence = -1
+    value = graph.node("Gather", embedding, input_ids, axis=0)
+    if graph.cpu:
+        value = graph.node("Cast", value, to=T.FLOAT)
     keys = np.arange(WIDTH)
     causal = graph.constant(keys[None, None, None, :, None] >= keys[None, None, None, None, :], np.bool_)
-    live = graph.node("Cast", "attention_mask", to=T.BOOL)
+    if graph.cpu:
+        both_starts = graph.node("Concat", start, start, axis=0)
+        causal = graph.node("Slice", causal, both_starts, graph.constant([WIDTH, WIDTH]), graph.constant([3, 4]))
+    live = graph.node("Cast", mask, to=T.BOOL)
     key_live = graph.node("Unsqueeze", live, graph.constant([1, 2, 3]))
     attention_mask = graph.node("And", causal, key_live)
     # Inactive queries can be wholly masked. A finite sentinel yields
     # finite intermediates, and inactive keys cannot reach a live output.
-    mask_floor = graph.constant(-65504.0, np.float16)
-    attention_scale = graph.constant(dim**-0.5, np.float16)
+    mask_floor = graph.constant(-65504.0, graph.compute_dtype)
+    attention_scale = graph.constant(dim**-0.5, graph.compute_dtype)
     inverse_frequency = config["rope_theta"] ** (-np.arange(0, dim, 2, dtype=np.float32) / dim)
     angles = keys.astype(np.float32)[:, None] * inverse_frequency
-    cosine = graph.constant(np.cos(angles), np.float16)
-    sine = graph.constant(np.sin(angles), np.float16)
+    cosine = graph.constant(np.cos(angles), graph.compute_dtype)
+    sine = graph.constant(np.sin(angles), graph.compute_dtype)
 
     for layer in range(config["num_hidden_layers"]):
         prefix = f"model.layers.{layer}."
@@ -186,26 +215,26 @@ def render(graph, tensors, config):
             return graph.linear(value, name, tensors(name, fp32=graph.bits == 8))
 
         def rotary(value, head_count, projection):
-            node = graph.reshape(value, [0, WIDTH, head_count, dim])
+            node = graph.reshape(value, [0, sequence, head_count, dim])
             node = norm(node, "self_attn." + projection + "_norm")
             node = graph.node("Transpose", node, perm=[0, 2, 1, 3])
-            return graph.node("RotaryEmbedding", node, "position_ids", cosine, sine, domain=DOM)
+            return graph.node("RotaryEmbedding", node, positions, cosine, sine, domain=DOM)
 
         residual = value
         normalized = norm(value, "input_layernorm")
         q = rotary(linear(normalized, "self_attn.q_proj"), heads, "q")
         k = rotary(linear(normalized, "self_attn.k_proj"), kv_heads, "k")
-        v = graph.reshape(linear(normalized, "self_attn.v_proj"), [0, WIDTH, kv_heads, dim])
+        v = graph.reshape(linear(normalized, "self_attn.v_proj"), [0, sequence, kv_heads, dim])
         v = graph.node("Transpose", v, perm=[0, 2, 1, 3])
 
-        q = graph.reshape(q, [0, kv_heads, groups, WIDTH, dim])
+        q = graph.reshape(q, [0, kv_heads, groups, sequence, dim])
         k = graph.node("Unsqueeze", graph.node("Transpose", k, perm=[0, 1, 3, 2]), graph.constant([2]))
         v = graph.node("Unsqueeze", v, graph.constant([2]))
         logits = graph.node("Mul", graph.node("MatMul", q, k), attention_scale)
         logits = graph.node("Where", attention_mask, logits, mask_floor)
         attended = graph.node("MatMul", graph.node("Softmax", logits, axis=-1), v)
         attended = graph.node("Transpose", attended, perm=[0, 3, 1, 2, 4])
-        attended = graph.reshape(attended, [0, WIDTH, heads * dim])
+        attended = graph.reshape(attended, [0, sequence, heads * dim])
         value = graph.node("Add", residual, linear(attended, "self_attn.o_proj"))
 
         residual = value
@@ -216,9 +245,11 @@ def render(graph, tensors, config):
         value = graph.node("Add", residual, linear(graph.node("Mul", gate, up), "mlp.down_proj"))
 
     # The compiler ABI always left-pads, so the final position is live.
-    decision = graph.node("Gather", value, graph.constant(WIDTH - 1), axis=1)
+    decision = graph.node("Gather", value, graph.constant(-1 if graph.cpu else WIDTH - 1), axis=1)
     decision = graph.rms(decision, retained("model.norm.weight"), epsilon)
     tied = graph.node("Gather", embedding, graph.constant(LABELS), axis=0)
+    if graph.cpu:
+        tied = graph.node("Cast", tied, to=T.FLOAT)
     output = graph.node("MatMul", decision, graph.node("Transpose", tied, perm=[1, 0]))
     graph.node("Cast", output, to=T.FLOAT, name="scores")
     return graph.save()

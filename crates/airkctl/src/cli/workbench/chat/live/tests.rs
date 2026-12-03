@@ -177,6 +177,7 @@ fn console_with_active_turn(
         working_directory: root.display().to_string(),
         review: None,
         confirmation: None,
+        scoring_confirmation: None,
         active: Some(Active {
             click: cursor.click_id,
             packet,

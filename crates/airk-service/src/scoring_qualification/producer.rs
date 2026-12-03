@@ -20,7 +20,7 @@ use airk_core::{
     },
 };
 use airk_process::directory::OpenedDirectory;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::Path};
 
@@ -33,6 +33,7 @@ const CATALOG: &str = "catalog.json";
 const EVIDENCE: &str = "windows-evidence.json";
 const CUDA: &str = "export-cuda.json";
 const WEBGPU: &str = "export-d3d12.json";
+const CPU: &str = "export-cpu.json";
 const RELEASE_LOCK: &str = "release-lock.json";
 const RELEASE_LOCK_SCHEMA: &str = "airk.workbench.scoring-release-lock/1";
 const MAX_RECEIPT_BYTES: u64 = 2 * 1024 * 1024;
@@ -66,6 +67,8 @@ struct ReleaseLock {
     static_ort_receipt_sha256: Sha256Digest,
     export_cuda: FilePin,
     export_d3d12: FilePin,
+    #[serde(default)]
+    export_cpu: Option<FilePin>,
     frozen_suite: FilePin,
     publisher_fp16_reference: FilePin,
     review: FilePin,
@@ -85,6 +88,23 @@ struct Admission {
 }
 
 impl ReleaseLock {
+    fn export(
+        &self,
+        backend: airk_core::workbench_scoring::Backend,
+    ) -> Result<(&'static str, &FilePin)> {
+        use airk_core::workbench_scoring::Backend;
+        match backend {
+            Backend::Cuda => Ok((CUDA, &self.export_cuda)),
+            Backend::D3d12 => Ok((WEBGPU, &self.export_d3d12)),
+            Backend::Cpu => Ok((
+                CPU,
+                self.export_cpu
+                    .as_ref()
+                    .context("reviewed CPU export is absent")?,
+            )),
+            _ => anyhow::bail!("provider has no Windows release export"),
+        }
+    }
     fn validate(&self, invocation: &Invocation, catalog: Sha256Digest) -> Result<()> {
         ensure!(
             self.schema == RELEASE_LOCK_SCHEMA
@@ -154,7 +174,7 @@ pub fn produce_windows(
             && admission.release_tag == concat!("v", env!("CARGO_PKG_VERSION"))
             && admission.source_commit == invocation.source_commit
             && admission.source_tree == invocation.source_tree
-            && admission.files.len() == 7,
+            && (7..=8).contains(&admission.files.len()),
         "scoring admission is for a different candidate"
     );
 
@@ -163,8 +183,7 @@ pub fn produce_windows(
     let install_bytes = admission.read(&signed_root, INSTALL)?;
     let signing_bytes = admission.read(&signed_root, SIGNING)?;
     let evidence_bytes = admission.read(&evidence_root, EVIDENCE)?;
-    let cuda = admission.read(&evidence_root, CUDA)?;
-    let webgpu = admission.read(&evidence_root, WEBGPU)?;
+
     let lock_bytes = read(&evidence_root, RELEASE_LOCK)?;
     ensure!(
         raw_digest(&signing_bytes) == pins.signing,
@@ -184,15 +203,21 @@ pub fn produce_windows(
     );
     let lock: ReleaseLock = serde_json::from_slice(&lock_bytes)?;
     lock.validate(&invocation, pins.catalog)?;
-    ensure!(
-        lock.export_cuda == pin(&cuda) && lock.export_d3d12 == pin(&webgpu),
-        "export receipt differs from the reviewed scoring release lock"
-    );
     let catalog = Catalog::decode(&catalog_bytes)?;
+    let has_cpu = catalog
+        .profiles
+        .iter()
+        .any(|profile| profile.runtime.backend == airk_core::workbench_scoring::Backend::Cpu);
+    ensure!(
+        has_cpu == lock.export_cpu.is_some()
+            && admission.files.len() == 7 + usize::from(has_cpu)
+            && admission.files.contains_key(CPU) == has_cpu,
+        "CPU qualification export roster differs"
+    );
     artifacts::verify_release_parts(&catalog)?;
     let windows: evidence::Windows = serde_json::from_slice(&evidence_bytes)?;
     let binding = PackageBinding {
-        release_tag: admission.release_tag,
+        release_tag: admission.release_tag.clone(),
         source_commit: invocation.source_commit,
         source_tree: invocation.source_tree,
         run_id: invocation.run_id,
@@ -216,10 +241,13 @@ pub fn produce_windows(
 
     let mut rows = Vec::with_capacity(catalog.profiles.len());
     for (profile, (disposition, measured_comparison)) in catalog.profiles.iter().zip(dispositions) {
-        let (export_name, export_bytes) = match profile.runtime.backend {
-            airk_core::workbench_scoring::Backend::Cuda => (CUDA, cuda.as_slice()),
-            _ => (WEBGPU, webgpu.as_slice()),
-        };
+        let (export_name, expected) = lock.export(profile.runtime.backend)?;
+        let export = admission.read(&evidence_root, export_name)?;
+        let export_bytes = export.as_slice();
+        ensure!(
+            expected == &pin(export_bytes),
+            "reviewed export receipt differs"
+        );
         artifacts::verify_export(export_bytes, profile)?;
         rows.push(QualificationRow {
             profile_id: profile.profile_id.clone(),

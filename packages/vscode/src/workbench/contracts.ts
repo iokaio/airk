@@ -113,6 +113,7 @@ export interface SearchState {
     readonly query: string;
     readonly busy: boolean;
     readonly initialized: boolean;
+    readonly scoring?: import('../generated/i3').WorkbenchScoringStatus;
     readonly exportReady?: boolean;
     readonly error?: string;
     readonly results: readonly SearchLocation[];
@@ -147,6 +148,7 @@ export type WebviewMessage =
     | { readonly type: 'help' }
     | { readonly type: 'export' }
     | { readonly type: 'search'; readonly query: string }
+    | { readonly type: 'scoring.review' }
     | { readonly type: 'open'; readonly id: string }
     | { readonly type: 'context'; readonly id: string }
     | { readonly type: 'pin'; readonly id: string }
@@ -188,6 +190,7 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
     if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
     const row = value as Record<string, unknown>, keys = Object.keys(row);
     switch (row.type) {
+        case 'scoring.review': return keys.length === 1 ? { type: row.type } : undefined;
         case 'ready': case 'help': case 'export': return keys.length === 1 ? { type: row.type } : undefined;
         case 'evidence.read': {
             const input = evidenceRequest(row.tool, row.arguments);

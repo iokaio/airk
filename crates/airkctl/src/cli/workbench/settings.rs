@@ -22,6 +22,7 @@ const DISCLOSURE_CAUTION: &str =
 pub(super) fn run(cx: &mut Context, selection: Selection, action: SettingsCommand) -> u8 {
     match action {
         SettingsCommand::Show => show(cx, &selection),
+        SettingsCommand::Scoring { action } => super::scoring(cx, &selection, action),
         SettingsCommand::ChildLimit {
             limit,
             expected_revision,

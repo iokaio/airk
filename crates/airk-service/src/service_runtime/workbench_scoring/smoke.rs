@@ -200,10 +200,10 @@ fn score_frozen_pairs_in_service() -> Result<()> {
         ..Route::pending(Vendor::Nvidia, backend, false)
     }];
     let enrolled = match backend {
-        Backend::Cuda => selected_offer(target, &vendors, &routes),
+        Backend::Cuda => selected_offer(target, &vendors, &routes, true),
         Backend::D3d12 => {
             ensure!(
-                selected_offer(target, &vendors, &routes).is_none(),
+                selected_offer(target, &vendors, &routes, true).is_none(),
                 "NVIDIA production route chose WebGPU"
             );
             force_profile(

@@ -161,25 +161,23 @@ impl Windows {
                 "Windows evidence crossed a profile, adapter, driver or provider"
             );
             let is_cuda = profile.runtime.backend == Backend::Cuda;
+            let with_comparison = profile.runtime.backend == Backend::D3d12;
             ensure!(
-                row.export_sha256
-                    == if is_cuda {
-                        lock.export_cuda.sha256
-                    } else {
-                        lock.export_d3d12.sha256
-                    }
+                row.export_sha256 == lock.export(profile.runtime.backend)?.1.sha256
                     && row.native.frozen_tolerances == lock.frozen_tolerances
                     && row.quality.comparison_policy.as_ref()
-                        == (!is_cuda).then_some(&lock.comparison_policy),
+                        == with_comparison.then_some(&lock.comparison_policy),
                 "Windows evidence was obtained with another export"
             );
             ensure!(
                 row.quality.suite_sha256 == self.frozen_suite.sha256,
                 "quality measurements do not bind the frozen suite"
             );
-            let comparison =
-                row.quality
-                    .validate(is_cuda, cuda_sha256, self.publisher_fp16_reference.sha256)?;
+            let comparison = row.quality.validate(
+                !with_comparison,
+                cuda_sha256,
+                self.publisher_fp16_reference.sha256,
+            )?;
             if let Some(comparison) = &comparison {
                 row.quality
                     .same_cuda_baseline(cuda_quality, &comparison.references[0])?;
@@ -340,14 +338,16 @@ impl Native {
         }
         let limits = &profile.limits;
         let gib = 1 << 30;
-        let memory_limits = if profile.fit.unified {
-            limits.min_free_host_bytes >= 6 * gib && limits.max_peak_host_bytes <= 4 * gib
+        let memory_limits = if profile.runtime.backend == Backend::Cpu {
+            limits.min_free_host_bytes >= 4 * gib && limits.max_peak_host_bytes <= 2 * gib
+        } else if profile.fit.unified {
+            limits.min_free_host_bytes >= 5 * gib && limits.max_peak_host_bytes <= 3 * gib
         } else {
             let (min_device, min_host, peak_device, peak_host) =
                 if profile.runtime.backend == Backend::Cuda {
-                    (16, 8, 12, 6)
+                    (6, 4, 5, 3)
                 } else {
-                    (8, 6, 5, 4)
+                    (4, 4, 3, 3)
                 };
             limits.min_free_device_bytes >= min_device * gib
                 && limits.min_free_host_bytes >= min_host * gib
@@ -366,7 +366,12 @@ impl Native {
                 self.shared_system_budget_bytes,
             )
             .map_err(|reason| anyhow::anyhow!("scoring native memory fit refused: {reason:?}"))?;
-        let valid_device_charge = if profile.fit.unified {
+        let valid_device_charge = if profile.runtime.backend == Backend::Cpu {
+            self.device_free_before_bytes == 0
+                && self.peak_device_bytes == 0
+                && self.shared_system_budget_bytes.is_none()
+                && self.minimum_shared_headroom_bytes.is_none()
+        } else if profile.fit.unified {
             self.device_free_before_bytes == 0
                 && self.peak_device_bytes == 0
                 && self
@@ -507,8 +512,8 @@ mod tests {
         profile.runtime.backend = Backend::D3d12;
         profile.limits.min_free_device_bytes = 0;
         profile.limits.max_peak_device_bytes = 0;
-        profile.limits.min_free_host_bytes = 6 << 30;
-        profile.limits.max_peak_host_bytes = 4 << 30;
+        profile.limits.min_free_host_bytes = 5 << 30;
+        profile.limits.max_peak_host_bytes = 3 << 30;
         let pin = json!({"bytes":8,"sha256":raw_digest(b"observed fixture")});
         let row = json!({
             "smoke_observation":pin,"smoke_pairs_sha256":raw_digest(SMOKE_PAIRS),
@@ -519,13 +524,13 @@ mod tests {
             "foreground_and_control_preserved":true,"cancellation_and_release_observed":true,
             "lightweight_client_verified":true,"shared_resident_loads":1,"all_off_loads":0,
             "all_off_network_requests":0,"device_free_before_bytes":0,"host_free_before_bytes":8_u64<<30,
-            "shared_system_budget_bytes":6_u64<<30,"minimum_shared_headroom_bytes":2_u64<<30,
-            "peak_device_bytes":0,"peak_host_bytes":4_u64<<30,"peak_disk_bytes":6_u64<<30,
+            "shared_system_budget_bytes":5_u64<<30,"minimum_shared_headroom_bytes":2_u64<<30,
+            "peak_device_bytes":0,"peak_host_bytes":3_u64<<30,"peak_disk_bytes":6_u64<<30,
             "warm_p95_ms":100,"cold_p95_ms":1000
         });
         let mut native: Native = serde_json::from_value(row)?;
         native.validate(&profile)?;
-        native.shared_system_budget_bytes = Some((6 << 30) - 1);
+        native.shared_system_budget_bytes = Some((5 << 30) - 1);
         assert!(
             native
                 .validate(&profile)
@@ -541,7 +546,7 @@ mod tests {
                 .to_string()
                 .contains("SharedBudgetUnavailable")
         );
-        native.shared_system_budget_bytes = Some(6 << 30);
+        native.shared_system_budget_bytes = Some(5 << 30);
         native.minimum_shared_headroom_bytes = Some((2 << 30) - 1);
         assert!(native.validate(&profile).is_err());
         Ok(())

@@ -167,6 +167,20 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         }
     }
 
+    async readScoringStatus() {
+        const state = this.native.readiness();
+        if (!state.trusted || !state.nativeEnabled || state.service !== 'ready') return;
+        return reviewedScoringStatus([await this.native.scoringStatus()]);
+    }
+
+    async reviewSearchScoring(): Promise<void> {
+        await this.open('scoring');
+        const status = reviewedScoringStatus(this.state.observations);
+        if (!status || status.search_enabled) return;
+        await this.changeScoring({ type: 'scoring-setting', setting: 'search',
+            expectedRevision: status.configuration_revision, enabled: true });
+    }
+
     private async changeScoring(message: ScoringChange): Promise<void> {
         const generation = this.generation;
         const admitted = () => {
@@ -192,15 +206,41 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
                 if (!folder || folder.scheme !== 'file' || !isAbsolute(folder.fsPath)) return;
                 directory = folder.fsPath;
             }
+            const reviewed = reviewedScoringStatus(this.state.observations);
+            const downloading = message.type === 'scoring-setting' ? message.enabled : message.action === 'provision';
+            const offer = reviewed?.download;
+            if (downloading && (!reviewed?.offer || !offer)) {
+                void vscode.window.showWarningMessage('No local scoring download is offered for this service.');
+                return;
+            }
             const action = message.type === 'scoring-setting'
-                ? (message.enabled ? 'Enable ' : 'Disable ') + (message.setting === 'search' ? 'search reranking' : 'screen-context selection')
+                ? 'Disable ' + (message.setting === 'search' ? 'search reranking' : 'screen-context selection')
                 : message.action + ' scoring model ' + message.profileSha256 + (directory ? ' from ' + directory : '');
-            const answer = await vscode.window.showWarningMessage(
-                action + '? This changes the local AIRK Service.', { modal: true }, 'Apply reviewed change');
-            if (answer !== 'Apply reviewed change' || !admitted()) return;
-            const receipt = await this.native.changeScoring(message, directory);
-            await this.append(Promise.resolve(receipt));
-            const status = await this.native.scoringStatus();
+            const accept = downloading ? 'Download' : 'Apply reviewed change';
+            const question = downloading && offer
+                ? 'Download ' + offer.model + ' (' + offer.bytes.toLocaleString() + ' bytes)? Local scoring may use your GPU. Selected adapter: ' + offer.adapter + '.'
+                : action + '? This changes the local AIRK Service.';
+            const answer = await vscode.window.showWarningMessage(question, { modal: true }, accept);
+            if (answer !== accept || !admitted()
+                || downloading && reviewedScoringStatus(this.state.observations)?.offer !== reviewed?.offer) return;
+            const receipt = await this.native.changeScoring(message, directory, downloading ? reviewed?.offer ?? undefined : undefined);
+            let status = await this.native.scoringStatus();
+            const cached = reviewedScoringStatus([status]);
+            if (receipt.ok && !this.disposed && generation === this.generation
+                && this.state.screen === 'scoring' && message.type === 'scoring-setting' && !message.enabled
+                && cached?.offer && !cached.search_enabled && !cached.screen_context_enabled
+                && cached.acquisition?.phase === 'ready') {
+                const remove = await vscode.window.showWarningMessage(
+                    'Remove the cached local scoring model?', { modal: true }, 'Remove model');
+                const current = this.native.readiness();
+                if (remove === 'Remove model' && !this.disposed && generation === this.generation
+                    && this.state.screen === 'scoring' && current.trusted && current.nativeEnabled && current.service === 'ready') {
+                    const removed = await this.native.changeScoring({ type: 'scoring-acquisition', action: 'remove',
+                        expectedRevision: cached.configuration_revision, profileSha256: cached.offer });
+                    if (!removed.ok) void vscode.window.showErrorMessage(removed.error ?? 'The model removal was not confirmed.');
+                    status = await this.native.scoringStatus();
+                }
+            }
             if (!this.disposed) {
                 // A screen switch must never replay the mutation. Keep its
                 // receipt alongside the fresh status if the scoring screen is still open.

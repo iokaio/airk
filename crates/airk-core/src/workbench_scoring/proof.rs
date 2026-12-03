@@ -216,9 +216,9 @@ pub fn validate_qualification(
             "qualification memory class differs from its hardware fit"
         );
         match (row.backend, &row.measured_comparison) {
-            (Backend::Cuda, None) => ensure!(
+            (Backend::Cuda | Backend::Cpu, None) => ensure!(
                 row.disposition == Disposition::Qualified,
-                "CUDA qualification cannot declare a WebGPU comparison gap"
+                "CUDA and CPU qualification cannot declare a WebGPU comparison gap"
             ),
             (Backend::D3d12 | Backend::Metal | Backend::Vulkan, Some(comparison)) => ensure!(
                 row.disposition == comparison.disposition()?,

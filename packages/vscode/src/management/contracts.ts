@@ -208,6 +208,13 @@ export function reviewedScoringStatus(observations: readonly NativeObservation[]
         || (status.offer !== null && (typeof status.offer !== 'string' || !/^[a-f0-9]{64}$/.test(status.offer)))
         || typeof status.search_enabled !== 'boolean' || typeof status.screen_context_enabled !== 'boolean'
         || typeof status.ordinary_retrieval !== 'boolean' || !Array.isArray(status.routes)) return undefined;
+    if (status.download !== undefined) {
+        const download = rec(status.download);
+        if (!status.offer || !download || typeof download.model !== 'string' || !download.model
+            || typeof download.adapter !== 'string' || !download.adapter
+            || typeof download.bytes !== 'number' || !Number.isSafeInteger(download.bytes) || download.bytes <= 0
+            || !['cpu', 'cuda', 'd3d12', 'vulkan', 'metal'].includes(String(download.backend))) return undefined;
+    }
     return status as WorkbenchScoringStatus;
 }
 

@@ -4005,12 +4005,39 @@
     },
     "WorkbenchScoringBackend": {
       "enum": [
+        "cpu",
         "cuda",
         "d3d12",
         "vulkan",
         "metal"
       ],
       "type": "string"
+    },
+    "WorkbenchScoringDownload": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter": {
+          "type": "string"
+        },
+        "backend": {
+          "$ref": "#/$defs/WorkbenchScoringBackend"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "model": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "model",
+        "bytes",
+        "adapter",
+        "backend"
+      ],
+      "type": "object"
     },
     "WorkbenchScoringRouteStatus": {
       "additionalProperties": false,
@@ -4047,6 +4074,16 @@
         },
         "configuration_revision": {
           "type": "string"
+        },
+        "download": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkbenchScoringDownload"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "offer": {
           "pattern": "^[0-9a-f]{64}$",

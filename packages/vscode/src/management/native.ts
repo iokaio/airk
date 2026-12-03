@@ -249,8 +249,14 @@ export class ManagementNative implements vscode.Disposable {
         return this.command('scoring', 'workbench.scoring_status', ['workbench', 'scoring', 'status'], {});
     }
 
-    changeScoring(message: ScoringChange, directory?: string): Promise<NativeObservation> {
+    changeScoring(message: ScoringChange, directory?: string, confirmedOffer?: string): Promise<NativeObservation> {
         if (message.type === 'scoring-setting') {
+            if (message.enabled) {
+                if (!confirmedOffer) throw Error('An exact scoring download must be confirmed by the owner.');
+                return this.command('scoring', 'workbench.scoring.enable', ['workbench', 'scoring', 'enable',
+                    '--expected-revision', message.expectedRevision, '--profile-sha256', confirmedOffer,
+                    ...(message.setting === 'screen-context' ? ['--screen-context'] : [])], {});
+            }
             const input = JSON.stringify({
                 expected_revision: message.expectedRevision,
                 changes: [{ key: SCORING_KEYS[message.setting], value: message.enabled }],

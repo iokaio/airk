@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+
+test('Workbench shows the exact scoring offer and Cancel sends no mutation', { skip: !browserAvailable }, async () => {
+  const browser = await browserHarness();
+  try {
+    const root = fileURLToPath(new URL('../', import.meta.url));
+    const stubs = {
+      './session': 'export const currentSession=()=>window.fixtureSession;export const onSessionChange=()=>()=>{};',
+      './api': 'export const observeBrowserScoring=async()=>{window.calls.push("status");return window.fixtureStatus;};',
+      './workbenchSearch': 'export const browseWorkbenchFolders=()=>{};export const browserWorkbenchSearch=()=>({search:async query=>({query,citations:[],native:[],notices:[],missing:[],coverage:[],partial:false})});',
+      './folderPicker': 'export const FolderPicker=()=>null;',
+      './WorkbenchRecordTransfer': 'export const WorkbenchRecordTransfer=()=>null;',
+    };
+    const bundle = await build({
+      absWorkingDir: root, bundle: true, write: false, format: 'iife', platform: 'browser',
+      jsx: 'automatic', jsxImportSource: 'preact',
+      stdin: {
+        contents: "import {h,render} from 'preact';import {WorkbenchSearchScreen} from './src/WorkbenchSearchScreen';render(h(WorkbenchSearchScreen,{project:{id:'prj_fixture',members:[]},onIndexFolder(){},onIndexLibrary(){}}),document.getElementById('root'));",
+        resolveDir: root, sourcefile: 'workbench-scoring-fixture.tsx',
+      },
+      plugins: [{ name: 'owner-status-fixture', setup(plugin) {
+        plugin.onResolve({ filter: /./ }, args => (
+          args.importer.endsWith('WorkbenchSearchScreen.tsx') && Object.hasOwn(stubs,args.path) ? { path: args.path, namespace: 'status-fixture' } : null));
+        plugin.onLoad({ filter: /.*/, namespace: 'status-fixture' }, args => ({ contents: stubs[args.path] }));
+      } }],
+    });
+    const status = { kind: 'ok', envelope: { result: { scoring: {
+      schema: 'airk.workbench.scoring-status/1', search_enabled: false,
+      download: { model: 'Qwen3-Reranker-0.6B', bytes: 819267237, adapter: 'Fixture GPU', backend: 'cuda' },
+    } } } };
+    await browser.evaluate('document.body.innerHTML=' + JSON.stringify('<div id="root"></div>') + ';window.calls=[];window.fixtureSession={};window.fixtureStatus=' + JSON.stringify(status) + ';');
+    await browser.evaluate(bundle.outputFiles[0].text);
+    await browser.evaluate("(()=>{const input=document.querySelector('#wb-query');input.value='bounded lookup';input.dispatchEvent(new Event('input',{bubbles:true}));})()");
+    await browser.evaluate("document.querySelector('form button[type=submit]').click()");
+    await browser.observed("document.body.textContent.includes('Improve ranking with local scoring')");
+    await browser.evaluate("[...document.querySelectorAll('button')].find(button=>button.textContent==='Improve ranking with local scoring').click()");
+    await browser.observed("document.querySelector('section[aria-label^=Review]').textContent.includes('Fixture GPU')");
+    const warning = await browser.evaluate("document.querySelector('section[aria-label^=Review]').textContent");
+    assert.ok(warning.includes('819,267,237 bytes') && warning.includes('may use your GPU'));
+    await browser.evaluate("[...document.querySelectorAll('button')].find(button=>button.textContent==='Cancel').click()");
+    assert.equal(await browser.evaluate("document.querySelector('section[aria-label^=Review]')===null"), true);
+    assert.deepEqual(await browser.evaluate('window.calls'), ['status']);
+  } finally {
+    await browser.close();
+  }
+});

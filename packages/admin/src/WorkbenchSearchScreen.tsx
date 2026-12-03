@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
-import type { QualifiedOrigin } from '../../contracts-gen/i3';
+import type { QualifiedOrigin, WorkbenchScoringStatus } from '../../contracts-gen/i3';
 import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCitation } from '../../ui/src/workbench/search';
 import { FolderPicker } from './folderPicker';
 import { PageVisible } from './pageVisibility';
 import { currentSession, onSessionChange } from './session';
+import { observeBrowserScoring } from './api';
 import { orderSearchHits, scoringMessage } from '../../vscode/src/explorerSearch';
 import type { KnownSpace } from './recordBrowser';
 import { browseWorkbenchFolders, browserWorkbenchSearch, type WorkbenchSearchResult, type NativePacket } from './workbenchSearch';
@@ -45,6 +46,8 @@ export function WorkbenchSearchScreen(props: {
   useLayoutEffect(() => { setImpact(false); }, [impactScope]);
   const [busy, setBusy] = useState(false);
   const [ordinaryOrder, setOrdinaryOrder] = useState(false);
+  const [scoringStatus, setScoringStatus] = useState<WorkbenchScoringStatus>();
+  const [scoringReview, setScoringReview] = useState(false);
   const [result, setResult] = useState<WorkbenchSearchResult>();
   const [problem, setProblem] = useState('');
   const [kept, setKept] = useState<Record<Curation, SearchCitation[]>>({ Context: [], Brief: [] });
@@ -74,6 +77,8 @@ export function WorkbenchSearchScreen(props: {
       setKept({ Context: [], Brief: [] });
       setWorkspace(undefined);
       setPicker(false);
+      setScoringStatus(undefined);
+      setScoringReview(false);
       setOrdinaryOrder(false);
     };
     reset();
@@ -92,6 +97,37 @@ export function WorkbenchSearchScreen(props: {
   useLayoutEffect(() => {
     if (viewer?.status === 'loading') viewerTitle.current?.focus();
   }, [viewer?.citation.key, viewer?.status]);
+
+  useLayoutEffect(() => {
+    if (!result || !visible || activity !== 'Search') return;
+    const readSession = currentSession();
+    const ticket = serial.current;
+    let live = true;
+    let reading = false;
+    let phase = scoringStatus?.acquisition?.phase;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = async () => {
+      if (!live || reading) return;
+      reading = true;
+      clearTimeout(timer);
+      const reply = await observeBrowserScoring().finally(() => { reading = false; });
+      if (!live || currentSession() !== readSession || !active.current) return;
+      const observed = reply.kind === 'ok'
+        ? (reply.envelope.result as { scoring?: WorkbenchScoringStatus } | undefined)?.scoring : undefined;
+      const next = observed?.schema === 'airk.workbench.scoring-status/1' ? observed : undefined;
+      setScoringStatus(next);
+      const ready = phase !== 'ready' && next?.search_enabled && next.acquisition?.phase === 'ready';
+      phase = next?.acquisition?.phase;
+      if (phase === 'running') timer = setTimeout(() => { void refresh(); }, 1000);
+      if (ready && kind === 'passages' && !viewer && current(ticket) && result.query === searchQuery(query) && !result.scoring) {
+        void search();
+      }
+    };
+    const focused = () => { void refresh(); };
+    window.addEventListener('focus', focused);
+    void refresh();
+    return () => { live = false; clearTimeout(timer); window.removeEventListener('focus', focused); };
+  }, [result, visible, activity, props.project, index, workspace, kind]);
 
   function navigate(next: Activity) {
     setActivity(next);
@@ -320,6 +356,17 @@ export function WorkbenchSearchScreen(props: {
     </section> : null}
     {activity === 'Search' && result ? <section aria-labelledby="wb-results">
       <h2 id="wb-results">Search results</h2>
+      {scoringStatus?.acquisition?.phase === 'running' && <p role="status">Downloading local scoring. These results use the ordinary order.</p>}
+      {scoringStatus?.download && !scoringStatus.search_enabled && <>
+        <button type="button" class="secondary" onClick={() => setScoringReview(true)}>Improve ranking with local scoring</button>
+        <button type="button" class="secondary" onClick={() => setScoringReview(true)}>Local scoring is off</button>
+        {scoringReview && <section aria-label="Review local scoring download">
+          <p>{scoringStatus.download.model} · {scoringStatus.download.bytes.toLocaleString()} bytes</p>
+          <p>Local scoring may use your GPU. Selected adapter: {scoringStatus.download.adapter}.</p>
+          <p>Confirm Download in the owner terminal with <code>airkctl workbench scoring on</code> or in VS Code Local Scoring.</p>
+          <button type="button" class="secondary" onClick={() => setScoringReview(false)}>Cancel</button>
+        </section>}
+      </>}
       {exportPages.length ? <WorkbenchExportControls project={props.project.id} kind="evidence" pages={exportPages} /> : null}
       {result.scoring && <p role="status">{scoringMessage(result.scoring)}</p>}
       {result.scoring?.state === 'scored' && <button type="button" class="secondary" aria-pressed={ordinaryOrder}

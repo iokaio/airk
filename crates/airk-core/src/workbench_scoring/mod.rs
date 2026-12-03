@@ -15,8 +15,8 @@ mod control;
 mod proof;
 pub use control::{
     AcquisitionFailure, AcquisitionPhase, AcquisitionSource, AcquisitionStatus, Availability,
-    CONTEXT_KEY, ReadRefusal, Request, RouteStatus, SEARCH_KEY, SEARCH_SCORING_META,
-    ScoredSearchPosition, SearchScoring, Status,
+    CONTEXT_KEY, DownloadOffer, MODEL_NAME, ReadRefusal, Request, RouteStatus, SEARCH_KEY,
+    SEARCH_SCORING_META, ScoredSearchPosition, ScoringUse, SearchScoring, Status,
 };
 pub use proof::{
     Comparison, ComparisonPolicy, Disposition, MeasuredComparison, PackageBinding, Qualification,
@@ -30,8 +30,8 @@ pub const CATALOG_SCHEMA: &str = "airk.workbench.scoring-catalog/1";
 pub const PROFILE_DOMAIN: &[u8] = b"airk.workbench.scoring-profile/1";
 pub const TASK: &str = "airk.workbench.passage-relevance/1";
 pub const READOUT: &str = "qwen_no_yes_logits/1";
-pub const PUBLISHER: &str = "Qwen/Qwen3-Reranker-4B";
-pub const SOURCE_REVISION: &str = "22e683669bc0f0bd69640a1354a6d0aebcfeede5";
+pub const PUBLISHER: &str = "Qwen/Qwen3-Reranker-0.6B";
+pub const SOURCE_REVISION: &str = "e61197ed45024b0ed8a2d74b80b4d909f1255473";
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
@@ -101,6 +101,7 @@ pub enum Vendor {
 #[schemars(rename = "WorkbenchScoringBackend")]
 #[serde(rename_all = "snake_case")]
 pub enum Backend {
+    Cpu,
     Cuda,
     D3d12,
     Vulkan,
@@ -171,35 +172,52 @@ fn validate_pins(pins: &[NamedPin]) -> Result<()> {
     Ok(())
 }
 
-const SOURCE_FILES: [(&str, u64, Option<&str>); 12] = [
+const SOURCE_FILES: [(&str, u64, Option<&str>); 9] = [
     (
         "LICENSE",
         11357,
         Some("c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"),
     ),
-    ("chat_template.jinja", 741, None),
-    ("config.json", 727, None),
-    ("generation_config.json", 214, None),
-    ("merges.txt", 1671853, None),
     (
-        "model-00001-of-00002.safetensors",
-        4058781760,
-        Some("cf2e87cbf71fa628961532232e04dd6c19702a0a057f5e2aff95ea1aca4fd488"),
+        "chat_template.jinja",
+        741,
+        Some("6f682162495ec5b39fd9005c01b6aa2a74669379fe967039f1e2cbbe8752369d"),
     ),
     (
-        "model-00002-of-00002.safetensors",
-        3984833200,
-        Some("78946d22b7f6456ea7a5358dbdf3982de36c5bac1f166a5fd58e18e31db8048a"),
+        "config.json",
+        727,
+        Some("d479c427a9ca5295218063d4f9aca4f297ab4ac27487cca7af42c84643d51ef0"),
     ),
-    ("model.safetensors.index.json", 32819, None),
-    ("special_tokens_map.json", 613, None),
+    (
+        "generation_config.json",
+        214,
+        Some("81051cd3f6e77013827148d0b8a6ead93f8ac390d5ab805f849199f0af6a08db"),
+    ),
+    (
+        "merges.txt",
+        1671853,
+        Some("8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"),
+    ),
+    (
+        "model.safetensors",
+        1191588280,
+        Some("27cd75a405b9c1b46b59abfd88aaa209e6fed2a1972cde9b70e7659537c5e65b"),
+    ),
     (
         "tokenizer.json",
         11422654,
         Some("aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"),
     ),
-    ("tokenizer_config.json", 9706, None),
-    ("vocab.json", 2776833, None),
+    (
+        "tokenizer_config.json",
+        9706,
+        Some("253153d0738ceb4c668d2eff957714dd2bea0b56de772a9fdccd96cbf517e6a0"),
+    ),
+    (
+        "vocab.json",
+        2776833,
+        Some("ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"),
+    ),
 ];
 
 fn validate_source(pins: &[NamedPin], tokenizer: Sha256Digest) -> Result<()> {
@@ -236,13 +254,26 @@ pub struct AdapterFit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryClass {
+    Host,
     Discrete,
     Shared,
 }
 
 impl AdapterFit {
+    pub fn cpu() -> Self {
+        Self {
+            class: "cpu-x86-64".into(),
+            vendor: Vendor::Other,
+            device_id: "portable-x86-64".into(),
+            driver: "ort-mlas".into(),
+            unified: true,
+        }
+    }
+
     pub const fn memory_class(&self) -> MemoryClass {
-        if self.unified {
+        if matches!(self.class.as_bytes(), b"cpu-x86-64") {
+            MemoryClass::Host
+        } else if self.unified {
             MemoryClass::Shared
         } else {
             MemoryClass::Discrete
@@ -250,7 +281,9 @@ impl AdapterFit {
     }
 
     pub const fn backend(&self, target: Target) -> Backend {
-        if matches!(target, Target::WindowsX64) && self.unified {
+        if matches!(self.memory_class(), MemoryClass::Host) {
+            Backend::Cpu
+        } else if matches!(target, Target::WindowsX64) && self.unified {
             Backend::D3d12
         } else {
             backend(target, self.vendor)
@@ -258,7 +291,8 @@ impl AdapterFit {
     }
 }
 
-pub const SHARED_MEMORY_SAFETY_MARGIN: u64 = 2 << 30;
+pub const HOST_MEMORY_SAFETY_MARGIN: u64 = 2 << 30;
+pub const SHARED_MEMORY_SAFETY_MARGIN: u64 = HOST_MEMORY_SAFETY_MARGIN;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -303,7 +337,13 @@ impl Limits {
         free_host: u64,
         shared_budget: Option<u64>,
     ) -> std::result::Result<(), MemoryFitRefusal> {
-        if class == MemoryClass::Shared {
+        if class == MemoryClass::Host {
+            if free_host < self.min_free_host_bytes
+                || free_host.saturating_sub(HOST_MEMORY_SAFETY_MARGIN) < self.max_peak_host_bytes
+            {
+                return Err(MemoryFitRefusal::InsufficientHostMemory);
+            }
+        } else if class == MemoryClass::Shared {
             let budget = shared_budget.ok_or(MemoryFitRefusal::SharedBudgetUnavailable)?;
             let usable = budget.min(free_host);
             if usable < self.min_free_host_bytes
@@ -311,13 +351,15 @@ impl Limits {
             {
                 return Err(MemoryFitRefusal::InsufficientSharedMemory);
             }
-        } else if free_device < self.min_free_device_bytes || free_host < self.min_free_host_bytes {
+        } else if free_host < self.min_free_host_bytes {
+            return Err(MemoryFitRefusal::InsufficientHostMemory);
+        } else if free_device < self.min_free_device_bytes {
             return Err(MemoryFitRefusal::InsufficientDiscreteMemory);
         }
         Ok(())
     }
 
-    fn validate(&self, unified: bool) -> Result<()> {
+    fn validate(&self, class: MemoryClass) -> Result<()> {
         ensure!(
             (1..=8).contains(&self.max_candidates)
                 && (1..=1024).contains(&self.max_pair_tokens)
@@ -328,7 +370,7 @@ impl Limits {
                 && self.peak_disk_bytes > 0
                 && self.max_peak_host_bytes > 0
                 && self.max_peak_host_bytes < self.min_free_host_bytes
-                && if unified {
+                && if class != MemoryClass::Discrete {
                     self.min_free_device_bytes == 0 && self.max_peak_device_bytes == 0
                 } else {
                     self.max_peak_device_bytes > 0
@@ -371,16 +413,19 @@ pub struct Profile {
 impl Profile {
     pub fn id(target: Target, provider: Backend, adapter_class: &str) -> String {
         match provider {
-            Backend::Cuda => format!("workbench-qwen3-reranker-4b-cuda-w8-fp16-{target}-v1"),
+            Backend::Cpu => {
+                format!("workbench-qwen3-reranker-0.6b-cpu-w4-fp32-{target}-{adapter_class}-v1")
+            }
+            Backend::Cuda => format!("workbench-qwen3-reranker-0.6b-cuda-w8-fp16-{target}-v1"),
             webgpu => {
                 let name = match webgpu {
                     Backend::D3d12 => "d3d12",
                     Backend::Vulkan => "vulkan",
                     Backend::Metal => "metal",
-                    Backend::Cuda => unreachable!(),
+                    Backend::Cpu | Backend::Cuda => unreachable!(),
                 };
                 format!(
-                    "workbench-qwen3-reranker-4b-webgpu-w4-fp16-{target}-{name}-{adapter_class}-v1"
+                    "workbench-qwen3-reranker-0.6b-webgpu-w4-fp16-{target}-{name}-{adapter_class}-v1"
                 )
             }
         }
@@ -399,11 +444,19 @@ impl Profile {
                 && self.readout == READOUT,
             "unsupported scoring source, task or readout"
         );
+        // The pinned A6000 comparison row may be staged for qualification.
+        // Native route selection still admits CUDA for NVIDIA discrete reads.
+        let d3d12_comparison = self.target == Target::WindowsX64
+            && self.runtime.backend == Backend::D3d12
+            && self.fit.vendor == Vendor::Nvidia
+            && !self.fit.unified
+            && self.fit.class == "rtx-a6000-d3d12";
         ensure!(
             safe_label(&self.fit.class, 32)
                 && safe_label(&self.fit.device_id, 64)
                 && safe_label(&self.fit.driver, 96)
-                && self.runtime.backend == self.fit.backend(self.target)
+                && (self.runtime.backend != Backend::Cpu || self.fit == AdapterFit::cpu())
+                && (d3d12_comparison || self.runtime.backend == self.fit.backend(self.target))
                 && self.profile_id == Self::id(self.target, self.runtime.backend, &self.fit.class),
             "scoring target, provider or profile identity differs"
         );
@@ -423,7 +476,7 @@ impl Profile {
         );
         validate_source(&self.source, self.tokenizer_sha256)?;
         validate_pins(&self.notices)?;
-        self.limits.validate(self.fit.unified)?;
+        self.limits.validate(self.fit.memory_class())?;
         self.validate_assets()
     }
 

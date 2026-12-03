@@ -16,8 +16,8 @@ use airk_retrieval::arbiter::compiler::{Candidate, Compiler};
 use anyhow::{Context, Result, ensure};
 use ort::{
     execution_providers::{
-        ArbitrarilyConfigurableExecutionProvider, ArenaExtendStrategy, CUDAExecutionProvider,
-        WebGPUExecutionProvider,
+        ArbitrarilyConfigurableExecutionProvider, ArenaExtendStrategy, CPUExecutionProvider,
+        CUDAExecutionProvider, WebGPUExecutionProvider,
     },
     logging::LogLevel,
     session::{RunOptions, Session, builder::GraphOptimizationLevel},
@@ -488,7 +488,7 @@ impl Plan {
             if adapter_fit.unified {
                 return Err(ReadRefusal::InsufficientDiscreteMemory);
             }
-            cuda_host_fit(before.available_host)?;
+            cuda_host_fit(before.available_host, limits.max_peak_host_bytes)?;
             Some(
                 cuda_batch(before.available_device, limits.max_peak_device_bytes)
                     .ok_or(ReadRefusal::InsufficientDiscreteMemory)?,
@@ -504,6 +504,13 @@ impl Plan {
         };
         let chunk_rows = cuda.as_ref().map(|plan| plan.rows);
         let (provider, provider_name, trace_name) = match backend {
+            Backend::Cpu => (
+                CPUExecutionProvider::default()
+                    .with_arena_allocator(false)
+                    .build(),
+                "CPUExecutionProvider",
+                "cpu",
+            ),
             Backend::Cuda => (
                 CUDAExecutionProvider::default()
                     .with_device_id(0)
@@ -539,9 +546,13 @@ impl Plan {
     fn open(&self, assets: &AssetSet, trace: Option<&Path>) -> Result<Session> {
         let mut builder = Session::builder()?
             .with_optimization_level(GraphOptimizationLevel::Disable)?
-            .with_memory_pattern(self.backend != Backend::Cuda)?
-            .with_config_entry("session.disable_cpu_ep_fallback", "1")?
+            .with_memory_pattern(matches!(self.backend, Backend::D3d12))?
             .with_execution_providers([self.provider.clone().error_on_failure()])?;
+        if self.backend == Backend::Cpu {
+            builder = builder.with_intra_threads(2)?.with_inter_threads(1)?;
+        } else {
+            builder = builder.with_config_entry("session.disable_cpu_ep_fallback", "1")?;
+        }
         if self.backend == Backend::Cuda {
             // The CUDA upload disposes of its scoped initializer staging after
             // each transfer. Avoid retaining transient CPU allocations in an arena.

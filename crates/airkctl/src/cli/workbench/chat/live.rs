@@ -33,6 +33,7 @@ use airk_core::{
     },
     workbench_packet::{EvidenceDraft, EvidenceEdit, TurnRequest, TurnResult, VisibleSkill},
     workbench_records::reads::{READ_WORK_TOOL, TRAIL_QUERY_TOOL, WorkList, WorkListView},
+    workbench_scoring::{Request as ScoringRequest, ScoringUse, Status as ScoringStatus},
 };
 use link::Owner;
 use scope::Scope;
@@ -80,7 +81,7 @@ const COMMANDS: &str = concat!(
     "/help [topic]       Open canonical Workbench Help\n",
     "/help-chat <question>  Preview a read-only Help chat turn\n",
     "/feedback           Review a public issue before posting\n",
-    "/scoring            Inspect service-owned scoring\n",
+    "/scoring [on]       Inspect local scoring or review a download\n",
     "/record-action <JSON>  Run a native save or transfer operation\n",
     "/activity           Show live output and outcomes\n",
     "/exit               Close this console owner\n",
@@ -117,6 +118,7 @@ struct Chat {
     working_directory: String,
     review: Option<Review>,
     confirmation: Option<Incarnation>,
+    scoring_confirmation: Option<ScoringStatus>,
     active: Option<Active>,
 }
 
@@ -203,6 +205,7 @@ impl Chat {
             working_directory,
             review: None,
             confirmation: None,
+            scoring_confirmation: None,
             active: None,
         })
     }
@@ -290,6 +293,14 @@ impl Chat {
                 Input::PageDown => {
                     follow = false;
                     scroll = scroll.saturating_add(page);
+                }
+                Input::Preview | Input::Command if self.scoring_confirmation.is_some() => {
+                    let answer = std::mem::take(&mut input);
+                    let (text, result) = capture(cx, |cx| self.line(cx, answer, feedback::run));
+                    result?;
+                    view = "Local scoring";
+                    detail = text;
+                    scroll = 0;
                 }
                 Input::Preview if self.confirmation.take().is_some() => {
                     input.clear();
@@ -431,6 +442,14 @@ impl Chat {
             }
             return console_write(writeln!(cx.io.stderr, "Send cancelled."));
         }
+        if let Some(status) = self.scoring_confirmation.take() {
+            let Some(request) =
+                super::super::confirmed_scoring_download(status, ScoringUse::Search, &line)
+            else {
+                return console_write(writeln!(cx.io.stderr, "Local scoring download cancelled."));
+            };
+            return super::super::scoring_console_status(cx, &self.scoring_request(request)?);
+        }
         let (verb, arg) = line.split_once(' ').unwrap_or((&line, ""));
         match verb {
             "/preview" if arg.is_empty() => self.prepare(cx),
@@ -531,6 +550,16 @@ impl Chat {
                     Map::from_iter([("cursor".into(), Value::String(arg.into()))])
                 };
                 self.read_args(cx, TRAIL_QUERY_TOOL, arguments)
+            }
+            "/scoring" if arg == "on" => {
+                let status = self.scoring_request(ScoringRequest::Status)?;
+                if status.search_enabled {
+                    return super::super::scoring_console_status(cx, &status);
+                }
+                let question = super::super::scoring_download_question(&status)?;
+                console_write(writeln!(cx.io.stderr, "{question}"))?;
+                self.scoring_confirmation = Some(status);
+                Ok(())
             }
             "/scoring" if arg.is_empty() => self.scoring(cx),
             "/record-action" => self.record_owner(cx, arg),
@@ -723,12 +752,17 @@ impl Chat {
     }
 
     fn scoring(&self, cx: &mut Context) -> Result<(), ErrorLine> {
-        use airk_core::{service::ControlMethod, workbench_scoring::Request};
-        match self.scope.request(ControlMethod::WorkbenchScoring {
-            request: Request::Status,
-        })? {
-            ControlResponse::WorkbenchScoring { scoring } => show_value(cx, &scoring),
-            other => Err(crate::service::refusal(&other)),
+        show_value(cx, &self.scoring_request(ScoringRequest::Status)?)
+    }
+
+    fn scoring_request(&self, request: ScoringRequest) -> Result<ScoringStatus, ErrorLine> {
+        use airk_core::service::ControlMethod;
+        match self
+            .scope
+            .request(ControlMethod::WorkbenchScoring { request })?
+        {
+            ControlResponse::WorkbenchScoring { scoring } => Ok(scoring),
+            response => Err(crate::service::refusal(&response)),
         }
     }
 
@@ -1061,7 +1095,18 @@ impl Chat {
             console_write(writeln!(cx.io.stderr, "{}", page.summary()))?;
             self.search = page;
         }
-        Self::show_read(cx, response)
+        Self::show_read(cx, response)?;
+        if let Ok(status) = self.scoring_request(ScoringRequest::Status) {
+            if !status.search_enabled && status.download.is_some() {
+                console_write(writeln!(
+                    cx.io.stderr,
+                    "Improve ranking with local scoring · /scoring on"
+                ))?;
+            } else {
+                super::super::scoring_console_status(cx, &status)?;
+            }
+        }
+        Ok(())
     }
 
     fn read_tool(

@@ -540,3 +540,42 @@ fn workbench_console_non_terminal_input_refuses_with_one_shot_guidance() {
         assert!(outcome["message"].as_str().unwrap().contains("one-shot"));
     }
 }
+
+#[test]
+fn workbench_scoring_confirmation_binds_exact_offer_and_cancel_starts_nothing() {
+    use airk_core::workbench_scoring::{Backend, DownloadOffer, Request, ScoringUse, Status};
+    let digest = "25".repeat(32).parse().unwrap();
+    let status = Status {
+        schema: "airk.workbench.scoring-status/1".into(),
+        configuration_revision: "test-revision".into(),
+        search_enabled: false,
+        screen_context_enabled: false,
+        target: None,
+        routes: Vec::new(),
+        offer: Some(digest),
+        ordinary_retrieval: true,
+        download: Some(DownloadOffer {
+            model: "Qwen3-Reranker-0.6B".into(),
+            bytes: 819_375_010,
+            adapter: "Fixture GPU".into(),
+            backend: Backend::Cuda,
+        }),
+        acquisition: None,
+    };
+    let prompt = super::scoring_download_question(&status).unwrap();
+    assert!(prompt.contains("819375010 bytes") && prompt.contains("Fixture GPU"));
+    assert!(prompt.contains("may use your GPU"));
+    for cancel in ["", "Cancel", "Yes", "Download later"] {
+        assert!(
+            super::confirmed_scoring_download(status.clone(), ScoringUse::Search, cancel).is_none()
+        );
+    }
+    assert_eq!(
+        super::confirmed_scoring_download(status, ScoringUse::Search, "Download"),
+        Some(Request::Enable {
+            expected_revision: "test-revision".into(),
+            profile_sha256: digest,
+            purpose: ScoringUse::Search,
+        })
+    );
+}

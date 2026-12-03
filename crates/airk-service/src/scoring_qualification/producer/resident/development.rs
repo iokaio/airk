@@ -90,14 +90,14 @@ fn measure_dual_provider_qwen_in_resident_test_image() -> Result<()> {
         (
             Backend::Cuda,
             "AIRK_WB_DUAL_EXPORT_CUDA",
-            "bec87074c422283da0d16d0312e7a7afa2b12cb619ec352d52fd4b1ccc40c2b7",
+            "4efc01182eb9502534eca20a6c41bb101f78d85e9692a85fbe281565d65845c4",
             "development-cuda.json",
         ),
         // This override only exists in this test build.
         (
             Backend::D3d12,
             "AIRK_WB_DUAL_EXPORT_D3D12",
-            "f3057cbbb8444c8e6049762fecda6a57e80e7139accb296daba90c8c2a347c91",
+            "ba57590badbbade9508631b40ef4810b6707fd7218517a193650dcae8fd3ebfb",
             "development-d3d12.json",
         ),
     ] {
@@ -152,8 +152,8 @@ fn measure_dual_provider_qwen_in_resident_test_image() -> Result<()> {
                 "adapter":fit,"logits":observed.logits,
                 "chunk_parity":observed.chunk_parity,
                 "cuda_host_admission":cuda.then(|| serde_json::json!({
-                    "required_peak_bytes":super::batch::MEASURED_CUDA_HOST_BYTES,
-                    "safety_margin_bytes":super::batch::CUDA_HOST_MARGIN_BYTES,
+                    "required_peak_bytes":limits.max_peak_host_bytes,
+                    "safety_margin_bytes":airk_core::workbench_scoring::HOST_MEMORY_SAFETY_MARGIN,
                 })),
                 "tensors":observed.tensors,"prompts":observed.prompts,
                 "limits":limits,

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Export the two Windows Workbench scoring graphs from authenticated local files."""
+"""Export Windows Workbench scoring graphs from authenticated local files."""
 
 import argparse
 from contextlib import ExitStack
@@ -23,7 +23,10 @@ from qwen_graph import Graph, render
 
 
 HERE = Path(__file__).resolve().parent
-ROSTER = HERE / "qwen-source-lock.json"
+SOURCES = {
+    "4b": ("qwen-source-lock.json", "qwen3-reranker-4b", 3_633_315_840),
+    "06b": ("qwen-06b-source-lock.json", "qwen3-reranker-0.6b", 440_401_920),
+}
 CHECKPOINT_METADATA = {
     ".cache", "1_LogitScore", ".gitattributes", "config_sentence_transformers.json",
     "modules.json", "README.md", "sentence_bert_config.json",
@@ -65,14 +68,22 @@ def sha(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def authenticate(model, license_path, stack):
-    roster = json.loads(ROSTER.read_text(encoding="utf-8"))
+def authenticate(model, license_path, roster_path, stack):
+    roster = json.loads(roster_path.read_text(encoding="utf-8"))
     expected = {entry["file"] for entry in roster["files"]} - {"LICENSE"}
-    observed = {entry.name for entry in model.iterdir()}
-    if not expected <= observed <= (expected | CHECKPOINT_METADATA):
-        raise ValueError(f"Checkpoint roster differs: {sorted(observed ^ expected)}")
+    metadata = roster.get("publisher_metadata")
+    if metadata is None:
+        observed = {entry.name for entry in model.iterdir()}
+        if not expected <= observed <= (expected | CHECKPOINT_METADATA):
+            raise ValueError(f"Checkpoint roster differs: {sorted(observed ^ expected)}")
+    else:
+        observed = {entry.relative_to(model).as_posix() for entry in model.rglob("*")
+                    if not entry.is_dir()}
+        snapshot = expected | {entry["file"] for entry in metadata}
+        if (observed - {"LICENSE"}) != snapshot:
+            raise ValueError(f"Checkpoint roster differs: {sorted((observed - {'LICENSE'}) ^ snapshot)}")
 
-    for pin in roster["files"]:
+    for pin in [*roster["files"], *(metadata or [])]:
         name = pin["file"]
         path = license_path if name == "LICENSE" else model / name
         stream = stack.enter_context(hold(path))
@@ -94,11 +105,18 @@ def authenticate(model, license_path, stack):
             "qwen3", True, False, False, "silu", None
         ):
         raise ValueError("Checkpoint architecture differs from the exporter")
-    index = json.loads((model / "model.safetensors.index.json").read_text(encoding="utf-8"))["weight_map"]
+    shard_names = {name for name in expected if name.endswith(".safetensors")}
     shards = {name: stack.enter_context(safe_open(model / name, framework="pt", device="cpu"))
-              for name in set(index.values())}
-    if set(shards) != {name for name in expected if name.endswith(".safetensors")}:
-        raise ValueError("Unexpected checkpoint shards")
+              for name in shard_names}
+    if "model.safetensors.index.json" in expected:
+        index_path = model / "model.safetensors.index.json"
+        index = json.loads(index_path.read_text(encoding="utf-8"))["weight_map"]
+        if set(index.values()) != shard_names:
+            raise ValueError("Unexpected checkpoint shards")
+    elif shard_names == {"model.safetensors"}:
+        index = {name: "model.safetensors" for name in shards["model.safetensors"].keys()}
+    else:
+        raise ValueError("Unrecognized checkpoint shard layout")
     if any({key for key, src in index.items() if src == name} != set(shard.keys())
            for name, shard in shards.items()):
         raise ValueError("Inconsistent checkpoint tensor index")
@@ -111,7 +129,8 @@ def output_record(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("backend", choices=("cuda", "webgpu"))
+    parser.add_argument("backend", choices=("cuda", "webgpu", "cpu"))
+    parser.add_argument("--source", choices=SOURCES, default="4b")
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--license", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
@@ -121,8 +140,12 @@ def main():
     model = args.checkpoint.absolute()
     torch.set_num_threads(2)
     elapsed = time.monotonic()
+    source_lock, name, packed_parameters = SOURCES[args.source]
+    roster_path = HERE / source_lock
+    if args.backend == "cpu" and args.source != "06b":
+        parser.error("The CPU export is defined for the 0.6B checkpoint.")
     with ExitStack() as stack:
-        roster, config, index, shards = authenticate(model, args.license, stack)
+        roster, config, index, shards = authenticate(model, args.license, roster_path, stack)
         unused = set(index)
 
         def tensor(name, *, fp32):
@@ -130,11 +153,15 @@ def main():
             source = shards[index[name]].get_tensor(name)
             return source.to(torch.float32 if fp32 else torch.float16).numpy()
 
-        graph = Graph(args.output, stack, 8 if args.backend == "cuda" else 4)
+        graph = Graph(args.output, stack, 8 if args.backend == "cuda" else 4,
+                      name=name, cpu=args.backend == "cpu")
         outputs = render(graph, tensor, config)
-        if unused or graph.quantized != 3_633_315_840:
+        if unused or graph.quantized != packed_parameters:
             raise ValueError(f"Unexpected tensor census: {len(unused)} unused, {graph.quantized} quantized")
-        for filename, source in (("tokenizer.json", model / "tokenizer.json"), ("LICENSE", args.license)):
+        copies = {"tokenizer.json": model / "tokenizer.json", "LICENSE": args.license}
+        if args.source == "06b":
+            copies["QWEN-ATTRIBUTION.txt"] = HERE / "QWEN-ATTRIBUTION.txt"
+        for filename, source in copies.items():
             target = args.output / filename
             with source.open("rb") as read, target.open("xb") as write:
                 shutil.copyfileobj(read, write)
@@ -142,7 +169,7 @@ def main():
 
     receipt = {
         "publisher": roster["publisher"], "revision": roster["revision"], "source_pins": roster["files"],
-        "source_roster_sha256": sha(ROSTER), "prompt_sha256": PROMPT_PINS, "backend": args.backend,
+        "source_roster_sha256": sha(roster_path), "prompt_sha256": PROMPT_PINS, "backend": args.backend,
         "command": sys.argv, "bits": graph.bits, "block": 32, "quantized_parameters": graph.quantized,
         "opset": 21, "nodes": len(graph.nodes), "graph_initializers": len(graph.tensors),
         "tools": {"onnx": onnx.__version__, "numpy": np.__version__, "torch": torch.__version__},

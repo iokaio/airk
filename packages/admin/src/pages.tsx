@@ -518,7 +518,8 @@ function BrowserScoringStatus(): JSX.Element {
           {route.vendor} · {route.backend} · {route.availability}
         </li>)}
       </ul>
-      <p>{status.offer ? 'A scoring model is offered.' : 'No scoring model is available.'}</p>
+      <p>{status.download ? <>{status.download.model} · {status.download.bytes.toLocaleString()} bytes · {status.download.adapter}. Local scoring may use your GPU.</>
+        : 'No scoring model is available.'}</p>
       {status.ordinary_retrieval && <p>Ordinary retrieval is available.</p>}
     </>}
     <button type="button" disabled={state.phase === 'pending'} onClick={() => void refresh()}>Refresh scoring status</button>

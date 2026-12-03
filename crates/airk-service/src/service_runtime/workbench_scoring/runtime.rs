@@ -7,7 +7,7 @@ use airk_core::{
     agent_assist::settings::{SettingsApply, store},
     identity::Sha256Digest,
     service::ControlResponse,
-    workbench_scoring::{Profile, ReadRefusal, SEARCH_KEY},
+    workbench_scoring::{Backend, Profile, ReadRefusal, SEARCH_KEY},
 };
 use airk_mcp::read_attempt::ReadAttemptContext;
 use ort::session::RunOptions;
@@ -108,7 +108,7 @@ impl Job {
     fn settings_current(&self, context: &ReadAttemptContext) -> bool {
         !self.ticket.is_cancelled()
             && super::presentation::settings_match(&self.expected_revision)
-            && self.gpu_allowed()
+            && (self.profile.runtime.backend == Backend::Cpu || self.gpu_allowed())
             && context.check_delivery_live().is_ok()
     }
 
@@ -126,7 +126,6 @@ impl Owner {
 
     pub(in crate::service_runtime) fn apply_settings(
         &self,
-        state: &super::super::State,
         request: &SettingsApply,
     ) -> ControlResponse {
         let mut custody = self
@@ -135,11 +134,7 @@ impl Owner {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let response = super::super::agent_hooks::settings_apply(request, true);
         let idle = if let ControlResponse::AgentSettings { document } = &response {
-            if super::enabled(document, SEARCH_KEY)
-                && custody
-                    .gpu_policy
-                    .unwrap_or_else(|| super::gpu_allowed(state))
-            {
+            if super::enabled(document, SEARCH_KEY) {
                 custody.enable();
                 None
             } else {
@@ -159,14 +154,25 @@ impl Owner {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         custody.gpu_policy = Some(gpu_allowed);
-        let idle = if gpu_allowed && scoring_enabled() {
-            custody.enable();
+        let enabled = scoring_enabled();
+        let idle = if gpu_allowed && enabled {
             None
         } else {
             custody.revoke()
         };
+        // The old GPU ticket stays canceled. A new request can use the
+        // independently admitted CPU profile after GPU opt-out.
+        if enabled {
+            custody.enable();
+        }
         drop(custody);
         drop(idle);
+    }
+
+    pub(super) fn gpu_policy_permits(&self) -> bool {
+        self.custody
+            .lock()
+            .is_ok_and(|custody| custody.gpu_policy != Some(false))
     }
 
     pub(super) fn ticket(&self) -> CancellationToken {

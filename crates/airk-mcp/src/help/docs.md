@@ -712,7 +712,7 @@ A value that cannot be used (an unknown key, a value outside its limit, a global
 title: What is the local Qwen model for?
 words: local Qwen model, local scoring, search reranking, context selection, relevance, MiniLM
 
-The resident service can use Qwen3-Reranker-4B to score the relevance of passages for Search reranking and Screen context selection. The two switches start off and work independently. MiniLM remains the bundled encoder for indexed candidate retrieval. The optional scorer ranks a bounded candidate set and produces relevance scores. It does not expand the search scope, answer questions or change source text.
+The resident service can use Qwen3-Reranker-0.6B to score the relevance of passages for Search reranking and Screen context selection. The two switches start off and work independently. MiniLM remains the bundled encoder for indexed candidate retrieval. The optional scorer ranks a bounded candidate set and produces relevance scores. It does not expand the search scope, answer questions or change source text.
 
 Inspect Workbench Management → Local scoring for the current policy, model availability and provider state.
 
@@ -897,9 +897,9 @@ Canceling queued work, pausing an index and stopping the service are different o
 
 ## model-stages
 title: How do MiniLM retrieval and optional Qwen scoring work together?
-words: MiniLM, Qwen3-Reranker-4B, search reranking, screen context, separate switches
+words: MiniLM, Qwen3-Reranker-0.6B, search reranking, screen context, separate switches
 
-MiniLM encodes indexed text and queries for candidate retrieval. The service can then use Qwen3-Reranker-4B to score bounded passage candidates for two independent tasks. Search reranking orders returned passages. Screen context selection ranks possible attachments for the user to review. Both switches start off. Relevance scores do not establish correctness, change citations or grant access to an index.
+MiniLM encodes indexed text and queries for candidate retrieval. The service can then use Qwen3-Reranker-0.6B to score bounded passage candidates for two independent tasks. Search reranking orders returned passages. Screen context selection ranks possible attachments for the user to review. Both switches start off. Relevance scores do not establish correctness, change citations or grant access to an index.
 
 ## model-enrollment
 title: Which source passages can local scoring use?
@@ -1400,32 +1400,29 @@ A read of the same owner reports the effective setting.
 Check the owner and describe any effect still unverified.
 
 ## workbench-local-scoring
-title: How do I check optional Workbench local scoring?
-words: local scoring, check optional Workbench local scoring
+title: How do I improve Workbench search ranking with local scoring?
+words: local scoring, Qwen, improve ranking, scoring download
+
+### Enable local scoring
+
+Workbench starts with ordinary search. A fresh install leaves scoring off and does not download Qwen3-Reranker-0.6B. Search and Screen context have independent settings. Use the owner terminal or VS Code to turn either setting on.
+
+In the terminal, run `airkctl workbench scoring on` for Search or add `--screen-context` for Screen context. In VS Code, open Management and select Local Scoring. Review the exact download size and the detected adapter. Local scoring may use your GPU. Choose Download to start or Cancel to leave scoring off.
 
 ### Inspect local scoring status
 
-Inspect whether the model and provider are qualified. Search remains available without local reranking. Only the service loads or runs the scoring model.
-
-Provider status and fallback are visible without running a model to read Help.
-
-Run `airkctl workbench scoring status` in the owner terminal to see the
-current revision, both enabled settings and the model offer, if available.
-The browser shows status and availability.
+Use `airkctl workbench scoring status` or the Local Scoring screen to see availability, download progress and fallback reasons. An unverified label describes the available evidence. Ordinary results remain usable during a download or on a load failure. Choose Show ordinary order on a scored result to compare the original order.
 
 ### Manage the local scoring model
 
-When the service offers a profile, pass the reported revision and digest as
-`--expected-revision` and `--profile-sha256`. Use `scoring provision` for an
-explicit download. For local files, run `scoring import` followed by the
-directory path. Use
-`scoring cancel`, `scoring recover` and `scoring remove` to manage that
-profile from the same owner terminal. An absent offer leaves ordinary
-retrieval available.
+Run `airkctl workbench scoring off` or turn off the setting in VS Code. If neither setting needs the model, you can remove the cache. The owner terminal also supports explicit import, cancellation, recovery and removal. Use the exact profile digest and configuration revision from scoring status for those operations.
+
+In the Workbench console, use `/scoring on`. In browser Search, Improve ranking with local scoring shows the offer for review. Use the owner terminal or VS Code to confirm that download.
 
 ### Activity instruction
 
-Compare scored and baseline results against their unchanged locators.
+Compare scored and ordinary results using their original locators.
+
 
 ## workbench-connect-editor
 title: How do I open the bundled editor Workbench?

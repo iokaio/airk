@@ -100,6 +100,10 @@ struct Tolerances {
     cuda_max_logit_error: f64,
     d3d12_max_logit_error: f64,
     #[serde(default)]
+    cpu_max_logit_error: Option<f64>,
+    #[serde(default)]
+    cpu: BTreeMap<String, NativeWitness>,
+    #[serde(default)]
     cuda: BTreeMap<String, NativeWitness>,
     #[serde(default)]
     d3d12: BTreeMap<String, NativeWitness>,
@@ -268,6 +272,13 @@ impl Frozen {
         logits: &[Vec<[f32; 2]>],
     ) -> Result<NativeParity> {
         let (expected, tolerance) = match backend {
+            Backend::Cpu => (
+                &self.tolerances.cpu,
+                self.tolerances
+                    .cpu_max_logit_error
+                    .filter(|value| value.is_finite() && *value >= 0.0)
+                    .context("independently frozen CPU tolerance is absent")?,
+            ),
             Backend::Cuda => (&self.tolerances.cuda, self.tolerances.cuda_max_logit_error),
             Backend::D3d12 => (
                 &self.tolerances.d3d12,

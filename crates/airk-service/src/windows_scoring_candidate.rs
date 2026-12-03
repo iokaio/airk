@@ -5,7 +5,9 @@ use airk_core::workbench_scoring::{
     Availability, Backend, Catalog, Disposition, Profile, raw_digest,
 };
 use anyhow::{Result, ensure};
-use ort::execution_providers::{CUDAExecutionProvider, ExecutionProvider, WebGPUExecutionProvider};
+use ort::execution_providers::{
+    CPUExecutionProvider, CUDAExecutionProvider, ExecutionProvider, WebGPUExecutionProvider,
+};
 
 pub(crate) const CATALOG: &[u8] = include_bytes!(env!("AIRK_SCORING_CATALOG_FILE"));
 
@@ -18,7 +20,7 @@ unsafe extern "system" {}
 pub fn verify_runtime() -> Result<serde_json::Value> {
     let catalog = Catalog::decode(CATALOG)?;
     ensure!(
-        catalog.profiles.len() == 2
+        (2..=3).contains(&catalog.profiles.len())
             && catalog
                 .profiles
                 .iter()
@@ -27,7 +29,7 @@ pub fn verify_runtime() -> Result<serde_json::Value> {
                 .profiles
                 .iter()
                 .any(|p| p.runtime.backend == Backend::D3d12),
-        "expected the two reviewed Windows scoring profiles"
+        "expected CUDA and WebGPU, with an optional CPU scoring profile"
     );
     ensure!(
         CUDAExecutionProvider::default().is_available()?
@@ -48,6 +50,7 @@ pub(crate) fn available_profiles() -> Result<Vec<(Profile, Availability)>> {
     let mut profiles = Vec::new();
     for profile in catalog_for_offers(CATALOG)?.profiles {
         let linked = match profile.runtime.backend {
+            Backend::Cpu => CPUExecutionProvider::default().is_available()?,
             Backend::Cuda => CUDAExecutionProvider::default().is_available()?,
             Backend::D3d12 => WebGPUExecutionProvider::default().is_available()?,
             _ => false,

@@ -1100,7 +1100,14 @@ export type WorkbenchReplayStart = "retained" | "current";
 
 export type WorkbenchScoringAvailability = "unavailable" | "unverified" | "qualified" | "qualified_with_noted_gap";
 
-export type WorkbenchScoringBackend = "cuda" | "d3d12" | "vulkan" | "metal";
+export type WorkbenchScoringBackend = "cpu" | "cuda" | "d3d12" | "vulkan" | "metal";
+
+export type WorkbenchScoringDownload = {
+    adapter: string;
+    backend: WorkbenchScoringBackend;
+    bytes: number;
+    model: string;
+};
 
 export type WorkbenchScoringRouteStatus = {
     availability: WorkbenchScoringAvailability;
@@ -1111,6 +1118,7 @@ export type WorkbenchScoringRouteStatus = {
 export type WorkbenchScoringStatus = {
     acquisition?: AcquisitionStatus | null;
     configuration_revision: string;
+    download?: WorkbenchScoringDownload | null;
     offer: string | null;
     ordinary_retrieval: boolean;
     routes: Array<WorkbenchScoringRouteStatus>;

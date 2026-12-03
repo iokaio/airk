@@ -923,6 +923,7 @@ fn refused_command(argv: &[String]) -> bool {
             .iter()
             .any(|arg| matches!(arg.as_str(), "-h" | "--help")),
         Some((&"workbench", ["records", "owner", ..])) | Some((&"records", ["owner", ..])) => true,
+        Some((&"workbench", ["settings", "scoring", ..])) => true,
         Some((&"workbench", [action, ..])) => REFUSED_COMMANDS.contains(&("workbench", action)),
         Some((group, rest)) => REFUSED_COMMANDS
             .iter()

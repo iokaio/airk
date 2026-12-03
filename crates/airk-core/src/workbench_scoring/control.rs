@@ -5,6 +5,7 @@ use crate::identity::Sha256Digest;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
+pub const MODEL_NAME: &str = "Qwen3-Reranker-0.6B";
 pub const SEARCH_KEY: &str = "workbench.scoring.search";
 pub const CONTEXT_KEY: &str = "workbench.scoring.screenContext";
 
@@ -12,6 +13,12 @@ pub const CONTEXT_KEY: &str = "workbench.scoring.screenContext";
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Status,
+    /// The owner accepted the download for this exact offer and settings revision.
+    Enable {
+        expected_revision: String,
+        profile_sha256: Sha256Digest,
+        purpose: ScoringUse,
+    },
     Provision {
         expected_revision: String,
         profile_sha256: Sha256Digest,
@@ -35,11 +42,32 @@ pub enum Request {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScoringUse {
+    Search,
+    ScreenContext,
+}
+
+impl ScoringUse {
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Search => SEARCH_KEY,
+            Self::ScreenContext => CONTEXT_KEY,
+        }
+    }
+}
+
 impl Request {
     pub fn owner_binding(&self) -> Option<(&str, Sha256Digest)> {
         match self {
             Self::Status => None,
-            Self::Provision {
+            Self::Enable {
+                expected_revision,
+                profile_sha256,
+                ..
+            }
+            | Self::Provision {
                 expected_revision,
                 profile_sha256,
             }
@@ -124,6 +152,16 @@ pub struct AcquisitionStatus {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "WorkbenchScoringDownload")]
+#[serde(deny_unknown_fields)]
+pub struct DownloadOffer {
+    pub model: String,
+    pub bytes: u64,
+    pub adapter: String,
+    pub backend: Backend,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(rename = "WorkbenchScoringStatus")]
 #[serde(deny_unknown_fields)]
 pub struct Status {
@@ -137,6 +175,8 @@ pub struct Status {
     #[schemars(required, schema_with = "nullable_offer")]
     pub offer: Option<Sha256Digest>,
     pub ordinary_retrieval: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download: Option<DownloadOffer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acquisition: Option<AcquisitionStatus>,
 }

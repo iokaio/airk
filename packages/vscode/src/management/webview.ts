@@ -89,7 +89,8 @@ function addScoringControls(root) {
 
     const card = text('section', '', 'card');
     card.append(text('h2', 'Local scoring'),
-        text('p', status.offer ? 'Scoring model offer: ' + status.offer : 'No scoring model is available.'),
+        text('p', status.download ? status.download.model + ' · ' + status.download.bytes.toLocaleString() + ' bytes · ' + status.download.adapter
+            : 'No scoring model is available.'),
         text('p', 'Target: ' + (status.target ?? 'unavailable')));
     if (status.ordinary_retrieval) card.append(text('p', 'Ordinary retrieval is available.'));
     if (status.routes.length) {

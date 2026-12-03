@@ -146,11 +146,15 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
             "model-stages",
             vec![
                 "MiniLM",
-                "Qwen3-Reranker-4B",
+                "Qwen3-Reranker-0.6B",
                 "Search reranking",
                 "Screen context",
                 "start off",
             ],
+        ),
+        (
+            "workbench-local-scoring",
+            vec!["fresh install", "Download", "Cancel", "adapter", "ordinary order"],
         ),
         (
             "model-enrollment",

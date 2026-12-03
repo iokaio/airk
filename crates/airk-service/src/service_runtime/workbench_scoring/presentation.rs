@@ -108,7 +108,7 @@ impl Search {
 
     #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
     fn gpu_policy_current(&self, gpu_allowed: bool) -> bool {
-        !self.gpu_was_allowed || (gpu_allowed && !self.ticket.is_cancelled())
+        !self.ticket.is_cancelled() && (!self.gpu_was_allowed || gpu_allowed)
     }
 
     fn deliver(
@@ -279,14 +279,13 @@ impl Search {
             if !self.gpu_policy_current(super::gpu_allowed(_state)) {
                 return Err(ReadRefusal::ConfigurationChanged);
             }
-            if !self.gpu_was_allowed {
-                return Err(ReadRefusal::Unsupported);
-            }
+
             let target = Target::HOST.ok_or(ReadRefusal::Unsupported)?;
             let detected = super::probe::vendors();
             let routes = super::routes(Some(target), &detected);
-            let profile_digest = super::selected_offer(target, &detected, &routes)
-                .ok_or(ReadRefusal::Unsupported)?;
+            let profile_digest =
+                super::selected_offer(target, &detected, &routes, self.gpu_was_allowed)
+                    .ok_or(ReadRefusal::Unsupported)?;
             let profile = crate::windows_scoring_candidate::admitted_profile(profile_digest)
                 .map_err(|_| ReadRefusal::Integrity)?
                 .ok_or(ReadRefusal::Unsupported)?;

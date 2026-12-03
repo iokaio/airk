@@ -11,8 +11,8 @@ mod smoke;
 mod development;
 
 use super::{
-    BUILD, CATALOG, CUDA, EVIDENCE, HeldFile, INSTALL, IndependentPins, Invocation,
-    MAX_RECEIPT_BYTES, RELEASE_LOCK, ReleaseLock, SIGNING, WEBGPU,
+    BUILD, CATALOG, EVIDENCE, HeldFile, INSTALL, IndependentPins, Invocation, MAX_RECEIPT_BYTES,
+    RELEASE_LOCK, ReleaseLock, SIGNING,
     artifacts::{self, Pair},
     evidence, pin, quality,
 };
@@ -191,19 +191,11 @@ impl Run {
             "native qualification requires the approved Authenticode-signed pair"
         );
         pair.recheck(&signed_root)?;
-        let cuda = read_held(&input_root, &mut inputs, CUDA, MAX_RECEIPT_BYTES)?;
-        let d3d12 = read_held(&input_root, &mut inputs, WEBGPU, MAX_RECEIPT_BYTES)?;
-        require_pin(&cuda, &lock.export_cuda, CUDA)?;
-        require_pin(&d3d12, &lock.export_d3d12, WEBGPU)?;
         for profile in &catalog.profiles {
-            artifacts::verify_export(
-                match profile.runtime.backend {
-                    airk_core::workbench_scoring::Backend::Cuda => &cuda,
-                    airk_core::workbench_scoring::Backend::D3d12 => &d3d12,
-                    _ => anyhow::bail!("unsupported provider in Windows qualification"),
-                },
-                profile,
-            )?;
+            let (name, expected) = lock.export(profile.runtime.backend)?;
+            let export = read_held(&input_root, &mut inputs, name, MAX_RECEIPT_BYTES)?;
+            require_pin(&export, expected, name)?;
+            artifacts::verify_export(&export, profile)?;
         }
         Ok(Self {
             signed_root,
@@ -369,7 +361,7 @@ pub(crate) fn execute(
     let mut rows = Vec::with_capacity(scored.len());
     for (profile, digest, observed, arm, smoke_pin) in &scored {
         let is_cuda = profile.runtime.backend == Backend::Cuda;
-        let measured = (!is_cuda)
+        let measured = (profile.runtime.backend == Backend::D3d12)
             .then(|| {
                 quality::comparisons(
                     arm,
@@ -396,11 +388,7 @@ pub(crate) fn execute(
         )?;
         rows.push(evidence::Row {
             profile_sha256: *digest,
-            export_sha256: if is_cuda {
-                run.lock.export_cuda.sha256
-            } else {
-                run.lock.export_d3d12.sha256
-            },
+            export_sha256: run.lock.export(profile.runtime.backend)?.1.sha256,
             adapter: profile.fit.clone(),
             runtime: profile.runtime.clone(),
             quality: evidence::Quality {

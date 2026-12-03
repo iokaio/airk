@@ -30,7 +30,7 @@ def pin(data):
 
 def profile_fixture():
     source = json.loads(
-        (ROOT / "scripts/workbench-scoring/qwen-source-lock.json").read_bytes())
+        (ROOT / "scripts/workbench-scoring/qwen-06b-source-lock.json").read_bytes())
     pins = {
         row["file"]: {"bytes": row["bytes"], "sha256": row["sha256"]}
         for row in source["files"]
@@ -38,13 +38,14 @@ def profile_fixture():
     compiler = pin(b"test compiler descriptor")
     assets = [
         ("LICENSE", "notice", pins["LICENSE"]),
+        ("QWEN-ATTRIBUTION.txt", "notice", pin(b"synthetic attribution")),
         ("compiler.json", "compiler", compiler),
         ("model.onnx", "model", pin(b"synthetic graph")),
         ("tokenizer.json", "tokenizer", pins["tokenizer.json"]),
         ("weights.bin", "external_weights", pin(b"synthetic weights")),
     ]
     return {
-        "profile_id": f"workbench-qwen3-reranker-4b-cuda-w8-fp16-{TARGET}-v1",
+        "profile_id": f"workbench-qwen3-reranker-0.6b-cuda-w8-fp16-{TARGET}-v1",
         "publisher": source["publisher"],
         "source_revision": source["revision"],
         "source": [{"name": name, "pin": pins[name]} for name in sorted(pins)],
@@ -66,7 +67,7 @@ def profile_fixture():
         "assets": [{"asset": {"name": name, "role": role, **identity},
                     "parts": [{"url": TAG_URL + name, **identity}]}
                    for name, role, identity in assets],
-        "notices": [{"name": "LICENSE", "pin": pins["LICENSE"]}],
+        "notices": [{"name": name, "pin": identity} for name, role, identity in assets if role == "notice"],
     }
 
 

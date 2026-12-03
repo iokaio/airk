@@ -696,11 +696,24 @@ async fn connection(
                 .await?
                 .0
             }
+            ControlMethod::AgentSettingsApplyOwner { request }
+                if request.enables_workbench_scoring() =>
+            {
+                ControlResponse::Failure {
+                    code: "scoring_download_confirmation_required".into(),
+                }
+            }
             ControlMethod::AgentSettingsApplyOwner { request } => {
                 #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
                 {
                     if request.changes_workbench_scoring() {
-                        state.scoring_runtime.apply_settings(&state, &request)
+                        let response = state.scoring_runtime.apply_settings(&request);
+                        if let ControlResponse::AgentSettings { document } = &response
+                            && !workbench_scoring::scoring_requested(document)
+                        {
+                            state.scoring_acquisition.cancel_active();
+                        }
+                        response
                     } else {
                         agent_hooks::settings_apply(&request, true)
                     }
@@ -1607,8 +1620,8 @@ async fn update_resources(
     let change = None;
     let response = state.supervisor.update_resources(update, change).await;
     #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
-    if !workbench_scoring::gpu_allowed(state) {
-        state.scoring_runtime.revoke();
+    if !workbench_scoring::configured_gpu_allowed(state) {
+        state.scoring_runtime.settings_changed(false);
     }
     response
 }

@@ -186,26 +186,196 @@ fn scoring(
     selection: &Selection,
     action: crate::workbench::ScoringCommand,
 ) -> u8 {
-    use airk_core::service::ControlMethod;
-
+    use crate::workbench::ScoringCommand;
+    use airk_core::workbench_scoring::ScoringUse;
     let control = match super::control(cx, selection) {
         Ok(control) => control,
         Err(code) => return code,
     };
-    let method = ControlMethod::WorkbenchScoring {
-        request: action.into(),
-    };
-    match crate::service::request(&control, method, super::VERSION) {
-        Ok(ControlResponse::WorkbenchScoring { scoring }) => match cx.output {
-            Output::Json => json_line(cx, &scoring),
-            Output::Text => match serde_json::to_value(scoring) {
-                Ok(value) => print_json(cx, &value),
-                Err(error) => fail(cx, &crate::registration::failed(&error.to_string())),
+    match action {
+        ScoringCommand::On { screen_context } | ScoringCommand::Off { screen_context } => {
+            let purpose = if screen_context {
+                ScoringUse::ScreenContext
+            } else {
+                ScoringUse::Search
+            };
+            let result = if matches!(action, ScoringCommand::On { .. }) {
+                confirm_scoring_download(cx, &control, purpose)
+            } else {
+                disable_scoring(cx, &control, purpose)
+            };
+            match result {
+                Ok(()) => ExitClass::Success.code(),
+                Err(error) => fail(cx, &error),
+            }
+        }
+        other => match other
+            .request()
+            .map(|request| scoring_status(&control, request))
+        {
+            Some(Ok(status)) => match cx.output {
+                Output::Json => json_line(cx, &status),
+                Output::Text => match serde_json::to_value(status) {
+                    Ok(value) => print_json(cx, &value),
+                    Err(error) => fail(cx, &crate::registration::failed(&error.to_string())),
+                },
             },
+            Some(Err(error)) => fail(cx, &error),
+            None => unreachable!("interactive scoring handled above"),
         },
-        Ok(response) => fail(cx, &crate::service::refusal(&response)),
-        Err(error) => fail(cx, &error),
     }
+}
+
+fn scoring_status(
+    control: &std::path::Path,
+    request: airk_core::workbench_scoring::Request,
+) -> Result<airk_core::workbench_scoring::Status, crate::contract::ErrorLine> {
+    use airk_core::service::ControlMethod;
+    match crate::service::request(
+        control,
+        ControlMethod::WorkbenchScoring { request },
+        super::VERSION,
+    )? {
+        ControlResponse::WorkbenchScoring { scoring } => Ok(scoring),
+        response => Err(crate::service::refusal(&response)),
+    }
+}
+
+fn scoring_download_question(
+    status: &airk_core::workbench_scoring::Status,
+) -> Result<String, crate::contract::ErrorLine> {
+    let offer = status
+        .download
+        .as_ref()
+        .ok_or_else(|| crate::registration::failed("No local scoring model is offered."))?;
+    Ok(format!(
+        "Download {} ({} bytes)? Local scoring may use your GPU. Selected adapter: {}. Type Download or press Enter to cancel.",
+        offer.model, offer.bytes, offer.adapter,
+    ))
+}
+
+fn confirmed_scoring_download(
+    status: airk_core::workbench_scoring::Status,
+    purpose: airk_core::workbench_scoring::ScoringUse,
+    choice: &str,
+) -> Option<airk_core::workbench_scoring::Request> {
+    if !choice.trim().eq_ignore_ascii_case("download") || status.download.is_none() {
+        return None;
+    }
+    Some(airk_core::workbench_scoring::Request::Enable {
+        expected_revision: status.configuration_revision,
+        profile_sha256: status.offer?,
+        purpose,
+    })
+}
+
+fn confirm_scoring_download(
+    cx: &mut Context,
+    control: &std::path::Path,
+    purpose: airk_core::workbench_scoring::ScoringUse,
+) -> Result<(), crate::contract::ErrorLine> {
+    use airk_core::workbench_scoring::Request;
+    use std::io::IsTerminal;
+    if !(std::io::stdin().is_terminal() && std::io::stderr().is_terminal()) {
+        return Err(crate::registration::failed(
+            "Scoring download requires a visible owner confirmation.",
+        ));
+    }
+    let status = scoring_status(control, Request::Status)?;
+    writeln!(cx.io.stderr, "{}", scoring_download_question(&status)?)
+        .map_err(|error| crate::registration::failed(&error.to_string()))?;
+    let choice = chat::read_line(cx.io.stdin)
+        .map_err(|error| crate::registration::failed(&error.to_string()))?
+        .unwrap_or_default();
+    if let Some(request) = confirmed_scoring_download(status, purpose, &choice) {
+        let status = scoring_status(control, request)?;
+        scoring_console_status(cx, &status)?;
+    }
+    Ok(())
+}
+
+fn disable_scoring(
+    cx: &mut Context,
+    control: &std::path::Path,
+    purpose: airk_core::workbench_scoring::ScoringUse,
+) -> Result<(), crate::contract::ErrorLine> {
+    use airk_core::{
+        agent_assist::settings::{SettingChange, SettingsApply},
+        service::ControlMethod,
+        workbench_scoring::{AcquisitionPhase, Request},
+    };
+    use std::io::IsTerminal;
+    let status = scoring_status(control, Request::Status)?;
+    let request = SettingsApply {
+        expected_revision: status.configuration_revision,
+        section: String::new(),
+        changes: vec![SettingChange {
+            key: purpose.key().into(),
+            value: Some(Value::Bool(false)),
+        }],
+        restore_all: false,
+        remove_section: false,
+    };
+    let response = crate::service::request(
+        control,
+        ControlMethod::AgentSettingsApplyOwner { request },
+        super::VERSION,
+    )?;
+    if !matches!(response, ControlResponse::AgentSettings { .. }) {
+        return Err(crate::service::refusal(&response));
+    }
+    let status = scoring_status(control, Request::Status)?;
+    scoring_console_status(cx, &status)?;
+    if !(status.search_enabled || status.screen_context_enabled)
+        && status
+            .acquisition
+            .is_some_and(|state| state.phase == AcquisitionPhase::Ready)
+        && let Some(profile_sha256) = status.offer
+        && std::io::stdin().is_terminal()
+        && std::io::stderr().is_terminal()
+    {
+        writeln!(
+            cx.io.stderr,
+            "Type Remove to delete the local scoring model, or press Enter to keep it."
+        )
+        .map_err(|error| crate::registration::failed(&error.to_string()))?;
+        let choice = chat::read_line(cx.io.stdin)
+            .map_err(|error| crate::registration::failed(&error.to_string()))?
+            .unwrap_or_default();
+        if choice.trim().eq_ignore_ascii_case("remove") {
+            scoring_status(
+                control,
+                Request::Remove {
+                    expected_revision: status.configuration_revision,
+                    profile_sha256,
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn scoring_console_status(
+    cx: &mut Context,
+    status: &airk_core::workbench_scoring::Status,
+) -> Result<(), crate::contract::ErrorLine> {
+    use airk_core::workbench_scoring::AcquisitionPhase;
+    let label = if !status.search_enabled && !status.screen_context_enabled {
+        "Local scoring is off."
+    } else {
+        match status.acquisition.map(|state| state.phase) {
+            Some(AcquisitionPhase::Running) => {
+                "Downloading local scoring. Search uses ordinary results until the model is ready."
+            }
+            Some(AcquisitionPhase::Ready) => "The local scoring model is ready.",
+            Some(AcquisitionPhase::Failed) => {
+                "The local scoring download failed. Search uses ordinary results."
+            }
+            _ => "The local scoring model is absent. Search uses ordinary results.",
+        }
+    };
+    writeln!(cx.io.stderr, "{label}")
+        .map_err(|error| crate::registration::failed(&error.to_string()))
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
