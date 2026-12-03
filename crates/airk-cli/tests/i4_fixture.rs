@@ -17,9 +17,10 @@ mod common;
 fn first_install_scoring_downloads_only_after_owner_opt_in_with_verified_fallback()
 -> anyhow::Result<()> {
     use airk_core::{
+        agent_assist::settings::{SettingChange, SettingsApply},
         service::{ControlMethod, ControlResponse},
         workbench_scoring::{
-            AcquisitionPhase, AcquisitionSource, Catalog, Request, ScoringUse, Status,
+            AcquisitionPhase, AcquisitionSource, Catalog, Request, SEARCH_KEY, ScoringUse, Status,
         },
     };
     use anyhow::{Context, ensure};
@@ -65,6 +66,7 @@ fn first_install_scoring_downloads_only_after_owner_opt_in_with_verified_fallbac
                     .context("offer is not in the published catalog")?;
                 let download = fresh
                     .download
+                    .as_ref()
                     .context("model confirmation metadata missing")?;
                 let expected_bytes = profile
                     .assets
@@ -90,6 +92,19 @@ fn first_install_scoring_downloads_only_after_owner_opt_in_with_verified_fallbac
                         .control
                         .join("workbench-scoring-v1")
                         .try_exists()?
+                );
+                let unconfirmed = service.request(ControlMethod::WorkbenchScoring {
+                    request: Request::Provision {
+                        expected_revision: fresh.configuration_revision.clone(),
+                        profile_sha256: digest,
+                    },
+                })?;
+                assert!(matches!(unconfirmed, ControlResponse::Failure { code }
+                    if code == "scoring_download_confirmation_required"));
+                assert_eq!(request(Request::Status)?, fresh);
+                assert!(
+                    !attempt_file.try_exists()?,
+                    "unconfirmed provision made a model request"
                 );
                 let started = Instant::now();
                 let opt_in = request(Request::Enable {
@@ -137,6 +152,27 @@ fn first_install_scoring_downloads_only_after_owner_opt_in_with_verified_fallbac
                         item.asset.sha256.to_string()
                     );
                 }
+                let ready = request(Request::Status)?;
+                let settings = service.request(ControlMethod::AgentSettingsApplyOwner {
+                    request: SettingsApply {
+                        expected_revision: ready.configuration_revision.clone(),
+                        section: String::new(),
+                        changes: vec![SettingChange {
+                            key: SEARCH_KEY.into(),
+                            value: Some(serde_json::json!(false)),
+                        }],
+                        restore_all: false,
+                        remove_section: false,
+                    },
+                })?;
+                assert!(matches!(settings, ControlResponse::AgentSettings { .. }));
+                let disabled = request(Request::Status)?;
+                assert!(!disabled.search_enabled && !disabled.screen_context_enabled);
+                assert_ne!(
+                    disabled.configuration_revision,
+                    ready.configuration_revision
+                );
+                assert_eq!(fs::read_to_string(&attempt_file)?, attempts);
                 println!(
                     "verified {source:?} profile {digest}, {expected_bytes} bytes, zero fresh requests, {} origin attempts, elapsed {:?}",
                     ordinals.len(),

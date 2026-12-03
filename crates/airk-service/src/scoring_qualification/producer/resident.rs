@@ -20,7 +20,7 @@ use airk_core::{
     identity::Sha256Digest,
     runtime_metadata::SplitRuntimeMetadata,
     workbench_scoring::{
-        Backend, Catalog, Disposition, FilePin, PackageBinding, Target, raw_digest,
+        Backend, Catalog, Disposition, FilePin, MemoryClass, PackageBinding, Target, raw_digest,
     },
 };
 use airk_process::{
@@ -241,6 +241,27 @@ pub(crate) fn catalog_for_offers(compiled_catalog: &[u8]) -> Result<Catalog> {
     Ok(catalog)
 }
 
+fn shared_memory_fields(
+    class: MemoryClass,
+    budget: u64,
+    headroom: u64,
+) -> (Option<u64>, Option<u64>) {
+    let shared = class == MemoryClass::Shared;
+    (shared.then_some(budget), shared.then_some(headroom))
+}
+
+#[cfg(test)]
+#[test]
+fn shared_budget_fields_are_only_present_for_shared_adapters() {
+    for class in [MemoryClass::Host, MemoryClass::Discrete] {
+        assert_eq!(shared_memory_fields(class, 300, 200), (None, None));
+    }
+    assert_eq!(
+        shared_memory_fields(MemoryClass::Shared, 300, 200),
+        (Some(300), Some(200))
+    );
+}
+
 pub(crate) fn execute(
     compiled_catalog: &[u8],
     argv: impl IntoIterator<Item = OsString>,
@@ -380,6 +401,11 @@ pub(crate) fn execute(
             == Some(Disposition::QualifiedWithNotedGap);
         let cases = quality::pin(&arm.observations)?;
         let resources = &observed.resources;
+        let (shared_system_budget_bytes, minimum_shared_headroom_bytes) = shared_memory_fields(
+            profile.fit.memory_class(),
+            resources.before.available_shared,
+            resources.minimum_shared_headroom_bytes,
+        );
         let parity = frozen.native_parity(
             profile.runtime.backend,
             &observed.prompts[..frozen.suite.cases.len()],
@@ -427,14 +453,8 @@ pub(crate) fn execute(
                 all_off_network_requests: 0,
                 device_free_before_bytes: resources.before.available_device,
                 host_free_before_bytes: resources.before.available_host,
-                shared_system_budget_bytes: profile
-                    .fit
-                    .unified
-                    .then_some(resources.before.available_shared),
-                minimum_shared_headroom_bytes: profile
-                    .fit
-                    .unified
-                    .then_some(resources.minimum_shared_headroom_bytes),
+                shared_system_budget_bytes,
+                minimum_shared_headroom_bytes,
                 peak_device_bytes: resources.peak_device_bytes,
                 peak_host_bytes: resources.peak_host_bytes,
                 peak_disk_bytes: resources.peak_disk_bytes,

@@ -788,7 +788,9 @@ impl Command {
                 | Self::Scoring { .. }
                 | Self::ChildMcp
                 | Self::Settings {
-                    action: SettingsCommand::ChildLimit { .. } | SettingsCommand::Tool { .. },
+                    action: SettingsCommand::ChildLimit { .. }
+                        | SettingsCommand::Tool { .. }
+                        | SettingsCommand::Scoring { .. },
                 }
                 | Self::Records {
                     action: RecordsCommand::Settings {

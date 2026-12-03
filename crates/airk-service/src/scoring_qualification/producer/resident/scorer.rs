@@ -9,7 +9,7 @@ use crate::scoring_qualification::image::HeldFile;
 use airk_core::{
     arbiter::{Asset, AssetRole},
     identity::Sha256Digest,
-    workbench_scoring::{AdapterFit, Backend, FilePin, Limits, Profile, ReadRefusal},
+    workbench_scoring::{AdapterFit, Backend, FilePin, Limits, MemoryClass, Profile, ReadRefusal},
 };
 use airk_process::directory::OpenedDirectory;
 use airk_retrieval::arbiter::compiler::{Candidate, Compiler};
@@ -485,7 +485,7 @@ impl Plan {
         limits: &Limits,
     ) -> std::result::Result<Self, ReadRefusal> {
         let cuda = if backend == Backend::Cuda {
-            if adapter_fit.unified {
+            if adapter_fit.memory_class() != MemoryClass::Discrete {
                 return Err(ReadRefusal::InsufficientDiscreteMemory);
             }
             cuda_host_fit(before.available_host, limits.max_peak_host_bytes)?;
@@ -621,6 +621,25 @@ impl Resident {
     }
 }
 
+// Compare release against the peak of the same allocation counter. Host-wide
+// free physical memory still contributes to the safety limit reported below.
+fn allocation_witness(
+    class: MemoryClass,
+    before: Snapshot,
+    after: Snapshot,
+    samples: &[Snapshot],
+) -> (bool, bool) {
+    let allocated = |sample: Snapshot| match class {
+        MemoryClass::Host => sample.host_commit.saturating_sub(before.host_commit),
+        MemoryClass::Discrete => sample.used_device.saturating_sub(before.used_device),
+        MemoryClass::Shared => sample.used_shared.saturating_sub(before.used_shared),
+    };
+    let peak = samples.iter().copied().map(allocated).max().unwrap_or(0);
+    let released = allocated(after) < peak;
+    let observed = peak > 0 && (class != MemoryClass::Shared || released);
+    (observed, released)
+}
+
 pub(super) fn run(
     selection: Selection,
     fit: &AdapterFit,
@@ -711,9 +730,10 @@ pub(super) fn run(
         _ => None,
     };
     drop(session);
-    let assigned = assignments(&trace, plan.provider_name)?;
     let after = adapter.snapshot()?;
     let samples = monitor.finish()?;
+    // Profiling validation can allocate host memory of its own.
+    let assigned = assignments(&trace, plan.provider_name)?;
     let peak_device_bytes = samples
         .iter()
         .map(|sample| sample.used_device.saturating_sub(before.used_device))
@@ -743,15 +763,10 @@ pub(super) fn run(
         .disk_bytes
         .checked_add(std::fs::metadata(&trace)?.len())
         .context("qualification disk accounting overflow")?;
-    let released_dedicated =
-        after.used_device.saturating_sub(before.used_device) < peak_device_bytes;
-    let released_shared = after.used_shared.saturating_sub(before.used_shared) < peak_shared_bytes;
+    let (allocation_observed, release_observed) =
+        allocation_witness(fit.memory_class(), before, after, &samples);
     ensure!(
-        if fit.unified {
-            released_shared
-        } else {
-            peak_device_bytes > 0
-        },
+        allocation_observed,
         "no native allocation was observed on the admitted adapter"
     );
     assets.recheck()?;
@@ -777,11 +792,80 @@ pub(super) fn run(
             sample_count: samples.len(),
             profiled_kernel_events: assigned,
             cancelled_native_call,
-            release_observed: if fit.unified {
-                released_shared
-            } else {
-                released_dedicated
-            },
+            release_observed,
         },
     })
+}
+
+#[cfg(test)]
+mod memory_witness_tests {
+    use super::*;
+
+    #[test]
+    fn resident_memory_witness_matches_each_allocation_class() {
+        let before = Snapshot {
+            available_device: 0,
+            available_shared: 0,
+            available_host: 1_000,
+            used_device: 0,
+            used_shared: 0,
+            host_commit: 100,
+        };
+        let peak = Snapshot {
+            host_commit: 250,
+            used_device: 70,
+            used_shared: 80,
+            ..before
+        };
+        let host_only = Snapshot {
+            host_commit: 250,
+            ..before
+        };
+        let after = Snapshot {
+            host_commit: 120,
+            ..before
+        };
+        assert_eq!(
+            allocation_witness(MemoryClass::Host, before, after, &[host_only]),
+            (true, true),
+        );
+        assert_eq!(
+            allocation_witness(MemoryClass::Host, before, host_only, &[host_only]),
+            (true, false),
+        );
+        assert_eq!(
+            allocation_witness(
+                MemoryClass::Host,
+                before,
+                after,
+                &[Snapshot {
+                    available_host: 100,
+                    ..before
+                }],
+            ),
+            (false, false),
+        );
+        assert_eq!(
+            allocation_witness(MemoryClass::Discrete, before, peak, &[peak]),
+            (true, false),
+        );
+        assert_eq!(
+            allocation_witness(MemoryClass::Discrete, before, after, &[peak]),
+            (true, true),
+        );
+        assert_eq!(
+            allocation_witness(MemoryClass::Shared, before, peak, &[peak]),
+            (false, false),
+        );
+        assert_eq!(
+            allocation_witness(MemoryClass::Shared, before, after, &[peak]),
+            (true, true),
+        );
+        for class in [MemoryClass::Shared, MemoryClass::Discrete] {
+            assert_eq!(
+                allocation_witness(class, before, after, &[host_only]),
+                (false, false)
+            );
+        }
+    }
 }

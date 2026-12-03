@@ -474,22 +474,17 @@ async fn bearer_scoring_status_matches_the_owner_channel() -> Result<()> {
             assert_eq!(value["result"], serde_json::to_value(&native)?);
         }
     }
-    let mut revision = scoring.configuration_revision.clone();
-    for (key, value, expected) in [
-        (SEARCH_KEY, true, (true, false)),
-        (CONTEXT_KEY, true, (true, true)),
-        (SEARCH_KEY, false, (false, true)),
-        (CONTEXT_KEY, false, (false, false)),
-    ] {
+    let revision = &scoring.configuration_revision;
+    for key in [SEARCH_KEY, CONTEXT_KEY] {
         let applied = airk_cli::service_runtime::request(
             &fixture.control,
             ControlMethod::AgentSettingsApplyOwner {
                 request: SettingsApply {
-                    expected_revision: revision,
+                    expected_revision: revision.clone(),
                     section: String::new(),
                     changes: vec![SettingChange {
                         key: key.into(),
-                        value: Some(json!(value)),
+                        value: Some(json!(true)),
                     }],
                     restore_all: false,
                     remove_section: false,
@@ -497,19 +492,17 @@ async fn bearer_scoring_status_matches_the_owner_channel() -> Result<()> {
             },
         )
         .await?;
-        let ControlResponse::AgentSettings { document } = applied else {
-            anyhow::bail!(
-                "scoring owner settings did not apply: {}",
-                serde_json::to_string(&applied)?
-            );
-        };
-        revision = document.revision;
+        assert!(
+            matches!(applied, ControlResponse::Failure { ref code } if code == "scoring_download_confirmation_required"),
+            "{}",
+            serde_json::to_string(&applied)?
+        );
         let (code, stdout, stderr) =
             airkctl_full(&fixture, &["workbench", "scoring", "status"]).await?;
         ensure!(code == 0, "{stderr}");
         let cli: Status = serde_json::from_str(&stdout)?;
-        assert_eq!((cli.search_enabled, cli.screen_context_enabled), expected);
-        assert_eq!(cli.configuration_revision, revision);
+        assert!(!cli.search_enabled && !cli.screen_context_enabled);
+        assert_eq!(&cli.configuration_revision, revision);
         assert!(cli.ordinary_retrieval);
         assert!(cli.offer.is_none());
         let request = hyper::Request::post("/admin/api/v1/call/workbench.scoring_status")
@@ -8384,6 +8377,20 @@ async fn workbench_scoring_cli_preserves_status_and_enforces_acquisition_binding
     assert!(scoring.offer.is_none());
 
     let profile = "cd".repeat(32);
+    let enable = airk_cli::service_runtime::request(
+        &fixture.control,
+        ControlMethod::WorkbenchScoring {
+            request: Request::Enable {
+                expected_revision: scoring.configuration_revision.clone(),
+                profile_sha256: profile.parse()?,
+                purpose: airk_core::workbench_scoring::ScoringUse::Search,
+            },
+        },
+    )
+    .await?;
+    assert!(
+        matches!(enable, ControlResponse::Failure { code } if code == "scoring_offer_unavailable")
+    );
     for (revision, reason) in [
         ("obsolete", "settings_revision_changed"),
         (
@@ -8410,12 +8417,35 @@ async fn workbench_scoring_cli_preserves_status_and_enforces_acquisition_binding
     }
     Ok(())
 }
+
+// Represent an owner setting retained from an earlier working installation.
+// The portable service in these tests has no catalog and admits no new opt-in.
+fn seed_retained_scoring(control: &Path, keys: &[&str]) -> Result<()> {
+    use airk_core::agent_assist::settings::{SETTINGS_FILE, SettingChange, SettingsApply, Store};
+    let store = Store::new(control.join(SETTINGS_FILE));
+    store
+        .apply_owner(&SettingsApply {
+            expected_revision: store.document("").revision,
+            section: String::new(),
+            changes: keys
+                .iter()
+                .map(|key| SettingChange {
+                    key: (*key).into(),
+                    value: Some(json!(true)),
+                })
+                .collect(),
+            restore_all: false,
+            remove_section: false,
+        })
+        .map_err(|(code, message)| anyhow::anyhow!("{code}: {message}"))?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn scoring_intents_preserve_ordinary_search_without_a_model_or_predecessor_state()
 -> Result<()> {
-    use airk_core::{
-        agent_assist::settings::{SettingChange, SettingsApply},
-        workbench_scoring::{CONTEXT_KEY, ReadRefusal, Request, SEARCH_KEY, SearchScoring, Status},
+    use airk_core::workbench_scoring::{
+        CONTEXT_KEY, ReadRefusal, Request, SEARCH_KEY, SearchScoring, Status,
     };
 
     let fixture = Fixture::new(true)?;
@@ -8424,6 +8454,7 @@ async fn scoring_intents_preserve_ordinary_search_without_a_model_or_predecessor
     let settings_path = predecessor.join("configuration.json");
     let predecessor_bytes = b"intentionally invalid predecessor data";
     fs::write(&settings_path, predecessor_bytes)?;
+    seed_retained_scoring(&fixture.control, &[SEARCH_KEY, CONTEXT_KEY])?;
     let _service = fixture.start().await?;
 
     let read_status = || async {
@@ -8470,61 +8501,28 @@ async fn scoring_intents_preserve_ordinary_search_without_a_model_or_predecessor
     .await?;
     assert!(matches!(old, ControlResponse::Failure { code } if code == "scoring_profile_retired"));
     let initial = read_status().await?;
-    assert!(!initial.search_enabled && !initial.screen_context_enabled);
-    let (expected, initial_order) = read_search().await?;
-    assert!(initial_order.is_none());
-    let mut revision = initial.configuration_revision;
-    for (key, value, search, context) in [
-        (SEARCH_KEY, true, true, false),
-        (CONTEXT_KEY, true, true, true),
-        (SEARCH_KEY, false, false, true),
-    ] {
-        let response = airk_cli::service_runtime::request(
-            &fixture.control,
-            ControlMethod::AgentSettingsApplyOwner {
-                request: SettingsApply {
-                    expected_revision: revision,
-                    section: String::new(),
-                    changes: vec![SettingChange {
-                        key: key.into(),
-                        value: Some(json!(value)),
-                    }],
-                    restore_all: false,
-                    remove_section: false,
-                },
-            },
-        )
-        .await?;
-        let ControlResponse::AgentSettings { document } = response else {
-            anyhow::bail!(
-                "scoring settings apply failed: {}",
-                serde_json::to_string(&response)?
-            );
-        };
-        let observed = read_status().await?;
-        assert_eq!(
-            (observed.search_enabled, observed.screen_context_enabled),
-            (search, context)
-        );
-        assert_eq!(observed.configuration_revision, document.revision);
-        let (actual, scoring) = read_search().await?;
-        assert_parity("model-absent ordinary Search", &expected, &actual)?;
-        if search {
-            assert!(
-                matches!(
-                    scoring,
-                    Some(SearchScoring::Ordinary {
-                        reason: ReadRefusal::Unsupported | ReadRefusal::ModelAbsent,
-                        ..
-                    })
-                ),
-                "{scoring:?}"
-            );
-        } else {
-            assert!(scoring.is_none(), "{scoring:?}");
-        }
-        revision = document.revision;
-    }
+    assert!(initial.search_enabled && initial.screen_context_enabled);
+    let (fallback, order) = read_search().await?;
+    assert!(
+        matches!(
+            order,
+            Some(SearchScoring::Ordinary {
+                reason: ReadRefusal::Unsupported | ReadRefusal::ModelAbsent,
+                ..
+            })
+        ),
+        "{order:?}"
+    );
+    set_agent_tool(&fixture.control, SEARCH_KEY, false).await?;
+    let observed = read_status().await?;
+    assert!(!observed.search_enabled && observed.screen_context_enabled);
+    assert_ne!(
+        observed.configuration_revision,
+        initial.configuration_revision
+    );
+    let (ordinary, order) = read_search().await?;
+    assert!(order.is_none(), "{order:?}");
+    assert_parity("model-absent ordinary Search", &ordinary, &fallback)?;
     let owner_status = airk_cli::service_runtime::request(
         &fixture.control,
         ControlMethod::WorkbenchScoring {
@@ -11534,6 +11532,7 @@ mod surface_closure {
         };
 
         let fixture = Fixture::with_runtime_topology(true, 3, false, None, false, false, true)?;
+        seed_retained_scoring(&fixture.control, &[SEARCH_KEY])?;
         let _service = fixture.start().await?;
         let project = fixture.projects[2];
         let index = fixture.indexes[2];
@@ -11570,10 +11569,7 @@ mod surface_closure {
             );
             Ok::<_, anyhow::Error>((ordinary, SearchScoring::from_tool_result(envelope)))
         };
-        let (before, scoring) = read().await?;
-        assert!(scoring.is_none());
-        set_agent_tool(&fixture.control, SEARCH_KEY, true).await?;
-        let (after, scoring) = read().await?;
+        let (fallback, scoring) = read().await?;
         let Some(SearchScoring::Ordinary {
             reason: ReadRefusal::Unsupported | ReadRefusal::ModelAbsent,
             scope,
@@ -11585,9 +11581,12 @@ mod surface_closure {
         assert_eq!(scope.catalog_revision, clock.revision);
         assert_eq!(
             serde_json::to_value(scope)?,
-            after["selection"]["selection"]
+            fallback["selection"]["selection"]
         );
-        for packet in [&before, &after] {
+        set_agent_tool(&fixture.control, SEARCH_KEY, false).await?;
+        let (ordinary, scoring) = read().await?;
+        assert!(scoring.is_none());
+        for packet in [&ordinary, &fallback] {
             let observation: ScopeObservation = serde_json::from_value(
                 packet["members"][0]["result"]["scope_observation"].clone(),
             )?;
@@ -11613,8 +11612,8 @@ mod surface_closure {
         // The bookmark admits each request independently. First authenticate
         // both complete native packets. On comparison copies normalize the
         // per-read authority digests and keep roots and evidence literal.
-        let mut earlier = parity_comparison_copy(&before)?;
-        let mut later = parity_comparison_copy(&after)?;
+        let mut earlier = parity_comparison_copy(&ordinary)?;
+        let mut later = parity_comparison_copy(&fallback)?;
         for packet in [&mut earlier, &mut later] {
             for pointer in [
                 "/members/0/result/scope_observation/fingerprint",

@@ -503,6 +503,41 @@ fn scoring_names_are_refused_only_in_the_workbench_action_position() {
     assert!(refused_command(&owner));
 }
 #[test]
+fn settings_scoring_requires_native_owner_after_parsing() {
+    for action in ["status", "on"] {
+        let argv = [
+            "airkctl",
+            "--output",
+            "json",
+            "workbench",
+            "settings",
+            "scoring",
+            action,
+        ]
+        .map(OsString::from)
+        .to_vec();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut io = crate::cli::Io {
+            read_attempt: None,
+            stdin: &mut std::io::empty(),
+            stdout: &mut out,
+            stderr: &mut err,
+            full_responses: false,
+            window: None,
+        };
+        let code = super::super::run_command_line(argv, &mut io, false);
+        assert_eq!(code, ExitClass::Refused.code());
+        assert!(out.is_empty());
+        assert!(
+            String::from_utf8(err)
+                .unwrap()
+                .contains("workbench_owner_unverified")
+        );
+    }
+}
+
+#[test]
 fn one_shot_commands_and_budget_violations_are_refused_before_running() {
     let clock = Arc::new(ManualClock::default());
     let mut client = Client::start(options(&clock, None, unused));
@@ -520,6 +555,8 @@ fn one_shot_commands_and_budget_violations_are_refused_before_running() {
         json!(["tools", "shell"]),
         json!(["workbench", "scoring", "status"]),
         json!(["workbench", "scoring", "remove"]),
+        json!(["workbench", "settings", "scoring", "status"]),
+        json!(["workbench", "settings", "scoring", "on"]),
         json!(["--service-runtime-dir", "C:\\x", "service", "rpc", "health"]),
     ] {
         let invoke = frame(9, json!({"invoke": {"argv": argv, "deadline_ms": 1000}}));
