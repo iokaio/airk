@@ -105,6 +105,9 @@ export type ScoringChange = Extract<ManagementMessage, { type: 'scoring-setting'
 export type ManagementExportFormat = 'json' | 'markdown';
 
 export type AgentManagementMessage =
+    | { readonly type: 'agent-skills' | 'agent-level'; readonly agent: import('../generated/i2').AgentCli }
+    | { readonly type: 'agent-skill-change'; readonly change: import('../generated/i2').SkillChange }
+    | { readonly type: 'agent-level-change'; readonly update: import('../generated/i2').PermissionUpdate }
     | { readonly type: 'agent-connect' | 'agent-manual'; readonly client: Client; readonly project: string }
     | { readonly type: 'agent-repair' | 'agent-disconnect' | 'agent-clients' }
     | { readonly type: 'agent-hooks'; readonly client: 'claude' | 'codex' | 'copilot'; readonly action: 'status' | 'install' | 'repair' | 'remove' }

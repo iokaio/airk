@@ -381,3 +381,51 @@ test('a service restart on the same native session fences the prepared Send', as
     assert.equal(f.children[0].requests.filter(request => 'send' in request).length, 0);
     f.client.close(); f.session.dispose();
 });
+
+test('the owner frame preserves every field of the native permission cases', async t => {
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+    const fixture = JSON.parse(await fs.readFile(path.resolve(__dirname, '../../../../fixtures/split/i2/workbench_lifecycle/agent_permissions.json'), 'utf8'));
+    assert.equal(fixture.cases.length, 10);
+    for (const {query, review} of fixture.cases) {
+        const f = factory(request => {
+            if ('review_permission' in request) {
+                assert.deepEqual(request.review_permission, query);
+                return {status:'permission_reviewed', review};
+            }
+            return hostHandler(request);
+        });
+        t.after(() => {f.client.close(); f.session.dispose();});
+        assert.deepEqual(await f.client.permission(query.agent, query.draft), review);
+    }
+});
+
+test('editor reads one offered choice and refuses unknown or replayed answers', async t => {
+    const permissionId = hex('7');
+    let lastRead = 0;
+    const f = factory((request, owner) => {
+        if ('read' in request) {
+            const {conversation_id,click_id} = request.read;
+            const owner_id = hex('1');
+            const turn = snapshot(hex('3'));
+            Object.assign(turn.receipt, {owner_id, conversation_id, click_id});
+            const cursor = {owner_id,conversation_id,click_id,sequence:1};
+            const event = {kind:'permission_request',cursor,permission_id:permissionId,child_id:null,action:'Edit sample.txt',
+                target_path:'/fixture/sample.txt',target_root:'/fixture',outside_write_root:false,options:[{choice_id:'deny',label:'Deny'}]};
+            return {status:'turn_read',turn,events:lastRead++ ? [] : [event],next_cursor:cursor,gap:false};
+        }
+        if ('decide_permission' in request) return {status:'permission_relayed',permission_id:permissionId};
+        return hostHandler(request);
+    });
+    t.after(() => {f.client.close(); f.session.dispose();});
+    const preview = nativePreview(await f.client.prepare(draft, hex('8')));
+    await f.client.send(preview, client, false, scope);
+    const [a,b] = await Promise.all([f.client.pendingPermissions(),f.client.pendingPermissions()]);
+    assert.deepEqual(a,b);
+    assert.equal(lastRead,1);
+    assert.equal(a.permissions[0]?.permission_id,permissionId);
+    await assert.rejects(f.client.answerPermission(permissionId,'allow'), /no longer offered/);
+    await f.client.answerPermission(permissionId,'deny');
+    await assert.rejects(f.client.answerPermission(permissionId,'deny'), /no longer offered/);
+    assert.equal(f.children[0].requests.filter(request => 'decide_permission' in request).length,1);
+});

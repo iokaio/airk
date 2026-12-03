@@ -56,6 +56,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private activeTransport?: AirkctlToolSession;
     private scoringTimer?: ReturnType<typeof setTimeout>;
     private scoringObservation = 0;
+    private permissionTimer?: ReturnType<typeof setTimeout>;
 
     private selectedSets = new Map<string, readonly string[]>();
     private previewGeneration = 0;
@@ -370,10 +371,30 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.composer({ attachmentBudgetBytes: message.bytes }); return;
         }
         if (message.type === 'composer.client') {
-            if (this.state.composer.clients.some(client => client.id === message.id)) this.composer({ selectedClient: message.id }); return;
+            const client = this.state.composer.clients.find(row => row.id === message.id);
+            if (client) this.chooseClient(client, this.state.composer.clients);
+            return;
+        }
+        if (message.type === 'composer.level' || message.type === 'composer.saveLevel' || message.type === 'composer.clearLevel'
+            || message.type === 'composer.acknowledge' || message.type === 'composer.revoke') {
+            await this.permissionPreference(message); return;
+        }
+        if (message.type === 'composer.permissions' || message.type === 'composer.answer') {
+            const native = this.nativePort();
+            if (!native.pendingPermissions) throw new Error('The current owner cannot read pending permissions.');
+            if (message.type === 'composer.answer') {
+                if (!native.answerPermission) throw new Error('The current owner cannot relay permission answers.');
+                const offered = this.state.composer.pendingPermissions?.find(row => row.permission_id === message.permissionId);
+                if (!offered?.options.some(option => option.choice_id === message.choiceId)) throw new Error('Refresh the pending permission before answering.');
+                this.state = { ...this.state, composer: { ...this.state.composer, pendingPermissions: this.state.composer.pendingPermissions?.filter(row => row !== offered) } };
+                this.send();
+                await native.answerPermission(message.permissionId, message.choiceId);
+            }
+            await this.refreshPermissions(); return;
         }
         if (message.type === 'composer.ask') {
-            this.composer({ askBeforeEditing: message.enabled }); return;
+            if (this.state.composer.permission) await this.permissionPreference({ type: 'composer.level', level: message.enabled ? 'ask_before_editing' : 'automatic' });
+            else this.composer({ askBeforeEditing: message.enabled }); return;
         }
         if (message.type === 'composer.history') {
             if (message.index >= this.state.composer.history.length) throw new Error('The selected history item is no longer current.');
@@ -384,6 +405,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.state = { ...this.state, context: items.filter(item => !item.removed).map(item => item.id), pinned: items.filter(item => item.pinned).map(item => item.id) };
             this.composer({ items }); return;
         }
+        if (message.type === 'composer.manageProfiles') { await vscode.commands.executeCommand('airk.management2.agents'); return; }
         if (message.type === 'composer.clients') { await this.refreshClients(); return; }
         if (this.state.feedback.submitting && (message.type === 'composer.preview' || message.type === 'composer.send')) return;
         if (message.type === 'composer.preview') { await this.preparePreview(); return; }
@@ -494,6 +516,65 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (citation.publication !== undefined && citation.publication !== result.origin.publication.token) throw new Error('AIRK returned a different indexed revision for this citation.');
         return { text: String(row.text), truncated: row.truncated === true };
     }
+    private chooseClient(client: import('./contracts').ComposerClient | undefined, clients: ComposerState['clients']): void {
+        const previous = this.state.composer;
+        const same = !previous.selectedClient || previous.selectedClient === client?.id;
+        const prior = previous.permission;
+        const permission = same && prior?.requested.source === 'draft'
+            && prior.policy.settings_revision === client?.permission?.policy.settings_revision ? { ...prior, action_token: client?.permission?.action_token } : client?.permission;
+        const ask = permission ? permission.effective === 'ask_before_editing'
+            : Boolean(client?.editModes.includes('ask_before_editing') && (!client.editModes.includes('automatic') || (same && previous.askBeforeEditing)));
+        this.composer({ clients, selectedClient: client?.id ?? '', permission, askBeforeEditing: ask });
+    }
+
+    private async permissionPreference(message: Extract<WebviewMessage, { type: 'composer.level' | 'composer.saveLevel' | 'composer.clearLevel' | 'composer.acknowledge' | 'composer.revoke' | 'composer.permissions' }>): Promise<void> {
+        const current = this.state.composer.permission, native = this.nativePort();
+        if (!current || !native.permission || !native.updatePermission) throw new Error('Refresh the native permission settings first.');
+        const generation = this.generation;
+        let next;
+        let clients = this.state.composer.clients;
+        if (message.type === 'composer.level') next = await native.permission(current.policy.agent, message.level);
+        else {
+            const change: import('../generated/i2').PermissionChange = message.type === 'composer.saveLevel' ? { action: 'save', level: current.requested.level }
+                : message.type === 'composer.clearLevel' ? { action: 'clear' }
+                : message.type === 'composer.acknowledge' ? { action: 'acknowledge_full_access' } : { action: 'revoke_full_access' };
+            if (change.action === 'acknowledge_full_access') {
+                const panel = this.panel;
+                const authorized = () => !!panel && panel === this.panel && panel.visible && !this.disposed
+                    && vscode.workspace.isTrusted && generation === this.generation && this.state.composer.permission === current
+                    && this.state.composer.selectedClient === current.policy.agent;
+                if (!authorized()) return;
+                const answer = await vscode.window.showWarningMessage('Full access lets the agent edit files and run commands without asking.',
+                    { modal: true, detail: 'Acknowledge this risk in your AIRK owner settings. You can revoke it in Agent profiles.' }, 'Acknowledge Full access');
+                if (answer !== 'Acknowledge Full access' || !authorized()) return;
+            }
+            const saved = await native.updatePermission(current, change);
+            next = saved;
+            clients = clients.map(client => client.id === saved.policy.agent ? {...client, permission: saved} : client);
+            if ((change.action === 'acknowledge_full_access' || change.action === 'revoke_full_access') && current.requested.source === 'draft') {
+                next = await native.permission(current.policy.agent, current.requested.level);
+            }
+        }
+        if (this.disposed || generation !== this.generation || this.state.composer.permission !== current) return;
+        this.composer({ clients, permission: next, askBeforeEditing: next.effective === 'ask_before_editing' });
+    }
+
+    private async refreshPermissions(): Promise<void> {
+        clearTimeout(this.permissionTimer);
+        const native = this.nativePort(), captured = this.state.composer.turn;
+        if (!native.pendingPermissions || !captured) return;
+        const result = await native.pendingPermissions();
+        if (this.disposed || this.state.composer.turn?.receipt.click_id !== captured.receipt.click_id) return;
+        this.state = { ...this.state, composer: { ...this.state.composer, turn: result.turn, pendingPermissions: result.permissions } };
+        this.send();
+        clearTimeout(this.permissionTimer);
+        if (result.turn.phase !== 'terminal' && result.turn.phase !== 'uncertain' && this.panel) {
+            this.permissionTimer = setTimeout(() => {
+                void this.refreshPermissions().catch(error => this.error(error instanceof Error ? error.message : String(error)));
+            }, 1000);
+        }
+    }
+
     private async refreshClients(): Promise<void> {
         const captured = ++this.previewGeneration;
         this.state = { ...this.state, composer: { ...this.state.composer, preview: undefined, previewError: undefined } };
@@ -503,8 +584,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const clients = await this.nativePort().clients();
             if (captured !== this.previewGeneration) return;
             const current = this.state.composer.selectedClient;
-            this.composer({ clients, selectedClient: clients.find(client => client.id === current && client.capabilitiesVerified)?.id
-                ?? clients.find(client => client.capabilitiesVerified)?.id ?? clients[0]?.id ?? '' });
+            this.chooseClient(clients.find(client => client.id === current && client.capabilitiesVerified)
+                ?? clients.find(client => client.capabilitiesVerified) ?? clients[0], clients);
         } catch (error) {
             if (captured !== this.previewGeneration || this.disposed) return;
             this.state = { ...this.state, composer: { ...this.state.composer, clients: [], selectedClient: '',
@@ -531,7 +612,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 if (disclosed !== actual) throw new Error(`Native preview receipt reports ${disclosed ?? 'unknown'} attachment bytes, not ${actual}.`);
             }
             const bound = { ...result, scope: structuredClone(scope), draftRevision: revision, clientId: composer.selectedClient,
-                askBeforeEditing: composer.askBeforeEditing, draftDigest: this.digestDraft(composer, scope) };
+                askBeforeEditing: composer.askBeforeEditing, permission: composer.permission, draftDigest: this.digestDraft(composer, scope) };
             if (captured !== this.previewGeneration || revision !== this.state.composer.revision) return;
             this.state = { ...this.state, composer: { ...this.state.composer, preview: bound, consumedPacketId: undefined, previewError: undefined } };
             this.send();
@@ -548,7 +629,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (!preview?.request || preview.blocked) throw new Error(preview?.blocked ? `Send is blocked: ${preview.blocked.reason}.` : 'Preview and freeze the native packet before Send.');
         if (!client) throw new Error('Choose a verified client before Send.');
         if (!client.capabilitiesVerified) throw new Error('The selected client capabilities are not verified.');
-        const editMode = composerEditMode(preview.request.skill, this.state.composer.askBeforeEditing);
+        const editMode = composerEditMode(preview.request.skill, this.state.composer.askBeforeEditing, this.state.composer.permission);
+        if (editMode === 'full_access' && this.state.composer.permission?.policy.full_access_acknowledged !== true)
+            throw new Error('Acknowledge the Full access warning before Send.');
         if (!client.editModes.includes(editMode) || editMode === 'ask_before_editing' && !client.permissionRelay) {
             const required = editMode === 'read_only' ? 'Help chat in read-only mode'
                 : editMode === 'ask_before_editing' ? 'Ask before editing with a verified permission relay' : 'automatic edit mode';
@@ -576,7 +659,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 || receipt.intended_write_folder !== (binding ? binding.intended_write_folder : client.workingDirectory) || receipt.packet_id !== preview.request.packet_id
                 || receipt.packet_sha256 !== preview.request.packet_sha256 || receipt.read_scope_id !== preview.request.read_scope_id)
                 throw new Error('The Workbench admission receipt differs from the approved packet/client binding.');
-            this.state = { ...this.state, composer: { ...this.state.composer, sending: false, turn } }; this.send();
+            this.state = { ...this.state, composer: { ...this.state.composer, sending: false, turn, pendingPermissions: [] } }; this.send();
+            if (this.panel && this.nativePort().pendingPermissions) void this.refreshPermissions().catch(error => this.error(error instanceof Error ? error.message : String(error)));
         } catch (error) {
             this.state = { ...this.state, composer: { ...this.state.composer, sending: false, previewError: error instanceof Error ? error.message : String(error), submission } }; this.send();
         }
@@ -674,7 +758,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const bytes = new TextEncoder().encode(JSON.stringify(draftFor(composer, scope)));
         return createHash('sha256').update(bytes).digest('hex');
     }
-    private validatePreview(preview: NonNullable<ComposerState['preview']>, client: import('./contracts').ComposerClient, editMode: 'automatic' | 'ask_before_editing' | 'read_only', scope: import('../generated/i2').SelectedScopeObservation): void {
+    private validatePreview(preview: NonNullable<ComposerState['preview']>, client: import('./contracts').ComposerClient, editMode: import('../generated/i2').EditMode, scope: import('../generated/i2').SelectedScopeObservation): void {
         const request = preview.request!, receipt = record(preview.receipt);
         const composer = this.state.composer, draft = draftFor(composer, scope);
         if (request.destination !== client.destination || request.prompt !== draft.prompt
@@ -684,6 +768,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (receipt.context_enabled !== request.context_enabled || receipt.attachment_budget_bytes !== request.attachment_budget_bytes) throw new Error('The native receipt context capture differs from the approved preview.');
         if (preview.binding && (preview.binding.adapter_id !== client.id || preview.binding.adapter_version !== client.version
             || preview.binding.destination !== client.destination || preview.binding.executable !== client.executable
+            || (editMode !== 'read_only' && draft.permission && preview.binding.permission_revision !== draft.permission.policy.settings_revision)
             || preview.binding.effective_edit_mode !== editMode || preview.binding.turn_kind !== (editMode === 'read_only' ? 'read_only' : 'work')
             || JSON.stringify(preview.binding.history) !== JSON.stringify({ kind: 'fresh' }))) throw new Error('The native preview binding differs from the selected client, scope or mode.');
         const history = draft.history.filter(item => item.kept).map(({ role, text }) => ({ role, text }));
@@ -711,6 +796,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         return this.deps.host.windowScope.selectedScopeObservation();
     }
     private closeNative(): void {
+        clearTimeout(this.permissionTimer);
         const native = this.native;
         native?.close?.();
         this.native = this.deps.native;

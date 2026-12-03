@@ -6,7 +6,8 @@ import type { ExtensionContext, WebviewView } from 'vscode';
 import type { Airkctl } from '../airkctl';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { WindowScope } from '../airkctl/features/windowScope';
-import type { ManagementState } from '../management/contracts';
+import { resultSignals, type ManagementState } from '../management/contracts';
+import { AirkctlCommandError } from '../airkctl/session';
 
 const job = '7'.repeat(64);
 const successor = '8'.repeat(64);
@@ -121,4 +122,42 @@ test('the editor retains the original lost retry through Refresh and navigation'
         });
         assert.equal(state.screen, 'jobs');
     } finally { controller.dispose(); }
+});
+
+test('editor skill management preserves native refusal and recovery locations', async () => {
+    const loader = Module as unknown as { _load: (name: string, ...args: unknown[]) => unknown };
+    const original = loader._load;
+    loader._load = function (name, ...args) { return name === 'vscode' ? {} : original.call(this, name, ...args); };
+    let Host: typeof import('../airkctl/agents/managementHost').AgentManagementHost;
+    try { ({ AgentManagementHost: Host } = require('../airkctl/agents/managementHost')); }
+    finally { loader._load = original; }
+
+    const revision = 'e'.repeat(64);
+    const argv = ['agents', 'skills', 'update', '--agent', 'gemini', '--skill', 'airk-search', '--expected-revision', revision];
+    for (const [code, uncertain] of [
+        ['workbench_skill_revision_changed', false], ['workbench_skill_unmanaged', false],
+        ['workbench_skill_unsafe_target', false], ['workbench_skill_publication_unconfirmed', true],
+    ] as const) {
+        const failure = { code, detail: 'Native diagnostic for ' + code, uncertain,
+            recovery_locations: uncertain ? ['/fixture/live', '/fixture/stage', '/fixture/receipt'] : [] };
+        const error = { airkctl_error: 1 as const, class: 'refused' as const, code, message: failure.detail,
+            retryable: false, native: failure };
+        const result = { exitCode: 1, class: 'refused' as const, stdout: '', stderr: '', error };
+        const native = { oneShotJson: async (args: readonly string[]) => {
+            assert.deepEqual(args, argv);
+            throw new AirkctlCommandError(args, result);
+        } };
+        const host = new Host(native as unknown as Airkctl, () => [],
+            () => ({ trusted: true, nativeEnabled: true, service: 'ready' }),
+            (operation, input, output, httpStatus, ok, error, nativeError) => ({
+                id: 'fixture', screen: 'agents', operation, input, output, httpStatus, ok, error, nativeError,
+                retryable: false, capturedAt: '', signals: resultSignals(output),
+            }));
+        const observation = await host.agent({ type: 'agent-skill-change', change: {
+            agent: 'gemini', skill: 'airk-search', action: 'update', expected_revision: revision,
+        } });
+        assert.equal(observation.ok, false);
+        assert.deepEqual(observation.nativeError, error);
+        assert.deepEqual(observation.output, { code, result });
+    }
 });

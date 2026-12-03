@@ -32,6 +32,38 @@ export const agentControlsScript = `function addAgentControls(root) {
         clients.append(text('p', observed.adapter_id + ' · ' + (observed.status_label ?? (observed.available ? 'Available' : 'Unavailable')), 'badge'));
     }
     root.append(clients);
+    const profiles = text('section', '', 'card');
+    const recent = operation => [...state.observations].reverse().find(value => value.ok && value.operation === operation)?.output;
+    const inventoryResult = recent('agents.skills');
+    const inventory = Array.isArray(inventoryResult) ? inventoryResult[0] : inventoryResult;
+    const review = recent('agents.permission');
+    const agent = selectFrom(['claude','codex','copilot','grok','agy','gemini'].map(id => [id,id]));
+    const reviewAgent = (type) => button(type === 'agent-skills' ? 'Inspect skills' : 'Inspect permissions', () => send({type,agent:agent.value}), true);
+    profiles.append(text('h2','Profile skills and permissions'),field('Agent profile',agent),reviewAgent('agent-skills'),reviewAgent('agent-level'));
+    if (inventory) {
+        profiles.append(text('h3',inventory.agent + ' skills'),text('p',inventory.home),text('p','Read by ' + inventory.readers.join(', ')));
+        for (const row of inventory.skills) {
+            const block = text('div','');
+            block.append(text('strong',row.activity),text('p',row.status.replaceAll('_',' ') + ' · Release ' + row.release + (row.installed_release ? ' · Installed ' + row.installed_release : '')));
+            if (row.detail) block.append(text('p',row.detail));
+            for (const action of row.actions) block.append(button(action, () => send({type:'agent-skill-change',change:{
+                agent:inventory.agent,skill:row.skill,action,expected_revision:row.revision}}),true));
+            profiles.append(block);
+        }
+    }
+    if (review) {
+        const level = selectFrom([['full_access','Full access'],['automatic','Auto'],['ask_before_editing','Ask before editing']]);
+        level.value = review.requested.level;
+        const change = (label, make) => button(label, () => send({type:'agent-level-change',update:{
+            agent:review.policy.agent,expected_revision:review.policy.settings_revision,change:make()}}),true);
+        profiles.append(text('h3',review.policy.agent + ' permissions'),field('Saved permission',level),
+            text('p','Source: ' + review.requested.source + '. Effective: ' + (review.effective || 'Unavailable').replaceAll('_',' ')),
+            change('Save level',() => ({action:'save',level:level.value})));
+        if (review.policy.saved_level) profiles.append(change('Clear saved level',() => ({action:'clear'})));
+        if (!review.policy.full_access_acknowledged) profiles.append(text('p',review.warning),change('I acknowledge the Full access risk',() => ({action:'acknowledge_full_access'})));
+        else profiles.append(change('Revoke Full access acknowledgement',() => ({action:'revoke_full_access'})));
+    }
+    root.append(profiles);
 
     const hooks = text('section', '', 'card');
     const hookClient = selectFrom([['claude', 'Claude Code'], ['codex', 'Codex'], ['copilot', 'Copilot']]);
@@ -89,7 +121,7 @@ export const agentControlsScript = `function addAgentControls(root) {
     section.value = settings.section;
     section.disabled = !ready;
     section.addEventListener('change', () => send({ type: 'native', operation: 'agents.settings', body: { agent_settings: { section: section.value } } }));
-    const entries = settings.entries.filter(entry => !settings.section || !entry.global_only);
+    const entries = settings.entries.filter(entry => !entry.key.startsWith('workbench.permissions.') && (!settings.section || !entry.global_only));
     const key = selectFrom(entries.map(entry => [entry.key, entry.key]));
     const description = text('p', '', 'muted');
     const value = document.createElement('input');

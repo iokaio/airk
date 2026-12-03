@@ -50,6 +50,7 @@
     "out/workbench/index.js",
     "out/workbench/export.js",
     "out/workbench/panel.js",
+    "out/workbench/releaseInstructions.js",
     "out/workbench/contracts.js",
     "out/workbench/model.js",
     "out/workbench/webview.js",

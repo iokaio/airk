@@ -49,6 +49,18 @@ export class AgentManagementHost {
         if ('project' in message && message.project !== undefined && !folders.includes(message.project))
             throw new Error('Choose an open workspace folder.');
         switch (message.type) {
+            case 'agent-skills': return this.agentCommand('agents.skills', ['agents','skills','list','--agent',message.agent]);
+            case 'agent-skill-change': {
+                const { agent, skill, action, expected_revision } = message.change;
+                return this.agentCommand('agents.skills', ['agents','skills',action,'--agent',agent,'--skill',skill,'--expected-revision',expected_revision]);
+            }
+            case 'agent-level': return this.agentCommand('agents.permission', ['settings','permission',message.agent,'show']);
+            case 'agent-level-change': {
+                const { agent, expected_revision, change } = message.update;
+                const action = (change.action === 'save' ? change.level : change.action).replaceAll('_','-');
+                return this.agentCommand('agents.permission', ['settings','permission',agent,action,'--expected-revision',expected_revision,
+                    ...(change.action === 'acknowledge_full_access' ? ['--accept-risk'] : [])]);
+            }
             case 'agent-connect':
                 return this.agentCommand('agents.connect', connectArgv(message.client, message.project));
             case 'agent-manual':

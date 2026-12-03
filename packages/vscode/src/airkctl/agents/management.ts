@@ -12,13 +12,35 @@ export function runAgentCommand(airkctl: Pick<Airkctl, 'oneShotJson' | 'session'
         if (stdin === undefined) throw new Error('Missing reviewed agent settings request.');
         return airkctl.oneShotJson(argv, { input: stdin });
     }
-    if (argv[0] === 'agents' && argv[1] === 'sessions') return airkctl.oneShotJson(argv);
+    if (argv[0] === 'settings' && argv[1] === 'permission' || argv[0] === 'agents' && ['skills', 'sessions'].includes(argv[1])) return airkctl.oneShotJson(argv);
     return airkctl.session.json(argv);
 }
 
 export function parseAgentManagementMessage(row: Record<string, unknown>): AgentManagementMessage | undefined {
     const count = Object.keys(row).length;
+    const isAgent = (value: unknown): value is import('../../generated/i2').AgentCli =>
+        typeof value === 'string' && ['claude','codex','copilot','grok','agy','gemini'].includes(value);
     switch (row.type) {
+        case 'agent-skills': case 'agent-level':
+            if (count === 2 && isAgent(row.agent)) return { type: row.type, agent: row.agent };
+            break;
+        case 'agent-skill-change': {
+            const v = object(row.change);
+            if (count === 2 && v && Object.keys(v).length === 4 && isAgent(v.agent) && typeof v.skill === 'string'
+                && /^airk-workbench-[a-z0-9-]{1,64}$/.test(v.skill) && typeof v.expected_revision === 'string' && /^[0-9a-f]{64}$/.test(v.expected_revision)
+                && (v.action === 'install' || v.action === 'update' || v.action === 'remove' || v.action === 'restore'))
+                return { type: row.type, change: { agent: v.agent, skill: v.skill, action: v.action, expected_revision: v.expected_revision } };
+            break;
+        }
+        case 'agent-level-change': {
+            const u = object(row.update), c = object(u?.change);
+            if (count !== 2 || !u || !c || Object.keys(u).length !== 3 || !isAgent(u.agent)
+                || typeof u.expected_revision !== 'string' || !/^(absent|[a-f0-9]{16})$/.test(u.expected_revision)) break;
+            const change = c.action === 'save' && Object.keys(c).length === 2 && (c.level === 'full_access' || c.level === 'automatic' || c.level === 'ask_before_editing') ? { action: c.action, level: c.level } as const
+                : Object.keys(c).length === 1 && (c.action === 'clear' || c.action === 'acknowledge_full_access' || c.action === 'revoke_full_access') ? { action: c.action } as const : undefined;
+            if (change) return { type: row.type, update: { agent: u.agent, expected_revision: u.expected_revision, change } };
+            break;
+        }
         case 'agent-connect':
         case 'agent-manual':
             if (count === 3 && (row.client === 'claude' || row.client === 'codex' || row.client === 'vscode')
@@ -76,6 +98,8 @@ function object(value: unknown): Record<string, unknown> | undefined {
 
 export function agentManagementConfirmation(message: AgentManagementMessage): string | undefined {
     switch (message.type) {
+        case 'agent-level-change': return message.update.change.action === 'acknowledge_full_access'
+            ? 'Full access lets the agent edit files and run commands without asking. Acknowledge this risk?' : undefined;
         case 'agent-repair': return 'Repair AIRK entries in the open workspace?';
         case 'agent-hooks': return message.action === 'status' ? undefined : `Run ${message.action} on ${message.client} user-level AIRK hooks?`;
         case 'agent-silence': return message.action === 'list' ? undefined

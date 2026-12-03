@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {
+    AgentCli, PermissionChange, PermissionLevel, PermissionReview,
     AgentEvidence, SelectedScopeObservation, TurnRequest, WorkbenchFeedbackDraft, WorkbenchFeedbackForm,
     WorkbenchFeedbackResult, WorkbenchFeedbackReview, WorkbenchTurnSnapshot,
 } from '../generated/i2';
@@ -13,6 +14,10 @@ const stringList = (value: unknown): string[] => Array.isArray(value) ? value.fi
 /** Production requests cross this owner port. Packet bytes and receipts remain native values. */
 export interface WorkbenchNativePort {
     clients(): Promise<readonly ComposerClient[]>;
+    permission?(agent: AgentCli, draft?: PermissionLevel): Promise<PermissionReview>;
+    updatePermission?(review: PermissionReview, change: PermissionChange): Promise<PermissionReview>;
+    pendingPermissions?(): Promise<{turn: WorkbenchTurnSnapshot; permissions: readonly import('./contracts').PendingPermission[]}>;
+    answerPermission?(permissionId: string, choiceId: string): Promise<void>;
     prepare(draft: ComposerDraft, previewedRevision: unknown): Promise<unknown>;
     send(preview: PreviewProjection, client: ComposerClient, askBeforeEditing: boolean, scope: SelectedScopeObservation): Promise<WorkbenchTurnSnapshot>;
     stop(turn?: WorkbenchTurnSnapshot): Promise<WorkbenchTurnSnapshot>;
@@ -24,6 +29,7 @@ export interface WorkbenchNativePort {
     close?(): void;
 }
 export interface ComposerDraft {
+    readonly permission?: PermissionReview;
     readonly prompt: string;
     readonly skill: { readonly name: string; readonly text: string } | null;
     readonly history: readonly DraftHistory[];
@@ -65,14 +71,14 @@ export function previewBytes(preview: PreviewProjection): number { return previe
 export function receiptAttachmentBytes(preview: PreviewProjection): number | undefined { return nonnegative(object(preview.receipt).attachment_bytes); }
 const helpChatSkill = { name: 'Help chat', text: 'Use AIRK release Help to answer the question and cite relevant topics.' };
 
-export function composerEditMode(skill: { name: string } | null, askBeforeEditing: boolean) {
-    return skill?.name === helpChatSkill.name ? 'read_only' : askBeforeEditing ? 'ask_before_editing' : 'automatic';
+export function composerEditMode(skill: { name: string } | null, askBeforeEditing: boolean, permission?: PermissionReview) {
+    return skill?.name === helpChatSkill.name ? 'read_only' : permission?.effective ?? (askBeforeEditing ? 'ask_before_editing' : 'automatic');
 }
 
 export function draftFor(state: ComposerState, scope: SelectedScopeObservation, clients = state.clients): ComposerDraft {
     const skill = state.helpChat ? helpChatSkill : state.skillName || state.skillText ? { name: state.skillName, text: state.skillText } : null;
     const help = skill?.name === helpChatSkill.name;
-    return { prompt: state.prompt, skill,
+    return { prompt: state.prompt, skill, permission: state.permission,
         history: help ? [] : state.history, contextEnabled: !help && state.contextEnabled, attachmentBudgetBytes: state.attachmentBudgetBytes,
         items: help ? [] : state.items, client: clients.find(client => client.id === state.selectedClient), askBeforeEditing: state.askBeforeEditing, scope };
 }

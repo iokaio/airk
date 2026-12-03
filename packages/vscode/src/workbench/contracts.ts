@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {
+    PermissionReview, PermissionLevel, WorkbenchOwnerEvent,
     AgentEvidence, AgentLocation, AgentCoverage, AgentCoverageReason, HistoryEntry,
     EvidenceOrigin, QualifiedOrigin, SelectedScopeObservation, TurnRequest, WorkbenchAdmissionBinding, WorkbenchFeedbackForm,
     WorkbenchFeedbackKind, WorkbenchFeedbackResult, WorkbenchFeedbackReview, WorkbenchTurnSnapshot, WorkbenchEditMode,
@@ -47,7 +48,10 @@ export interface ContextDraft {
     readonly truncated: boolean;
     readonly revision: string;
 }
+export type PendingPermission = Extract<WorkbenchOwnerEvent, { kind: 'permission_request' }>;
 export interface ComposerClient {
+    readonly permission?: PermissionReview;
+    readonly vendorVersion?: string;
     readonly id: string;
     readonly label: string;
     readonly version: string;
@@ -63,6 +67,7 @@ export interface ComposerClient {
 }
 export interface DraftHistory extends HistoryEntry { readonly kept: boolean }
 export interface PreviewProjection {
+    readonly permission?: PermissionReview;
     readonly request?: TurnRequest;
     readonly receipt: unknown;
     readonly binding?: WorkbenchAdmissionBinding;
@@ -74,6 +79,8 @@ export interface PreviewProjection {
     readonly blocked?: { readonly reason: string; readonly pinIds: readonly string[]; readonly requiredBytes?: number; readonly budget?: number };
 }
 export interface ComposerState {
+    readonly permission?: PermissionReview;
+    readonly pendingPermissions?: readonly PendingPermission[];
     readonly revision: number;
     readonly prompt: string;
     readonly skillName: string;
@@ -163,8 +170,12 @@ export type WebviewMessage =
     | { readonly type: 'composer.budget'; readonly bytes: number }
     | { readonly type: 'composer.client'; readonly id: string }
     | { readonly type: 'composer.ask'; readonly enabled: boolean }
+    | { readonly type: 'composer.level'; readonly level: PermissionLevel }
+    | { readonly type: 'composer.saveLevel' | 'composer.clearLevel' | 'composer.acknowledge' | 'composer.revoke' | 'composer.permissions' }
+    | { readonly type: 'composer.answer'; readonly permissionId: string; readonly choiceId: string }
     | { readonly type: 'composer.history'; readonly index: number; readonly kept: boolean }
     | { readonly type: 'composer.item'; readonly id: string; readonly action: 'remove' | 'restore' | 'trim' | 'edit' | 'pin'; readonly text?: string; readonly start?: number; readonly end?: number }
+    | { readonly type: 'composer.manageProfiles' }
     | { readonly type: 'composer.clients' }
     | { readonly type: 'composer.preview' }
     | { readonly type: 'composer.propose' }
@@ -217,6 +228,11 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
         case 'composer.skill': return typeof row.name === 'string' && typeof row.text === 'string' && utf8(row.name) <= 128 && utf8(row.text) <= 4096 && keys.length === 3 ? { type: row.type, name: row.name, text: row.text } : undefined;
         case 'composer.context': case 'composer.ask': case 'composer.helpChat': return typeof row.enabled === 'boolean' && keys.length === 2 ? { type: row.type, enabled: row.enabled } as WebviewMessage : undefined;
         case 'composer.budget': return Number.isSafeInteger(row.bytes) && Number(row.bytes) >= 4096 && Number(row.bytes) <= 32768 && keys.length === 2 ? { type: row.type, bytes: Number(row.bytes) } : undefined;
+        case 'composer.level': return keys.length === 2 && (row.level === 'full_access' || row.level === 'automatic' || row.level === 'ask_before_editing') ? { type: row.type, level: row.level } : undefined;
+        case 'composer.answer': return keys.length === 3 && typeof row.permissionId === 'string' && /^[0-9a-f]{32}$/.test(row.permissionId)
+            && (row.choiceId === 'allow' || row.choiceId === 'deny') ? { type: row.type, permissionId: row.permissionId, choiceId: row.choiceId } : undefined;
+        case 'composer.saveLevel': case 'composer.clearLevel': case 'composer.acknowledge': case 'composer.revoke': case 'composer.permissions':
+            return keys.length === 1 ? { type: row.type } : undefined;
         case 'composer.client': return typeof row.id === 'string' && row.id.length <= 128 && keys.length === 2 ? { type: row.type, id: row.id } : undefined;
         case 'composer.history': return Number.isSafeInteger(row.index) && Number(row.index) >= 0 && typeof row.kept === 'boolean' && keys.length === 3 ? { type: row.type, index: Number(row.index), kept: row.kept } : undefined;
         case 'composer.item': {
@@ -225,7 +241,7 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
             if (row.start !== undefined && (!Number.isSafeInteger(row.start) || Number(row.start) < 0) || row.end !== undefined && (!Number.isSafeInteger(row.end) || Number(row.end) < 0)) return undefined;
             return { type: row.type, id: row.id, action: row.action, ...(typeof row.text === 'string' ? { text: row.text } : {}), ...(row.start !== undefined ? { start: Number(row.start) } : {}), ...(row.end !== undefined ? { end: Number(row.end) } : {}) } as WebviewMessage;
         }
-        case 'composer.clients': case 'composer.preview': case 'composer.propose': case 'composer.useDraft': case 'composer.send': case 'composer.stop':
+        case 'composer.manageProfiles': case 'composer.clients': case 'composer.preview': case 'composer.propose': case 'composer.useDraft': case 'composer.send': case 'composer.stop':
             return keys.length === 1 ? { type: row.type } as WebviewMessage : undefined;
         case 'feedback.open': case 'feedback.close':
             return keys.length === 1 ? { type: row.type } : undefined;

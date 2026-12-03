@@ -167,6 +167,8 @@ const OUTCOMES = new Set(['hello', 'control', 'invoked', 'subscribed', 'unsubscr
 const EVENTS = new Set(['status', 'job', 'assistance_draft', 'resync', 'closing']);
 const WORKBENCH_REPLIES: Readonly<Record<string, readonly string[]>> = {
     hello: ['hello'], capabilities: ['capabilities'], renew_owner: ['owner_renewed'],
+    review_skills: ['skills_reviewed'], change_skill: ['skills_reviewed'],
+    review_permission: ['permission_reviewed'], update_permission: ['permission_reviewed'],
     prepare_turn: ['turn_prepared'], workbench_admission_claim: ['workbench_admission_held', 'workbench_admission_revoked'],
     send: ['turn'], read: ['turn_read'], stop: ['turn', 'child'],
     decide_permission: ['permission_relayed'], close_owner: ['owner_closed'],

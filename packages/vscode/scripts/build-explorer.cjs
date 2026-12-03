@@ -240,6 +240,8 @@ async function build() {
     const common = { absWorkingDir: root, bundle: true, metafile: true, sourcemap: false, legalComments: 'none', logLevel: 'warning', charset: 'utf8',
         supported: JAVASCRIPT_SUPPORTED,
         plugins: [helpPlugin(shared)] };
+    await esbuild.build({ ...common, entryPoints: ['../ui/src/workbench/instructions.ts'], outfile: 'out/workbench/releaseInstructions.js',
+        format: 'cjs', platform: 'node', target: 'node20', banner: { js: '/* SPDX-License-Identifier: Apache-2.0 */' } });
     const pilot = await esbuild.build({ ...common, entryPoints: ['../ui/src/nativePilot.ts'], outfile: 'out/uiPilotRuntime.js',
         format: 'cjs', platform: 'node', target: 'node20',
         banner: { js: `/* SPDX-License-Identifier: Apache-2.0 */\n/* AIRK UI pilot runtime source-sha256: ${pilotRuntimeSourceSeal()} */` } });

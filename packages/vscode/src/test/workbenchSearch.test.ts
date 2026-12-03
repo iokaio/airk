@@ -973,3 +973,81 @@ test('Workbench Help opens the frozen guide with an empty editor workspace', asy
         owner.dispose();
     }
 });
+
+test('switching from Claude Auto to Copilot Auto selects its stricter native Ask mode', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const fixturePath = path.resolve(__dirname, '../../../../fixtures/split/i2/workbench_lifecycle/agent_permissions.json');
+    const rows = JSON.parse(fs.readFileSync(fixturePath, 'utf8')).cases as { query: { agent: string; draft?: string }; review: unknown }[];
+    const clients = ['claude', 'copilot'].map(id => ({
+        id, label: id, version: 'fixture', executable: '/fixture/' + id, workingDirectory: '/workspace',
+        destination: 'fixture-' + id, billingMode: 'subscription', supportsResume: false,
+        capabilitiesVerified: true, permissionRelay: true,
+        editModes: id === 'claude' ? ['automatic', 'ask_before_editing'] : ['ask_before_editing'],
+        permission: rows.find(row => row.query.agent === id && row.query.draft === 'automatic')!.review,
+    }));
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, {
+        session: f.session, host: f.host, output: { appendLine: () => {} }, native: { clients: async () => clients },
+    });
+    await panel.open('fixture');
+    f.send({ type: 'composer.clients' });
+    await until(() => panel.snapshot().composer.selectedClient === 'claude', 'Claude review did not arrive');
+    assert.equal(panel.snapshot().composer.permission.effective, 'automatic');
+    f.send({ type: 'composer.client', id: 'copilot' });
+    await until(() => panel.snapshot().composer.selectedClient === 'copilot', 'Copilot selection did not arrive');
+    assert.equal(panel.snapshot().composer.askBeforeEditing, true);
+    assert.deepEqual(panel.snapshot().composer.permission, clients[1].permission);
+    assert.equal(panel.snapshot().composer.preview, undefined);
+    panel.dispose();
+});
+
+test('a composer webview cannot write the Full access acknowledgement without a current trusted modal', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const fixture = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../fixtures/split/i2/workbench_lifecycle/agent_permissions.json'), 'utf8'));
+    const review = fixture.cases.find((row: any) => row.query.agent === 'claude' && !row.query.draft).review;
+    const client = { id: 'claude', version: 'fixture', executable: '/fixture/claude', workingDirectory: '/workspace',
+        destination: 'fixture', capabilitiesVerified: true, permissionRelay: true, editModes: ['full_access'], permission: review };
+    let writes = 0, confirmations = 0, resolveConfirmation: ((value?: string) => void) | undefined;
+    Object.assign(f.stub.workspace, { isTrusted: true });
+    Object.assign(f.stub.window, { showWarningMessage: (warning: string, options: any) => {
+        assert.match(warning, /edit files and run commands without asking/); assert.equal(options.modal, true);
+        confirmations++; return new Promise<string | undefined>(resolve => { resolveConfirmation = resolve; });
+    } });
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} },
+        native: { clients: async () => [client], permission: async () => review, updatePermission: async () => { writes++; return review; } } });
+    await panel.open('fixture');
+    f.panels[0].visible = true;
+    f.send({ type: 'composer.clients' });
+    await until(() => panel.snapshot().composer.selectedClient === 'claude', 'client unavailable');
+    f.send({ type: 'composer.acknowledge' });
+    await until(() => confirmations === 1, 'trusted confirmation missing');
+    assert.equal(writes, 0);
+    resolveConfirmation!();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(writes, 0);
+    f.send({ type: 'composer.acknowledge' });
+    await until(() => confirmations === 2, 'second trusted confirmation missing');
+    Object.assign(f.stub.workspace, { isTrusted: false });
+    resolveConfirmation!('Acknowledge Full access');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(writes, 0);
+    panel.dispose();
+});
+
+test('editor Send refuses a prepared Full preview without human acknowledgement before native dispatch', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const source = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../fixtures/split/i2/workbench_lifecycle/agent_permissions.json'), 'utf8'));
+    const review = source.cases.find((x: any) => x.query.agent === 'codex' && !x.query.draft).review;
+    let launches = 0;
+    const client = { id:'codex', version:'fixture', executable:'/fixture/codex', workingDirectory:'/workspace',
+        destination:'fixture', billingMode:'subscription', supportsResume:false, capabilitiesVerified:true,
+        permissionRelay:true, editModes:['full_access'], permission:review };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session:f.session, host:f.host, output:{appendLine:()=>{}},
+        native:{clients:async()=>[client], prepare:async (draft:any)=>frozenPreview(0, panelId(88), draft),
+            send:async()=>{launches++; throw Error('unapproved vendor launch');}} });
+    await panel.open('fixture'); f.send({type:'composer.prompt', text:'Fixture message'});
+    f.send({type:'composer.clients'}); await until(()=>panel.snapshot().composer.selectedClient==='codex','client review missing');
+    f.send({type:'composer.preview'}); await until(()=>!!panel.snapshot().composer.preview,'Full preview missing');
+    f.send({type:'composer.send'});
+    await until(()=>JSON.stringify(panel.snapshot()).includes('Acknowledge the Full access warning before Send.'),'ack refusal missing');
+    assert.equal(launches,0); panel.dispose();
+});

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomBytes } from 'node:crypto';
 import type {
+    AgentCli, EditMode, PermissionChange, PermissionLevel, PermissionReview, WorkbenchTurnCursor,
     SelectedScopeObservation, TurnRequest, WorkbenchAdmissionBinding, WorkbenchClientCapability,
     WorkbenchFeedbackDraft, WorkbenchFeedbackForm, WorkbenchFeedbackResult, WorkbenchFeedbackReview,
     WorkbenchOwnerOutcome, WorkbenchOwnerRequest, WorkbenchTurnSnapshot,
 } from '../generated/i2';
 import { composerEditMode, type WorkbenchNativePort, type ComposerDraft } from '../workbench/model';
-import type { ComposerClient, PreviewProjection } from '../workbench/contracts';
+import type { ComposerClient, PendingPermission, PreviewProjection } from '../workbench/contracts';
 import { AirkctlSession, SessionError, type WorkbenchOwnerChannel } from './session';
 
 // The native auth check and issue creation are bounded at 10 s and 30 s.
@@ -16,9 +17,10 @@ const invalid = (message: string): Error => Object.assign(new Error(message), { 
 interface PreviewOwner {
     readonly generation: number; readonly conversationId: string; readonly clickId: string;
     readonly packet: TurnRequest; readonly scope: SelectedScopeObservation; readonly binding: WorkbenchAdmissionBinding;
-    readonly adapterId: string; readonly editMode: 'automatic' | 'ask_before_editing' | 'read_only'; claimed: boolean;
+    readonly adapterId: string; readonly editMode: EditMode; claimed: boolean;
 }
-interface ActiveAttempt { readonly generation: number; turn?: WorkbenchTurnSnapshot; readonly conversationId: string; readonly clickId: string; stopping?: Promise<WorkbenchTurnSnapshot> }
+type PermissionPage = { turn: WorkbenchTurnSnapshot; permissions: PendingPermission[] };
+interface ActiveAttempt { reading?: Promise<PermissionPage>; cursor?: WorkbenchTurnCursor; pending?: Map<string, PendingPermission>; readonly generation: number; turn?: WorkbenchTurnSnapshot; readonly conversationId: string; readonly clickId: string; stopping?: Promise<WorkbenchTurnSnapshot> }
 export class WorkbenchOwnerError extends Error {
     constructor(readonly code: string, message: string, readonly retryable = false) { super(message); this.name = 'WorkbenchOwnerError'; }
 }
@@ -72,6 +74,68 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         return outcome.clients.map(client => capability(client, this.workingDirectory()));
     }
 
+    async permission(agent: AgentCli, draft?: PermissionLevel): Promise<PermissionReview> {
+        const channel = await this.ensure();
+        const reply = await this.request(channel, { review_permission: { agent, ...(draft ? { draft } : {}) } });
+        if (reply.status !== 'permission_reviewed' || reply.review.policy.agent !== agent) throw invalid('Permission review changed agents.');
+        return reply.review;
+    }
+
+    async updatePermission(review: PermissionReview, change: PermissionChange): Promise<PermissionReview> {
+        const channel = await this.ensure();
+        const result = await this.request(channel, { update_permission: {
+            agent: review.policy.agent, expected_revision: review.policy.settings_revision, action_token: review.action_token, change,
+        } });
+        if (result.status !== 'permission_reviewed' || result.review.policy.agent !== review.policy.agent) throw invalid('Permission update was not confirmed.');
+        this.previews.clear();
+        return result.review;
+    }
+
+    async pendingPermissions(): Promise<PermissionPage> {
+        const active = this.activeAttempt, channel = this.channel;
+        if (!active || !channel?.current() || active.generation !== this.generation || channel.hello.status !== 'hello') throw invalid('No current turn.');
+        if (!active.reading) {
+            active.reading = this.readPermissions(active, channel, channel.hello.owner_id)
+                .finally(() => { active.reading = undefined; });
+        }
+        return active.reading;
+    }
+
+    private async readPermissions(active: ActiveAttempt, channel: WorkbenchOwnerChannel, ownerId: string): Promise<PermissionPage> {
+        const { conversationId, clickId } = active;
+        const reply = await this.request(channel, { read: { conversation_id: conversationId, click_id: clickId, ...(active.cursor ? { cursor: active.cursor } : {}) } });
+        if (reply.status !== 'turn_read' || this.activeAttempt !== active || this.channel !== channel || !channel.current()
+            || reply.turn.receipt.owner_id !== ownerId || reply.turn.receipt.conversation_id !== conversationId
+            || reply.turn.receipt.click_id !== clickId) throw invalid('Permission read crossed a turn.');
+        const pending = active.pending ??= new Map();
+        if (reply.gap) pending.clear();
+        let sequence = active.cursor?.sequence ?? 0;
+        for (const event of reply.events) {
+            if (event.cursor.sequence <= sequence || event.cursor.owner_id !== ownerId || event.cursor.conversation_id !== conversationId || event.cursor.click_id !== clickId) {
+                pending.clear(); throw invalid('Permission event crossed a turn.');
+            }
+            sequence = event.cursor.sequence;
+            if (event.kind === 'permission_request') pending.set(event.permission_id, event);
+            if (event.kind === 'permission_resolved') pending.delete(event.permission_id);
+        }
+        if (reply.turn.phase === 'terminal' || reply.turn.phase === 'uncertain') pending.clear();
+        active.cursor = reply.next_cursor ?? active.cursor;
+        active.turn = reply.turn;
+        return { turn: reply.turn, permissions: [...pending.values()] };
+    }
+
+    async answerPermission(permissionId: string, choiceId: string): Promise<void> {
+        const active = this.activeAttempt, channel = this.channel;
+        if (active?.reading) await active.reading;
+        const event = active?.pending?.get(permissionId);
+        if (!active || this.activeAttempt !== active || !event || !channel?.current() || active.generation !== this.generation
+            || !event.options.some(option => option.choice_id === choiceId)) throw invalid('This permission option is no longer offered.');
+        active.pending!.delete(permissionId);
+        const reply = await this.request(channel, { decide_permission: { conversation_id: active.conversationId, click_id: active.clickId,
+            permission_id: permissionId, choice_id: choiceId } });
+        if (reply.status !== 'permission_relayed' || reply.permission_id !== permissionId || this.activeAttempt !== active) throw invalid('Permission reply was not confirmed.');
+    }
+
     async prepare(draft: ComposerDraft, viewedRevision: unknown): Promise<unknown> {
         this.requireFeedbackIdle();
         const scope = draft.scope;
@@ -81,10 +145,11 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         this.requireFeedbackIdle();
         this.previews.clear();
         const revision = String(viewedRevision && /^[0-9a-f]{32}$/.test(String(viewedRevision)) ? viewedRevision : id());
-        const clickId = id(), editMode = composerEditMode(draft.skill, draft.askBeforeEditing);
+        const clickId = id(), editMode = composerEditMode(draft.skill, draft.askBeforeEditing, draft.permission);
         const result = await this.request(channel, { prepare_turn: {
             conversation_id: conversationId, viewed_revision: revision,
             captured_scope: scope, adapter_id: draft.client.id, working_directory: this.workingDirectory(),
+            ...(draft.permission ? {permission_revision: draft.permission.policy.settings_revision} : {}),
             history: { kind: 'fresh' }, turn_kind: editMode === 'read_only' ? 'read_only' : 'work', edit_mode: editMode,
             draft: {
                 revision, read_scope_id: scope.selection.scope_identity, destination: draft.client.destination, prompt: draft.prompt,
@@ -115,7 +180,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         if (!pending || pending.claimed || !channel?.current() || pending.generation !== this.generation || pending.conversationId !== this.conversationId)
             throw invalid('The preview claim was already consumed or belongs to a lost owner.');
         if (!scope || JSON.stringify(scope) !== JSON.stringify(pending.scope)) throw invalid('The Workbench scope changed after preview.');
-        const editMode = composerEditMode(preview.request.skill, askBeforeEditing);
+        const editMode = composerEditMode(preview.request.skill, askBeforeEditing, preview.permission);
         if (client.id !== pending.adapterId || editMode !== pending.editMode || client.id !== pending.binding.adapter_id
             || editMode !== pending.binding.effective_edit_mode || JSON.stringify(preview.request) !== JSON.stringify(pending.packet)
             || !preview.binding || JSON.stringify(preview.binding) !== JSON.stringify(pending.binding)) throw invalid('The prepared Workbench binding changed before Send.');
@@ -283,6 +348,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
 function capability(value: WorkbenchClientCapability, workingDirectory: string): ComposerClient {
     const label = value.status_label ? value.adapter_id + ' · ' + value.status_label : value.adapter_id;
     return { id: value.adapter_id, label, version: value.adapter_version,
+        permission: value.permission ?? undefined, vendorVersion: value.vendor_version ?? undefined,
         executable: value.executable ?? 'Unknown', workingDirectory, destination: value.destination, billingMode: value.billing,
         editModes: value.edit_modes, supportsResume: value.adapter_id === 'claude', capabilitiesVerified: value.available,
         permissionRelay: value.edit_modes.includes('ask_before_editing'), ...(value.available ? {} : { unavailableReason: value.status_label ?? 'Client unavailable' }) };
