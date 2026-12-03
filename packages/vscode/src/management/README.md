@@ -28,3 +28,10 @@ Retry and verification-plan actions retain the initial preparation and send it
 only on explicit confirmation. A receipt check uses the original preparation.
 The storage form displays the complete plan and requires the exact path before
 the native owner checks the digest and applies the purge.
+
+`AIRK: Open Management Help (v2)` opens a separate guide panel before a
+project is selected. It reads the packaged `out/help-manifest.json` once
+per panel for bundled guides. Search and exact native Help requests go
+through the verified I2 session as `airk_help` and carry no project scope.
+The panel retains each exact request and response and reports a missing
+service connection separately from an empty result.

@@ -10,7 +10,7 @@ const noProject = JSON.parse(await readFile(new URL('../../../fixtures/split/wor
 async function checkWorkbenchGuide(browser, native) {
   const guide = native.topics.find(topic => topic.id === noProject.topic);
   assert.ok(guide);
-  await browser.evaluate(`{const input=document.querySelector('input[type="search"],input[aria-label="Search help"]');
+  await browser.evaluate(`{const input=document.querySelector('[aria-label="Offline Help"] input[type="search"],input[aria-label="Search help"]');
     input.value=${JSON.stringify(noProject.question)};input.dispatchEvent(new Event('input',{bubbles:true}));}`);
   const results = `[...document.querySelectorAll('.bundled-help details li button,.help-index li button')].slice(0,3)`;
   const match = results+`.find(button=>button.textContent.trim()===${JSON.stringify(guide.title)})`;
@@ -21,7 +21,7 @@ async function checkWorkbenchGuide(browser, native) {
   await browser.evaluate(`[...document.querySelectorAll('nav[aria-label="Guide sections"] button')]
     .find(button=>button.textContent===${JSON.stringify(noProject.heading)}).click()`);
   assert.equal(await browser.evaluate('document.activeElement.dataset.helpSection'), noProject.anchor);
-  await browser.evaluate(`{const input=document.querySelector('input[type="search"],input[aria-label="Search help"]');
+  await browser.evaluate(`{const input=document.querySelector('[aria-label="Offline Help"] input[type="search"],input[aria-label="Search help"]');
     input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));}`);
 }
 

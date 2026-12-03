@@ -9,3 +9,13 @@ reply for `find_code` and `related_code` in the same named index.
 Run the focused case with `cargo nextest run --profile ci -p airk-cli --test combined_reads --locked --timings -E 'test(management_runtime_editor_response_default_yields_to_explicit_mode)'`.
 For a live Windows fixture, build with the provisioned static ONNX Runtime
 and model inputs and enable `airk-cli/local-inference`.
+
+The Windows project-free Help case uses the disposable I4 helper and enters
+the authenticated browser route before any project registration. It compares
+native control, CLI, framed I2, browser-cookie I3 and public MCP responses.
+Set `AIRK_TEST_I4_AIRKCTL` to the checked companion built in the same
+worktree. Select `management_help_matches_the_project_free_i4_service`
+with Nextest, `-p airk-cli --test combined_reads` and the `test-i4-fixture`
+feature. Use the approved private temporary parent. The test closes the I4
+service and verifies its cleanup. Nextest output retains the complete
+requests and replies for review.

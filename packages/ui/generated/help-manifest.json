@@ -954,7 +954,7 @@
         "overview"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# What AIRK does\n\nAIRK indexes local code and documents and returns bounded evidence with original locations, hashes and exact indexed revision identities. Sources remain read-only.\nOne per-user airk service hosts index owners, source watching and local inference in-process. airkctl owns public commands; VS Code uses one airkctl session per window. Agents connect directly to loopback HTTP MCP with no token. An agent's reads use the scope its connection was configured with, else the default of its working folder.\nAn agent's MCP connection offers find_code, related_code, airk_help, trail_query and read_work. The installed hooks submit observations and exit without output. Agent settings control access to the session map, covering tests and related locations. Other native operations are available through airkctl, Explorer, Workbench and Admin.\nAsk airk_help a question in plain words (question=\"how do I install the hooks?\") for the help documents that answer it. Use topic=topics for the list, topic=ID for one document, command=\"service status\" for exact CLI help, or tool=\"find_code\" for a tool's current description and schema.\nBundled Help is not live configuration, source-freshness proof or platform qualification."
+      "body": "# What AIRK does\n\nAIRK indexes local code and documents and returns bounded evidence with original locations, hashes and exact indexed revision identities. Sources remain read-only.\nOne per-user airk service hosts index owners, source watching and local inference in-process. airkctl owns public commands; VS Code uses one airkctl session per window. Agents connect directly to loopback HTTP MCP with no token. An agent's reads use the scope its connection was configured with, else the default of its working folder.\nAn agent's MCP connection offers find_code, related_code, airk_help, trail_query and read_work. The installed hooks submit observations and exit without output. Agent settings control access to the session map, covering tests and related locations. Use Browser Admin and VS Code Workbench Management for local management and Help before choosing a project. Use Workbench for project evidence and records.\nAsk airk_help a question in plain words (question=\"how do I install the hooks?\") for the help documents that answer it. Use topic=topics for the list, topic=ID for one document, command=\"service status\" for exact CLI help, or tool=\"find_code\" for a tool's current description and schema.\nBundled Help is not live configuration, source-freshness proof or platform qualification."
     },
     {
       "id": "engine.topics",
@@ -1029,7 +1029,7 @@
         "tools"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# MCP tool discovery and arguments\n\nUse airk_help with tool set to an exact tool name to read its actual description and input schema. The evidence and Help tools are find_code (where a name or phrase is defined, used and tested), related_code (what belongs with a target or a described change, or the call path with purpose=trace, with the covering tests and the command that runs only those) and airk_help (these help documents). trail_query reads the Workbench trail. read_work reopens an admitted saved reference with titles-only disclosure by default. Required fields, defaults and enum values come from the running tool catalog.\nThe other operations are reached with airkctl tools call, Explorer, Workbench and Admin: airk_list_files discovers indexed paths; airk_search finds relevant text; airk_context and airk_read_file expand bounded excerpts; airk_file_info explains extraction and coordinates; airk_outline, airk_symbols and airk_code_facts navigate code; airk_imports, airk_references and airk_relationships supply explicitly limited dependency and occurrence evidence; airk_document_facts finds structured and prose facts; airk_capabilities reports supported adapters; airk_status reports index, runtime and work observations; airk_covering_tests and airk_session_map give the test facts and the map.\nFor CLI tool calls, pass a UTF-8 JSON object using --args-file. Inputs are bounded to 64 KiB. Unknown fields, invalid selectors and traversal attempts are rejected."
+      "body": "# MCP tool discovery and arguments\n\nUse airk_help with tool set to an exact tool name to read its actual description and input schema. The evidence and Help tools are find_code (where a name or phrase is defined, used and tested), related_code (what belongs with a target or a described change, or the call path with purpose=trace, with the covering tests and the command that runs only those) and airk_help (these help documents). trail_query reads the Workbench trail. read_work reopens an admitted saved reference with titles-only disclosure by default. Required fields, defaults and enum values come from the running tool catalog.\nUse airkctl tools call and Workbench for additional native operations: airk_list_files discovers indexed paths; airk_search finds relevant text; airk_context and airk_read_file expand bounded excerpts; airk_file_info explains extraction and coordinates; airk_outline, airk_symbols and airk_code_facts navigate code; airk_imports, airk_references and airk_relationships supply explicitly limited dependency and occurrence evidence; airk_document_facts finds structured and prose facts; airk_capabilities reports supported adapters; airk_status reports index, runtime and work observations; airk_covering_tests and airk_session_map give the test facts and the map.\nFor CLI tool calls, pass a UTF-8 JSON object using --args-file. Inputs are bounded to 64 KiB. Unknown fields, invalid selectors and traversal attempts are rejected."
     },
     {
       "id": "engine.glossary",
@@ -1110,7 +1110,7 @@
         "what-agents-get"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# What does AIRK give my coding agent?\n\nAIRK helps a coding agent in two ways.\n\nTools the agent can call over MCP:\n- find_code: where a name or phrase is, with its definition, uses and covering tests.\n- related_code: what belongs with a file, a symbol or a described change, or the call path when tracing.\n- airk_help: how AIRK itself works, answered from these help documents.\n\nFacts AIRK adds by itself, through hooks (Claude Code today):\n- a short map of the repository when a session starts;\n- the tests that cover a file, and the command that runs only them, after the agent edits it;\n- a few related locations while the agent is tracing code.\n\nTool results are confirmed against the current file bytes before they are sent. A failing hook never blocks the agent."
+      "body": "# What does AIRK give my coding agent?\n\nAIRK offers five MCP reads: find_code, related_code, airk_help, trail_query and read_work. Read three-agent-tools for the individual capabilities. Findings keep their original locations and indexed revisions. Current-source observations are reported separately when the operation checks them.\n\nInstalled recording hooks submit observations and exit silently. For a map, covering-test links or related locations, use the applicable on-demand read and check its Agent settings first."
     },
     {
       "id": "engine.three-agent-tools",
@@ -1595,7 +1595,7 @@
         "connect-writes"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# What does agents connect write into my configuration?\n\nIt writes only AIRK's entry: the endpoint URL (http://127.0.0.1:PORT/mcp), the header X-AIRK-Response-Mode: terse and, with --scope, the header X-AIRK-Scope. No token, credential or helper.\n- Claude Code: .mcp.json in the project, entry mcpServers.airk.\n- Codex: .codex/config.toml, entry mcp_servers.airk.\n- VS Code and Copilot Chat: .vscode/mcp.json, entry servers.airk.\n- With --user: the user-level file of that client (for example ~/.claude.json or ~/.codex/config.toml).\n\nOther servers, comments, disabled states and policies are kept. For Claude Code it also adds AIRK's hooks to your user-level Claude settings, never to a repository; a refused hook edit is reported beside the result. airkctl agents list shows every AIRK entry it finds."
+      "body": "# What does agents connect write into my configuration?\n\nIt writes only AIRK's entry: the endpoint URL (http://127.0.0.1:PORT/mcp), the header X-AIRK-Response-Mode: terse and, with --scope, the header X-AIRK-Scope. No token, credential or helper.\n- Claude Code: .mcp.json in the project, entry mcpServers.airk.\n- Codex: .codex/config.toml, entry mcp_servers.airk.\n- VS Code and Copilot Chat: .vscode/mcp.json, entry servers.airk.\n- With --user: the user-level file of that client (for example ~/.claude.json or ~/.codex/config.toml).\n\nOther servers, comments, disabled states and policies are kept. For Claude Code, AIRK also registers its silent recording hooks in the user-level Claude settings. Recording hooks submit observations. The result reports refused edits beside the agent entry. airkctl agents list shows every AIRK entry it finds."
     },
     {
       "id": "engine.connect-manual",
@@ -1707,7 +1707,7 @@
         "map-cli"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# How do I see the session map myself?\n\nEnable tools.map.enabled in Agent settings, then run airkctl map from the indexed folder or with --root FOLDER. Use --focus full|components|testing to choose what it covers. Use --output json for the complete result. The native operation is airk_session_map."
+      "body": "# How do I see the session map myself?\n\nEnable tools.map.enabled in Agent settings. Open Check related locations in Workbench Help for impact guidance. To read the map on demand, run airkctl map from the indexed folder or with --root FOLDER. Use --focus full|components|testing to choose what it covers. Use --output json for the complete result. The native operation is airk_session_map."
     },
     {
       "id": "engine.tests-after-edit",
@@ -1740,7 +1740,7 @@
         "tests-cli"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# How do I find the tests that cover a file or a symbol?\n\nEnable tools.coveringTests.enabled in Agent settings. Run airkctl tests PATH [--symbol NAME], where PATH is the collection-relative path of an indexed file and --symbol narrows the links to one name the file defines. The reply gives:\n- role: source, test, configuration, build or document;\n- links: at most 8 test files, strongest first, each with evidence (reference, mention or naming), confidence (high, medium or low), the names it uses and up to 6 test definitions;\n- commands: one per selector, with a trust label (verified, consistent or catalog), the project file and the test files it selects;\n- a note saying why there is no link or no command.\n\nIt reads the index only; it runs nothing. The operation is airk_covering_tests."
+      "body": "# How do I find the tests that cover a file or a symbol?\n\nEnable tools.coveringTests.enabled in Agent settings. Use the Workbench Impact guide to inspect test evidence, or run airkctl tests PATH [--symbol NAME], where PATH is the collection-relative path of an indexed file and --symbol narrows the links to one name the file defines. The reply gives:\n- role: source, test, configuration, build or document;\n- links: at most 8 test files, strongest first, each with evidence (reference, mention or naming), confidence (high, medium or low), the names it uses and up to 6 test definitions;\n- commands: one per selector, with a trust label (verified, consistent or catalog), the project file and the test files it selects;\n- a note saying why there is no link or no command.\n\nIt reads the index only; it runs nothing. The operation is airk_covering_tests."
     },
     {
       "id": "engine.tests-no-link",
@@ -1757,7 +1757,7 @@
         "tests-no-link"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# Why does AIRK not find tests for my code?\n\nCommon reasons:\n- The file is not indexed (check airkctl info PATH), or it is itself a test file; a test file is never its own target.\n- Its language has no test convention in AIRK's test catalog; the reply's note gives the reason.\n- Linking uses names of 3 or more characters and skips very common ones such as new, default, main, test, run, get, set, init and Config. See covering.minName and covering.commonNames.\n- Reading is static. A test that reaches the code through HTTP, reflection or generated clients is not seen.\n- At most 600 test files are examined (covering.maxExamined); the reply says when that bound was reached.\n- The hook names only test files present in the working folder."
+      "body": "# Why does AIRK not find tests for my code?\n\nCommon reasons:\n- The file is not indexed (check airkctl info PATH), or it is itself a test file; a test file is never its own target.\n- Its language has no test convention in AIRK's test catalog; the reply's note gives the reason.\n- Linking uses names of 3 or more characters and skips very common ones such as new, default, main, test, run, get, set, init and Config. See covering.minName and covering.commonNames.\n- Reading is static. A test that reaches the code through HTTP, reflection or generated clients is not seen.\n- At most 600 test files are examined (covering.maxExamined); the reply says when that bound was reached.\n- Silent recording hooks do not deliver test hints. Request covering tests explicitly for the reviewed scope."
     },
     {
       "id": "engine.tests-catalog",
@@ -2167,7 +2167,7 @@
         "settings-where"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# Where are the agent settings kept?\n\nAgent assistance (hooks, the session map, the local model and the find and related tools) is tuned by one JSON file, agent-settings.json, in the service's control folder. The Admin Agent settings page shows its exact path. It is shaped like a VS Code settings file: flat dotted keys such as find.defaultLimit, and only values that differ from the default are stored. With no file every value is its default.\n\nThe settings are grouped as Settings, Hooks, Hook timeouts, Hook deadlines, Hook facts, Hook budgets, Hook repeats, Hook related locations, Hook covering tests, Hook wording, Hook behavior, Session record, Local model, Session map, Covering tests, find_code, related_code, Tools and Help. Explorer has no settings editor; use Admin."
+      "body": "# Where are the agent settings kept?\n\nAgent assistance (hooks, the session map, the local model and the find and related tools) is tuned by one JSON file, agent-settings.json, in the service's control folder. The Admin Agent settings page shows its exact path. It is shaped like a VS Code settings file: flat dotted keys such as find.defaultLimit, and only values that differ from the default are stored. With no file every value is its default.\n\nUse Workbench Management to inspect local record and scoring policies. The Composer exposes the settings that apply to a turn. Browser Admin shows Agent settings and their exact native keys."
     },
     {
       "id": "engine.settings-admin",
@@ -2332,7 +2332,7 @@
     },
     {
       "id": "engine.model-what",
-      "title": "Engine: What is the local model for?",
+      "title": "Engine: What is the local Qwen model for?",
       "area": "engine",
       "aliases": [
         "model-what",
@@ -2344,11 +2344,11 @@
         "model-what"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# What is the local model for?\n\nAIRK can run an optional local model (the Arbiter models). In agent assistance its one job is to reorder candidates: related_code for a change, the related-locations hook and, if you turn it on, find_code text matches. It never adds or invents locations. Without it, order is by rule: definition, then callers and callees (facts before candidates), then configuration, then documents, each by path and line. A reply's order says rule or model.\n\nThe models are off by default and are not in the installer. Semantic search uses the separate bundled MiniLM encoder."
+      "body": "# What is the local Qwen model for?\n\nThe resident service can use Qwen3-Reranker-4B to score the relevance of passages for Search reranking and Screen context selection. The two switches start off and work independently. MiniLM remains the bundled encoder for indexed candidate retrieval. The optional scorer ranks a bounded candidate set and produces relevance scores. It does not expand the search scope, answer questions or change source text.\n\nInspect Workbench Management → Local scoring for the current policy, model availability and provider state."
     },
     {
       "id": "engine.model-when",
-      "title": "Engine: When does AIRK use the local model?",
+      "title": "Engine: When does Workbench use local scoring?",
       "area": "engine",
       "aliases": [
         "model-when",
@@ -2360,11 +2360,11 @@
         "model-when"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# When does AIRK use the local model?\n\nrelated_code for a change uses the model only when the service reports it ready, since no load is waited for, and there are at least 12 candidates (model.minCandidates; up to 40 are scored). The hook uses it only with model.hook, not while another call is using it (model.hooksYield), and not on a CPU unless model.hooksOnCpu. find_code uses it only with model.find (off by default). It is skipped when less than model.reserveMs (1,500 ms) remains before the deadline.\n\nIf the model is cold, this call uses rule order and starts loading it for the next one (model.loadWhenCold)."
+      "body": "# When does Workbench use local scoring?\n\nThe service reports the Search and Screen context policies separately. An enabled policy permits scoring only when the applicable verified model, provider, memory and bounded evidence input are available. Inspect the result for its observed applied or unavailable state. Ordinary Search and Screen context selection remain available with the same evidence scope, revisions and citations."
     },
     {
       "id": "engine.model-idle",
-      "title": "Engine: When does the local model unload?",
+      "title": "Engine: Where can I check the local scorer's resource use?",
       "area": "engine",
       "aliases": [
         "model-idle",
@@ -2376,11 +2376,11 @@
         "model-idle"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# When does the local model unload?\n\nThe model unloads after it has gone unused for 30 minutes. The setting is model.idleUnloadSeconds (default 1,800; 0 never unloads; global only). The next call finds it cold, uses rule order and starts a reload when model.loadWhenCold is on. The Arbiter idle rule applies at each model use. To keep the model loaded, set model.idleUnloadSeconds to 0; to free memory sooner, lower it. It is global only, so a profile or repository section cannot change it. Edit it on the Admin Agent settings page."
+      "body": "# Where can I check the local scorer's resource use?\n\nOpen Workbench Management → Local scoring for model availability, provider status and the effective configuration. Check Service resources for the resident service's resource budget. Model acquisition and release use explicit owner operations. Help lookup and status reads do not load a scoring model."
     },
     {
       "id": "engine.model-enable",
-      "title": "Engine: How do I turn on the local model?",
+      "title": "Engine: How do I turn on local scoring?",
       "area": "engine",
       "aliases": [
         "model-enable",
@@ -2392,11 +2392,11 @@
         "model-enable"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# How do I turn on the local model?\n\nStart with airkctl arbiter status. It reports the requirements, availability and reasons for your version. The model weights are not in the installer. Provisioning is explicit and verified (airkctl arbiter provision --expected-revision REVISION --profile PROFILE, or airkctl arbiter import from an offline bundle), then airkctl arbiter configure --file FILE applies a native configuration. Each index must be enrolled separately.\n\nNothing downloads on a read. The published profiles of this 1.8.x series are labeled unqualified local test profiles. There is no universal memory minimum; account for the model and ordinary indexing together. If a stage is off, reads keep ordinary ordering."
+      "body": "# How do I turn on local scoring?\n\nOpen Workbench Management → Local scoring. Inspect the model offer, readiness and provider before any change. Choose Search reranking or Screen context selection independently, review the change and inspect the returned configuration revision. In the owner CLI, use `airkctl workbench scoring status` for the same status. Read command=\"workbench scoring\" for the current native acquisition and recovery commands. An unavailable or unsupported model leaves ordinary retrieval usable."
     },
     {
       "id": "engine.model-settings",
-      "title": "Engine: Which settings control the local model?",
+      "title": "Engine: Which settings control local scoring?",
       "area": "engine",
       "aliases": [
         "model-settings",
@@ -2408,7 +2408,7 @@
         "model-settings"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# Which settings control the local model?\n\n- model.related (on) and model.hook (on): let related_code and the hook rerank. model.find (off) is for find_code text matches.\n- model.minCandidates (12) and model.maxCandidates (40); model.queryChars (512); model.totalBytes (65,536).\n- model.querySource: change, name or definition.\n- model.instruction: default, code, tests or trace.\n- model.order: replace, or blend with model.blendWeight (0.5).\n- model.definitionsFirst (on) and model.keep (0 keeps all).\n- model.reserveMs, model.hooksOnCpu, model.loadWhenCold and model.idleUnloadSeconds."
+      "body": "# Which settings control local scoring?\n\nThe Search reranking and Screen context selection switches start off. Their effective values and revision appear under Workbench Management → Local scoring. Change one at a time and verify both values in the next status read. Acquisition, import, removal and recovery are separate owner operations with their own reviewed inputs and outcomes."
     },
     {
       "id": "engine.explorer-what",
@@ -2456,7 +2456,7 @@
         "admin-what"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# What is Admin and how do I open it?\n\nAdmin is AIRK's browser interface, served by the service at http://127.0.0.1:PORT/admin/. Open it with airkctl admin open, which needs a local graphical session and is refused over SSH. Add --page overview, index-library, activity, agents, storage, recovery, service, logs, usage, search or help to land on a page.\n\nairkctl admin url prints a single-use sign-in URL valid for 60 seconds. It is a secret: open it only in your own browser and never paste it anywhere. Bookmarks do not work. A session ends after 30 idle minutes or 12 hours, on sign-out or when the service restarts. The service must be running. On macOS the Admin API currently answers admin_peer_refused."
+      "body": "# What is Admin and how do I open it?\n\nBrowser Admin manages the local AIRK service from its loopback address. Run airkctl admin open in a local graphical session. Use airkctl admin open --page help to open Help before selecting a project. Use command=\"admin open\" for the complete page options.\n\nairkctl admin url prints the local bookmark. airkctl admin open redeems a single-use browser entry proof and the service sets the local access cookie. The saved bookmark opens again while that browser retains its access. If the page asks you to reconnect, open it again through the CLI. The local service must be running."
     },
     {
       "id": "engine.admin-pages",
@@ -2689,7 +2689,7 @@
     },
     {
       "id": "engine.model-stages",
-      "title": "Engine: What do the optional local models Focus and Arbiter do?",
+      "title": "Engine: How do MiniLM retrieval and optional Qwen scoring work together?",
       "area": "engine",
       "aliases": [
         "model-stages",
@@ -2701,11 +2701,11 @@
         "model-stages"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# What do the optional local models Focus and Arbiter do?\n\nMiniLM is the bundled candidate-retrieval encoder: it makes the document and question vectors for indexed search. Two further optional models, each with its own switch, serve Answer: Focus and Arbiter. Stage controls and profiles depend on actual native support; inspect airkctl arbiter status rather than assuming a service implements them.\nFocus uses Qwen3-Reranker-0.6B to score a question and each retrieved passage together, improving the order of a bounded candidate set; related_code and the related-locations hook use it the same way when it is loaded. It cannot recover evidence retrieval never selected, and relevance is not correctness.\nArbiter uses Qwen3-1.7B to assess gathered evidence and choose justified additional reads; it is the Context stage's one model. The larger Qwen3-4B Context model was retired. Focus and Arbiter are separate switches: Answer runs with neither, either or both."
+      "body": "# How do MiniLM retrieval and optional Qwen scoring work together?\n\nMiniLM encodes indexed text and queries for candidate retrieval. The service can then use Qwen3-Reranker-4B to score bounded passage candidates for two independent tasks. Search reranking orders returned passages. Screen context selection ranks possible attachments for the user to review. Both switches start off. Relevance scores do not establish correctness, change citations or grant access to an index."
     },
     {
       "id": "engine.model-enrollment",
-      "title": "Engine: Which indexes may the local models read?",
+      "title": "Engine: Which source passages can local scoring use?",
       "area": "engine",
       "aliases": [
         "model-enrollment",
@@ -2717,11 +2717,11 @@
         "model-enrollment"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# Which indexes may the local models read?\n\nBoth optional stages are off by default and need explicit immutable-index enrollment for their own content processing. Enabling Focus does not enable Context or enroll every index; deleting, recreating or importing an index does not inherit consent. Enrollment never widens an agent's read scope. For excluded indexes, no content contributes to that stage. Turning both stages off keeps ordinary native retrieval.\nAnswer gathering stays within the original scope and publications and its read, round, byte, token and deadline budgets, keeps source receipts and gaps, and cannot write sources, run commands or become an autonomous agent loop. Model assessments stay distinct from source facts."
+      "body": "# Which source passages can local scoring use?\n\nBoth scoring policies start off. Enabled scoring uses only the bounded candidate passages already admitted for the current Search or Screen context selection request. Scope, publication and source-read restrictions still apply. Inspect the request's coverage and omissions before using a result. Indexes outside that request supply no passages."
     },
     {
       "id": "engine.model-limits",
-      "title": "Engine: What does the local model need, and what is not promised?",
+      "title": "Engine: What determines whether the local Qwen scorer is available?",
       "area": "engine",
       "aliases": [
         "model-limits",
@@ -2733,7 +2733,7 @@
         "model-limits"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# What does the local model need, and what is not promised?\n\nUse airkctl arbiter status for the actual native requirements, supported tasks, configuration revision, selected versus active profiles, availability and reasons. Downloaded weights, a visible choice or source code are not verified readiness or device qualification. There is no universal RAM minimum, assumed GPU support or silent model, precision or device switch; count Focus, Arbiter, MiniLM and ordinary indexing together.\nThe default Answer request shares 8192 input tokens and one 120-second deadline across all stages; Focus keeps its 512-token pair graph. These are limits, not measured latency.\nRead command=\"arbiter\" and each subcommand for served inputs. airkctl arbiter configure --file takes a complete Configure request; never invent stage fields from prose. Provision, remove, cancel and recover are explicit native operations; a status read never downloads or enrolls anything. Verified offline import has the same checks, and inference then stays local in the service.\nIf a stage is off, unsupported or unavailable, ordinary retrieval runs with an explicit not-applied reason; recover an uncertain request instead of replaying it."
+      "body": "# What determines whether the local Qwen scorer is available?\n\nRead Local scoring status for the exact verified model and provider, resource requirements, configuration revision, readiness and refusal details. A visible setting can be enabled while the model is absent or the device is unsupported. Match the displayed offer and configuration revision before acquiring or importing a model. If scoring is unavailable, ordinary retrieval stays available. Review original passage citations for correctness."
     },
     {
       "id": "workbench-open-help",
@@ -2750,7 +2750,7 @@
         "workbench-open-help"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# How do I find a Workbench guide before setup?\n\n### Find a guide before setup\n\nBefore choosing a project, open Help in the browser or editor and enter a task in the Help search box. Select a guide, then open its cited section. The bundled editor Help identifies its release and can open without a service connection. Native Help uses the local service and requires no project or agent configuration. An unavailable service is reported separately from an empty search.\n\nThe cited guide opens while no workspace is selected.\n\nUse topic workbench-open-help with airk_help or run `airkctl workbench help workbench-open-help` to reopen this guide by ID. Match the release version and section when following a saved citation."
+      "body": "# How do I find a Workbench guide before setup?\n\n### Find a guide before setup\n\nBefore choosing a project, open Help in Browser Admin or run AIRK: Open Management Help (v2) in VS Code. Enter a task in Service Help and submit the search. Select a guide, then open its cited section. The bundled editor Help identifies its release and can open without a service connection. Native Help uses the local service and requires no project or agent configuration. An unavailable service is reported separately from an empty search.\n\nThe cited guide opens while no workspace is selected.\n\nUse topic workbench-open-help with airk_help, or call the same tool through `airkctl tools call airk_help` with JSON arguments `{\"topic\":\"workbench-open-help\"}` to reopen this guide by ID. Match the release version and section when following a saved citation."
     },
     {
       "id": "workbench-search",
@@ -2849,7 +2849,7 @@
         "workbench-record-settings"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# How can I tell which Workbench records and evidence can be reopened?\n\n### Check record availability\n\nUse a saved reference to reopen a brief, decision, review note or selected excerpt. Check its saved revision and retention before citing it. To inspect or change recording and retention, run `airkctl workbench records settings show`, then use `settings set` with the displayed revision and the exact record class. Inspect disclosure using the `settings disclosure` subcommand on that same private channel. An expired record is unavailable. A surviving reference can report that its target is moved, missing or unresolved. A locally retained excerpt gives evidence about its original revision only.\n\nA reader can identify the retained record and the evidence it carries, including expiry or unresolved references. Use the record handling controls when the current interface provides them."
+      "body": "# How can I tell which Workbench records and evidence can be reopened?\n\n### Check record availability\n\nIn VS Code, open Workbench Management → Record settings and select the class. The default retention is 90 days for each class. Choose the keep-until-removed setting to retain that class until explicit removal. Read the effective policy and configuration revision before changing a setting.\n\nUse a saved reference to reopen a brief, decision, review note or selected excerpt. Check its saved revision and retention before citing it. To inspect or change recording and retention, run `airkctl workbench records settings show`, then use `settings set` with the displayed revision and the exact record class. Inspect disclosure using the `settings disclosure` subcommand on that same private channel. An expired record is unavailable. A surviving reference can report that its target is moved, missing or unresolved. A locally retained excerpt gives evidence about its original revision only.\n\nA reader can identify the retained record and the evidence it carries, including expiry or unresolved references. Use the record handling controls when the current interface provides them."
     },
     {
       "id": "workbench-conversation",
@@ -18494,7 +18494,7 @@
     "topics": [
       {
         "id": "overview",
-        "text": "AIRK indexes local code and documents and returns bounded evidence with original locations, hashes and exact indexed revision identities. Sources remain read-only.\nOne per-user airk service hosts index owners, source watching and local inference in-process. airkctl owns public commands; VS Code uses one airkctl session per window. Agents connect directly to loopback HTTP MCP with no token. An agent's reads use the scope its connection was configured with, else the default of its working folder.\nAn agent's MCP connection offers find_code, related_code, airk_help, trail_query and read_work. The installed hooks submit observations and exit without output. Agent settings control access to the session map, covering tests and related locations. Other native operations are available through airkctl, Explorer, Workbench and Admin.\nAsk airk_help a question in plain words (question=\"how do I install the hooks?\") for the help documents that answer it. Use topic=topics for the list, topic=ID for one document, command=\"service status\" for exact CLI help, or tool=\"find_code\" for a tool's current description and schema.\nBundled Help is not live configuration, source-freshness proof or platform qualification.",
+        "text": "AIRK indexes local code and documents and returns bounded evidence with original locations, hashes and exact indexed revision identities. Sources remain read-only.\nOne per-user airk service hosts index owners, source watching and local inference in-process. airkctl owns public commands; VS Code uses one airkctl session per window. Agents connect directly to loopback HTTP MCP with no token. An agent's reads use the scope its connection was configured with, else the default of its working folder.\nAn agent's MCP connection offers find_code, related_code, airk_help, trail_query and read_work. The installed hooks submit observations and exit without output. Agent settings control access to the session map, covering tests and related locations. Use Browser Admin and VS Code Workbench Management for local management and Help before choosing a project. Use Workbench for project evidence and records.\nAsk airk_help a question in plain words (question=\"how do I install the hooks?\") for the help documents that answer it. Use topic=topics for the list, topic=ID for one document, command=\"service status\" for exact CLI help, or tool=\"find_code\" for a tool's current description and schema.\nBundled Help is not live configuration, source-freshness proof or platform qualification.",
         "title": "What AIRK does"
       },
       {
@@ -18519,7 +18519,7 @@
       },
       {
         "id": "tools",
-        "text": "Use airk_help with tool set to an exact tool name to read its actual description and input schema. The evidence and Help tools are find_code (where a name or phrase is defined, used and tested), related_code (what belongs with a target or a described change, or the call path with purpose=trace, with the covering tests and the command that runs only those) and airk_help (these help documents). trail_query reads the Workbench trail. read_work reopens an admitted saved reference with titles-only disclosure by default. Required fields, defaults and enum values come from the running tool catalog.\nThe other operations are reached with airkctl tools call, Explorer, Workbench and Admin: airk_list_files discovers indexed paths; airk_search finds relevant text; airk_context and airk_read_file expand bounded excerpts; airk_file_info explains extraction and coordinates; airk_outline, airk_symbols and airk_code_facts navigate code; airk_imports, airk_references and airk_relationships supply explicitly limited dependency and occurrence evidence; airk_document_facts finds structured and prose facts; airk_capabilities reports supported adapters; airk_status reports index, runtime and work observations; airk_covering_tests and airk_session_map give the test facts and the map.\nFor CLI tool calls, pass a UTF-8 JSON object using --args-file. Inputs are bounded to 64 KiB. Unknown fields, invalid selectors and traversal attempts are rejected.",
+        "text": "Use airk_help with tool set to an exact tool name to read its actual description and input schema. The evidence and Help tools are find_code (where a name or phrase is defined, used and tested), related_code (what belongs with a target or a described change, or the call path with purpose=trace, with the covering tests and the command that runs only those) and airk_help (these help documents). trail_query reads the Workbench trail. read_work reopens an admitted saved reference with titles-only disclosure by default. Required fields, defaults and enum values come from the running tool catalog.\nUse airkctl tools call and Workbench for additional native operations: airk_list_files discovers indexed paths; airk_search finds relevant text; airk_context and airk_read_file expand bounded excerpts; airk_file_info explains extraction and coordinates; airk_outline, airk_symbols and airk_code_facts navigate code; airk_imports, airk_references and airk_relationships supply explicitly limited dependency and occurrence evidence; airk_document_facts finds structured and prose facts; airk_capabilities reports supported adapters; airk_status reports index, runtime and work observations; airk_covering_tests and airk_session_map give the test facts and the map.\nFor CLI tool calls, pass a UTF-8 JSON object using --args-file. Inputs are bounded to 64 KiB. Unknown fields, invalid selectors and traversal attempts are rejected.",
         "title": "MCP tool discovery and arguments"
       },
       {
@@ -18544,7 +18544,7 @@
       },
       {
         "id": "what-agents-get",
-        "text": "AIRK helps a coding agent in two ways.\n\nTools the agent can call over MCP:\n- find_code: where a name or phrase is, with its definition, uses and covering tests.\n- related_code: what belongs with a file, a symbol or a described change, or the call path when tracing.\n- airk_help: how AIRK itself works, answered from these help documents.\n\nFacts AIRK adds by itself, through hooks (Claude Code today):\n- a short map of the repository when a session starts;\n- the tests that cover a file, and the command that runs only them, after the agent edits it;\n- a few related locations while the agent is tracing code.\n\nTool results are confirmed against the current file bytes before they are sent. A failing hook never blocks the agent.",
+        "text": "AIRK offers five MCP reads: find_code, related_code, airk_help, trail_query and read_work. Read three-agent-tools for the individual capabilities. Findings keep their original locations and indexed revisions. Current-source observations are reported separately when the operation checks them.\n\nInstalled recording hooks submit observations and exit silently. For a map, covering-test links or related locations, use the applicable on-demand read and check its Agent settings first.",
         "title": "What does AIRK give my coding agent?"
       },
       {
@@ -18694,7 +18694,7 @@
       },
       {
         "id": "connect-writes",
-        "text": "It writes only AIRK's entry: the endpoint URL (http://127.0.0.1:PORT/mcp), the header X-AIRK-Response-Mode: terse and, with --scope, the header X-AIRK-Scope. No token, credential or helper.\n- Claude Code: .mcp.json in the project, entry mcpServers.airk.\n- Codex: .codex/config.toml, entry mcp_servers.airk.\n- VS Code and Copilot Chat: .vscode/mcp.json, entry servers.airk.\n- With --user: the user-level file of that client (for example ~/.claude.json or ~/.codex/config.toml).\n\nOther servers, comments, disabled states and policies are kept. For Claude Code it also adds AIRK's hooks to your user-level Claude settings, never to a repository; a refused hook edit is reported beside the result. airkctl agents list shows every AIRK entry it finds.",
+        "text": "It writes only AIRK's entry: the endpoint URL (http://127.0.0.1:PORT/mcp), the header X-AIRK-Response-Mode: terse and, with --scope, the header X-AIRK-Scope. No token, credential or helper.\n- Claude Code: .mcp.json in the project, entry mcpServers.airk.\n- Codex: .codex/config.toml, entry mcp_servers.airk.\n- VS Code and Copilot Chat: .vscode/mcp.json, entry servers.airk.\n- With --user: the user-level file of that client (for example ~/.claude.json or ~/.codex/config.toml).\n\nOther servers, comments, disabled states and policies are kept. For Claude Code, AIRK also registers its silent recording hooks in the user-level Claude settings. Recording hooks submit observations. The result reports refused edits beside the agent entry. airkctl agents list shows every AIRK entry it finds.",
         "title": "What does agents connect write into my configuration?"
       },
       {
@@ -18729,7 +18729,7 @@
       },
       {
         "id": "map-cli",
-        "text": "Enable tools.map.enabled in Agent settings, then run airkctl map from the indexed folder or with --root FOLDER. Use --focus full|components|testing to choose what it covers. Use --output json for the complete result. The native operation is airk_session_map.",
+        "text": "Enable tools.map.enabled in Agent settings. Open Check related locations in Workbench Help for impact guidance. To read the map on demand, run airkctl map from the indexed folder or with --root FOLDER. Use --focus full|components|testing to choose what it covers. Use --output json for the complete result. The native operation is airk_session_map.",
         "title": "How do I see the session map myself?"
       },
       {
@@ -18739,12 +18739,12 @@
       },
       {
         "id": "tests-cli",
-        "text": "Enable tools.coveringTests.enabled in Agent settings. Run airkctl tests PATH [--symbol NAME], where PATH is the collection-relative path of an indexed file and --symbol narrows the links to one name the file defines. The reply gives:\n- role: source, test, configuration, build or document;\n- links: at most 8 test files, strongest first, each with evidence (reference, mention or naming), confidence (high, medium or low), the names it uses and up to 6 test definitions;\n- commands: one per selector, with a trust label (verified, consistent or catalog), the project file and the test files it selects;\n- a note saying why there is no link or no command.\n\nIt reads the index only; it runs nothing. The operation is airk_covering_tests.",
+        "text": "Enable tools.coveringTests.enabled in Agent settings. Use the Workbench Impact guide to inspect test evidence, or run airkctl tests PATH [--symbol NAME], where PATH is the collection-relative path of an indexed file and --symbol narrows the links to one name the file defines. The reply gives:\n- role: source, test, configuration, build or document;\n- links: at most 8 test files, strongest first, each with evidence (reference, mention or naming), confidence (high, medium or low), the names it uses and up to 6 test definitions;\n- commands: one per selector, with a trust label (verified, consistent or catalog), the project file and the test files it selects;\n- a note saying why there is no link or no command.\n\nIt reads the index only; it runs nothing. The operation is airk_covering_tests.",
         "title": "How do I find the tests that cover a file or a symbol?"
       },
       {
         "id": "tests-no-link",
-        "text": "Common reasons:\n- The file is not indexed (check airkctl info PATH), or it is itself a test file; a test file is never its own target.\n- Its language has no test convention in AIRK's test catalog; the reply's note gives the reason.\n- Linking uses names of 3 or more characters and skips very common ones such as new, default, main, test, run, get, set, init and Config. See covering.minName and covering.commonNames.\n- Reading is static. A test that reaches the code through HTTP, reflection or generated clients is not seen.\n- At most 600 test files are examined (covering.maxExamined); the reply says when that bound was reached.\n- The hook names only test files present in the working folder.",
+        "text": "Common reasons:\n- The file is not indexed (check airkctl info PATH), or it is itself a test file; a test file is never its own target.\n- Its language has no test convention in AIRK's test catalog; the reply's note gives the reason.\n- Linking uses names of 3 or more characters and skips very common ones such as new, default, main, test, run, get, set, init and Config. See covering.minName and covering.commonNames.\n- Reading is static. A test that reaches the code through HTTP, reflection or generated clients is not seen.\n- At most 600 test files are examined (covering.maxExamined); the reply says when that bound was reached.\n- Silent recording hooks do not deliver test hints. Request covering tests explicitly for the reviewed scope.",
         "title": "Why does AIRK not find tests for my code?"
       },
       {
@@ -18869,7 +18869,7 @@
       },
       {
         "id": "settings-where",
-        "text": "Agent assistance (hooks, the session map, the local model and the find and related tools) is tuned by one JSON file, agent-settings.json, in the service's control folder. The Admin Agent settings page shows its exact path. It is shaped like a VS Code settings file: flat dotted keys such as find.defaultLimit, and only values that differ from the default are stored. With no file every value is its default.\n\nThe settings are grouped as Settings, Hooks, Hook timeouts, Hook deadlines, Hook facts, Hook budgets, Hook repeats, Hook related locations, Hook covering tests, Hook wording, Hook behavior, Session record, Local model, Session map, Covering tests, find_code, related_code, Tools and Help. Explorer has no settings editor; use Admin.",
+        "text": "Agent assistance (hooks, the session map, the local model and the find and related tools) is tuned by one JSON file, agent-settings.json, in the service's control folder. The Admin Agent settings page shows its exact path. It is shaped like a VS Code settings file: flat dotted keys such as find.defaultLimit, and only values that differ from the default are stored. With no file every value is its default.\n\nUse Workbench Management to inspect local record and scoring policies. The Composer exposes the settings that apply to a turn. Browser Admin shows Agent settings and their exact native keys.",
         "title": "Where are the agent settings kept?"
       },
       {
@@ -18924,28 +18924,28 @@
       },
       {
         "id": "model-what",
-        "text": "AIRK can run an optional local model (the Arbiter models). In agent assistance its one job is to reorder candidates: related_code for a change, the related-locations hook and, if you turn it on, find_code text matches. It never adds or invents locations. Without it, order is by rule: definition, then callers and callees (facts before candidates), then configuration, then documents, each by path and line. A reply's order says rule or model.\n\nThe models are off by default and are not in the installer. Semantic search uses the separate bundled MiniLM encoder.",
-        "title": "What is the local model for?"
+        "text": "The resident service can use Qwen3-Reranker-4B to score the relevance of passages for Search reranking and Screen context selection. The two switches start off and work independently. MiniLM remains the bundled encoder for indexed candidate retrieval. The optional scorer ranks a bounded candidate set and produces relevance scores. It does not expand the search scope, answer questions or change source text.\n\nInspect Workbench Management → Local scoring for the current policy, model availability and provider state.",
+        "title": "What is the local Qwen model for?"
       },
       {
         "id": "model-when",
-        "text": "related_code for a change uses the model only when the service reports it ready, since no load is waited for, and there are at least 12 candidates (model.minCandidates; up to 40 are scored). The hook uses it only with model.hook, not while another call is using it (model.hooksYield), and not on a CPU unless model.hooksOnCpu. find_code uses it only with model.find (off by default). It is skipped when less than model.reserveMs (1,500 ms) remains before the deadline.\n\nIf the model is cold, this call uses rule order and starts loading it for the next one (model.loadWhenCold).",
-        "title": "When does AIRK use the local model?"
+        "text": "The service reports the Search and Screen context policies separately. An enabled policy permits scoring only when the applicable verified model, provider, memory and bounded evidence input are available. Inspect the result for its observed applied or unavailable state. Ordinary Search and Screen context selection remain available with the same evidence scope, revisions and citations.",
+        "title": "When does Workbench use local scoring?"
       },
       {
         "id": "model-idle",
-        "text": "The model unloads after it has gone unused for 30 minutes. The setting is model.idleUnloadSeconds (default 1,800; 0 never unloads; global only). The next call finds it cold, uses rule order and starts a reload when model.loadWhenCold is on. The Arbiter idle rule applies at each model use. To keep the model loaded, set model.idleUnloadSeconds to 0; to free memory sooner, lower it. It is global only, so a profile or repository section cannot change it. Edit it on the Admin Agent settings page.",
-        "title": "When does the local model unload?"
+        "text": "Open Workbench Management → Local scoring for model availability, provider status and the effective configuration. Check Service resources for the resident service's resource budget. Model acquisition and release use explicit owner operations. Help lookup and status reads do not load a scoring model.",
+        "title": "Where can I check the local scorer's resource use?"
       },
       {
         "id": "model-enable",
-        "text": "Start with airkctl arbiter status. It reports the requirements, availability and reasons for your version. The model weights are not in the installer. Provisioning is explicit and verified (airkctl arbiter provision --expected-revision REVISION --profile PROFILE, or airkctl arbiter import from an offline bundle), then airkctl arbiter configure --file FILE applies a native configuration. Each index must be enrolled separately.\n\nNothing downloads on a read. The published profiles of this 1.8.x series are labeled unqualified local test profiles. There is no universal memory minimum; account for the model and ordinary indexing together. If a stage is off, reads keep ordinary ordering.",
-        "title": "How do I turn on the local model?"
+        "text": "Open Workbench Management → Local scoring. Inspect the model offer, readiness and provider before any change. Choose Search reranking or Screen context selection independently, review the change and inspect the returned configuration revision. In the owner CLI, use `airkctl workbench scoring status` for the same status. Read command=\"workbench scoring\" for the current native acquisition and recovery commands. An unavailable or unsupported model leaves ordinary retrieval usable.",
+        "title": "How do I turn on local scoring?"
       },
       {
         "id": "model-settings",
-        "text": "- model.related (on) and model.hook (on): let related_code and the hook rerank. model.find (off) is for find_code text matches.\n- model.minCandidates (12) and model.maxCandidates (40); model.queryChars (512); model.totalBytes (65,536).\n- model.querySource: change, name or definition.\n- model.instruction: default, code, tests or trace.\n- model.order: replace, or blend with model.blendWeight (0.5).\n- model.definitionsFirst (on) and model.keep (0 keeps all).\n- model.reserveMs, model.hooksOnCpu, model.loadWhenCold and model.idleUnloadSeconds.",
-        "title": "Which settings control the local model?"
+        "text": "The Search reranking and Screen context selection switches start off. Their effective values and revision appear under Workbench Management → Local scoring. Change one at a time and verify both values in the next status read. Acquisition, import, removal and recovery are separate owner operations with their own reviewed inputs and outcomes.",
+        "title": "Which settings control local scoring?"
       },
       {
         "id": "explorer-what",
@@ -18959,7 +18959,7 @@
       },
       {
         "id": "admin-what",
-        "text": "Admin is AIRK's browser interface, served by the service at http://127.0.0.1:PORT/admin/. Open it with airkctl admin open, which needs a local graphical session and is refused over SSH. Add --page overview, index-library, activity, agents, storage, recovery, service, logs, usage, search or help to land on a page.\n\nairkctl admin url prints a single-use sign-in URL valid for 60 seconds. It is a secret: open it only in your own browser and never paste it anywhere. Bookmarks do not work. A session ends after 30 idle minutes or 12 hours, on sign-out or when the service restarts. The service must be running. On macOS the Admin API currently answers admin_peer_refused.",
+        "text": "Browser Admin manages the local AIRK service from its loopback address. Run airkctl admin open in a local graphical session. Use airkctl admin open --page help to open Help before selecting a project. Use command=\"admin open\" for the complete page options.\n\nairkctl admin url prints the local bookmark. airkctl admin open redeems a single-use browser entry proof and the service sets the local access cookie. The saved bookmark opens again while that browser retains its access. If the page asks you to reconnect, open it again through the CLI. The local service must be running.",
         "title": "What is Admin and how do I open it?"
       },
       {
@@ -19034,22 +19034,22 @@
       },
       {
         "id": "model-stages",
-        "text": "MiniLM is the bundled candidate-retrieval encoder: it makes the document and question vectors for indexed search. Two further optional models, each with its own switch, serve Answer: Focus and Arbiter. Stage controls and profiles depend on actual native support; inspect airkctl arbiter status rather than assuming a service implements them.\nFocus uses Qwen3-Reranker-0.6B to score a question and each retrieved passage together, improving the order of a bounded candidate set; related_code and the related-locations hook use it the same way when it is loaded. It cannot recover evidence retrieval never selected, and relevance is not correctness.\nArbiter uses Qwen3-1.7B to assess gathered evidence and choose justified additional reads; it is the Context stage's one model. The larger Qwen3-4B Context model was retired. Focus and Arbiter are separate switches: Answer runs with neither, either or both.",
-        "title": "What do the optional local models Focus and Arbiter do?"
+        "text": "MiniLM encodes indexed text and queries for candidate retrieval. The service can then use Qwen3-Reranker-4B to score bounded passage candidates for two independent tasks. Search reranking orders returned passages. Screen context selection ranks possible attachments for the user to review. Both switches start off. Relevance scores do not establish correctness, change citations or grant access to an index.",
+        "title": "How do MiniLM retrieval and optional Qwen scoring work together?"
       },
       {
         "id": "model-enrollment",
-        "text": "Both optional stages are off by default and need explicit immutable-index enrollment for their own content processing. Enabling Focus does not enable Context or enroll every index; deleting, recreating or importing an index does not inherit consent. Enrollment never widens an agent's read scope. For excluded indexes, no content contributes to that stage. Turning both stages off keeps ordinary native retrieval.\nAnswer gathering stays within the original scope and publications and its read, round, byte, token and deadline budgets, keeps source receipts and gaps, and cannot write sources, run commands or become an autonomous agent loop. Model assessments stay distinct from source facts.",
-        "title": "Which indexes may the local models read?"
+        "text": "Both scoring policies start off. Enabled scoring uses only the bounded candidate passages already admitted for the current Search or Screen context selection request. Scope, publication and source-read restrictions still apply. Inspect the request's coverage and omissions before using a result. Indexes outside that request supply no passages.",
+        "title": "Which source passages can local scoring use?"
       },
       {
         "id": "model-limits",
-        "text": "Use airkctl arbiter status for the actual native requirements, supported tasks, configuration revision, selected versus active profiles, availability and reasons. Downloaded weights, a visible choice or source code are not verified readiness or device qualification. There is no universal RAM minimum, assumed GPU support or silent model, precision or device switch; count Focus, Arbiter, MiniLM and ordinary indexing together.\nThe default Answer request shares 8192 input tokens and one 120-second deadline across all stages; Focus keeps its 512-token pair graph. These are limits, not measured latency.\nRead command=\"arbiter\" and each subcommand for served inputs. airkctl arbiter configure --file takes a complete Configure request; never invent stage fields from prose. Provision, remove, cancel and recover are explicit native operations; a status read never downloads or enrolls anything. Verified offline import has the same checks, and inference then stays local in the service.\nIf a stage is off, unsupported or unavailable, ordinary retrieval runs with an explicit not-applied reason; recover an uncertain request instead of replaying it.",
-        "title": "What does the local model need, and what is not promised?"
+        "text": "Read Local scoring status for the exact verified model and provider, resource requirements, configuration revision, readiness and refusal details. A visible setting can be enabled while the model is absent or the device is unsupported. Match the displayed offer and configuration revision before acquiring or importing a model. If scoring is unavailable, ordinary retrieval stays available. Review original passage citations for correctness.",
+        "title": "What determines whether the local Qwen scorer is available?"
       },
       {
         "id": "workbench-open-help",
-        "text": "### Find a guide before setup\n\nBefore choosing a project, open Help in the browser or editor and enter a task in the Help search box. Select a guide, then open its cited section. The bundled editor Help identifies its release and can open without a service connection. Native Help uses the local service and requires no project or agent configuration. An unavailable service is reported separately from an empty search.\n\nThe cited guide opens while no workspace is selected.\n\nUse topic workbench-open-help with airk_help or run `airkctl workbench help workbench-open-help` to reopen this guide by ID. Match the release version and section when following a saved citation.",
+        "text": "### Find a guide before setup\n\nBefore choosing a project, open Help in Browser Admin or run AIRK: Open Management Help (v2) in VS Code. Enter a task in Service Help and submit the search. Select a guide, then open its cited section. The bundled editor Help identifies its release and can open without a service connection. Native Help uses the local service and requires no project or agent configuration. An unavailable service is reported separately from an empty search.\n\nThe cited guide opens while no workspace is selected.\n\nUse topic workbench-open-help with airk_help, or call the same tool through `airkctl tools call airk_help` with JSON arguments `{\"topic\":\"workbench-open-help\"}` to reopen this guide by ID. Match the release version and section when following a saved citation.",
         "title": "How do I find a Workbench guide before setup?"
       },
       {
@@ -19079,7 +19079,7 @@
       },
       {
         "id": "workbench-record-settings",
-        "text": "### Check record availability\n\nUse a saved reference to reopen a brief, decision, review note or selected excerpt. Check its saved revision and retention before citing it. To inspect or change recording and retention, run `airkctl workbench records settings show`, then use `settings set` with the displayed revision and the exact record class. Inspect disclosure using the `settings disclosure` subcommand on that same private channel. An expired record is unavailable. A surviving reference can report that its target is moved, missing or unresolved. A locally retained excerpt gives evidence about its original revision only.\n\nA reader can identify the retained record and the evidence it carries, including expiry or unresolved references. Use the record handling controls when the current interface provides them.",
+        "text": "### Check record availability\n\nIn VS Code, open Workbench Management → Record settings and select the class. The default retention is 90 days for each class. Choose the keep-until-removed setting to retain that class until explicit removal. Read the effective policy and configuration revision before changing a setting.\n\nUse a saved reference to reopen a brief, decision, review note or selected excerpt. Check its saved revision and retention before citing it. To inspect or change recording and retention, run `airkctl workbench records settings show`, then use `settings set` with the displayed revision and the exact record class. Inspect disclosure using the `settings disclosure` subcommand on that same private channel. An expired record is unavailable. A surviving reference can report that its target is moved, missing or unresolved. A locally retained excerpt gives evidence about its original revision only.\n\nA reader can identify the retained record and the evidence it carries, including expiry or unresolved references. Use the record handling controls when the current interface provides them.",
         "title": "How can I tell which Workbench records and evidence can be reopened?"
       },
       {

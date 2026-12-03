@@ -132,3 +132,67 @@ test('offline Help restores its search and article after Back, Forward and remou
       server.closeAllConnections(); await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     }
   });
+
+test('live project-free Workbench Help delivers the first query and opens its exact citation',
+  { skip: !process.env.AIRK_HELP_TEST_ENTER_URL || !browserAvailable }, async () => {
+    const entry = new URL(process.env.AIRK_HELP_TEST_ENTER_URL);
+    assert.equal(entry.hostname, '127.0.0.1');
+    await browser.call('Page.navigate', { url: entry.href });
+    await browser.observed('document.querySelector(".service-help input[type=search]")');
+    const origin = entry.origin;
+    assert.equal(await browser.evaluate('window.location.origin'), origin);
+    assert.equal(await browser.evaluate('window.location.pathname'), '/admin/spaces/service/manage/help');
+    const guide = manifest.topics.find(topic => topic.id === noProject.topic);
+    assert.ok(guide);
+    await browser.evaluate(`{
+      const input = document.querySelector(".service-help input[type=search]");
+      input.value = ${JSON.stringify(noProject.question)};
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.form.requestSubmit();
+    }`);
+    const result = '.service-help [aria-label="Ranked guides"] ol button';
+    await browser.observed(`[...document.querySelectorAll(${JSON.stringify(result)})].slice(0, 3)
+      .some(button => button.textContent.trim() === ${JSON.stringify(guide.title)})`);
+    await browser.evaluate(`[...document.querySelectorAll(${JSON.stringify(result)})]
+      .find(button => button.textContent.trim() === ${JSON.stringify(guide.title)}).click()`);
+    const section = `.service-help article [data-help-section="${noProject.anchor}"]`;
+    await browser.observed(`document.querySelector(${JSON.stringify(section)})`);
+    assert.equal(await browser.evaluate(`document.querySelector(${JSON.stringify(section)}).textContent`), noProject.heading);
+    assert.ok((await browser.evaluate('document.querySelector(".service-help article").textContent')).includes(noProject.success));
+    const observed = await browser.evaluate('JSON.parse(document.querySelector(".service-help details:last-child pre").textContent)');
+    assert.deepEqual(observed.map(row => row.request), [{ question: noProject.question }, { topic: noProject.topic }]);
+    const raw = observed.map(row => JSON.parse(row.response.envelope.result.result.content[0].text));
+    assert.equal(raw[0].version, raw[1].version);
+    assert.equal(raw[1].version, manifest.productVersion);
+    assert.equal(raw[1].content, raw[0].documents.find(topic => topic.id === noProject.topic).text);
+    assert.equal(await browser.evaluate('window.location.pathname'), '/admin/spaces/service/manage/help');
+  });
+
+test('compiled VS Code Management Help opens bundled guidance without reading the service',
+  { skip: !browserAvailable }, async () => {
+    const script = await readFile(new URL('../../vscode/out/workbenchHelpWebview.js', import.meta.url), 'utf8');
+    const packaged = JSON.parse(await readFile(new URL('../../vscode/out/help-manifest.json', import.meta.url), 'utf8'));
+    assert.deepEqual(packaged, manifest);
+    await browser.evaluate('window.unmountHelp?.();document.body.replaceChildren(Object.assign(document.createElement("main"), {id:"help"}));');
+    await browser.evaluate(`window.helpPosts = [];
+      window.acquireVsCodeApi = () => ({ postMessage(message) { window.helpPosts.push(message); } });
+      ${script}`);
+    await browser.observed('window.helpPosts.includes("ready")');
+    await browser.evaluate(`window.dispatchEvent(new MessageEvent("message", {data: {type:"manifest", manifest:${JSON.stringify(packaged)}}}));`);
+    const expected = packaged.topics.find(topic => topic.id === noProject.topic);
+    assert.ok(expected);
+    await browser.observed('document.querySelector(".bundled-help input[type=search]")');
+    await browser.evaluate(`{
+      const input = document.querySelector(".bundled-help input[type=search]");
+      input.value = ${JSON.stringify(noProject.question)};
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    }`);
+    const matching = `[...document.querySelectorAll(".bundled-help li button")].find(button => button.textContent.trim() === ${JSON.stringify(expected.title)})`;
+    await browser.observed(matching);
+    await browser.evaluate(`${matching}.click()`);
+    const section = `.bundled-help article [data-help-section="${noProject.anchor}"]`;
+    await browser.observed(`document.querySelector(${JSON.stringify(section)})`);
+    assert.equal(await browser.evaluate(`document.querySelector(${JSON.stringify(section)}).textContent`), noProject.heading);
+    assert.ok((await browser.evaluate('document.querySelector(".bundled-help article").textContent')).includes(noProject.success));
+    assert.deepEqual(await browser.evaluate('window.helpPosts'), ['ready']);
+  });

@@ -233,7 +233,12 @@ async fn response_inner(
     }
     // Help reads no index: answered in process against the U110 local catalog.
     if airk_frontend::tool_call::is_local_help(&call.tool) {
-        let catalog = airk_mcp::open::local_catalog();
+        let mut catalog = if matches!(caller, Caller::Loopback) {
+            airk_mcp::open::agent_catalog()
+        } else {
+            Vec::new()
+        };
+        catalog.extend(airk_mcp::open::local_catalog());
         let answer = airk_mcp::help::call_with_catalog(Value::Object(call.arguments), catalog);
         return match serde_json::to_value(answer) {
             Ok(mut result) => {

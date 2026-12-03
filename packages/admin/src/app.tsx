@@ -12,6 +12,7 @@ import { Logs, Overview, Recovery, Search, ServiceWorkspace, Storage } from './p
 import { currentSession, logout, onSessionChange, type Session } from './session';
 import { Usage } from './usage';
 import { BundledHelp } from './bundledHelp';
+import { BrowserServiceHelp } from './browserServiceHelp';
 import { browserDestination, editorDestination, DESTINATION_ICONS, MAIN_DESTINATIONS, evidenceToolsPresentation, type EvidenceToolsNode } from '../../ui/src/navigation';
 import {BROWSER_EVIDENCE_ROUTES,isBrowserEvidenceRoute} from './browserEvidenceRoutes';
 import { PreparedActions } from './preparedActions';
@@ -293,7 +294,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
           : <SearchWorkspace route={pageRoute('search')} onView={navigateSearch} />)}
         {view('help', <>{browser && page === 'help' ? <details onToggle={e => setFeedbackProjects(e.currentTarget.open)}>
           <summary>Report feedback or an issue</summary>{feedbackProjects ? <BrowserProjects feedback /> : null}</details> : null}
-          <Help offlineFirst={browser} params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp} /></>)}
+          {browser ? <><BrowserServiceHelp /><BundledHelp params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp} /></> : <Help params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp} />}</>)}
       </main>
     </div>
   );

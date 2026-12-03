@@ -67,20 +67,20 @@ MODULES = ("extension.js", "extensionUpdateLoader.js", "uninstallHook.js", "serv
            "indexLibrary.js",
            "workbench/index.js", "workbench/panel.js", "workbench/contracts.js", "workbench/model.js", "workbench/webview.js",
            "workbench/evidencePanel.js", "workbench/evidenceReads.js", "workbench/evidenceWebview.js", "workbench/export.js",
-           "management/impact/impact.js", "management/index.js", "management/panel.js", "management/contracts.js", "management/native.js", "management/webview.js",
+           "management/impact/impact.js", "management/index.js", "management/panel.js", "management/contracts.js", "management/native.js", "management/helpPanel.js", "management/webview.js",
            "management/serviceWebview.js", "management/serviceRequestPage.js",
            "workbenchView.js", "workbenchContracts.js", "workbenchRender.js", "workbenchAnswerNavigation.js", "sharedCapabilityFields.js",
            "answerDeadline.js", "answerPresentation.js", "workbenchAnswerClient.js",
            "workbenchSessions.js", "workbenchStrategies.js")
 # esbuild outputs; referenced by URI or path from host modules, never require()d.
-BUNDLES = ("explorerWebview.js", "explorerWebview.css", "explorerAssistance.js", "workbenchWebview.js", "workbenchWebview.css", "help-manifest.json")
+BUNDLES = ("explorerWebview.js", "explorerWebview.css", "explorerAssistance.js", "workbenchWebview.js", "workbenchWebview.css", "workbenchHelpWebview.js", "help-manifest.json")
 MODEL_NOTICE_FILES = tuple("notices/all-MiniLM-L6-v2/" + name for name in (
     "LICENSE", "provenance.json"))
 # Host-only implementations that must never ship a second bundled copy.
 HOST_MARKERS = ("class ServiceClient", "class NativeControlTransport", "class NativeSession", "class IntentJournal", "class PrivateIntentStore", "function probeMcp",
                 "class ServiceConsoleController", "class RuntimeHost")
 # The update loader's inventory name rule (extensionUpdateLoader.ts); every sealed name must match it.
-LOADER_NAME = re.compile(r"(?:package\.json|images/airk\.svg|out/help-manifest\.json|out/generated/arbiterBudget\.js|out/workbench/(?:index|panel|contracts|model|webview|evidencePanel|evidenceReads|evidenceWebview|export)\.js|out/management/(?:index|panel|contracts|native|webview|serviceWebview|serviceRequestPage|impact/impact)\.js|out/airkctl/bootstrap/(?:controller|release|system|provenance)\.js|out/(?:airkctl/(?:(?:agents|features|status)/)?)?"
+LOADER_NAME = re.compile(r"(?:package\.json|images/airk\.svg|out/help-manifest\.json|out/generated/arbiterBudget\.js|out/workbench/(?:index|panel|contracts|model|webview|evidencePanel|evidenceReads|evidenceWebview|export)\.js|out/management/(?:index|panel|contracts|native|helpPanel|webview|serviceWebview|serviceRequestPage|impact/impact)\.js|out/airkctl/bootstrap/(?:controller|release|system|provenance)\.js|out/(?:airkctl/(?:(?:agents|features|status)/)?)?"
                          r"[A-Za-z0-9_-]+\.(?:js|css)|node_modules/jsonc-parser/(?:package\.json|lib/umd/(?:main|impl/[A-Za-z-]+)\.js))")
 # Executable image signatures: PE, ELF, Mach-O (thin, both byte orders) and fat/universal.
 NATIVE_MAGIC = (b"MZ", b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe",
@@ -390,7 +390,7 @@ def stage_bundles(compiled, destination, preact_version, help_source=None):
             marker = next((value for value in HOST_MARKERS if value in text), None)
             if marker:
                 raise ValueError("Bundle contains host implementation " + marker + ": " + name)
-        if name in ("explorerWebview.js", "workbenchWebview.js"):
+        if name in ("explorerWebview.js", "workbenchWebview.js", "workbenchHelpWebview.js"):
             if re.search(r"\brequire\s*\(", text):
                 raise ValueError("Webview bundle must not require modules")
             if not text.startswith("/*! AIRK Explorer webview. Includes Preact " + preact_version + " (MIT).\n"):

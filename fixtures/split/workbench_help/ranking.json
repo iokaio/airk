@@ -1,4 +1,6 @@
 [
+  {"question":"retention settings","topic":"workbench-record-settings"},
+  {"question":"local Qwen model","topic":"model-what"},
   {"question":"Which indexed roots were missing from the Workbench search?","topic":"workbench-search"},
   {"question":"Show the exact attachment and destination before I send the turn","topic":"workbench-preview"},
   {"question":"How do I read a trail when command completion is unknown?","topic":"workbench-run-activity"},

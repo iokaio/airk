@@ -146,29 +146,23 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
             "model-stages",
             vec![
                 "MiniLM",
-                "Focus",
-                "Arbiter",
-                "separate switches",
-                "retired",
-                "Qwen3-Reranker-0.6B",
-                "Qwen3-1.7B",
+                "Qwen3-Reranker-4B",
+                "Search reranking",
+                "Screen context",
+                "start off",
             ],
         ),
         (
             "model-enrollment",
-            vec![
-                "off by default",
-                "immutable-index",
-                "excluded indexes",
-                "gaps",
-            ],
+            vec!["start off", "bounded candidate", "publication", "coverage"],
         ),
         (
             "model-limits",
             vec![
-                "selected versus active",
-                "offline import",
-                "no universal RAM minimum",
+                "provider",
+                "absent",
+                "unsupported",
+                "configuration revision",
             ],
         ),
         (

@@ -209,7 +209,11 @@ fn answer_with_catalog(
         if args.topic.is_some() && !matches!(topic.as_str(), "tools" | "mcp") {
             return Err("conflicting_help_selectors");
         }
-        let tools = tools.unwrap_or_else(crate::local::tools);
+        let tools = tools.unwrap_or_else(|| {
+            let mut tools = crate::open::agent_catalog();
+            tools.extend(crate::local::tools());
+            tools
+        });
         let tool = tools
             .iter()
             .find(|entry| entry.name == *tool)
@@ -396,6 +400,28 @@ mod tests {
     use super::*;
     fn args(value: Value) -> HelpArgs {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn project_free_native_help_cites_public_workbench_tools() {
+        for name in [
+            "find_code",
+            "related_code",
+            "airk_help",
+            "trail_query",
+            "read_work",
+        ] {
+            let expected = crate::open::agent_catalog()
+                .into_iter()
+                .find(|tool| tool.name == name)
+                .expect("published Workbench tool");
+            let reply = answer(args(json!({"tool":name,"max_bytes":32768}))).unwrap();
+            assert_eq!(reply["topic"], "tools");
+            assert_eq!(reply["tool"], name);
+            assert_eq!(reply["truncated"], false);
+            let content: Value = serde_json::from_str(reply["content"].as_str().unwrap()).unwrap();
+            assert_eq!(content, serde_json::to_value(expected).unwrap());
+        }
     }
     #[test]
     fn tool_aliases_resolve_known_catalog_entries_with_exact_match_precedence() {

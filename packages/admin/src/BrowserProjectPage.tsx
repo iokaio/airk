@@ -12,6 +12,7 @@ import { WorkbenchSearchScreen } from './WorkbenchSearchScreen';
 import { AgentSettings } from './settings';
 import { AgentTrailSessions } from './AgentTrailSessions';
 import { BundledHelp } from './bundledHelp';
+import { BrowserServiceHelp } from './browserServiceHelp';
 import { IndexLibrary } from './indexLibrary';
 import { PageVisible } from './pageVisibility';
 import { fields } from '../../ui/src/workbench/search';
@@ -174,8 +175,8 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
         {route.view === 'agents' && !setup ? <AgentTrailSessions project={project} /> : null}
         {route.view === 'agent-settings' && !setup ? <AgentSettings readOnly /> : null}
         {route.view === 'help' ? <BrowserFeedback key={space} project={space} /> : null}
-        {route.view === 'help' ? <BundledHelp params={help.params} seq={help.seq}
-          onNavigate={params => setHelp(previous => ({ params, seq: previous.seq + 1 }))} /> : null}
+        {route.view === 'help' ? <><BrowserServiceHelp /><BundledHelp params={help.params} seq={help.seq}
+          onNavigate={params => setHelp(previous => ({ params, seq: previous.seq + 1 }))} /></> : null}
         {route.area === 'manage' && !['overview', 'search', 'agents', 'agent-settings', 'help'].includes(route.view) ? <p>
           <a href={browserPath({ space: 'service', area: 'manage', view: route.view })}>Open the installation-wide {route.view.replaceAll('-', ' ')} page</a>
         </p> : null}

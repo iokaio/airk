@@ -15,7 +15,7 @@
 //
 // Every value is rendered as text nodes; the Markdown renderer below builds
 // Preact elements and never uses an HTML sink.
-import type { ComponentChildren, JSX } from 'preact';
+import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { CallResult } from './api';
 import { body, OPS } from './operations';
@@ -23,7 +23,8 @@ import { JsonBlock, Outcome, Text, useCall, visible, type CallState } from './re
 import { SharedPilotPane } from './pilotPane';
 import { BundledHelp, type BundledHelpProps } from './bundledHelp';
 import { paramsOf } from '../../ui/src/helpSchema';
-import { blocks, helpSections, type Block } from '../../ui/src/helpMarkdown';
+import { nativeHelpContent } from '../../ui/src/nativeHelp';
+import { Markdown } from './helpMarkdownView';
 
 type Rec = Record<string, unknown>;
 const rec = (value: unknown): Rec | null =>
@@ -97,68 +98,6 @@ function Complete(props: { state: CallState; label?: string }): JSX.Element | nu
       <summary>{props.label ?? 'Complete result (JSON)'}</summary>
       <Outcome state={props.state} />
     </details>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// A small, safe Markdown renderer. Supports headings, paragraphs, bullet and
-// numbered lists, fenced code, indented blocks (CLI help), inline code, bold
-// and https links. Help topics keep one paragraph per line, so each text line
-// is its own paragraph.
-
-const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(https:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
-
-function inline(text: string): ComponentChildren[] {
-  const parts: ComponentChildren[] = [];
-  let last = 0;
-  for (const match of text.matchAll(INLINE)) {
-    const index = match.index ?? 0;
-    if (index > last) parts.push(...visible(text.slice(last, index)));
-    const token = match[0];
-    if (match[1] !== undefined) parts.push(<code>{visible(token.slice(1, -1))}</code>);
-    else if (match[2] !== undefined) parts.push(<strong>{visible(token.slice(2, -2))}</strong>);
-    else
-      parts.push(
-        <a href={token} target="_blank" rel="noopener noreferrer">
-          {visible(token)}
-        </a>,
-      );
-    last = index + token.length;
-  }
-  if (last < text.length) parts.push(...visible(text.slice(last)));
-  return parts;
-}
-
-
-export function Markdown(props: { source: string }): JSX.Element {
-  return <MarkdownBlocks values={blocks(props.source)} />;
-}
-function MarkdownBlocks(props: { values: readonly Block[] }): JSX.Element {
-  const sections = helpSections(props.values);
-  return (
-    <div class="markdown">
-      {props.values.map((block) => {
-        switch (block.kind) {
-          case 'heading': {
-            // Page headings use h2; document headings start at h3.
-            const level = Math.min(6, block.level + 2);
-            const Tag = `h${level}` as 'h3' | 'h4' | 'h5' | 'h6';
-            return <Tag data-help-section={sections.get(block)} tabIndex={-1}>{inline(block.text)}</Tag>;
-          }
-          case 'para':
-            return <p>{inline(block.text)}</p>;
-          case 'list': {
-            const items = block.items.map((item) => <li>{inline(item.text)}<MarkdownBlocks values={item.children} /></li>);
-            return block.ordered ? <ol start={block.start}>{items}</ol> : <ul>{items}</ul>;
-          }
-          case 'table':
-            return <div class="help-table"><table><thead><tr>{block.headers.map(cell => <th>{inline(cell)}</th>)}</tr></thead>
-              <tbody>{block.rows.map(row => <tr>{row.map(cell => <td>{inline(cell)}</td>)}</tr>)}</tbody></table></div>;
-          case 'code':
-            return <pre class="doc">{visible(block.text)}</pre>;
-        }
-      })}
-    </div>
   );
 }
 
@@ -298,17 +237,13 @@ function helpReplyOf(result: CallResult): { reply: HelpReply } | { problem: Prob
   const problem = callProblem(result);
   if (problem !== null) return { problem };
   const envelope = rec(rec(resultOfOk(result))?.result);
-  const structured = rec(envelope?.structuredContent);
-  const text = arr(envelope?.content)
-    .map((block) => rec(block))
-    .find((block) => block?.type === 'text');
-  const value = structured ?? rec(parseJson(str(text?.text) ?? ''));
+  const value = nativeHelpContent(envelope);
   const error = rec(value?.error);
   if (envelope?.isError === true || error !== null) {
     const code = str(error?.code) ?? 'help_error';
     return { problem: { code, sentence: FAILURES[code] ?? str(error?.message) ?? 'The help tool returned an error.' } };
   }
-  if (value === null || typeof value.content !== 'string') {
+  if (!value || typeof value.content !== 'string') {
     return { problem: { code: 'unexpected_help_reply', sentence: 'The help reply has no readable content.' } };
   }
   return { reply: value as HelpReply };

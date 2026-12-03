@@ -5,7 +5,12 @@ collection nor executes examples. The live native owner validates selectors,
 line continuations and the complete serialized response budget. A continuation
 retains the selector and version; it does not silently concatenate a different
 topic. Tool descriptions and input schemas come from the actual native catalog;
-command descriptions come from the CLI parser's generated catalog.
+command descriptions come from the CLI parser's generated catalog. The
+project-free owner gives exact public tool names the schema returned by MCP
+discovery. Explicit native tool names still can select native definitions.
+Loopback MCP Help prefers the same advertised public schemas and retains its
+existing local catalog for additional guidance. Other explicit catalogs
+remain authoritative for their callers.
 
 ## Shared content contract
 
@@ -233,3 +238,19 @@ budget and continuation regressions and update affected guide assertions
 for reviewed replacements. The Help plan defines the separate release
 coverage, top-three, no-project, scoped-read and twenty attempted-edit
 checks.
+
+## Workbench Management delivery
+
+Browser Admin submits an authenticated, unselected `search.call` for
+`airk_help`. VS Code Management Help submits the same tool and arguments
+through the verified I2 session without a Window scope. The contemporary CLI
+uses `airkctl tools call airk_help`. The executable rename keeps this
+operation and moves general commands to the top-level client tree.
+
+These adapters retain the complete native result and display its version,
+selector, continuation and any refusal. The VSIX supplies the sole packaged
+Help manifest to the standalone editor panel so guides are readable before
+native execution or a project is available. The bundled view identifies its
+release and uses a local text filter. Workbench Management Help offers guides
+and exact lookups. The separate Help chat qualification governs any future
+agent launch on this screen.

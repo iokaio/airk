@@ -7,7 +7,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 const src = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
-const bundle = await build({ stdin: { contents: `export {typeText,paramsOf} from '../../ui/src/helpSchema'; export {Help,TopicPane} from './help'; export {BundledHelp} from './bundledHelp';`, resolveDir: src, sourcefile: 'help-semantics.ts' },
+const bundle = await build({ stdin: { contents: `export {typeText,paramsOf} from '../../ui/src/helpSchema'; export {Help,TopicPane} from './help'; export {BundledHelpView} from './bundledHelpView'; export {default as manifest} from '../../ui/generated/help-manifest.json';`, resolveDir: src, sourcefile: 'help-semantics.ts' },
   bundle: true, write: false, platform: 'node', format: 'esm', jsx: 'automatic', jsxImportSource: 'preact',
   plugins: [{ name: 'help-observation', setup(plugin) {
     plugin.onLoad({ filter: /help\.tsx$/ }, async args => ({ contents: `${await readFile(args.path, 'utf8')}\nexport {TopicPane};`, loader: 'tsx', resolveDir: src }));
@@ -97,13 +97,13 @@ test('bundled Workbench Help finds the frozen guide before project setup', async
     const params = new URLSearchParams({ q: fixture.question });
     const locations = [];
     globalThis.__helpHooks = { cursor: 0, slots: [] };
-    const search = actual.BundledHelp({ params, onNavigate: next => locations.push(next) });
+    const search = actual.BundledHelpView({ manifest: actual.manifest, params, onNavigate: next => locations.push(next) });
     const ranked = nodes(search).filter(node => node.type === 'button' && node.props.class === 'link');
     for (const button of ranked.slice(0, 3)) button.props.onClick();
     const match = locations.find(location => location.get('guide') === fixture.topic);
     assert.ok(match, 'expected guide must be in the top three');
     globalThis.__helpHooks = { cursor: 0, slots: [] };
-    const guide = actual.BundledHelp({ params: match });
+    const guide = actual.BundledHelpView({ manifest: actual.manifest, params: match });
     assert.ok(nodes(guide).some(node => node.type === 'button' && node.props.children === fixture.heading));
     const markdown = nodes(guide).find(node => typeof node.props.source === 'string');
     assert.ok(markdown.props.source.includes(fixture.success));

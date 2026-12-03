@@ -85,7 +85,7 @@ class VsixContracts(unittest.TestCase):
         self.assertIsNotNone(package.LOADER_NAME.fullmatch("out/workbench/export.js"))
         self.assertIsNone(package.LOADER_NAME.fullmatch("out/workbench/extra.js"))
         for name in ("out/management/index.js", "out/management/panel.js", "out/management/contracts.js",
-                     "out/management/native.js", "out/management/webview.js",
+                     "out/management/native.js", "out/management/helpPanel.js", "out/management/webview.js",
                      "out/management/serviceWebview.js", "out/management/serviceRequestPage.js"):
             self.assertIn(name[4:], package.MODULES)
             self.assertIsNotNone(package.LOADER_NAME.fullmatch(name))
@@ -267,7 +267,7 @@ class VsixContracts(unittest.TestCase):
                              "out/workbench/evidenceWebview.js", "out/workbench/export.js",
                              "out/management/impact/impact.js",
                              "out/management/index.js", "out/management/panel.js", "out/management/contracts.js",
-                             "out/management/native.js", "out/management/webview.js",
+                             "out/management/native.js", "out/management/helpPanel.js", "out/management/webview.js",
                              "out/management/serviceWebview.js", "out/management/serviceRequestPage.js"):
                     file = root / name
                     file.parent.mkdir(parents=True, exist_ok=True)
@@ -696,6 +696,7 @@ class VsixContracts(unittest.TestCase):
             (compiled / "explorerWebview.js").write_bytes((banner + "(()=>{document.body;})();\n").encode("utf-8"))
             (compiled / "explorerWebview.css").write_bytes(b"body{margin:0}\n")
             (compiled / "workbenchWebview.js").write_bytes((banner + "(()=>{document.body;})();\n").encode("utf-8"))
+            (compiled / "workbenchHelpWebview.js").write_bytes((banner + "(()=>{document.body;})();\n").encode("utf-8"))
             (compiled / "workbenchWebview.css").write_bytes(b"body{margin:0}\n")
             assistance = "/*! AIRK Explorer Assistance MCP server 1.0.0. No third-party code. */\n"
             (compiled / "explorerAssistance.js").write_bytes((assistance + 'require("node:crypto");\n').encode("utf-8"))

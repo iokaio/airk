@@ -5,6 +5,7 @@ import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { MANAGEMENT_VIEW_ID, type ManagementScreen } from './contracts';
 import { ManagementController } from './panel';
 import { registerImpactManagement, type ScreenEvidenceSink } from './impact/impact';
+import { WorkbenchHelpPanel } from './helpPanel';
 
 const COMMANDS: Readonly<Record<string, ManagementScreen>> = {
     'airk.management2.open': 'indexes',
@@ -22,10 +23,12 @@ const COMMANDS: Readonly<Record<string, ManagementScreen>> = {
 export function registerManagementVscode(context: vscode.ExtensionContext, host: AirkctlExplorerHost, airkctl: Airkctl,
     openFeedback: () => Promise<void>, addScreenEvidence: ScreenEvidenceSink): vscode.Disposable {
     const controller = new ManagementController(context, host, airkctl, openFeedback);
+    const help = new WorkbenchHelpPanel(context, airkctl);
     return vscode.Disposable.from(
+        help,
         controller,
         registerImpactManagement(host, airkctl, addScreenEvidence),
         vscode.window.registerWebviewViewProvider(MANAGEMENT_VIEW_ID, controller, { webviewOptions: { retainContextWhenHidden: true } }),
-        ...Object.entries(COMMANDS).map(([command, screen]) => vscode.commands.registerCommand(command, () => controller.open(screen))),
+        ...Object.entries(COMMANDS).map(([command, screen]) => vscode.commands.registerCommand(command, () => screen === 'help' ? help.open() : controller.open(screen))),
     );
 }
