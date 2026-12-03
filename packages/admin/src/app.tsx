@@ -7,6 +7,7 @@ import { IndexLibrary } from './indexLibrary';
 import { Activity, type LogTarget } from './activity';
 import { Agents } from './agents';
 import { AgentSettings } from './settings';
+import { AdminAgentProfiles } from './AgentProfiles';
 import { Help } from './help';
 import { Logs, Overview, Recovery, Search, ServiceWorkspace, Storage } from './pages';
 import { currentSession, logout, onSessionChange, type Session } from './session';
@@ -284,7 +285,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
           <Agents />
           {browser && page === 'agents' ? <WorkspaceDefaults /> : null}
         </>)}
-        {view('agent-settings', <AgentSettings readOnly={browser} />)}
+        {view('agent-settings', <><AdminAgentProfiles /><AgentSettings readOnly={browser} /></>)}
         {view('storage', <Storage />)}
         {view('recovery', <Recovery />)}
         {view('service', <ServiceWorkspace onLifecycle={action => endWith({ kind: action === 'stop' ? 'stopped' : 'restarted' })} />)}

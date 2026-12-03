@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {
   BrowserConfirmTurn, BrowserPermissionDecision, BrowserPrepareTurn, BrowserPreview, BrowserTurnAddress, BrowserTurnConfirmation, EditMode,
+  AgentCli, PermissionLevel, PermissionChange, PermissionQuery, PermissionReview, PermissionUpdate,
   EvidenceDraft, TurnDraft, VisibleSkill, WindowScopeSelection, WorkbenchOwnerEvent, WorkbenchStopStatus, WorkbenchTurnPhase,
   WorkbenchTurnSnapshot,
 } from '../../contracts-gen/i3';
@@ -10,15 +11,16 @@ import type { CallResult } from './api';
 import { ownerEvent, snapshotOf } from './composeEvents';
 
 export type ComposerOperation = 'workbench.capabilities' | 'workbench.scope' | 'workbench.prepare_turn'
-  | 'workbench.admission.claim' | 'workbench.turn.read' | 'workbench.turn.stop' | 'workbench.permission.decide';
-type Request = Record<string, never> | WindowScopeSelection | BrowserPrepareTurn | BrowserConfirmTurn | BrowserTurnAddress | BrowserPermissionDecision;
+  | 'workbench.admission.claim' | 'workbench.turn.read' | 'workbench.turn.stop' | 'workbench.permission.decide'
+  | 'workbench.permission.review' | 'workbench.permission.update';
+type Request = Record<string, never> | WindowScopeSelection | BrowserPrepareTurn | BrowserConfirmTurn | BrowserTurnAddress | BrowserPermissionDecision | PermissionQuery | PermissionUpdate;
 export type ComposerCall = (project: string, operation: ComposerOperation, request: Request) => Promise<CallResult>;
 export type ComposerClient = {
   id: string; version: string; destination: string; executable: string | null; modes: EditMode[];
-  writeRootEnforced: boolean; statusLabel: string;
+  writeRootEnforced: boolean; statusLabel: string; vendorVersion?: string; permission?: PermissionReview;
 };
 export type TurnObservation = { turn: WorkbenchTurnSnapshot; events: WorkbenchOwnerEvent[]; gap: boolean };
-const modes = ['ask_before_editing', 'read_only', 'automatic'] as const;
+const modes = ['ask_before_editing', 'read_only', 'automatic', 'full_access'] as const;
 const phases: readonly WorkbenchTurnPhase[] = ['admitted', 'acknowledged', 'streaming', 'waiting_for_approval', 'terminal', 'uncertain'];
 const stops: readonly WorkbenchStopStatus[] = ['not_started', 'running', 'stopping', 'stopped', 'stop_unconfirmed'];
 const reasons = ['stale_preview', 'invalid_draft', 'oversized_pins', 'request_too_large'];
@@ -30,13 +32,24 @@ const matches = (actual: unknown, expected: string[]) => Array.isArray(actual) &
   && actual.every((entry, index) => entry === expected[index]);
 const invalid = () => Error('The service returned a different or invalid composer observation.');
 
+function permissionReview(value: unknown, agent: string): PermissionReview {
+  const row = fields(value), policy = fields(row.policy), request = fields(row.requested);
+  const level = (v: unknown) => v === 'full_access' || v === 'automatic' || v === 'ask_before_editing';
+  if (policy.agent !== agent || !label(policy.settings_revision) || typeof policy.full_access_acknowledged !== 'boolean'
+      || (policy.saved_level != null && !level(policy.saved_level)) || !level(request.level)
+      || !['factory', 'saved', 'draft'].includes(string(request.source)) || (row.effective != null && !level(row.effective))
+      || typeof row.acknowledgement_required !== 'boolean' || !label(row.warning)) throw invalid();
+  return value as PermissionReview;
+}
+
 function capability(value: unknown): ComposerClient | undefined {
   const row = fields(value);
   const id = label(row.adapter_id), version = label(row.adapter_version), destination = label(row.destination);
   const allowed = row.available === true ? modes.filter(mode => array(row.edit_modes).includes(mode)) : [];
   if (typeof row.available !== 'boolean' || !id || !version || !destination || (row.available && !allowed.length)) return undefined;
   return { id, version, destination, executable: label(row.executable) || null, modes: allowed,
-    writeRootEnforced: row.write_root_enforced === true, statusLabel: label(row.status_label) };
+    writeRootEnforced: row.write_root_enforced === true, statusLabel: label(row.status_label),
+    vendorVersion: label(row.vendor_version) || undefined, permission: row.permission == null ? undefined : permissionReview(row.permission, id) };
 }
 
 async function preview(value: unknown, input: BrowserPrepareTurn, client: ComposerClient, owner: string): Promise<BrowserPreview> {
@@ -45,6 +58,7 @@ async function preview(value: unknown, input: BrowserPrepareTurn, client: Compos
   const intended = absoluteRoot(binding.intended_write_folder);
   if (response.owner_generation !== owner || binding.adapter_id !== client.id || binding.adapter_version !== client.version
       || binding.destination !== client.destination || binding.turn_kind !== input.turn_kind || binding.effective_edit_mode !== input.edit_mode
+      || (input.edit_mode !== 'read_only' && input.permission_revision && binding.permission_revision !== input.permission_revision)
       || !folder || rootKey(folder) !== rootKey(input.working_directory)
       || (binding.intended_write_folder !== null && (!intended || rootKey(intended) !== rootKey(folder)))) throw invalid();
   const evidenceIds = new Set(input.draft.evidence.map(item => item.id));
@@ -95,6 +109,14 @@ export function composerApi(project: string, invoke: ComposerCall) {
   }
   return {
     scopeIdentity,
+    async reviewPermission(agent: AgentCli, draft?: PermissionLevel) {
+      return permissionReview(await operation('workbench.permission.review', { agent, ...(draft ? { draft } : {}) }), agent);
+    },
+    async updatePermission(review: PermissionReview, change: PermissionChange) {
+      const agent = review.policy.agent;
+      return permissionReview(await operation('workbench.permission.update', { agent, change,
+        expected_revision: review.policy.settings_revision, action_token: review.action_token }), agent);
+    },
     async capabilities() {
       const result = await invoke(project, 'workbench.capabilities', {});
       if (result.kind === 'failed' && result.envelope.error.code === 'workbench_helper_unavailable') return null;
@@ -109,7 +131,7 @@ export function composerApi(project: string, invoke: ComposerCall) {
     },
     async prepare(selection: WindowScopeSelection, conversation: string, revision: string, client: ComposerClient,
         folder: string, edit: EditMode, owner: string,
-        input: { prompt: string; context: boolean; evidence: EvidenceDraft[]; skill?: VisibleSkill | null }, check: () => void) {
+        input: { permissionRevision?: string; prompt: string; context: boolean; evidence: EvidenceDraft[]; skill?: VisibleSkill | null }, check: () => void) {
       const readScope = await scopeIdentity(selection);
       check();
       const draft: TurnDraft = {
@@ -119,6 +141,7 @@ export function composerApi(project: string, invoke: ComposerCall) {
       };
       const request: BrowserPrepareTurn = {
         selection, conversation_id: conversation, draft, viewed_revision: revision, adapter_id: client.id,
+        ...(input.permissionRevision ? {permission_revision: input.permissionRevision} : {}),
         working_directory: folder, history: { kind: 'fresh' }, turn_kind: edit === 'read_only' ? 'read_only' : 'work', edit_mode: edit,
       };
       const value = await operation('workbench.prepare_turn', request);

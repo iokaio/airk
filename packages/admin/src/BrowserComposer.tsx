@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { BrowserPreview, BrowserTurnAddress, EditMode, Omission, VisibleSkill } from '../../contracts-gen/i3';
+import type { BrowserPreview, BrowserTurnAddress, EditMode, PermissionChange, PermissionLevel, PermissionReview, Omission, VisibleSkill } from '../../contracts-gen/i3';
 import { browserId, textBytes, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import type { KnownSpace } from './recordBrowser';
 import { activityInstructions, baseInstruction, visibleInstruction } from '../../ui/src/workbench/instructions';
@@ -12,6 +12,7 @@ import { appendEvent, emptyTranscript, streamTurn, WorkbenchStreamGap } from './
 import { composerIndexes, projectSelection } from './projectSpace';
 
 const MODE_LABELS: Record<EditMode, string> = {
+  full_access: 'Full access',
   ask_before_editing: 'Ask before editing',
   read_only: 'Read only',
   automatic: 'Edit automatically',
@@ -105,6 +106,8 @@ export function BrowserComposer(props: {
   const [helper, setHelper] = useState<Awaited<ReturnType<ReturnType<typeof composerApi>['capabilities']>>>();
   const [clientId, setClientId] = useState('');
   const [edit, setEdit] = useState<EditMode>('ask_before_editing');
+  const [permission, setPermission] = useState<PermissionReview>();
+  const permissionTicket = useRef(0);
   const effectiveEdit = helpChat ? 'read_only' : edit;
   const [problem, setProblem] = useState('');
   const [hint, setHint] = useState('');
@@ -133,9 +136,30 @@ export function BrowserComposer(props: {
 
   function choose(next?: ComposerClient) {
     invalidate();
+    permissionTicket.current++;
     setClientId(next?.id ?? '');
-    setEdit(next?.modes.includes('automatic') ? 'automatic'
-      : next?.modes.includes('ask_before_editing') ? 'ask_before_editing' : 'read_only');
+    const choice = next?.id === clientId && permission?.requested.source === 'draft'
+      && next.permission?.policy.settings_revision === permission.policy.settings_revision ? { ...permission, action_token: next?.permission?.action_token } : next?.permission;
+    setPermission(choice);
+    setEdit(choice?.effective ?? (next?.modes.includes('automatic') ? 'automatic'
+      : next?.modes.includes('ask_before_editing') ? 'ask_before_editing' : 'read_only'));
+  }
+
+  function changePermission(draft?: PermissionLevel, change?: PermissionChange) {
+    if (!permission || locked.current || inFlight) return;
+    const ticket = ++permissionTicket.current;
+    invalidate();
+    void action(async () => {
+      const saved = change ? await api.updatePermission(permission, change) : undefined;
+      let next = saved ?? await api.reviewPermission(permission.policy.agent, draft);
+      if (change && (change.action === 'acknowledge_full_access' || change.action === 'revoke_full_access')
+          && permission.requested.source === 'draft') next = await api.reviewPermission(permission.policy.agent, permission.requested.level);
+      if (!mounted.current || ticket !== permissionTicket.current) return;
+      if (saved) setHelper(current => current ? {...current, clients: current.clients.map(row =>
+        row.id === saved.policy.agent ? {...row, permission: saved} : row)} : current);
+      setPermission(next);
+      setEdit(next.effective ?? 'read_only');
+    });
   }
 
   async function checkClients() {
@@ -218,13 +242,13 @@ export function BrowserComposer(props: {
     void action(async () => {
       const selection = projectSelection(project, indexes.map(index => index.id).sort());
       const next = await api.prepare(selection, conversation, browserId(), client, folder, effectiveEdit, helper.generation,
-        { prompt, context: !helpChat && context, skill: instruction, evidence: helpChat ? [] : items.map(item => item.evidence) }, check);
+        { permissionRevision: permission?.policy.settings_revision, prompt, context: !helpChat && context, skill: instruction, evidence: helpChat ? [] : items.map(item => item.evidence) }, check);
       setPreview(next);
     });
   }
 
   function send() {
-    if (!props.visible || !preview || preview.outcome.status !== 'ready' || !preview.click_id
+    if ((!helpChat && permission?.acknowledgement_required) || !props.visible || !preview || preview.outcome.status !== 'ready' || !preview.click_id
         || helper?.generation !== preview.owner_generation || !ready || inFlight || locked.current) return;
     const exact: BrowserTurnAddress = {
       owner_generation: preview.owner_generation, conversation_id: conversation, click_id: preview.click_id,
@@ -280,12 +304,25 @@ export function BrowserComposer(props: {
         onChange={event => choose(helper?.clients.find(candidate => candidate.id === event.currentTarget.value))}>
         <option value="">Choose a client</option>
         {helper?.clients.map(candidate => <option key={candidate.id} value={candidate.id} disabled={!candidate.modes.length}>
-          {candidate.id} · {candidate.statusLabel || candidate.version}
+          {candidate.id}{candidate.vendorVersion && ' ' + candidate.vendorVersion} · {candidate.statusLabel || candidate.version}
         </option>)}
       </select></label>
-      {helpChat ? <p>Read only. Release documentation only. Claude API usage may be billed.</p> : <label>Editing<select data-help-action="edit-mode" value={edit} disabled={busy || inFlight || !client}
+      {helpChat ? <p>Read only. Release documentation only. Claude API usage may be billed.</p> : permission ? <fieldset disabled={busy || inFlight}>
+        <legend>Agent permissions</legend>
+        <label>Editing<select data-help-action="permission-level" value={permission.requested.level} onChange={event => {
+          const level = event.currentTarget.value;
+          if (level === 'full_access' || level === 'automatic' || level === 'ask_before_editing') changePermission(level);
+        }}>{(['full_access', 'automatic', 'ask_before_editing'] as const).map(level =>
+          <option key={level} value={level}>{MODE_LABELS[level]}</option>)}</select></label>
+        <p>Source: {permission.requested.source}. Effective: {permission.effective ? MODE_LABELS[permission.effective] : 'Unavailable'}.</p>
+        <button type="button" onClick={() => changePermission(undefined, { action: 'save', level: permission.requested.level })}>Save for this agent</button>
+        {permission.policy.saved_level && <button type="button" onClick={() => changePermission(undefined, { action: 'clear' })}>Clear saved level</button>}
+        {permission.acknowledgement_required && <><p>{permission.warning}</p><button type="button"
+          onClick={() => changePermission(undefined, { action: 'acknowledge_full_access' })}>I acknowledge the Full access risk</button></>}
+        {permission.policy.full_access_acknowledged && <button type="button" onClick={() => changePermission(undefined, { action: 'revoke_full_access' })}>Revoke Full access acknowledgement</button>}
+      </fieldset> : <label>Editing<select data-help-action="edit-mode" value={edit} disabled={busy || inFlight || !client}
         onChange={event => { const mode = client?.modes.find(value => value === event.currentTarget.value); if (mode) { setEdit(mode); invalidate(); } }}>
-        {client?.modes.map(mode => <option key={mode} value={mode}>{MODE_LABELS[mode]}</option>)}
+        {client?.modes.filter(mode => mode !== 'full_access').map(mode => <option key={mode} value={mode}>{MODE_LABELS[mode]}</option>)}
       </select></label>}
       <label>Working folder<select data-help-action="working-folder" value={folder} disabled={busy || inFlight}
         onChange={event => { setFolder(event.currentTarget.value); invalidate(); }}>
@@ -313,7 +350,7 @@ export function BrowserComposer(props: {
       onChange={item => { props.onContext(item); invalidate(); }} /> : null}
     <div class="wb-actions">
       <button type="button" class="secondary" disabled={!ready || busy || checkingClients || inFlight} data-help-action="prepare-turn" onClick={prepare}>Preview outgoing turn</button>
-      <button type="button" disabled={preview?.outcome.status !== 'ready' || !ready || busy || checkingClients || inFlight} data-help-action="send-turn" onClick={send}>Send</button>
+      <button type="button" disabled={preview?.outcome.status !== 'ready' || !ready || busy || checkingClients || inFlight || (!helpChat && !!permission?.acknowledgement_required)} data-help-action="send-turn" onClick={send}>Send</button>
     </div>
     {preview && client ? <Preview value={preview} client={client} items={items} prompt={prompt} instruction={instruction} /> : null}
     {problem ? <p role="alert">{problem}</p> : null}

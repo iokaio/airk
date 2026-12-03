@@ -104,7 +104,7 @@ export function checkDraft(entry: SettingEntry, draft: Draft): Checked {
 
 /** Global-only keys are read-only while a profile or repository section is selected. */
 export function lockedIn(entry: SettingEntry, section: string): boolean {
-  return entry.global_only && section !== '';
+  return entry.key.startsWith('workbench.permissions.') || (entry.global_only && section !== '');
 }
 
 /** What an apply of the current edits would send, and which edits are invalid. A draft equal to the value in force is no change. */

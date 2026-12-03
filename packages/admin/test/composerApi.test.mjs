@@ -92,3 +92,17 @@ for (const item of [...fixture.cases, {
     assert.deepEqual(calls, [[project, fixture.operation, item.request]]);
   });
 }
+
+test('browser preserves the complete Rust permission review on every qualified and unavailable route', async () => {
+  const native = JSON.parse(await readFile(new URL('../../../fixtures/split/i2/workbench_lifecycle/agent_permissions.json', import.meta.url)));
+  assert.equal(native.cases.length, 10);
+  for (const {query,review} of native.cases) {
+    const api = composerApi(project, async (space, op, body) => {
+      assert.equal(space, project);
+      assert.equal(op, 'workbench.permission.review');
+      assert.deepEqual(body, query);
+      return {kind:'ok',envelope:{result:review}};
+    });
+    assert.deepEqual(await api.reviewPermission(query.agent, query.draft), review);
+  }
+});

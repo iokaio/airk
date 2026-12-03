@@ -137,7 +137,7 @@ function Row(props: { entry: SettingEntry; view: SettingsView; owner: SettingsWo
         </button>
       </div>
       {limits !== null ? <p class="muted" id={`${inputId(entry.key)}-help`}>{limits}</p> : null}
-      {locked ? <p class="muted">This setting applies to the whole service. Select Global to change it.</p> : null}
+      {locked ? <p class="muted">{entry.key.startsWith('workbench.permissions.') ? 'Use Agent profiles to review and change this permission.' : 'This setting applies to the whole service. Select Global to change it.'}</p> : null}
       {error !== null ? <p class="error" role="alert">Invalid: <Text value={error} /></p> : null}
     </div>
   );

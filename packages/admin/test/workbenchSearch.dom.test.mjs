@@ -1108,3 +1108,140 @@ test('browser composer starts on Send, answers a permission on click and stops i
   assert.equal(starts, 1);
   assert.deepEqual(await browser.evaluate('window.violations'), []);
 });
+
+test('Admin enters the selected project before reviewing or changing personal agent profiles', {
+  skip: browserAvailable ? false : 'Edge is unavailable.',
+}, async t => {
+  const adminPath = '/admin/spaces/service/manage/agent-settings';
+  const projectPath = projectBase + '/manage/agent-settings';
+  const generation = 'a5'.repeat(16);
+  const fixtures = JSON.parse(await readFile(new URL('../../../fixtures/split/i2/workbench_lifecycle/agent_permissions.json', import.meta.url)));
+  let policy = { ...fixtures.cases.find(item => item.query.agent === 'codex' && !item.query.draft).review, action_token: '01'.repeat(16) };
+  let row = { skill: 'airk-workbench-search', activity: 'Search', topic: 'workbench-search', release: 'fixture',
+    installed_release: null, status: 'absent', revision: 'first', actions: ['install'], detail: null };
+  const inventory = () => ({ agent: 'codex', executable: 'fixture-codex', home: 'C:/Fixture User/.agents/skills',
+    readers: ['codex', 'copilot', 'grok', 'gemini'], skills: [row] });
+  const calls = [];
+  let helper = true;
+  const server = createServer(async (req, res) => {
+    if (req.url === adminPath || req.url === projectPath) return res.writeHead(200, Object.fromEntries(cspFixture.kinds.shell)).end(shell);
+    if (req.url === '/admin/assets/test.js') return res.writeHead(200, { 'Content-Type': 'application/javascript' }).end(javascript);
+    if (req.url === '/admin/assets/test.css') return res.writeHead(200, { 'Content-Type': 'text/css' }).end(stylesheet);
+    if (req.method !== 'POST') return res.writeHead(404).end();
+    const parts = [];
+    for await (const part of req) parts.push(part);
+    const body = JSON.parse(Buffer.concat(parts).toString()), operation = req.url.split('/').at(-1);
+    const ok = result => res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end(envelope(operation, result));
+    if (operation === 'catalog.page') return ok({ page: { namespace: generation, revision: 1, continuation: null,
+      items: [{ kind: 'project', value: { id: project, name: 'Profile fixture' } }] } });
+    if (operation === 'project.describe') return ok(describe());
+    if (!operation.startsWith('workbench.permission.') && !operation.startsWith('workbench.skills.')) return ok({});
+    calls.push({ path: req.url, operation, body, marker: req.headers['x-airk-request'] });
+    if (!helper) return res.writeHead(409, Object.fromEntries(cspFixture.kinds.api)).end(JSON.stringify({
+      schema: 'airk-admin/1', ok: false, error: { class: 'refused', code: 'workbench_helper_unavailable', retryable: false },
+    }));
+    if (operation === 'workbench.permission.update') {
+      const acknowledged = body.change.action === 'acknowledge_full_access';
+      policy = { ...policy, action_token: (acknowledged ? '02' : '03').repeat(16), acknowledgement_required: !acknowledged, policy: { ...policy.policy,
+        full_access_acknowledged: acknowledged, settings_revision: acknowledged ? 'acknowledged' : 'revoked' } };
+    }
+    if (operation === 'workbench.skills.change' && body.action === 'remove') return ok({skill_error: {
+      code:'workbench_skill_publication_unconfirmed', detail:'Concurrent edit preserved.', uncertain:true,
+      recovery_locations:['C:/Fixture User/.agents/skills/airk-workbench-search','C:/Fixture User/.agents/skills/.airk-stage-fixture'],
+    }});
+    if (operation === 'workbench.skills.change') row = { ...row, installed_release: 'fixture', status: 'current', revision: 'installed', actions: ['remove'] };
+    return ok(operation.startsWith('workbench.permission.') ? policy : inventory());
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const browser = await browserHarness();
+  t.after(() => browser.close());
+  const button = label => '[...document.querySelectorAll("button")].find(b=>b.textContent.trim()===' + JSON.stringify(label) + ')';
+  const click = async label => { await browser.observed(button(label) + '?.disabled===false'); await browser.evaluate(button(label) + '.click()'); };
+  const select = async (selector, value) => browser.evaluate('(()=>{const e=document.querySelector(' + JSON.stringify(selector)
+    + ');e.value=' + JSON.stringify(value) + ';e.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  await browser.call('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + adminPath });
+  await click('Find a project helper');
+  const picker = 'label select';
+  await browser.observed('[...document.querySelectorAll("option")].some(o=>o.textContent==="Profile fixture")');
+  const projectPicker = await browser.evaluate('[...document.querySelectorAll("select")].findIndex(e=>[...e.options].some(o=>o.textContent==="Profile fixture"))');
+  await browser.evaluate('(()=>{const e=document.querySelectorAll("select")[' + projectPicker + '];e.value=' + JSON.stringify(project)
+    + ';e.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  const link = 'document.querySelector(' + JSON.stringify('a[href="' + projectPath + '"]') + ')';
+  await browser.observed(link);
+  assert.deepEqual(calls, []);
+  await browser.evaluate(link + '.click()');
+  const profile = 'section[aria-label="Agent profiles"] ';
+  await browser.observed('document.querySelector(' + JSON.stringify(profile + picker) + ')');
+  await select(profile + picker, 'codex');
+  await click('Review profile');
+  await browser.observed('document.body.innerText.includes("C:/Fixture User/.agents/skills")');
+  assert.ok((await browser.evaluate('document.body.innerText')).includes('Read by codex, copilot, grok, gemini'));
+  await click('I acknowledge the Full access risk');
+  await click('Revoke acknowledgement');
+  await click('install');
+  await click('remove');
+  await browser.observed('document.querySelector("[role=alert]")?.textContent.includes(".airk-stage-fixture")');
+  assert.ok((await browser.evaluate('document.body.innerText')).includes('workbench_skill_publication_unconfirmed · Concurrent edit preserved.'));
+  helper = false;
+  await click('Review profile');
+  await browser.observed('document.body.innerText.includes("airk agents skills remove --agent codex --skill airk-workbench-search --expected-revision installed")');
+  assert.deepEqual(calls.filter(call => call.operation.endsWith('update') || call.operation.endsWith('change')).map(call => call.body), [
+    { agent: 'codex', change: { action: 'acknowledge_full_access' }, expected_revision: 'absent', action_token:'01'.repeat(16) },
+    { agent: 'codex', change: { action: 'revoke_full_access' }, expected_revision: 'acknowledged', action_token:'02'.repeat(16) },
+    { agent: 'codex', skill: row.skill, action: 'install', expected_revision: 'first' },
+    { agent: 'codex', skill: row.skill, action: 'remove', expected_revision: 'installed' },
+  ]);
+  assert.ok(calls.every(call => call.path === '/admin/api/v1/spaces/' + project + '/call/' + call.operation && call.marker === '1'));
+});
+
+test('browser Send refuses an unacknowledged Full preview without dispatching even a forged click', {
+  skip: browserAvailable ? false : 'Edge is unavailable.',
+}, async t => {
+  const route = projectBase + '/workbench/compose';
+  const generation = '26'.repeat(16), clickId = '27'.repeat(16);
+  const native = JSON.parse(await readFile(new URL('../../../fixtures/split/i2/workbench_lifecycle/agent_permissions.json', import.meta.url)));
+  const policy = native.cases.find(x => x.query.agent === 'claude' && !x.query.draft).review;
+  let launches = 0, prepared = 0;
+  const server = createServer(async (req,res) => {
+    if (req.url === route) return res.writeHead(200,Object.fromEntries(cspFixture.kinds.shell)).end(shell);
+    if (req.url === '/admin/assets/test.js') return res.writeHead(200,{'Content-Type':'application/javascript'}).end(javascript);
+    if (req.url === '/admin/assets/test.css') return res.writeHead(200,{'Content-Type':'text/css'}).end(stylesheet);
+    if (req.method !== 'POST') return res.writeHead(404).end();
+    const chunks=[]; for await(const chunk of req) chunks.push(chunk);
+    const body=JSON.parse(Buffer.concat(chunks).toString()), op=req.url.split('/').at(-1);
+    const ok=value=>res.writeHead(200,Object.fromEntries(cspFixture.kinds.api)).end(envelope(op,value));
+    if (op === 'project.describe') return ok(describe());
+    if (op === 'workbench.capabilities') return ok({status:'capabilities',owner_generation:generation,clients:[
+      {adapter_id:'claude',adapter_version:'fixture',available:true,executable:'C:/Fixture/claude.exe',destination:'fixture',
+       edit_modes:['full_access'],billing:'unknown',permission:policy}]});
+    if (op === 'workbench.scope') return ok({identity:'fe'.repeat(32),project_ids:[project],index_ids:indexes.slice(0,2).map(i=>i.id),
+      selection:{owner:'admin',scope_identity:scopeIdentity,catalog_revision:revision}});
+    if (op === 'workbench.prepare_turn') {
+      prepared++;
+      return ok({owner_generation:generation,click_id:clickId,binding:{adapter_id:'claude',adapter_version:'fixture',destination:'fixture',
+        working_directory:body.working_directory,intended_write_folder:body.working_directory,turn_kind:'work',effective_edit_mode:'full_access',
+        permission_revision:'absent'},outcome:{status:'ready',attachment_utf8:previewCases.empty.attachment_utf8,
+          receipt:{packet_id:'28'.repeat(16),packet_sha256:previewCases.empty.receipt.packet_sha256,omissions:[],
+        draft_revision:body.viewed_revision,context_enabled:body.draft.context_enabled,destination:'fixture',attachment_bytes:0,
+        attachment_budget_bytes:4096,included_item_ids:[]}}});
+    }
+    if (op === 'workbench.admission.claim') launches++;
+    return ok({});
+  });
+  server.listen(0,'127.0.0.1'); await once(server,'listening');
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const browser=await browserHarness(); t.after(()=>browser.close());
+  await browser.call('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+route});
+  const button=text=>'[...document.querySelectorAll("button")].find(b=>b.textContent.trim()==='+JSON.stringify(text)+')';
+  await browser.observed(button('Choose or refresh clients')); await browser.evaluate(button('Choose or refresh clients')+'.click()');
+  await browser.observed(button('I acknowledge the Full access risk'));
+  await browser.evaluate('(()=>{const e=document.querySelector("[data-help-action=message]");e.value="Fixture prompt";e.dispatchEvent(new Event("input",{bubbles:true}));})()');
+  await browser.observed(button('Preview outgoing turn')+'?.disabled===false'); await browser.evaluate(button('Preview outgoing turn')+'.click()');
+  await browser.observed('document.querySelector(".wb-frozen-attachment code")?.textContent === ' + JSON.stringify(previewCases.empty.receipt.packet_sha256));
+  assert.equal(prepared,1); assert.equal(await browser.evaluate(button('Send')+'.disabled'),true);
+  await browser.evaluate('(()=>{const e='+button('Send')+';e.disabled=false;e.click();})()');
+  await browser.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  assert.equal(launches,0);
+});

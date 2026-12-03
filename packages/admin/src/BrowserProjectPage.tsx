@@ -10,6 +10,7 @@ import { ProjectRecords } from './ProjectRecords';
 import type { KnownSpace } from './recordBrowser';
 import { WorkbenchSearchScreen } from './WorkbenchSearchScreen';
 import { AgentSettings } from './settings';
+import { AgentProfiles } from './AgentProfiles';
 import { AgentTrailSessions } from './AgentTrailSessions';
 import { BundledHelp } from './bundledHelp';
 import { BrowserServiceHelp } from './browserServiceHelp';
@@ -191,7 +192,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
         </div> : null}
         {route.view === 'logs' && !setup ? <Logs key={space} space={space} /> : null}
         {route.view === 'agents' && !setup ? <AgentTrailSessions project={project} /> : null}
-        {route.view === 'agent-settings' && !setup ? <AgentSettings readOnly /> : null}
+        {route.view === 'agent-settings' && !setup ? <><AgentProfiles project={space} /><AgentSettings readOnly /></> : null}
         {route.view === 'help' ? <BrowserFeedback key={space} project={space} /> : null}
         {route.view === 'help' ? <><BrowserServiceHelp /><BundledHelp params={help.params} seq={help.seq}
           onNavigate={params => setHelp(previous => ({ params, seq: previous.seq + 1 }))} /></> : null}
