@@ -33,12 +33,36 @@ class WindowsPayloadTests(unittest.TestCase):
                "provider_build_sha256": "b" * 64, "catalog_sha256": "c" * 64,
                "files": {name: {"sha256": "d" * 64, "bytes": 10}
                          for name in windows_payload.NATIVE_BUNDLE + windows_payload.NOTICES}}
+        row["files"].update(windows_payload.REDISTRIBUTION_PINS)
         self.assertEqual(windows_payload.manifest(json.dumps(row)), row)
-        for name in ("onnxruntime_providers_cuda.dll", "dxil.dll", "notices/workbench-scoring/dawn.txt"):
+        for name in ("onnxruntime_providers_cuda.dll", "dxil.dll", "notices/workbench-scoring/dawn.txt",
+                     "notices/workbench-scoring/dxcompiler-third-party-notices.txt",
+                     "notices/workbench-scoring/windows-sdk-license.rtf"):
             with self.subTest(name=name):
                 invalid = {**row, "files": {key: pin for key, pin in row["files"].items() if key != name}}
                 with self.assertRaisesRegex(ValueError, "roster"):
                     windows_payload.manifest(json.dumps(invalid))
+
+        for name, changed in (
+            ("dxil.dll", {"bytes": 1503656, "sha256": "db108ffef7bcecb984bdccf2b4725719d65b2ce7f1ebc40019dbe6c5a7016e09"}),
+            ("notices/workbench-scoring/cuda.txt", {"bytes": 10, "sha256": "d" * 64}),
+            ("cudnn64_9.dll", {"bytes": 266288, "sha256": "d" * 64}),
+        ):
+            with self.subTest(name=name):
+                invalid = {**row, "files": {**row["files"], name: changed}}
+                with self.assertRaisesRegex(ValueError, "upstream lock"):
+                    windows_payload.manifest(json.dumps(invalid))
+
+    def test_static_ort_requires_the_original_license_and_third_party_notices(self):
+        license_row = {"path": "notices/onnxruntime/LICENSE", "bytes": 1073,
+                       "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"}
+        notices_row = {"path": "notices/onnxruntime/ThirdPartyNotices.txt", "bytes": 338088,
+                       "sha256": "143764b952fdb1a7c69ce653bfba74a7744d6a8a573bfb73e235fba356c83de3"}
+        windows_payload.verify_ort_notices([license_row, notices_row])
+        with self.assertRaisesRegex(ValueError, "Static ORT license"):
+            windows_payload.verify_ort_notices([license_row])
+        with self.assertRaisesRegex(ValueError, "Static ORT license"):
+            windows_payload.verify_ort_notices([license_row, {**notices_row, "sha256": "a" * 64}])
 
     def test_transfer_context_rejects_same_workflow_from_other_refs_or_events(self):
         env = {

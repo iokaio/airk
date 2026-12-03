@@ -240,6 +240,7 @@ def validate_runtime(runtime, version, target, source, *, cuda=None):
     if not required.issubset(files):
         raise ValueError("Runtime pair legal/notice inventory is incomplete")
     allowed = set(required)
+    static_notices = None
     if cuda is not None:
         validate_cuda_payload(builder, cuda, runtime, target, build, files)
         allowed.update(cuda["projection"]["files"])
@@ -247,7 +248,10 @@ def validate_runtime(runtime, version, target, source, *, cuda=None):
         static_notices = bounded_json(runtime / "notices/static-onnx-runtime/inventory.json")
         allowed.update(builder.static_notice_inventory(static_notices, target, files))
     if os.environ.get("AIRK_SCORING_RUNTIME_SHA256") or (runtime / "scoring-runtime.json").exists():
-        allowed.update(builder.load_script("workbench-scoring/windows_payload").verify_payload(runtime, target, build, files))
+        if static_notices is None:
+            raise ValueError("Windows scoring requires the canonical static ORT notices")
+        scoring = builder.load_script("workbench-scoring/windows_payload")
+        allowed.update(scoring.verify_payload(runtime, target, build, files, static_notices))
     inference_assets = builder.inference_assets(operating_system, architecture, version) if builder.int8_version(version) else {}
     for name, row in inference_assets.items():
         if operating_system == "macos" and "macho_payload_sha256" in row:

@@ -79,9 +79,29 @@ build runner.
   `sealed_sha256` and `provider_build_sha256` for the completed dual ORT
   closure, `catalog_sha256`, and `files`. Keys in `files` are the payload names
   enumerated by `windows_payload.py` and values are exact `bytes` and `sha256`.
-  Supply the pinned NVIDIA redistributable DLLs and the approved notices under
-  `provider-payload/`. Sign and seal the complete runtime roster through the
-  existing pair pipeline. The two OS images are the Authenticode sign subjects.
+  Use [the redistribution lock](windows-redistribution-lock.json) to seed
+  `provider-payload/`. Copy each listed binary and notice under its exact
+  payload name. Keep upstream bytes, including line endings. For the DXC
+  source notices, use the Git blobs from the pinned commit. The Windows SDK
+  inputs are the `Redist/D3D/x64/dxil.dll` copy and the two original
+  `Licenses/10.0.26100.0` RTFs. Dawn's private SDK-tools copy is excluded
+  from the transfer. The source-built `dxcompiler.dll` stays with its own
+  source license and third-party notices. The static ORT inventory supplies
+  the original ORT license and third-party notices.
+- The independently reviewed manifest pins and the repository redistribution
+  lock must agree before the builder or hosted transfer accepts any vendor
+  file. Sign and seal the complete payload through the existing pair
+  pipeline. The two OS images are the Authenticode sign subjects.
+
+The NVIDIA SDK terms apply to the unmodified CUDA and cuDNN DLLs distributed
+with AIRK. The Microsoft SDK terms and its REDIST list apply to the unmodified
+x64 DXIL DLL with the classic Windows application. These terms also cover
+downstream distribution and use. The distribution owner must check those
+conditions for the delivery channel, including the agreement required by
+the Windows SDK terms and NVIDIA's application-only use requirement.
+[CUDA 12.8.1 EULA](https://docs.nvidia.com/cuda/archive/12.8.1/eula/index.html) ·
+[cuDNN 9.10.2 license](https://docs.nvidia.com/deeplearning/cudnn/backend/v9.10.2/reference/eula.html) ·
+[Windows SDK REDIST list](https://learn.microsoft.com/en-us/legal/windows-sdk/redist)
 
 For the qualification runner, supply the reviewed catalog, release lock,
 `export-cuda.json`, `export-d3d12.json`, `frozen-suite.json`,

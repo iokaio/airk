@@ -12,16 +12,15 @@ import stat
 TARGET = "x86_64-pc-windows-msvc"
 WORKFLOW = "iokaio/airk/.github/workflows/github-release.yml@refs/heads/staging"
 MANIFEST = "scoring-runtime.json"
-NATIVE_BUNDLE = (
-    "onnxruntime_providers_shared.dll", "onnxruntime_providers_cuda.dll", "dxcompiler.dll", "dxil.dll",
-    "cublas64_12.dll", "cublasLt64_12.dll", "cudart64_12.dll", "cufft64_11.dll", "curand64_10.dll",
-    "nvrtc64_120_0.dll", "nvrtc-builtins64_128.dll",
-    "cudnn64_9.dll", "cudnn_adv64_9.dll", "cudnn_cnn64_9.dll", "cudnn_engines_precompiled64_9.dll",
-    "cudnn_engines_runtime_compiled64_9.dll", "cudnn_graph64_9.dll", "cudnn_heuristic64_9.dll",
-    "cudnn_ops64_9.dll",
-)
-NOTICES = tuple(f"notices/workbench-scoring/{name}.txt"
-                for name in ("onnxruntime", "dawn", "dxcompiler", "cuda", "cudnn"))
+PROVIDER_BUILD_OUTPUTS = ("onnxruntime_providers_shared.dll", "onnxruntime_providers_cuda.dll", "dxcompiler.dll")
+REDISTRIBUTION = json.loads(Path(__file__).with_name("windows-redistribution-lock.json").read_bytes())
+REDISTRIBUTION_PINS = {
+    name: {"bytes": row["bytes"], "sha256": row["sha256"]}
+    for category in ("binaries", "notices")
+    for name, row in REDISTRIBUTION[category].items()
+}
+NOTICES = tuple(REDISTRIBUTION["notices"])
+NATIVE_BUNDLE = PROVIDER_BUILD_OUTPUTS + tuple(REDISTRIBUTION["binaries"])
 
 
 def staging_context(runner):
@@ -110,17 +109,29 @@ def manifest(data):
                 or not 0 < pin["bytes"] <= limit):
             raise ValueError(f"Invalid scoring payload pin: {name}")
         sha(pin["sha256"])
+    for name, expected in REDISTRIBUTION_PINS.items():
+        if row["files"][name] != expected:
+            raise ValueError(f"Redistribution bytes differ from the upstream lock: {name}")
     # Leave room for the hosted signing job's transfer, restore and signed copies.
     if sum(pin["bytes"] for pin in row["files"].values()) > 3 << 30:
         raise ValueError("Windows scoring provider payload exceeds the signing transfer budget")
     return row
 
 
-def verify_payload(runtime, target, build, files):
+def verify_ort_notices(sources):
+    expected = REDISTRIBUTION["static_ort_notices"]
+    observed = {row["path"]: {"bytes": row["bytes"], "sha256": row["sha256"]}
+                for row in sources if row["path"] in expected}
+    if observed != expected:
+        raise ValueError("Static ORT license or third-party notices differ from the upstream lock")
+
+
+def verify_payload(runtime, target, build, files, static_notices):
     runner = os.environ.get("RUNNER_ENVIRONMENT")
     if runner not in {"self-hosted", "github-hosted"} or target != TARGET:
         raise ValueError("Scoring Windows payload requires the staging pipeline")
     staging_context(runner)
+    verify_ort_notices(static_notices["sources"].values())
     data, pin = read_pin(runtime / MANIFEST, setting("AIRK_SCORING_RUNTIME_SHA256"))
     row = manifest(data)
     if (row["catalog_sha256"] != setting("AIRK_SCORING_CATALOG_SHA256")

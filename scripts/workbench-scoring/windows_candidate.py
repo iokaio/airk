@@ -13,8 +13,8 @@ import tempfile
 import tomllib
 
 from windows_payload import (
-    MANIFEST, NATIVE_BUNDLE, NOTICES, TARGET, checked, file_pin, manifest, parse, read_pin,
-    setting, sha, staging_context, static_receipt,
+    MANIFEST, NOTICES, PROVIDER_BUILD_OUTPUTS, TARGET, checked, file_pin, manifest, parse, read_pin,
+    setting, sha, staging_context, static_receipt, verify_ort_notices,
 )
 
 
@@ -76,7 +76,9 @@ class ProviderInputs:
         self.baseline_environment = script("static-runtime-environment").load_environment_file(
             self.baseline_path, target=TARGET)
         location = Path(self.baseline_environment["ORT_LIB_LOCATION"])
-        self.baseline = {"target": TARGET, "build_receipt_sha256": native.digest(location.parent / "build-receipt.json")}
+        baseline_receipt, baseline_pin = read_pin(location.parent / "build-receipt.json", limit=4 << 20)
+        verify_ort_notices(parse(baseline_receipt)["notices"])
+        self.baseline = {"target": TARGET, "build_receipt_sha256": baseline_pin["sha256"]}
         self.verify()
 
     def verify(self):
@@ -106,7 +108,7 @@ class ProviderInputs:
             raise ValueError("Combined ORT archive differs from the reviewed seal")
         assets = {item["file"]: {"bytes": item["bytes"], "sha256": item["sha256"]}
                   for item in sealed["provider_assets"]}
-        for name in NATIVE_BUNDLE[:4]:
+        for name in PROVIDER_BUILD_OUTPUTS:
             if assets.get(name) != self.row["files"][name]:
                 raise ValueError(f"Runtime file was not built with the combined ORT core: {name}")
         for profile in self.native.load_script("int8-policy").catalog()["profiles"]:
@@ -124,7 +126,7 @@ class ProviderInputs:
     def stage(self, directory):
         (directory / MANIFEST).write_bytes(self.manifest_bytes)
         for name, expected in self.row["files"].items():
-            origin = (self.sealed_dir / "b/Release" if name in NATIVE_BUNDLE[:4]
+            origin = (self.sealed_dir / "b/Release" if name in PROVIDER_BUILD_OUTPUTS
                       else self.inputs / "provider-payload") / name
             limit = 2 << 20 if name in NOTICES else 1 << 30
             if file_pin(origin, limit) != expected:
