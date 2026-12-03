@@ -18,6 +18,10 @@ mod retention;
 #[path = "combined_reads/split.rs"]
 mod split;
 
+mod combined_reads {
+    mod management_runtime;
+}
+
 use airk_core::{
     identity::{Incarnation, Sha256Digest, framed_digest},
     index_catalog::{IndexId, QueryProjectId, SourceRootId},

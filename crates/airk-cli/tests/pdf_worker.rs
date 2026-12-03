@@ -53,7 +53,24 @@ fn distributed_cli_indexes_pdf_in_its_worker_and_preserves_source_locations() ->
     assert_ne!(envelope["isError"], true, "{envelope}");
     let evidence = envelope["content"][0]["text"].as_str().unwrap();
     assert!(evidence.contains("Isolated PDF evidence"), "{evidence}");
-    assert!(evidence.contains("Page"), "{evidence}");
+    let search = command(&[
+        "tools",
+        "call",
+        "airk_search",
+        "--args",
+        r#"{"query":"Isolated PDF evidence","mode":"lexical","verification":"off"}"#,
+    ])?;
+    assert_ne!(search["isError"], true, "{search}");
+    let search: airk_core::SearchResponse =
+        serde_json::from_str(search["content"][0]["text"].as_str().unwrap())?;
+    let [hit] = search.hits.as_slice() else {
+        anyhow::bail!("expected one PDF citation");
+    };
+    assert_eq!(hit.citation.path, "original.pdf");
+    assert_eq!(
+        hit.citation.location,
+        airk_core::DocumentLocation::Page { number: 1 }
+    );
     assert_eq!(fs::read(source.path().join("original.pdf"))?, original);
     // Reindex exercises persisted extraction-profile reuse through the same CLI.
     command(&["index"])?;
