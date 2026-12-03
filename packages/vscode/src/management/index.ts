@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: Apache-2.0
+import * as vscode from 'vscode';
+import type { Airkctl } from '../airkctl';
+import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
+import { MANAGEMENT_VIEW_ID, type ManagementScreen } from './contracts';
+import { ManagementController } from './panel';
+
+const COMMANDS: Readonly<Record<string, ManagementScreen>> = {
+    'airk.management2.open': 'indexes',
+    'airk.management2.indexes': 'indexes',
+    'airk.management2.jobs': 'jobs',
+    'airk.management2.service': 'service',
+    'airk.management2.workspace': 'workspace',
+    'airk.management2.agents': 'agents',
+    'airk.management2.records': 'records',
+    'airk.management2.scoring': 'scoring',
+    'airk.management2.help': 'help',
+};
+
+/** Registers the distinct native management view and its real command entry points. */
+export function registerManagementVscode(context: vscode.ExtensionContext, host: AirkctlExplorerHost, airkctl: Airkctl): vscode.Disposable {
+    const controller = new ManagementController(context, host, airkctl);
+    return vscode.Disposable.from(
+        controller,
+        vscode.window.registerWebviewViewProvider(MANAGEMENT_VIEW_ID, controller, { webviewOptions: { retainContextWhenHidden: true } }),
+        ...Object.entries(COMMANDS).map(([command, screen]) => vscode.commands.registerCommand(command, () => controller.open(screen))),
+    );
+}

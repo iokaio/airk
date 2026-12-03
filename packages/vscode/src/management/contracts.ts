@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { ErrorLine } from '../generated/i2';
+import type { Operation } from '../adminUiContract';
+
+export const MANAGEMENT_VIEW_ID = 'airk.management.v2';
+export const MAX_MANAGEMENT_COPY_BYTES = 1024 * 1024;
+export const MAX_MANAGEMENT_MESSAGE_BYTES = 64 * 1024;
+
+export const MANAGEMENT_SCREENS = [
+    { id: 'indexes', title: 'Indexes and sources', description: 'Index library, sources, setup, split, retirement and readiness.' },
+    { id: 'jobs', title: 'Jobs and logs', description: 'Jobs, events, client requests, usage and service logs.' },
+    { id: 'service', title: 'Service and recovery', description: 'Health, resources, storage, lifecycle and repair plans.' },
+    { id: 'workspace', title: 'Workspace switching', description: 'Choose this window\'s readable indexes and index sets.' },
+    { id: 'agents', title: 'Agent connect and repair', description: 'Endpoint, connection, repair and policy settings.' },
+    { id: 'records', title: 'Record settings', description: 'Owner-channel capture, retention and disclosure settings.' },
+    { id: 'scoring', title: 'Local scoring status', description: 'Offline scoring/model status. Search remains available without a model.' },
+    { id: 'help', title: 'Workbench Help', description: 'Offline screen guidance and exact native Help topics.' },
+] as const;
+export type ManagementScreen = (typeof MANAGEMENT_SCREENS)[number]['id'];
+
+export const MANAGEMENT_OPERATIONS: Readonly<Record<ManagementScreen, readonly Operation[]>> = {
+    indexes: ['service.health', 'indexes.list', 'indexes.pause', 'indexes.progress', 'catalog.page', 'catalog.detail', 'catalog.preview',
+        'catalog.apply', 'catalog.receipt', 'catalog.index_setup_draft', 'catalog.index_setup_apply', 'catalog.index_setup_receipt',
+        'catalog.source_draft', 'catalog.source_observation', 'catalog.pending_source', 'catalog.source_resolve',
+        'catalog.split_source_state', 'catalog.split_draft', 'catalog.split_apply', 'catalog.split_status', 'catalog.split_receipt',
+        'catalog.split_recover', 'catalog.split_recovery_receipt', 'catalog.policy_status', 'catalog.policy_resume',
+        'catalog.policy_resume_receipt', 'catalog.retirement_evidence', 'files.browse'],
+    jobs: ['events.page', 'jobs.get', 'jobs.retry', 'jobs.cancel', 'requests.list', 'logs.recent', 'usage.document', 'catalog.page'],
+    service: ['service.health', 'service.resources', 'service.configure_resources', 'service.allow_gpu', 'service.workers', 'service.stop', 'service.restart', 'storage.inventory',
+        'storage.purge_plan', 'storage.purge', 'recovery.plan', 'recovery.plan_create', 'recovery.plan_items',
+        'service.login_startup_status', 'service.login_startup_install', 'service.login_startup_uninstall'],
+    workspace: [],
+    agents: ['agents.endpoint', 'agents.settings', 'agents.settings_apply', 'tools.catalog'],
+    records: [], scoring: ['arbiter.status', 'arbiter.initialize', 'arbiter.configure', 'arbiter.provision', 'arbiter.cancel', 'arbiter.remove', 'arbiter.recover'],
+    help: ['tools.catalog', 'search.call'],
+};
+
+export const MUTATING_OPERATIONS = new Set<Operation>([
+    'service.configure_resources', 'service.allow_gpu', 'indexes.pause', 'catalog.preview', 'catalog.apply', 'catalog.index_setup_draft', 'catalog.index_setup_apply',
+    'catalog.source_draft', 'catalog.source_resolve', 'catalog.split_draft', 'catalog.split_apply', 'catalog.split_recover',
+    'catalog.policy_resume', 'jobs.retry', 'jobs.cancel', 'service.stop', 'service.restart', 'storage.purge_plan', 'storage.purge',
+    'recovery.plan_create', 'service.login_startup_install', 'service.login_startup_uninstall', 'agents.settings_apply',
+    'arbiter.initialize', 'arbiter.configure', 'arbiter.migrate', 'arbiter.provision', 'arbiter.cancel', 'arbiter.remove', 'arbiter.recover',
+]);
+
+export interface ResultSignals {
+    readonly readiness: string[];
+    readonly coverage: string[];
+    readonly continuation: unknown[];
+    readonly truncated: boolean;
+}
+export interface NativeObservation {
+    readonly id: string;
+    readonly screen: ManagementScreen;
+    readonly operation: string;
+    readonly input: unknown;
+    readonly output: unknown;
+    readonly httpStatus: number | null;
+    readonly ok: boolean;
+    readonly error?: string;
+    readonly retryable: boolean;
+    readonly capturedAt: string;
+    readonly signals: ResultSignals;
+    readonly nativeError?: ErrorLine;
+}
+export interface WorkspaceChoice {
+    readonly kind: 'index' | 'set';
+    readonly id: string;
+    readonly name: string;
+    readonly selected: boolean;
+}
+export interface ManagementReadiness {
+    readonly trusted: boolean;
+    readonly nativeEnabled: boolean;
+    readonly service: string;
+}
+export interface ManagementState {
+    readonly screen: ManagementScreen;
+    readonly ready: ManagementReadiness;
+    readonly busy: boolean;
+    readonly error?: string;
+    readonly observations: readonly NativeObservation[];
+    readonly workspaceChoices: readonly WorkspaceChoice[];
+    readonly workspaceFolders: readonly string[];
+}
+export type ManagementMessage =
+    | { readonly type: 'ready' }
+    | { readonly type: 'screen'; readonly screen: ManagementScreen }
+    | { readonly type: 'refresh' }
+    | { readonly type: 'native'; readonly operation: Operation; readonly body: unknown }
+    | { readonly type: 'workspace'; readonly indexIds: readonly string[]; readonly projectIds: readonly string[] }
+    | { readonly type: 'agent-connect'; readonly client: 'claude' | 'codex' | 'vscode'; readonly project: string }
+    | { readonly type: 'agent-repair' }
+    | { readonly type: 'agent-disconnect' }
+    | { readonly type: 'record-settings'; readonly recordClass: string; readonly expectedRevision: string; readonly capture?: string; readonly retention?: string }
+    | { readonly type: 'record-disclosure'; readonly enabled: boolean }
+    | { readonly type: 'help'; readonly topic: string }
+    | { readonly type: 'service-command' }
+    | { readonly type: 'copy' | 'save'; readonly selected: readonly string[] };
+
+export function screenOf(value: unknown): ManagementScreen | undefined {
+    return typeof value === 'string' && MANAGEMENT_SCREENS.some(screen => screen.id === value) ? value as ManagementScreen : undefined;
+}
+const rec = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+const jsonBytes = (value: unknown): number => { try { return Buffer.byteLength(JSON.stringify(value) ?? '', 'utf8'); } catch { return MAX_MANAGEMENT_MESSAGE_BYTES + 1; } };
+export function parseManagementMessage(value: unknown): ManagementMessage | undefined {
+    const row = rec(value);
+    if (!row || !Object.keys(row).every(key => ['type', 'screen', 'operation', 'body', 'indexIds', 'projectIds', 'client', 'project',
+        'recordClass', 'expectedRevision', 'capture', 'retention', 'enabled', 'topic', 'selected'].includes(key))) return undefined;
+    if (row.type === 'ready' || row.type === 'refresh' || row.type === 'agent-repair' || row.type === 'agent-disconnect' || row.type === 'service-command') return Object.keys(row).length === 1 ? { type: row.type } : undefined;
+    if (row.type === 'screen') { const screen = screenOf(row.screen); return screen && Object.keys(row).length === 2 ? { type: 'screen', screen } : undefined; }
+    if (row.type === 'native') {
+        const operation = typeof row.operation === 'string' ? row.operation : '';
+        if (!operation || jsonBytes(row.body) > MAX_MANAGEMENT_MESSAGE_BYTES) return undefined;
+        return { type: 'native', operation: operation as Operation, body: row.body };
+    }
+    if (row.type === 'workspace') {
+        const valid = (items: unknown) => Array.isArray(items) && items.length <= 32 && items.every(item => typeof item === 'string' && item.length <= 64);
+        return valid(row.indexIds) && valid(row.projectIds) ? { type: 'workspace', indexIds: row.indexIds as string[], projectIds: row.projectIds as string[] } : undefined;
+    }
+    if (row.type === 'agent-connect') return (row.client === 'claude' || row.client === 'codex' || row.client === 'vscode')
+        && typeof row.project === 'string' && row.project.length > 0 && row.project.length <= 4096 ? { type: 'agent-connect', client: row.client, project: row.project } : undefined;
+    if (row.type === 'record-settings') {
+        if (typeof row.recordClass !== 'string' || !/^(activity|conversation|brief|decision|selectedEvidence|changeReport|reviewNote)$/.test(row.recordClass)
+            || typeof row.expectedRevision !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(row.expectedRevision)) return undefined;
+        if (row.capture !== undefined && row.capture !== 'outline' && row.capture !== 'full_text') return undefined;
+        if (row.retention !== undefined && row.retention !== 'days_90' && row.retention !== 'until_removed') return undefined;
+        if (row.capture === undefined && row.retention === undefined) return undefined;
+        return { type: 'record-settings', recordClass: row.recordClass, expectedRevision: row.expectedRevision, ...(row.capture ? { capture: row.capture } : {}), ...(row.retention ? { retention: row.retention } : {}) } as ManagementMessage;
+    }
+    if (row.type === 'record-disclosure') return typeof row.enabled === 'boolean' ? { type: 'record-disclosure', enabled: row.enabled } : undefined;
+    if (row.type === 'help') return typeof row.topic === 'string' && row.topic.length <= 256 ? { type: 'help', topic: row.topic.trim() } : undefined;
+    if (row.type === 'copy' || row.type === 'save') return Array.isArray(row.selected) && row.selected.length <= 256
+        && row.selected.every(id => typeof id === 'string' && /^[a-zA-Z0-9_.-]{1,160}$/.test(id)) ? { type: row.type, selected: row.selected as string[] } : undefined;
+    return undefined;
+}
+
+export function resultSignals(value: unknown): ResultSignals {
+    const readiness: string[] = [], coverage: string[] = [], continuation: unknown[] = [];
+    let truncated = false;
+    const pending: unknown[] = [value], seen = new WeakSet<object>();
+    while (pending.length) {
+        const next = pending.pop();
+        if (!next || typeof next !== 'object' || seen.has(next as object)) continue;
+        seen.add(next as object);
+        if (Array.isArray(next)) { pending.push(...next); continue; }
+        for (const [key, item] of Object.entries(next)) {
+            const lower = key.toLowerCase();
+            if (/ready|readiness|available|state/.test(lower) && (typeof item === 'string' || typeof item === 'boolean')) readiness.push(`${key}: ${String(item)}`);
+            if (/coverage/.test(lower)) coverage.push(`${key}: ${JSON.stringify(item)}`);
+            if (/continuation|cursor|after/.test(lower) && item !== null && item !== undefined) {
+                const encoded = JSON.stringify(item);
+                const duplicate = continuation.some(existing => JSON.stringify(existing) === encoded || typeof item !== 'object' && typeof existing === 'object' && JSON.stringify(existing).includes(encoded));
+                if (!duplicate) continuation.push(item);
+            }
+            if ((/truncated|omitted/.test(lower) && (item === true || typeof item === 'number' && item > 0))) truncated = true;
+            if (item && typeof item === 'object') pending.push(item);
+        }
+    }
+    return { readiness: readiness.slice(0, 32), coverage: coverage.slice(0, 32), continuation: continuation.slice(0, 16), truncated };
+}
+
+export function exportManagement(state: Pick<ManagementState, 'screen' | 'ready' | 'observations'>, selected: readonly string[] = []): string {
+    const selectedSet = new Set(selected), observations = state.observations.filter(item => !selectedSet.size || selectedSet.has(item.id));
+    return `${JSON.stringify({ schema: 'airk.management.export/1', screen: state.screen, readiness: state.ready,
+        selection: selectedSet.size ? [...selectedSet] : 'complete', complete: !selectedSet.size,
+        omitted_observations: state.observations.length - observations.length,
+        observations }, null, 2)}\n`;
+}

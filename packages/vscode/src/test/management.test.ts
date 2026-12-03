@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import * as path from 'node:path';
+import {
+    MANAGEMENT_OPERATIONS, MANAGEMENT_SCREENS, exportManagement, parseManagementMessage, resultSignals, type ManagementState, type NativeObservation,
+} from '../management/contracts';
+import { managementHtml } from '../management/webview';
+
+const observation = (id: string, operation: string): NativeObservation => ({
+    id, screen: 'jobs', operation, input: { query: id }, output: { jobs: [{ id }], continuation: { after: id }, coverage: 'complete' },
+    httpStatus: 200, ok: true, retryable: false, capturedAt: '2026-12-02T00:00:00.000Z',
+    signals: { readiness: ['state: ready'], coverage: ['coverage: complete'], continuation: [{ after: id }], truncated: false },
+});
+const state = (observations: readonly NativeObservation[]): Pick<ManagementState, 'screen' | 'ready' | 'observations'> => ({
+    screen: 'jobs', ready: { trusted: true, nativeEnabled: true, service: 'ready' }, observations,
+});
+
+test('management destinations cover every Preserve row with distinct titles', () => {
+    assert.deepEqual(MANAGEMENT_SCREENS.map(screen => screen.id), ['indexes', 'jobs', 'service', 'workspace', 'agents', 'records', 'scoring', 'help']);
+    assert.equal(new Set(MANAGEMENT_SCREENS.map(screen => screen.title)).size, MANAGEMENT_SCREENS.length);
+    assert.ok(MANAGEMENT_OPERATIONS.indexes.includes('catalog.index_setup_apply'));
+    assert.ok(MANAGEMENT_OPERATIONS.indexes.includes('catalog.source_resolve'));
+    assert.ok(MANAGEMENT_OPERATIONS.jobs.includes('usage.document'));
+    assert.ok(MANAGEMENT_OPERATIONS.service.includes('recovery.plan_items'));
+    assert.ok(MANAGEMENT_OPERATIONS.service.includes('service.configure_resources'));
+    assert.ok(MANAGEMENT_OPERATIONS.service.includes('service.allow_gpu'));
+    assert.ok(MANAGEMENT_OPERATIONS.agents.includes('agents.settings_apply'));
+    assert.ok(MANAGEMENT_OPERATIONS.scoring.includes('arbiter.status'));
+});
+
+test('management messages preserve exact inputs and reject unreviewed shapes', () => {
+    assert.deepEqual(parseManagementMessage({ type: 'native', operation: 'catalog.page', body: { catalog_page: { request: { limit: 32 } } } }),
+        { type: 'native', operation: 'catalog.page', body: { catalog_page: { request: { limit: 32 } } } });
+    assert.equal(parseManagementMessage({ type: 'native', operation: 'catalog.page', body: {}, extra: true }), undefined);
+    assert.equal(parseManagementMessage({ type: 'record-settings', recordClass: 'conversation', expectedRevision: 'revision-4' }), undefined);
+    assert.deepEqual(parseManagementMessage({ type: 'workspace', indexIds: ['idx_0123456789abcdef0123456789abcdef'], projectIds: [] }),
+        { type: 'workspace', indexIds: ['idx_0123456789abcdef0123456789abcdef'], projectIds: [] });
+    assert.equal(parseManagementMessage({ type: 'agent-connect', client: 'gemini', project: 'C:\\repo' }), undefined);
+    assert.deepEqual(parseManagementMessage({ type: 'record-disclosure', enabled: true }), { type: 'record-disclosure', enabled: true });
+    assert.deepEqual(parseManagementMessage({ type: 'agent-disconnect' }), { type: 'agent-disconnect' });
+});
+
+test('result signals disclose coverage continuation and truncation without dropping raw data', () => {
+    const signals = resultSignals({ readiness: 'ready', coverage: { kind: 'partial' }, continuation: { after: 'cursor' }, truncated: true, omitted: 4 });
+    assert.deepEqual(signals.readiness, ['readiness: ready']);
+    assert.ok(signals.coverage[0]?.includes('partial'));
+    assert.deepEqual(signals.continuation, [{ after: 'cursor' }]);
+    assert.equal(signals.truncated, true);
+});
+
+test('complete and selected exports retain envelopes and disclose omitted rows', () => {
+    const complete = JSON.parse(exportManagement(state([observation('one', 'jobs.get'), observation('two', 'requests.list')])));
+    assert.equal(complete.schema, 'airk.management.export/1');
+    assert.equal(complete.complete, true);
+    assert.equal(complete.observations.length, 2);
+    assert.deepEqual(complete.observations[0].input, { query: 'one' });
+    const selected = JSON.parse(exportManagement(state([observation('one', 'jobs.get'), observation('two', 'requests.list')]), ['two']));
+    assert.equal(selected.complete, false);
+    assert.equal(selected.selection[0], 'two');
+    assert.equal(selected.omitted_observations, 1);
+    assert.equal(selected.observations.length, 1);
+    assert.equal(selected.observations[0].operation, 'requests.list');
+});
+
+test('management HTML is an accessible, self-contained IDE view', () => {
+    const html = managementHtml('nonce_value');
+    assert.match(html, /ARIA|aria-label=/);
+    assert.match(html, /Skip to management screen/);
+    assert.match(html, /@media \(forced-colors: active\)/);
+    assert.match(html, /aria-live="polite"/);
+    assert.match(html, /Copy complete JSON/);
+    assert.match(html, /Save selected JSON/);
+    assert.match(html, /Content-Security-Policy/);
+    assert.doesNotMatch(html, /https:\/\//);
+    assert.match(html, /record-disclosure/);
+});
+
+test('package contributions expose the distinct view and declare its compiled modules', () => {
+    const manifest = JSON.parse(readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'));
+    assert.deepEqual(manifest.files.filter((name: string) => name.startsWith('out/management/')), [
+        'out/management/index.js', 'out/management/panel.js', 'out/management/contracts.js',
+        'out/management/native.js', 'out/management/webview.js']);
+    assert.ok(manifest.contributes.views.airk.some((view: { id: string }) => view.id === 'airk.management.v2'));
+    assert.ok(manifest.contributes.commands.some((command: { command: string }) => command.command === 'airk.management2.help'));
+});

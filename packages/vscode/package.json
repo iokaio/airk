@@ -52,6 +52,11 @@
     "out/workbench/contracts.js",
     "out/workbench/model.js",
     "out/workbench/webview.js",
+    "out/management/index.js",
+    "out/management/panel.js",
+    "out/management/contracts.js",
+    "out/management/native.js",
+    "out/management/webview.js",
     "out/airkctl/**/*.js",
     "out/*.css",
     "images/*.png",
@@ -111,6 +116,11 @@
         {
           "id": "airk.dashboard",
           "name": "AIRK Explorer",
+          "type": "webview"
+        },
+        {
+          "id": "airk.management.v2",
+          "name": "AIRK Management (v2)",
           "type": "webview"
         }
       ],
@@ -200,6 +210,33 @@
         },
         {
           "command": "airk.workbench2.open"
+        },
+        {
+          "command": "airk.management2.open"
+        },
+        {
+          "command": "airk.management2.indexes"
+        },
+        {
+          "command": "airk.management2.jobs"
+        },
+        {
+          "command": "airk.management2.service"
+        },
+        {
+          "command": "airk.management2.workspace"
+        },
+        {
+          "command": "airk.management2.agents"
+        },
+        {
+          "command": "airk.management2.records"
+        },
+        {
+          "command": "airk.management2.scoring"
+        },
+        {
+          "command": "airk.management2.help"
         },
         {
           "command": "airk.workbench2.searchSelection",
@@ -328,6 +365,42 @@
       {
         "command": "airk.workbench2.open",
         "title": "AIRK: Open Workbench (v2)"
+      },
+      {
+        "command": "airk.management2.open",
+        "title": "AIRK: Open Management (v2)"
+      },
+      {
+        "command": "airk.management2.indexes",
+        "title": "AIRK: Manage Indexes and Sources (v2)"
+      },
+      {
+        "command": "airk.management2.jobs",
+        "title": "AIRK: Manage Jobs and Logs (v2)"
+      },
+      {
+        "command": "airk.management2.service",
+        "title": "AIRK: Manage Service and Recovery (v2)"
+      },
+      {
+        "command": "airk.management2.workspace",
+        "title": "AIRK: Switch Workspace Scope (v2)"
+      },
+      {
+        "command": "airk.management2.agents",
+        "title": "AIRK: Connect and Repair Agents (v2)"
+      },
+      {
+        "command": "airk.management2.records",
+        "title": "AIRK: Manage Record Settings (v2)"
+      },
+      {
+        "command": "airk.management2.scoring",
+        "title": "AIRK: Local Scoring Status (v2)"
+      },
+      {
+        "command": "airk.management2.help",
+        "title": "AIRK: Open Management Help (v2)"
       },
       {
         "command": "airk.workbench2.searchSelection",

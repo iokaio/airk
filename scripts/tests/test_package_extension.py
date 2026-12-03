@@ -82,6 +82,10 @@ class VsixContracts(unittest.TestCase):
         for name in ("out/workbench/index.js", "out/workbench/panel.js", "out/workbench/contracts.js", "out/workbench/model.js", "out/workbench/webview.js"):
             self.assertIsNotNone(package.LOADER_NAME.fullmatch(name))
         self.assertIsNone(package.LOADER_NAME.fullmatch("out/workbench/extra.js"))
+        for name in ("out/management/index.js", "out/management/panel.js", "out/management/contracts.js", "out/management/native.js", "out/management/webview.js"):
+            self.assertIn(name[4:], package.MODULES)
+            self.assertIsNotNone(package.LOADER_NAME.fullmatch(name))
+        self.assertIsNone(package.LOADER_NAME.fullmatch("out/management/extra.js"))
         for name in ("out/generated/other.js", "out/generated/arbiterbudget.js", "out/generated/arbiterBudget.json", "out/generated/arbiterBudget.js/other.js", "out/generated/../arbiterBudget.js"):
             with self.subTest(name=name):
                 self.assertIsNone(package.LOADER_NAME.fullmatch(name))
@@ -212,7 +216,9 @@ class VsixContracts(unittest.TestCase):
                 for name in ("out/fixture.js", "out/airkctl/agents/fixture.js", "out/fixture.css", "images/fixture.png",
                              "images/fixture.svg", "NOTICE", "THIRD_PARTY_NOTICES.md", "out/help-manifest.json", "out/generated/arbiterBudget.js",
                              "out/workbench/index.js", "out/workbench/panel.js", "out/workbench/contracts.js",
-                             "out/workbench/model.js", "out/workbench/webview.js"):
+                             "out/workbench/model.js", "out/workbench/webview.js",
+                             "out/management/index.js", "out/management/panel.js", "out/management/contracts.js",
+                             "out/management/native.js", "out/management/webview.js"):
                     file = root / name
                     file.parent.mkdir(parents=True, exist_ok=True)
                     file.write_bytes(b"public packaging fixture")

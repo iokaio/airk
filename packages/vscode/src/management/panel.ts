@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: Apache-2.0
+import * as vscode from 'vscode';
+import { randomBytes } from 'node:crypto';
+import type { Airkctl } from '../airkctl';
+import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
+import {
+    MANAGEMENT_VIEW_ID, MANAGEMENT_OPERATIONS, MAX_MANAGEMENT_COPY_BYTES, MUTATING_OPERATIONS, exportManagement,
+    parseManagementMessage, type ManagementMessage, type ManagementScreen, type ManagementState, type NativeObservation,
+} from './contracts';
+import { ManagementNative } from './native';
+import { managementHtml } from './webview';
+
+interface Surface { readonly webview: vscode.Webview }
+
+export class ManagementController implements vscode.WebviewViewProvider, vscode.Disposable {
+    private readonly native: ManagementNative;
+    private readonly surfaces = new Set<vscode.Webview>();
+    private editor?: vscode.WebviewPanel;
+    private disposed = false;
+    private generation = 0;
+    private state: ManagementState = {
+        screen: 'indexes', ready: { trusted: vscode.workspace.isTrusted, nativeEnabled: false, service: 'not_observed' }, busy: false,
+        observations: [], workspaceChoices: [], workspaceFolders: [],
+    };
+    constructor(private readonly context: vscode.ExtensionContext, host: AirkctlExplorerHost, airkctl: Airkctl) {
+        this.native = new ManagementNative({ host, airkctl });
+        this.state = { ...this.state, ready: this.native.readiness(), workspaceFolders: (vscode.workspace.workspaceFolders ?? [])
+            .filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath) };
+    }
+
+    resolveWebviewView(view: vscode.WebviewView): void {
+        this.attach(view);
+    }
+
+    async open(screen: ManagementScreen = 'indexes'): Promise<void> {
+        if (this.disposed) throw new Error('AIRK Management (v2) is closed.');
+        if (!this.editor) {
+            const panel = vscode.window.createWebviewPanel(MANAGEMENT_VIEW_ID, 'AIRK Management (v2)', vscode.ViewColumn.Active, {
+                enableScripts: true, enableCommandUris: false, retainContextWhenHidden: true, localResourceRoots: [],
+            });
+            panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, 'images', 'airk.svg');
+            this.editor = panel;
+            this.attach(panel);
+            panel.onDidDispose(() => { if (this.editor === panel) this.editor = undefined; }, undefined, this.context.subscriptions);
+        } else this.editor.reveal(vscode.ViewColumn.Active, false);
+        await this.select(screen);
+    }
+
+    private attach(surface: Surface): void {
+        const webview = surface.webview;
+        webview.options = { enableScripts: true, enableCommandUris: false };
+        webview.html = managementHtml(this.nonce());
+        this.surfaces.add(webview);
+        webview.onDidReceiveMessage((input: unknown) => {
+            const message = parseManagementMessage(input);
+            if (!message) { void vscode.window.showErrorMessage('AIRK Management (v2) rejected an invalid or oversized request.'); return; }
+            void this.receive(message);
+        }, undefined, this.context.subscriptions);
+        if ('onDidDispose' in surface && typeof surface.onDidDispose === 'function') {
+            surface.onDidDispose(() => this.surfaces.delete(webview), undefined, this.context.subscriptions);
+        }
+        this.send(webview);
+    }
+
+    private nonce(): string { return randomBytes(24).toString('base64url'); }
+
+    private async receive(message: ManagementMessage): Promise<void> {
+        if (message.type === 'ready') { this.sendAll(); return; }
+        if (message.type === 'screen') { await this.select(message.screen); return; }
+        if (message.type === 'refresh') { await this.read(); return; }
+        if (message.type === 'copy') { await this.copy(message.selected); return; }
+        if (message.type === 'save') { await this.save(message.selected); return; }
+        if (message.type === 'service-command') { await vscode.commands.executeCommand('airk.serviceStart'); return; }
+        if (message.type === 'native') {
+            if (!(MANAGEMENT_OPERATIONS[this.state.screen] as readonly string[]).includes(message.operation)) {
+                void vscode.window.showErrorMessage(`AIRK Management (v2): ${message.operation} is not available on this screen.`); return;
+            }
+            if (MUTATING_OPERATIONS.has(message.operation)) {
+                const answer = await vscode.window.showWarningMessage(`Run ${message.operation} with the exact displayed JSON request? Its original outcome will be retained; uncertain mutations are never replayed automatically.`, { modal: true }, 'Run exact request');
+                if (answer !== 'Run exact request') return;
+            }
+            await this.append(this.native.call(this.state.screen, message.operation, message.body)); return;
+        }
+        if (message.type === 'workspace') await this.append(this.native.applyWorkspace(message.indexIds, message.projectIds));
+        if (message.type === 'agent-connect') await this.append(this.native.connectAgent(message.client, message.project));
+        if (message.type === 'agent-repair') {
+            const answer = await vscode.window.showWarningMessage('Repair AIRK agent entries in the open workspace? The complete native edit receipt will be retained.', { modal: true }, 'Repair reviewed entries');
+            if (answer === 'Repair reviewed entries') await this.append(this.native.repairAgents());
+        }
+        if (message.type === 'agent-disconnect') await this.append(this.native.disconnectAgents());
+        if (message.type === 'record-settings') {
+            const answer = await vscode.window.showWarningMessage(`Apply the reviewed ${message.recordClass} record policy at revision ${message.expectedRevision}? A stale revision will be refused.`, { modal: true }, 'Apply exact revision');
+            if (answer === 'Apply exact revision') await this.append(this.native.applyRecordSettings(message.recordClass, message.expectedRevision, message.capture, message.retention));
+        }
+        if (message.type === 'record-disclosure') {
+            const answer = await vscode.window.showWarningMessage(message.enabled
+                ? 'Allow local programs running as this user to read full saved record text? This is an owner-channel policy change.'
+                : 'Restrict saved record full text to the owner channels?', { modal: true }, message.enabled ? 'Allow full text locally' : 'Restrict full text');
+            if (answer) await this.append(this.native.recordDisclosure(message.enabled));
+        }
+        if (message.type === 'help') await this.append(this.native.help(message.topic));
+    }
+
+    private async select(screen: ManagementScreen): Promise<void> {
+        this.generation++;
+        this.state = { ...this.state, screen, error: undefined, observations: [], busy: false };
+        this.sendAll(); await this.read();
+    }
+
+    private async read(): Promise<void> {
+        const generation = ++this.generation;
+        const ready = this.native.readiness();
+        this.state = { ...this.state, ready, busy: ready.service === 'ready' || this.state.screen === 'help', error: undefined };
+        this.sendAll();
+        if (!ready.trusted || !ready.nativeEnabled || ready.service !== 'ready' && this.state.screen !== 'help') {
+            this.state = { ...this.state, busy: false, error: 'Native management requires a trusted workspace, enabled native execution and a ready AIRK Service. Existing results are retained; use the lifecycle command or Refresh after recovery.' };
+            this.sendAll(); return;
+        }
+        try {
+            const result = await this.native.read(this.state.screen);
+            if (generation !== this.generation || this.disposed) return;
+            this.state = { ...this.state, busy: false, observations: result.observations, workspaceChoices: result.workspaceChoices,
+                workspaceFolders: result.workspaceFolders, ready: this.native.readiness() };
+        } catch (error) {
+            if (generation !== this.generation || this.disposed) return;
+            this.state = { ...this.state, busy: false, error: error instanceof Error ? error.message : String(error) };
+        }
+        this.sendAll();
+    }
+
+    private async append(work: Promise<NativeObservation>): Promise<void> {
+        try {
+            const observation = await work;
+            this.state = { ...this.state, observations: [...this.state.observations, observation], ready: this.native.readiness() };
+        } catch (error) { this.state = { ...this.state, error: error instanceof Error ? error.message : String(error) }; }
+        this.sendAll();
+    }
+
+    private text(selected: readonly string[]): string {
+        return exportManagement(this.state, selected);
+    }
+    private async copy(selected: readonly string[]): Promise<void> {
+        const text = this.text(selected);
+        if (Buffer.byteLength(text, 'utf8') > MAX_MANAGEMENT_COPY_BYTES) {
+            await vscode.window.showWarningMessage('This management export exceeds 1 MiB. It was not copied; use Save complete JSON or Save selected JSON instead.'); return;
+        }
+        await vscode.env.clipboard.writeText(text);
+        void vscode.window.showInformationMessage(selected.length ? 'Selected AIRK management results copied as JSON.' : 'Complete AIRK management results copied as JSON.');
+    }
+    private async save(selected: readonly string[]): Promise<void> {
+        const target = await vscode.window.showSaveDialog({ title: 'Save AIRK management JSON', saveLabel: 'Save export', filters: { JSON: ['json'] } });
+        if (!target) return;
+        await vscode.workspace.fs.writeFile(target, Buffer.from(this.text(selected), 'utf8'));
+        void vscode.window.showInformationMessage('AIRK management results saved as complete structured JSON.');
+    }
+    private send(webview: vscode.Webview): void { void webview.postMessage({ type: 'state', state: structuredClone(this.state) }); }
+    private sendAll(): void { for (const webview of this.surfaces) this.send(webview); }
+    dispose(): void {
+        if (this.disposed) return;
+        this.disposed = true; this.generation++; this.surfaces.clear(); this.editor?.dispose(); this.editor = undefined; this.native.dispose();
+    }
+}
