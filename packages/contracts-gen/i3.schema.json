@@ -1916,6 +1916,23 @@
       ],
       "type": "object"
     },
+    "ReadRefusal": {
+      "enum": [
+        "unsupported",
+        "model_absent",
+        "integrity",
+        "insufficient_host_memory",
+        "insufficient_discrete_memory",
+        "insufficient_shared_memory",
+        "shared_budget_unavailable",
+        "budget",
+        "busy",
+        "timed_out",
+        "configuration_changed",
+        "runtime"
+      ],
+      "type": "string"
+    },
     "RecipeMutation": {
       "oneOf": [
         {
@@ -2561,6 +2578,29 @@
       ],
       "type": "string"
     },
+    "ScopeSelectionObservation": {
+      "additionalProperties": false,
+      "description": "Public selection identity; deliberately omits the nonce and service instance.",
+      "properties": {
+        "catalog_revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "owner": {
+          "$ref": "#/$defs/SelectionOwnerKind"
+        },
+        "scope_identity": {
+          "$ref": "#/$defs/Sha256Digest"
+        }
+      },
+      "required": [
+        "owner",
+        "scope_identity",
+        "catalog_revision"
+      ],
+      "type": "object"
+    },
     "ScopedLogPage": {
       "additionalProperties": false,
       "description": "Project-only diagnostics. The owner-wide ring counters are deliberately absent.",
@@ -2607,6 +2647,26 @@
       "required": [
         "project",
         "limit"
+      ],
+      "type": "object"
+    },
+    "ScoredSearchPosition": {
+      "additionalProperties": false,
+      "description": "The optional ordering of a canonical frozen Search reply. Positions index\nits untouched ordinary hit list (or the combined ordinary ranking).",
+      "properties": {
+        "ordinary_rank": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "score": {
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "ordinary_rank",
+        "score"
       ],
       "type": "object"
     },
@@ -2660,6 +2720,23 @@
         "credential_prefix"
       ],
       "type": "string"
+    },
+    "SelectionOwnerKind": {
+      "description": "The owner plane of an in-memory selection grant (W4 window, A2 admin,\nor a U105 open agent connection).",
+      "oneOf": [
+        {
+          "enum": [
+            "window",
+            "admin"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "agent",
+          "description": "U105/U106(d): an open agent read. A named index is read whole, so\nits observation may carry no project memberships.",
+          "type": "string"
+        }
+      ]
     },
     "SetGpuAllowed": {
       "additionalProperties": false,
@@ -4038,6 +4115,70 @@
       ],
       "type": "string"
     },
+    "WorkbenchSearchScoring": {
+      "description": "Optional metadata in the tool envelope. The original canonical response\nand its delivery receipt stay intact, including original text and order.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "availability": {
+              "$ref": "#/$defs/WorkbenchScoringAvailability"
+            },
+            "ordinary_count": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "profile_sha256": {
+              "$ref": "#/$defs/Sha256Digest"
+            },
+            "scope": {
+              "$ref": "#/$defs/ScopeSelectionObservation"
+            },
+            "scored": {
+              "items": {
+                "$ref": "#/$defs/ScoredSearchPosition"
+              },
+              "type": "array"
+            },
+            "state": {
+              "const": "scored",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "scope",
+            "profile_sha256",
+            "availability",
+            "ordinary_count",
+            "scored"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/ReadRefusal"
+            },
+            "scope": {
+              "$ref": "#/$defs/ScopeSelectionObservation"
+            },
+            "state": {
+              "const": "ordinary",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "scope",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "WorkbenchStopStatus": {
       "enum": [
         "not_started",
@@ -4526,6 +4667,7 @@
     "WorkbenchExportRequest",
     "ScoringStatusRequest",
     "WorkbenchScoringStatus",
+    "WorkbenchSearchScoring",
     "BrowserPrepareTurn",
     "BrowserRecipeRequest",
     "BrowserConfirmTurn",

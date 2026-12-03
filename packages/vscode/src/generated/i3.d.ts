@@ -485,6 +485,8 @@ export type RankedOrigin = {
     source_root_id: string;
 };
 
+export type ReadRefusal = "unsupported" | "model_absent" | "integrity" | "insufficient_host_memory" | "insufficient_discrete_memory" | "insufficient_shared_memory" | "shared_budget_unavailable" | "budget" | "busy" | "timed_out" | "configuration_changed" | "runtime";
+
 export type RecipeMutation = {
     id: WorkbenchId;
     operation: "save_query";
@@ -657,6 +659,15 @@ export type SavedQueryInputs = {
 export type SavedSearchMode = "lexical" | "vector" | "hybrid";
 
 /**
+ * Public selection identity; deliberately omits the nonce and service instance.
+ */
+export type ScopeSelectionObservation = {
+    catalog_revision: number;
+    owner: SelectionOwnerKind;
+    scope_identity: Sha256Digest;
+};
+
+/**
  * Project-only diagnostics. The owner-wide ring counters are deliberately absent.
  */
 export type ScopedLogPage = {
@@ -672,6 +683,15 @@ export type ScopedLogPage = {
 export type ScopedLogRequest = {
     limit: number;
     project: string;
+};
+
+/**
+ * The optional ordering of a canonical frozen Search reply. Positions index
+ * its untouched ordinary hit list (or the combined ordinary ranking).
+ */
+export type ScoredSearchPosition = {
+    ordinary_rank: number;
+    score: number;
 };
 
 /**
@@ -691,6 +711,12 @@ export type ScreenEvidenceOrigin = {
 export type ScreenOperation = "review_changes" | "covering_tests" | "related_code" | "session_map";
 
 export type SecretRule = "sensitive_path" | "private_key_marker" | "credential_key" | "credential_prefix";
+
+/**
+ * The owner plane of an in-memory selection grant (W4 window, A2 admin,
+ * or a U105 open agent connection).
+ */
+export type SelectionOwnerKind = "window" | "admin" | "agent";
 
 /**
  * Change only the service-wide GPU policy, preserving all other settings.
@@ -1097,6 +1123,23 @@ export type WorkbenchScoringStatus = {
 export type WorkbenchScoringTarget = "x86_64-pc-windows-msvc" | "x86_64-unknown-linux-gnu" | "aarch64-apple-darwin" | "x86_64-apple-darwin";
 
 export type WorkbenchScoringVendor = "nvidia" | "radeon" | "intel" | "apple" | "other";
+
+/**
+ * Optional metadata in the tool envelope. The original canonical response
+ * and its delivery receipt stay intact, including original text and order.
+ */
+export type WorkbenchSearchScoring = {
+    availability: WorkbenchScoringAvailability;
+    ordinary_count: number;
+    profile_sha256: Sha256Digest;
+    scope: ScopeSelectionObservation;
+    scored: Array<ScoredSearchPosition>;
+    state: "scored";
+} | {
+    reason: ReadRefusal;
+    scope: ScopeSelectionObservation;
+    state: "ordinary";
+};
 
 export type WorkbenchStopStatus = "not_started" | "running" | "stopping" | "stopped" | "stop_unconfirmed";
 
