@@ -565,7 +565,10 @@ fn workbench_scoring_confirmation_binds_exact_offer_and_cancel_starts_nothing() 
     };
     let prompt = super::scoring_download_question(&status).unwrap();
     assert!(prompt.contains("819375010 bytes") && prompt.contains("Fixture GPU"));
-    assert!(prompt.contains("may use your GPU"));
+    assert!(prompt.contains("Optional local scoring may use your GPU."));
+    assert!(prompt.contains(
+        "Reranking results may vary with the query, indexed content, and scoring model."
+    ));
     for cancel in ["", "Cancel", "Yes", "Download later"] {
         assert!(
             super::confirmed_scoring_download(status.clone(), ScoringUse::Search, cancel).is_none()

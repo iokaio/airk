@@ -416,7 +416,8 @@ export function WorkbenchSearchScreen(props: {
         <button type="button" class="secondary" disabled={scoringPending} onClick={() => void reviewScoring()}>Local scoring is off</button>
         {scoringReview && <section aria-label="Review local scoring download">
           <p>{scoringReview.model} · {scoringReview.bytes.toLocaleString()} bytes</p>
-          <p>Local scoring may use your GPU. Selected adapter: {scoringReview.adapter}.</p>
+          <p>Optional local scoring may use your GPU. Selected adapter: {scoringReview.adapter}.</p>
+          <p>Reranking results may vary with the query, indexed content, and scoring model.</p>
           <button type="button" class="secondary" onClick={() => setScoringReview(undefined)}>Cancel</button>
           <button type="button" onClick={() => void downloadScoring()}>Download</button>
         </section>}

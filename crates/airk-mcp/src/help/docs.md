@@ -1405,13 +1405,13 @@ words: local scoring, Qwen, improve ranking, scoring download
 
 ### Enable local scoring
 
-Workbench starts with ordinary search. A fresh install leaves scoring off and does not download Qwen3-Reranker-0.6B. Search and Screen context have independent settings. Use the owner terminal or VS Code to turn either setting on.
+Local scoring is optional. Workbench starts with ordinary search. A fresh install leaves scoring off and does not download Qwen3-Reranker-0.6B. Search and Screen context have independent settings. Use the owner terminal or VS Code to turn either setting on.
 
 In the terminal, run `airkctl workbench scoring on` for Search or add `--screen-context` for Screen context. In VS Code, open Management and select Local Scoring. Review the exact download size and the detected adapter. Local scoring may use your GPU. Choose Download to start or Cancel to leave scoring off.
 
 ### Inspect local scoring status
 
-Use `airkctl workbench scoring status` or the Local Scoring screen to see availability, download progress and fallback reasons. An unverified label describes the available evidence. Ordinary results remain usable during a download or on a load failure. Choose Show ordinary order on a scored result to compare the original order.
+Use `airkctl workbench scoring status` or the Local Scoring screen to see availability, download progress and fallback reasons. Reranking results may vary with the query, indexed content, and scoring model. An unverified label describes the available evidence. Ordinary results remain usable during a download or on a load failure. Choose Show ordinary order on a scored result to compare the original order.
 
 ### Manage the local scoring model
 

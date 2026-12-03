@@ -218,7 +218,7 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
                 : message.action + ' scoring model ' + message.profileSha256 + (directory ? ' from ' + directory : '');
             const accept = downloading ? 'Download' : 'Apply reviewed change';
             const question = downloading && offer
-                ? 'Download ' + offer.model + ' (' + offer.bytes.toLocaleString() + ' bytes)? Local scoring may use your GPU. Selected adapter: ' + offer.adapter + '.'
+                ? 'Download ' + offer.model + ' (' + offer.bytes.toLocaleString() + ' bytes)? Optional local scoring may use your GPU. Selected adapter: ' + offer.adapter + '. Reranking results may vary with the query, indexed content, and scoring model.'
                 : action + '? This changes the local AIRK Service.';
             const answer = await vscode.window.showWarningMessage(question, { modal: true }, accept);
             if (answer !== accept || !admitted()

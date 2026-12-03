@@ -48,7 +48,8 @@ test('Workbench shows the exact scoring offer, Cancel sends no mutation, and Dow
     await browser.evaluate("[...document.querySelectorAll('button')].find(button=>button.textContent==='Improve ranking with local scoring').click()");
     await browser.observed("document.querySelector('section[aria-label^=Review]').textContent.includes('Fixture GPU')");
     const warning = await browser.evaluate("document.querySelector('section[aria-label^=Review]').textContent");
-    assert.ok(warning.includes('819,267,237 bytes') && warning.includes('may use your GPU'));
+    assert.ok(warning.includes('819,267,237 bytes') && warning.includes('Optional local scoring may use your GPU.'));
+    assert.ok(warning.includes('Reranking results may vary with the query, indexed content, and scoring model.'));
     await browser.evaluate("[...document.querySelectorAll('button')].find(button=>button.textContent==='Cancel').click()");
     assert.equal(await browser.evaluate("document.querySelector('section[aria-label^=Review]')===null"), true);
     assert.deepEqual(await browser.evaluate('window.calls'), [

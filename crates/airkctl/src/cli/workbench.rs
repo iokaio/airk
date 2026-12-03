@@ -249,7 +249,7 @@ fn scoring_download_question(
         .as_ref()
         .ok_or_else(|| crate::registration::failed("No local scoring model is offered."))?;
     Ok(format!(
-        "Download {} ({} bytes)? Local scoring may use your GPU. Selected adapter: {}. Type Download or press Enter to cancel.",
+        "Download {} ({} bytes)? Optional local scoring may use your GPU. Selected adapter: {}. Reranking results may vary with the query, indexed content, and scoring model. Type Download or press Enter to cancel.",
         offer.model, offer.bytes, offer.adapter,
     ))
 }
