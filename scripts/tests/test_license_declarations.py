@@ -47,25 +47,32 @@ class DeclarationTests(unittest.TestCase):
                     MODULE.stage_model_notices(fixture,destination)
                 self.assertFalse(destination.exists())
 
-    def test_asn1_impl_uses_actual_texts_at_its_published_source_revision(self):
+    def test_diskann_uses_actual_text_at_its_locked_source_revision(self):
         import json
+
         root = Path(__file__).resolve().parents[2]
         records = json.loads((root / "third_party/licenses/sources.json").read_text(encoding="utf-8"))
-        record = next(row for row in records if (row["name"],row["version"]) == ("asn1-rs-impl","0.2.0"))
-        locked = next(row for row in tomllib.loads((root / "Cargo.lock").read_text(encoding="utf-8"))["package"]
-                      if (row["name"],row["version"]) == ("asn1-rs-impl","0.2.0"))
-        self.assertEqual(record["revision"], "a20e5f7319c896737ad0f2557037817b91ad854f")
-        self.assertEqual(record["revision_basis"]["crate_sha256"], locked["checksum"])
-        self.assertEqual(record["revision_basis"]["path_in_vcs"], "impl")
-        self.assertTrue(record["revision_basis"]["upstream_manifest_matches_published_original"])
+        packages = tomllib.loads((root / "Cargo.lock").read_text(encoding="utf-8"))["package"]
+        identity = ("diskann", "0.59.0")
+        record, = [row for row in records if (row["name"], row["version"]) == identity]
+        locked, = [row for row in packages if (row["name"], row["version"]) == identity]
+        self.assertEqual(locked["source"], "registry+https://github.com/rust-lang/crates.io-index")
+        self.assertEqual(locked["checksum"], "e04719f08c5cdc954cba48e92db4103f1f7f695de6b28fb33f4c0c78e07565e4")
+
+        revision = "c84530e57c0305a2502c35770301ce5667f265f7"
+        digest = "7c77a44a8acd9b41fdc209864a8016b3d430b5d0e09309818d5b7444336df744"
+        self.assertEqual(record["revision"], revision)
+        self.assertEqual(record["repository"], "https://github.com/microsoft/DiskANN")
         self.assertFalse(record["missing_text"])
-        self.assertNotIn("release_disposition", record, "Actual texts must not masquerade as a human declaration exception")
-        directory = root / "third_party/licenses/asn1-rs-impl-0.2.0"
-        self.assertEqual({row["file"] for row in record["files"]}, {"LICENSE-MIT","LICENSE-APACHE"})
-        for item in record["files"]:
-            self.assertEqual(item["url"], f'https://raw.githubusercontent.com/rusticata/asn1-rs/{record["revision"]}/{item["file"]}')
-            self.assertEqual(hashlib.sha256((directory / item["file"]).read_bytes()).hexdigest(), item["sha256"])
-        self.assertIn("Copyright (c) 2017 Pierre Chifflier", (directory / "LICENSE-MIT").read_text())
+        self.assertNotIn("release_disposition", record)
+        self.assertEqual(record["files"], [{
+            "file": "LICENSE.txt",
+            "url": f"https://raw.githubusercontent.com/microsoft/DiskANN/{revision}/LICENSE.txt",
+            "sha256": digest,
+        }])
+        license_text = (root / "third_party/licenses/diskann-0.59.0/LICENSE.txt").read_bytes()
+        self.assertEqual(hashlib.sha256(license_text).hexdigest(), digest)
+        self.assertIn(b"Copyright (c) Microsoft Corporation.", license_text)
 
     def test_original_manifest_is_authenticated_and_tampering_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
