@@ -849,6 +849,7 @@ fn relay_rule(method: &ControlMethod) -> Relay {
         | M::AdminScopeGrant { .. }
         | M::ScopedLogs { .. }
         | M::AgentSettingsApplyOwner { .. }
+        | M::WorkbenchPermissionApply { .. }
         | M::WorkbenchRecordsOwner { .. }
         | M::WorkbenchRecordDisclosure { .. }
         | M::WorkbenchScoring { .. } => Relay::Refuse,

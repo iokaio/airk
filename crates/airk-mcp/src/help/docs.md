@@ -1031,6 +1031,12 @@ The page shows the resumed events or a clear gap and replacement snapshot. Reloa
 title: How do I check whether a Workbench client can enforce permissions?
 words: workbench client, approval request, intended write folder, enforceable read only, unsupported adapter
 
+### Choose the level for this turn
+
+Full access lets the agent edit files and run commands without asking. Before the first launch at that level, read the warning and acknowledge it. You can revoke acknowledgement under Agent profiles. Choose Auto to allow ordinary edits, or Ask before editing to review each offered edit. The composer and console show the effective mode when a client supports a stricter level. Allow sub-agents is a separate choice.
+
+A draft choice applies to this conversation. Save a level for the selected agent to use it for future drafts, or clear its saved level to return to the factory Full access preference. In the console, use `/mode` to inspect the current choice, warning and settings revision.
+
 ### Check the selected client's capability
 
 Inspect the selected executable, effective permission mode and intended folder before sending. An advisory folder describes the intended location. A verified restriction describes the enforced boundary. Ordinary turns may show permission prompts for the active request. Match the request to the correct agent and action before answering.
@@ -1352,6 +1358,12 @@ words: manage agents, check which agent clients are available
 Select **Choose or refresh clients** in the Workbench composer, or run `{{client}} workbench clients`. Check the adapter, version and edit mode. Sign in using the agent CLI's normal profile when its status requires it.
 
 The selected version and verified capability or refusal are visible.
+
+### Manage AIRK skills for an agent
+
+Open Agent profiles, select an agent and review its skill home and shared readers. Choose Install, Update or Remove on a reviewed activity. A locally modified or unmanaged skill needs your attention. Each AIRK stub opens the guide shipped with your installed version. The browser requires a user-started project helper for changes.
+
+Run `airk agents skills list --agent codex` to inspect the same inventory locally. Each change names the agent, the AIRK skill ID and its reviewed revision. A removed or updated skill with a verified prior version also offers a local restore command.
 
 ### Activity instruction
 

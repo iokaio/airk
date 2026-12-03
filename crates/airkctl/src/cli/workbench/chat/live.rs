@@ -2,6 +2,7 @@
 //! The foreground terminal owns the reviewed preview and the human Send.
 
 mod link;
+mod permissions;
 mod project;
 mod scope;
 mod search;
@@ -18,9 +19,10 @@ use crate::{
         WorkbenchBilling, WorkbenchOwnerOutcome as Outcome, WorkbenchOwnerRequest as Request,
         WorkbenchPrepareTurn, WorkbenchSendTurn,
     },
-    workbench::{ConsoleEditMode, ConsoleOptions, HELP_CHAT_SKILL},
+    workbench::{ConsoleOptions, HELP_CHAT_SKILL},
 };
 use airk_core::{
+    agent_assist::settings::workbench_permissions::PermissionReview,
     combined_reads::SelectedScopeObservation,
     index_catalog::QueryProject,
     service::ControlResponse,
@@ -77,7 +79,11 @@ const COMMANDS: &str = concat!(
     "/record <class> <id>  Reopen a saved record\n",
     "/trail [cursor]     Read retained scoped activity\n",
     "/clients            List installed client capabilities\n",
+    "/skills [agent [install|update|remove|restore skill revision]]   Manage personal AIRK skills\n",
     "/client <adapter>   Select a client for subsequent previews\n",
+    "/mode [full|auto|ask|inherit|read-only]   Inspect or change the draft permission\n",
+    "/mode save|clear|revoke   Save the selected level, clear it, or revoke Full access acknowledgement\n",
+    "/mode acknowledge <revision>   Acknowledge the warning shown by /mode\n",
     "/help [topic]       Open canonical Workbench Help\n",
     "/help-chat <question>  Preview a read-only Help chat turn\n",
     "/feedback           Review a public issue before posting\n",
@@ -109,7 +115,8 @@ struct Chat {
     project: QueryProject,
     indexes: Vec<airk_core::index_catalog::IndexId>,
     adapter: String,
-    edit_mode: EditMode,
+    permission: Option<PermissionReview>,
+    read_only: bool,
     allow_subagents: bool,
     pending: BTreeMap<Incarnation, WorkbenchOwnerEvent>,
     children: BTreeMap<Incarnation, WorkbenchChildSnapshot>,
@@ -158,10 +165,6 @@ impl Chat {
                 )
             })?;
         let adapter = options.adapter.unwrap_or_else(|| "claude".into());
-        let edit_mode = options
-            .edit_mode
-            .unwrap_or(ConsoleEditMode::Automatic)
-            .into();
         let destination = Self::client_route(&adapter)?.destination;
         let indexes = if options.index.is_empty() {
             project.default_indexes.clone()
@@ -176,7 +179,9 @@ impl Chat {
         }
         let scope = Scope::open(control, project.id, indexes.clone())?;
         let observed = scope.observe()?;
-        let owner = Owner::open(&scope)?;
+        let mut owner = Owner::open(&scope)?;
+        let (read_only, requested) = permissions::startup(options.edit_mode);
+        let permission = permissions::query(&mut owner, &scope, &adapter, requested).ok();
         Ok(Self {
             owner,
             scope,
@@ -196,7 +201,8 @@ impl Chat {
             project,
             indexes,
             adapter,
-            edit_mode,
+            permission,
+            read_only,
             allow_subagents: false,
             pending: BTreeMap::new(),
             children: BTreeMap::new(),
@@ -356,7 +362,7 @@ impl Chat {
                                     "/preview" | "/draft" | "/context" | "/evidence" | "/history"
                                     | "/skill" | "/help-chat",
                                 ) => "Outgoing preview",
-                                Some("/permission") => "Permissions",
+                                Some("/permission" | "/mode") => "Permissions",
                                 Some("/subagents") => "Sub-agents",
                                 Some("/records" | "/record") => "Records",
                                 Some("/trail") => "Trail",
@@ -412,8 +418,11 @@ impl Chat {
             self.project.id,
             self.working_directory,
             self.adapter,
-            self.edit_mode,
+            self.edit_mode(),
         );
+        if let Some(review) = &self.permission {
+            detail.push_str(&permissions::label(review));
+        }
         for id in &self.indexes {
             use std::fmt::Write;
             let _ = writeln!(detail, "Read index: {id}");
@@ -481,6 +490,7 @@ impl Chat {
                 Ok(())
             }
             "/permission" => self.permission(cx, arg),
+            "/mode" => self.permission_mode(cx, arg),
             "/feedback" if arg.is_empty() => with_feedback_renewal(
                 || self.renew(),
                 || {
@@ -532,6 +542,46 @@ impl Chat {
             )),
             "/help" => console_write(writeln!(cx.io.stderr, "{COMMANDS}\n{}", draft::COMMANDS)),
             "/evidence" => self.evidence(cx, arg),
+            "/skills" => {
+                use airk_core::agent_assist::settings::workbench_permissions::AgentCli;
+                use airk_core::workbench_skills::{SkillAction, SkillChange};
+                let words: Vec<_> = arg.split_whitespace().collect();
+                let agent = AgentCli::parse_id(words.first().copied().unwrap_or(&self.adapter))
+                    .ok_or_else(|| owner_error("usage", "Choose a known agent."))?;
+                let request = match words.as_slice() {
+                    [] | [_] => Request::ReviewSkills { agent },
+                    [_, action, skill, revision] => Request::ChangeSkill(SkillChange {
+                        agent,
+                        skill: (*skill).into(),
+                        expected_revision: (*revision).into(),
+                        action: match *action {
+                            "install" => SkillAction::Install,
+                            "update" => SkillAction::Update,
+                            "remove" => SkillAction::Remove,
+                            "restore" => SkillAction::Restore,
+                            _ => {
+                                return Err(owner_error(
+                                    "usage",
+                                    "Choose install, update, remove or restore.",
+                                ));
+                            }
+                        },
+                    }),
+                    _ => {
+                        return Err(owner_error(
+                            "usage",
+                            "Use /skills <agent> to review its home, skills and revisions.",
+                        ));
+                    }
+                };
+                match self.exchange(request)? {
+                    Outcome::SkillsReviewed { inventory } => show_value(cx, &inventory),
+                    Outcome::SkillRefused { skill_error } => {
+                        Err(crate::agents::skills::error_line(skill_error))
+                    }
+                    _ => Err(owner_lost()),
+                }
+            }
             "/clients" if arg.is_empty() => show_value(cx, &crate::workbench::client_routes()),
             "/client" if !arg.is_empty() => self.select_client(cx, arg),
             "/records" => self.read_records(cx, arg),
@@ -605,6 +655,17 @@ impl Chat {
             ));
         }
         let client = Self::client_route(adapter)?;
+        self.permission = if client.edit_modes.is_empty() {
+            None
+        } else {
+            Some(permissions::query(
+                &mut self.owner,
+                &self.scope,
+                adapter,
+                None,
+            )?)
+        };
+        self.read_only = false;
         self.adapter = client.adapter_id;
         self.draft.destination = client.destination;
         self.allow_subagents = false;
@@ -614,7 +675,9 @@ impl Chat {
     fn child_policy(&mut self, cx: &mut Context, enable: bool) -> Result<(), ErrorLine> {
         if enable
             && (is_help_draft(&self.draft)
-                || self.edit_mode == EditMode::ReadOnly
+                || self
+                    .edit_mode()
+                    .is_none_or(|mode| mode == EditMode::ReadOnly)
                 || !Self::client_route(&self.adapter)?.children_available)
         {
             return Err(owner_error(
@@ -803,7 +866,8 @@ impl Chat {
         let edit_mode = if help {
             EditMode::ReadOnly
         } else {
-            self.edit_mode
+            self.edit_mode().ok_or_else(|| owner_error("workbench_edit_mode_unavailable",
+                "The selected agent has no verified permission level. Check /mode or choose another client."))?
         };
         let allow_subagents = !help && self.allow_subagents;
         if help {
@@ -827,6 +891,10 @@ impl Chat {
             history: History::Fresh,
             turn_kind,
             edit_mode,
+            permission_revision: self
+                .permission
+                .as_ref()
+                .map(|p| p.policy.settings_revision.clone()),
         }));
         let Outcome::TurnPrepared {
             result,
@@ -873,6 +941,17 @@ impl Chat {
     }
 
     fn send(&mut self, cx: &mut Context) -> Result<(), ErrorLine> {
+        if self.edit_mode() == Some(EditMode::FullAccess)
+            && self
+                .permission
+                .as_ref()
+                .is_none_or(|r| !r.policy.full_access_acknowledged)
+        {
+            return Err(owner_error(
+                "workbench_full_access_acknowledgement_required",
+                "Read and acknowledge the Full access warning in /mode before Send.",
+            ));
+        }
         let review = self.review.take().ok_or_else(|| {
             owner_error(
                 "workbench_preview_required",

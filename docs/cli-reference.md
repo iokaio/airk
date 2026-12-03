@@ -19,6 +19,7 @@ Every public `airk` command and subcommand, exactly as `airk <command> --help` p
 - [`airk agents repair`](#airk-agents-repair)
 - [`airk agents sessions`](#airk-agents-sessions)
 - [`airk agents silence`](#airk-agents-silence)
+- [`airk agents skills`](#airk-agents-skills)
 - [`airk arbiter`](#airk-arbiter)
 - [`airk arbiter cancel`](#airk-arbiter-cancel)
 - [`airk arbiter configure`](#airk-arbiter-configure)
@@ -150,6 +151,7 @@ Every public `airk` command and subcommand, exactly as `airk <command> --help` p
 - [`airk settings`](#airk-settings)
 - [`airk settings apply`](#airk-settings-apply)
 - [`airk settings child-limit`](#airk-settings-child-limit)
+- [`airk settings permission`](#airk-settings-permission)
 - [`airk settings project`](#airk-settings-project)
 - [`airk settings show`](#airk-settings-show)
 - [`airk settings tool`](#airk-settings-tool)
@@ -378,6 +380,7 @@ Agent configuration: endpoint, manual, list, connect, repair and remove; agents 
 Usage: airk agents [OPTIONS] <COMMAND>
 
 Commands:
+  skills    Inspect, install, update, remove or restore AIRK activity skills in a personal agent profile
   endpoint  Read the local HTTPS endpoint agents use (URL and TLS issuer); no token is needed (U110)
   manual    Print exact manual setup text for a selected client and file, without editing it
   list      Classify AIRK's entries in agent configuration files; read-only
@@ -862,6 +865,58 @@ Options:
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk agents skills
+
+```text
+Inspect, install, update, remove or restore AIRK activity skills in a personal agent profile
+
+Usage: airk agents skills [OPTIONS] [ACTION]
+
+Arguments:
+  [ACTION]
+          [default: list]
+          [possible values: list, install, update, remove, restore]
+
+Options:
+      --agent <AGENT>
+          Select a personal skill home. List without this option inspects all six
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --skill <SKILL>
+          Stable AIRK skill ID returned by list
+
+      --expected-revision <EXPECTED_REVISION>
+          Match the exact location and ownership reviewed by list
 
       --service-project <SERVICE_PROJECT>
           A registered project binding
@@ -7376,6 +7431,7 @@ Commands:
   show         Show the global settings document and its revision
   project      Read or validate one project setting view
   apply        Apply the revision-checked owner settings request from stdin
+  permission   Review or change a saved agent level or the Full access acknowledgement
   child-limit  Set the limit for child starts per turn on the owner channel
   tool         Enable or disable an on-demand tool that replaces hook output
 
@@ -7471,6 +7527,58 @@ Options:
 
       --accept-caution-for <ACCEPT_CAUTION_FOR>
           Confirm the exact limit above four after reviewing the model use and cost caution
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk settings permission
+
+```text
+Review or change a saved agent level or the Full access acknowledgement
+
+Usage: airk settings permission [OPTIONS] <AGENT> [ACTION]
+
+Arguments:
+  <AGENT>
+
+
+  [ACTION]
+          [default: show]
+          [possible values: show, full-access, automatic, ask-before-editing, clear, acknowledge-full-access, revoke-full-access]
+
+Options:
+      --expected-revision <EXPECTED_REVISION>
+          Current revision from settings permission <agent> show. Required for changes
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --accept-risk
+          I acknowledge that Full access lets the agent edit files and run commands without asking
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
@@ -8523,9 +8631,9 @@ Options:
           Catalog project ID, including its prj_ prefix
 
       --edit-mode <EDIT_MODE>
-          Requested edit mode (default: automatic)
+          Override the selected agent's saved or factory permission for this conversation
 
-          [possible values: automatic, ask-before-editing, read-only]
+          [possible values: full-access, automatic, ask-before-editing, read-only]
 
       --root <ROOT>
           The project folder (default: the current folder)

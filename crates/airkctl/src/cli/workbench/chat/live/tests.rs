@@ -168,7 +168,8 @@ fn console_with_active_turn(
         },
         indexes: Vec::new(),
         adapter: "fixture".into(),
-        edit_mode: EditMode::ReadOnly,
+        permission: None,
+        read_only: true,
         allow_subagents: false,
         pending: BTreeMap::new(),
         children: BTreeMap::new(),
@@ -346,6 +347,62 @@ fn terminal_draft_controls_keep_origin_and_invalidate_only_the_edited_draft() {
     };
     assert_eq!(request.prompt(), "How do I use Workbench Help?");
     assert!(request.history().is_empty() && request.attachment_bytes().is_empty());
+}
+
+#[test]
+fn terminal_and_explicit_cli_full_send_refuse_before_owner_exchange() {
+    use airk_core::agent_assist::settings::workbench_permissions::{
+        AgentCli, AgentPermissionPolicy, PermissionLevel,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let cursor = WorkbenchTurnCursor {
+        owner_id: Incarnation::from_bytes([1; 16]),
+        conversation_id: Incarnation::from_bytes([2; 16]),
+        click_id: Incarnation::from_bytes([3; 16]),
+        sequence: 1,
+    };
+    use clap::Parser;
+    for argv in [
+        vec!["airk", "workbench"],
+        vec!["airk", "workbench", "--edit-mode", "full-access"],
+    ] {
+        let cli = crate::cli::Cli::try_parse_from(argv).unwrap();
+        let crate::cli::Command::Workbench { launch, .. } = cli.command else {
+            panic!("expected workbench")
+        };
+        let requested = launch.edit_mode;
+        let mut chat = console_with_active_turn(root.path(), &cursor, cursor.click_id);
+        chat.active = None;
+        let (read_only, draft) = permissions::startup(requested);
+        chat.read_only = read_only;
+        let policy = AgentPermissionPolicy {
+            agent: AgentCli::Claude,
+            settings_revision: "absent".into(),
+            saved_level: None,
+            full_access_acknowledged: false,
+        };
+        chat.permission = Some(policy.review(draft, &[PermissionLevel::FullAccess]));
+        let mut input = Cursor::new(Vec::new());
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut io = Io {
+            read_attempt: None,
+            stdin: &mut input,
+            stdout: &mut out,
+            stderr: &mut err,
+            full_responses: false,
+            window: None,
+        };
+        let mut cx = Context {
+            output: Output::Json,
+            io: &mut io,
+        };
+        assert_eq!(
+            chat.send(&mut cx).unwrap_err().code,
+            "workbench_full_access_acknowledgement_required"
+        );
+        assert!(chat.active.is_none() && out.is_empty());
+    }
 }
 
 mod passages;

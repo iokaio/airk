@@ -17,10 +17,7 @@ pub(super) const COMMANDS: &str = "/draft <prompt> | show
 /history list|add <entry JSON>|keep <number>|exclude <number>|undo <number>
 /skill list|show|select <name>|base on|off|set <skill JSON>|clear";
 
-const HELP: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../airk-mcp/src/help/docs.md"
-));
+use crate::agents::skills::release_skills;
 
 #[derive(Clone, Default)]
 pub(super) struct DraftEdits {
@@ -229,48 +226,6 @@ fn context(draft: &mut TurnDraft, arg: &str) -> Result<(), ErrorLine> {
 
 fn word(text: &str) -> (&str, &str) {
     text.split_once(' ').unwrap_or((text, ""))
-}
-
-fn release_skills() -> (&'static str, Vec<VisibleSkill>) {
-    let mut base = "";
-    let mut activities = Vec::new();
-    let mut topic_skills = Vec::new();
-    for topic in HELP.split("\n## ").skip(1) {
-        let Some((topic, body)) = topic.split_once('\n') else {
-            continue;
-        };
-        if !topic.starts_with("workbench-") {
-            continue;
-        }
-        for section in body.split("\n### ").skip(1) {
-            let Some((heading, content)) = section.split_once('\n') else {
-                continue;
-            };
-            let Some(text) = content.lines().find(|line| !line.trim().is_empty()) else {
-                continue;
-            };
-            match (topic, heading) {
-                ("workbench-instructions", "Inspect the base instruction") => base = text,
-                ("workbench-activity-skills", name) => activities.push(VisibleSkill {
-                    name: name.into(),
-                    text: text.into(),
-                }),
-                (_, "Activity instruction") => {
-                    let name = topic["workbench-".len()..].replace('-', " ");
-                    let mut chars = name.chars();
-                    if let Some(initial) = chars.next() {
-                        topic_skills.push(VisibleSkill {
-                            name: format!("{}{}", initial.to_ascii_uppercase(), chars.as_str()),
-                            text: text.into(),
-                        });
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    activities.extend(topic_skills);
-    (base, activities)
 }
 
 fn parse<T: DeserializeOwned>(text: &str) -> Result<T, ErrorLine> {

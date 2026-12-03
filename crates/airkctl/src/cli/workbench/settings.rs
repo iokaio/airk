@@ -44,6 +44,64 @@ pub(in crate::cli) fn run(cx: &mut Context, selection: Selection, action: Settin
                 Err(error) => fail(cx, &error),
             }
         }
+        SettingsCommand::Permission {
+            agent,
+            action,
+            expected_revision,
+            accept_risk,
+        } => {
+            use airk_core::agent_assist::settings::workbench_permissions::{
+                FULL_ACCESS_WARNING, PermissionChange, PermissionQuery, PermissionUpdate,
+            };
+            let args = (action.change(), expected_revision);
+            let change = match args {
+                (None, None) if !accept_risk => None,
+                (Some(change), Some(expected_revision)) if !expected_revision.is_empty() => {
+                    if (change == PermissionChange::AcknowledgeFullAccess) != accept_risk {
+                        return usage(
+                            cx,
+                            "Acknowledgement requires --accept-risk. Full access lets the agent edit files and run commands without asking.",
+                        );
+                    }
+                    Some(PermissionUpdate {
+                        action_token: None,
+                        agent,
+                        expected_revision,
+                        change,
+                    })
+                }
+                _ => {
+                    return usage(
+                        cx,
+                        "Use show to read the current revision. Each change requires --expected-revision.",
+                    );
+                }
+            };
+            let control = match control(cx, &selection) {
+                Ok(control) => control,
+                Err(code) => return code,
+            };
+            let result = match change {
+                Some(update) => {
+                    if accept_risk && warn(cx, FULL_ACCESS_WARNING).is_err() {
+                        return ExitClass::Internal.code();
+                    }
+                    crate::workbench::permissions::update(&control, None, update)
+                }
+                None => crate::workbench::permissions::review(
+                    &control,
+                    None,
+                    PermissionQuery { agent, draft: None },
+                ),
+            };
+            match result {
+                Ok(review) => render(cx, &serde_json::json!(review)),
+                Err(code) => fail(
+                    cx,
+                    &crate::contract::ErrorLine::new(ExitClass::Refused, code, false, code),
+                ),
+            }
+        }
         SettingsCommand::ChildLimit {
             limit,
             expected_revision,

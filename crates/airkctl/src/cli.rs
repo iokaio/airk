@@ -314,6 +314,8 @@ struct AdminPage {
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
 enum AgentsCommand {
+    /// Inspect, install, update, remove or restore AIRK activity skills in a personal agent profile.
+    Skills(crate::agents::skills::Command),
     /// Read the local HTTPS endpoint agents use (URL and TLS issuer); no token is needed (U110).
     Endpoint {
         /// The service's control directory (default: --service-runtime-dir, else the installation's).
@@ -1932,6 +1934,7 @@ fn explorer_command(cx: &mut Context, selection: Selection, action: ExplorerComm
 impl AgentsCommand {
     fn runtime_dir(&self) -> Option<PathBuf> {
         match self {
+            AgentsCommand::Skills(_) => None,
             AgentsCommand::Endpoint { runtime_dir }
             | AgentsCommand::Manual { runtime_dir, .. }
             | AgentsCommand::List { runtime_dir, .. }
@@ -2068,6 +2071,9 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
             Ok((project_folders(projects)?, airkctl, user))
         };
     let result = match &action {
+        AgentsCommand::Skills(command) => command.run(&control).map_err(|error| {
+            crate::agents::skills::error_line(crate::agents::skills::failure(error))
+        }),
         AgentsCommand::Endpoint { .. } => crate::agents::endpoint(&control, VERSION),
         AgentsCommand::Manual {
             client,
@@ -3920,10 +3926,14 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
             action.as_ref(),
             crate::workbench::GeneralCommand::Project { .. }
         ),
-        Command::Scoring { .. } => true,
+        Command::Scoring { .. }
+        | Command::Agents {
+            action: AgentsCommand::Skills(_),
+        } => true,
         Command::Settings { action } => matches!(
             action,
             crate::workbench::SettingsCommand::Apply
+                | crate::workbench::SettingsCommand::Permission { .. }
                 | crate::workbench::SettingsCommand::ChildLimit { .. }
                 | crate::workbench::SettingsCommand::Tool { .. }
         ),
