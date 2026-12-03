@@ -809,6 +809,8 @@ command and typed connect recovery projection are served. Older clients can
 ignore the additive field; consumers can report unavailable support without
 attempting an unrecognized command.
 
+`library list` takes `--limit`, `--max-bytes` and `--revision` for a pinned catalog page. An explicit `--after` defaults to the revision in the supplied native cursor. `--all` preserves the original filters and budgets and pins later pages to the first accepted revision. Each line contains the full native response.
+
 `library set-create --index` parses every supplied index identity and refuses
 duplicates before automatic service admission. Invalid local selectors never
 probe or start a service; valid selectors keep the original admission and

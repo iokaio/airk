@@ -86,6 +86,9 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         if (message.type === 'export-catalog') { await this.exportCatalog(message.selected); return; }
         if (message.type === 'service-command') { await vscode.commands.executeCommand('airk.serviceStart'); return; }
         if (message.type === 'feedback') { await this.openFeedback(); return; }
+        if (message.type === 'catalog-watch-status' && this.state.screen === 'indexes') {
+            await this.append(this.native.watchStatus(message.project)); return;
+        }
         if (message.type === 'native') {
             const screen = this.state.screen;
             if (!(MANAGEMENT_OPERATIONS[screen] as readonly string[]).includes(message.operation)) {

@@ -155,6 +155,7 @@ pub struct AdminPlane {
     instance: Incarnation,
     clock: Clock,
     random: Random,
+    split_owner: Arc<dyn Fn() -> Result<Incarnation, AdminCode> + Send + Sync>,
     secrets: Arc<Mutex<Secrets>>,
     native: Arc<Mutex<native::Requests>>,
     native_admission: Option<Arc<dyn Fn() -> Result<(), AdminCode> + Send + Sync>>,
@@ -303,6 +304,7 @@ impl AdminPlane {
             instance,
             clock,
             random,
+            split_owner: Arc::new(mutations::split_owner),
             secrets: Arc::new(Mutex::new(Secrets {
                 sessions: secrets::Sessions::new(instance),
                 active_requests: 0,
@@ -635,7 +637,15 @@ impl AdminPlane {
             .filter(|rule| rule.mode == KeyMode::Generate);
         let key = match generate {
             Some(rule) => {
-                match mutations::generate(&self.dispatch, &self.random, rule, &mut body).await? {
+                match mutations::generate(
+                    &self.dispatch,
+                    &self.random,
+                    &*self.split_owner,
+                    rule,
+                    &mut body,
+                )
+                .await?
+                {
                     Ok(key) => Some(key),
                     Err(refused) => return Ok(native(operation, refused)),
                 }

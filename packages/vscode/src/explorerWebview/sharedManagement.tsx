@@ -2,7 +2,7 @@
 // Shared management presentation runs in the bundled webview. Only the trusted
 // extension host can perform the closed native Admin operation calls.
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
-import { Activity, Agents, IndexLibrary, Logs, Overview, PageVisible, PreparedActions, Recovery, Search, ServiceWorkspace, Storage, Usage, type PageId } from '../../../ui/src/management';
+import { Activity, Agents, IndexLibrary, NativeCatalogExport, Logs, Overview, PageVisible, PreparedActions, Recovery, Search, ServiceWorkspace, Storage, Usage, type PageId } from '../../../ui/src/management';
 import { adoptNativeSession, onSessionChange } from '../../../admin/src/session';
 import { parseEnvelope } from '../../../admin/src/envelope';
 import { createNativeSessionLifetime, type NativeSessionLifetime } from '../../../ui/src/nativeSessionLifetime';
@@ -90,8 +90,15 @@ export function SharedManagement(props: { state: ExplorerViewState; page?: PageI
             <p>Service instance: <code>{owner.session.serviceInstance}</code></p>
             <button type="button" class="secondary" onClick={close}>Close management session</button>
         </details>
-        <ManagementViews key={epoch} page={props.page} active={props.active} target={props.target} onUseScope={props.onUseScope}
-            onActivity={() => props.onPageChange?.('activity')} onLifecycle={close} />
+        <NativeCatalogExport.Provider value={async capture => {
+            if (epoch === undefined || !owner.isOpen()) throw new Error('Catalog management session ended.');
+            const document = await request<string>('admin.catalogExport', { epoch, capture: { ...capture } });
+            if (!owner.isOpen()) throw new Error('Catalog management session ended.');
+            return document;
+        }}>
+            <ManagementViews key={epoch} page={props.page} active={props.active} target={props.target} onUseScope={props.onUseScope}
+                onActivity={() => props.onPageChange?.('activity')} onLifecycle={close} />
+        </NativeCatalogExport.Provider>
     </div>;
 }
 

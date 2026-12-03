@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { JSX } from 'preact';
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { createContext, type JSX } from 'preact';
+import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { WorkbenchExportFormat, WorkbenchExportKind, WorkbenchExportPage, WorkbenchExportRequest, WorkbenchExportSelection } from '../../contracts-gen/i3';
 import { exportRetainedResult } from './api';
 import { currentSession } from './session';
+
+export const NativeCatalogExport = createContext<((request: WorkbenchExportRequest) => Promise<string>) | undefined>(undefined);
 
 type Choice = { id: string; label: string };
 
@@ -22,6 +24,7 @@ export async function retainedExportDocument(project: string | undefined, reques
 export function WorkbenchExportControls(props: {
   project?: string; kind: WorkbenchExportKind; pages: WorkbenchExportPage[]; filter?: string;
 }): JSX.Element {
+  const nativeCatalogExport = useContext(NativeCatalogExport);
   const [choices, showChoices] = useState<Choice[]>();
   const [selected, choose] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState(props.filter ?? '');
@@ -46,7 +49,9 @@ export function WorkbenchExportControls(props: {
         : { mode: 'subset', filter, rows: [...selected] };
       const request: WorkbenchExportRequest = { schema: 'airk.workbench.export-request/1',
         kind: props.kind, format: mode === 'select' ? 'json' : format, selection, pages: props.pages };
-      const text = await retainedExportDocument(props.project, request);
+      const text = session?.kind === 'native' && props.kind === 'catalog' && nativeCatalogExport
+        ? await nativeCatalogExport(request)
+        : await retainedExportDocument(props.project, request);
       if (!current()) return;
       if (mode === 'select') {
         const document = JSON.parse(text) as { pages: { rows: Choice[] }[] };

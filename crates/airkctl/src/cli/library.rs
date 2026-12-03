@@ -40,25 +40,7 @@ use std::path::{Path, PathBuf};
 pub(super) enum LibraryCommand {
     /// One catalog page (or every page with --all): indexes, index sets
     /// (projects), memberships, sources, grants or contexts.
-    List {
-        #[arg(long, default_value = "indexes", value_parser = ["indexes", "projects", "memberships", "sources", "grants", "contexts"])]
-        kind: String,
-        /// Limit memberships or sources to one index (`idx_…`).
-        #[arg(long)]
-        index: Option<String>,
-        /// Limit memberships to one index set (`prj_…`).
-        #[arg(long)]
-        set: Option<String>,
-        /// A continuation cursor a previous page printed (JSON).
-        #[arg(long)]
-        after: Option<String>,
-        /// Follow every continuation at the first page's revision.
-        #[arg(long)]
-        all: bool,
-        /// The service's control directory (default: --service-runtime-dir, else the installation's).
-        #[arg(long)]
-        runtime_dir: Option<PathBuf>,
-    },
+    List(LibraryList),
     /// One catalog entity: an index or an index set.
     Show {
         #[arg(long, conflicts_with = "set", required_unless_present = "set")]
@@ -174,6 +156,36 @@ pub(super) enum LibraryCommand {
     },
 }
 
+#[derive(clap::Args)]
+pub(super) struct LibraryList {
+    #[arg(long, default_value = "indexes", value_parser = ["indexes", "projects", "memberships", "sources", "grants", "contexts"])]
+    kind: String,
+    /// Limit memberships or sources to one index (`idx_…`).
+    #[arg(long)]
+    index: Option<String>,
+    /// Limit memberships to one index set (`prj_…`).
+    #[arg(long)]
+    set: Option<String>,
+    /// A continuation cursor a previous page printed (JSON).
+    #[arg(long)]
+    after: Option<String>,
+    /// Pin the page to this catalog revision (defaults to the continuation's revision).
+    #[arg(long)]
+    revision: Option<u64>,
+    /// Maximum rows returned in one page.
+    #[arg(long, default_value_t = MAX_SELECTION)]
+    limit: usize,
+    /// Maximum serialized bytes in one page.
+    #[arg(long, default_value_t = MAX_PAGE_BYTES)]
+    max_bytes: usize,
+    /// Follow every continuation at the first page's revision.
+    #[arg(long)]
+    all: bool,
+    /// The service's control directory (default: --service-runtime-dir, else the installation's).
+    #[arg(long)]
+    runtime_dir: Option<PathBuf>,
+}
+
 /// Preview, then apply only with --yes; destructive changes need --confirm.
 #[derive(clap::Args)]
 pub(super) struct ApplyArgs {
@@ -234,14 +246,7 @@ fn revision(cx: &mut Context, value: Option<u64>) -> Result<Option<CatalogRevisi
 
 pub(super) fn run(cx: &mut Context, selection: Selection, command: LibraryCommand) -> u8 {
     let result = match command {
-        LibraryCommand::List {
-            kind,
-            index,
-            set,
-            after,
-            all,
-            runtime_dir,
-        } => list(cx, &selection, &kind, index, set, after, all, runtime_dir),
+        LibraryCommand::List(options) => list(cx, &selection, options),
         LibraryCommand::Show {
             index,
             set,
@@ -358,29 +363,31 @@ pub(super) fn run(cx: &mut Context, selection: Selection, command: LibraryComman
     result.unwrap_or_else(|code| code)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn list(
-    cx: &mut Context,
-    selection: &Selection,
-    kind: &str,
-    index: Option<String>,
-    set: Option<String>,
-    after: Option<String>,
-    all: bool,
-    runtime_dir: Option<PathBuf>,
-) -> Result<u8, u8> {
-    let control = control(cx, selection, runtime_dir)?;
-    let kind: CatalogKind = serde_json::from_value(serde_json::Value::String(kind.into()))
+fn list(cx: &mut Context, selection: &Selection, options: LibraryList) -> Result<u8, u8> {
+    let LibraryList {
+        kind,
+        index,
+        set,
+        after,
+        revision: expected_revision,
+        limit,
+        max_bytes,
+        all,
+        runtime_dir,
+    } = options;
+    let kind: CatalogKind = serde_json::from_value(serde_json::Value::String(kind))
         .map_err(|_| usage(cx, "invalid --kind"))?;
     let index_id = parse(cx, "--index", index)?;
     let project_id = parse(cx, "--set", set)?;
-    let mut after = match after {
+    let mut after: Option<CatalogCursor> = match after {
         Some(text) => {
             Some(serde_json::from_str(&text).map_err(|_| usage(cx, "invalid --after cursor"))?)
         }
         None => None,
     };
-    let mut expected = None;
+    let mut expected =
+        revision(cx, expected_revision)?.or_else(|| after.as_ref().map(|cursor| cursor.revision));
+    let control = control(cx, selection, runtime_dir)?;
     loop {
         let method = ControlMethod::CatalogPage {
             request: CatalogPageRequest {
@@ -389,8 +396,8 @@ fn list(
                 project_id,
                 after: after.take(),
                 expected_catalog_revision: expected,
-                limit: MAX_SELECTION,
-                max_bytes: MAX_PAGE_BYTES,
+                limit,
+                max_bytes,
             },
         };
         let response = request(cx, &control, method)?;

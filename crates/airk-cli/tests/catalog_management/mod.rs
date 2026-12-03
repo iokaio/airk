@@ -1,0 +1,511 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Management reads through the authenticated browser route, framed editor session and operator CLI.
+mod actions;
+mod journey;
+mod snapshot;
+use super::{admin_bearer, admin_url, bookmark_port, common, exchange, http_request};
+use airk_core::{
+    identity::Incarnation,
+    native_admin::{NativeAdminAssembly, NativeAdminChunk},
+};
+use airkctl::contract::{I2_CONTRACT, MAX_RESPONSE_FRAME_BYTES, SESSION_PROTOCOL};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::{
+    net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
+    path::Path,
+    time::Duration,
+};
+
+struct Editor {
+    stream: TcpStream,
+    next: u64,
+    worker: Option<std::thread::JoinHandle<u8>>,
+}
+
+impl Editor {
+    fn open(control: &Path) -> Result<Self> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let stream = TcpStream::connect(listener.local_addr()?)?;
+        stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+        stream.set_write_timeout(Some(Duration::from_secs(30)))?;
+        let (writer, _) = listener.accept()?;
+        let reader = writer.try_clone()?;
+        let mut options =
+            airkctl::cli::session::Options::new(env!("CARGO_PKG_VERSION"), "0".repeat(64));
+        options.control_root = Some(control.to_owned());
+        options.capabilities = vec!["admin-management/1".into()];
+        let worker = std::thread::spawn(move || {
+            airkctl::cli::session::serve_streams(reader, writer, options)
+        });
+        let mut editor = Self {
+            stream,
+            next: 1,
+            worker: Some(worker),
+        };
+        let (_, hello) = editor.frame(json!({"hello":{"protocol":SESSION_PROTOCOL,
+            "client":{"name":"catalog-management","version":"1"},"i2_contracts":[I2_CONTRACT]}}))?;
+        ensure!(hello["status"] == "hello", "editor hello: {hello}");
+        Ok(editor)
+    }
+
+    fn frame(&mut self, request: Value) -> Result<(Incarnation, Value)> {
+        let id = Incarnation::from_bytes(u128::from(self.next).to_be_bytes());
+        self.next += 1;
+        airk_ipc::frame::write_frame(&mut self.stream, &json!({"id":id,"request":request}))?;
+        let reply: Value =
+            airk_ipc::frame::read_frame_limited(&mut self.stream, MAX_RESPONSE_FRAME_BYTES)?
+                .context("editor session ended before reply")?;
+        ensure!(reply["id"] == json!(id), "crossed response");
+        Ok((id, reply["outcome"].clone()))
+    }
+
+    fn call(&mut self, op: &str, input: &Value) -> Result<(u16, Value)> {
+        let (target, mut response) =
+            self.frame(json!({"admin_call":{"operation":op,"body":input,"deadline_ms":20000}}))?;
+        let mut assembly = NativeAdminAssembly::default();
+        loop {
+            ensure!(
+                response["status"] == "admin_chunk",
+                "editor response to {op}: {response}"
+            );
+            let chunk: NativeAdminChunk = serde_json::from_value(response["chunk"].clone())?;
+            let offset = chunk.validate()?;
+            if let Some(envelope) = assembly.push(&chunk)? {
+                return Ok((chunk.http_status, envelope));
+            }
+            (_, response) = self.frame(json!({"admin_read":{"target":target,"offset":offset}}))?;
+        }
+    }
+}
+impl Drop for Editor {
+    fn drop(&mut self) {
+        let _ = self.stream.shutdown(Shutdown::Both);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn cli(control: &Path, argv: &[&str], input: &Value) -> Result<(u8, Vec<Value>)> {
+    let bytes = serde_json::to_vec(input)?;
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let mut io = airkctl::cli::Io {
+        read_attempt: None,
+        stdin: &mut bytes.as_slice(),
+        stdout: &mut out,
+        stderr: &mut err,
+        full_responses: false,
+        window: None,
+    };
+    let args = [
+        "airkctl",
+        "--output",
+        "json",
+        "--service-runtime-dir",
+        control.to_str().context("control path")?,
+    ]
+    .into_iter()
+    .chain(argv.iter().copied())
+    .map(std::ffi::OsString::from)
+    .collect();
+    let code = airkctl::cli::run(args, &mut io);
+    let records = serde_json::Deserializer::from_slice(&out)
+        .into_iter::<Value>()
+        .collect::<Result<Vec<_>, _>>()?;
+    if code == 0 {
+        ensure!(
+            err.is_empty(),
+            "CLI stderr: {}",
+            String::from_utf8_lossy(&err)
+        );
+    }
+    Ok((code, records))
+}
+
+struct Catalog<'a> {
+    control: &'a Path,
+    port: u16,
+    bearer: String,
+    editor: Editor,
+}
+
+impl Catalog<'_> {
+    fn browser(&self, operation: &str, body: &Value) -> Result<(u16, Value)> {
+        let host = format!("127.0.0.1:{}", self.port);
+        let reply = exchange(
+            self.port,
+            http_request(
+                "POST",
+                &format!("/admin/api/v1/call/{operation}"),
+                &[
+                    ("Host", &host),
+                    ("Origin", &format!("http://{host}")),
+                    ("Sec-Fetch-Site", "same-origin"),
+                    ("Authorization", &self.bearer),
+                    ("X-AIRK-Request", "1"),
+                    ("Content-Type", "application/json"),
+                ],
+                &body.to_string(),
+            ),
+        )?;
+        Ok((reply.status, serde_json::from_slice(&reply.body)?))
+    }
+
+    fn both(&mut self, operation: &str, body: &Value) -> Result<(u16, Value)> {
+        let browser = self.browser(operation, body)?;
+        let editor = self.editor.call(operation, body)?;
+        ensure!(
+            browser == editor,
+            "complete {operation} responses differ for {body}: {browser:?} {editor:?}"
+        );
+        Ok(browser)
+    }
+
+    fn create_set_and_recover(&mut self) -> Result<()> {
+        let (_, start) = self.both("catalog.page", &json!({"catalog_page":{"request":{"kind":"projects",
+            "index_id":null,"project_id":null,"after":null,"expected_catalog_revision":null,"limit":32,"max_bytes":49152}}}))?;
+        let id = "prj_12341234123412341234123412341234";
+        let request = json!({"expected_catalog_revision":start["result"]["page"]["revision"],
+            "operation":{"operation":"create_project","id":id,"name":"Catalog parity set"}});
+        let (status, preview) = self.browser(
+            "catalog.preview",
+            &json!({"catalog_preview":{"request":request}}),
+        )?;
+        ensure!(
+            status == 200 && preview["review"].is_string(),
+            "create set review: {preview}"
+        );
+        let (status, applied) = self.browser("catalog.apply", &json!({"review":preview["review"],
+            "method":{"catalog_apply":{"request":request,"preview_digest":preview["result"]["preview_digest"]}}}))?;
+        ensure!(
+            status == 200 && applied["result"]["status"] == "catalog_applied",
+            "set apply: {applied}"
+        );
+        let (status, receipt) = self.browser(
+            "catalog.receipt",
+            &json!({"review":preview["review"],"method":{"catalog_receipt":{}}}),
+        )?;
+        ensure!(
+            status == 200 && !receipt["result"]["receipt"].is_null(),
+            "original set receipt: {receipt}"
+        );
+        ensure!(
+            applied["result"]["receipt"] == receipt["result"]["receipt"],
+            "original receipt changed"
+        );
+        let (status, detail) = self.both(
+            "catalog.detail",
+            &json!({"catalog_detail":{
+            "entity":{"kind":"project","id":id},"expected_catalog_revision":null}}),
+        )?;
+        let (code, rows) = cli(
+            self.control,
+            &["library", "show", "--set", id],
+            &Value::Null,
+        )?;
+        ensure!(
+            status == 200 && code == 0 && rows == [detail["result"].clone()],
+            "set detail: {detail} {rows:?}"
+        );
+        ensure!(detail["result"]["detail"]["item"]["value"]["name"] == "Catalog parity set");
+        Ok(())
+    }
+
+    fn catalog_pages(&mut self) -> Result<()> {
+        let mut input = json!({"catalog_page":{"request":{"kind":"indexes","index_id":null,"project_id":null,
+            "after":null,"expected_catalog_revision":null,"limit":1,"max_bytes":49152}}});
+        let mut pages = Vec::new();
+        for _ in 0..2 {
+            let (status, envelope) = self.both("catalog.page", &input)?;
+            ensure!(status == 200, "catalog.page: {envelope}");
+            let result = &envelope["result"];
+            ensure!(
+                result["page"]["items"].as_array().map(Vec::len) == Some(1),
+                "expected one index: {result}"
+            );
+            let (code, rpc) = cli(self.control, &["service", "rpc", "--stdin"], &input)?;
+            ensure!(
+                code == 0 && rpc == [result.clone()],
+                "service rpc page differs: {rpc:?}"
+            );
+            let mut argv = vec!["library", "list", "--kind", "indexes", "--limit", "1"];
+            let cursor = input["catalog_page"]["request"]["after"].to_string();
+            if cursor != "null" {
+                argv.extend(["--after", &cursor]);
+            }
+            let (code, rows) = cli(self.control, &argv, &Value::Null)?;
+            ensure!(
+                code == 0 && rows == [result.clone()],
+                "named library page differs: {rows:?}"
+            );
+            pages.push(result.clone());
+            input["catalog_page"]["request"]["after"] = result["page"]["continuation"].clone();
+            input["catalog_page"]["request"]["expected_catalog_revision"] =
+                result["page"]["revision"].clone();
+        }
+        ensure!(
+            !pages[0]["page"]["continuation"].is_null()
+                && pages[1]["page"]["continuation"].is_null()
+        );
+        let (code, all) = cli(
+            self.control,
+            &["library", "list", "--limit", "1", "--all"],
+            &Value::Null,
+        )?;
+        ensure!(code == 0 && all == pages, "all pages differ");
+        let revision = pages[0]["page"]["revision"]
+            .as_u64()
+            .context("catalog revision")?;
+        input["catalog_page"]["request"]["expected_catalog_revision"] = json!(revision - 1);
+        let (status, refused) = self.both("catalog.page", &input)?;
+        ensure!(
+            status >= 400 && refused["ok"] == false,
+            "stale catalog accepted: {refused}"
+        );
+        let (code, rows) = cli(
+            self.control,
+            &[
+                "library",
+                "list",
+                "--limit",
+                "1",
+                "--revision",
+                &(revision - 1).to_string(),
+            ],
+            &Value::Null,
+        )?;
+        ensure!(
+            code != 0 && refused["error"]["native"] == rows[0],
+            "stale refusal differs: {refused} {rows:?}"
+        );
+        Ok(())
+    }
+}
+
+#[test]
+fn catalog_pages_and_project_settings_match_http_framed_editor_and_cli() -> Result<()> {
+    let source = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    let extra = tempfile::tempdir()?;
+    let new_root = tempfile::tempdir()?;
+    let browser_setup = tempfile::tempdir()?;
+    std::fs::create_dir(browser_setup.path().join("source"))?;
+    std::fs::create_dir(browser_setup.path().join("data"))?;
+    std::fs::create_dir(browser_setup.path().join("additional"))?;
+    let browse_root = tempfile::tempdir()?;
+    let new_data = tempfile::tempdir()?;
+    let second_source = tempfile::tempdir()?;
+    let second_data = tempfile::tempdir()?;
+    std::fs::write(
+        source.path().join("operator.md"),
+        "Catalog fixture evidence.\n",
+    )?;
+    std::fs::write(
+        source.path().join("remainder.md"),
+        "Evidence retained by the original index.\n",
+    )?;
+    let service = common::Service::reviewed(source.path(), data.path(), "catalog-primary");
+    let result = (|| -> Result<()> {
+        let secondary = service.additional_project(
+            second_source.path(),
+            second_data.path(),
+            "catalog-secondary",
+        )?;
+        let (code, url, err) = admin_url(&service.control);
+        ensure!(code == 0 && err.is_empty(), "fixture Admin URL: {err}");
+        let mut catalog = Catalog {
+            control: &service.control,
+            port: bookmark_port(&url),
+            bearer: admin_bearer(&service)?,
+            editor: Editor::open(&service.control)?,
+        };
+        catalog.catalog_pages()?;
+        catalog.create_set_and_recover()?;
+        service.settle_reviewed_index(
+            source.path(),
+            data.path(),
+            std::time::Instant::now() + Duration::from_secs(120),
+        )?;
+        if let Some(cli) = std::env::var_os("AIRK_TEST_CATALOG_UI_CLI") {
+            journey::run(
+                &catalog,
+                &service,
+                Path::new(&cli),
+                journey::View::Management(browser_setup.path()),
+            )?;
+        }
+        let binding = service.project.binding.to_string();
+        snapshot::retained(
+            &mut catalog,
+            &service,
+            snapshot::Read::Health,
+            json!("health"),
+        )?;
+        snapshot::retained(
+            &mut catalog,
+            &service,
+            snapshot::Read::Workers,
+            json!({"workers":{"projects":[binding,secondary.binding]}}),
+        )?;
+        for project in [service.project.binding, secondary.binding] {
+            snapshot::retained(
+                &mut catalog,
+                &service,
+                snapshot::Read::Progress,
+                json!({"progress":{"project":project}}),
+            )?;
+        }
+        for view in [
+            "extraction_policy",
+            "vector_selection",
+            "vector_status",
+            "roots",
+            "scan_limits",
+            "quota_policy",
+            "quota_status",
+        ] {
+            let input =
+                json!({"usage_document":{"project":binding,"read":{"settings":{"view":view}}}});
+            if view == "quota_status" {
+                snapshot::retained(&mut catalog, &service, snapshot::Read::Quota, input)?;
+                continue;
+            }
+            let (status, envelope) = catalog.both("usage.document", &input)?;
+            ensure!(status == 200, "settings {view}: {envelope}");
+            let (code, named) = cli(
+                &service.control,
+                &["--service-project", &binding, "settings", view],
+                &Value::Null,
+            )?;
+            ensure!(
+                code == 0 && named == [envelope["result"]["document"].clone()],
+                "settings CLI differs for {view}: {named:?} {envelope}"
+            );
+        }
+        std::fs::write(extra.path().join("additional.md"), "Independent source.\n")?;
+        catalog.before_setup(browse_root.path())?;
+        catalog.source_changes(&service, extra.path())?;
+        catalog.index_setup(new_root.path(), new_data.path())?;
+        Ok(())
+    })();
+    service.shutdown_reviewed()?;
+    result
+}
+
+#[test]
+#[ignore = "requires the sealed management-parity export bundle and independent headless client"]
+fn catalog_exports_after_reload_and_source_movement() -> Result<()> {
+    let cli =
+        std::env::var_os("AIRK_TEST_CATALOG_UI_CLI").context("isolated operator CLI required")?;
+    let source = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    let extra = tempfile::tempdir()?;
+    std::fs::write(
+        source.path().join("original.md"),
+        "Two-page catalog export fixture.\n",
+    )?;
+    std::fs::write(extra.path().join("extra.md"), "Source movement.\n")?;
+    let service = common::Service::reviewed(source.path(), data.path(), "catalog-export");
+    let result = (|| -> Result<()> {
+        for n in 0..33 {
+            let name = format!("Export {} {n:02}", if n % 5 == 0 { "keep" } else { "set" });
+            let (code, rows) = self::cli(
+                &service.control,
+                &["library", "set-create", "--name", &name, "--yes"],
+                &Value::Null,
+            )?;
+            ensure!(
+                code == 0 && rows.iter().any(|row| row["status"] == "catalog_applied"),
+                "fixture set creation failed at {n}"
+            );
+        }
+        let (code, url, err) = admin_url(&service.control);
+        ensure!(code == 0 && err.is_empty(), "fixture Admin URL: {err}");
+        let mut catalog = Catalog {
+            control: &service.control,
+            port: bookmark_port(&url),
+            bearer: admin_bearer(&service)?,
+            editor: Editor::open(&service.control)?,
+        };
+        service.settle_reviewed_index(
+            source.path(),
+            data.path(),
+            std::time::Instant::now() + Duration::from_secs(120),
+        )?;
+        let revision = catalog
+            .revision()?
+            .as_u64()
+            .context("catalog revision before movement")?;
+        journey::run(
+            &catalog,
+            &service,
+            Path::new(&cli),
+            journey::View::Exports(revision),
+        )?;
+        catalog.source_changes(&service, extra.path())?;
+        let moved = catalog
+            .revision()?
+            .as_u64()
+            .context("catalog revision after movement")?;
+        ensure!(
+            moved > revision,
+            "fixture source movement left catalog revision unchanged"
+        );
+        journey::run(
+            &catalog,
+            &service,
+            Path::new(&cli),
+            journey::View::Exports(moved),
+        )
+    })();
+    service.shutdown_reviewed()?;
+    result
+}
+
+#[test]
+fn split_review_and_original_recovery_receipt() -> Result<()> {
+    let browser_cli = if std::env::var_os("AIRK_TEST_CATALOG_CLIENT_PORT").is_some() {
+        Some(
+            std::env::var_os("AIRK_TEST_CATALOG_UI_CLI")
+                .context("rendered recovery requires the CLI image")?,
+        )
+    } else {
+        None
+    };
+    let source = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    let destination = tempfile::tempdir()?;
+    std::fs::write(
+        source.path().join("operator.md"),
+        "Evidence selected for the split.\n",
+    )?;
+    std::fs::write(
+        source.path().join("remainder.md"),
+        "Evidence retained in the original.\n",
+    )?;
+    let service = common::Service::reviewed(source.path(), data.path(), "catalog-split-original");
+    let result = (|| {
+        service.settle_reviewed_index(
+            source.path(),
+            data.path(),
+            std::time::Instant::now() + Duration::from_secs(120),
+        )?;
+        let (code, url, err) = admin_url(&service.control);
+        ensure!(code == 0 && err.is_empty(), "fixture Admin URL: {err}");
+        let mut catalog = Catalog {
+            control: &service.control,
+            port: bookmark_port(&url),
+            bearer: admin_bearer(&service)?,
+            editor: Editor::open(&service.control)?,
+        };
+        actions::wait_for_jobs(&service)?;
+        catalog.split_and_recover(
+            &service,
+            &destination.path().join("split-data"),
+            browser_cli.as_ref().map(Path::new),
+        )
+    })();
+    service.shutdown_reviewed()?;
+    result
+}

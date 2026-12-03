@@ -30,10 +30,12 @@ import {
 import { browse, FolderPicker, joinPath } from './folderPicker';
 import { dataLocationOf, dataRootChoice } from './dataRootDefault';
 import { ProgressPanel } from './progress';
+import { CatalogProjectSettings, SetupModelCatalog } from './CatalogProjectSettings';
+import { CatalogObservation, useCatalogCall, useObservedInput } from './CatalogObservation';
 import { PageVisible } from './pageVisibility';
 import { ConcurrencyNote, useQueryConcurrency } from './concurrencyNote';
 import { concurrencyNote, setSizeAfterAdd } from './scopeConcurrency';
-import { Confirm, Field, JsonBlock, Outcome, Panel, resultOf, Text, useCall, type CallState } from './render';
+import { Confirm, Field, Outcome, Panel, resultOf, Text, useCall, type CallState } from './render';
 
 // ---------------------------------------------------------------------------
 // Result helpers. Native results are read defensively and always also shown
@@ -261,8 +263,7 @@ function CatalogList(props: {
     changed: () => changed(value => value + 1) });
   const catalogRequests = model.current;
   const context = catalogRequests.bind({ kind: props.kind, ...filter, reload: props.reload, session: currentSession() });
-  const { items, cursor, header, pages, capturedPages, problem, callCurrent } = catalogRequests.view(context);
-  const retainedContinuation = pages.at(-1)?.continuation ?? null;
+  const { items, cursor, header, capturedPages, problem, callCurrent } = catalogRequests.view(context);
   const exportPages = useMemo(() => capturedPages.map(page => ({ request: page.input, response: page.output })), [capturedPages]);
   const [query, setQuery] = useState('');
   const searchable = props.kind === 'indexes' || props.kind === 'projects';
@@ -310,25 +311,7 @@ function CatalogList(props: {
         <summary>Last page (complete result)</summary>
         <Outcome state={visibleState} />
       </details>
-      {currentSession()?.kind === 'browser'
-        ? exportPages.length ? <WorkbenchExportControls kind="catalog" pages={exportPages} filter={query} /> : null
-        : <>
-        {pages.length > 0 ? (
-          <details>
-            <summary>Export loaded catalog pages</summary>
-            <JsonBlock name={`airk-catalog-${props.kind}.json`} markdownHeading="AIRK catalog pages"
-              value={{ selection: 'loaded_pages', complete: retainedContinuation === null, continuation: retainedContinuation, catalog: header, pages }} />
-          </details>
-        ) : null}
-        {needle && searchable && pages.length > 0 ? (
-          <details>
-            <summary>Export filtered catalog rows</summary>
-            <JsonBlock name={`airk-catalog-${props.kind}-filtered.json`} markdownHeading="AIRK filtered catalog rows"
-              value={{ selection: 'filtered_loaded_rows', complete: false, continuation: retainedContinuation, catalog: header, filter: query,
-                omitted_loaded_rows: items.length - shown.length, page_requests: pages.map(page => page.input), rows: shown }} />
-          </details>
-        ) : null}
-          </>}
+      {exportPages.length > 0 && <WorkbenchExportControls kind="catalog" pages={exportPages} filter={query} />}
     </div>
   );
 }
@@ -423,6 +406,7 @@ type GeneratedCustody = {
   result: CallState;
   receipt: CallState;
   receiptOwner: unknown;
+  receiptInput?: unknown;
   receiptTicket: number;
 };
 
@@ -440,6 +424,7 @@ function useGeneratedReceipt(operation: Operation, receiptOperation: Operation, 
     if (!observed || observed.state !== 'known' || observed.pending) return;
     custody.held = { ...original, unresolved: false };
     custody.receipt = { phase: 'done', operation, result: observed.result, at: Date.now() };
+    custody.receiptInput = undefined;
     custody.receiptOwner = original.method;
     publishCustody(cell);
   }), [cell, session]);
@@ -476,10 +461,18 @@ function useGeneratedReceipt(operation: Operation, receiptOperation: Operation, 
     const ticket = ++custody.receiptTicket;
     custody.receipt = { phase: 'pending', operation: receiptOperation };
     publishCustody(cell);
-    const result = original.prepared ? await recoverPreparedResult(original.prepared)
-      : await read(receiptOperation, reviewedCall(original.receiptMethod, original.review));
+    let sentOperation = receiptOperation;
+    let sentInput: unknown;
+    let result: CallResult;
+    if (original.prepared) {
+      result = await recoverPreparedResult(original.prepared, (op, request) => { sentOperation = op; sentInput = request; });
+    } else {
+      sentInput = reviewedCall(original.receiptMethod, original.review);
+      result = await read(receiptOperation, sentInput);
+    }
     if (session !== currentSession() || ticket !== custody.receiptTicket || custody.held?.method !== original.method) return;
-    custody.receipt = { phase: 'done', operation: receiptOperation, result, at: Date.now() };
+    custody.receipt = { phase: 'done', operation: sentOperation, result, at: Date.now() };
+    custody.receiptInput = sentInput;
     custody.receiptOwner = original.method;
     if (custody.held === original && (original.prepared ? !isUnknownOutcome(result)
       : receiptAcknowledges(result, operation, original.method))) {
@@ -490,7 +483,7 @@ function useGeneratedReceipt(operation: Operation, receiptOperation: Operation, 
   // With no held caption, preserve standalone receipt errors. Once an intent
   // is held, show only receipts observed for that same immutable method.
   const visibleReceipt = (held === null || custody.receiptOwner === held.method) && session === currentSession();
-  return { held, visibleReceipt, result: custody.result, receiptState: custody.receipt,
+  return { held, visibleReceipt, result: custody.result, receiptState: custody.receipt, receiptInput: custody.receiptInput,
     locked: custody.sending !== null || held?.unresolved === true, generate, receipt };
 }
 
@@ -2001,7 +1994,7 @@ function SplitApply(props: {
   onApplied: () => void;
 }): JSX.Element {
   const [apply, runApply] = useCall();
-  const [receipt, runReceipt] = useCall();
+  const [receipt, runReceipt, receiptInput] = useCatalogCall();
   const go = async (): Promise<void> => {
     const result = await runApply(
       OPS.catalogSplitApply,
@@ -2026,14 +2019,16 @@ function SplitApply(props: {
       </div>
       <Outcome state={receipt} receiptOnly />
       <ReceiptHint state={receipt} />
+      <CatalogObservation state={receipt} input={receiptInput} label="Original split receipt" />
     </div>
   );
 }
 
 function SplitStatus(): JSX.Element {
-  const [status, runStatus] = useCall();
+  const [status, callStatus] = useCall();
   const [recover, runRecover] = useCall();
   const [recoveryReceipt, runRecoveryReceipt] = useCall();
+  const [runStatus, statusInput] = useObservedInput(callStatus);
   const [operationId, setOperationId] = useState('');
   const [requestDigest, setRequestDigest] = useState('');
   const [receiptDigest, setReceiptDigest] = useState('');
@@ -2084,6 +2079,7 @@ function SplitStatus(): JSX.Element {
         </button>
       </div>
       <Outcome state={status} />
+      <CatalogObservation state={status} input={statusInput} label="Current split status" />
       <div class="row">
         <Field
           label="Request digest"
@@ -2134,6 +2130,8 @@ function SplitStatus(): JSX.Element {
       <Outcome state={shownRecover} />
       <Outcome state={shownReceipt} receiptOnly />
       <ReceiptHint state={shownReceipt} />
+      {generated.held && <CatalogObservation state={shownReceipt} label="Original split recovery receipt"
+        input={generated.receiptInput} />}
     </>
   );
 }
@@ -2228,6 +2226,7 @@ function IndexDetail(props: {
                 </PageVisible.Provider>
               </section>
               <section hidden={section !== 'settings'}>
+                <CatalogProjectSettings key={props.id + ':' + text(rec(index.backing)?.binding)} project={text(rec(index.backing)?.binding)} />
                 <h3>Rename</h3>
                 <div class="row">
                   <Field label="New name" wide value={newName} onInput={setNewName} />
@@ -2355,6 +2354,7 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
       </div>
       <div hidden={view !== 'create'}>
       <Panel title="Set up an index">
+        <SetupModelCatalog />
         <SetupIndex
           revision={revision}
           root={props.params.get('root')}

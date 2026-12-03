@@ -10,6 +10,12 @@ export const OPS = {
   indexesList: 'indexes.list',
   indexesPause: 'indexes.pause',
   indexesProgress: 'indexes.progress',
+  indexesInspect: 'indexes.inspect',
+  indexesWatch: 'indexes.watch',
+  indexesPrepareConfiguration: 'indexes.prepare_configuration',
+  indexesConfigure: 'indexes.configure',
+  jobsEnqueue: 'jobs.enqueue',
+  modelsCatalog: 'models.catalog',
   catalogPage: 'catalog.page',
   catalogDetail: 'catalog.detail',
   catalogPreview: 'catalog.preview',
@@ -70,6 +76,14 @@ export const OPS = {
   searchSelectScope: 'search.select_scope',
   searchCall: 'search.call',
 } as const;
+
+export const PROJECT_SETTING_VIEWS = [
+    'extraction_policy', 'vector_selection', 'vector_status', 'roots', 'scan_limits', 'quota_policy', 'quota_status',
+] as const;
+
+export function projectSettingsBody(project: string, view: typeof PROJECT_SETTING_VIEWS[number]) {
+    return { usage_document: { project, read: { settings: { view } } } };
+}
 
 export type Operation = (typeof OPS)[keyof typeof OPS];
 

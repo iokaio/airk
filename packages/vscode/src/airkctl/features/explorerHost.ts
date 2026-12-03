@@ -34,6 +34,8 @@ import { commandOutcome, LiveStatus, liveRow, LOGS_ARGV, usageArgv, workActionAr
 import { SESSIONS_ARGV } from '../../agentFacts';
 import { createUiPilotReader } from '../../uiPilotHost';
 import { AdminUiHost } from '../../adminUiHost';
+import { nativeExportDocument } from '../../workbench/export';
+import type { WorkbenchExportRequest } from '../../generated/i3';
 import type { AdminUiContext } from '../../adminUiContract';
 import type { PilotViewContext } from '../../uiPilotContract';
 
@@ -365,6 +367,14 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
     pilotIdentity(): object { return this.pilotSession; }
     adminManagementIdentity(): object { return this.adminSession; }
     revokeAdminManagement(): Promise<void> { return this.sharedManagement?.close() ?? Promise.resolve(); }
+    catalogExport(capture: Record<string, unknown>): Promise<string> {
+        if (this.airkctl.state.kind !== 'ready' || !this.workspaceTrusted() || !this.nativeExecutionEnabled())
+            throw new Error('Native catalog export requires a trusted, connected window.');
+        if (capture.schema !== 'airk.workbench.export-request/1' || capture.kind !== 'catalog')
+            throw new Error('Expected a retained catalog export.');
+        // The native decoder validates the complete request before projecting the supplied pages.
+        return nativeExportDocument(this.airkctl, capture as unknown as WorkbenchExportRequest);
+    }
     adminManagement(input: unknown, view: () => Pick<AdminUiContext, 'epoch' | 'ready'>, onStatus?: (status: number) => void): Promise<unknown> {
         this.sharedManagement ??= new AdminUiHost(this.airkctl.session);
         return this.sharedManagement.request(input, () => ({ ...view(), ready: view().ready && this.airkctl.state.kind === 'ready',

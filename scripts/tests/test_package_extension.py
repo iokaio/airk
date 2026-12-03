@@ -84,13 +84,14 @@ class VsixContracts(unittest.TestCase):
         self.assertIn("out/workbench/export.js", package.update_inventory_paths())
         self.assertIsNotNone(package.LOADER_NAME.fullmatch("out/workbench/export.js"))
         self.assertIsNone(package.LOADER_NAME.fullmatch("out/workbench/extra.js"))
-        for name in ("out/management/index.js", "out/management/panel.js", "out/management/contracts.js",
+        for name in ("out/management/catalog.js", "out/management/index.js", "out/management/panel.js", "out/management/contracts.js",
                      "out/management/native.js", "out/management/helpPanel.js", "out/management/webview.js",
                      "out/management/serviceWebview.js", "out/management/serviceRequestPage.js"):
             self.assertIn(name[4:], package.MODULES)
             self.assertIsNotNone(package.LOADER_NAME.fullmatch(name))
         self.assertIsNone(package.LOADER_NAME.fullmatch("out/management/extra.js"))
         for importer, request, module in [
+            ("management/native.js", "./catalog", "management/catalog.js"),
             ("management/webview.js", "./serviceWebview", "management/serviceWebview.js"),
             ("management/serviceWebview.js", "./serviceRequestPage", "management/serviceRequestPage.js"),
         ]:
@@ -266,7 +267,7 @@ class VsixContracts(unittest.TestCase):
                              "out/workbench/evidencePanel.js", "out/workbench/evidenceReads.js",
                              "out/workbench/evidenceWebview.js", "out/workbench/export.js",
                              "out/management/impact/impact.js",
-                             "out/management/index.js", "out/management/panel.js", "out/management/contracts.js",
+                             "out/management/catalog.js", "out/management/index.js", "out/management/panel.js", "out/management/contracts.js",
                              "out/management/native.js", "out/management/helpPanel.js", "out/management/webview.js",
                              "out/management/serviceWebview.js", "out/management/serviceRequestPage.js"):
                     file = root / name

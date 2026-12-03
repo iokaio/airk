@@ -1682,6 +1682,9 @@ fn r04_recovery_plane(
     script: Vec<Option<ControlResponse>>,
 ) -> (AdminPlane, Arc<Mutex<Vec<Value>>>, Arc<AtomicU64>) {
     let (mut plane, sent, _) = scripted_plane(script);
+    // R04's saved recovery records belong to its deterministic fixture caller.
+    let identity_source = plane.random.clone();
+    plane.split_owner = Arc::new(move || mutations::identity(&identity_source));
     let clock = Arc::new(AtomicU64::new(0));
     let observed = clock.clone();
     plane.clock = Arc::new(move || observed.load(Ordering::SeqCst));

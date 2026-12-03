@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Real loopback Admin admission and native owner parity on an isolated service.
+mod catalog_management;
 mod common;
 use airk_core::{
     service::{ControlMethod, ControlResponse, ToolResponseMode, ToolSelection},

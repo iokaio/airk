@@ -66,7 +66,7 @@ test('actual outer Explorer preserves draft nodes and pending outcomes through s
     await browser.evaluate(`[...document.querySelectorAll('[aria-label="Index library views"] button')].find(button=>button.textContent==='Create an index').click()`);
     await browser.observed(`[...document.querySelectorAll('h2')].some(h=>h.textContent==='Set up an index'&&h.getClientRects().length)`);
     await browser.evaluate(`{window.holdBrowse=true;const panel=[...document.querySelectorAll('.panel')].find(p=>p.querySelector('h2')?.textContent==='Set up an index');const primary=[...panel.querySelectorAll('label')].find(label=>label.textContent.includes('Primary root')).querySelector('input');primary.value='C:/original/missing';primary.dispatchEvent(new Event('input',{bubbles:true}));}`);
-    await browser.evaluate(`[...document.querySelectorAll('.panel')].find(p=>p.querySelector('h2')?.textContent==='Set up an index').querySelector('button').click()`);
+    await browser.evaluate(`[...document.querySelectorAll('label.field')].find(label=>label.getClientRects().length&&label.textContent.includes('Primary root')).closest('.row').querySelector('button').click()`);
     await browser.observed(`window.heldBrowse&&document.querySelector('[role="dialog"]')`);
     const browseCount=await browser.evaluate(`window.requests.filter(message=>message.operation==='files.browse').length`);
     await browser.evaluate(`window.navigate('#help');window.state={...window.state,adminManagement:{epoch:13,available:true}};window.emit({type:'state',state:window.state})`);

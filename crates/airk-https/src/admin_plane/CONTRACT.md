@@ -305,8 +305,10 @@ runtime contract.
     `request_key` rule says where the caller and key live. A body that names
     a rule path is 400 `admin_malformed_request` before anything is sent.
   - **`generate`** rows: keyed mutations and the draft/preview reads. The
-    handler reads `RequestEpoch` and draws the caller and nonce from the OS
-    random source. Before dispatch, it reserves one `secrets::Review` slot
+    handler reads `RequestEpoch` and draws a fresh nonce from the OS random
+    source. Split recovery uses the verified local account caller required by
+    the native split ledger and its receipt. Other rows draw a fresh caller.
+    Before dispatch, it reserves one `secrets::Review` slot
     (at most 32 including pending/recovery custody), evicting only the oldest
     ordinary preview token when necessary. A live reservation or receipt-only
     recovery identity is never evicted. If no slot can be made available,

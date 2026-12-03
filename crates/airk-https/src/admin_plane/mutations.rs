@@ -5,7 +5,7 @@
 //! The browser never holds a request key. A row's reviewed `request_key`
 //! rule (contracts §4.3b, U98) says where the identity lives. In `generate`
 //! mode the handler reads `(namespace, epoch)` with `RequestEpoch`, draws the
-//! caller and the nonce from the OS random source and fills them in; a body
+//! request nonce from the OS random source and fills the native caller; a body
 //! that names a rule path itself is refused. In `review` mode the handler
 //! fills the identity a session review token holds. A keyed `Enqueue` or
 //! `ConfigureProject` is journaled the way `airkctl` journals it (M5
@@ -89,7 +89,9 @@ pub(super) async fn fill_key(
     let Some(rule) = generate_rule(body) else {
         return Ok(Ok(None));
     };
-    Ok(generate(dispatch, random, rule, body).await?.map(Some))
+    Ok(generate(dispatch, random, &split_owner, rule, body)
+        .await?
+        .map(Some))
 }
 
 /// The method's own object (`{"<variant>": {..}}`) and its variant name.
@@ -140,13 +142,17 @@ fn named(inner: &Value, rule: &RequestKeyRule) -> bool {
             .is_some_and(|path| present(inner, path))
 }
 
-/// Generate mode: refuse a browser-supplied identity, read the epoch and
-/// fill a fresh caller (where the rule names one) and key in.
-/// `Ok(Err(response))` is the epoch's own refusal (nothing was sent but
-/// the read).
+pub(super) fn split_owner() -> Result<Incarnation, AdminCode> {
+    airk_ipc::endpoint::caller_identity().map_err(|_| AdminCode::AdminInternal)
+}
+
+/// Generate mode refuses a browser-supplied identity, reads the epoch and
+/// fills the native caller (where the rule names one) and a fresh key.
+/// An epoch refusal returns before the mutation can be sent.
 pub(super) async fn generate(
     dispatch: &Dispatch,
     random: &Random,
+    owner: &(dyn Fn() -> Result<Incarnation, AdminCode> + Send + Sync),
     rule: &RequestKeyRule,
     body: &mut Value,
 ) -> Result<Result<Key, ControlResponse>, AdminCode> {
@@ -158,8 +164,16 @@ pub(super) async fn generate(
         Ok(other) => return Ok(Err(other)),
         Err(_) => return Err(AdminCode::AdminInternal),
     };
+    // Catalog split ownership is the authenticated local account. Both native
+    // recovery and its receipt enforce this identity. The private one-time
+    // nonce and session-bound preparation still distinguish each request.
+    let caller = if variant(body) == Some("catalog_split_recover") {
+        owner()?
+    } else {
+        identity(random)?
+    };
     let key = Key {
-        caller: identity(random)?,
+        caller,
         key: RequestKey {
             namespace,
             epoch,

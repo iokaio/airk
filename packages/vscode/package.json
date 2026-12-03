@@ -56,6 +56,7 @@
     "out/workbench/evidenceReads.js",
     "out/workbench/evidenceWebview.js",
     "out/workbench/export.js",
+    "out/management/catalog.js",
     "out/management/index.js",
     "out/management/panel.js",
     "out/management/contracts.js",

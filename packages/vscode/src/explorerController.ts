@@ -48,6 +48,7 @@ import type { AdminUiContext } from './adminUiContract';
 export interface ExplorerHost {
     /** Verified native installation for editor-local storage. */
     installationIdentity?(): string | undefined;
+    catalogExport?(capture: Record<string, unknown>): Promise<string>;
     adminManagement?(input: unknown, view: () => Pick<AdminUiContext, 'epoch' | 'ready'>, onStatus?: (status: number) => void): Promise<unknown>;
     revokeAdminManagement?(): Promise<void>;
     /** Closed C9 read pilot; the owning host rechecks current context and native gates. */
@@ -734,7 +735,7 @@ export class ExplorerController implements vscode.Disposable {
             const catalogManagement=message.type.startsWith('indexing.')&&!message.type.startsWith('indexing.recommendations')||message.type==='library.read';
             // Using recommended advice and applying an agent search draft select the window search
             // scope themselves, which starts a new evidence epoch; their own committed outcome stands.
-            const managementOrLocal=['admin.session','admin.call','admin.close','pilot.read','admin.open','manage.command','work.action','work.usage','work.activity','work.sessions','agents.read','agents.connect','agents.disconnect','notice.dismiss','details.copy','workbench.toggle','workbench.focus','extension.reload','indexing.recommendations.use','suggestions.resolve'].includes(message.type);
+            const managementOrLocal=['admin.session','admin.call','admin.close','admin.catalogExport','pilot.read','admin.open','manage.command','work.action','work.usage','work.activity','work.sessions','agents.read','agents.connect','agents.disconnect','notice.dismiss','details.copy','workbench.toggle','workbench.focus','extension.reload','indexing.recommendations.use','suggestions.resolve'].includes(message.type);
             if (epoch !== this.selectionEpoch && !catalogManagement&&!managementOrLocal&&!['project.select', 'status.refresh', 'source.choose'].includes(message.type)) { throw new EvidenceFailure(explorerError('REQUEST_SUPERSEDED')); }
             if (message.type !== 'ready' && panelGeneration === this.panel.generation) { this.respond(message.requestId, { data: data ?? null }); }
         } catch (error) {
@@ -746,6 +747,16 @@ export class ExplorerController implements vscode.Disposable {
         if(this.disposed)throw new EvidenceFailure(explorerError('CLIENT_NOT_AUTHORIZED'));
         if(message.type.startsWith('indexing.'))this.requireAuthorization(true);
         switch (message.type) {
+            case 'admin.catalogExport': {
+                this.requireAuthorization(true);
+                if (!this.host.catalogExport) throw new EvidenceFailure(explorerError('CAPABILITY_DISABLED'));
+                const current = () => !this.disposed && this.adminContext().epoch === message.epoch;
+                if (!current()) throw new EvidenceFailure(explorerError('REQUEST_SUPERSEDED'));
+                const document = await this.host.catalogExport(message.capture);
+                this.requireAuthorization(true);
+                if (!current()) throw new EvidenceFailure(explorerError('REQUEST_SUPERSEDED'));
+                return document;
+            }
             case 'admin.session': case 'admin.call': case 'admin.close': {
                 if (message.type !== 'admin.close') this.requireAuthorization(true);
                 if (!this.host.adminManagement) throw new EvidenceFailure(explorerError('CAPABILITY_DISABLED'));

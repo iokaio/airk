@@ -40,7 +40,8 @@ AdminRead(target, offset), AdminCancel(target), AdminClose and typed AdminChunk 
 AdminClosed outcomes. The outer original AdminCall id is its native request_id.
 Cookies/CSRF stay only in the Rust cache, bound to actual service instance and
 cache generation. Deadline/cancellation is captured before queueing, rechecked
-before open and first mutation dispatch, and propagated natively. No automatic
+before open and first mutation dispatch, and propagated natively. Open and call
+admit the [D06 transport envelope](../../../airkctl/src/contract/CONTRACT.md#invoke-canonical-read-lifetime-a6-correction), including its delivery allowance. No automatic
 reopen-and-replay after expiry/rebind. Late opens close rather than populate a
 superseded cache. Close removes only its own native session; service end alone
 ends all sessions. Closing/rebind suppress stale delivery without rewriting the

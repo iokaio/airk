@@ -750,6 +750,7 @@ export const DESCRIPTION_KINDS = ['index', 'set'] as const;
 export const WEBVIEW_MESSAGES = {
     'ready': {},
     'pilot.read': { epoch: { kind: 'int', min: 0, max: Number.MAX_SAFE_INTEGER }, read: { kind: 'json', max: 1024 } },
+    'admin.catalogExport': { epoch: { kind: 'int', min: 0, max: Number.MAX_SAFE_INTEGER }, capture: { kind: 'json', max: 8 * 1024 * 1024 } },
     'admin.session': { epoch: { kind: 'int', min: 0, max: Number.MAX_SAFE_INTEGER } },
     'admin.call': { epoch: { kind: 'int', min: 0, max: Number.MAX_SAFE_INTEGER }, operation: { kind: 'string', min: 1, max: 128 }, payload: { kind: 'json', max: ADMIN_UI_PAYLOAD_BYTES } },
     'admin.close': { epoch: { kind: 'int', min: 0, max: Number.MAX_SAFE_INTEGER } },

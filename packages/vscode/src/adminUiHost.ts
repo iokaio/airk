@@ -24,7 +24,7 @@ export class AdminUiHost {
             return { epoch: request.epoch, closed: true };
         }
         if (request.type === 'admin.session') {
-            if (!this.session.hello) await this.session.control('ping');
+            if (!this.session.hello) await this.session.control('health');
             if (admitAdminUiRequest(request, context())) throw Error('admin_ui_context_changed');
             const identity = this.session.captureAdmin();
             if (this.captured && this.captured.identity !== identity) this.captured = undefined;

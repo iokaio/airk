@@ -22,12 +22,16 @@ export const MANAGEMENT_SCREENS = [
 export type ManagementScreen = (typeof MANAGEMENT_SCREENS)[number]['id'];
 
 export const MANAGEMENT_OPERATIONS: Readonly<Record<ManagementScreen, readonly Operation[]>> = {
-    indexes: ['service.health', 'indexes.list', 'indexes.pause', 'indexes.progress', 'catalog.page', 'catalog.detail', 'catalog.preview',
-        'catalog.apply', 'catalog.receipt', 'catalog.index_setup_draft', 'catalog.index_setup_apply', 'catalog.index_setup_receipt',
-        'catalog.source_draft', 'catalog.source_observation', 'catalog.pending_source', 'catalog.source_resolve',
-        'catalog.split_source_state', 'catalog.split_draft', 'catalog.split_apply', 'catalog.split_status', 'catalog.split_receipt',
-        'catalog.split_recover', 'catalog.split_recovery_receipt', 'catalog.policy_status', 'catalog.policy_resume',
-        'catalog.policy_resume_receipt', 'catalog.retirement_evidence', 'files.browse'],
+    indexes: [
+        'service.health', 'service.workers', 'indexes.list', 'indexes.pause', 'indexes.progress', 'indexes.inspect',
+        'indexes.watch', 'indexes.prepare_configuration', 'indexes.configure', 'usage.document', 'jobs.enqueue', 'models.catalog',
+        'catalog.page', 'catalog.detail', 'catalog.preview', 'catalog.apply', 'catalog.receipt', 'catalog.index_setup_draft',
+        'catalog.index_setup_apply', 'catalog.index_setup_receipt', 'catalog.source_draft', 'catalog.source_observation',
+        'catalog.pending_source', 'catalog.source_resolve', 'catalog.split_source_state', 'catalog.split_draft',
+        'catalog.split_apply', 'catalog.split_status', 'catalog.split_receipt', 'catalog.split_recover',
+        'catalog.split_recovery_receipt', 'catalog.policy_status', 'catalog.policy_resume', 'catalog.policy_resume_receipt',
+        'catalog.retirement_evidence', 'files.browse',
+    ],
     jobs: ['events.page', 'jobs.get', 'jobs.retry', 'jobs.cancel', 'requests.list', 'logs.recent', 'logs.project_recent', 'usage.document', 'catalog.page'],
     service: ['service.health', 'service.resources', 'service.configure_resources', 'service.allow_gpu', 'service.workers', 'service.stop', 'service.restart', 'storage.inventory',
         'storage.purge_plan', 'storage.purge', 'recovery.plan', 'recovery.plan_create', 'recovery.plan_items',
@@ -39,6 +43,7 @@ export const MANAGEMENT_OPERATIONS: Readonly<Record<ManagementScreen, readonly O
 };
 
 export const MUTATING_OPERATIONS = new Set<Operation>([
+    'indexes.watch', 'indexes.configure', 'jobs.enqueue',
     'service.configure_resources', 'service.allow_gpu', 'indexes.pause', 'catalog.preview', 'catalog.apply', 'catalog.index_setup_draft', 'catalog.index_setup_apply',
     'catalog.source_draft', 'catalog.source_resolve', 'catalog.split_draft', 'catalog.split_apply', 'catalog.split_recover',
     'catalog.policy_resume', 'jobs.retry', 'jobs.cancel', 'service.stop', 'service.restart', 'storage.purge_plan', 'storage.purge',
@@ -121,6 +126,7 @@ export type ManagementMessage =
     | { readonly type: 'help'; readonly topic: string }
     | { readonly type: 'open-guides' }
     | { readonly type: 'feedback' }
+    | { readonly type: 'catalog-watch-status'; readonly project: string }
     | { readonly type: 'service-command' }
     | { readonly type: 'copy' | 'save'; readonly selected: readonly string[]; readonly format?: ManagementExportFormat }
     | { readonly type: 'export-catalog'; readonly selected: readonly string[] };
@@ -149,6 +155,8 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
         if (!operation || jsonBytes(row.body) > MAX_MANAGEMENT_MESSAGE_BYTES) return undefined;
         return { type: 'native', operation: operation as Operation, body: row.body };
     }
+    if (row.type === 'catalog-watch-status') return Object.keys(row).length === 2 && typeof row.project === 'string' && /^[0-9a-f]{64}$/.test(row.project)
+        ? { type: row.type, project: row.project } : undefined;
     if (row.type === 'workspace') {
         const valid = (items: unknown) => Array.isArray(items) && items.length <= 32 && items.every(item => typeof item === 'string' && item.length <= 64);
         const reviewed = rec(row.reviewed);

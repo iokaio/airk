@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as vscode from 'vscode';
 import type { Airkctl } from '../airkctl';
+import { readCatalogOverview } from './catalog';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { AgentManagementHost } from '../airkctl/agents/managementHost';
 import type { AgentManagementMessage } from './contracts';
@@ -168,11 +169,10 @@ export class ManagementNative implements vscode.Disposable {
     async read(screen: ManagementScreen): Promise<ManagementRead> {
         const folders = this.folders();
         const calls: Array<() => Promise<NativeObservation>> = [];
-        if (screen === 'indexes') calls.push(
-            () => this.adminCall(screen, 'service.health', 'health'),
-            () => this.adminCall(screen, 'indexes.list', { projects: { after: null, revision: null, limit: 32 } }),
-            () => this.adminCall(screen, 'catalog.page', { catalog_page: { request: { kind: 'indexes', index_id: null, project_id: null,
-                after: null, expected_catalog_revision: null, limit: 32, max_bytes: 48 * 1024 } } }));
+        if (screen === 'indexes') return {
+            observations: await readCatalogOverview((operation, body) => this.adminCall(screen, operation, body)),
+            workspaceFolders: folders, workspaceChoices: [],
+        };
         if (screen === 'jobs') calls.push(
             () => this.adminCall(screen, 'events.page', { events: { project: null, cursor: null, limit: 32 } }),
             () => this.adminCall(screen, 'requests.list', { client_request_list: {} }),
@@ -229,6 +229,20 @@ export class ManagementNative implements vscode.Disposable {
             }
         }
         return this.adminCall(screen, operation, body);
+    }
+
+    async watchStatus(project: string): Promise<NativeObservation> {
+        const input = { watch: { project } };
+        try {
+            const state = this.readiness();
+            if (!state.trusted || !state.nativeEnabled || state.service !== 'ready') throw Error('A trusted, ready native session is required.');
+            const output = await this.deps.airkctl.session.control(input);
+            const ok = output.status === 'watch';
+            return this.observation('indexes', 'indexes.watch_state', input, output, null, ok,
+                ok ? undefined : String(output.code ?? output.status));
+        } catch (error) {
+            return this.observation('indexes', 'indexes.watch_state', input, null, null, false, error instanceof Error ? error.message : String(error));
+        }
     }
 
     scoringStatus(): Promise<NativeObservation> {

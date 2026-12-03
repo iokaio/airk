@@ -42,9 +42,10 @@ export function preparationOf(result: ApiResult): PreparationView | null {
   return held ? view(held.entry) : null;
 }
 export function preparedUnresolved(result: ApiResult): boolean { const value = metadata.get(result); return !!value && (value.entry.state !== 'known' || value.entry.pending); }
-export function recoverPreparedResult(result: ApiResult): Promise<ApiResult> {
+type ObserveRecovery = (operation: Operation, body: RecoverMutationCall) => void;
+export function recoverPreparedResult(result: ApiResult, observe?: ObserveRecovery): Promise<ApiResult> {
   const held = metadata.get(result);
-  return held ? held.owner.recover(held.entry.preparation.preparation) : Promise.resolve(result);
+  return held ? held.owner.recover(held.entry.preparation.preparation, observe) : Promise.resolve(result);
 }
 export function mutationPreparation(result: ApiResult): MutationPreparation | null {
   if (result.kind !== 'ok' || !result.envelope.result || typeof result.envelope.result !== 'object') return null;
@@ -168,12 +169,13 @@ export function createPreparedMutations(options: {
         finally { entry.pending = false; publish(); }
       } finally { preparing.delete(admission); }
     },
-    async recover(handle: string): Promise<ApiResult> {
+    async recover(handle: string, observe?: ObserveRecovery): Promise<ApiResult> {
       const entry = entries.get(handle);
       if (!entry || !options.current()) return { kind: 'no_session' };
       if (entry.pending) return entry.result;
       entry.pending = true; publish();
       const body: RecoverMutationCall = { recover: handle };
+      observe?.(entry.operation, body);
       try { return await finish(entry, await options.send(entry.operation, body)); }
       finally { entry.pending = false; publish(); }
     },

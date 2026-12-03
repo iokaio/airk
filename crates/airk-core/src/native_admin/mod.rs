@@ -51,8 +51,9 @@ pub const MAX_BODY_BYTES: usize = 64 * 1024;
 pub const MAX_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_CHUNK_BYTES: usize = 64 * 1024;
 pub const CHUNK_FRAME_BYTES: usize = 512 * 1024;
-/// Existing I2 120-second ceiling, expressed in the same-host native domain.
-pub const MAX_DEADLINE_NS: u64 = 120_000_000_000;
+/// Original I2 transport deadline in the same-host monotonic domain. Native
+/// operations keep their own work budgets within this delivery envelope.
+pub const MAX_DEADLINE_NS: u64 = crate::read_attempt::MAX_READ_BUDGET.as_nanos() as u64;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

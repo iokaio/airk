@@ -10,6 +10,10 @@ hardware availability and ordinary retrieval. Model actions require the
 current native offer and configuration revision, plus IDE confirmation. An
 import directory comes from the native folder picker.
 
+Indexes and sources reads the project registry and the native catalog separately. The overview requests worker status and progress for the bindings on the returned registry page. Load more registered indexes or catalog indexes to continue the corresponding native cursor. Watch status uses the owner session. Project settings, source inspection, pause, watch changes and reindex use the selected registration. Review configuration prepares the draft in the service and Apply submits the returned guarded request for the original project.
+
+Catalog row exports use the native Workbench projector for complete and filtered JSON and Markdown. The management observation controls retain the selected request and response envelopes for troubleshooting.
+
 The agent command, request validation and webview controls live in `src/airkctl/agents`. The Agents screen uses the verified native session for workspace MCP entries, manual configuration, and hook operations. The explicit Workbench client check reports adapter and sign-in status separately from MCP connection results. Policy edits send the complete revision-checked request to the same verified owner command as `airkctl agents settings-apply`. Browser Admin exposes policy reads and directs edits to the CLI or editor.
 
 Run the extension compile and test suite from the repository root:

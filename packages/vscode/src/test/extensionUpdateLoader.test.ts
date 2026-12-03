@@ -532,7 +532,7 @@ test('update inventory admits only the five reviewed Workbench host modules',asy
 test('update inventory admits only the exact reviewed management host modules',async()=>{
     const f=await diskFixture();
     try {
-        const modules = ['index','panel','contracts','native','webview','serviceWebview','serviceRequestPage'];
+        const modules = ['catalog','index','panel','contracts','native','webview','serviceWebview','serviceRequestPage'];
         for (const name of modules) f.files[`out/management/${name}.js`]='exports.reviewed=true;';
         await f.write();
         const accepted=await readUpdatePayload(f.root);
