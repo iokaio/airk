@@ -345,7 +345,30 @@ pub(super) async fn selection_read(
             arguments,
         ),
     };
-    read_through(backend, tool, arguments, mode, context).await
+    let human_search = matches!(caller, crate::workbench_records::reads::Caller::Browser)
+        || human_search_client(client);
+    let scoring = super::workbench_scoring::presentation::Search::capture(
+        grant.selection_ref,
+        &grant.selection.index_ids,
+        &tool,
+        &arguments,
+        mode,
+        human_search,
+        state,
+    );
+    let mut result = read_through(backend, tool, arguments, mode, context.clone()).await?;
+    if let Some(scoring) = scoring {
+        scoring.apply(state, &context, &mut result).await?;
+    }
+    Ok(result)
+}
+
+pub(super) fn human_search_client(client: airk_core::usage::ClientFamily) -> bool {
+    use airk_core::usage::ClientFamily;
+    matches!(
+        client,
+        ClientFamily::Cli | ClientFamily::Workbench | ClientFamily::Vscode | ClientFamily::Explorer
+    )
 }
 
 /// Explicit subset controls keep the original selection authority but need

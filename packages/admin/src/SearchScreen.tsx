@@ -9,12 +9,13 @@ import {BrowserStrategiesScreen,isBrowserStrategyRoute} from './StrategiesScreen
 import {PageVisible} from './pageVisibility';
 import {guardWorkflowCapture} from './workflowLifetime';
 import type { JSX } from 'preact';
+import type { WorkbenchSearchScoring } from '../../contracts-gen/i3';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { call, type CallResult } from './api';
 import { body, isCatalogId, isDigest, isIncarnation, OPS, type CatalogKind, type Operation } from './operations';
 import { itemOf, type Item, type CatalogHeader } from './catalogRequests';
 import { Field, JsonBlock, NumberField, Outcome, Panel, Text, type CallState } from './render';
-import { currentSession } from './session';
+import { currentSession, onSessionChange } from './session';
 import { ConcurrencyNote, useQueryConcurrency } from './concurrencyNote';
 import { concurrencyNote } from './scopeConcurrency';
 import manifest from '../../ui/generated/help-manifest.json';
@@ -25,6 +26,7 @@ import { answerRequest } from '../../vscode/src/workbenchAnswerClient';
 import { answerNodeMarkdown, answerPresentation, type AnswerNode } from '../../ui/src/answerPresentation';
 import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCodec';
 import { createAnswerNavigation, isAnswerEnvelope } from '../../vscode/src/workbenchAnswerNavigation';
+import { combinedRows, locationLabel, orderSearchHits, scoredSearch, scoringMessage, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
 
 type Rec = Record<string, unknown>;
 const rec = (value: unknown): Rec => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Rec : {};
@@ -73,6 +75,7 @@ export function createSearchWorkspace(deps: { run(operation: Operation, request:
   let header: CatalogHeader | null = null, items: Item[] = [], projects: string[] = [], indexes: string[] = [];
   let applied: { epoch: number; session: unknown; title: string; request: unknown; scopeIdentity: string; indexIds:readonly string[] } | null = null;
   let verifiedScope = false, logicalBody: Rec | null = null, metadataError: string | null = null;
+  let requestBinding: ReturnedScopeBinding | null = null;
   let originalRequest: { tool: string; arguments: Rec; scope: string; scopeIdentity: string } | null = null;
   let problem: string | null = null, catalog: CallState = { phase: 'idle' }, scope: CallState = { phase: 'idle' }, result: CallState = { phase: 'idle' };
   const live = (generation: number, session: unknown) => !disposed && epoch === generation && session === deps.session();
@@ -80,7 +83,7 @@ export function createSearchWorkspace(deps: { run(operation: Operation, request:
   const run = async (operation: Operation, request: unknown): Promise<CallResult> => {
     try { return await deps.run(operation, request); } catch (error) { return { kind: 'transport', status: null, message: error instanceof Error ? error.message : String(error) }; }
   };
-  const invalidate = () => { epoch++; applied = null; originalRequest = null; verifiedScope = false; logicalBody = null; metadataError = null; result = { phase: 'idle' }; };
+  const invalidate = () => { epoch++; applied = null; originalRequest = null; requestBinding = null; verifiedScope = false; logicalBody = null; metadataError = null; result = { phase: 'idle' }; };
   const synchronize = () => { if (sessionOwner !== deps.session()) { sessionOwner = deps.session(); invalidate(); header = null; items = []; loading = applying = false; scope = { phase: 'idle' }; problem = 'Session changed. Reload sources before applying a scope.'; } };
   const selection = () => {
     if (!header || loading || problem || !projects.length || projects.some(id => !items.some(item => item.kind === 'project' && item.value.id === id))) return null;
@@ -92,7 +95,7 @@ export function createSearchWorkspace(deps: { run(operation: Operation, request:
     return { request: body.searchSelectScope(header.namespace, header.revision, [...indexes], [...projects]), chosen };
   };
   return {
-    view: () => { synchronize(); return ({ loading, applying, header, items, projects, indexes, problem, catalog, scope, result, originalRequest, verifiedScope, logicalBody, metadataError,
+    view: () => { synchronize(); return ({ loading, applying, header, items, projects, indexes, problem, catalog, scope, result, originalRequest, requestBinding, verifiedScope, logicalBody, metadataError,
       applied: applied && applied.epoch === epoch && applied.session === deps.session() ? applied : null, canApply: selection() !== null && !applying }); },
     choose(nextProjects: string[], nextIndexes: string[] = []) { synchronize(); invalidate(); projects = [...new Set(nextProjects)]; indexes = [...new Set(nextIndexes)]; notify(); },
     async reload() {
@@ -165,7 +168,7 @@ export function createSearchWorkspace(deps: { run(operation: Operation, request:
         &&nativeIds(effectiveProjects,'prj_')&&nativeIds(requestedIndexes,'idx_')&&requestedIndexes.every(id=>permitted.includes(id))
         &&(!Object.hasOwn(args,'index_ids')||Object.hasOwn(args,'project_ids'))
         ?{scopeIdentity:applied.scopeIdentity,catalogRevision:Number(base.expected_catalog_revision),indexIds:[...requestedIndexes],projectIds:[...effectiveProjects]}:null;
-      originalRequest = { tool, arguments: structuredClone(args), scope: applied.title, scopeIdentity: applied.scopeIdentity }; verifiedScope = false; result = { phase: 'pending', operation: OPS.searchCall }; notify();
+      originalRequest = { tool, arguments: structuredClone(args), scope: applied.title, scopeIdentity: applied.scopeIdentity }; requestBinding = binding; verifiedScope = false; result = { phase: 'pending', operation: OPS.searchCall }; notify();
       const reply = await run(OPS.searchCall, body.searchCall(tool, structuredClone(args), responseMode));
       if (!live(generation, session)) return;
       let matched = reply.kind === 'ok' && binding!==null && returnedSearchScopeMatches(reply.envelope.result, binding);
@@ -252,12 +255,38 @@ function answerMarkdown(root: Rec, original: unknown, request: unknown): string 
     : 'No valid locally bound current Answer packet was returned for this member; the complete response below retains it.'}`).join('\n\n');
   return `${readable}\n\n${completeSearchMarkdown(original, request)}`;
 }
-function Results({ state, request, verifiedScope, logicalBody, metadataError, more }: { state: CallState; request: { tool: string; arguments: Rec; scope: string } | null; verifiedScope: boolean; logicalBody: Rec | null; metadataError: string | null; more?(cursor: string): void }): JSX.Element | null {
+function Results({ state, request, binding, verifiedScope, logicalBody, metadataError, more }: { state: CallState; request: { tool: string; arguments: Rec; scope: string; scopeIdentity: string } | null; binding: ReturnedScopeBinding | null; verifiedScope: boolean; logicalBody: Rec | null; metadataError: string | null; more?(cursor: string): void }): JSX.Element | null {
   const [notice, setNotice] = useState('');
+  const [ordinaryView, setOrdinaryView] = useState<{ result: unknown; show: boolean }>();
   if (state.phase !== 'done') return <Outcome state={state} />;
   if (state.result.kind !== 'ok') return <><Outcome state={state} /><details><summary>Complete actual read outcome</summary><JsonBlock value={state.result} name="airk-search-outcome.json" /></details></>;
   const original = state.result.envelope.result, raw = searchBody(original), root = logicalBody ?? raw, answer = isAnswerEnvelope(root), cursor = request ? returnedSearchCursor(original, request.tool) : null;
   const members = root.schema === 'airk.combined-read/1' && Array.isArray(root.members) ? root.members.map(rec) : [{ outcome: 'local', result: root }];
+  const envelope = rec(original), native = envelope.status === 'tool_result' ? rec(envelope.result) : envelope;
+  const scoringRaw = rec(native._meta)[SEARCH_SCORING_META];
+  const memberLabel = (member: Rec) => label(member.name) || label(member.index_name) || label(member.index_id) || 'Selected source';
+  const locator = (citation: Rec) => locationLabel(citation.location) ?? (citation.start_line !== undefined
+    ? 'lines ' + String(citation.start_line) + '–' + String(citation.end_line ?? citation.start_line) : '');
+  const ordinary = ordinaryView?.result === original && ordinaryView?.show === true;
+  let searchScoring: WorkbenchSearchScoring | undefined, scoringError: string | undefined;
+  let rated: { hit: Rec; member: Rec; packet: Rec; position: number; origin?: Rec }[] = [];
+  if (verifiedScope && logicalBody && binding && scoringRaw !== undefined) {
+    try {
+      searchScoring = scoredSearch(scoringRaw, root, {
+        owner: 'admin', identity: binding.scopeIdentity, revision: binding.catalogRevision,
+        indexes: binding.indexIds, projects: binding.projectIds,
+      });
+      const byIndex = new Map(members.map(member => [member.index_id, member]));
+      const rows = combinedRows(root)?.map(({ row, origin, body }) => ({
+        hit: row, member: byIndex.get(origin.index_id) ?? {}, packet: body, origin: rec(origin),
+      })) ?? (Array.isArray(root.hits) ? root.hits.map(raw => ({
+        hit: rec(raw), member: { index_id: binding.indexIds[0] }, packet: root,
+      })) : []);
+      rated = rows.map((row, position) => ({ ...row, position: position + 1 }));
+    } catch (error) {
+      scoringError = error instanceof Error ? error.message : 'The local scoring observation could not be verified.';
+    }
+  }
   const markdown = answer ? answerMarkdown(root, original, request) : completeSearchMarkdown(original, request);
   const copy = async (text: string) => { try { if (!navigator.clipboard) throw new Error('Clipboard unavailable; use Download.'); await navigator.clipboard.writeText(text); setNotice('Copied complete response.'); } catch (error) { setNotice(String(error)); } };
   return <section aria-label="Search results"><div class="row"><h3>{verifiedScope ? 'Indexed evidence' : 'Actual native response — scope not verified'}</h3><button onClick={() => void copy(JSON.stringify(original, null, 2))}>Copy complete JSON</button><button onClick={() => void copy(markdown)}>Copy complete Markdown</button><button onClick={() => downloadText('airk-search.json', JSON.stringify(original, null, 2), 'application/json')}>Download JSON</button><button onClick={() => downloadText('airk-search.md', markdown, 'text/markdown')}>Download Markdown</button></div>
@@ -268,12 +297,48 @@ function Results({ state, request, verifiedScope, logicalBody, metadataError, mo
     {['warnings', 'completeness', 'partial', 'truncated', 'error', 'context'].filter(key => root[key] !== undefined).map(key => key === 'context' ? <details><summary>Whole-selection context accounting</summary><pre><Text value={JSON.stringify(root[key], null, 2)} /></pre></details> : <p class={key === 'error' ? 'error' : 'muted'}><strong>{key}: </strong><Text value={JSON.stringify(root[key])} /></p>)}
     {verifiedScope && cursor && more && <button type="button" onClick={() => more(cursor)}>Load next native page in the original scope</button>}
     {metadataError && <p role="alert"><Text value={metadataError} /></p>}
+    {scoringError && <p role="alert"><Text value={scoringError} /></p>}
+    {searchScoring && !scoringError && <section aria-label="Passage order">
+      <p role="status"><Text value={scoringMessage(searchScoring)} /></p>
+      {searchScoring.state === 'scored' && <button type="button" aria-pressed={ordinary}
+        onClick={() => setOrdinaryView({ result: original, show: !ordinary })}>{ordinary ? 'Show scored order' : 'Show ordinary order'}</button>}
+      <ol>{orderSearchHits(rated, searchScoring, ordinary).map(({ hit, member, packet, position, origin }) => {
+        const citation = rec(hit.citation);
+        const score = searchScoring?.state === 'scored' ? searchScoring.scored.find(row => row.ordinary_rank === position)?.score : undefined;
+        return <li key={position}>
+          <h4><Text value={[label(citation.path), locator(citation)].filter(Boolean).join(' · ')} /></h4>
+          <p><Text value={memberLabel(member)} />{typeof member.index_id === 'string' && memberLabel(member) !== member.index_id && <> · <Text value={member.index_id} /></>}</p>
+          {score !== undefined && !ordinary && <p>Score {score.toFixed(3)} · ordinary rank {position}</p>}
+          <pre><Text value={label(hit.text)} /></pre>
+          <details><summary>Original citation and source observations</summary><JsonBlock value={{
+            citation, origin, publication: packet.publication ?? origin?.publication,
+            freshness: packet.freshness, source_verification: packet.source_verification,
+            coverage: packet.coverage, truncated: packet.truncated,
+          }} name="airk-citation.json" /></details>
+        </li>;
+      })}</ol>
+    </section>}
     {verifiedScope && logicalBody && answer && <SharedAnswer raw={raw} identity={answerIdentity(state)} />}
     {verifiedScope && logicalBody && !answer && members.map((member, memberNumber) => { const packet = searchBody(member.result);
       const reads = [packet];
-      return <section><h4>{label(member.name) || label(member.index_id) || 'Selected source'} · {label(member.outcome)}</h4>
-        {reads.flatMap((read, readNumber) => (Array.isArray(read.hits) ? read.hits : []).map((raw, hitNumber) => { const hit = rec(raw), citation = rec(hit.citation); return <article key={`${memberNumber}-${readNumber}-${hitNumber}`}><h5><Text value={`${label(citation.path)} ${citation.start_line ?? ''}–${citation.end_line ?? ''}`} /></h5><pre><Text value={label(hit.text)} /></pre><details><summary>Original citation and source observations</summary><pre><Text value={JSON.stringify({ citation, publication: read.publication, freshness: read.freshness, source_verification: read.source_verification, coverage: read.coverage, truncated: read.truncated }, null, 2)} /></pre></details></article>; }))}
-        {['warnings', 'completeness', 'truncated', 'coverage', 'freshness', 'source_verification', 'error', 'stop', 'assessment'].map(key => packet[key] !== undefined ? <p><strong>{key}: </strong><Text value={JSON.stringify(packet[key])} /></p> : null)}
+      return <section key={memberNumber} aria-label="Selected member evidence"><h4>{memberLabel(member)} · {label(member.outcome)}</h4>
+        {typeof member.index_id === 'string' && memberLabel(member) !== member.index_id && <p><Text value={member.index_id} /></p>}
+        {rated.length === 0 && reads.flatMap((read, readNumber) => (Array.isArray(read.hits) ? read.hits : []).map((raw, hitNumber) => {
+          const hit = rec(raw), citation = rec(hit.citation);
+          return <article key={[memberNumber, readNumber, hitNumber].join('-')}>
+            <h5><Text value={[label(citation.path), locator(citation)].filter(Boolean).join(' · ')} /></h5>
+            <pre><Text value={label(hit.text)} /></pre>
+            <details><summary>Original citation and source observations</summary><pre><Text value={JSON.stringify({
+              citation, publication: read.publication, freshness: read.freshness, source_verification: read.source_verification,
+              coverage: read.coverage, truncated: read.truncated,
+            }, null, 2)} /></pre></details>
+          </article>;
+        }))}
+        {['publication', 'warnings', 'completeness', 'truncated', 'coverage', 'freshness', 'source_verification', 'error', 'stop', 'assessment'].map(key => {
+          const value = packet[key] ?? member[key];
+          return value === undefined ? null : <p key={key}><strong>{key}: </strong><Text value={JSON.stringify(value)} /></p>;
+        })}
+        {rated.length > 0 && <details><summary>Original member result</summary><JsonBlock value={packet} name="airk-search-member.json" /></details>}
         {!reads.some(read => Array.isArray(read.hits) && read.hits.length) && <p>No hit rows were returned. Inspect the complete response for readiness, refusal, empty results or other tool-specific output.</p>}
       </section>;
     })}
@@ -288,14 +353,18 @@ export function Search(props:{guidedRoute?:BrowserEvidenceRoute;onGuidedRoute?:(
   const owner = workspace.current, view = owner.view(), concurrency = useQueryConcurrency();
   const captureFor=(route:BrowserEvidenceRoute):ScopedReadCapture=>{const epoch=presentation.current.epoch;const capture=guardWorkflowCapture(owner.captureReads(),()=>presentation.current.visible&&presentation.current.route===route&&presentation.current.epoch===epoch);capture.checkCurrent();return capture;};
   useEffect(()=>()=>{presentation.current.visible=false;presentation.current.epoch++;},[]);
-  useEffect(() => { void owner.reload(); return () => owner.dispose(); }, []);
+  useEffect(() => {
+    void owner.reload();
+    const stop = onSessionChange(() => refresh(value => value + 1));
+    return () => { stop(); owner.dispose(); };
+  }, [owner]);
   const [kind, setKind] = useState<'search' | 'answer'>('search'), [query, setQuery] = useState(''), [retrieval, setRetrieval] = useState('lexical'), [path, setPath] = useState(''), [limit, setLimit] = useState(10);
   const [extra, setExtra] = useState(''), [tool, setTool] = useState('search'), [custom, setCustom] = useState(false), [response, setResponse] = useState<'terse' | 'full'>('full'), [filter, setFilter] = useState('');
   let advanced: Rec | null = {}; try { const value = extra.trim() ? JSON.parse(extra) : {}; advanced = value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null; } catch { advanced = null; }
   const projects = view.items.filter(item => item.kind === 'project'), indexes = view.items.filter(item => item.kind === 'index');
   const allowed = view.items.filter(item => item.kind === 'membership' && view.projects.includes(label(item.value.project_id)) && Array.isArray(item.value.scope) && item.value.scope.length > 0).map(item => label(item.value.index_id));
   const scopeNote = concurrencyNote({ indexes: view.indexes.length || new Set(allowed).size, concurrency, subject: 'scope' });
-  const selectedTool = custom ? tool : kind, definition = nativeDefinition(selectedTool);
+  const selectedTool = custom ? tool : kind === 'search' ? 'airk_search' : kind, definition = nativeDefinition(selectedTool);
   return <>
     <Panel title="Search your indexed sources"><p><strong>Management search scope.</strong> Sources selected here apply to this management session; editor-window and agent searches use their own scopes.</p>
       <p role="status">{view.applied ? <>Applied scope: <Text value={view.applied.title} /></> : 'Choose named sources and apply the scope before reading.'}</p>
@@ -318,6 +387,6 @@ export function Search(props:{guidedRoute?:BrowserEvidenceRoute;onGuidedRoute?:(
       <section hidden={!isBrowserReviewRoute(props.guidedRoute)}><BrowserReviewScreen route={isBrowserReviewRoute(props.guidedRoute)?props.guidedRoute:'review/changes'} scopeIdentity={view.applied?.scopeIdentity} disabled={!view.applied||view.loading||view.applying||view.result.phase==='pending'} capture={()=>captureFor(isBrowserReviewRoute(props.guidedRoute)?props.guidedRoute:'review/changes')} active={visible&&isBrowserReviewRoute(props.guidedRoute)}/></section>
       <section hidden={!isBrowserStrategyRoute(props.guidedRoute)}><BrowserStrategiesScreen route={isBrowserStrategyRoute(props.guidedRoute)?props.guidedRoute:'strategies/library'} scopeIdentity={view.applied?.scopeIdentity} disabled={!view.applied||view.loading||view.applying||view.result.phase==='pending'} capture={()=>captureFor(isBrowserStrategyRoute(props.guidedRoute)?props.guidedRoute:'strategies/library')} active={visible&&isBrowserStrategyRoute(props.guidedRoute)} onNavigate={props.onGuidedRoute}/></section>
     </Panel>
-    {props.guidedRoute?<details><summary>Most recent native management read receipt</summary><p>Original arguments identify this saved read. Selecting another tool keeps this complete receipt as history.</p><Results state={view.result} request={view.originalRequest} verifiedScope={view.verifiedScope} logicalBody={view.logicalBody} metadataError={view.metadataError}/></details>:<Panel title="Results"><Results state={view.result} request={view.originalRequest} verifiedScope={view.verifiedScope} logicalBody={view.logicalBody} metadataError={view.metadataError} more={cursor => { if (view.originalRequest && view.applied) void owner.execute(view.originalRequest.tool, { ...view.originalRequest.arguments, cursor }, response); }} /></Panel>}
+    {props.guidedRoute?<details><summary>Most recent native management read receipt</summary><p>Original arguments identify this saved read. Selecting another tool keeps this complete receipt as history.</p><Results state={view.result} request={view.originalRequest} binding={view.requestBinding} verifiedScope={view.verifiedScope} logicalBody={view.logicalBody} metadataError={view.metadataError}/></details>:<Panel title="Results"><Results state={view.result} request={view.originalRequest} binding={view.requestBinding} verifiedScope={view.verifiedScope} logicalBody={view.logicalBody} metadataError={view.metadataError} more={cursor => { if (view.originalRequest && view.applied) void owner.execute(view.originalRequest.tool, { ...view.originalRequest.arguments, cursor }, response); }} /></Panel>}
   </>;
 }

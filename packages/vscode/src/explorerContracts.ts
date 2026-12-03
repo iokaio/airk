@@ -311,7 +311,20 @@ export interface HitView {
     readonly evidenceClass: EvidenceClass;
     readonly location?: string;
 }
+/** The admitted scoring display. The original retrieval view carries the passages and locators. */
+export interface SearchScoringView {
+    readonly message: string;
+    readonly scores?: readonly { readonly ordinaryRank: number; readonly score: number }[];
+}
+
+/** The scored prefix contains only positions in the ordinary results. */
+export function orderSearchHitsByRank<T>(hits: readonly T[], ranks: readonly number[] | undefined, ordinary: boolean): readonly T[] {
+    if (ordinary || !ranks?.length) return hits;
+    return [...ranks.map(rank => hits[rank - 1]), ...hits.slice(ranks.length)];
+}
+
 export interface SearchResultView {
+    readonly scoring?: SearchScoringView;
     /** Complete canonical response, including every member's receipt and failures. */
     readonly nativeResult?: Record<string, unknown>;
     readonly query: string;

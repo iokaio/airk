@@ -4,6 +4,7 @@
 mod batch;
 pub(crate) mod memory;
 mod scorer;
+pub(crate) use scorer::Resident;
 mod smoke;
 
 #[cfg(all(test, feature = "workbench-scoring-smoke"))]

@@ -8,6 +8,7 @@ import { McpSessionError, McpStdioOptions, McpStdioSession } from './mcpStdioSes
 import { LaunchSpec, launchArgs } from './model';
 import { ToolCallError, type ToolTransport } from './airkctl/tools';
 import { hasNativeMetadataReferences, materializeNativeMetadata } from './nativeMetadata';
+import { SEARCH_SCORING_META } from './explorerSearch';
 
 import {NATIVE_TOOLS, WORKBENCH_TOOLS, EXPLORER_CLIENT_NAME, EvidenceFailure, publicationOf, type EvidenceTool, type CallOptions, type ToolResult} from './explorerEvidenceCore';
 export * from './explorerEvidenceCore';
@@ -180,7 +181,9 @@ export class EvidenceClient {
             let record: Record<string,unknown>;
             try { record = materializeNativeMetadata(raw); }
             catch { throw new EvidenceFailure(explorerError('TOOL_ERROR', 'AIRK native metadata could not be decoded. The original response is retained.'), envelope, {}); }
-            return { payload: record, ...(hasNativeMetadataReferences(raw) ? { rawPayload: raw } : {}), publication: publicationOf(record) };
+            const scoring: unknown = envelope?._meta?.[SEARCH_SCORING_META];
+            return { payload: record, ...(hasNativeMetadataReferences(raw) ? { rawPayload: raw } : {}),
+                ...(scoring === undefined ? {} : { scoring }), publication: publicationOf(record) };
         }
     }
 

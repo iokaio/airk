@@ -99,6 +99,10 @@ impl Cache {
         private_record::lock_at(&self.directory, WRITER, "workbench scoring cache busy")
     }
 
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub(super) fn reserve(&self, bytes: u64) -> Result<()> {
         airk_store::capacity::probe(&self.path)?.require_growth(bytes)
     }

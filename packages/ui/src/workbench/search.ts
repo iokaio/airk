@@ -271,6 +271,45 @@ export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]):
     || typeof body.continuation_unavailable === 'string' || coverage.some(row => row.state !== 'complete') };
 }
 
+/** Preserve the native global passage order, checking every displayed origin
+ * against the roots and memberships resolved for this project. */
+export function projectPassages(body: Fields, indexes: readonly SearchIndex[]): SearchProjection {
+  const members = array(body.members).map(fields), ranking = array(body.ranking).map(fields);
+  if (members.length !== indexes.length || !Array.isArray(body.ranking) || ranking.length > 100
+      || new Set(members.map(row => row.index_id)).size !== members.length) throw Error('Passage coverage differs from the admitted index scope.');
+  const coverage = members.map(member => {
+    const id = string(member.index_id), index = indexes.find(index => index.id === id);
+    if (!index) throw Error('The passage result named a different index.');
+    const error = string(fields(fields(fields(member.result).structuredContent ?? member.result).error).code);
+    const state: AgentCoverage = member.outcome === 'unqueried' ? 'unqueried'
+      : member.outcome !== 'complete' || member.is_error === true ? 'unavailable'
+      : body.partial === true || body.truncated === true ? 'partial' : 'complete';
+    return { indexId: id, name: index.name, kind: 'Scope' as const, state, reasons: error ? [error] : [] };
+  });
+  const citations = ranking.map((row, order) => {
+    const index = indexes.find(index => index.id === row.index_id);
+    const position = members.findIndex(member => member.index_id === row.index_id);
+    const pointer = string(row.result_pointer);
+    const valid = new RegExp('^/members/' + position + '/result(?:/structuredContent)?/hits/(?:0|[1-9][0-9]*)$').test(pointer);
+    const member = members[position];
+    if (!index || !valid || !member || member.outcome !== 'complete' || member.is_error === true) {
+      throw Error('A passage does not belong to a readable selected index.');
+    }
+    const hit = fields(pointerTarget(body, pointer)), citation = fields(hit.citation), origin = fields(row.origin);
+    const path = authorizedPath(origin, index, citation.path), revision = indexedRevision(body, origin.publication_ref, position, index);
+    const lines = range({ start: citation.start_line, end: citation.end_line });
+    const hash = string(citation.content_hash);
+    if (!path || !revision || !lines || !/^[a-f0-9]{64}$/.test(hash) || typeof hit.text !== 'string') {
+      throw Error('A passage does not match the granted root, indexed revision or locator.');
+    }
+    const card = citationKey({ ...path, indexId: index.id, indexName: index.name, revision, range: lines,
+      title: path.relative, label: sourceLabel(hit, lines), kind: 'Passage', sourceState: 'document', text: hit.text, hash });
+    return { ...card, key: card.key + ':' + String(order + 1) };
+  });
+  return { citations, coverage, partial: body.partial === true || body.truncated === true
+    || typeof body.cursor === 'string' || coverage.some(row => row.state !== 'complete') };
+}
+
 /** Only text for the exact indexed publication, path and lines reaches the viewer. */
 export function citedText(body: Fields, citation: SearchCitation): { text: string; truncated: boolean } | undefined {
   const member = fields(array(body.members)[0]);

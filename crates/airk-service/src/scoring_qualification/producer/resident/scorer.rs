@@ -9,7 +9,7 @@ use crate::scoring_qualification::image::HeldFile;
 use airk_core::{
     arbiter::{Asset, AssetRole},
     identity::Sha256Digest,
-    workbench_scoring::{AdapterFit, Backend, FilePin, Limits},
+    workbench_scoring::{AdapterFit, Backend, FilePin, Limits, Profile, ReadRefusal},
 };
 use airk_process::directory::OpenedDirectory;
 use airk_retrieval::arbiter::compiler::{Candidate, Compiler};
@@ -468,6 +468,148 @@ pub(super) enum Selection {
     ForceD3d12OnA6000,
 }
 
+struct Plan {
+    backend: Backend,
+    provider: ort::execution_providers::ExecutionProviderDispatch,
+    provider_name: &'static str,
+    trace_name: &'static str,
+    chunk_rows: Option<std::num::NonZeroUsize>,
+}
+
+impl Plan {
+    fn new(
+        backend: Backend,
+        d3d12_index: i32,
+        adapter_fit: &AdapterFit,
+        before: Snapshot,
+        limits: &Limits,
+    ) -> std::result::Result<Self, ReadRefusal> {
+        let cuda = if backend == Backend::Cuda {
+            if adapter_fit.unified {
+                return Err(ReadRefusal::InsufficientDiscreteMemory);
+            }
+            cuda_host_fit(before.available_host)?;
+            Some(
+                cuda_batch(before.available_device, limits.max_peak_device_bytes)
+                    .ok_or(ReadRefusal::InsufficientDiscreteMemory)?,
+            )
+        } else {
+            limits.memory_fit(
+                adapter_fit.memory_class(),
+                before.available_device,
+                before.available_host,
+                Some(before.available_shared),
+            )?;
+            None
+        };
+        let chunk_rows = cuda.as_ref().map(|plan| plan.rows);
+        let (provider, provider_name, trace_name) = match backend {
+            Backend::Cuda => (
+                CUDAExecutionProvider::default()
+                    .with_device_id(0)
+                    .with_memory_limit(
+                        cuda.ok_or(ReadRefusal::InsufficientDiscreteMemory)?.arena as usize,
+                    )
+                    .with_arena_extend_strategy(ArenaExtendStrategy::SameAsRequested)
+                    .build(),
+                "CUDAExecutionProvider",
+                "cuda",
+            ),
+            Backend::D3d12 => (
+                WebGPUExecutionProvider::default()
+                    .with_arbitrary_config("dawnBackendType", "D3D12")
+                    .with_arbitrary_config("powerPreference", "high-performance")
+                    .with_arbitrary_config("enableInt64", "1")
+                    .with_arbitrary_config("deviceId", d3d12_index.to_string())
+                    .build(),
+                "WebGpuExecutionProvider",
+                "d3d12",
+            ),
+            _ => return Err(ReadRefusal::Unsupported),
+        };
+        Ok(Self {
+            backend,
+            provider,
+            provider_name,
+            trace_name,
+            chunk_rows,
+        })
+    }
+
+    fn open(&self, assets: &AssetSet, trace: Option<&Path>) -> Result<Session> {
+        let mut builder = Session::builder()?
+            .with_optimization_level(GraphOptimizationLevel::Disable)?
+            .with_memory_pattern(self.backend != Backend::Cuda)?
+            .with_config_entry("session.disable_cpu_ep_fallback", "1")?
+            .with_execution_providers([self.provider.clone().error_on_failure()])?;
+        if self.backend == Backend::Cuda {
+            // The CUDA upload disposes of its scoped initializer staging after
+            // each transfer. Avoid retaining transient CPU allocations in an arena.
+            builder = builder.with_config_entry("session.enable_cpu_mem_arena", "0")?;
+        }
+        if let Some(trace) = trace {
+            builder = builder.with_profiling(trace)?;
+        }
+        Ok(builder.commit_from_file(assets.root.join("model.onnx"))?)
+    }
+}
+
+/// Live model custody. The GPU session is released before the frozen assets.
+pub(crate) struct Resident {
+    session: Session,
+    assets: AssetSet,
+    chunk_rows: Option<std::num::NonZeroUsize>,
+}
+
+impl Resident {
+    pub(crate) fn open(profile: &Profile, path: &Path) -> std::result::Result<Self, ReadRefusal> {
+        let adapter = Adapter::open(&profile.fit).map_err(|_| ReadRefusal::Unsupported)?;
+        let before = adapter.snapshot().map_err(|_| ReadRefusal::Runtime)?;
+        let plan = Plan::new(
+            profile.runtime.backend,
+            adapter.ordinal,
+            &profile.fit,
+            before,
+            &profile.limits,
+        )?;
+        let roster: Vec<_> = profile.assets.iter().map(|row| row.asset.clone()).collect();
+        let assets = AssetSet::admit(path, &roster, None).map_err(|_| ReadRefusal::Integrity)?;
+        let session = plan.open(&assets, None).map_err(|_| ReadRefusal::Runtime)?;
+        Ok(Self {
+            session,
+            assets,
+            chunk_rows: plan.chunk_rows,
+        })
+    }
+
+    pub(crate) fn score(
+        &mut self,
+        query: &str,
+        input: Vec<String>,
+        limits: &Limits,
+        options: &RunOptions,
+    ) -> std::result::Result<Vec<[f32; 2]>, ReadRefusal> {
+        self.assets.recheck().map_err(|_| ReadRefusal::Integrity)?;
+        let candidates: Vec<_> = input
+            .into_iter()
+            .enumerate()
+            .map(|(offset, text)| Candidate {
+                id: offset.to_string(),
+                text,
+            })
+            .collect();
+        let batch = self
+            .assets
+            .compile(query, &candidates, limits)
+            .map_err(|_| ReadRefusal::Budget)?;
+        drop(candidates);
+        let result = score(&mut self.session, &batch, options, self.chunk_rows)
+            .map_err(|_| ReadRefusal::Runtime)?;
+        self.assets.recheck().map_err(|_| ReadRefusal::Integrity)?;
+        Ok(result)
+    }
+}
+
 pub(super) fn run(
     selection: Selection,
     fit: &AdapterFit,
@@ -486,79 +628,20 @@ pub(super) fn run(
         Selection::ForceD3d12OnA6000 => (Backend::D3d12, 0),
     };
     let before = adapter.snapshot()?;
-    if backend == Backend::Cuda {
-        ensure!(
-            !fit.unified,
-            "native scoring fit refused: InsufficientDiscreteMemory"
-        );
-        cuda_host_fit(before.available_host)
-            .map_err(|reason| anyhow::anyhow!("native scoring fit refused: {reason:?}"))?;
-    } else {
-        limits
-            .memory_fit(
-                fit.memory_class(),
-                before.available_device,
-                before.available_host,
-                Some(before.available_shared),
-            )
-            .map_err(|reason| anyhow::anyhow!("native scoring fit refused: {reason:?}"))?;
-    }
+    let plan = Plan::new(backend, d3d12_index, fit, before, limits)
+        .map_err(|reason| anyhow::anyhow!("native scoring fit refused: {reason:?}"))?;
+    let chunk_rows = plan.chunk_rows;
     assets.recheck()?;
     ensure!(
         maximum.rows() == usize::from(limits.max_candidates) && !cases.is_empty(),
         "resource suite lacks the maximum batch or quality cases"
     );
-
-    let cuda = (backend == Backend::Cuda)
-        .then(|| {
-            cuda_batch(before.available_device, limits.max_peak_device_bytes)
-                .context("CUDA scoring arena cannot fit one row with margin")
-        })
-        .transpose()?;
-    let chunk_rows = cuda.as_ref().map(|plan| plan.rows);
-    let (provider, name, trace) = match backend {
-        Backend::Cuda => (
-            CUDAExecutionProvider::default()
-                .with_device_id(0)
-                .with_memory_limit(
-                    cuda.as_ref().context("CUDA scoring arena absent")?.arena as usize,
-                )
-                .with_arena_extend_strategy(ArenaExtendStrategy::SameAsRequested)
-                .build(),
-            "CUDAExecutionProvider",
-            "cuda",
-        ),
-        Backend::D3d12 => (
-            WebGPUExecutionProvider::default()
-                .with_arbitrary_config("dawnBackendType", "D3D12")
-                .with_arbitrary_config("powerPreference", "high-performance")
-                .with_arbitrary_config("enableInt64", "1")
-                .with_arbitrary_config("deviceId", d3d12_index.to_string())
-                .build(),
-            "WebGpuExecutionProvider",
-            "d3d12",
-        ),
-        _ => anyhow::bail!("provider is not supported by the native Windows scorer"),
-    };
     ort::environment::get_environment()?.set_log_level(LogLevel::Info);
     let monitor = Monitor::start(fit.clone())?;
-    let load = |profiled| -> Result<(Session, u32)> {
+    let load = |profiled: bool| -> Result<(Session, u32)> {
         let cold = Instant::now();
-        let mut builder = Session::builder()?
-            .with_optimization_level(GraphOptimizationLevel::Disable)?
-            .with_memory_pattern(backend != Backend::Cuda)?
-            .with_config_entry("session.disable_cpu_ep_fallback", "1")?
-            .with_execution_providers([provider.clone().error_on_failure()])?;
-        if backend == Backend::Cuda {
-            // ORT owns each mapped external initializer and drops its scoped staging
-            // tensor after the upload. Keep transient CPU provider buffers out of
-            // the CPU arena so a freed staging allocation is not kept for reuse.
-            builder = builder.with_config_entry("session.enable_cpu_mem_arena", "0")?;
-        }
-        if profiled {
-            builder = builder.with_profiling(scratch.join(format!("scorer-{trace}")))?;
-        }
-        let mut session = builder.commit_from_file(assets.root.join("model.onnx"))?;
+        let trace = profiled.then(|| scratch.join(format!("scorer-{}", plan.trace_name)));
+        let mut session = plan.open(assets, trace.as_deref())?;
         score(&mut session, maximum, &RunOptions::new()?, chunk_rows)?;
         Ok((session, rounded_ms(cold.elapsed())))
     };
@@ -617,7 +700,7 @@ pub(super) fn run(
         _ => None,
     };
     drop(session);
-    let assigned = assignments(&trace, name)?;
+    let assigned = assignments(&trace, plan.provider_name)?;
     let after = adapter.snapshot()?;
     let samples = monitor.finish()?;
     let peak_device_bytes = samples

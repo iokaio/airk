@@ -15,7 +15,8 @@ mod control;
 mod proof;
 pub use control::{
     AcquisitionFailure, AcquisitionPhase, AcquisitionSource, AcquisitionStatus, Availability,
-    CONTEXT_KEY, Request, RouteStatus, SEARCH_KEY, Status,
+    CONTEXT_KEY, ReadRefusal, Request, RouteStatus, SEARCH_KEY, SEARCH_SCORING_META,
+    ScoredSearchPosition, SearchScoring, Status,
 };
 pub use proof::{
     Comparison, ComparisonPolicy, Disposition, MeasuredComparison, PackageBinding, Qualification,

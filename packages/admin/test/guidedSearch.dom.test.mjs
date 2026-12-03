@@ -11,6 +11,7 @@ const root=fileURLToPath(new URL('../',import.meta.url));let browser;
 // Match the session owner's subscribe/unsubscribe semantics. Strategies share
 // this same fixture module when Search mounts its guided destinations.
 const fixtureSession='export const currentSession=()=>window.session;export const onSessionChange=listener=>{window.sessionListeners.add(listener);return()=>window.sessionListeners.delete(listener);};';
+const searchBundle=()=>build({absWorkingDir:root,stdin:{contents:"import {h,render} from 'preact';import {Search} from './src/SearchScreen';render(h(Search,{}),document.getElementById('root'));",resolveDir:root,sourcefile:'guided-search-browser.tsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',jsxImportSource:'preact',plugins:[{name:'synthetic-i3',setup(plugin){plugin.onResolve({filter:/^\.\/api$/},()=>({path:'api',namespace:'search-fixture'}));plugin.onLoad({filter:/.*/,namespace:'search-fixture'},()=>({contents:'export const call=(...args)=>window.testRun(...args);export const isUnknownOutcome=()=>false;export const preparationAdmissionRefused=()=>false;export const preparationOf=()=>null;export const reviewOf=()=>null;'}));plugin.onResolve({filter:/^\.\/session$/},()=>({path:'session',namespace:'search-session'}));plugin.onLoad({filter:/.*/,namespace:'search-session'},()=>({contents:fixtureSession}));}}]});
 before(async()=>{if(browserAvailable)browser=await browserHarness();});
 after(async t=>{try{await browser?.close();}finally{t.diagnostic(JSON.stringify({browser_ownership:browser?.observation}));}});
 test('browser guided Search chooses names without IDs, retains full advanced fields and cited output and copies exact complete native bytes',{skip:browserAvailable?false:'Chromium unavailable.'},async t=>{
@@ -21,7 +22,7 @@ test('browser guided Search chooses names without IDs, retains full advanced fie
  const raw={status:'tool_result',result:{content:[{type:'text',text:JSON.stringify({hits:[{text:'Untrusted <img src=x onerror="window.untrusted=true">',citation:{path:'api/é-日本語.rs',start_line:7,end_line:9,content_hash:'56'.repeat(32)}}],scope_observation:{selection:{owner:'admin',scope_identity:'67'.repeat(32),catalog_revision:7},members:[{index_id:index}]},truncated:true,warnings:['bounded source evidence'],source_verification:{status:'not_checked'},future_native:{kept:['every','field']}})}]}};
  await browser.evaluate(`document.body.innerHTML='<div id="root"></div>';window.calls=[];window.sessionListeners=new Set();window.session={owner:'fixture'};window.pages=${JSON.stringify(pages)};window.nativeResult=${JSON.stringify(raw)};window.reads=[];window.testRun=async(operation,request)=>{window.calls.push({operation,request});let result;if(operation==='catalog.page')result={page:{namespace:'${ns}',revision:7,items:window.pages[request.catalog_page.request.kind],continuation:null}};else if(operation==='search.select_scope')result={status:'admin_scope_granted',catalog_revision:7,scope_identity:'${'67'.repeat(32)}'};else if(operation==='service.resources')result={status:'resources',configuration_error:false,observation:{configuration:{query_concurrency:2}}};else if(operation==='search.call'){window.reads.push(request);result=window.nativeResult;}return {kind:'ok',status:200,envelope:{schema:'airk-admin/1',ok:true,result}};};Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copied=text;}}});`);
  stage='compile-search';
- const bundle=await build({absWorkingDir:root,stdin:{contents:"import {h,render} from 'preact';import {Search} from './src/SearchScreen';render(h(Search,{}),document.getElementById('root'));",resolveDir:root,sourcefile:'guided-search-browser.tsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',jsxImportSource:'preact',plugins:[{name:'synthetic-i3',setup(plugin){plugin.onResolve({filter:/^\.\/api$/},()=>({path:'api',namespace:'search-fixture'}));plugin.onLoad({filter:/.*/,namespace:'search-fixture'},()=>({contents:'export const call=(...args)=>window.testRun(...args);export const isUnknownOutcome=()=>false;export const preparationAdmissionRefused=()=>false;export const preparationOf=()=>null;export const reviewOf=()=>null;'}));plugin.onResolve({filter:/^\.\/session$/},()=>({path:'session',namespace:'search-session'}));plugin.onLoad({filter:/.*/,namespace:'search-session'},()=>({contents:fixtureSession}));}}]});
+ const bundle=await searchBundle();
  stage='mount-search';
  await browser.evaluate(bundle.outputFiles[0].text);
  stage='catalog-observation';
@@ -100,7 +101,7 @@ test('all Answer fixtures bind explicit synthetic Admin transport through the re
 for(const nativeCase of nativeCases)test(`guided Search shared Answer entrypoint: ${nativeCase.name}`,{skip:browserAvailable?false:'Chromium unavailable.'},async()=>{
  const {raw,authority,ns,pages}=adminAnswerFixture(nativeCase);
  await browser.evaluate(`document.body.innerHTML='<div id="root"></div>';window.calls=[];window.sessionListeners=new Set();window.session={owner:'fixture-${nativeCase.name}'};window.pages=${JSON.stringify(pages)};window.nativeResult=${JSON.stringify(raw)};window.testRun=async(operation,request)=>{window.calls.push({operation,request});let result;if(operation==='catalog.page')result={page:{namespace:'${ns}',revision:7,items:window.pages[request.catalog_page.request.kind],continuation:null}};else if(operation==='search.select_scope')result={status:'admin_scope_granted',catalog_revision:7,scope_identity:'${authority}'};else if(operation==='service.resources')result={status:'resources',configuration_error:false,observation:{configuration:{query_concurrency:2}}};else if(operation==='search.call')result=window.nativeResult;return {kind:'ok',status:200,envelope:{schema:'airk-admin/1',ok:true,result}};};Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copied=text;}}});window.copied=undefined;`);
- const bundle=await build({absWorkingDir:root,stdin:{contents:"import {h,render} from 'preact';import {Search} from './src/SearchScreen';render(h(Search,{}),document.getElementById('root'));",resolveDir:root,sourcefile:'guided-search-browser.tsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',jsxImportSource:'preact',plugins:[{name:'synthetic-i3',setup(plugin){plugin.onResolve({filter:/^\.\/api$/},()=>({path:'api',namespace:'search-fixture'}));plugin.onLoad({filter:/.*/,namespace:'search-fixture'},()=>({contents:'export const call=(...args)=>window.testRun(...args);export const isUnknownOutcome=()=>false;export const preparationAdmissionRefused=()=>false;export const preparationOf=()=>null;export const reviewOf=()=>null;'}));plugin.onResolve({filter:/^\.\/session$/},()=>({path:'session',namespace:'search-session'}));plugin.onLoad({filter:/.*/,namespace:'search-session'},()=>({contents:fixtureSession}));}}]});
+ const bundle=await searchBundle();
  await browser.evaluate(bundle.outputFiles[0].text);
  await browser.observed(`document.body.textContent.includes('Native fixture sources')`);
  await browser.evaluate(`[...document.querySelectorAll('label')].find(node=>node.textContent==='Native fixture sources').querySelector('input').click()`);
@@ -128,4 +129,87 @@ for(const nativeCase of nativeCases)test(`guided Search shared Answer entrypoint
  assert.ok(copied.includes(JSON.stringify(raw,null,2)),'the complete response is in the Markdown copy');assert.ok(copied.includes('#### Part 1: Where is the restart guard defined?'),'the readable Answer precedes it');
  const request=await browser.evaluate(`window.calls.find(call=>call.operation==='search.call').request.tools_call.arguments`);
  assert.equal(request.schema,loopCases.request_schema);assert.equal(request.question,'Where is café defined?');assert.deepEqual(request.budget,loopCases.default_budget);
+});
+
+test('Admin Search keeps member provenance and refusals in both orders and on scoring fallback', { skip: !browserAvailable }, async () => {
+  const namespace = '12'.repeat(16), project = 'prj_' + '34'.repeat(16), rootId = 'src_' + '45'.repeat(16);
+  const ids = ['23', '24', '25'].map(id => 'idx_' + id.repeat(16));
+  const selection = { owner: 'admin', scope_identity: '67'.repeat(32), catalog_revision: 7 };
+  const pages = {
+    indexes: ids.map((id, i) => ({ kind: 'index', value: { id, name: ['Primary library', 'Failed library', 'Unqueried library'][i], tombstone: false } })),
+    projects: [{ kind: 'project', value: { id: project, name: 'Scoring sources' } }],
+    memberships: ids.map(index_id => ({ kind: 'membership', value: { project_id: project, index_id, scope: [{ source_root_id: rootId }] } })),
+  };
+  const publication = { token: 'airk-r1:fixture', collection: 'primary', generation: 7 };
+  const accepted = {
+    scope_observation: { selection, members: [{ index_id: ids[0], source_root_ids: [rootId], memberships: [{ project_id: project }] }] },
+    publication, freshness: { status: 'freshness confirmed' }, source_verification: { status: 'saved source verified' },
+    coverage: { reason: 'bounded primary coverage' }, warnings: ['primary member warning'], truncated: true,
+    hits: ['First original passage', 'Second original passage'].map((text, i) => ({
+      text, citation: { path: 'handbook.pdf', start_line: i + 1, end_line: i + 1, location: { Page: { number: i + 4 } } },
+    })),
+  };
+  const combined = {
+    schema: 'airk.combined-read/1', selection: { selection, index_ids: ids, project_ids: [project] },
+    publication_vector: { authority: '9a'.repeat(32), members: ids.map((index_id, i) => ({ index_id, publication: i === 0 ? publication : null })) },
+    members: [
+      { index_id: ids[0], index_name: 'Primary library', outcome: 'complete', result: { structuredContent: accepted, content: [] } },
+      { index_id: ids[1], index_name: 'Failed library', outcome: 'failed', is_error: true, result: { error: { code: 'fixture_member_error' } } },
+      { index_id: ids[2], index_name: 'Unqueried library', outcome: 'unqueried', result: { stop: { reason: 'fixture_budget_stop' } } },
+    ],
+    ranking: accepted.hits.map((hit, i) => ({
+      index_id: ids[0], result_pointer: '/members/0/result/structuredContent/hits/' + i,
+      origin: { index_id: ids[0], project_ids: [project], source_root_id: rootId, source_relative_path: hit.citation.path, publication },
+    })),
+  };
+  const meta = 'airk.workbench.search-scoring/1';
+  const scored = { state: 'scored', scope: selection, availability: 'unverified', profile_sha256: 'ab'.repeat(32), ordinary_count: 2,
+    scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 1, score: 0.2 }] };
+  const wrap = (scoring, result = combined) => ({ status: 'tool_result', result: {
+    structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }], _meta: { [meta]: scoring },
+  } });
+  await browser.evaluate('document.body.innerHTML = \'<div id="root"></div>\'; window.sessionListeners = new Set(); window.session = {}; window.pages = ' + JSON.stringify(pages) + '; window.nativeResult = ' + JSON.stringify(wrap(scored)) + ';');
+  await browser.evaluate('window.testRun = async (operation, request) => { const map = { "catalog.page": () => ({page:{namespace:' + JSON.stringify(namespace) + ',revision:7,items:window.pages[request.catalog_page.request.kind],continuation:null}}), "search.select_scope": () => ({status:"admin_scope_granted",catalog_revision:7,scope_identity:' + JSON.stringify(selection.scope_identity) + '}), "search.call": () => window.nativeResult }; return {kind:"ok",status:200,envelope:{schema:"airk-admin/1",ok:true,result:map[operation]?.()}}; };');
+  await browser.evaluate((await searchBundle()).outputFiles[0].text);
+  await browser.observed('document.body.textContent.includes("Scoring sources")');
+  await browser.evaluate('[...document.querySelectorAll("label")].find(label => label.textContent === "Scoring sources").querySelector("input").click()');
+  await browser.evaluate('[...document.querySelectorAll("button")].find(button => button.textContent === "Use selected sources").click()');
+  await browser.observed('document.body.textContent.includes("Applied scope: Scoring sources")');
+  await browser.evaluate('(() => { const input = document.querySelector("form input"); input.value = "scope and coverage"; input.dispatchEvent(new Event("input", {bubbles:true})); })()');
+  const submit = () => browser.evaluate('document.querySelector("form").dispatchEvent(new Event("submit", {bubbles:true,cancelable:true}))');
+  const shown = () => browser.evaluate('[...document.querySelectorAll(\'[aria-label="Passage order"] li > pre\')].map(node => node.textContent)');
+  const members = () => browser.evaluate('[...document.querySelectorAll(\'[aria-label="Selected member evidence"]\')].map(node => [...node.children].filter(child => child.tagName !== "DETAILS").map(child => child.textContent).join(" "))');
+  const verifyMembers = async () => {
+    const details = await members();
+    assert.equal(details.length, 3);
+    for (const wanted of ['Primary library · complete', 'publication', 'freshness confirmed', 'saved source verified', 'bounded primary coverage', 'primary member warning', 'truncated']) assert.ok(details[0].includes(wanted), wanted);
+    assert.match(details[1], /Failed library · failed.*fixture_member_error/);
+    assert.match(details[2], /Unqueried library · unqueried.*fixture_budget_stop/);
+  };
+
+  await submit();
+  await browser.observed('document.querySelector(\'[aria-label="Passage order"] [role="status"]\')?.textContent.includes("unverified")');
+  assert.deepEqual(await shown(), ['Second original passage', 'First original passage']);
+  assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="Passage order"] li h4\').textContent'), 'handbook.pdf · page 5');
+  assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="Passage order"] li p\').textContent'), 'Primary library · ' + ids[0]);
+  await verifyMembers();
+  await browser.evaluate('[...document.querySelectorAll("button")].find(button => button.textContent === "Show ordinary order").click()');
+  assert.deepEqual(await shown(), ['First original passage', 'Second original passage']);
+  await verifyMembers();
+
+  const ordinary = { state: 'ordinary', scope: selection, reason: 'insufficient_host_memory' };
+  await browser.evaluate('window.nativeResult = ' + JSON.stringify(wrap(ordinary)));
+  await submit();
+  await browser.observed('document.querySelector(\'[aria-label="Passage order"] [role="status"]\')?.textContent.includes("insufficient_host_memory")');
+  assert.deepEqual(await shown(), ['First original passage', 'Second original passage']);
+  await verifyMembers();
+
+  const crossed = structuredClone(combined);
+  crossed.selection.selection.catalog_revision = 8;
+  crossed.members[0].result.structuredContent.scope_observation.selection.catalog_revision = 8;
+  await browser.evaluate('window.nativeResult = ' + JSON.stringify(wrap({ ...scored, scope: crossed.selection.selection }, crossed)));
+  await submit();
+  await browser.observed('document.querySelector(\'[aria-label="Search results"] h3\')?.textContent.includes("scope not verified")');
+  assert.deepEqual(await shown(), []);
+  assert.deepEqual(await members(), []);
 });

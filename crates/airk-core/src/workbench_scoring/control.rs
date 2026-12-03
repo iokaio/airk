@@ -141,6 +141,72 @@ pub struct Status {
     pub acquisition: Option<AcquisitionStatus>,
 }
 
+/// The optional ordering of a canonical frozen Search reply. Positions index
+/// its untouched ordinary hit list (or the combined ordinary ranking).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScoredSearchPosition {
+    pub ordinary_rank: usize,
+    pub score: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadRefusal {
+    Unsupported,
+    ModelAbsent,
+    Integrity,
+    InsufficientHostMemory,
+    InsufficientDiscreteMemory,
+    InsufficientSharedMemory,
+    SharedBudgetUnavailable,
+    Budget,
+    Busy,
+    TimedOut,
+    ConfigurationChanged,
+    Runtime,
+}
+
+impl From<super::MemoryFitRefusal> for ReadRefusal {
+    fn from(reason: super::MemoryFitRefusal) -> Self {
+        use super::MemoryFitRefusal;
+        match reason {
+            MemoryFitRefusal::InsufficientHostMemory => Self::InsufficientHostMemory,
+            MemoryFitRefusal::InsufficientDiscreteMemory => Self::InsufficientDiscreteMemory,
+            MemoryFitRefusal::InsufficientSharedMemory => Self::InsufficientSharedMemory,
+            MemoryFitRefusal::SharedBudgetUnavailable => Self::SharedBudgetUnavailable,
+        }
+    }
+}
+
+/// Optional metadata in the tool envelope. The original canonical response
+/// and its delivery receipt stay intact, including original text and order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "WorkbenchSearchScoring")]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SearchScoring {
+    Scored {
+        scope: crate::scoped_reads::ScopeSelectionObservation,
+        profile_sha256: Sha256Digest,
+        availability: Availability,
+        ordinary_count: usize,
+        scored: Vec<ScoredSearchPosition>,
+    },
+    Ordinary {
+        scope: crate::scoped_reads::ScopeSelectionObservation,
+        reason: ReadRefusal,
+    },
+}
+
+pub const SEARCH_SCORING_META: &str = "airk.workbench.search-scoring/1";
+
+impl SearchScoring {
+    /// Decode the additive metadata from the existing MCP tool envelope.
+    pub fn from_tool_result(result: &serde_json::Value) -> Option<Self> {
+        serde_json::from_value(result.get("_meta")?.get(SEARCH_SCORING_META)?.clone()).ok()
+    }
+}
+
 fn nullable_target(generator: &mut SchemaGenerator) -> Schema {
     generator.subschema_for::<Option<Target>>()
 }

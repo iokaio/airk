@@ -12,7 +12,10 @@ use airk_core::{
 
 #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
 pub(super) mod acquisition;
+pub(super) mod presentation;
 mod probe;
+#[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+pub(super) mod runtime;
 #[cfg(test)]
 #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-smoke"))]
 mod smoke;
@@ -136,6 +139,13 @@ pub(super) fn ordinary_application(
     .map_err(|_| ScopeReadRefused.into())
 }
 
+#[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+pub(super) fn gpu_allowed(state: &super::State) -> bool {
+    matches!(state.supervisor.resource_status(),
+        ControlResponse::Resources { observation, configuration_error: false, .. }
+        if observation.configuration.allow_gpu)
+}
+
 fn owner_failure(request: &Request, owner_channel: bool) -> Option<&'static str> {
     (request.owner_binding().is_some() && !owner_channel).then_some("scoring_owner_required")
 }
@@ -143,7 +153,7 @@ fn owner_failure(request: &Request, owner_channel: bool) -> Option<&'static str>
 pub(super) fn busy(_state: &super::State) -> bool {
     #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
     {
-        _state.scoring_acquisition.busy()
+        _state.scoring_acquisition.busy() || _state.scoring_runtime.busy()
     }
     #[cfg(not(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows")))]
     false
@@ -188,11 +198,20 @@ pub(super) fn response(
             else {
                 return failure("scoring_offer_unavailable");
             };
-            if let Err(code) =
-                _state
-                    .scoring_acquisition
-                    .request(_state.control_root.clone(), chosen, request)
-            {
+            let permit = if matches!(request, Request::Cancel { .. }) {
+                None
+            } else {
+                match _state.scoring_runtime.exclusive_acquisition() {
+                    Ok(permit) => Some(permit),
+                    Err(code) => return failure(code),
+                }
+            };
+            if let Err(code) = _state.scoring_acquisition.request(
+                _state.control_root.clone(),
+                chosen,
+                request,
+                permit,
+            ) {
                 return failure(code);
             }
         }

@@ -8415,7 +8415,7 @@ async fn scoring_intents_preserve_ordinary_search_without_a_model_or_predecessor
 -> Result<()> {
     use airk_core::{
         agent_assist::settings::{SettingChange, SettingsApply},
-        workbench_scoring::{CONTEXT_KEY, Request, SEARCH_KEY, Status},
+        workbench_scoring::{CONTEXT_KEY, ReadRefusal, Request, SEARCH_KEY, SearchScoring, Status},
     };
 
     let fixture = Fixture::new(true)?;
@@ -8452,13 +8452,14 @@ async fn scoring_intents_preserve_ordinary_search_without_a_model_or_predecessor
         )
         .await?;
         ensure!(code == 0, "{stderr}");
-        let result = body(&serde_json::from_str::<Value>(&stdout)?)?;
+        let envelope: Value = serde_json::from_str(&stdout)?;
+        let result = body(&envelope)?;
         assert!(
             result.to_string().contains("Original isolated source"),
             "{result}"
         );
         assert!(result.get("focus").is_none_or(Value::is_null), "{result}");
-        Ok::<_, anyhow::Error>(result)
+        Ok::<_, anyhow::Error>((result, SearchScoring::from_tool_result(&envelope)))
     };
     let old = airk_cli::service_runtime::request(
         &fixture.control,
@@ -8470,7 +8471,8 @@ async fn scoring_intents_preserve_ordinary_search_without_a_model_or_predecessor
     assert!(matches!(old, ControlResponse::Failure { code } if code == "scoring_profile_retired"));
     let initial = read_status().await?;
     assert!(!initial.search_enabled && !initial.screen_context_enabled);
-    let expected = read_search().await?;
+    let (expected, initial_order) = read_search().await?;
+    assert!(initial_order.is_none());
     let mut revision = initial.configuration_revision;
     for (key, value, search, context) in [
         (SEARCH_KEY, true, true, false),
@@ -8505,11 +8507,22 @@ async fn scoring_intents_preserve_ordinary_search_without_a_model_or_predecessor
             (search, context)
         );
         assert_eq!(observed.configuration_revision, document.revision);
-        assert_parity(
-            "model-absent ordinary Search",
-            &expected,
-            &read_search().await?,
-        )?;
+        let (actual, scoring) = read_search().await?;
+        assert_parity("model-absent ordinary Search", &expected, &actual)?;
+        if search {
+            assert!(
+                matches!(
+                    scoring,
+                    Some(SearchScoring::Ordinary {
+                        reason: ReadRefusal::Unsupported | ReadRefusal::ModelAbsent,
+                        ..
+                    })
+                ),
+                "{scoring:?}"
+            );
+        } else {
+            assert!(scoring.is_none(), "{scoring:?}");
+        }
         revision = document.revision;
     }
     let owner_status = airk_cli::service_runtime::request(
@@ -11512,6 +11525,115 @@ mod surface_closure {
         }
         Ok(())
     }
+
+    #[tokio::test]
+    async fn workbench_search_scoring_fallback_keeps_the_browser_project_scope() -> Result<()> {
+        use airk_core::{
+            scoped_reads::{ScopeObservation, SelectionOwnerKind},
+            workbench_scoring::{ReadRefusal, SEARCH_KEY, SearchScoring},
+        };
+
+        let fixture = Fixture::with_runtime_topology(true, 3, false, None, false, false, true)?;
+        let _service = fixture.start().await?;
+        let project = fixture.projects[2];
+        let index = fixture.indexes[2];
+        let clock = pipe::clock(&fixture.control).await?;
+        let endpoint = McpSession::start_scope(&fixture, http::Scope::indexes([index]))?;
+        let read = || async {
+            let packet = browser(
+                &fixture,
+                &endpoint.transport.endpoint,
+                project,
+                "search.call",
+                json!({
+                    "selection": {"namespace":clock.namespace, "expected_catalog_revision":clock.revision,
+                        "index_ids":[index], "project_ids":[project]},
+                    "method":{"tools_call":{"tool":"airk_search", "response_mode":"full", "selection":"admin",
+                        "usage_client":"unknown", "arguments":{"query":"wb_probe", "mode":"lexical",
+                            "index_ids":[index], "project_ids":[project]}}}
+                }),
+            )
+            .await?;
+            assert_eq!(packet["status"], "tool_result", "{packet}");
+            let envelope = &packet["result"];
+            let ordinary = body(envelope)?;
+            assert_eq!(
+                ordinary["selection"]["index_ids"],
+                json!([index]),
+                "{ordinary}"
+            );
+            assert_eq!(ordinary["selection"]["project_ids"], json!([project]));
+            assert!(
+                ordinary["ranking"]
+                    .as_array()
+                    .is_some_and(|rows| !rows.is_empty())
+            );
+            Ok::<_, anyhow::Error>((ordinary, SearchScoring::from_tool_result(envelope)))
+        };
+        let (before, scoring) = read().await?;
+        assert!(scoring.is_none());
+        set_agent_tool(&fixture.control, SEARCH_KEY, true).await?;
+        let (after, scoring) = read().await?;
+        let Some(SearchScoring::Ordinary {
+            reason: ReadRefusal::Unsupported | ReadRefusal::ModelAbsent,
+            scope,
+        }) = scoring
+        else {
+            panic!("unexpected scoring annotation: {scoring:?}");
+        };
+        assert_eq!(scope.owner, SelectionOwnerKind::Admin);
+        assert_eq!(scope.catalog_revision, clock.revision);
+        assert_eq!(
+            serde_json::to_value(scope)?,
+            after["selection"]["selection"]
+        );
+        for packet in [&before, &after] {
+            let observation: ScopeObservation = serde_json::from_value(
+                packet["members"][0]["result"]["scope_observation"].clone(),
+            )?;
+            observation.validate()?;
+            assert_eq!(
+                serde_json::to_value(observation.selection)?,
+                packet["selection"]["selection"]
+            );
+            assert_eq!(observation.members.len(), 1);
+            assert_eq!(observation.members[0].index_id, index);
+            assert!(!observation.members[0].source_root_ids.is_empty());
+            assert!(
+                observation.members[0]
+                    .memberships
+                    .iter()
+                    .any(|member| member.project_id == project)
+            );
+            assert_eq!(
+                packet["publication_vector"]["authority"],
+                packet["delivery_observation"]["receipt"]["scope_identity"]
+            );
+        }
+        // The bookmark admits each request independently. First authenticate
+        // both complete native packets. On comparison copies normalize the
+        // per-read authority digests and keep roots and evidence literal.
+        let mut earlier = parity_comparison_copy(&before)?;
+        let mut later = parity_comparison_copy(&after)?;
+        for packet in [&mut earlier, &mut later] {
+            for pointer in [
+                "/members/0/result/scope_observation/fingerprint",
+                "/members/0/result/source_verification/scope_digest",
+                "/members/0/result/source_verification/selection_digest",
+                "/publication_vector/authority",
+            ] {
+                let value = packet
+                    .pointer_mut(pointer)
+                    .context("fresh bookmark authority digest absent")?;
+                let _: Sha256Digest = serde_json::from_value(value.take())?;
+            }
+        }
+        if let Some(difference) = first_difference(&earlier, &later, "") {
+            anyhow::bail!("model-absent browser Search: {difference}");
+        }
+        fixture.assert_sources_unchanged()
+    }
+
     #[tokio::test]
     async fn workbench_surface_closure_compares_cli_editor_browser_and_mcp() -> Result<()> {
         let fixture = Fixture::with_runtime_topology(true, 3, false, None, false, false, true)?;

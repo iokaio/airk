@@ -300,8 +300,8 @@ retrieval role. [Decision 23](decisions.md) ·
   if even one row would leave too little headroom.
 - **User choices.** Persist separate Search and Screen context booleans, both
   false for fresh installs and upgrades. Each live setting authorizes only its
-  supported operation. The user's ordinary-order view bypasses scoring for that
-  read. The service owns the settings CAS and revision; old stage selections,
+  supported operation. Returning to ordinary order in a displayed Search
+  result uses its existing base response without another request. The service owns the settings CAS and revision; old stage selections,
   enrollments, enabled flags and cache bytes confer no scoring consent. Define
   the new versioned settings record at review with the Store owner before its
   first write. Preserve existing formats and retained predecessor state.
@@ -331,6 +331,18 @@ retrieval role. [Decision 23](decisions.md) ·
   a setting and a search with missing assets make zero acquisition requests.
   Preserve joined cancellation, recover/remove custody and origin restrictions.
   Keep bundled MiniLM and ordinary index retrieval in their existing roles.
+
+Human Search attaches `airk.workbench.search-scoring/1` under the existing
+tool envelope's `_meta`. It binds the exact native scope and carries either
+the profile and scored prefix positions or a typed ordinary-retrieval
+reason. The canonical body and delivery receipt retain the same original
+passages, locators and order. The service measures the full encoded
+envelope after adding metadata. If the scored annotation exceeds that
+budget, it can still send the existing ordinary body. The console displays
+the score order by original position. Browser and VS Code present the
+scored prefix and ordinary suffix and can restore the original order
+from the same reply. A Windows CUDA `insufficient_host_memory` refusal
+is visible beside those ordinary results.
 
 Core owns the additive capability, status/offer, management and optional
 scoring-result contracts. The service is the sole authority for their values.

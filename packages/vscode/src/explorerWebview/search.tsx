@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Notice, noticeKey } from './notices';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { OpenSourceResult, PassageView, scopeSpansIndexes, SearchMode, SearchForm } from '../explorerContracts';
+import { OpenSourceResult, PassageView, scopeSpansIndexes, SearchMode, SearchForm, SearchResultView } from '../explorerContracts';
 import { RECIPE_SCHEMA, SearchRecipe } from '../explorerStrategies';
 import { HostFailure, request } from './api';
 import { ago, countLine, shortToken } from './format';
@@ -12,6 +12,8 @@ import { CompleteNativeResponse, dialogFocus } from './components';
 import { beginSearch, consumeSearchInput, editSearch, editSearchPage, failSearch, searchPage, useSearchSession } from './searchStore';
 import { ScopeBanner } from './scopeBanner';
 
+import { orderSearchHitsByRank } from '../explorerContracts';
+
 type Form = SearchForm;
 
 export function SearchScreen(props: ScreenProps) {
@@ -19,6 +21,10 @@ export function SearchScreen(props: ScreenProps) {
     const { form, result, error, busy, page, nativeFailure } = useSearchSession();
     const [passages, setPassages] = useState<Record<string, PassageView>>({});
     const [opened, setOpened] = useState<Record<string, OpenSourceResult | string>>({});
+    const [ordinaryView, setOrdinaryView] = useState<SearchResultView>();
+    const currentResult = useRef(result);
+    currentResult.current = result;
+    const shownHits = orderSearchHitsByRank(result?.hits ?? [], result?.scoring?.scores?.map(row => row.ordinaryRank), ordinaryView === result);
     const input = useRef<HTMLInputElement>(null);
     const vectorsOff = status?.semantic !== 'unavailable' && (status?.vectorsEnabled === false || status?.semantic === 'disabled');
     const vectorReason = status?.semantic === 'unavailable' ? 'The semantic pipeline for saved predecessor evidence is unavailable. This is not a vector opt-out; source and lexical evidence have separate availability. Review the complete native compatibility details.'
@@ -56,13 +62,28 @@ export function SearchScreen(props: ScreenProps) {
     }, [props.incoming?.serial]);
 
     const expand = async (ref: string) => {
-        try { const passage = await request<PassageView>('evidence.expand', { ref, before: 5, after: 5 }); setPassages(prior => ({ ...prior, [ref]: passage })); }
-        catch (failure) { setOpened(prior => ({ ...prior, [ref]: failure instanceof Error ? failure.message : String(failure) })); }
+        const source = currentResult.current;
+        try {
+            const passage = await request<PassageView>('evidence.expand', { ref, before: 5, after: 5 });
+            if (currentResult.current === source) setPassages(prior => ({ ...prior, [ref]: passage }));
+        } catch (failure) {
+            if (currentResult.current === source) setOpened(prior => ({ ...prior, [ref]: failure instanceof Error ? failure.message : String(failure) }));
+        }
     };
     const open = async (ref: string) => {
-        try { const outcome = await request<OpenSourceResult>('source.open', { ref }); setOpened(prior => ({ ...prior, [ref]: outcome })); }
-        catch (failure) { setOpened(prior => ({ ...prior, [ref]: failure instanceof Error ? failure.message : String(failure) })); }
+        const source = currentResult.current;
+        try {
+            const outcome = await request<OpenSourceResult>('source.open', { ref });
+            if (currentResult.current === source) setOpened(prior => ({ ...prior, [ref]: outcome }));
+        } catch (failure) {
+            if (currentResult.current === source) setOpened(prior => ({ ...prior, [ref]: failure instanceof Error ? failure.message : String(failure) }));
+        }
     };
+    useEffect(() => {
+        setPassages({});
+        setOpened({});
+        setOrdinaryView(undefined);
+    }, [result, props.state.searchScope?.scopeIdentity]);
     const field = <K extends keyof Form>(key: K, value: Form[K]) => editSearch({ ...form, [key]: value });
 
     return (
@@ -117,6 +138,11 @@ export function SearchScreen(props: ScreenProps) {
                         {' · '}mode: {result.appliedMode === 'vector' ? 'semantic' : result.appliedMode}{result.semantic && <> · semantic coverage: {result.semantic}</>}{' · '}publication <span title={result.publication}>{shortToken(result.publication)}</span>
                     </p>
                     {result.warnings.map(warning => <p key={warning} class="muted">{warning}</p>)}
+                    {result.scoring && <p role="status">{result.scoring.message}</p>}
+                    {result.scoring?.scores && <button type="button" aria-pressed={ordinaryView === result}
+                        onClick={() => { setOrdinaryView(ordinaryView === result ? undefined : result); editSearchPage(0); }}>
+                        {ordinaryView === result ? 'Show scored order' : 'Show ordinary order'}
+                    </button>}
                     <CompleteNativeResponse value={result.nativeResult} />
                     {result.hits.length > 0 && <nav class="actions pagination" aria-label="Search result pages">
                         <button class="ghost" disabled={page === 0} onClick={() => editSearchPage(page - 1)}>Previous</button>
@@ -125,7 +151,10 @@ export function SearchScreen(props: ScreenProps) {
                     </nav>}
                     {!result.hits.length && <p class="callout">No indexed evidence matched.</p>}
                     <ol class="hits" start={page * 20 + 1}>
-                        {searchPage(result.hits, page).map(hit => {
+                        {searchPage(shownHits, page).map(hit => {
+                            const originalRank = result.hits.indexOf(hit) + 1;
+                            const score = ordinaryView !== result
+                                ? result.scoring?.scores?.find(row => row.ordinaryRank === originalRank)?.score : undefined;
                             const outcome = opened[hit.ref];
                             const passage = passages[hit.ref];
                             return (
@@ -136,6 +165,7 @@ export function SearchScreen(props: ScreenProps) {
                                         {hit.location && <span class="tag" title="Original document location">{hit.location}</span>}
                                         {hit.indexId && <span class="tag" title={`Selected Projects: ${hit.projectIds?.join(', ') ?? ''}`}>{hit.indexId}</span>}
                                         {hit.truncated && <span class="tag">truncated</span>}
+                                        {score !== undefined && <span class="tag">Score {score.toFixed(3)} · ordinary rank {originalRank}</span>}
                                         <span class="spacer" />
                                         <button type="button" class="ghost" onClick={() => { void expand(hit.ref); }}>Expand</button>
                                         <button type="button" class="ghost" onClick={() => props.inspect(hit.ref)}>Inspect</button>

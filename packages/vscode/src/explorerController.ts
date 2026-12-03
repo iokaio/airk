@@ -15,7 +15,7 @@ import { agentFactRequest, sessionsView, type AgentFactInput, type AgentFactView
 import { invalidAgentFactInput, runAgentFact } from './explorerAgentFacts';
 import { checkCitations, inspect } from './explorerInspect';
 import { managementView, panelDetails } from './explorerManagement';
-import { originArgs, originatingResult, passageView, RefRegistry, searchArgs, searchView } from './explorerSearch';
+import { originArgs, originatingResult, passageView, RefRegistry, scoredSearch, searchArgs, searchView, windowSearchScope } from './explorerSearch';
 import { headline, headlineWork, statusSummary, scalarWithRetainedDetails } from './explorerStatus';
 import { displayPath } from './explorerSource';
 import { exportStrategy, importPlan, importRecipe, importStrategy, listWorkspaceFiles, loadWorkspaceFile, dirtyAt, openPlanDraft, openSource, savePlanInWorkspace } from './explorerWorkspaceIO';
@@ -159,6 +159,9 @@ export interface WindowScopeHost {
     onDidChange(listener: () => void): { dispose(): void };
 }
 
+const serializedSearchViewBytes = (view: unknown): number =>
+    Buffer.byteLength(JSON.stringify({ v: MESSAGE_VERSION, type: 'search.session', session: view }), 'utf8');
+
 const RECIPES_KEY = 'airk.explorer.searchRecipes';
 const DISMISSED_NOTICES_KEY = 'airk.explorer.dismissedNotices';
 const DISMISSED_NOTICES_LIMIT = 512;
@@ -235,7 +238,7 @@ export class ExplorerController implements vscode.Disposable {
         });
         this.listeners.push(this.control.onDidChange(() => this.observedControl()), host.onDidChangeSpecs(() => this.specsChanged()), host.suggestions.onDidChange(() => this.publish()));
         if(host.onDidChangeWorkbenchVisibility)this.listeners.push(host.onDidChangeWorkbenchVisibility(()=>this.publish()));
-        if(host.windowScope){this.scopeIdentity=host.windowScope.identity();this.listeners.push(host.windowScope.onDidChange(()=>this.searchScopeChanged()));}
+        if(host.windowScope){this.scopeIdentity=JSON.stringify(windowSearchScope(host.windowScope.searchScopeSummary()));this.listeners.push(host.windowScope.onDidChange(()=>this.searchScopeChanged()));}
         if(host.onDidChangeWindowContext)this.listeners.push(host.onDidChangeWindowContext(()=>{this.publish();this.observeConnectedContext();}));
         this.selectDefault();
         this.rememberSource(vscode.window.activeTextEditor);
@@ -422,7 +425,7 @@ export class ExplorerController implements vscode.Disposable {
      * returns: evidence, status, search state and references start again. */
     private searchScopeChanged(): void {
         if (this.disposed) { return; }
-        const identity = this.host.windowScope?.identity();
+        const identity = JSON.stringify(windowSearchScope(this.host.windowScope?.searchScopeSummary()));
         if (identity !== this.scopeIdentity) {
             this.scopeIdentity = identity;
             this.evidence?.dispose(); this.evidence = undefined;
@@ -462,6 +465,9 @@ export class ExplorerController implements vscode.Disposable {
             this.observedIdentity=this.control.observationIdentity;
             this.status=undefined;this.statusFor=undefined;this.statusIdentity=undefined;this.notice=undefined;
             this.lastAutomaticStatusCheck=0;
+            this.evidence?.dispose(); this.evidence=undefined;
+            this.selectionEpoch++; this.searchSequence++; this.searchState=undefined;
+            this.refs.clear(); this.facts.clear();
         }
         // Refresh published status when the cached console reports a different publication.
         const row = this.control.projects().find(entry => entry.project === this.selected);
@@ -992,6 +998,18 @@ export class ExplorerController implements vscode.Disposable {
                     throw new EvidenceFailure(explorerError('CAPABILITY_DISABLED', 'Max results per index applies only while the search scope spans several indexes.'));
                 }
                 const args = searchArgs(typed);
+                const window = this.host.windowScope;
+                const scope = windowSearchScope(window?.searchScopeSummary());
+                if (window?.available() && !scope) {
+                    throw new EvidenceFailure(explorerError('SCOPE_NOT_GRANTED', 'Choose a live WindowScope search selection.'));
+                }
+                if (scope) {
+                    args.index_ids = scope.indexes;
+                    args.project_ids = scope.projects;
+                    args.member_availability = 'report';
+                    args.response_mode = 'full';
+                }
+                const beforeScope = JSON.stringify(scope), connection = this.control.observationIdentity;
                 const selectionEpoch = this.selectionEpoch, sequence = ++this.searchSequence;
                 const binding = JSON.stringify(this.host.specs().find(entry => entry.service?.project === project));
                 const { query, mode, limit, maxBytes, fullChunks, limitPerIndex } = typed;
@@ -999,15 +1017,23 @@ export class ExplorerController implements vscode.Disposable {
                 const publish = () => { this.panel.post({ v: MESSAGE_VERSION, type: 'search.session', session: this.searchState! }); };
                 const current = () => !this.disposed && this.host.trusted() && project === this.selected
                     && selectionEpoch === this.selectionEpoch && sequence === this.searchSequence
+                    && connection === this.control.observationIdentity
+                    && beforeScope === JSON.stringify(windowSearchScope(window?.searchScopeSummary()))
                     && JSON.stringify(this.host.specs().find(entry => entry.service?.project === project)) === binding;
                 publish();
                 try {
                     const result = await this.session().call('airk_search', args, { supersede: 'search', timeout: READ_TRANSPORT_DEADLINE_MS });
                     if (!current()) { throw new EvidenceFailure(explorerError('REQUEST_SUPERSEDED')); }
                     const status = this.statusFor === project && this.statusIdentity === this.control.observationIdentity ? this.status : undefined;
+                    const scoring = scoredSearch(result.scoring, result.payload, scope);
                     const view = searchView(project, typed, result.payload, result.publication, this.refs,
-                        { ...(status?.semantic ? { semantic: status.semantic } : {}), ...(status?.vectorsEnabled !== undefined ? { vectorsEnabled: status.vectorsEnabled } : {}) }, result.rawPayload);
-                    this.searchState = { ...this.searchState!, result: view, busy: false }; publish();
+                        { ...(status?.semantic ? { semantic: status.semantic } : {}), ...(status?.vectorsEnabled !== undefined ? { vectorsEnabled: status.vectorsEnabled } : {}) }, result.rawPayload, scoring);
+                    const completed = { ...this.searchState!, result: view, busy: false };
+                    if (serializedSearchViewBytes(completed) > 3 * 65_536 + 4_096) {
+                        this.refs.clear();
+                        throw new EvidenceFailure(explorerError('TOOL_ERROR', 'Search exceeded the presentation byte limit.'));
+                    }
+                    this.searchState = completed; publish();
                     // Search evidence travels once through search.session. The
                     // correlated response only releases the requesting waiter.
                     return { completed: true };

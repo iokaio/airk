@@ -27,6 +27,14 @@ against the embedded profile. The graph, weights, tokenizer and notice must
 match that same profile. A subsequent status reports the result under
 `acquisition`.
 
+Human Search keeps the scoped base result and uses the same selected profile
+that status offers. A verified cache and live Search/GPU policy admit the
+one native model session. Acquisition takes the same lane before altering
+those assets. Scope revocation fences delivery, and shutdown joins native
+work before releasing its pins. The Search envelope carries scored positions
+or the typed reason for ordinary retrieval, including insufficient host
+memory. Consumers retain both original passage text and the original order.
+
 The ignored Windows service smoke selector uses one statically linked
 native provider and one pinned local export per private test process. It
 checks the compiler tensors against the frozen independent witness, exercises

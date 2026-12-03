@@ -6,7 +6,8 @@ import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'preact/h
 import { ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCitation } from '../../ui/src/workbench/search';
 import { FolderPicker } from './folderPicker';
 import { PageVisible } from './pageVisibility';
-import { currentSession } from './session';
+import { currentSession, onSessionChange } from './session';
+import { orderSearchHits, scoringMessage } from '../../vscode/src/explorerSearch';
 import type { KnownSpace } from './recordBrowser';
 import { browseWorkbenchFolders, browserWorkbenchSearch, type WorkbenchSearchResult, type NativePacket } from './workbenchSearch';
 import { WorkbenchRecordTransfer } from './WorkbenchRecordTransfer';
@@ -34,7 +35,7 @@ export function WorkbenchSearchScreen(props: {
   onChatContext?(item: ContextItem): boolean;
 }): JSX.Element {
   const [query, setQuery] = useState('');
-  const [kind, setKind] = useState<'code' | 'documents'>('code');
+  const [kind, setKind] = useState<'code' | 'documents' | 'passages'>('code');
   const [workspace, setWorkspace] = useState<string>();
   const [index, setIndex] = useState('');
   const [picker, setPicker] = useState(false);
@@ -43,6 +44,7 @@ export function WorkbenchSearchScreen(props: {
   const impactScope = JSON.stringify([props.project.id, props.project.namespace, props.project.revision, props.project.members]);
   useLayoutEffect(() => { setImpact(false); }, [impactScope]);
   const [busy, setBusy] = useState(false);
+  const [ordinaryOrder, setOrdinaryOrder] = useState(false);
   const [result, setResult] = useState<WorkbenchSearchResult>();
   const [problem, setProblem] = useState('');
   const [kept, setKept] = useState<Record<Curation, SearchCitation[]>>({ Context: [], Brief: [] });
@@ -61,10 +63,21 @@ export function WorkbenchSearchScreen(props: {
   const port = useMemo(() => browserWorkbenchSearch(props.project), [props.project]);
   const current = (ticket: number) => active.current && ticket === serial.current && session.current === currentSession();
   useLayoutEffect(() => {
-    serial.current++;
-    setViewer(undefined);
-    setBusy(false);
-    setResult(undefined);
+    const reset = () => {
+      serial.current++;
+      session.current = currentSession();
+      setViewer(undefined);
+      setBusy(false);
+      setResult(undefined);
+      setProblem('');
+      setChatNote('');
+      setKept({ Context: [], Brief: [] });
+      setWorkspace(undefined);
+      setPicker(false);
+      setOrdinaryOrder(false);
+    };
+    reset();
+    return onSessionChange(reset);
   }, [props.project, index]);
 
   useLayoutEffect(() => {
@@ -101,6 +114,7 @@ export function WorkbenchSearchScreen(props: {
     setViewer(undefined);
     setResult(undefined);
     try {
+      setOrdinaryOrder(false);
       const next = await port.search(requested, workspace, check, index || undefined, kind);
       if (current(ticket)) setResult(next);
     } catch (error) {
@@ -163,11 +177,15 @@ export function WorkbenchSearchScreen(props: {
     const inContext = kept.Context.some(value => value.key === citation.key);
     const pinned = kept.Brief.some(value => value.key === citation.key);
     const found = result?.citations.find(value => value.key === citation.key);
+    const ordinaryRank = result && found ? result.citations.indexOf(found) + 1 : 0;
+    const score = !ordinaryOrder && result?.scoring?.state === 'scored'
+      ? result.scoring.scored.find(row => row.ordinary_rank === ordinaryRank)?.score : undefined;
     return <li class="wb-citation" key={citation.key}>
       <h3>{citation.title}</h3>
       <p class="wb-locator">{citation.indexName} · <code>{citation.relative}</code> · {citation.label}</p>
       <p class="wb-muted">{citation.kind}{citation.sourceState !== 'document' ? ' · ' + citation.sourceState.replaceAll('_', ' ') : ''}</p>
-      {citation.text ? <p>{citation.text}</p> : null}
+      {score !== undefined && <p class="wb-muted">Score {score.toFixed(3)} · ordinary rank {ordinaryRank}</p>}
+      {citation.text ? <pre>{citation.text}</pre> : null}
       <div class="wb-actions">
         <button type="button" class="secondary" disabled={!found} aria-disabled={busy || viewer?.status === 'loading' || undefined}
           data-help-action="open-citation" onClick={event => { if (found) void open(found, event.currentTarget); }}>Open citation</button>
@@ -199,9 +217,15 @@ export function WorkbenchSearchScreen(props: {
         </div>
         <label for="wb-search-kind">Search type</label>
         <select id="wb-search-kind" value={kind} disabled={busy}
-          onChange={event => setKind(event.currentTarget.value === 'documents' ? 'documents' : 'code')}>
+          onChange={event => {
+            const value = event.currentTarget.value;
+            serial.current++;
+            setViewer(undefined); setResult(undefined); setOrdinaryOrder(false); setProblem('');
+            setKind(value === 'documents' || value === 'passages' ? value : 'code');
+          }}>
           <option value="code">Code</option>
           <option value="documents">Documents</option>
+          <option value="passages">Passages</option>
         </select>
       </form>
       {visible && <WorkbenchRecipes project={props.project} query={query} />}
@@ -297,7 +321,10 @@ export function WorkbenchSearchScreen(props: {
     {activity === 'Search' && result ? <section aria-labelledby="wb-results">
       <h2 id="wb-results">Search results</h2>
       {exportPages.length ? <WorkbenchExportControls project={props.project.id} kind="evidence" pages={exportPages} /> : null}
-      {result.citations.length ? <ul class="wb-citations">{result.citations.map(card)}</ul> : <p>No cited locations were returned.</p>}
+      {result.scoring && <p role="status">{scoringMessage(result.scoring)}</p>}
+      {result.scoring?.state === 'scored' && <button type="button" class="secondary" aria-pressed={ordinaryOrder}
+        onClick={() => setOrdinaryOrder(!ordinaryOrder)}>{ordinaryOrder ? 'Show scored order' : 'Show ordinary order'}</button>}
+      {result.citations.length ? <ul class="wb-citations">{orderSearchHits(result.citations, result.scoring, ordinaryOrder).map(card)}</ul> : <p>No cited locations were returned.</p>}
       {result.native.length ? <details><summary>Complete native search responses</summary>
         <pre>{JSON.stringify(result.native, null, 2)}</pre>
       </details> : null}

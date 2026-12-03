@@ -397,6 +397,15 @@ async fn response_inner(
             Err(error) => return tools_call::failed(&error),
         };
     }
+    let scoring = super::workbench_scoring::presentation::Search::capture(
+        selection_ref,
+        &index_ids,
+        &call.tool,
+        &arguments,
+        call.mode,
+        tools_call::human_search_client(call.client),
+        state,
+    );
     let backend = match index_ids.as_slice() {
         [index_id] if !explicit_subset => {
             tools_call::open_single_backend(
@@ -421,7 +430,8 @@ async fn response_inner(
     };
     let read = match backend {
         Ok(backend) => {
-            tools_call::read_through(backend, call.tool, arguments, call.mode, context).await
+            tools_call::read_through(backend, call.tool, arguments, call.mode, context.clone())
+                .await
         }
         Err(refusal) => Err(refusal),
     };
@@ -430,6 +440,15 @@ async fn response_inner(
             // U110: every open read reports how its scope was chosen.
             scope["index_ids"] = json!(index_ids_text);
             with_scope(&mut result, scope);
+            if let Some(scoring) = scoring {
+                match scoring.apply(state, &context, &mut result).await {
+                    Ok(()) => {}
+                    Err(tools_call::SelectionRead::Refused(code)) => return refused(code),
+                    Err(tools_call::SelectionRead::Failed(error)) => {
+                        return tools_call::failed(&error);
+                    }
+                }
+            }
             ControlResponse::ToolResult { result }
         }
         Err(tools_call::SelectionRead::Refused(code)) => refused(code),

@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import type { WebviewMessageOf } from '../explorerContracts';
 import { EvidenceFailure } from '../explorerEvidence';
-import { appliedMode, locationLabel, passageView, RefRegistry, relativePrefix, searchArgs, searchView } from '../explorerSearch';
+import { appliedMode, locationLabel, orderSearchHits, passageView, RefRegistry, relativePrefix, scoredSearch, scoringMessage, searchArgs, searchView } from '../explorerSearch';
 import { displayPath, inside, liveCheck, sourceFile } from '../explorerSource';
 
 const project = 'ab'.repeat(32), hash = 'ba'.repeat(32);
@@ -122,4 +122,43 @@ test('unavailable semantic policy never invents disabled vectors or a served ran
     assert.deepEqual(appliedMode('vector',body,{vectorsEnabled:false}),{mode:'vector',ordering:'unknown',semantic:'unavailable'});
     assert.equal(appliedMode('lexical',body,{}).ordering,'index_identity');
     const view=searchView(project,message(),body,'airk-r1:x:3:y',new RefRegistry(),{vectorsEnabled:false});assert.deepEqual(view.nativeResult,body);
+});
+
+test('local scoring retains the original passages and toggles order without another read', () => {
+    const index = 'idx_' + 'a'.repeat(32), projectId = 'prj_' + 'b'.repeat(32), identity = 'c'.repeat(64);
+    const capture = { owner: 'window' as const, identity, revision: 5, indexes: [index], projects: [projectId] };
+    const scope = { owner: 'window', scope_identity: identity, catalog_revision: 5 };
+    const original = { hits: payload.hits.slice(0, 2), scope_observation: {
+        selection: scope, members: [{ index_id: index, source_root_ids: ['src_' + 'd'.repeat(32)] }],
+    } };
+    const meta = { state: 'scored', scope, availability: 'unverified', profile_sha256: 'e'.repeat(64),
+        ordinary_count: 2, scored: [{ ordinary_rank: 2, score: 0.8 }, { ordinary_rank: 1, score: 0.1 }] };
+    const scoring = scoredSearch(meta, original, capture)!;
+    assert.match(scoringMessage(scoring), /unverified/);
+    assert.deepEqual(orderSearchHits(original.hits, scoring, false).map(hit => [hit.citation.path, hit.text]),
+        [['session.ts', 'export function'], ['notes.md', '# Notes']]);
+    assert.equal(orderSearchHits(original.hits, scoring, true), original.hits);
+    const view = searchView(project, message(), original, undefined, new RefRegistry(), {}, original, scoring);
+    assert.deepEqual(view.scoring, {
+        message: 'Local scoring · unverified · 2 of 2 passages scored.',
+        scores: [{ ordinaryRank: 2, score: 0.8 }, { ordinaryRank: 1, score: 0.1 }],
+    });
+    assert.equal(view.nativeResult, original);
+    assert.throws(() => scoredSearch(meta, original, undefined), failure('EVIDENCE_MISMATCH'));
+    assert.throws(() => scoredSearch(meta, original, { ...capture, identity: '7'.repeat(64) }), failure('EVIDENCE_MISMATCH'));
+    assert.throws(() => scoredSearch(meta, original, { ...capture, indexes: ['idx_' + '7'.repeat(32)] }), failure('EVIDENCE_MISMATCH'));
+    assert.throws(() => scoredSearch({ ...meta, ordinary_count: 4 }, original, capture), failure('EVIDENCE_MISMATCH'));
+    original.scope_observation.members[0].source_root_ids = [];
+    assert.throws(() => scoredSearch(meta, original, capture), failure('EVIDENCE_MISMATCH'));
+});
+
+test('host-memory fallback is visible and keeps every ordinary passage in order', () => {
+    const index = 'idx_' + '1'.repeat(32), scope = { owner: 'admin', catalog_revision: 9, scope_identity: 'c'.repeat(64) };
+    const projection = { hits: payload.hits, scope_observation: {
+        selection: scope, members: [{ index_id: index, source_root_ids: ['src_' + '2'.repeat(32)] }],
+    } };
+    const fallback = scoredSearch({ state: 'ordinary', reason: 'insufficient_host_memory', scope }, projection,
+        { owner: 'admin', revision: 9, identity: scope.scope_identity, indexes: [index], projects: [] })!;
+    assert.match(scoringMessage(fallback), /insufficient_host_memory/);
+    assert.equal(orderSearchHits(projection.hits, fallback, false), projection.hits);
 });

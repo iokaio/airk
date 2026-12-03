@@ -107,3 +107,41 @@ test('the browser evidence port retains the exact scoped document fact request a
   assert.deepEqual(result.observation, reads[0]);
   assert.deepEqual(retained, reads);
 });
+
+test('Passages keeps the native order and host-memory fallback inside the bookmarked root grant', async () => {
+  const used = [];
+  let crossedRoot = false, stale = false;
+  const port = browserWorkbenchSearch(projectObservation(describe(), project),
+    async (operation, request) => ok(operation, respond(operation, request)),
+    async (id, operation, request) => {
+      assert.equal(id, project);
+      assert.equal(request.method.tools_call.tool, 'airk_search');
+      const value = respond(operation, request);
+      const body = value.result.structuredContent;
+      body.ranking = indexes.slice(0, 2).map((index, position) => {
+        const member = body.members[position].result.structuredContent;
+        member.scope_observation.members[0].source_root_ids = [index.rootId];
+        member.scope_observation.members[0].memberships = [{ project_id: project }];
+        body.members[position].result.content = [{ type: 'text', text: JSON.stringify(member) }];
+        return { index_id: index.id, result_pointer: '/members/' + position + '/result/structuredContent/hits/0',
+          origin: { index_id: index.id, source_root_id: crossedRoot ? 'src_' + 'ed'.repeat(16) : index.rootId,
+            project_ids: [project], source_relative_path: member.hits[0].citation.path, publication_ref: { member: position } } };
+      });
+      value.result._meta = { 'airk.workbench.search-scoring/1': {
+        state: 'ordinary', reason: 'insufficient_host_memory', scope: body.selection.selection,
+      } };
+      used.push(request.selection);
+      return ok(operation, value);
+    });
+  const visible = await port.search(query, undefined, unchanged, undefined, 'passages');
+  assert.deepEqual(visible.citations.map(item => item.indexId), indexes.slice(0, 2).map(index => index.id));
+  assert.equal(visible.scoring.reason, 'insufficient_host_memory');
+  assert.deepEqual(used[0].project_ids, [project]);
+  crossedRoot = true;
+  await assert.rejects(port.search(query, undefined, unchanged, undefined, 'passages'), /scope|grant/);
+  crossedRoot = false;
+  await assert.rejects(port.search(query, undefined, () => {
+    if (used.length === 3) stale = true;
+    if (stale) throw Error('Selection superseded');
+  }, undefined, 'passages'), /Selection superseded/);
+});

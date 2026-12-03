@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Browser Workbench reads use explicit per-request scope for the bookmarked project.
-import type { QualifiedOrigin } from '../../contracts-gen/i3';
+import type { QualifiedOrigin, WorkbenchSearchScoring } from '../../contracts-gen/i3';
+import { scoredSearch, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
 import { citationRead, defaultCodeSearch, selectedEvidenceIndexes, type EvidenceRequest, type VerifiedRead } from '../../vscode/src/workbench/evidenceReads';
 import { call, callProject, type CallResult } from './api';
 import { projectSelection } from './projectSpace';
@@ -11,7 +12,7 @@ import { body, isCatalogId, OPS } from './operations';
 import { returnedSearchScopeMatches, searchBody, type ReturnedScopeBinding } from './SearchScreen';
 import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCodec';
 import {
-  absoluteRoot, array, browseChild, citedText, directFolderPath, fields, projectCode, projectDocuments,
+  absoluteRoot, array, browseChild, citedText, directFolderPath, fields, projectCode, projectDocuments, projectPassages,
   relativePath, rootContains, rootKey, string,
   type SearchCitation, type SearchCoverage, type SearchIndex, type SourceFolder, type SourceScope,
 } from '../../ui/src/workbench/search';
@@ -232,13 +233,15 @@ export type WorkbenchSearchResult = {
   notices: string[];
   native: NativePacket[];
   selection?: Selection;
+  scoring?: WorkbenchSearchScoring;
 };
 
 export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = call, scoped: typeof callProject = callProject) {
   let metadata: ReturnType<typeof createBrowserNativeMetadataCodec> | undefined;
 
   const read = async (selection: Selection, tool: string, args: Record<string, unknown>,
-      check: CheckCurrent, retain: (packet: NativePacket) => void) => {
+      check: CheckCurrent, retain: (packet: NativePacket) => void,
+      scoring?: (value: WorkbenchSearchScoring | undefined) => void) => {
     check();
     // Explicit subset fields keep singleton reads on the combined owner too.
     const arguments_ = tool === 'airk_query_scope'
@@ -276,6 +279,13 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
     const verified = await metadata.materializeNativeMetadata(searchBody(original), check);
     check();
     if (!returnedSearchScopeMatches(verified, binding, true)) throw Error('A member result did not match the admitted search scope.');
+    if (scoring) {
+      const envelope = original.status === 'tool_result' ? fields(original.result) : original;
+      scoring(scoredSearch(fields(envelope._meta)[SEARCH_SCORING_META], verified, {
+        owner: 'admin', identity: binding.scopeIdentity, revision: binding.catalogRevision,
+        indexes: binding.indexIds, projects: binding.projectIds,
+      }));
+    }
     retain({ operation: tool, request, response: reply });
     // Project the original native JSON so that agent pointers and publication
     // references address exactly the bytes delivered by the service.
@@ -301,7 +311,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       return { indexes, read: readEvidence };
     },
 
-    async search(query: string, workspace: string | undefined, check: CheckCurrent, selectedIndex?: string, kind: 'code' | 'documents' = 'code'): Promise<WorkbenchSearchResult> {
+    async search(query: string, workspace: string | undefined, check: CheckCurrent, selectedIndex?: string, kind: 'code' | 'documents' | 'passages' = 'code'): Promise<WorkbenchSearchResult> {
       const scope = await catalog(port, project, check, selectedIndex);
       const result: WorkbenchSearchResult = {
         query, citations: [], coverage: [...scope.excluded], missing: [], native: [], notices: [],
@@ -327,6 +337,15 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       }
       const selection = projectSelection(project, scope.indexes.map(index => index.id).sort());
       result.selection = selection;
+      if (kind === 'passages') {
+        const raw = await read(selection, 'airk_search', { query, limit: 32, max_bytes: 65536 }, check,
+          packet => result.native.push(packet), scoring => { result.scoring = scoring; });
+        const projected = projectPassages(raw, scope.indexes);
+        result.citations = projected.citations;
+        result.coverage.push(...projected.coverage);
+        result.partial ||= projected.partial;
+        return result;
+      }
       const input = kind === 'code' ? defaultCodeSearch(query)
         : { tool: 'airk_document_facts', arguments: { name: query, limit: 32, max_bytes: 65536, compact: false } };
       const projectResults = kind === 'code' ? projectCode : projectDocuments;

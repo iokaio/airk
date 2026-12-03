@@ -26,7 +26,7 @@ export class EvidenceFailure extends Error {
         if(nativePayload)this.nativePayload=structuredClone(nativePayload);
     }
 }
-export interface ToolResult { readonly payload: Record<string, unknown>; readonly rawPayload?: Record<string, unknown>; readonly publication?: string }
+export interface ToolResult { readonly payload: Record<string, unknown>; readonly rawPayload?: Record<string, unknown>; readonly publication?: string; readonly scoring?: unknown }
 /** A changed, present identity is retryable at report scope; missing identity is not. */
 export class PublicationChanged extends EvidenceFailure {
     constructor() { super(explorerError('EVIDENCE_MISMATCH', 'The index changed during this report; refresh it.')); }

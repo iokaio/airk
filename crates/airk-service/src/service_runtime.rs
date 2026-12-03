@@ -83,6 +83,8 @@ struct State {
     draining: std::sync::atomic::AtomicBool,
     #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
     scoring_acquisition: Arc<workbench_scoring::acquisition::Owner>,
+    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+    scoring_runtime: workbench_scoring::runtime::Owner,
     arbiter: Option<arbiter::Owner>,
     http: std::sync::OnceLock<Arc<http::Owner>>,
     checkpoint: Arc<checkpoint::Coordinator>,
@@ -695,6 +697,19 @@ async fn connection(
                 .0
             }
             ControlMethod::AgentSettingsApplyOwner { request } => {
+                #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+                {
+                    if request.changes_workbench_scoring() {
+                        state.scoring_runtime.apply_settings(&state, &request)
+                    } else {
+                        agent_hooks::settings_apply(&request, true)
+                    }
+                }
+                #[cfg(not(all(
+                    windows,
+                    target_arch = "x86_64",
+                    feature = "workbench-scoring-windows"
+                )))]
                 agent_hooks::settings_apply(&request, true)
             }
             ControlMethod::AgentHookReceipt {
@@ -1568,22 +1583,34 @@ async fn update_resources(
     update: airk_supervisor::project_supervisor::ResourceUpdate,
 ) -> ControlResponse {
     #[cfg(feature = "local-inference")]
-    let change = state.arbiter.as_ref().map(|_| {
+    let change = (state.arbiter.is_some()
+        || cfg!(all(
+            windows,
+            target_arch = "x86_64",
+            feature = "workbench-scoring-windows"
+        )))
+    .then(|| {
         let state = Arc::downgrade(state);
         let runtime = tokio::runtime::Handle::current();
         Arc::new(move |allowed| {
             let state = state.upgrade().context("service has stopped")?;
-            let _entered = runtime.enter();
-            state
-                .arbiter
-                .as_ref()
-                .context("GPU policy owner unavailable")?
-                .set_gpu_allowed(allowed, &state.supervisor)
+            #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+            state.scoring_runtime.settings_changed(allowed);
+            if let Some(arbiter) = &state.arbiter {
+                let _entered = runtime.enter();
+                arbiter.set_gpu_allowed(allowed, &state.supervisor)?;
+            }
+            Ok(())
         }) as airk_supervisor::project_supervisor::GpuPolicyChange
     });
     #[cfg(not(feature = "local-inference"))]
     let change = None;
-    state.supervisor.update_resources(update, change).await
+    let response = state.supervisor.update_resources(update, change).await;
+    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+    if !workbench_scoring::gpu_allowed(state) {
+        state.scoring_runtime.revoke();
+    }
+    response
 }
 
 async fn deliver_control_response(
@@ -1948,6 +1975,8 @@ async fn serve_owned(
         draining: std::sync::atomic::AtomicBool::new(false),
         #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
         scoring_acquisition: Arc::default(),
+        #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+        scoring_runtime: Default::default(),
         arbiter,
         http: std::sync::OnceLock::new(),
         checkpoint: Arc::new(checkpoint::Coordinator::new(root)?),
@@ -2095,7 +2124,10 @@ async fn serve_owned(
         .draining
         .store(true, std::sync::atomic::Ordering::Release);
     #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
-    state.scoring_acquisition.close().await;
+    {
+        state.scoring_acquisition.close().await;
+        state.scoring_runtime.close().await;
+    }
     state.browser_workbench.close();
     if let Some(owner) = state.http.get() {
         owner.stop()?;

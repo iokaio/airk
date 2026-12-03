@@ -16,6 +16,7 @@ import { BrowserServiceHelp } from './browserServiceHelp';
 import { IndexLibrary } from './indexLibrary';
 import { Logs } from './pages';
 import { PageVisible } from './pageVisibility';
+import { onSessionChange } from './session';
 import { fields } from '../../ui/src/workbench/search';
 
 async function locationStamps(project: KnownSpace) {
@@ -39,6 +40,13 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const [reload, setReload] = useState(0);
   const [help, setHelp] = useState({ params: new URLSearchParams(), seq: 0 });
   const sequence = useRef(0);
+  const lastScope = useRef<string>();
+  useEffect(() => onSessionChange(() => {
+    lastScope.current = undefined;
+    setContext([]);
+    setObservation(undefined);
+    setReload(value => value + 1);
+  }), []);
   const [setup, setSetup] = useState<{ params: URLSearchParams; seq: number }>();
   useEffect(() => {
     let live = true;
@@ -46,6 +54,13 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     setChanged(false);
     void describeProject(route.space).then(async project => {
       if (!live) return;
+      const scope = project.state === 'not_found' ? project.id
+        : JSON.stringify([project.id, project.namespace, project.revision, project.members.map(member =>
+          [member.id, member.roots.map(root => [root.id, root.path])])]);
+      if (scope !== lastScope.current) {
+        lastScope.current = scope;
+        setContext([]);
+      }
       setObservation(project);
       if (project.state === 'not_found') return;
       try {

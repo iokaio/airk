@@ -183,12 +183,14 @@ test('the window search scope is read and applied through the host session path,
 
 test('a changed window search scope resets evidence, status and search state',()=>{
     const f=controller();let identity:string|undefined,changed=()=>{};
-    (f.host as any).windowScope=windowScope(true,{identity:()=>identity,onDidChange:(listener:()=>void)=>{changed=listener;return disposable;}});
+    (f.host as any).windowScope=windowScope(true,{identity:()=>identity,onDidChange:(listener:()=>void)=>{changed=listener;return disposable;},
+        searchScopeSummary:()=>({ available: true, active: !!identity, outOfDate: false, remembered: false,
+            scopeIdentity: identity, catalogRevision: 7, indexIds: ['idx_' + '01'.repeat(16)], projectIds: ['prj_' + '02'.repeat(16)] })});
     const explorer=new (f.explorer.constructor as any)(f.host);
     try{
         const before=explorer.snapshot().selectionEpoch;
         changed();assert.equal(explorer.snapshot().selectionEpoch,before,'an unchanged scope keeps evidence');
-        identity='granted';changed();assert.equal(explorer.snapshot().selectionEpoch,before+1);
+        identity='ab'.repeat(32);changed();assert.equal(explorer.snapshot().selectionEpoch,before+1);
         identity=undefined;changed();assert.equal(explorer.snapshot().selectionEpoch,before+2,'releasing the scope also resets evidence');
     }finally{explorer.dispose();f.explorer.dispose();}
 });
@@ -635,7 +637,11 @@ test('Max results per index is refused unless the search scope spans several ind
         await assert.rejects((explorer as any).dispatch(run), (error: any) => error.error?.code === 'CAPABILITY_DISABLED' && /spans several indexes/.test(error.message));
         host.windowScope = windowScope(true, { searchScopeSummary: () => ({ available: true, active: true, outOfDate: false, remembered: false, indexIds: ['idx_' + '01'.repeat(16)] }) });
         await assert.rejects((explorer as any).dispatch({ ...run, requestId: 'one-index' }), /spans several indexes/, 'a one-index search scope takes no per-index count');
-        assert.deepEqual(await (explorer as any).dispatch({ ...run, requestId: 'default', limitPerIndex: undefined }), { completed: true }, 'the default search is unchanged');
+        await assert.rejects((explorer as any).dispatch({ ...run, requestId: 'ungranted', limitPerIndex: undefined }),
+            (error: any) => error.error?.code === 'SCOPE_NOT_GRANTED', 'a scoped host does not fall back to the default index');
+        host.windowScope = undefined;
+        assert.deepEqual(await (explorer as any).dispatch({ ...run, requestId: 'default', limitPerIndex: undefined }), { completed: true },
+            'an older host without WindowScope can still run ordinary search');
     } finally { explorer.dispose(); }
 });
 

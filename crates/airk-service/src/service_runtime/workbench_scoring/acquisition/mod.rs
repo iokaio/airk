@@ -125,6 +125,7 @@ impl Owner {
         control: PathBuf,
         profile: Profile,
         request: Request,
+        permit: Option<tokio::sync::OwnedSemaphorePermit>,
     ) -> Result<(), &'static str> {
         let (expected, digest) = request.owner_binding().ok_or("scoring_operation_invalid")?;
         if profile.digest().ok() != Some(digest) {
@@ -157,6 +158,7 @@ impl Owner {
         let runtime = tokio::runtime::Handle::current();
         state.latest = Some((digest, status(AcquisitionPhase::Running, None, None)));
         let job = tokio::task::spawn_blocking(move || {
+            let _exclusive = permit;
             let result = runtime.block_on(work(
                 &control,
                 &profile,
@@ -206,6 +208,21 @@ impl Owner {
             let _ = active.job.await;
         }
     }
+}
+
+pub(super) fn ready_model_path(
+    control: &Path,
+    profile: &Profile,
+) -> Result<PathBuf, airk_core::workbench_scoring::ReadRefusal> {
+    use airk_core::workbench_scoring::ReadRefusal;
+    let cache = Cache::open(control, profile, false)
+        .map_err(|_| ReadRefusal::Integrity)?
+        .ok_or(ReadRefusal::ModelAbsent)?;
+    cache
+        .source()
+        .map_err(|_| ReadRefusal::Integrity)?
+        .ok_or(ReadRefusal::ModelAbsent)?;
+    Ok(cache.path().to_owned())
 }
 
 fn check(expected: &str, cancel: &CancellationToken) -> Result<(), AcquisitionFailure> {

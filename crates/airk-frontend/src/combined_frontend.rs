@@ -85,7 +85,8 @@ struct ReadAdmission {
     context: airk_mcp::read_attempt::ReadAttemptContext,
 }
 
-fn check_public_reply(result: &Value) -> Result<()> {
+/// Recheck a finished canonical read envelope after an additive projection.
+pub fn check_public_reply(result: &Value) -> Result<()> {
     check_public_reply_budget(result, ReplyBudget::Read)
 }
 

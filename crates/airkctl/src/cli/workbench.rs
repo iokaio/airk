@@ -581,6 +581,12 @@ pub(super) fn read_response(cx: &mut Context, response: ControlResponse) -> u8 {
         other => return fail(cx, &crate::service::refusal(&other)),
     };
     let body = native_body(&result);
+    if matches!(cx.output, Output::Text) {
+        let printed = print_scoring_order(cx, &result);
+        if printed != ExitClass::Success.code() {
+            return printed;
+        }
+    }
     let work = ReadWorkResponse::deserialize(body.as_ref()).ok();
     let printed = match cx.output {
         Output::Json => json_line(cx, &result),
@@ -620,6 +626,42 @@ pub(super) fn read_response(cx: &mut Context, response: ControlResponse) -> u8 {
         return fail(cx, &error);
     }
     printed
+}
+
+fn print_scoring_order(cx: &mut Context, result: &Value) -> u8 {
+    use airk_core::workbench_scoring::SearchScoring;
+    let Some(observation) = SearchScoring::from_tool_result(result) else {
+        return ExitClass::Success.code();
+    };
+    let line = match observation {
+        SearchScoring::Ordinary { reason, .. } => {
+            let code = serde_json::to_value(reason).unwrap_or(Value::Null);
+            format!(
+                "Ordinary results · scoring fallback: {}",
+                code.as_str().unwrap_or("runtime")
+            )
+        }
+        SearchScoring::Scored {
+            availability,
+            ordinary_count,
+            scored,
+            ..
+        } => {
+            let label = serde_json::to_value(availability).unwrap_or(Value::Null);
+            let rows = scored
+                .iter()
+                .map(|row| format!("{} ({:.3})", row.ordinary_rank, row.score))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "Scored order · {} of {ordinary_count} passages · {}. Original positions and scores: {rows}. The complete ordinary result follows.",
+                scored.len(),
+                label.as_str().unwrap_or("unverified"),
+            )
+        }
+    };
+    let written_line = writeln!(cx.io.stdout, "{line}");
+    super::written(cx, written_line)
 }
 
 fn native_body(result: &Value) -> Cow<'_, Value> {
