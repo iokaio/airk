@@ -92,6 +92,31 @@ Keep `/send`, `/stop`, `/permission`, `/subagents`, `/feedback` and `/help` comm
 
 The concept's twelve commands are a vocabulary study. Keep `/help`. Fold `/use` into client selection and `/status` into the scope and activity views. Put `/review` and `/resume` in records and conversation reopening. Use the existing `/permission` and `/subagents` wording for the proposed `/permissions` and `/agent` controls. Put Plan in the read-only workflow where supported. `/quit` follows owner close and cleanup. Defer `/skills` inventory, `/native` pass-through and `/model` controls as described above. [CLI parity](../cli-parity.md#run-and-supervise-a-turn)
 
+
+## Realistic terminal renderings
+
+These nine mockups show the same Harbor Ledger session at a single Cascadia Mono size. The console has 120 columns by 36 rows, with a separate tab bar above it. The narrow search view uses 80 columns and stacks search scope, results and the selected passage. The light preview shows the same packet and key hints as the dark preview.
+
+The terminal display cannot reproduce the concept images' larger headings, sub-cell padding or pixel-thin frames. It uses bold at the same font size for hierarchy, whole cells for spacing and background fills, and box-drawing characters for borders. A block cursor and labeled keyboard actions show where the person can type or act. [Renderer and palette](cli-images/README.md#terminal-grid-renderings)
+
+![Start in a dark terminal with project settings, read scope and index coverage.](cli-images/terminal/01-start.png)
+
+![Search at 120 columns with indexed passages beside the coverage panel.](cli-images/terminal/02-search.png)
+
+![Search at 80 columns with scope, results and the selected passage stacked.](cli-images/terminal/02-search-80col.png)
+
+![Dark outgoing preview with the destination, prompt, pinned citation and byte count.](cli-images/terminal/03-outgoing-preview.png)
+
+![The same outgoing preview in the light terminal theme.](cli-images/terminal/03-outgoing-preview-light.png)
+
+![Conversation paused on Codex's pending edit permission.](cli-images/terminal/04-permission.png)
+
+![Sub-agents for turn 08, with the release-note child waiting for a human answer.](cli-images/terminal/05-subagents.png)
+
+![Decision D-17 beside the outline trail with observed, reported and missing evidence.](cli-images/terminal/06-records-and-trail.png)
+
+![Keyboard command palette with Search selected.](cli-images/terminal/07-command-palette.png)
+
 ## Implementation plan
 
 The integration baseline at `e98049ea71bed074854d010238e38aeae1e37155` includes the window and terminal owner, the behavior of the former line interface, the private child route, project reads and full-draft previews (`7fc5e5b74`), owner settings, retained reads, browser recording (`f039de92a`), and the scoring direction and Windows smoke inputs. These are source dependencies. Build, platform and install claims still belong to the main campaign. The installed naming cutover, end-to-end role coverage and future adapter qualifications are dependencies for the claims that use them. [CLI implementation notes](../../../crates/airkctl/src/cli/workbench/README.md) · [Workbench ledger](../ledger.md) · [Implementation plan](../implementation-plan.md)

@@ -39,3 +39,33 @@ pwsh -NoProfile -File docs/Workbench-v2/design/cli-images/render.ps1
 ```
 
 `-CheckOnly` performs the drawing and layout bounds checks in memory. A render writes just the seven listed files. Open each PNG at native size to verify labels, clipping, focus and visual order after changes. Use the same Windows font and rendering environment for byte-for-byte comparison.
+
+## Terminal grid renderings
+
+[render-terminal.ps1](render-terminal.ps1) draws the same seven Harbor Ledger views in the dark theme. It adds a light outgoing preview and an 80-column search view in [terminal/](terminal/). The project data, replies, key hints and fictional 618-byte attachment receipt are defined in the script.
+
+Each screen is a 36-row matrix of characters, foreground and background colors, and bold, dim or underline attributes. The renderer accepts only the single-column glyphs used here, checks grid bounds, and rasterizes the cells with 20 px Cascadia Mono. Each cell is 12 × 24 px. The Windows Terminal-style tab bar is one additional row outside the console viewport. Standard images are 1440 × 888 px. The narrow search is 960 × 888 px.
+
+### Terminal colors
+
+The light palette uses the Workbench source colors above. The dark palette keeps the same hues and adjusts luminance for the navy canvas. Chrome, foregrounds and fills use explicit 24-bit RGB values. The status words and key hints remain legible without color.
+
+| Role | Workbench origins | Dark foreground / background | Light foreground / background |
+| --- | --- | --- | --- |
+| Body and panels | NAV, MIST, INK, PAPER | `#E5EEF5` on `#111B25` / `#162633` | `#172C32` on `#F2F4F8` / `#FFFFFF` |
+| Secondary text and box rules | MUTED, LIGHT, EDGE | `#A0B3C2` / `#638093` | `#465D63` / `#637D85` |
+| Active view and key hints | VIOLET, LILAC | `#D6CFFF` / `#382D63` | `#5143B1` / `#EFEDFF` |
+| Ready, pinned and selected | TEAL, MINT, search highlight | `#98DEC1` / `#193D35` | `#006F60` / `#DDF2E8` |
+| Citations, clients and working | BLUE, ICE | `#A4CFFF` / `#233A53` | `#315C83` / `#E5EEF5` |
+| Partial coverage, permission and needs you | GOLD, SAND | `#FFD68C` / `#433219` | `#80541B` / `#FFF0CD` |
+
+### Rerender the terminal views
+
+Use PowerShell 7 on Windows with `System.Drawing` and the installed Cascadia Mono family. Use the same Windows and font version when comparing PNG bytes. On a campaign checkout, run the [checked Windows execution procedure](../../../../CONTRIBUTING.md#checked-windows-execution) against the nine terminal PNG paths before rendering.
+
+```powershell
+pwsh -NoProfile -File docs/Workbench-v2/design/cli-images/render-terminal.ps1 -CheckOnly
+pwsh -NoProfile -File docs/Workbench-v2/design/cli-images/render-terminal.ps1
+```
+
+`-CheckOnly` builds and rasterizes all nine buffers in memory and prints their dimensions. The render writes the same nine filenames in `terminal/`. Inspect the PNGs at 100% to check glyph alignment, joined rules, clipping and focus.
