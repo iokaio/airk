@@ -11,6 +11,9 @@ use airk_core::{
 };
 
 mod probe;
+#[cfg(test)]
+#[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-smoke"))]
+mod smoke;
 
 #[derive(Clone, Copy)]
 struct Route {

@@ -1,0 +1,27 @@
+{
+  "fixture_sha256": "79e87b2f95b77bca351505ec03a3521f2b6fd6d8656492dbddaea3ab2efed792",
+  "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+  "reference_tokenizers": "0.23.3",
+  "rows": [
+    {
+      "id": "cargo-timings-relevant",
+      "body_tokens": 53,
+      "tensor_sha256": "f98d68f40d74da96ed8501a44e012f7a3dda1e08e9557e4d3a0e930c9074adb2"
+    },
+    {
+      "id": "cargo-timings-control",
+      "body_tokens": 44,
+      "tensor_sha256": "c0f6cece7f837f302088ab3095e695a14b79993fcca3672f89e46409d6c542fa"
+    },
+    {
+      "id": "prepared-statements-relevant",
+      "body_tokens": 66,
+      "tensor_sha256": "7345d7f5b0edb413dbfd44c5084bbe7bf57e33a91e654d42a0e999888ca9b619"
+    },
+    {
+      "id": "prepared-statements-control",
+      "body_tokens": 77,
+      "tensor_sha256": "56b32c91d15dff8546fad72ff6c6a120c7477329557d809ef799abdbbf5bf0bd"
+    }
+  ]
+}

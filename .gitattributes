@@ -5874,3 +5874,9 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/source_rescue/text_history/test_identity.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/analysis/upstream_tools/project_cargo_generated.py -text
 /scripts/arbiter/analysis/upstream_tools/test_cargo_generated.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
+
+# Workbench scoring producer receipts bind the file bytes of these manifests.
+/scripts/workbench-scoring/qwen-source-lock.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+/scripts/workbench-scoring/windows-provider-lock.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+/scripts/workbench-scoring/smoke-profile-inputs.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+/scripts/workbench-scoring/smoke-tensors.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
