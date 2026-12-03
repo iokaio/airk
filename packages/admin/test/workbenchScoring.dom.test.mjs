@@ -5,13 +5,20 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
 
-test('Workbench shows the exact scoring offer and Cancel sends no mutation', { skip: !browserAvailable }, async () => {
+test('Workbench shows the exact scoring offer, Cancel sends no mutation, and Download starts progress', { skip: !browserAvailable }, async () => {
   const browser = await browserHarness();
   try {
     const root = fileURLToPath(new URL('../', import.meta.url));
     const stubs = {
       './session': 'export const currentSession=()=>window.fixtureSession;export const onSessionChange=()=>()=>{};',
-      './api': 'export const observeBrowserScoring=async()=>{window.calls.push("status");return window.fixtureStatus;};',
+      './api': `export const observeBrowserScoring=async()=>{window.calls.push("status");return window.fixtureStatus;};
+        export const callProject=async(project,op,body)=>{
+          window.calls.push({project,op,body});
+          const data=window.fixtureStatus.envelope.result.scoring;
+          if(op==="workbench.scoring.review")return {kind:"ok",envelope:{result:data.download}};
+          data.search_enabled=true;data.acquisition={phase:"running",source:"hugging_face"};
+          return {kind:"ok",envelope:{result:{status:"scoring_started"}}};
+        };`,
       './workbenchSearch': 'export const browseWorkbenchFolders=()=>{};export const browserWorkbenchSearch=()=>({search:async query=>({query,citations:[],native:[],notices:[],missing:[],coverage:[],partial:false})});',
       './folderPicker': 'export const FolderPicker=()=>null;',
       './WorkbenchRecordTransfer': 'export const WorkbenchRecordTransfer=()=>null;',
@@ -31,7 +38,7 @@ test('Workbench shows the exact scoring offer and Cancel sends no mutation', { s
     });
     const status = { kind: 'ok', envelope: { result: { scoring: {
       schema: 'airk.workbench.scoring-status/1', search_enabled: false,
-      download: { model: 'Qwen3-Reranker-0.6B', bytes: 819267237, adapter: 'Fixture GPU', backend: 'cuda' },
+      download: { profile_id: 'catalog-cuda-test', model: 'Qwen3-Reranker-0.6B', bytes: 819267237, adapter: 'Fixture GPU', backend: 'cuda' },
     } } } };
     await browser.evaluate('document.body.innerHTML=' + JSON.stringify('<div id="root"></div>') + ';window.calls=[];window.fixtureSession={};window.fixtureStatus=' + JSON.stringify(status) + ';');
     await browser.evaluate(bundle.outputFiles[0].text);
@@ -44,7 +51,16 @@ test('Workbench shows the exact scoring offer and Cancel sends no mutation', { s
     assert.ok(warning.includes('819,267,237 bytes') && warning.includes('may use your GPU'));
     await browser.evaluate("[...document.querySelectorAll('button')].find(button=>button.textContent==='Cancel').click()");
     assert.equal(await browser.evaluate("document.querySelector('section[aria-label^=Review]')===null"), true);
-    assert.deepEqual(await browser.evaluate('window.calls'), ['status']);
+    assert.deepEqual(await browser.evaluate('window.calls'), [
+      'status', { project: 'prj_fixture', op: 'workbench.scoring.review', body: {} },
+    ]);
+    await browser.evaluate("[...document.querySelectorAll('button')].find(button=>button.textContent==='Local scoring is off').click()");
+    await browser.observed("document.querySelector('section[aria-label^=Review]')");
+    await browser.evaluate("[...document.querySelectorAll('button')].find(button=>button.textContent==='Download').click()");
+    await browser.observed("document.body.textContent.includes('Downloading local scoring')");
+    assert.deepEqual(await browser.evaluate("window.calls.filter(call=>call.op==='workbench.scoring.download')"), [
+      { project: 'prj_fixture', op: 'workbench.scoring.download', body: { profile_id: 'catalog-cuda-test', confirmed: true } },
+    ]);
   } finally {
     await browser.close();
   }

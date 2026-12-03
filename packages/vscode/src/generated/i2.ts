@@ -975,6 +975,11 @@ export type WorkbenchOwnerOutcome = {
     child: WorkbenchChildSnapshot;
     status: "child";
 } | {
+    download: WorkbenchScoringDownload;
+    status: "scoring_reviewed";
+} | {
+    status: "scoring_started";
+} | {
     review: WorkbenchFeedbackReview;
     status: "feedback_prepared";
 } | {
@@ -1045,6 +1050,11 @@ export type WorkbenchOwnerRequest = {
         conversation_id: Incarnation;
     };
 } | {
+    scoring_review: {
+    };
+} | {
+    scoring_download: WorkbenchScoringConfirmation;
+} | {
     feedback_prepare: WorkbenchFeedbackDraft;
 } | {
     feedback_submit: WorkbenchFeedbackSubmit;
@@ -1089,6 +1099,21 @@ export type WorkbenchPrepareTurn = {
     turn_kind: TurnKind;
     viewed_revision: Incarnation;
     working_directory: string;
+};
+
+export type WorkbenchScoringBackend = "cpu" | "cuda" | "d3d12" | "vulkan" | "metal";
+
+export type WorkbenchScoringConfirmation = {
+    confirmed: boolean;
+    profile_id: string;
+};
+
+export type WorkbenchScoringDownload = {
+    adapter: string;
+    backend: WorkbenchScoringBackend;
+    bytes: number;
+    model: string;
+    profile_id: string;
 };
 
 export type WorkbenchSendTurn = {

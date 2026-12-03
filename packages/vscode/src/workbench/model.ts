@@ -153,7 +153,7 @@ export function projectSearch(payload: Record<string, unknown>, indexes: readonl
             const indexed = location.indexed_range;
             const name = text(native.name, relative);
             const start = line(native.line, indexed.start), end = line(object(native.range).end, indexed.end);
-            results.push({ id: id(generation, member.index_id, memberIndex, locationIndex), generation, indexId: member.index_id, indexName: index.name, root: index.root, relative,
+            results.push({ id: id(generation, member.index_id, memberIndex, locationIndex), generation, resultPointer: location.result_pointer, indexId: member.index_id, indexName: index.name, root: index.root, relative,
                 startLine: start, endLine: end, name, role: text(native.role, 'evidence', 128), text: text(native.why, text(native.signature, ''), 1024), sourceState: location.source_state, coverage: member.coverage,
                 truncated: native.truncated === true,
                 ...(typeof native.content_hash === 'string' ? { contentHash: native.content_hash } : {}),
@@ -166,6 +166,24 @@ export function projectSearch(payload: Record<string, unknown>, indexes: readonl
         || evidence.continuation.state !== 'complete' || coverage.some(row => row.coverage !== 'complete'), missing, roots: indexes,
         context: prior?.context.filter(item => results.some(result => result.id === item)) ?? [], pinned: prior?.pinned.filter(item => results.some(result => result.id === item)) ?? [],
         composer: prior?.composer ?? initialComposer(), feedback: prior?.feedback ?? initialFeedback(), ...(scope ? { scope } : {}) };
+}
+export function projectScoredCode(
+    payload: Record<string, unknown>,
+    ordinary: readonly SearchLocation[],
+    scoring: import('../generated/i3').WorkbenchSearchScoring,
+): Pick<SearchState, 'scoredCodeIds' | 'codeScoring'> {
+    if (scoring.state !== 'scored') return { codeScoring: scoring };
+    const ranking = payload.ranking;
+    if (!Array.isArray(ranking)) throw new Error('The native code ranking was missing.');
+    const byPointer = new Map(ordinary.map(row => [row.resultPointer, row]));
+    const ids = scoring.scored.map(({ ordinary_rank }) => {
+        const item = object(ranking[ordinary_rank - 1]);
+        const row = typeof item.result_pointer === 'string' && byPointer.get(item.result_pointer);
+        if (!row || row.indexId !== item.index_id) throw new Error('The scored code result was not in the ordinary view.');
+        return row.id;
+    });
+    if (new Set(ids).size !== ids.length) throw new Error('The native code ranking repeated a result.');
+    return { codeScoring: scoring, scoredCodeIds: ids };
 }
 export function initialState(): SearchState {
     return { generation: 0, query: '', busy: false, initialized: false, results: [], coverage: [], partial: false, missing: [], roots: [], context: [], pinned: [], composer: initialComposer(), feedback: initialFeedback() };

@@ -24,6 +24,7 @@ pub(in crate::service_runtime) struct Search {
     indexes: Vec<IndexId>,
     projects: Option<Vec<QueryProjectId>>,
     query: String,
+    code: bool,
     revision: String,
     #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
     gpu_was_allowed: bool,
@@ -41,8 +42,9 @@ impl Search {
         human_search: bool,
         _state: &super::super::State,
     ) -> Option<Self> {
+        let operation = airk_core::tool_names::operation(tool);
         if !human_search
-            || airk_core::tool_names::operation(tool) != "search"
+            || !matches!(operation, "search" | "find_code")
             || (mode != ToolResponseMode::Full
                 && args.get("response_mode").and_then(Value::as_str) != Some("full"))
         {
@@ -73,6 +75,7 @@ impl Search {
             indexes: requested,
             projects,
             query: args.get("query")?.as_str()?.to_owned(),
+            code: operation == "find_code",
             revision: settings.revision,
             #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
             ticket: _state.scoring_runtime.ticket(),
@@ -162,12 +165,14 @@ impl Search {
             if self.indexes.len() != 1 || observed.members[0].index_id != self.indexes[0] {
                 return None;
             }
-            let hits = body.get("hits")?.as_array()?;
+            let hits = body
+                .get(if self.code { "results" } else { "hits" })?
+                .as_array()?;
             Some((
                 hits.len(),
                 hits.iter()
                     .take(8)
-                    .map(passage)
+                    .map(|hit| passage(hit, self.code))
                     .collect::<Result<_>>()
                     .ok()?,
             ))
@@ -215,12 +220,14 @@ impl Search {
                 .position(|index| *index == origin.index_id)
                 .context(ScopeReadRefused)?;
             let base = format!("/members/{index}/result");
+            let field = if self.code { "results" } else { "hits" };
             let candidate = pointer
                 .strip_prefix(&base)
                 .and_then(|suffix| {
                     suffix
-                        .strip_prefix("/structuredContent/hits/")
-                        .or_else(|| suffix.strip_prefix("/hits/"))
+                        .strip_prefix("/structuredContent/")
+                        .or_else(|| suffix.strip_prefix('/'))
+                        .and_then(|suffix| suffix.strip_prefix(field)?.strip_prefix('/'))
                 })
                 .context(ScopeReadRefused)?;
             ensure!(
@@ -250,7 +257,10 @@ impl Search {
                         .any(|membership| membership.project_id == *id)),
                 ScopeReadRefused
             );
-            passages.push(passage(body.pointer(pointer).context(ScopeReadRefused)?)?);
+            passages.push(passage(
+                body.pointer(pointer).context(ScopeReadRefused)?,
+                self.code,
+            )?);
         }
         Ok((ranking.len(), passages))
     }
@@ -366,8 +376,14 @@ fn same_ids<T: Ord + Copy>(left: &[T], right: &[T]) -> bool {
         && left.iter().all(|id| right.contains(id))
 }
 
-fn passage(value: &Value) -> Result<String> {
-    Ok(Hit::deserialize(value)?.text)
+fn passage(value: &Value, code: bool) -> Result<String> {
+    if !code {
+        return Ok(Hit::deserialize(value)?.text);
+    }
+    let name = value["name"].as_str().context("code result name missing")?;
+    let signature = value["signature"].as_str().unwrap_or_default();
+    let why = value["why"].as_str().unwrap_or_default();
+    Ok(format!("{name}\n{signature}\n{why}"))
 }
 
 #[cfg(any(
@@ -446,6 +462,7 @@ mod tests {
             indexes: vec![IndexId::from_identity(Incarnation::from_bytes([4; 16]))],
             projects: None,
             query: "queue".into(),
+            code: false,
             revision: "settings-revision".into(),
             #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
             gpu_was_allowed: true,

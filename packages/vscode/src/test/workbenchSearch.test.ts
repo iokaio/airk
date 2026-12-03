@@ -30,7 +30,8 @@ function combinedPayload() {
     return {
         schema: 'airk.combined-read/1', partial: false, truncated: false, agent_evidence: agentEvidence,
         operation: 'find_code', request: { query: 'settlement date', limit: 2 }, selection: structuredClone(selectedScope),
-        members: fixture.input.native_member_results.map((result: unknown) => ({ result })),
+        members: fixture.input.native_member_results.map((result: unknown, offset: number) => ({ index_id: indexIds[offset], result })),
+        ranking: [],
         publications: expected.publications, publication_vector: { members: expected.publications.map((publication: unknown) => publication) },
     };
 }
@@ -104,7 +105,7 @@ function vscodeFixture(savedSourceState: 'matched' | 'mismatch' = 'matched') {
     } };
     const choices = { indexes: roots.map((root: { id: string; name: string; root: string }) => ({ id: root.id, name: root.name, tombstone: false, backing: { root: root.root } })) };
     let observedScope: any = structuredClone(selectedScope);
-    const host = { windowScope: { loadChoices: async () => {}, readIndexSets: async () => {}, refused: () => {}, retryScope: () => ({ window_scope_selection: { index_ids: [...indexIds], project_ids: [...selectedScope.project_ids] }, scope_identity: selectedScope.selection.scope_identity }), observeSelectedScope: (value: unknown) => { if (value) observedScope = structuredClone(value); }, selectedScopeObservation: () => structuredClone(observedScope), searchScopeChoices: () => ({ ...choices, indexSets: Object.fromEntries(roots.map((root: { id: string }) => [root.id, ['prj_' + root.id.slice(-32)]])) }) } };
+    const host = { windowScope: { loadChoices: async () => {}, readIndexSets: async () => {}, refused: () => {}, searchScopeSummary: () => ({ active: true, scopeIdentity: selectedScope.selection.scope_identity, catalogRevision: 1, indexIds, projectIds: selectedScope.project_ids }), retryScope: () => ({ window_scope_selection: { index_ids: [...indexIds], project_ids: [...selectedScope.project_ids] }, scope_identity: selectedScope.selection.scope_identity }), observeSelectedScope: (value: unknown) => { if (value) observedScope = structuredClone(value); }, selectedScopeObservation: () => structuredClone(observedScope), searchScopeChoices: () => ({ ...choices, indexSets: Object.fromEntries(roots.map((root: { id: string }) => [root.id, ['prj_' + root.id.slice(-32)]])) }) } };
     const context = { extensionUri: uri('/extension'), subscriptions: [] };
     return { stub, commands, posted, panels, invocations, signals, session, host, context, send: (value: unknown) => receive?.(value),
         disposePanel: () => disposePanel?.() };
@@ -126,6 +127,26 @@ test('Workbench 2 commands open the editor panel and carry the selected query th
     assert.equal(state.query, 'settlement date'); assert.deepEqual(state.results.map((row: any) => row.relative), ['src/probe.rs', 'src/probe.rs']);
     assert.ok(state.missing.some((row: any) => row.name === 'payments'), 'unindexed fixture child remains explicit');
     owned.dispose();
+});
+
+test('Workbench projects scores onto exact original code rows and leaves its ordinary cards unchanged', () => {
+    const { projectSearch, projectScoredCode } = require('../workbench/model');
+    const payload = combinedPayload();
+    const ordinary = projectSearch(payload, roots, []);
+    const before = structuredClone(ordinary.results);
+    const [first, second] = ordinary.results;
+    const ranked = { ...payload, ranking: [first, second].map(row => ({ index_id: row.indexId, result_pointer: row.resultPointer })) };
+    const scoring = { state: 'scored', scope: selectedScope.selection, availability: 'unverified',
+        profile_sha256: '09'.repeat(32), ordinary_count: 2,
+        scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 1, score: 0.6 }] };
+    assert.deepEqual(projectScoredCode(ranked, ordinary.results, scoring).scoredCodeIds, [second.id, first.id]);
+    assert.deepEqual(ordinary.results, before);
+    assert.throws(() => projectScoredCode({ ...ranked, ranking: [{ ...ranked.ranking[0], index_id: second.indexId }, ranked.ranking[1]] },
+        ordinary.results, scoring), /not in the ordinary view/);
+    const { workbenchHtml } = require('../workbench/webview');
+    const html = workbenchHtml('scoring-nonce');
+    assert.match(html, /id="codeOrder"[^>]*>Show ordinary order/);
+    assert.match(html, /Show scored order/);
 });
 
 test('the Evidence desk relays only the fixed Impact management command', async () => {

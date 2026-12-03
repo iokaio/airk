@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
-import type { QualifiedOrigin, WorkbenchScoringStatus } from '../../contracts-gen/i3';
+import type { QualifiedOrigin, WorkbenchScoringConfirmation, WorkbenchScoringDownload, WorkbenchScoringStatus } from '../../contracts-gen/i3';
 import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCitation } from '../../ui/src/workbench/search';
 import { FolderPicker } from './folderPicker';
 import { PageVisible } from './pageVisibility';
 import { currentSession, onSessionChange } from './session';
-import { observeBrowserScoring } from './api';
+import { callProject, observeBrowserScoring } from './api';
 import { orderSearchHits, scoringMessage } from '../../vscode/src/explorerSearch';
 import type { KnownSpace } from './recordBrowser';
 import { browseWorkbenchFolders, browserWorkbenchSearch, type WorkbenchSearchResult, type NativePacket } from './workbenchSearch';
@@ -47,7 +47,11 @@ export function WorkbenchSearchScreen(props: {
   const [busy, setBusy] = useState(false);
   const [ordinaryOrder, setOrdinaryOrder] = useState(false);
   const [scoringStatus, setScoringStatus] = useState<WorkbenchScoringStatus>();
-  const [scoringReview, setScoringReview] = useState(false);
+  const [scoringReview, setScoringReview] = useState<WorkbenchScoringDownload>();
+  const [scoringProblem, setScoringProblem] = useState('');
+  const [scoringPending, setScoringPending] = useState(false);
+  const [scoringRefresh, setScoringRefresh] = useState(0);
+  const scoringCall = useRef(0);
   const [result, setResult] = useState<WorkbenchSearchResult>();
   const [problem, setProblem] = useState('');
   const [kept, setKept] = useState<Record<Curation, SearchCitation[]>>({ Context: [], Brief: [] });
@@ -78,7 +82,10 @@ export function WorkbenchSearchScreen(props: {
       setWorkspace(undefined);
       setPicker(false);
       setScoringStatus(undefined);
-      setScoringReview(false);
+      scoringCall.current++;
+      setScoringReview(undefined);
+      setScoringProblem('');
+      setScoringPending(false);
       setOrdinaryOrder(false);
     };
     reset();
@@ -86,10 +93,21 @@ export function WorkbenchSearchScreen(props: {
   }, [props.project, index]);
 
   useLayoutEffect(() => {
+    scoringCall.current++;
+    setScoringReview(undefined);
+    setScoringProblem('');
+    setScoringPending(false);
+  }, [workspace, kind, activity]);
+
+  useLayoutEffect(() => {
     if (!visible) {
       serial.current++;
       setBusy(false);
       setViewer(undefined);
+      scoringCall.current++;
+      setScoringReview(undefined);
+      setScoringProblem('');
+      setScoringPending(false);
     }
     return () => { serial.current++; };
   }, [visible]);
@@ -105,6 +123,7 @@ export function WorkbenchSearchScreen(props: {
     let live = true;
     let reading = false;
     let phase = scoringStatus?.acquisition?.phase;
+    let enabled = scoringStatus?.search_enabled;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
       if (!live || reading) return;
@@ -116,7 +135,8 @@ export function WorkbenchSearchScreen(props: {
         ? (reply.envelope.result as { scoring?: WorkbenchScoringStatus } | undefined)?.scoring : undefined;
       const next = observed?.schema === 'airk.workbench.scoring-status/1' ? observed : undefined;
       setScoringStatus(next);
-      const ready = phase !== 'ready' && next?.search_enabled && next.acquisition?.phase === 'ready';
+      const ready = (!enabled || phase !== 'ready') && next?.search_enabled && next.acquisition?.phase === 'ready';
+      enabled = next?.search_enabled;
       phase = next?.acquisition?.phase;
       if (phase === 'running') timer = setTimeout(() => { void refresh(); }, 1000);
       if (ready && kind === 'passages' && !viewer && current(ticket) && result.query === searchQuery(query) && !result.scoring) {
@@ -127,7 +147,41 @@ export function WorkbenchSearchScreen(props: {
     window.addEventListener('focus', focused);
     void refresh();
     return () => { live = false; clearTimeout(timer); window.removeEventListener('focus', focused); };
-  }, [result, visible, activity, props.project, index, workspace, kind]);
+  }, [result, visible, activity, props.project, index, workspace, kind, scoringRefresh]);
+
+  async function reviewScoring(): Promise<void> {
+    const displayed = scoringStatus?.download;
+    if (!active.current || !displayed || scoringPending) return;
+    const ticket = ++scoringCall.current, readSession = currentSession();
+    setScoringProblem('');
+    setScoringPending(true);
+    const response = await callProject(props.project.id, 'workbench.scoring.review', {});
+    if (ticket !== scoringCall.current || !active.current || readSession !== currentSession()) return;
+    setScoringPending(false);
+    const offer = response.kind === 'ok' ? response.envelope.result as WorkbenchScoringDownload : undefined;
+    if (!offer || offer.profile_id !== displayed.profile_id || offer.bytes !== displayed.bytes
+      || offer.model !== displayed.model || offer.adapter !== displayed.adapter || offer.backend !== displayed.backend) {
+      setScoringProblem('The local scoring offer changed or the Workbench helper is disconnected. Open Workbench from the owner terminal and review the offer again.');
+      setScoringRefresh(value => value + 1);
+      return;
+    }
+    setScoringReview(offer);
+  }
+
+  async function downloadScoring(): Promise<void> {
+    if (!scoringReview || !active.current || scoringPending) return;
+    const ticket = ++scoringCall.current, readSession = currentSession();
+    const request: WorkbenchScoringConfirmation = { profile_id: scoringReview.profile_id, confirmed: true };
+    setScoringReview(undefined);
+    setScoringPending(true);
+    const response = await callProject(props.project.id, 'workbench.scoring.download', request);
+    if (ticket !== scoringCall.current || !active.current || readSession !== currentSession()) return;
+    setScoringPending(false);
+    if (response.kind !== 'ok' || (response.envelope.result as { status?: string } | undefined)?.status !== 'scoring_started') {
+      setScoringProblem('The helper did not confirm the download. Check local scoring status before trying again.');
+    }
+    setScoringRefresh(value => value + 1);
+  }
 
   function navigate(next: Activity) {
     setActivity(next);
@@ -358,15 +412,16 @@ export function WorkbenchSearchScreen(props: {
       <h2 id="wb-results">Search results</h2>
       {scoringStatus?.acquisition?.phase === 'running' && <p role="status">Downloading local scoring. These results use the ordinary order.</p>}
       {scoringStatus?.download && !scoringStatus.search_enabled && <>
-        <button type="button" class="secondary" onClick={() => setScoringReview(true)}>Improve ranking with local scoring</button>
-        <button type="button" class="secondary" onClick={() => setScoringReview(true)}>Local scoring is off</button>
+        <button type="button" class="secondary" disabled={scoringPending} onClick={() => void reviewScoring()}>Improve ranking with local scoring</button>
+        <button type="button" class="secondary" disabled={scoringPending} onClick={() => void reviewScoring()}>Local scoring is off</button>
         {scoringReview && <section aria-label="Review local scoring download">
-          <p>{scoringStatus.download.model} · {scoringStatus.download.bytes.toLocaleString()} bytes</p>
-          <p>Local scoring may use your GPU. Selected adapter: {scoringStatus.download.adapter}.</p>
-          <p>Confirm Download in the owner terminal with <code>airkctl workbench scoring on</code> or in VS Code Local Scoring.</p>
-          <button type="button" class="secondary" onClick={() => setScoringReview(false)}>Cancel</button>
+          <p>{scoringReview.model} · {scoringReview.bytes.toLocaleString()} bytes</p>
+          <p>Local scoring may use your GPU. Selected adapter: {scoringReview.adapter}.</p>
+          <button type="button" class="secondary" onClick={() => setScoringReview(undefined)}>Cancel</button>
+          <button type="button" onClick={() => void downloadScoring()}>Download</button>
         </section>}
       </>}
+      {scoringProblem && <p role="alert">{scoringProblem}</p>}
       {exportPages.length ? <WorkbenchExportControls project={props.project.id} kind="evidence" pages={exportPages} /> : null}
       {result.scoring && <p role="status">{scoringMessage(result.scoring)}</p>}
       {result.scoring?.state === 'scored' && <button type="button" class="secondary" aria-pressed={ordinaryOrder}

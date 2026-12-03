@@ -5,6 +5,156 @@
 #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
 mod common;
 
+// This test intentionally downloads one catalog profile twice through real
+// publisher origins. Run only in an admitted disposable Windows I4 fixture.
+#[cfg(all(
+    debug_assertions,
+    feature = "test-i4-fixture",
+    feature = "workbench-scoring-windows"
+))]
+#[test]
+#[ignore = "requires the published catalog and budget for two real downloads"]
+fn first_install_scoring_downloads_only_after_owner_opt_in_with_verified_fallback()
+-> anyhow::Result<()> {
+    use airk_core::{
+        service::{ControlMethod, ControlResponse},
+        workbench_scoring::{
+            AcquisitionPhase, AcquisitionSource, Catalog, Request, ScoringUse, Status,
+        },
+    };
+    use anyhow::{Context, ensure};
+    use std::{
+        fs,
+        path::Path,
+        time::{Duration, Instant},
+    };
+
+    let catalog_path = std::env::var_os("AIRK_SCORING_CATALOG_FILE")
+        .context("published catalog input required")?;
+    let catalog = Catalog::decode(&fs::read(catalog_path)?)?;
+    let parent = std::env::temp_dir().canonicalize()?;
+    let paired = std::env::current_exe()?;
+    for (block_primary, source) in [
+        (false, AcquisitionSource::HuggingFace),
+        (true, AcquisitionSource::GithubRelease),
+    ] {
+        let fixture = common::i4_fixture::I4Fixture::prepare(&parent, &paired)?;
+        let owned = fixture.root.parent().unwrap().to_path_buf();
+        let attempt_file = fixture.root.join("tmp/scoring-model-attempts.txt");
+        if block_primary {
+            fs::write(fixture.root.join("tmp/block-scoring-primary"), b"")?;
+        }
+        let service = fixture.start()?;
+        let end_to_end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+            || -> anyhow::Result<()> {
+                let request = |request| -> anyhow::Result<Status> {
+                    match service.request(ControlMethod::WorkbenchScoring { request })? {
+                        ControlResponse::WorkbenchScoring { scoring } => Ok(scoring),
+                        ControlResponse::Failure { code } => {
+                            anyhow::bail!("scoring control refused: {code}")
+                        }
+                        _ => anyhow::bail!("unexpected scoring control reply"),
+                    }
+                };
+                let fresh = request(Request::Status)?;
+                let digest = fresh.offer.context("published model offer missing")?;
+                let profile = catalog
+                    .profiles
+                    .iter()
+                    .find(|p| p.digest().ok() == Some(digest))
+                    .context("offer is not in the published catalog")?;
+                let download = fresh
+                    .download
+                    .context("model confirmation metadata missing")?;
+                let expected_bytes = profile
+                    .assets
+                    .iter()
+                    .map(|row| row.asset.bytes)
+                    .sum::<u64>();
+                let expected_parts = profile
+                    .assets
+                    .iter()
+                    .map(|row| row.parts.len())
+                    .sum::<usize>();
+                assert_eq!(download.profile_id, profile.profile_id);
+                assert_eq!(download.bytes, expected_bytes);
+                assert!(!fresh.search_enabled && !fresh.screen_context_enabled);
+                assert_eq!(fresh.acquisition.unwrap().phase, AcquisitionPhase::Absent);
+                assert!(
+                    !attempt_file.try_exists()?,
+                    "fresh install made a model request"
+                );
+                assert!(
+                    !service
+                        .installation()
+                        .control
+                        .join("workbench-scoring-v1")
+                        .try_exists()?
+                );
+                let started = Instant::now();
+                let opt_in = request(Request::Enable {
+                    expected_revision: fresh.configuration_revision,
+                    profile_sha256: digest,
+                    purpose: ScoringUse::Search,
+                })?;
+                assert!(opt_in.search_enabled && !opt_in.screen_context_enabled);
+                let deadline = Instant::now() + Duration::from_secs(900);
+                loop {
+                    let status = request(Request::Status)?;
+                    let observed = status.acquisition.context("missing acquisition state")?;
+                    if observed.phase == AcquisitionPhase::Ready {
+                        assert_eq!(observed.source, Some(source));
+                        break;
+                    }
+                    ensure!(
+                        observed.phase != AcquisitionPhase::Failed,
+                        "acquisition failed: {source:?} {observed:?}"
+                    );
+                    ensure!(
+                        Instant::now() < deadline,
+                        "acquisition exceeded fixture deadline"
+                    );
+                    // Control remains the readiness authority. The interval only paces polling.
+                    std::thread::park_timeout(Duration::from_millis(500));
+                }
+                let attempts = fs::read_to_string(&attempt_file)?;
+                let ordinals: Vec<_> = attempts.lines().collect();
+                if block_primary {
+                    assert_eq!(ordinals, ["0", "1"].repeat(expected_parts));
+                } else {
+                    assert_eq!(ordinals, vec!["0"; expected_parts]);
+                }
+                let cache = service
+                    .installation()
+                    .control
+                    .join("workbench-scoring-v1")
+                    .join(digest.to_string());
+                for item in &profile.assets {
+                    let path = cache.join(Path::new(&item.asset.name));
+                    assert_eq!(fs::metadata(&path)?.len(), item.asset.bytes);
+                    assert_eq!(
+                        airk_cli::runtime_pair::digest_file(&path)?,
+                        item.asset.sha256.to_string()
+                    );
+                }
+                println!(
+                    "verified {source:?} profile {digest}, {expected_bytes} bytes, zero fresh requests, {} origin attempts, elapsed {:?}",
+                    ordinals.len(),
+                    started.elapsed()
+                );
+                Ok(())
+            },
+        ));
+        service.shutdown()?;
+        assert!(!owned.try_exists()?, "download fixture was not removed");
+        match end_to_end {
+            Ok(result) => result?,
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+    }
+    Ok(())
+}
+
 #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
 #[test]
 fn isolated_i4_guard_refuses_native_overlap_redirection_and_fallback() -> anyhow::Result<()> {

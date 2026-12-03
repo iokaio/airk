@@ -356,6 +356,10 @@ pub(super) async fn selection_read(
         human_search,
         state,
     );
+    if scoring.is_some() && !context.has_source_delivery() {
+        super::source_delivery::retain_selection(state, &context, grant.selection_ref)
+            .map_err(SelectionRead::Failed)?;
+    }
     let mut result = read_through(backend, tool, arguments, mode, context.clone()).await?;
     if let Some(scoring) = scoring {
         scoring.apply(state, &context, &mut result).await?;

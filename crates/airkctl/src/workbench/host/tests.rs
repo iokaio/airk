@@ -1807,7 +1807,7 @@ fn scope_owner_subprocess() -> anyhow::Result<()> {
         }, HELPER_FRAME_DEADLINE).await?;
         let response: Option<ControlResponse> = endpoint::read_message(&mut stream, HELPER_FRAME_DEADLINE).await?;
         anyhow::ensure!(matches!(response, Some(ControlResponse::WorkbenchHelperRegistered { project: bound, .. }) if bound == project), "fixture registration refused");
-        super::browser::serve(stream, &mut host, || true, || {
+        super::browser::serve(stream, &mut host, || true, None, || {
             eprintln!("scope-browser-helper-ready");
             Ok(())
         }).await

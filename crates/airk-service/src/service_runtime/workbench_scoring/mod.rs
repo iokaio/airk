@@ -333,6 +333,7 @@ pub(super) fn response(
                     .iter()
                     .try_fold(0_u64, |total, item| total.checked_add(item.asset.bytes))?;
                 Some(airk_core::workbench_scoring::DownloadOffer {
+                    profile_id: profile.profile_id.clone(),
                     model: airk_core::workbench_scoring::MODEL_NAME.into(),
                     bytes,
                     adapter: if profile.runtime.backend == Backend::Cpu {

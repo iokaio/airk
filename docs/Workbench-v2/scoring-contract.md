@@ -18,8 +18,13 @@ Scoring starts off for every target. A fresh install downloads no scoring
 model. The owner reviews the selected profile, exact catalog bytes, GPU
 use and detected adapter before choosing Download or Cancel. Confirmation
 on the authenticated owner channel binds the offer and settings revision.
-Cancel leaves settings and the network untouched. Browser status can show
-the offer and download progress. Model availability and the opt-in do not
+Cancel leaves settings unchanged and makes no model request. Decision 51
+lets the user confirm Download in the browser Workbench opened by the native
+helper. The project-scoped call carries only the profile ID and affirmative
+confirmation. The helper checks the reviewed profile, byte count, digest and
+settings revision against a fresh owner-channel read before enabling Search.
+Browser Management shows read-only status and download progress. Model
+availability and the opt-in do not
 depend on verification. Ordinary Search stays available during downloads.
 Disable returns ordinary results and leaves cache removal as a separate choice.
 

@@ -14,6 +14,7 @@ export interface MissingRoot { readonly root: string; readonly name: string }
 export interface SearchLocation {
     readonly id: string;
     readonly generation: number;
+    readonly resultPointer?: string;
     readonly indexId: string;
     readonly indexName: string;
     readonly contentHash?: string;
@@ -114,6 +115,8 @@ export interface SearchState {
     readonly busy: boolean;
     readonly initialized: boolean;
     readonly scoring?: import('../generated/i3').WorkbenchScoringStatus;
+    readonly codeScoring?: import('../generated/i3').WorkbenchSearchScoring;
+    readonly scoredCodeIds?: readonly string[];
     readonly exportReady?: boolean;
     readonly error?: string;
     readonly results: readonly SearchLocation[];

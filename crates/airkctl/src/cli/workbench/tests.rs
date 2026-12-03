@@ -555,6 +555,7 @@ fn workbench_scoring_confirmation_binds_exact_offer_and_cancel_starts_nothing() 
         offer: Some(digest),
         ordinary_retrieval: true,
         download: Some(DownloadOffer {
+            profile_id: "fixture".into(),
             model: "Qwen3-Reranker-0.6B".into(),
             bytes: 819_375_010,
             adapter: "Fixture GPU".into(),

@@ -768,3 +768,7 @@ attachment edit and preview do not dispatch an agent. The console retains
 the last successful /impact, /related, /map or /tests result and adds it to
 the same draft with /evidence add screen. The existing evidence list,
 trim and remove commands apply to both forms.
+
+### Browser scoring confirmation
+
+The user-started browser helper retains the current scoring offer when the Workbench opens its download review. Only the project-scoped Download call can consume that review. The helper requires affirmative confirmation and repeats the native status read against the same service instance before sending the owner operation for the exact reviewed profile, byte size, digest and settings revision. Browser status reports progress through the existing read-only operation.

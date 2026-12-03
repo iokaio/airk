@@ -4019,6 +4019,36 @@
         {
           "additionalProperties": false,
           "properties": {
+            "download": {
+              "$ref": "#/$defs/WorkbenchScoringDownload"
+            },
+            "status": {
+              "const": "scoring_reviewed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "download"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "const": "scoring_started",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "review": {
               "$ref": "#/$defs/WorkbenchFeedbackReview"
             },
@@ -4387,6 +4417,31 @@
         {
           "additionalProperties": false,
           "properties": {
+            "scoring_review": {
+              "additionalProperties": false,
+              "type": "object"
+            }
+          },
+          "required": [
+            "scoring_review"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "scoring_download": {
+              "$ref": "#/$defs/WorkbenchScoringConfirmation"
+            }
+          },
+          "required": [
+            "scoring_download"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "feedback_prepare": {
               "$ref": "#/$defs/WorkbenchFeedbackDraft"
             }
@@ -4572,6 +4627,62 @@
         "history",
         "turn_kind",
         "edit_mode"
+      ],
+      "type": "object"
+    },
+    "WorkbenchScoringBackend": {
+      "enum": [
+        "cpu",
+        "cuda",
+        "d3d12",
+        "vulkan",
+        "metal"
+      ],
+      "type": "string"
+    },
+    "WorkbenchScoringConfirmation": {
+      "additionalProperties": false,
+      "properties": {
+        "confirmed": {
+          "type": "boolean"
+        },
+        "profile_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile_id",
+        "confirmed"
+      ],
+      "type": "object"
+    },
+    "WorkbenchScoringDownload": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter": {
+          "type": "string"
+        },
+        "backend": {
+          "$ref": "#/$defs/WorkbenchScoringBackend"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "model": {
+          "type": "string"
+        },
+        "profile_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile_id",
+        "model",
+        "bytes",
+        "adapter",
+        "backend"
       ],
       "type": "object"
     },

@@ -10,12 +10,13 @@ import { citationRead, defaultCodeSearch, type EvidenceRequest } from './evidenc
 import { readEditorEvidence, WorkbenchEvidenceController } from './evidencePanel';
 import { IMPACT_COMMAND } from '../management/impact/impact';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
-import { originArgs } from '../explorerSearch';
+import { originArgs, scoredSearch, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
 import { nativeSavedSourceState } from '../sourceVerification';
+import { materializeNativeMetadata } from '../nativeMetadata';
 import {
     composerEditMode, draftFor, editItem, includedContextItems, initialComposer, initialFeedback, nativePreview, previewBytes,
-    receiptAttachmentBytes, initialState, projectSearch, withQuery, type WorkbenchNativePort,
+    receiptAttachmentBytes, initialState, projectScoredCode, projectSearch, withQuery, type WorkbenchNativePort,
 } from './model';
 import { indexedRelativePath, parseWebviewMessage, type ComposerState, type ContextDraft, type IndexedRoot, type MissingRoot, type SearchState, type WebviewMessage } from './contracts';
 import { freshNonce, workbenchHtml } from './webview';
@@ -120,6 +121,18 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, 'images', 'airk.svg');
         panel.webview.html = workbenchHtml(freshNonce());
         this.panel = panel;
+        let scope = JSON.stringify(this.deps.host.windowScope.retryScope());
+        const scopeListener = this.deps.host.windowScope.onDidChange?.(() => {
+            const current = JSON.stringify(this.deps.host.windowScope.retryScope());
+            if (current === scope) return;
+            scope = current;
+            this.generation++;
+            clearTimeout(this.scoringTimer);
+            this.cancelRead(); this.cancelPreview(); this.evidenceTools.cancel();
+            this.state = { ...initialState(), generation: this.generation, query: this.state.query };
+            this.send();
+        });
+        if (scopeListener) this.listeners.push(scopeListener);
         this.listeners.push(panel.webview.onDidReceiveMessage(raw => { const message = parseWebviewMessage(raw); if (!message) { this.error('The Workbench request is invalid or exceeds its byte limit.'); return; } void this.receive(message).catch(error => this.error(error instanceof Error ? error.message : String(error))); }),
             panel.onDidDispose(() => {
                 if (this.panel === panel) {
@@ -139,10 +152,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const generation = ++this.generation;
 
         this.cancelPreview();
-        this.state = { ...withQuery(this.state, query, true), generation, scoring: undefined, searchRead: undefined, sourceOpen: undefined, composer: { ...this.state.composer, revision: this.state.composer.revision + 1, preview: undefined, previewError: undefined } }; this.send();
+        this.state = { ...withQuery(this.state, query, true), generation, scoring: undefined, codeScoring: undefined, scoredCodeIds: undefined, searchRead: undefined, sourceOpen: undefined, composer: { ...this.state.composer, revision: this.state.composer.revision + 1, preview: undefined, previewError: undefined } }; this.send();
         let transport: AirkctlToolSession | undefined;
         try {
-            const { indexes, sets, missing } = await this.workspaceIndexes();
+            const { indexes, missing } = await this.workspaceIndexes();
             if (generation !== this.generation || this.disposed) return;
             if (!indexes.length) {
                 this.state = { ...this.state, busy: false, initialized: true, error: missing.length ? 'No indexed folders are available yet. Index a listed workspace folder, then retry; the query is retained.' : 'No AIRK index belongs to the active workspace.', results: [], coverage: [], partial: true, missing, roots: [] }; this.send(); return;
@@ -150,13 +163,19 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             transport = this.evidenceTransport();
             this.activeTransport = transport;
             const scope = JSON.stringify(this.deps.host.windowScope.retryScope());
-            const observed = await readEditorEvidence(transport, defaultCodeSearch(query), this.combinedScopeArguments());
+            const argumentsForScope = this.combinedScopeArguments();
+            const expected = windowSearchScope(this.deps.host.windowScope.searchScopeSummary());
+            if (!expected) throw new Error('The live WindowScope authority is unavailable.');
+            const observed = await readEditorEvidence(transport, defaultCodeSearch(query), argumentsForScope);
             if (generation !== this.generation || this.disposed) return;
             if (scope !== JSON.stringify(this.deps.host.windowScope.retryScope())) throw new Error('The workspace scope changed during the read.');
-            this.state = { ...this.state, searchRead: observed.observation };
             const payload = toolBody(observed.observation.response);
+            const metadata = record(record(observed.observation.response)._meta)[SEARCH_SCORING_META];
+            const scoring = scoredSearch(metadata, materializeNativeMetadata(payload), expected);
+            const projected = projectSearch(payload, indexes, missing, this.state);
+            const order = scoring ? projectScoredCode(payload, projected.results, scoring) : {};
             this.deps.host.windowScope.observeSelectedScope?.(payload.selection);
-            this.state = { ...projectSearch(payload, indexes, missing, this.state), searchRead: observed.observation }; this.send();
+            this.state = { ...projected, ...order, searchRead: observed.observation }; this.send();
             void this.refreshScoring(generation);
         } catch (error) {
             if (generation !== this.generation || this.disposed) return;
@@ -176,9 +195,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             value => value, () => undefined);
         if (!this.panel || this.disposed || observation !== this.scoringObservation || generation !== this.generation || !vscode.workspace.isTrusted
             || this.deps.host.windowScope.selectedScopeObservation()?.selection.scope_identity !== scope.selection.scope_identity) return;
+        const previous = this.state.scoring;
         this.state = { ...this.state, scoring: status };
         this.send();
-        if (status?.acquisition?.phase === 'running') {
+        if (previous && (!previous.search_enabled || previous.acquisition?.phase !== 'ready')
+            && status?.search_enabled && status.acquisition?.phase === 'ready') {
+            await this.search(this.state.query);
+        } else if (status?.acquisition?.phase === 'running') {
             this.scoringTimer = setTimeout(() => { void this.refreshScoring(generation); }, 1000);
         }
     }

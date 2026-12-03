@@ -1417,7 +1417,7 @@ Use `airkctl workbench scoring status` or the Local Scoring screen to see availa
 
 Run `airkctl workbench scoring off` or turn off the setting in VS Code. If neither setting needs the model, you can remove the cache. The owner terminal also supports explicit import, cancellation, recovery and removal. Use the exact profile digest and configuration revision from scoring status for those operations.
 
-In the Workbench console, use `/scoring on`. In browser Search, Improve ranking with local scoring shows the offer for review. Use the owner terminal or VS Code to confirm that download.
+In the Workbench console, use `/scoring on`. In the browser Workbench opened from the owner terminal, select Improve ranking with local scoring. Review the size and adapter and choose Download or Cancel. Download starts through the Workbench helper, and progress appears next to the search results. Browser Management shows status only.
 
 ### Activity instruction
 

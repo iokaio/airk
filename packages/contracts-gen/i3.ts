@@ -1102,11 +1102,17 @@ export type WorkbenchScoringAvailability = "unavailable" | "unverified" | "quali
 
 export type WorkbenchScoringBackend = "cpu" | "cuda" | "d3d12" | "vulkan" | "metal";
 
+export type WorkbenchScoringConfirmation = {
+    confirmed: boolean;
+    profile_id: string;
+};
+
 export type WorkbenchScoringDownload = {
     adapter: string;
     backend: WorkbenchScoringBackend;
     bytes: number;
     model: string;
+    profile_id: string;
 };
 
 export type WorkbenchScoringRouteStatus = {

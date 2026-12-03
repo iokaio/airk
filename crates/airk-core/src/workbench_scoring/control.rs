@@ -155,6 +155,7 @@ pub struct AcquisitionStatus {
 #[schemars(rename = "WorkbenchScoringDownload")]
 #[serde(deny_unknown_fields)]
 pub struct DownloadOffer {
+    pub profile_id: String,
     pub model: String,
     pub bytes: u64,
     pub adapter: String,

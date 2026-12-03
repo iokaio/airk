@@ -4013,6 +4013,22 @@
       ],
       "type": "string"
     },
+    "WorkbenchScoringConfirmation": {
+      "additionalProperties": false,
+      "properties": {
+        "confirmed": {
+          "type": "boolean"
+        },
+        "profile_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile_id",
+        "confirmed"
+      ],
+      "type": "object"
+    },
     "WorkbenchScoringDownload": {
       "additionalProperties": false,
       "properties": {
@@ -4029,9 +4045,13 @@
         },
         "model": {
           "type": "string"
+        },
+        "profile_id": {
+          "type": "string"
         }
       },
       "required": [
+        "profile_id",
         "model",
         "bytes",
         "adapter",
@@ -4703,6 +4723,7 @@
     "RecordDetailsRequest",
     "WorkbenchExportRequest",
     "ScoringStatusRequest",
+    "WorkbenchScoringConfirmation",
     "WorkbenchScoringStatus",
     "WorkbenchSearchScoring",
     "BrowserPrepareTurn",

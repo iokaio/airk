@@ -51,6 +51,7 @@ pub fn document() -> serde_json::Value {
     root::<super::local::RecordDetailsRequest>(&mut generator, &mut roots);
     root::<airk_core::workbench_export::ExportRequest>(&mut generator, &mut roots);
     root::<super::local::ScoringStatusRequest>(&mut generator, &mut roots);
+    root::<airk_core::workbench_owner::WorkbenchScoringConfirmation>(&mut generator, &mut roots);
     root::<airk_core::workbench_scoring::Status>(&mut generator, &mut roots);
     root::<airk_core::workbench_scoring::SearchScoring>(&mut generator, &mut roots);
     root::<super::local::workbench::BrowserPrepareTurn>(&mut generator, &mut roots);

@@ -610,6 +610,9 @@ impl<'a> Host<'a> {
             Request::FeedbackRequestReview { .. } | Request::FeedbackStatus { .. } => {
                 Err("feedback_owner_unverified")
             }
+            Request::ScoringReview {} | Request::ScoringDownload(_) => {
+                Err("scoring_owner_unverified")
+            }
             Request::FeedbackPrepare(input) => self.feedback_prepare(*input, now),
             Request::FeedbackSubmit(input) => {
                 return self.start_feedback(frame.id, *input).err().map(refusal);

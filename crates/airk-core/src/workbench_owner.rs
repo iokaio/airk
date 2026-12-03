@@ -62,6 +62,8 @@ pub enum WorkbenchOwnerRequest {
         #[serde(skip_serializing_if = "Option::is_none")]
         child_id: Option<Incarnation>,
     },
+    ScoringReview {},
+    ScoringDownload(WorkbenchScoringConfirmation),
     FeedbackPrepare(Box<WorkbenchFeedbackDraft>),
     FeedbackSubmit(Box<WorkbenchFeedbackSubmit>),
     FeedbackDiscard {},
@@ -73,6 +75,13 @@ pub enum WorkbenchOwnerRequest {
         review_id: Incarnation,
     },
     CloseOwner {},
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchScoringConfirmation {
+    pub profile_id: String,
+    pub confirmed: bool,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -302,6 +311,10 @@ pub enum WorkbenchOwnerOutcome {
     Child {
         child: Box<WorkbenchChildSnapshot>,
     },
+    ScoringReviewed {
+        download: crate::workbench_scoring::DownloadOffer,
+    },
+    ScoringStarted {},
     FeedbackPrepared {
         review: Box<WorkbenchFeedbackReview>,
     },

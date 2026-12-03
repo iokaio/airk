@@ -125,6 +125,8 @@ pub enum BrowserWorkbenchCall {
     Stop(BrowserTurnAddress),
     DecidePermission(BrowserPermissionDecision),
     Feedback(feedback::BrowserFeedbackRequest),
+    ScoringReview,
+    ScoringDownload(airk_core::workbench_owner::WorkbenchScoringConfirmation),
 }
 
 #[cfg(test)]
@@ -153,6 +155,13 @@ pub fn decode(operation: &str, body: &[u8]) -> Result<BrowserWorkbenchCall, Admi
         "workbench.turn.read" => closed(body).map(BrowserWorkbenchCall::Read),
         "workbench.turn.stop" => closed(body).map(BrowserWorkbenchCall::Stop),
         "workbench.feedback" => closed(body).map(BrowserWorkbenchCall::Feedback),
+        "workbench.scoring.review"
+            if closed::<serde_json::Value>(body)? == serde_json::json!({}) =>
+        {
+            Ok(BrowserWorkbenchCall::ScoringReview)
+        }
+        "workbench.scoring.review" => Err(AdminCode::AdminMalformedRequest),
+        "workbench.scoring.download" => closed(body).map(BrowserWorkbenchCall::ScoringDownload),
         PERMISSION_DECISION_OPERATION => closed(body).map(BrowserWorkbenchCall::DecidePermission),
         _ => Err(AdminCode::AdminOperationUnknown),
     }

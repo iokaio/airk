@@ -293,6 +293,30 @@ where
     check()?;
     Ok(())
 }
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+fn observe_i4_model_attempt(ordinal: usize) -> std::result::Result<(), Failure> {
+    if let Some(root) = airk_process::user_folders::i4_fixture_root() {
+        let scratch = root.join("tmp");
+        let mut log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(scratch.join("scoring-model-attempts.txt"))
+            .map_err(|error| Failure::Local(error.into()))?;
+        writeln!(log, "{ordinal}").map_err(|error| Failure::Local(error.into()))?;
+        if ordinal == 0
+            && scratch
+                .join("block-scoring-primary")
+                .try_exists()
+                .map_err(|error| Failure::Local(error.into()))?
+        {
+            return Err(Failure::Source(anyhow::anyhow!(
+                "I4 fixture blocked primary model origin"
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub(in crate::service_runtime) async fn part(
     part: &AssetPart,
     ordinal: usize,
@@ -307,6 +331,8 @@ pub(in crate::service_runtime) async fn part(
         .map_err(Failure::Local)?;
     approved(original, true).map_err(Failure::Local)?;
     budget.admit(cancel)?;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    observe_i4_model_attempt(ordinal)?;
     let deadline = budget.deadline;
     let work = async {
         let mut url = original.to_owned();

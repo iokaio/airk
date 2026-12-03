@@ -863,6 +863,28 @@ impl Helper {
                 )
             }
             BrowserWorkbenchCall::Feedback(action) => self.feedback(action).await,
+            BrowserWorkbenchCall::ScoringReview => {
+                match self
+                    .request(WorkbenchOwnerRequest::ScoringReview {}, None)
+                    .await?
+                {
+                    WorkbenchOwnerOutcome::ScoringReviewed { download } => {
+                        serde_json::to_value(download).map_err(|_| "scoring_offer_unavailable")
+                    }
+                    _ => Err("scoring_offer_unavailable"),
+                }
+            }
+            BrowserWorkbenchCall::ScoringDownload(input) => {
+                match self
+                    .request(WorkbenchOwnerRequest::ScoringDownload(input), None)
+                    .await?
+                {
+                    WorkbenchOwnerOutcome::ScoringStarted {} => {
+                        Ok(json!({"status":"scoring_started"}))
+                    }
+                    _ => Err("scoring_download_refused"),
+                }
+            }
             BrowserWorkbenchCall::Scope(_) | BrowserWorkbenchCall::Recipe(_) => Err(SHIFTED),
             BrowserWorkbenchCall::Prepare(input) => self.prepare(state, project, *input).await,
             BrowserWorkbenchCall::Confirm(input) => self.confirm(state, project, input).await,

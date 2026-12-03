@@ -406,6 +406,12 @@ async fn response_inner(
         tools_call::human_search_client(call.client),
         state,
     );
+    if scoring.is_some()
+        && !context.has_source_delivery()
+        && let Err(error) = super::source_delivery::retain_selection(state, &context, selection_ref)
+    {
+        return tools_call::failed(&error);
+    }
     let backend = match index_ids.as_slice() {
         [index_id] if !explicit_subset => {
             tools_call::open_single_backend(
