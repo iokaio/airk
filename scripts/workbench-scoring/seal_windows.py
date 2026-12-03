@@ -16,6 +16,7 @@ EP_FILES = {
     "cuda": ("onnxruntime_providers_shared.dll", "onnxruntime_providers_cuda.dll"),
     "webgpu": ("onnxruntime_providers_webgpu.lib", "dxcompiler.dll", "dxil.dll"),
 }
+EP_FILES["dual"] = EP_FILES["cuda"] + EP_FILES["webgpu"]
 
 
 def main():
@@ -46,7 +47,8 @@ def main():
     ninja = owner.plain(build / "build.ninja", regular=True)
     if owner.digest(ninja) != proof["build.ninja_sha256"]:
         raise ValueError("Native build graph differs from the completed build")
-    roots = owner.STATIC_COMPONENTS + (("providers_webgpu",) if proof["backend"] == "webgpu" else ())
+    webgpu = proof["backend"] in ("webgpu", "dual")
+    roots = owner.STATIC_COMPONENTS + (("providers_webgpu",) if webgpu else ())
     paths = aggregate.runtime_closure(ninja.read_text(encoding="utf-8"), roots, True, owner.relative_name)
     records = {row["file"]: row for row in proof["native_outputs"]}
 
@@ -99,7 +101,7 @@ def main():
         "command": result, "elapsed_seconds": time.monotonic() - started,
         "inputs": libraries, "provider_assets": provider_assets,
         "archive": aggregate.output_row(destination, TARGET, owner),
-        "system_link_libraries": ["dxguid"] if proof["backend"] == "webgpu" else [],
+        "system_link_libraries": ["dxguid"] if webgpu else [],
         "environment": new_environment, "release_qualification": False,
     }
     owner.write_json(destination / "sealed-provider.json", receipt)

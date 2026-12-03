@@ -49,6 +49,50 @@ attempt label and select the successful build receipt when sealing. Run `seal_wi
 --output <provider-output>`. Its receipt records the native archive, provider
 dependencies, exact commands and the child-only link environment.
 
+## Staging product pair
+
+The Windows x64 product build enables the native CUDA and Dawn D3D12
+providers in one CMake configuration. Use the verified static ORT baseline
+and the same pinned CUDA, cuDNN and Dawn inputs described above.
+
+```powershell
+python -B scripts/workbench-scoring/provision_windows.py dual configure --base-env $base --output $dual --cuda $cuda --cudnn $cudnn --frontend $frontend
+python -B scripts/workbench-scoring/provision_windows.py dual build --base-env $base --output $dual --cuda $cuda --cudnn $cudnn --frontend $frontend
+python -B scripts/workbench-scoring/seal_windows.py --base-env $base --output $dual
+```
+
+Reserve and preflight fresh `$dual` and `$dual/aggregate` on the approved
+volume at their respective steps. Preserve both receipts for independent
+review. The Windows product pair cannot link the two earlier smoke archives.
+
+The ephemeral staging jobs use `build_windows_candidate.ps1` and
+`qualify_windows_candidate.ps1`. Their checked per-attempt owner supplies
+`control/inputs` before starting either runner. Provision these files for the
+build runner.
+
+- `product-build.json` names absolute `baseline`, `sealed_provider_dir` and
+  `bundled_model_dir` paths. The embedding model is authenticated by the
+  existing MiniLM catalog. ORT environment values apply only to Cargo children.
+- `catalog.json` and `release-lock.json` are pinned in the dispatch. The lock
+  binds the exact checkout, catalog, compiled source and provider build receipt.
+- `scoring-runtime.json` fits `airk.workbench.windows-runtime/1`. It has
+  `sealed_sha256` and `provider_build_sha256` for the completed dual ORT
+  closure, `catalog_sha256`, and `files`. Keys in `files` are the payload names
+  enumerated by `windows_payload.py` and values are exact `bytes` and `sha256`.
+  Supply the pinned NVIDIA redistributable DLLs and the approved notices under
+  `provider-payload/`. Sign and seal the complete runtime roster through the
+  existing pair pipeline. The two OS images are the Authenticode sign subjects.
+
+For the qualification runner, supply the reviewed catalog, release lock,
+`export-cuda.json`, `export-d3d12.json`, `frozen-suite.json`,
+`publisher-fp16-reference.json`, `review.json` and `frozen-tolerances.json` in
+`control/inputs`. Keep graph bytes and raw evaluation fixtures local. Select the
+reviewed Windows SDK SignTool in `AIRK_SCORING_SIGNTOOL`. The qualification entry
+verifies and holds the exact signed runtime roster, confirms the embedded catalog
+and passes the current attempt and pins to the resident qualification entry.
+The runner requires real `windows-evidence.json` from that invocation. Until the
+native qualification entry lands, this step fails before publishing evidence.
+
 ## Service smoke
 
 The ignored `score_frozen_pairs_in_service` selector belongs to

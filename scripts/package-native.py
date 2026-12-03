@@ -246,6 +246,8 @@ def validate_runtime(runtime, version, target, source, *, cuda=None):
     elif builder.single_image_version(version):
         static_notices = bounded_json(runtime / "notices/static-onnx-runtime/inventory.json")
         allowed.update(builder.static_notice_inventory(static_notices, target, files))
+    if os.environ.get("AIRK_SCORING_RUNTIME_SHA256") or (runtime / "scoring-runtime.json").exists():
+        allowed.update(builder.load_script("workbench-scoring/windows_payload").verify_payload(runtime, target, build, files))
     inference_assets = builder.inference_assets(operating_system, architecture, version) if builder.int8_version(version) else {}
     for name, row in inference_assets.items():
         if operating_system == "macos" and "macho_payload_sha256" in row:

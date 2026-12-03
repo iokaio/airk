@@ -32,11 +32,12 @@ def cmake_command(owner, destination, toolchain, source, backend, cuda, cudnn, f
                  "-Donnxruntime_ENABLE_DAWN_BACKEND_VULKAN=OFF",
                  "-Donnxruntime_USE_EXTERNAL_DAWN=OFF", "-Donnxruntime_BUILD_DAWN_SHARED_LIBRARY=OFF",
                  "-DDAWN_USE_AGILITY_SDK=OFF"))
-    argv.append("-Donnxruntime_USE_WEBGPU=" + ("ON" if backend == "webgpu" else "OFF"))
-    if backend == "webgpu":
+    webgpu = backend in ("webgpu", "dual")
+    argv.append("-Donnxruntime_USE_WEBGPU=" + ("ON" if webgpu else "OFF"))
+    if webgpu:
         argv.remove("-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=")
         argv.extend(("-C", str(Path(__file__).with_name("webgpu-release-cache.cmake"))))
-    if backend == "cuda":
+    if backend in ("cuda", "dual"):
         argv[argv.index("-Donnxruntime_USE_CUDA=OFF")] = "-Donnxruntime_USE_CUDA=ON"
         argv.extend(("-Donnxruntime_BUILD_CUDA_EP_AS_PLUGIN=OFF", "-DCMAKE_CUDA_ARCHITECTURES=86",
                      f"-DCMAKE_CUDA_COMPILER={cuda / 'bin/nvcc.exe'}",
@@ -59,7 +60,7 @@ def verify_pins(owner, input_root, pins):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("backend", choices=("cuda", "webgpu"))
+    parser.add_argument("backend", choices=("cuda", "webgpu", "dual"))
     parser.add_argument("stage", choices=("configure", "sample", "sample-cuda-kernel", "sample-cuda-attention", "build"))
     parser.add_argument("--base-env", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
@@ -72,9 +73,11 @@ def main():
     if args.attempt and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", args.attempt):
         parser.error("Attempt must be a short lowercase label.")
     stage_label = args.stage + ("-" + args.attempt if args.attempt else "")
+    if args.stage.startswith("sample") and args.backend == "dual":
+        parser.error("Use the individual lanes for disk samples.")
     if args.stage.startswith("sample-cuda-") and args.backend != "cuda":
         parser.error("The native CUDA kernel sample requires the CUDA lane.")
-    if args.backend == "cuda" and not all((args.cuda, args.cudnn, args.frontend)):
+    if args.backend in ("cuda", "dual") and not all((args.cuda, args.cudnn, args.frontend)):
         parser.error("CUDA needs the toolkit, cuDNN and the verified extracted frontend")
 
     owner = load_script("provision-static-onnx-runtime")
@@ -95,18 +98,18 @@ def main():
                      CUDA_CACHE_PATH=str(output / "tmp" / "cuda"))
     cmake = cmake_command(owner, output, original["toolchain"], source, args.backend,
                          args.cuda, args.cudnn, args.frontend)
-    if args.backend == "cuda":
+    if args.backend in ("cuda", "dual"):
         verify_pins(owner, args.cuda, lock["cuda_toolkit_sha256"])
         verify_pins(owner, args.frontend, lock["cudnn_frontend_sha256"])
         verify_pins(owner, args.cudnn, lock["cudnn_sha256"])
-    else:
+    if args.backend in ("webgpu", "dual"):
         verify_pins(owner, source, lock["webgpu_ort_sha256"])
     # The baseline receipt proves the static core inputs. GPU builds get their own receipts.
     target = "onnxruntime_providers_cuda" if args.backend == "cuda" else "onnxruntime_providers_webgpu"
     command = cmake
     if args.stage != "configure":
         owner.verify_cmake_cache(output / "b/Release/CMakeCache.txt", cmake)
-        if args.backend == "webgpu":
+        if args.backend in ("webgpu", "dual"):
             ninja = (output / "b/Release/build.ninja").read_text(encoding="utf-8")
             if re.search(r"(?im)^\s+(?:FLAGS = .*\s[-/]zi|LINK_FLAGS = .*\s[-/]debug)(?:\s|$)", ninja):
                 raise ValueError("WebGPU Release Ninja graph still enables MSVC debug database generation")

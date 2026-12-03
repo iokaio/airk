@@ -285,7 +285,6 @@ COPY scripts/signing-identity.json ./scripts/signing-identity.json
 COPY scripts/workbench-scoring/export_qwen.py ./scripts/workbench-scoring/export_qwen.py
 COPY scripts/workbench-scoring/qwen_graph.py ./scripts/workbench-scoring/qwen_graph.py
 COPY scripts/workbench-scoring/qwen-source-lock.json ./scripts/workbench-scoring/qwen-source-lock.json
-COPY scripts/workbench-scoring/smoke-profile-inputs.json ./scripts/workbench-scoring/smoke-profile-inputs.json
 COPY scripts/workbench-scoring/smoke-pairs.json ./scripts/workbench-scoring/smoke-pairs.json
 COPY scripts/workbench-scoring/smoke-tensors.json ./scripts/workbench-scoring/smoke-tensors.json
 COPY tools/parser-train/conversational-regression-v4.json ./tools/parser-train/conversational-regression-v4.json

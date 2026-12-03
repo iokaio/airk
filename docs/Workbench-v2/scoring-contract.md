@@ -356,7 +356,9 @@ the image digest. The release inventory binds the completed wrapper bytes.
 Decision 29 assigns the Windows GPU qualification job to the interactive
 RTX A6000 workstation. Admit only the staging release workflow and the
 approved qualification attempt through a workflow-restricted ephemeral
-runner group. The Windows product build uses a different runner. Keep the
+runner group. The Windows product build uses a separate ephemeral runner
+registration and an exclusive build label. The same A6000 host can run the
+two jobs in sequence under that staging-only group. Keep the
 signed pair's exact-image binding, local GPU evidence and hosted Sigstore
 signer gates in the same dispatch attempt.
 

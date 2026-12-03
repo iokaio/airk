@@ -170,6 +170,17 @@ fn error_line(error: &anyhow::Error) -> String {
     }
 }
 fn run_cli() -> Result<()> {
+    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+    if std::env::args_os()
+        .skip(1)
+        .eq(["--verify-workbench-scoring-runtime"])
+    {
+        println!(
+            "{}",
+            airk_service::windows_scoring_candidate::verify_runtime()?
+        );
+        return Ok(());
+    }
     if std::env::args_os()
         .skip(1)
         .eq([std::ffi::OsStr::new("--verify-model-smoke")])

@@ -11,6 +11,7 @@ publish.workspace = true
 
 [features]
 gpu-cuda = ["local-inference", "airk-inference/gpu-cuda", "airk-supervisor/gpu-cuda", "airk-host/gpu-cuda", "airk-retrieval/gpu-cuda"]
+workbench-scoring-windows = ["local-inference", "dep:ort", "ort/cuda", "ort/webgpu"]
 # Compiles only the private Windows service smoke selector.
 workbench-scoring-smoke = ["local-inference", "airk-retrieval/test-support", "dep:ort", "ort/cuda", "ort/webgpu"]
 default = []

@@ -16,4 +16,6 @@ pub mod service_management;
 pub mod service_runtime;
 /// Phase 7: the private `setup` and `service-login` roles (I4 writer).
 pub mod setup_role;
+#[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+pub mod windows_scoring_candidate;
 pub mod workbench_records;

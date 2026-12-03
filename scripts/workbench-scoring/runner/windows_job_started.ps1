@@ -4,7 +4,7 @@ param([switch]$BudgetOnly)
 $ErrorActionPreference = 'Stop'
 
 function Assert-AirkScoringJob([hashtable]$Observed, [hashtable]$Approved) {
-    if ($Approved.Commit -cnotmatch '^[0-9a-f]{40}$' -or
+    if ($Approved.Job -cnotin @('scoring-windows-build', 'scoring-windows-qualify') -or $Approved.Commit -cnotmatch '^[0-9a-f]{40}$' -or
         $Approved.Run -cnotmatch '^[1-9][0-9]*$' -or $Approved.Attempt -cnotmatch '^[1-9][0-9]*$') {
         throw 'Approved scoring run identity is incomplete'
     }
@@ -12,7 +12,7 @@ function Assert-AirkScoringJob([hashtable]$Observed, [hashtable]$Approved) {
         $Observed.OwnerId -cne '152147161' -or $Observed.Runner -cne 'self-hosted' -or
         $Observed.Event -cne 'workflow_dispatch' -or $Observed.Ref -cne 'refs/heads/staging' -or
         $Observed.Workflow -cne 'iokaio/airk/.github/workflows/github-release.yml@refs/heads/staging' -or
-        $Observed.Job -cne 'scoring-windows-qualify' -or $Observed.Commit -cne $Approved.Commit -or
+        $Observed.Job -cne $Approved.Job -or $Observed.Commit -cne $Approved.Commit -or
         $Observed.WorkflowCommit -cne $Approved.Commit -or $Observed.Run -cne $Approved.Run -or
         $Observed.Attempt -cne $Approved.Attempt) {
         throw 'A6000 runner refused an unapproved scoring job'
@@ -41,6 +41,7 @@ function Get-AirkScoringReservation([uint64]$FreeBytes, [string]$Peak, [string]$
 }
 
 $approved = @{
+    Job = $env:AIRK_SCORING_RUNNER_JOB
     Commit = $env:AIRK_SCORING_RUNNER_COMMIT
     Run = $env:AIRK_SCORING_RUNNER_RUN
     Attempt = $env:AIRK_SCORING_RUNNER_ATTEMPT
@@ -94,6 +95,8 @@ try {
 $session = [IO.Path]::GetFullPath($env:AIRK_SCORING_RUNNER_SESSION)
 $expectedSession = 'D:\code\Github\airk\artifacts\workbench-v2\a6000-qualification-runner\sessions\' +
     "$($approved.Run)-$($approved.Attempt)"
+if ($approved.Job -ceq 'scoring-windows-build') { $expectedSession += '-build' }
+if ($approved.Job -cnotin @('scoring-windows-build', 'scoring-windows-qualify')) { throw 'Select exactly one scoring job' }
 if ($approved.Run -cnotmatch '^[1-9][0-9]*$' -or $approved.Attempt -cnotmatch '^[1-9][0-9]*$' -or
     $session -ine $expectedSession -or $PSScriptRoot -ine (Join-Path $session 'control')) {
     throw 'A6000 runner control path differs from the approved D volume session'
@@ -117,7 +120,7 @@ $record = [ordered]@{
     run = $approved.Run
     attempt = $approved.Attempt
     commit = $approved.Commit
-    job = 'scoring-windows-qualify'
+    job = $approved.Job
     observed_utc = [DateTime]::UtcNow.ToString('o')
     budget = $budget
 }
@@ -154,4 +157,4 @@ try {
     $stream.Dispose()
 }
 $null = Assert-AirkCreatedOutput -Path $output -Root $session -ExpectedSid $identity.UserSid
-Write-Output 'A6000 qualifier admitted for this staging attempt'
+Write-Output "A6000 $($approved.Job) admitted for this staging attempt"

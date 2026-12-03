@@ -64,6 +64,18 @@ on:
         description: Scoring bundle only - exact reviewed staging commit for Windows x64 qualification
         type: string
         default: ''
+      scoring_runtime_sha256:
+        description: Scoring only - reviewed Windows provider runtime manifest SHA-256
+        type: string
+        default: ''
+      scoring_catalog_sha256:
+        description: Scoring only - reviewed embedded catalog SHA-256
+        type: string
+        default: ''
+      scoring_release_lock_sha256:
+        description: Scoring only - independently reviewed qualification release lock SHA-256
+        type: string
+        default: ''
       qualified_sha:
         description: Campaign only - exact final-qualified feat/advanced-split source SHA; empty preserves main
         type: string
@@ -140,6 +152,9 @@ jobs:
       - name: Require the exact reviewed source and bundle-only inputs
         env:
           EXPECTED_SHA: ${{ inputs.scoring_qualification_sha }}
+          RUNTIME_SHA: ${{ inputs.scoring_runtime_sha256 }}
+          CATALOG_SHA: ${{ inputs.scoring_catalog_sha256 }}
+          RELEASE_LOCK_SHA: ${{ inputs.scoring_release_lock_sha256 }}
           PUBLISH_RELEASE: ${{ inputs.publish }}
           HISTORICAL_REPAIR: ${{ inputs.repair_1_4_4 }}
           OLD_QUALIFIED_SHA: ${{ inputs.qualified_sha }}
@@ -149,6 +164,9 @@ jobs:
         run: |
           test "$GITHUB_REF" = refs/heads/staging
           test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          for pin in "$RUNTIME_SHA" "$CATALOG_SHA" "$RELEASE_LOCK_SHA"; do
+            [[ "$pin" =~ ^[0-9a-f]{64}$ ]]
+          done
           test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
           test "$GITHUB_REPOSITORY_ID" = 1418150478
           test "$GITHUB_REPOSITORY_OWNER_ID" = 152147161
@@ -169,14 +187,18 @@ jobs:
 
   scoring-windows-build:
     needs: scoring-preflight
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/staging' && github.repository == 'iokaio/airk' }}
     runs-on:
-      group: airk-scoring-build
-      labels: [self-hosted, Windows, X64, airk-scoring-windows-build]
-    timeout-minutes: 120
+      group: airk-wb5-a6000-qualification
+      labels: [airk-wb5-a6000-build]
+    timeout-minutes: 180
     permissions:
       contents: read
     env:
       AIRK_QUALIFICATION: 'true'
+      AIRK_SCORING_RUNTIME_SHA256: ${{ inputs.scoring_runtime_sha256 }}
+      AIRK_SCORING_CATALOG_SHA256: ${{ inputs.scoring_catalog_sha256 }}
+      AIRK_SCORING_RELEASE_LOCK_SHA256: ${{ inputs.scoring_release_lock_sha256 }}
     steps:
       - name: Check the selected interactive Windows runner owner
         shell: pwsh
@@ -228,8 +250,11 @@ jobs:
       id-token: write
     env:
       AIRK_QUALIFICATION: 'true'
+      AIRK_SCORING_RUNTIME_SHA256: ${{ inputs.scoring_runtime_sha256 }}
+      AIRK_SCORING_CATALOG_SHA256: ${{ inputs.scoring_catalog_sha256 }}
     outputs:
       signing_sha256: ${{ steps.seal.outputs.signing_sha256 }}
+      build_sha256: ${{ steps.seal.outputs.build_sha256 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -286,6 +311,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Windows pair signing verification failed' }
           $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath artifacts/signed/x86_64-pc-windows-msvc/signing.json).Hash.ToLowerInvariant()
           "signing_sha256=$sha" >> $env:GITHUB_OUTPUT
+          $build = (Get-FileHash -Algorithm SHA256 -LiteralPath artifacts/signed/x86_64-pc-windows-msvc/runtime/airk-build.json).Hash.ToLowerInvariant()
+          "build_sha256=$build" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: scoring-signed-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -308,6 +335,10 @@ jobs:
       actions: read
     outputs:
       admission_sha256: ${{ steps.qualify.outputs.admission_sha256 }}
+    env:
+      AIRK_SCORING_RUNTIME_SHA256: ${{ inputs.scoring_runtime_sha256 }}
+      AIRK_SCORING_CATALOG_SHA256: ${{ inputs.scoring_catalog_sha256 }}
+      AIRK_SCORING_RELEASE_LOCK_SHA256: ${{ inputs.scoring_release_lock_sha256 }}
     steps:
       - name: Require the interactive runner admission for this staging attempt
         shell: pwsh
@@ -344,14 +375,15 @@ jobs:
           SIGNED: ${{ runner.temp }}/airk-scoring-signed-${{ github.run_id }}-${{ github.run_attempt }}
           EVIDENCE: ${{ runner.temp }}/airk-scoring-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           SIGNING_SHA256: ${{ needs.scoring-windows-sign.outputs.signing_sha256 }}
+          BUILD_SHA256: ${{ needs.scoring-windows-sign.outputs.build_sha256 }}
         run: |
           $receipt = Join-Path $env:SIGNED 'signing.json'
           if ((Get-FileHash -Algorithm SHA256 -LiteralPath $receipt).Hash.ToLowerInvariant() -cne $env:SIGNING_SHA256) {
               throw 'Signed pair receipt differs from the hosted signing job'
           }
-          pwsh -NoProfile -File scripts/workbench-scoring/qualify_windows_candidate.ps1 -SignedDir $env:SIGNED -EvidenceDir $env:EVIDENCE -SigningSha256 $env:SIGNING_SHA256
+          pwsh -NoProfile -File scripts/workbench-scoring/qualify_windows_candidate.ps1 -SignedDir $env:SIGNED -EvidenceDir $env:EVIDENCE -SigningSha256 $env:SIGNING_SHA256 -BuildSha256 $env:BUILD_SHA256
           if ($LASTEXITCODE) { throw 'Windows exact-image qualification failed' }
-          $files = @('admission.json','catalog.json','windows-evidence.json','export-cuda.json','export-d3d12.json')
+          $files = @('admission.json','catalog.json','windows-evidence.json','export-cuda.json','export-d3d12.json','release-lock.json')
           $observed = @(Get-ChildItem -LiteralPath $env:EVIDENCE -Force)
           if (Compare-Object $files $observed.Name) { throw 'Unexpected evidence entries' }
           foreach ($file in $observed) {
@@ -393,6 +425,9 @@ jobs:
         env:
           SIGNING_SHA256: ${{ needs.scoring-windows-sign.outputs.signing_sha256 }}
           ADMISSION_SHA256: ${{ needs.scoring-windows-qualify.outputs.admission_sha256 }}
+          BUILD_SHA256: ${{ needs.scoring-windows-sign.outputs.build_sha256 }}
+          CATALOG_SHA256: ${{ inputs.scoring_catalog_sha256 }}
+          RELEASE_LOCK_SHA256: ${{ inputs.scoring_release_lock_sha256 }}
         run: |
           signed="$RUNNER_TEMP/airk-scoring-signed"
           evidence="$RUNNER_TEMP/airk-scoring-evidence"
@@ -403,6 +438,8 @@ jobs:
           cargo run --locked -p airk-service --example scoring_qualification -- \
             --signed-dir "$signed" --evidence-dir "$evidence" \
             --admission-sha256 "$ADMISSION_SHA256" \
+            --signing-sha256 "$SIGNING_SHA256" --build-sha256 "$BUILD_SHA256" \
+            --catalog-sha256 "$CATALOG_SHA256" --release-lock-sha256 "$RELEASE_LOCK_SHA256" \
             --source-commit "$GITHUB_SHA" --source-tree "$(git rev-parse 'HEAD^{tree}')" \
             --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
             --output "$proof_dir/scoring-qualification.json"

@@ -361,10 +361,10 @@ def packaged_static_notice_path(source):
     return f"notices/static-onnx-runtime/{parts[1]}/LICENSE-{identity}.txt"
 
 
-def stage_static_notices(staging, inputs):
+def stage_static_notices(staging, inputs, location=None):
     owner = load_script('provision-static-onnx-runtime')
     owner.validate_lock()
-    destination = Path(os.environ["ORT_LIB_LOCATION"]).parent
+    destination = Path(location or os.environ["ORT_LIB_LOCATION"]).parent
     receipt_file = destination / "build-receipt.json"
     if digest(receipt_file) != inputs["build_receipt_sha256"]:
         raise RuntimeError("Static ORT build receipt changed before notice staging")
@@ -616,6 +616,11 @@ def source_identity():
         "scripts/macho-identity.py",
         "scripts/license-notices.py", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "third_party",
         *CUDA_SOURCE_INPUTS, *FRONTEND_INPUTS], cwd=ROOT)
+    if os.environ.get("AIRK_SCORING_RUNTIME_SHA256"):
+        names += subprocess.check_output([
+            "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
+            "scripts/workbench-scoring", "scripts/package-native.py", "scripts/ci-runtime.py",
+            "scripts/sign-native.py", "scripts/ci-windows-sign.py"], cwd=ROOT)
     result = hashlib.sha256()
     files = set(name for name in names.split(b"\0") if name)
     files.update(compiled_literal_inputs(files))
@@ -899,7 +904,7 @@ def sign_development_macos_bundle(staging):
 
 def qualify_staged_runtime(staging, version, operating_system, architecture, profile,
                            source, static_inputs, admin_inventory=None, admin_block=None,
-                           observe_source=None, development_macos_signing=False, before_seal=None, cuda=None):
+                           observe_source=None, development_macos_signing=False, before_seal=None, cuda=None, scoring=None):
     """Qualify and seal the actual staged images, without invoking Cargo.
 
     Every producer freezes inputs before compiling and passes those observations
@@ -919,6 +924,10 @@ def qualify_staged_runtime(staging, version, operating_system, architecture, pro
         if verify_static_inputs(cuda) != static_inputs:
             raise RuntimeError("CUDA static inputs differ before staging")
         stage_cuda_projection(cuda, staging)
+    if scoring is not None:
+        if cuda is not None or operating_system != "windows" or architecture != "x86_64" or not split:
+            raise RuntimeError("Workbench scoring requires a Windows x64 split runtime")
+        scoring.stage(staging)
     # These are the producer's post-signing copies, before any probe can run.
     # Metadata must describe exactly these bytes, not a replacement introduced
     # between a successful probe and the later metadata/hash observation.
@@ -934,10 +943,19 @@ def qualify_staged_runtime(staging, version, operating_system, architecture, pro
     imports = verify_static_imports(staging / service_executable(operating_system, version), operating_system)
     cli_imports = (verify_cli_imports(staging / runtime_executables(operating_system, version)[1], operating_system)
                    if split else None)
-    if (verify_static_inputs(cuda) if cuda is not None else verify_static_inputs()) != static_inputs:
+    if scoring is not None:
+        verified = scoring.verify
+    elif cuda is not None:
+        verified = functools.partial(verify_static_inputs, cuda)
+    else:
+        verified = verify_static_inputs
+    if verified() != static_inputs:
         raise RuntimeError("Static ORT compiled inputs changed during the build")
     if cuda is None:
-        stage_static_notices(staging, static_inputs)
+        if scoring is None:
+            stage_static_notices(staging, static_inputs)
+        else:
+            stage_static_notices(staging, scoring.baseline, scoring.baseline_environment["ORT_LIB_LOCATION"])
     else:
         verify_cuda_staged(cuda, staging)
     if any(digest(staging / name) != expected for name, expected in images.items()):
@@ -974,7 +992,7 @@ def qualify_staged_runtime(staging, version, operating_system, architecture, pro
     seal_install_payload(staging, version, operating_system, architecture)
     if observe_source() != source:
         raise RuntimeError("Native source changed during offline payload staging")
-    if ((verify_static_inputs(cuda) if cuda is not None else verify_static_inputs()) != static_inputs
+    if (verified() != static_inputs
             or split and load_script("build-admin-assets").block_from_inventory(admin_inventory) != admin_block):
         raise RuntimeError("Static ORT or Admin inputs changed during offline payload staging")
     if any(digest(staging / name) != expected for name, expected in images.items()):

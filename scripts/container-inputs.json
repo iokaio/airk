@@ -285,7 +285,6 @@
     "scripts/workbench-scoring/export_qwen.py",
     "scripts/workbench-scoring/qwen_graph.py",
     "scripts/workbench-scoring/qwen-source-lock.json",
-    "scripts/workbench-scoring/smoke-profile-inputs.json",
     "scripts/workbench-scoring/smoke-pairs.json",
     "scripts/workbench-scoring/smoke-tensors.json",
     "scripts/split_receipts.py",

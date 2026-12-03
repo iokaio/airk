@@ -10,6 +10,7 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
+workbench-scoring-windows = ["local-inference", "airk-service/workbench-scoring-windows"]
 gpu-cuda = ["local-inference", "airk-service/gpu-cuda"]
 default = []
 # Private Windows debug-only foreground integration fixture.
