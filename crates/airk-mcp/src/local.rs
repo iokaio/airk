@@ -728,6 +728,18 @@ mod tests {
     fn shared_native_routes_keep_exact_definitions_and_isolate_router_mutations() {
         let mut direct = AirkServer::tool_router().list_all();
         direct.sort_by(|a, b| a.name.cmp(&b.name));
+        for (name, setting) in [
+            ("airk_covering_tests", "tools.coveringTests.enabled"),
+            ("airk_related_code", "tools.related.enabled"),
+            ("airk_session_map", "tools.map.enabled"),
+        ] {
+            let description = direct
+                .iter_mut()
+                .find(|tool| tool.name == name)
+                .and_then(|tool| tool.description.as_mut())
+                .expect("settings-gated route has a description");
+            *description = format!("Requires {setting} in agent settings. {description}").into();
+        }
         assert_eq!(
             serde_json::to_value(direct).unwrap(),
             serde_json::to_value(tools()).unwrap()

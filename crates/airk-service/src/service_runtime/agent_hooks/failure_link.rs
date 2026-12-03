@@ -625,10 +625,10 @@ async fn covering(
         args.insert("assist_profile".into(), json!(profile));
     }
     let response = work
-        .search(open_reads::response(
+        .search(Box::pin(open_reads::response(
             cx.state,
             open_call(&folder.index, "airk_covering_tests", args),
-        ))
+        )))
         .await?;
     let reply = tool_reply(&response, TESTS_SCHEMA).ok_or(Reason::ProofFailed)?;
     decode_coverage(reply, &folder.index, path).ok_or(Reason::ProofFailed)
