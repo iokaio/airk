@@ -19,12 +19,15 @@ async function actual(bootstrap = false) {
       plugin.onLoad({ filter: /^hooks$/, namespace: 'r20' }, () => ({ contents: `
         export function useState(initial){const h=globalThis.__r20Hooks,i=h.cursor++;h.slots[i]??=initial;return[h.slots[i],v=>{h.slots[i]=v;}];}
         export function useRef(initial){const h=globalThis.__r20Hooks,i=h.cursor++;return h.slots[i]??={current:initial};}
+
       ` }));
       if (bootstrap) {
         plugin.onResolve({ filter: /^preact\/jsx-runtime$/ }, () => ({ path: 'jsx', namespace: 'r20' }));
         plugin.onLoad({ filter: /^jsx$/, namespace: 'r20' }, () => ({ contents: 'export function jsx(type,props){return {type,props};} export {jsx as jsxs};' }));
         plugin.onResolve({ filter: /^\.\/app$/ }, () => ({ path: 'app', namespace: 'r20' }));
         plugin.onLoad({ filter: /^app$/, namespace: 'r20' }, () => ({ contents: 'export function App(){}' }));
+        plugin.onResolve({ filter: /^\.\/BrowserProjectPage$/ }, () => ({ path: 'project-page', namespace: 'r20' }));
+        plugin.onLoad({ filter: /^project-page$/, namespace: 'r20' }, () => ({ contents: 'export function BrowserProjectPage(){}' }));
         plugin.onResolve({ filter: /^preact$/ }, () => ({ path: 'preact', namespace: 'r20' }));
         plugin.onLoad({ filter: /^preact$/, namespace: 'r20' }, () => ({ contents: 'export function render(tree,root){globalThis.__r20Render(tree,root);}' }));
         plugin.onLoad({ filter: /main\.tsx$/ }, async args => ({
@@ -40,7 +43,7 @@ function environment() {
   const saved = { fetch: globalThis.fetch, window: globalThis.window, document: globalThis.document };
   const storage = new Map();
   const root = { className: 'loading', textContent: 'Loading AIRK Admin…', replaceChildren() {} };
-  globalThis.window = { location: { hash: '#c=fixture-only', pathname: '/admin/', search: '' },
+  globalThis.window = { location: { hash: '', pathname: '/admin/spaces/service/manage/overview', search: '' },
     history: { replaceState(_state, _unused, path) { window.location.hash = path.includes('#') ? path.slice(path.indexOf('#')) : ''; } },
     sessionStorage: { get length() { return storage.size; }, key(i) { return [...storage.keys()][i] ?? null; },
       getItem(key) { return storage.get(key) ?? null; }, setItem(key, value) { storage.set(key, value); }, removeItem(key) { storage.delete(key); } } };
@@ -52,13 +55,11 @@ function environment() {
     Object.assign(globalThis, saved); delete globalThis.__r20Hooks; delete globalThis.__r20Render;
   } };
 }
-const success = { schema: 'airk-admin/1', ok: true, operation: 'session.exchange', result: {
-  csrf: 'fixture-csrf', service_instance: 'fixture-instance', idle_expires_in_ms: 60000, absolute_expires_in_ms: 60000,
-} };
-async function signedIn(module) {
-  globalThis.fetch = async () => ({ status: 200, text: async () => JSON.stringify(success) });
-  assert.equal((await module.exchange('fixture-only')).kind, 'ok');
-}
+const instanceId = '23'.repeat(16);
+const projectId = 'prj_' + '25'.repeat(16);
+const envelope = (operation, result) => ({ schema: 'airk-admin/1', ok: true, operation, result });
+const serviceView = module => module.adoptBrowserSpace('service', instanceId);
+
 function brokenBody(status) {
   return { status, text: async () => { throw new Error('private-body-diagnostic'); } };
 }
@@ -68,7 +69,7 @@ for (const operation of ['service.health', 'catalog.policy_resume']) {
     const host = environment();
     try {
       const module = await actual();
-      await signedIn(module);
+      serviceView(module);
       let calls = 0;
       globalThis.fetch = async () => { calls++; return brokenBody(200); };
       const [, run] = module.useCall();
@@ -84,93 +85,66 @@ for (const operation of ['service.health', 'catalog.policy_resume']) {
   });
 }
 
-test('R20 observed 401 ends the original session before consuming its broken body', async () => {
+test('a browser refusal retains the bookmark and the observed HTTP status', async () => {
   const host = environment();
   try {
     const module = await actual();
-    await signedIn(module);
+    serviceView(module);
+    const view = module.currentSession();
     globalThis.fetch = async () => brokenBody(401);
     const result = await module.call('service.health', {});
     assert.equal(result.kind, 'transport');
     assert.equal(result.status, 401);
-    assert.equal(module.currentSession(), null);
+    assert.equal(module.currentSession(), view);
     assert.equal(host.storage.size, 0);
   } finally { host.close(); }
 });
 
-test('R20 session exchange body rejection returns an observed-status failure', async () => {
+test('a direct service bookmark loads its shell even when Health does not answer', async () => {
   const host = environment();
   try {
-    const module = await actual();
-    globalThis.fetch = async () => brokenBody(502);
-    const result = await module.exchange('fixture-only');
-    assert.equal(result.kind, 'failed');
-    assert.equal(result.response.kind, 'transport');
-    assert.equal(result.response.status, 502);
-    assert.equal(module.currentSession(), null);
-  } finally { host.close(); }
-});
-
-test('R20 bootstrap renders its session failure gate after a broken exchange body', async () => {
-  const host = environment();
-  try {
-    // Loading the real main starts bootstrap once. Observe its completion via
-    // rendering rather than calling start a second time or replaying exchange.
-    let calls = 0;
-    globalThis.fetch = async () => { calls++; return brokenBody(503); };
+    const requests = [];
+    globalThis.fetch = async (path, options) => { requests.push([path, options]); return brokenBody(503); };
     const module = await actual(true);
     await module.boot;
-    assert.equal(calls, 1);
     assert.equal(host.rendered.length, 1);
-    assert.equal(host.rendered[0].props.initialGate.kind, 'exchange_failed');
-    assert.equal(host.rendered[0].props.initialGate.response.status, 503);
-    assert.equal(window.location.hash.includes('fixture-only'), false);
+    assert.equal(host.rendered[0].props.browserView, 'overview');
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0][0], '/admin/api/v1/call/service.health');
+    assert.equal(requests[0][1].credentials, 'omit');
+    assert.deepEqual(requests[0][1].headers, { 'Content-Type': 'application/json' });
+    assert.equal(host.storage.size, 0);
   } finally { host.close(); }
 });
 
-test('R20 final bootstrap failure replaces loading with secret-free recovery guidance', async () => {
-  const host = environment();
-  try {
-    globalThis.fetch = async () => ({ status: 200, text: async () => JSON.stringify(success) });
-    globalThis.__r20Render = () => { throw new Error('private-render-diagnostic'); };
-    const module = await actual(true);
-    await module.boot;
-    assert.match(host.root.textContent, /could not start|unable to start/i);
-    assert.match(host.root.textContent, /airkctl admin open/);
-    assert.doesNotMatch(host.root.textContent, /fixture-only|fixture-csrf|private-render-diagnostic/);
-  } finally { host.close(); }
-});
-
-test('R20 observed 401 clears authorization before a pending body and cannot erase a newer session', async () => {
+test('an old project reply cannot enter a replacement project view', async () => {
   const host = environment();
   let release;
-  let request;
+  let pending;
   try {
     const module = await actual();
-    await signedIn(module);
-    let bodyStarted;
-    const started = new Promise(resolve => { bodyStarted = resolve; });
-    const body = new Promise(resolve => { release = resolve; });
-    globalThis.fetch = async () => ({ status: 401, text: async () => { bodyStarted(); return body; } });
-    request = module.call('service.health', {});
-    await started;
-    assert.equal(module.currentSession(), null, 'headers revoke authorization without waiting on the body');
-    assert.equal(host.storage.size, 0);
-    await signedIn(module);
-    const replacement = module.currentSession();
-    release(JSON.stringify({ schema: 'airk-admin/1', ok: false,
-      error: { code: 'expired', class: 'unauthenticated', retryable: false } }));
-    const result = await request;
-    assert.equal(result.status, 401);
-    assert.equal(module.currentSession(), replacement, 'late old401 parsing preserves replacement authorization');
-  } finally { release?.(''); await request?.catch(() => {}); host.close(); }
+    module.adoptBrowserSpace(projectId, null);
+    let requested;
+    globalThis.fetch = async (path, options) => {
+      requested = [path, options];
+      return { status: 200, text: () => new Promise(resolve => { release = resolve; }) };
+    };
+    pending = module.callProject(projectId, 'project.describe', {});
+    await Promise.resolve();
+    assert.equal(requested[0], '/admin/api/v1/spaces/' + projectId + '/call/project.describe');
+    assert.equal(requested[1].credentials, 'omit');
+    assert.deepEqual(requested[1].headers, { 'Content-Type': 'application/json' });
+    module.adoptBrowserSpace('prj_' + '26'.repeat(16), null);
+    release(JSON.stringify(envelope('project.describe', { state: 'unindexed', project_id: projectId })));
+    assert.deepEqual(await pending, { kind: 'no_session' });
+  } finally { release?.(''); await pending?.catch(() => {}); host.close(); }
 });
 
 test('R20 lost fetch settles as uncertain and never supplies a recovery handle', async () => {
   const host = environment();
   try {
     const module = await actual();
-    await signedIn(module);
+    serviceView(module);
     let calls = 0;
     globalThis.fetch = async () => { calls++; throw new Error('private-fetch-diagnostic'); };
     const result = await module.call('catalog.policy_resume', {});
@@ -183,30 +157,29 @@ test('R20 lost fetch settles as uncertain and never supplies a recovery handle',
   } finally { host.close(); }
 });
 
-test('R20 exchange401 broken body clears existing authorization and settles', async () => {
+test('browser policy changes are refused before issuing an HTTP request', async () => {
   const host = environment();
   try {
     const module = await actual();
-    await signedIn(module);
-    globalThis.fetch = async () => brokenBody(401);
-    const result = await module.exchange('fixture-only');
+    serviceView(module);
+    globalThis.fetch = async () => assert.fail('owner policy must stay off the browser channel');
+    const result = await module.call('agents.settings_apply', {});
     assert.equal(result.kind, 'failed');
-    assert.equal(result.response.status, 401);
-    assert.equal(module.currentSession(), null);
-    assert.equal(host.storage.size, 0);
+    assert.equal(result.envelope.error.code, 'settings_owner_required');
   } finally { host.close(); }
 });
 
-test('R20 launch-code cleanup failure takes the final bootstrap error path before any fetch', async () => {
+test('an unclean bookmark fails before request dispatch if history cannot be replaced', async () => {
   const host = environment();
   try {
     let calls = 0;
     globalThis.fetch = async () => { calls++; assert.fail('cleanup failure must precede network admission'); };
+    window.location.hash = '#private-fragment';
     window.history.replaceState = () => { throw new Error('private-history-diagnostic'); };
     const module = await actual(true);
     await module.boot;
     assert.equal(calls, 0);
-    assert.match(host.root.textContent, /could not start/i);
-    assert.doesNotMatch(host.root.textContent, /fixture-only|private-history-diagnostic/);
+    assert.match(JSON.stringify(host.rendered[0]), /Could not open this page/);
+    assert.doesNotMatch(JSON.stringify(host.rendered[0]), /private-fragment|private-history-diagnostic/);
   } finally { host.close(); }
 });

@@ -95,10 +95,21 @@ export function packet(tool, accepted = indexes.slice(0, 2), options = {}) {
 }
 
 const item = (kind, value) => ({ kind, value });
-export const csrf = 'synthetic-workbench-csrf';
-export const launch = 'one-time-workbench-fixture';
+export function describe(accepted = indexes.slice(0, 2), changes = {}) {
+  return { state: 'catalogued', project_id: project, name: 'Developer fixtures', namespace,
+    catalog_revision: revision, members_truncated: false, members: accepted.map(index => ({
+      index_id: index.id, name: index.name, state: 'catalogued',
+      roots: [{ id: index.rootId, path: index.root, state: 'present' }],
+    })), ...changes };
+}
 export function respond(operation, request, indexed = false) {
   const accepted = indexed ? indexes : indexes.slice(0, 2);
+  if (operation === 'project.describe') return describe(accepted);
+  if (operation === 'catalog.detail') {
+    const index = accepted.find(index => index.id === request.catalog_detail.entity.id);
+    return { detail: { namespace, revision, item: index ? item('index', { id: index.id, name: index.name,
+      tombstone: false, source_import: 'complete', backing: { root: index.root, collection: index.collection } }) : null } };
+  }
   if (operation === 'catalog.page') {
     const { kind, index_id } = request.catalog_page.request;
     const pages = {
@@ -124,9 +135,8 @@ export function respond(operation, request, indexed = false) {
     ] : [root];
     return { listing: { schema: 1, path, breadcrumb: path ? [root] : [], entries, truncated: false, marks_complete: true } };
   }
-  if (operation === 'search.select_scope') return { status: 'admin_scope_granted', catalog_revision: revision, scope_identity: scopeIdentity };
   if (operation === 'search.call') {
-    const { tool, arguments: args } = request.tools_call;
+    const { tool, arguments: args } = (request.method ?? request).tools_call;
     const selected = accepted.filter(index => args.index_ids.includes(index.id));
     const body = packet(tool, selected, args);
     return { status: 'tool_result', result: { content: [{ type: 'text', text: JSON.stringify(body) }], structuredContent: body } };

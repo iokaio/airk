@@ -292,7 +292,31 @@ export function SettingsPage(props: { view: SettingsView; owner: SettingsWorkspa
   );
 }
 
-export function AgentSettings(): JSX.Element {
+function ReadOnlySettings(props: { view: SettingsView; owner: SettingsWorkspace }): JSX.Element {
+  const { view, owner } = props;
+  const document = view.document;
+  return <>
+    <Panel title="Policy settings">
+      <p>Change this in the CLI or VS Code.</p>
+      <button type="button" class="secondary" disabled={view.reading} onClick={() => void owner.read()}>Refresh policy</button>
+      {view.reading ? <p role="status">Reading policy…</p> : null}
+      {view.readProblem ? <p role="alert">{view.readProblem}</p> : null}
+      {document ? <label class="field">Section<select value={document.section} disabled={view.reading}
+        onChange={event => void owner.select(event.currentTarget.value)}>
+        <option value="">Global</option>
+        {document.sections.map(section => <option key={section.name} value={section.name}>{section.name}</option>)}
+      </select></label> : null}
+    </Panel>
+    {document ? groupsOf(document.entries).map(group => <Panel key={group.group} title={group.group}>
+      <dl>{group.entries.map(entry => <div class="au-setting" key={entry.key}>
+        <dt><code>{entry.key}</code></dt>
+        <dd><output>{String(draftOf(entry))}</output></dd>
+      </div>)}</dl>
+    </Panel>) : null}
+  </>;
+}
+
+export function AgentSettings(props: { readOnly?: boolean } = {}): JSX.Element {
   const [, changed] = useState(0);
   const owner = useRef<SettingsWorkspace | null>(null);
   if (!owner.current) owner.current = createSettingsWorkspace({ run: call, changed: () => changed(value => value + 1) });
@@ -301,5 +325,6 @@ export function AgentSettings(): JSX.Element {
     void workspace.read('');
     return () => workspace.dispose();
   }, [workspace]);
-  return <SettingsPage view={workspace.view()} owner={workspace} />;
+  return props.readOnly ? <ReadOnlySettings view={workspace.view()} owner={workspace} />
+    : <SettingsPage view={workspace.view()} owner={workspace} />;
 }

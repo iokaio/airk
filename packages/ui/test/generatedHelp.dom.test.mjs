@@ -13,27 +13,35 @@ test('actual generated Admin module keeps offline native Help and complete tool 
   const native=JSON.parse(await readFile(new URL('../../../crates/airk-mcp/src/help/content.json',import.meta.url),'utf8'));
   const files=new Map(await Promise.all(Object.keys(seal.files).map(async name=>[name,await readFile(new URL(name,assets))])));
   const unexpected=[];
+  const helpPath='/admin/spaces/service/manage/help';
+  const pickerPath='/admin/spaces/service/manage/index-library';
   const server=createServer((request,response)=>{
     const path=new URL(request.url,'http://localhost').pathname;
-    const name=path==='/admin/'?'index.html':path.startsWith('/admin/assets/')?path.slice('/admin/assets/'.length):null;
-    if(name&&files.has(name)){response.setHeader('Content-Type',seal.files[name].content_type);response.end(files.get(name));return;}
+    if(request.method==='GET' && path==='/admin/'){
+      response.writeHead(308,{Location:pickerPath}).end();return;
+    }
+    const name=path===helpPath||path===pickerPath?'index.html':path.startsWith('/admin/assets/')?path.slice('/admin/assets/'.length):null;
+    if(request.method==='GET' && name&&files.has(name)){response.setHeader('Content-Type',seal.files[name].content_type);response.end(files.get(name));return;}
     unexpected.push(path);response.statusCode=404;response.end('Not found');
   });
   server.listen(0,'127.0.0.1');await once(server,'listening');
   let browser;
   try{
     browser=await browserHarness();
-    await browser.call('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/admin/#help`});
+    const origin=`http://127.0.0.1:${server.address().port}`;
+    await browser.call('Page.navigate',{url:origin+helpPath});
     await browser.observed(`document.querySelector('[aria-label="Offline Help"] input[type="search"]')`);
     await browser.evaluate(`{const details=[...document.querySelectorAll('details')].find(node=>node.querySelector('summary')?.textContent==='Bundled public tool reference');details.open=true;const select=details.querySelector('select');select.value='help';select.dispatchEvent(new Event('change',{bubbles:true}));}`);
     await browser.observed(`document.body.textContent.includes('Complete native tool definition (JSON)')`);
     const raw=await browser.evaluate(`JSON.parse([...document.querySelectorAll('pre')].find(pre=>{try{return JSON.parse(pre.textContent)?.name==='help';}catch{return false;}}).textContent)`);
     assert.deepEqual(raw,native.tools.find(tool=>tool.name==='help'));
-    const guide=native.topics.find(topic=>topic.id==='installation');assert.ok(guide);
+    const guide=native.topics.find(topic=>topic.id==='install-airk');assert.ok(guide,'the native install guide exists');
     await browser.evaluate(`[...document.querySelectorAll('button')].find(button=>button.textContent.trim()===${JSON.stringify(`Engine: ${guide.title}`)}).click()`);
     await browser.observed(`document.querySelector('[aria-label="Offline Help"] article')`);
     assert.equal(await browser.evaluate(`document.querySelector('[aria-label="Offline Help"] article h3').textContent`),`Engine: ${guide.title}`);
-    assert.deepEqual(unexpected.filter(path=>path!=='/favicon.ico'),[],'offline Help performs no native/API read');
+    await browser.call('Page.navigate',{url:origin+'/admin/#help'});
+    await browser.observed(`location.pathname===${JSON.stringify(helpPath)} && !location.hash && document.querySelector('[aria-label="Offline Help"] input[type="search"]')`);
+    assert.deepEqual(unexpected.filter(path=>path!=='/favicon.ico'),[],'both Help entry points work without native/API reads');
   }finally{try{await browser?.close();}finally{await new Promise(resolve=>server.close(resolve));}}
 });
 

@@ -72,7 +72,8 @@ function succeeded(operation, result, review = undefined) {
   return { status: 200, body: { schema: 'airk-admin/1', ok: true, operation, result, ...(review ? { review } : {}) } };
 }
 function observed(reply) { return actual.parseEnvelope(reply.status, JSON.stringify(reply.body)); }
-function host(session = { csrf: 'fixture-only' }) {
+const browserView = serviceInstance => ({ kind: 'browser', space: 'service', serviceInstance });
+function host(session = browserView('fixture-only')) {
   const hooks = { cursor: 0, slots: [], effects: new Map(), pendingEffects: [] };
   globalThis.__airkR04Hooks = hooks;
   globalThis.__airkR04Session = session;
@@ -618,7 +619,7 @@ test('review-boundary generated callbacks require the same live session before d
     nodes(tree).find(node => node?.type?.name === 'Field' && node.props.label === 'Policy operation id').props.onInput(operationId);
     tree = f.render(actual.PolicyPanel, props);
     const stale = button(tree, 'Resume policy change').props.onClick;
-    globalThis.__airkR04Session = { csrf: 'replacement-B' };
+    globalThis.__airkR04Session = browserView('replacement-B');
     f.queue('catalog.policy_resume', failed('admin_review_capacity', { status: 409 }));
     stale();
     await f.idle();
@@ -636,7 +637,7 @@ test('review-boundary generated callbacks require the same live session before d
     g.queue('catalog.policy_resume', { ...failed('catalog_apply_outcome_unknown', { handle: true }), wait });
     click(tree, 'Resume policy change');
     assert.equal(g.calls.length, 1, 'A was sent before the session changed');
-    globalThis.__airkR04Session = { csrf: 'replacement-B' };
+    globalThis.__airkR04Session = browserView('replacement-B');
     release();
     await g.idle();
     tree = g.render(actual.PolicyPanel, props);
@@ -673,7 +674,7 @@ function invokeGenerating(tree, kind) {
   else control.props.onConfirm();
 }
 for (const kind of ['policy', 'split']) test(`R17 actual ${kind} component recovers original preparation only; READY cannot unlock or resubmit`, async () => {
-  const f = host({ csrf: 'r17-session', serviceInstance: kind });
+  const f = host(browserView(kind));
   try {
     const operation = kind === 'policy' ? 'catalog.policy_resume' : 'catalog.split_recover';
     const known = receiptCase(kind === 'policy' ? 'policy_known_accepted' : 'split_already_complete');
@@ -701,7 +702,7 @@ for (const kind of ['policy', 'split']) test(`R17 actual ${kind} component recov
   } finally { f.close(); }
 });
 test('R17 actual Outcome distinguishes retained READY storage refusal from unknown submitted effects', async () => {
-  const f = host({ csrf: 'r17-storage', serviceInstance: 'storage-refusal' });
+  const f = host(browserView('storage-refusal'));
   const storage = window.sessionStorage, originalSet = storage.setItem;
   try {
     storage.setItem = () => { throw Error('quota'); };
@@ -725,7 +726,7 @@ async function waitForCalls(f, count) {
 for (const kind of ['policy', 'split']) {
   for (const phase of ['unknown', 'pending']) {
     test(`remount ${kind} ${phase} retains original intent and receipt in the same session`, async () => {
-      const session = { csrf: 'shared-remount-session' };
+      const session = browserView('shared-remount-session');
       let f = host(session);
       let release;
       try {
@@ -770,7 +771,7 @@ for (const kind of ['policy', 'split']) {
         tree = f.render(component, props);
         assert.notEqual(generatingControl(tree, kind).props.disabled, true, 'matching immutable receipt resolves original custody');
         f.close();
-        f = host({ csrf: 'separate-session' });
+        f = host(browserView('separate-session'));
         tree = f.render(component, props);
         setRecoveryFields(tree, kind, replacement);
         tree = f.render(component, props);
@@ -804,7 +805,7 @@ function queueReadableApply(f, stage, applyReply) {
 for (const stage of ['create', 'member']) {
   for (const phase of ['unknown', 'pending']) {
     test(`remount Make readable ${stage} ${phase} retains reviewed identity and blocks a new preview`, async () => {
-      const session = { csrf: 'shared-readable-remount' };
+      const session = browserView('shared-readable-remount');
       let f = host(session);
       let release;
       try {
@@ -839,7 +840,7 @@ for (const stage of ['create', 'member']) {
         tree = f.render(actual.MakeReadable, renamed);
         assert.equal(button(tree, 'Make readable').props.disabled, true, 'missing original receipt leaves remounted chain locked');
         f.close();
-        f = host({ csrf: 'separate-readable-session' });
+        f = host(browserView('separate-readable-session'));
         tree = f.render(actual.MakeReadable, renamed);
         assert.notEqual(button(tree, 'Make readable').props.disabled, true, 'new session has independent admission');
         assert.equal(nodes(tree).some(node => node?.type === 'button' && text(node.props.children).trim() === label), false,
@@ -852,7 +853,7 @@ for (const stage of ['create', 'member']) {
 
 for (const kind of ['policy', 'split', 'readable']) {
   test(`remount subscription ${kind} publishes a pending predecessor reply to the mounted successor`, async () => {
-    const session = { csrf: 'subscription-remount-session' };
+    const session = browserView('subscription-remount-session');
     let f = host(session);
     let release;
     try {
@@ -901,7 +902,7 @@ for (const kind of ['policy', 'split', 'readable']) {
 
 for (const kind of ['policy', 'split']) {
   test(`remount settled ${kind} custody is reclaimed after its final subscriber closes`, async () => {
-    const session = { csrf: 'settled-remount-session' };
+    const session = browserView('settled-remount-session');
     let f = host(session);
     try {
       const known = receiptCase(kind === 'policy' ? 'policy_known_accepted' : 'split_already_complete');

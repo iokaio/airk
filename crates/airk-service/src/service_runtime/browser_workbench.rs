@@ -153,6 +153,176 @@ pub(super) fn admin_handler(
     })
 }
 
+pub(super) fn event_source(
+    state: Arc<OnceLock<Weak<State>>>,
+) -> airk_https::admin_plane::BrowserEventSource {
+    Arc::new(move |project| {
+        let state = state.get().and_then(Weak::upgrade)?;
+        let helper = state.browser_workbench.lookup(project)?;
+        Some(Arc::new(TurnEvents(helper)))
+    })
+}
+
+struct TurnEvents(Arc<Helper>);
+
+impl airk_https::admin_plane::WorkbenchEventSource for TurnEvents {
+    fn owner_id(&self) -> Incarnation {
+        self.0.generation
+    }
+
+    fn is_live(&self) -> bool {
+        !self.0.closed.is_cancelled()
+    }
+
+    fn read(
+        &self,
+        query: airk_https::admin_plane::WorkbenchRead,
+    ) -> Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = Result<
+                        airk_core::service_events::workbench::WorkbenchEventPage,
+                        airk_endpoint::admin_contract::workbench_events::WorkbenchStreamResync,
+                    >,
+                > + Send,
+        >,
+    > {
+        let helper = self.0.clone();
+        Box::pin(async move { helper.observe_turn(query).await })
+    }
+}
+
+impl Helper {
+    async fn observe_turn(
+        &self,
+        query: airk_https::admin_plane::WorkbenchRead,
+    ) -> Result<
+        airk_core::service_events::workbench::WorkbenchEventPage,
+        airk_endpoint::admin_contract::workbench_events::WorkbenchStreamResync,
+    > {
+        use airk_core::service_events::{
+            workbench::{
+                WORKBENCH_EVENT_PAGE_LIMIT, WorkbenchEventPage, WorkbenchEventPosition,
+                WorkbenchEventScope, WorkbenchEventSnapshot, WorkbenchNativeEvent,
+            },
+            workbench_lifecycle::WorkbenchTurnCursor,
+        };
+        use airk_endpoint::admin_contract::workbench_events::WorkbenchStreamResync as End;
+
+        let WorkbenchEventScope::Turn {
+            conversation_id,
+            click_id,
+        } = query.scope
+        else {
+            return Err(End::ScopeEnded);
+        };
+        if !self
+            .conversations
+            .lock()
+            .await
+            .spent
+            .contains(&(conversation_id, click_id))
+        {
+            return Err(End::ScopeEnded);
+        }
+        let after = query.position.as_ref().map_or(0, |position| position.after);
+        let cursor = if after == 0 {
+            None
+        } else {
+            Some(WorkbenchTurnCursor {
+                owner_id: self.generation,
+                conversation_id,
+                click_id,
+                sequence: u32::try_from(after).map_err(|_| End::CursorUnavailable)?,
+            })
+        };
+        let response = self
+            .request(
+                WorkbenchOwnerRequest::Read {
+                    conversation_id,
+                    click_id,
+                    cursor,
+                },
+                None,
+            )
+            .await
+            .map_err(|_| End::OwnerEnded)?;
+        let WorkbenchOwnerOutcome::TurnRead {
+            turn,
+            events,
+            next_cursor,
+            gap,
+        } = response
+        else {
+            return Err(End::ScopeEnded);
+        };
+        if next_cursor.as_ref() != events.last().map(|event| event.cursor()) {
+            return Err(End::NativeGap);
+        }
+        let tail = WorkbenchEventPosition {
+            source_generation: self.generation,
+            scope: query.scope,
+            after: next_cursor
+                .as_ref()
+                .map_or(after, |cursor| u64::from(cursor.sequence)),
+            through: None,
+        };
+        if query.current {
+            if gap && next_cursor.is_none() {
+                return Err(End::NativeGap);
+            }
+            if let Some(event) = events.into_iter().last() {
+                WorkbenchNativeEvent::Owner {
+                    event: Box::new(event),
+                }
+                .scoped_sequence(&tail.scope, self.generation)
+                .map_err(|_| End::NativeGap)?;
+            }
+            return Ok(WorkbenchEventPage {
+                events: Vec::new(),
+                snapshot: Some(WorkbenchEventSnapshot::Turn { turn }),
+                next: None,
+                tail,
+                gap: false,
+            });
+        }
+        if gap {
+            return Err(End::NativeGap);
+        }
+        let through = query
+            .position
+            .and_then(|position| position.through)
+            .unwrap_or(tail.after);
+        let mut page = Vec::new();
+        let mut last = after;
+        for event in events {
+            let event = WorkbenchNativeEvent::Owner {
+                event: Box::new(event),
+            };
+            let sequence = event
+                .scoped_sequence(&tail.scope, self.generation)
+                .map_err(|_| End::NativeGap)?;
+            if sequence > through || page.len() == WORKBENCH_EVENT_PAGE_LIMIT {
+                break;
+            }
+            last = sequence;
+            page.push(event);
+        }
+        let next = (last < through).then(|| WorkbenchEventPosition {
+            after: last,
+            through: Some(through),
+            ..tail.clone()
+        });
+        Ok(WorkbenchEventPage {
+            events: page,
+            snapshot: None,
+            next,
+            tail,
+            gap: false,
+        })
+    }
+}
+
 pub(super) async fn register(
     mut stream: local_ipc::Stream,
     state: Arc<State>,

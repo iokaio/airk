@@ -1,16 +1,14 @@
 # Native editor Admin transport
 
-`AdminLaunchSecret` is owned here with its original validation, serialization
-and redacted Debug implementation. `service::AdminLaunchSecret` reexports the
-same type for compatibility; private custody has no dependency back to service
-request/response types. Moving this definition changes no wire or state bytes.
+The native Admin slot and proof use validated opaque tokens with redacted
+Debug. The native owner wire remains unchanged.
 
 Owner: Core. Recorded primary contract decision for the authorized P6 work:
 the editor uses its persistent native `airkctl session` as a private Admin
-client. It never manufactures an HTTP peer or exposes a cookie/anti-forgery
-secret in I2. Service implementation uses the same AdminPlane/session pool,
-operation table, confirmations, drain policy and typed public projection as I3.
-Browser HTTP admission remains unchanged. This adds no crate or persisted state.
+client. The private wire fields `cookie` and `csrf` remain native slot
+proofs. The service uses the same operation table, confirmations, drain policy
+and typed public projection as I3. Browser custody belongs to the service
+and project spaces. This adds no crate or persisted state.
 
 I1 has private AdminNativeOpen/Call/Read/Cancel/Close methods. Open receives the
 original same-host monotonic deadline_ns. Call carries the original request_id,

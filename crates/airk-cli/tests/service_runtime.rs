@@ -4802,11 +4802,11 @@ fn an_installed_first_start_creates_the_index_catalog_and_serves_admin() -> Resu
     // The listener binds after Ready; wait for it under a deadline.
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        let launch = airkctl::service::request(&root, ControlMethod::AdminLaunchCode {}, version)
+        let launch = airkctl::service::request(&root, ControlMethod::HttpEndpoint, version)
             .map_err(|line| anyhow::anyhow!("{}: {}", line.code, line.message))
             .context("first-start Admin listener launch code")?;
         match launch {
-            ControlResponse::AdminLaunchCode { .. } => break,
+            ControlResponse::HttpEndpoint { endpoint: Some(_) } => break,
             ControlResponse::Failure { code } if code == "admin_listener_unavailable" => {
                 ensure!(
                     Instant::now() < deadline,

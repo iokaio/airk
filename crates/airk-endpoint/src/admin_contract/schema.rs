@@ -8,20 +8,14 @@
 //! secrets, and constant fields, are written here by hand. Admission inputs
 //! and outcomes are server-side only and are not exported.
 use super::{
-    AcknowledgedMutationCall, AdminCode, Envelope, EventStreamRequest, ExchangeRequest,
-    ExchangeResponse, MutationPreparation, OperationRow, PreparedMutationCall, RecoverMutationCall,
-    ReviewedCall, StreamLine,
+    AcknowledgedMutationCall, AdminCode, Envelope, EventStreamRequest, MutationPreparation,
+    OperationRow, PreparedMutationCall, RecoverMutationCall, ReviewedCall, StreamLine,
 };
 use schemars::{JsonSchema, Schema, SchemaGenerator, generate::SchemaSettings, json_schema};
 
 /// A canonical 16-byte identity: 32 lowercase hexadecimal characters.
 pub(super) fn incarnation(_: &mut SchemaGenerator) -> Schema {
     json_schema!({"type": "string", "pattern": "^[0-9a-f]{32}$"})
-}
-
-/// A 256-bit secret as canonical unpadded base64url.
-pub(super) fn secret(_: &mut SchemaGenerator) -> Schema {
-    json_schema!({"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"})
 }
 
 /// An optional canonical 16-byte identity.
@@ -52,8 +46,6 @@ pub fn document() -> serde_json::Value {
     let mut roots = Vec::new();
     root::<Envelope>(&mut generator, &mut roots);
     root::<AdminCode>(&mut generator, &mut roots);
-    root::<ExchangeRequest>(&mut generator, &mut roots);
-    root::<ExchangeResponse>(&mut generator, &mut roots);
     root::<StreamLine>(&mut generator, &mut roots);
     root::<EventStreamRequest>(&mut generator, &mut roots);
     root::<super::local::RecordDetailsRequest>(&mut generator, &mut roots);
@@ -65,10 +57,6 @@ pub fn document() -> serde_json::Value {
     root::<super::workbench_events::AdminEventStreamRequest>(&mut generator, &mut roots);
     root::<super::workbench_events::WorkbenchEventStreamRequest>(&mut generator, &mut roots);
     root::<super::workbench_events::WorkbenchStreamLine>(&mut generator, &mut roots);
-    root::<super::workbench_events::WorkbenchPageBootstrapRequest>(&mut generator, &mut roots);
-    root::<super::workbench_events::WorkbenchPageBootstrapResult>(&mut generator, &mut roots);
-    root::<super::workbench_events::WorkbenchPageRenewRequest>(&mut generator, &mut roots);
-    root::<super::workbench_events::WorkbenchPageRenewResult>(&mut generator, &mut roots);
     root::<OperationRow>(&mut generator, &mut roots);
     root::<airk_core::service_resources::SetGpuAllowed>(&mut generator, &mut roots);
     root::<airk_core::service_resources::ResourceConfiguration>(&mut generator, &mut roots);

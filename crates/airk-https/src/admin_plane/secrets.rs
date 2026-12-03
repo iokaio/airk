@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! In-memory launch codes (A1, contracts §2.7) and admin sessions (§4.6).
+//! Private native Admin slots and service-space browser request custody.
 //!
 //! Pure state: every operation takes the injected clock reading and the
 //! random bytes from its caller. Only SHA-256 digests of the secrets are
@@ -11,10 +11,7 @@ use airk_core::{
     scoped_reads::SelectionScopeRef,
     service::WindowScopeSelection,
 };
-use airk_endpoint::admin_contract::{
-    AdminCode, LAUNCH_CODE_TTL_MS, LaunchCodeFacts, MAX_REVIEWS_PER_SESSION, MAX_SESSIONS,
-    SESSION_ABSOLUTE_MS, SESSION_IDLE_MS, SessionFacts,
-};
+use airk_endpoint::admin_contract::{AdminCode, MAX_REVIEWS_PER_SESSION, MAX_SESSIONS};
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::sync::{
@@ -23,15 +20,14 @@ use std::sync::{
 };
 use subtle::ConstantTimeEq;
 
-use super::workbench::{Cursor as WorkbenchCursor, Pages as WorkbenchPages, WorkbenchPageLease};
-
 enum StoredCursor {
     Management(airk_core::service_events::EventCursor),
-    Workbench(WorkbenchCursor),
+    Workbench(airk_core::service_events::workbench::WorkbenchEventPosition),
 }
 
-/// At most this many launch codes are outstanding; the oldest is evicted.
-pub(super) const MAX_LAUNCH_CODES: usize = airk_endpoint::admin_contract::MAX_LAUNCH_CODES;
+/// Internal custody selector for the bookmarkable service space. No native
+/// token or HTTP request supplies this key.
+pub(super) const SERVICE_SPACE: &str = "service";
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -55,72 +51,6 @@ pub(super) fn secret_text(bytes: &[u8; 32]) -> String {
 /// same bits is a different, unknown secret.
 pub(super) fn digest(text: &str) -> [u8; 32] {
     Sha256::digest(text.as_bytes()).into()
-}
-
-struct StoredCode {
-    digest: [u8; 32],
-    issued_at_ms: u64,
-    instance: Incarnation,
-}
-
-/// Outstanding launch codes of this service instance.
-pub(super) struct LaunchCodes {
-    instance: Incarnation,
-    codes: VecDeque<StoredCode>,
-}
-
-impl LaunchCodes {
-    pub(super) fn new(instance: Incarnation) -> Self {
-        Self {
-            instance,
-            codes: VecDeque::new(),
-        }
-    }
-
-    /// Issue one code from 32 random bytes; returns its text and lifetime.
-    pub(super) fn issue(&mut self, random: &[u8; 32], now_ms: u64) -> (String, u64) {
-        let text = secret_text(random);
-        let digest = digest(&text);
-        self.codes.retain(|code| code.digest != digest);
-        while self.codes.len() >= MAX_LAUNCH_CODES {
-            self.codes.pop_front();
-        }
-        self.codes.push_back(StoredCode {
-            digest,
-            issued_at_ms: now_ms,
-            instance: self.instance,
-        });
-        (text, LAUNCH_CODE_TTL_MS)
-    }
-
-    /// The atomic compare-and-remove of §4.5 step 3: the stored code whose
-    /// digest equals the presented text's, removed whether or not it is
-    /// still live, so a code is consumed at most once.
-    pub(super) fn consume(&mut self, presented: &str) -> Option<LaunchCodeFacts> {
-        let digest = digest(presented);
-        let position = self
-            .codes
-            .iter()
-            .position(|code| bool::from(code.digest[..].ct_eq(&digest[..])))?;
-        let code = self.codes.remove(position)?;
-        Some(LaunchCodeFacts {
-            issued_at_ms: code.issued_at_ms,
-            same_instance: code.instance == self.instance,
-        })
-    }
-
-    #[cfg(test)]
-    pub(super) fn outstanding(&self) -> usize {
-        self.codes.len()
-    }
-
-    #[cfg(test)]
-    pub(super) fn stored_digests(&self) -> Vec<([u8; 32], u64)> {
-        self.codes
-            .iter()
-            .map(|code| (code.digest, code.issued_at_ms))
-            .collect()
-    }
 }
 
 /// An admin session's read grant (A2; contracts §4.6, U77): the checked
@@ -202,7 +132,6 @@ struct Session {
     acknowledgments: VecDeque<(Incarnation, String)>,
     streams: Vec<Arc<AtomicU8>>,
     event_cursors: VecDeque<(Incarnation, StoredCursor)>,
-    workbench_pages: WorkbenchPages,
 }
 
 struct SessionLife(Arc<AtomicBool>);
@@ -225,7 +154,27 @@ impl SessionPermit {
     }
 }
 
+pub(super) const SESSION_IDLE_MS: u64 = 30 * 60 * 1_000;
+pub(super) const SESSION_ABSOLUTE_MS: u64 = 12 * 60 * 60 * 1_000;
+
 impl Session {
+    fn new(instance: Incarnation, cookie: [u8; 32], csrf: [u8; 32], now_ms: u64) -> Self {
+        Self {
+            life: SessionLife(Arc::new(AtomicBool::new(true))),
+            cookie,
+            csrf,
+            created_at_ms: now_ms,
+            last_used_at_ms: now_ms,
+            instance,
+            grant: None,
+            reviews: VecDeque::new(),
+            preparations: Vec::new(),
+            acknowledgments: VecDeque::new(),
+            streams: Vec::new(),
+            event_cursors: VecDeque::new(),
+        }
+    }
+
     fn end_streams(&self, reason: u8) {
         self.life.0.store(false, Ordering::Release);
         for stream in &self.streams {
@@ -255,6 +204,8 @@ pub(super) struct Minted {
 pub(super) struct Sessions {
     instance: Incarnation,
     sessions: VecDeque<Session>,
+    service_space: Option<Session>,
+    project_spaces: VecDeque<(airk_core::index_catalog::QueryProjectId, Session)>,
     /// The selection nonces of the grants dropped since the last
     /// [`Self::take_dropped`]: by replacement, logout, expiry, eviction, a
     /// store that found its session gone, or service end (§3.3, N4). The
@@ -267,6 +218,8 @@ impl Sessions {
         Self {
             instance,
             sessions: VecDeque::new(),
+            service_space: Some(Session::new(instance, [0; 32], [0; 32], 0)),
+            project_spaces: VecDeque::new(),
             dropped: Vec::new(),
         }
     }
@@ -286,6 +239,12 @@ impl Sessions {
 
     /// Service end: every session and its grant ends.
     pub(super) fn end(&mut self) {
+        if let Some(space) = self.service_space.take() {
+            space.end_streams(3);
+        }
+        for (_, space) in self.project_spaces.drain(..) {
+            space.end_streams(3);
+        }
         while let Some(session) = self.sessions.pop_front() {
             session.end_streams(3);
             self.drop_grant(session.grant);
@@ -305,25 +264,26 @@ impl Sessions {
                 self.drop_grant(evicted.grant);
             }
         }
-        self.sessions.push_back(Session {
-            life: SessionLife(Arc::new(AtomicBool::new(true))),
-            cookie: digest(&minted.cookie),
-            csrf: digest(&minted.csrf),
-            created_at_ms: now_ms,
-            last_used_at_ms: now_ms,
-            instance: self.instance,
-            grant: None,
-            reviews: VecDeque::new(),
-            preparations: Vec::new(),
-            acknowledgments: VecDeque::new(),
-            streams: Vec::new(),
-            event_cursors: VecDeque::new(),
-            workbench_pages: WorkbenchPages::default(),
-        });
+        self.sessions.push_back(Session::new(
+            self.instance,
+            digest(&minted.cookie),
+            digest(&minted.csrf),
+            now_ms,
+        ));
         minted
     }
 
     fn find(&self, cookie: &str) -> Option<&Session> {
+        if cookie == SERVICE_SPACE {
+            return self.service_space.as_ref();
+        }
+        if let Ok(project) = cookie.parse::<airk_core::index_catalog::QueryProjectId>() {
+            return self
+                .project_spaces
+                .iter()
+                .find(|(id, _)| *id == project)
+                .map(|(_, slot)| slot);
+        }
         let digest = digest(cookie);
         self.sessions
             .iter()
@@ -331,6 +291,16 @@ impl Sessions {
     }
 
     fn find_mut(&mut self, cookie: &str) -> Option<&mut Session> {
+        if cookie == SERVICE_SPACE {
+            return self.service_space.as_mut();
+        }
+        if let Ok(project) = cookie.parse::<airk_core::index_catalog::QueryProjectId>() {
+            return self
+                .project_spaces
+                .iter_mut()
+                .find(|(id, _)| *id == project)
+                .map(|(_, slot)| slot);
+        }
         let digest = digest(cookie);
         let instance = self.instance;
         self.sessions.iter_mut().find(|session| {
@@ -338,29 +308,29 @@ impl Sessions {
         })
     }
 
-    /// The facts admission needs. `cookies` are every presented admin
-    /// cookie value; only exactly one can name a session. The token
-    /// comparison is constant time over digests.
+    /// Validate the private native slot and its proof before any effect.
+    pub(super) fn native_valid(&mut self, slot: &str, proof: &str, now_ms: u64) -> bool {
+        self.purge(now_ms);
+        slot.len() == 43
+            && self.find(slot).is_some_and(|session| {
+                session.instance == self.instance && bool::from(session.csrf.ct_eq(&digest(proof)))
+            })
+    }
+
+    #[cfg(test)]
     pub(super) fn facts(
         &mut self,
         cookies: &[&str],
         csrf: &[&str],
         now_ms: u64,
-    ) -> Option<SessionFacts> {
+    ) -> Option<TestSessionFacts> {
         self.purge(now_ms);
-        let [cookie] = cookies else {
-            return None;
-        };
-        let session = self.find(cookie)?;
-        let token_matches = match csrf {
-            [token] => bool::from(session.csrf[..].ct_eq(&digest(token)[..])),
-            _ => false,
-        };
-        Some(SessionFacts {
-            created_at_ms: session.created_at_ms,
-            last_used_at_ms: session.last_used_at_ms,
-            same_instance: session.instance == self.instance,
-            token_matches,
+        let [cookie] = cookies else { return None };
+        let slot = self.find(cookie)?;
+        Some(TestSessionFacts {
+            last_used_at_ms: slot.last_used_at_ms,
+            same_instance: slot.instance == self.instance,
+            token_matches: matches!(csrf, [proof] if bool::from(slot.csrf.ct_eq(&digest(proof)))),
         })
     }
 
@@ -384,8 +354,7 @@ impl Sessions {
         csrf: &str,
         now_ms: u64,
     ) -> Option<SessionPermit> {
-        let facts = self.facts(&[cookie], &[csrf], now_ms)?;
-        if !facts.same_instance || !facts.token_matches {
+        if !self.native_valid(cookie, csrf, now_ms) {
             return None;
         }
         self.touch(cookie, now_ms);
@@ -436,15 +405,9 @@ impl Sessions {
         now_ms: u64,
     ) -> Result<(), AdminCode> {
         self.purge(now_ms);
-        let digest = digest(cookie);
         let session = self
-            .sessions
-            .iter_mut()
-            .find(|session| bool::from(session.cookie[..].ct_eq(&digest[..])))
+            .find_mut(cookie)
             .ok_or(AdminCode::AdminSessionInvalid)?;
-        if session.instance != self.instance {
-            return Err(AdminCode::AdminSessionInvalid);
-        }
         if session
             .reviews
             .iter()
@@ -484,11 +447,7 @@ impl Sessions {
         now_ms: u64,
     ) -> Option<()> {
         self.purge(now_ms);
-        let cookie = digest(cookie);
-        let instance = self.instance;
-        let session = self.sessions.iter_mut().find(|session| {
-            session.instance == instance && bool::from(session.cookie[..].ct_eq(&cookie[..]))
-        })?;
+        let session = self.find_mut(cookie)?;
         let review = session.reviews.iter_mut().find(|review| {
             review.token == token && matches!(review.purpose, ReviewPurpose::Pending)
         })?;
@@ -501,11 +460,7 @@ impl Sessions {
     /// a pinned unknown identity cannot be removed by a late cleanup guard.
     pub(super) fn release_review(&mut self, cookie: &str, token: Incarnation, now_ms: u64) {
         self.purge(now_ms);
-        let cookie = digest(cookie);
-        let instance = self.instance;
-        if let Some(session) = self.sessions.iter_mut().find(|session| {
-            session.instance == instance && bool::from(session.cookie[..].ct_eq(&cookie[..]))
-        }) {
+        if let Some(session) = self.find_mut(cookie) {
             session.reviews.retain(|review| {
                 review.token != token || !matches!(review.purpose, ReviewPurpose::Pending)
             });
@@ -710,64 +665,52 @@ impl Sessions {
         }
     }
 
-    pub(super) fn workbench_pages(
+    /// Keep at most sixteen project cursor tables, evicting only idle tables.
+    pub(super) fn observe_space(
         &mut self,
-        cookie: &str,
-        now_ms: u64,
-    ) -> Option<&mut WorkbenchPages> {
-        self.purge(now_ms);
-        let session = self.find_mut(cookie)?;
-        session.workbench_pages.prune();
-        Some(&mut session.workbench_pages)
-    }
-
-    pub(super) fn reserve_workbench_page(
-        &mut self,
-        cookie: &str,
-        digest: [u8; 32],
-        now_ms: u64,
-    ) -> Result<Arc<WorkbenchPageLease>, AdminCode> {
-        self.purge(now_ms);
-        let mut total = 0;
-        for session in &mut self.sessions {
-            session.workbench_pages.prune();
-            total += session.workbench_pages.len();
+        project: airk_core::index_catalog::QueryProjectId,
+    ) -> Result<(), AdminCode> {
+        if self.service_space.is_none() {
+            return Err(AdminCode::ServiceDraining);
         }
-        let pages = self
-            .workbench_pages(cookie, now_ms)
-            .ok_or(AdminCode::AdminSessionInvalid)?;
-        if total >= airk_endpoint::admin_contract::MAX_STREAMS
-            || pages.len() >= airk_endpoint::admin_contract::MAX_STREAMS_PER_SESSION
-        {
-            return Err(AdminCode::AdminStreamLimit);
+        if self.project_spaces.iter().any(|(id, _)| *id == project) {
+            return Ok(());
         }
-        Ok(pages.reserve(digest))
+        if self.project_spaces.len() >= airk_endpoint::admin_contract::MAX_STREAMS {
+            let idle = self
+                .project_spaces
+                .iter()
+                .position(|(_, space)| space.streams.is_empty())
+                .ok_or(AdminCode::AdminStreamLimit)?;
+            self.project_spaces.remove(idle);
+        }
+        self.project_spaces
+            .push_back((project, Session::new(self.instance, [0; 32], [0; 32], 0)));
+        Ok(())
     }
 
     pub(super) fn workbench_cursor(
-        &mut self,
-        cookie: &str,
+        &self,
+        space: &str,
         token: Incarnation,
-        now_ms: u64,
-    ) -> Option<WorkbenchCursor> {
-        self.purge(now_ms);
-        self.find(cookie)?
+    ) -> Option<airk_core::service_events::workbench::WorkbenchEventPosition> {
+        self.find(space)?
             .event_cursors
             .iter()
             .find_map(|(id, cursor)| match cursor {
-                StoredCursor::Workbench(cursor) if *id == token => Some(cursor.clone()),
+                StoredCursor::Workbench(position) if *id == token => Some(position.clone()),
                 _ => None,
             })
     }
 
     pub(super) fn store_workbench_cursor(
         &mut self,
-        cookie: &str,
+        space: &str,
         token: Incarnation,
-        cursor: WorkbenchCursor,
+        cursor: airk_core::service_events::workbench::WorkbenchEventPosition,
         now_ms: u64,
     ) -> Result<(), AdminCode> {
-        self.store_cursor(cookie, token, StoredCursor::Workbench(cursor), now_ms)
+        self.store_cursor(space, token, StoredCursor::Workbench(cursor), now_ms)
     }
 
     pub(super) fn reserve_stream(
@@ -862,10 +805,13 @@ impl Sessions {
     /// exposing any stored identity or token.
     #[cfg(test)]
     pub(super) fn review_count(&self, cookie: &str) -> usize {
-        let cookie = digest(cookie);
-        self.sessions
-            .iter()
-            .find(|session| bool::from(session.cookie[..].ct_eq(&cookie[..])))
-            .map_or(0, |session| session.reviews.len())
+        self.find(cookie).map_or(0, |session| session.reviews.len())
     }
+}
+
+#[cfg(test)]
+pub(super) struct TestSessionFacts {
+    pub(super) last_used_at_ms: u64,
+    pub(super) same_instance: bool,
+    pub(super) token_matches: bool,
 }

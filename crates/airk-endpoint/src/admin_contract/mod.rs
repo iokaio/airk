@@ -13,7 +13,6 @@
 //! every host.
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::fmt;
 
 pub mod local;
 mod schema;
@@ -24,23 +23,9 @@ pub mod workbench_events;
 pub const I3_CONTRACT: u32 = 1;
 /// The `schema` field of every admin API response body.
 pub const ENVELOPE_SCHEMA: &str = "airk-admin/1";
-/// The only admin cookie name; matched exactly (case-sensitive). Local trust
-/// plan C: loopback is plain HTTP, so the name has no `__Host-` prefix (which
-/// requires `Secure`) and the cookie is not `Secure` (Safari keeps no
-/// `Secure` cookie on `http://127.0.0.1`). Cookies are not port-scoped:
-/// another local HTTP service on 127.0.0.1 could read or overwrite it;
-/// `HttpOnly` and the server-side session binding limit that.
-pub const COOKIE_NAME: &str = "airk_admin";
-/// The anti-forgery request header (HTTP header names are case-insensitive).
-pub const CSRF_HEADER: &str = "x-airk-csrf";
-/// Launch codes, cookies and anti-forgery tokens are independent 256-bit
-/// random values, carried as unpadded base64url (43 characters).
-pub const SECRET_TEXT_CHARS: usize = 43;
-pub const LAUNCH_CODE_TTL_MS: u64 = 60_000;
-pub const SESSION_IDLE_MS: u64 = 30 * 60 * 1000;
-pub const SESSION_ABSOLUTE_MS: u64 = 12 * 60 * 60 * 1000;
+/// Legacy browser cookie spelling is still refused on the MCP plane.
+const LEGACY_COOKIE_NAME: &str = "airk_admin";
 pub const MAX_SESSIONS: usize = 16;
-pub const MAX_EXCHANGE_BODY_BYTES: u64 = 1024;
 pub const MAX_REQUEST_BODY_BYTES: u64 = 64 * 1024;
 pub const MAX_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_STREAMS_PER_SESSION: usize = 2;
@@ -51,9 +36,6 @@ pub const STREAM_SECONDS: u64 = 120;
 pub const EVENT_POLL_MS: u64 = 1_000;
 pub const NATIVE_EVENT_PAGE_LIMIT: usize = 32;
 pub const MAX_ADMIN_REQUESTS: usize = MAX_SESSIONS;
-pub const MAX_LAUNCH_CODES: usize = 8;
-pub const EXCHANGE_BURST: usize = MAX_LAUNCH_CODES;
-pub const EXCHANGE_WINDOW_MS: u64 = LAUNCH_CODE_TTL_MS;
 pub const MAX_ASSET_NAME_BYTES: usize = 128;
 pub const MAX_OPERATION_BYTES: usize = 64;
 /// U98: the typed confirmation text of a destructive call.
@@ -70,17 +52,13 @@ pub const PERMISSIONS_POLICY: &str = "accelerometer=(), autoplay=(), camera=(), 
 geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), \
 publickey-credentials-get=(), screen-wake-lock=(), serial=(), usb=(), xr-spatial-tracking=()";
 pub const ASSET_CACHE_CONTROL: &str = "private, max-age=31536000, immutable";
-/// `Set-Cookie` that clears the session (L4), with the attributes it was set with.
-pub const CLEAR_SESSION_COOKIE: &str = "airk_admin=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0";
-/// Request headers whose values are never logged or reported (L9).
+/// Sensitive headers are redacted even if sent to an endpoint that ignores them.
 pub const REDACTED_REQUEST_HEADERS: &[&str] = &[
     "authorization",
     "cookie",
-    CSRF_HEADER,
-    workbench_events::WORKBENCH_PAGE_HEADER,
+    "x-airk-csrf",
+    "x-airk-workbench-page",
 ];
-/// Body fields of the session and Workbench exchanges whose values are never logged (L9).
-pub const EXCHANGE_SECRET_FIELDS: &[&str] = &["code", "csrf", "bootstrap", "page_credential"];
 /// Statuses hyper may answer bare, without the envelope, for an oversize or
 /// malformed header block (cookie bombing is a denial of service only; L5).
 pub const BARE_STATUS_EXCEPTIONS: &[u16] = &[400, 431];
@@ -93,27 +71,6 @@ pub fn expected_host(port: u16) -> String {
 /// The exact `Origin` the admin API accepts.
 pub fn expected_origin(port: u16) -> String {
     format!("http://127.0.0.1:{port}")
-}
-
-/// The launch URL `airkctl admin open` delivers through its owner-only
-/// redirect file. The code is in the fragment, never in a query (review I3).
-pub fn launch_url(port: u16, code: &str) -> String {
-    format!("http://127.0.0.1:{port}/admin/launch#c={code}")
-}
-
-/// The `Set-Cookie` value of a freshly minted session (M2 rule 2).
-pub fn session_cookie(value: &str) -> String {
-    format!("{COOKIE_NAME}={value}; HttpOnly; SameSite=Strict; Path=/")
-}
-
-/// Canonical unpadded base64url of exactly 32 bytes.
-pub fn is_secret_text(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    let alphabet = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
-    bytes.len() == SECRET_TEXT_CHARS
-        && bytes.iter().all(|byte| alphabet(*byte))
-        // 43 characters carry 258 bits; the final two must be zero.
-        && b"AEIMQUYcgkosw048".contains(&bytes[SECRET_TEXT_CHARS - 1])
 }
 
 fn is_incarnation(value: &str) -> bool {
@@ -214,18 +171,13 @@ impl ErrorClass {
 pub enum AdminCode {
     AdminHostRefused,
     AdminOriginRefused,
-    AdminFetchMetadataRefused,
     /// The TCP peer is not proven to run as the service's OS user (H1).
     AdminPeerRefused,
     /// CORS preflight; no CORS header is ever sent.
     AdminPreflightRefused,
     AdminBearerRefused,
-    /// Zero or several admin cookies, an unknown cookie, an expired or
-    /// foreign-instance session, or a missing or wrong anti-forgery token:
-    /// one uniform answer (M2 rule 3).
+    /// A private native Admin slot or its proof is no longer valid.
     AdminSessionInvalid,
-    /// Unknown, expired, used, foreign-instance or malformed launch code.
-    AdminLaunchCodeInvalid,
     AdminNotFound,
     AdminOperationUnknown,
     AdminMethodNotAllowed,
@@ -233,7 +185,6 @@ pub enum AdminCode {
     AdminMalformedRequest,
     AdminRequestTooLarge,
     AdminStreamLimit,
-    AdminExchangeRateLimited,
     AdminInternal,
     NotYetServed,
     ServiceDraining,
@@ -255,15 +206,13 @@ pub enum AdminCode {
 }
 
 impl AdminCode {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 21] = [
         Self::AdminHostRefused,
         Self::AdminOriginRefused,
-        Self::AdminFetchMetadataRefused,
         Self::AdminPeerRefused,
         Self::AdminPreflightRefused,
         Self::AdminBearerRefused,
         Self::AdminSessionInvalid,
-        Self::AdminLaunchCodeInvalid,
         Self::AdminNotFound,
         Self::AdminOperationUnknown,
         Self::AdminMethodNotAllowed,
@@ -271,7 +220,6 @@ impl AdminCode {
         Self::AdminMalformedRequest,
         Self::AdminRequestTooLarge,
         Self::AdminStreamLimit,
-        Self::AdminExchangeRateLimited,
         Self::AdminInternal,
         Self::NotYetServed,
         Self::ServiceDraining,
@@ -286,13 +234,10 @@ impl AdminCode {
         match self {
             Self::AdminHostRefused
             | Self::AdminOriginRefused
-            | Self::AdminFetchMetadataRefused
             | Self::AdminPeerRefused
             | Self::AdminPreflightRefused
             | Self::CookieOnBearerPlane => ErrorClass::Forbidden,
-            Self::AdminBearerRefused | Self::AdminSessionInvalid | Self::AdminLaunchCodeInvalid => {
-                ErrorClass::Unauthenticated
-            }
+            Self::AdminBearerRefused | Self::AdminSessionInvalid => ErrorClass::Unauthenticated,
             Self::AdminNotFound | Self::AdminOperationUnknown => ErrorClass::NotFound,
             Self::AdminMethodNotAllowed => ErrorClass::MethodNotAllowed,
             Self::AdminUpgradeRefused
@@ -303,7 +248,6 @@ impl AdminCode {
             Self::AdminReviewCapacity => ErrorClass::Refused,
             Self::AdminInternal => ErrorClass::Internal,
             Self::AdminStreamLimit
-            | Self::AdminExchangeRateLimited
             | Self::NotYetServed
             | Self::ServiceDraining
             | Self::UpgradeInProgress => ErrorClass::Unavailable,
@@ -315,10 +259,7 @@ impl AdminCode {
     pub const fn retryable(self) -> bool {
         matches!(
             self,
-            Self::AdminStreamLimit
-                | Self::AdminExchangeRateLimited
-                | Self::ServiceDraining
-                | Self::UpgradeInProgress
+            Self::AdminStreamLimit | Self::ServiceDraining | Self::UpgradeInProgress
         )
     }
 
@@ -613,109 +554,19 @@ pub struct EventStreamRequest {
     pub cursor: Option<String>,
 }
 
-/// `POST /admin/api/v1/session` body. `Debug` redacts the code.
-#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ExchangeRequest {
-    #[schemars(schema_with = "schema::secret")]
-    pub code: String,
-}
-
-impl fmt::Debug for ExchangeRequest {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ExchangeRequest")
-            .field("code", &"<redacted>")
-            .finish()
-    }
-}
-
-/// The `result` of a successful exchange. The token is returned only here
-/// and kept in page memory (M1). `Debug` redacts it.
-#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ExchangeResponse {
-    #[schemars(schema_with = "schema::secret")]
-    pub csrf: String,
-    pub idle_expires_in_ms: u64,
-    pub absolute_expires_in_ms: u64,
-    #[schemars(schema_with = "schema::incarnation")]
-    pub service_instance: String,
-}
-
-impl fmt::Debug for ExchangeResponse {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ExchangeResponse")
-            .field("csrf", &"<redacted>")
-            .field("idle_expires_in_ms", &self.idle_expires_in_ms)
-            .field("absolute_expires_in_ms", &self.absolute_expires_in_ms)
-            .field("service_instance", &self.service_instance)
-            .finish()
-    }
-}
-
-impl ExchangeResponse {
-    pub fn validate(&self) -> Result<(), &'static str> {
-        if !is_secret_text(&self.csrf) {
-            return Err("exchange_csrf");
-        }
-        if !is_incarnation(&self.service_instance) {
-            return Err("exchange_service_instance");
-        }
-        Ok(())
-    }
-}
-
-/// The stored launch code found by the atomic compare-and-remove of its
-/// SHA-256; `None` when unknown or already consumed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LaunchCodeFacts {
-    pub issued_at_ms: u64,
-    pub same_instance: bool,
-}
-
-/// Decode an exchange body. Size and JSON shape errors are not about the code.
-pub fn decode_exchange(body: &[u8]) -> Result<ExchangeRequest, AdminCode> {
-    if body.len() as u64 > MAX_EXCHANGE_BODY_BYTES {
-        return Err(AdminCode::AdminRequestTooLarge);
-    }
-    serde_json::from_slice(body).map_err(|_| AdminCode::AdminMalformedRequest)
-}
-
-/// Every code failure gets the same refusal (no oracle).
-pub fn exchange(
-    request: &ExchangeRequest,
-    stored: Option<&LaunchCodeFacts>,
-    now_ms: u64,
-) -> Result<(), AdminCode> {
-    let live = stored.is_some_and(|code| {
-        code.same_instance && now_ms.saturating_sub(code.issued_at_ms) < LAUNCH_CODE_TTL_MS
-    });
-    if is_secret_text(&request.code) && live {
-        Ok(())
-    } else {
-        Err(AdminCode::AdminLaunchCodeInvalid)
-    }
-}
-
-/// The values of every `airk_admin` cookie across all `Cookie`
-/// headers. Other cookies are ignored and never logged (M2 rule 4).
-pub fn admin_cookies(headers: &[String]) -> Vec<&str> {
+fn admin_cookies(headers: &[String]) -> impl Iterator<Item = &str> {
     headers
         .iter()
         .flat_map(|header| header.split(';'))
         .filter_map(|pair| pair.split_once('='))
-        .filter(|(name, _)| name.trim_matches([' ', '\t']) == COOKIE_NAME)
+        .filter(|(name, _)| name.trim_matches([' ', '\t']) == LEGACY_COOKIE_NAME)
         .map(|(_, value)| value.trim_matches([' ', '\t']))
-        .collect()
 }
 
 /// The bearer plane's only I3 addition, applied after its existing Host and
 /// `Origin` checks (L6).
 pub fn bearer_plane_cookie(headers: &[String]) -> Option<AdminCode> {
-    (!admin_cookies(headers).is_empty()).then_some(AdminCode::CookieOnBearerPlane)
+    (admin_cookies(headers).next().is_some()).then_some(AdminCode::CookieOnBearerPlane)
 }
 
 /// Result of the platform same-user peer observer (H1), cached per TLS
@@ -778,32 +629,18 @@ pub enum Route {
     Redirect,
     /// `/admin/`: the one shell document.
     Shell,
-    /// `/admin/launch`: serves the same shell document (M1).
-    Launch,
     Asset {
         name: String,
     },
-    Exchange,
-    Logout,
     Call {
         operation: String,
     },
     Events,
-    WorkbenchBootstrap,
-    WorkbenchRenew,
 }
 
 impl Route {
     pub fn is_api(&self) -> bool {
-        matches!(
-            self,
-            Self::Exchange
-                | Self::Logout
-                | Self::Call { .. }
-                | Self::Events
-                | Self::WorkbenchBootstrap
-                | Self::WorkbenchRenew
-        )
+        matches!(self, Self::Call { .. } | Self::Events)
     }
 }
 
@@ -835,12 +672,7 @@ pub fn route(target: &[u8]) -> PathMatch {
     let route = match path {
         "/admin" => Some(Route::Redirect),
         "/admin/" => Some(Route::Shell),
-        "/admin/launch" => Some(Route::Launch),
-        "/admin/api/v1/session" => Some(Route::Exchange),
-        "/admin/api/v1/session/logout" => Some(Route::Logout),
         "/admin/api/v1/events" => Some(Route::Events),
-        workbench_events::WORKBENCH_PAGE_BOOTSTRAP_PATH => Some(Route::WorkbenchBootstrap),
-        workbench_events::WORKBENCH_PAGE_RENEW_PATH => Some(Route::WorkbenchRenew),
         _ => {
             if let Some(name) = path.strip_prefix("/admin/assets/") {
                 is_asset_name(name).then(|| Route::Asset {
@@ -861,198 +693,12 @@ pub fn route(target: &[u8]) -> PathMatch {
     }
 }
 
-/// Injected observations of one request. Header lists hold every occurrence,
-/// so a duplicated header fails closed. No `Debug`: it carries cookie values.
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RequestFacts {
-    /// The local port the connection arrived on.
-    pub listener_port: u16,
-    /// The injected service clock.
-    pub now_ms: u64,
-    pub method: String,
-    /// The raw request target.
-    pub target: String,
-    #[serde(default)]
-    pub host: Vec<String>,
-    #[serde(default)]
-    pub origin: Vec<String>,
-    #[serde(default)]
-    pub sec_fetch_site: Vec<String>,
-    /// Recorded, not required (§4.7).
-    #[serde(default)]
-    pub sec_fetch_mode: Option<String>,
-    /// Recorded, not required (§4.7).
-    #[serde(default)]
-    pub sec_fetch_dest: Option<String>,
-    #[serde(default)]
-    pub content_type: Vec<String>,
-    /// Declared length; a streamed body is bounded by the reader instead.
-    #[serde(default)]
-    pub content_length: Option<u64>,
-    /// An `Upgrade` header or `Connection: upgrade` is present.
-    #[serde(default)]
-    pub upgrade: bool,
-    /// Number of `Authorization` headers.
-    #[serde(default)]
-    pub authorization: u32,
-    /// Raw `Cookie` header values.
-    #[serde(default)]
-    pub cookie: Vec<String>,
-    /// Number of `X-AIRK-CSRF` headers.
-    #[serde(default)]
-    pub csrf_headers: u32,
-    pub peer: PeerProof,
-}
-
-/// The session found by the SHA-256 of the single admin cookie, with the
-/// constant-time token comparison already made by the caller.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SessionFacts {
-    pub created_at_ms: u64,
-    pub last_used_at_ms: u64,
-    pub same_instance: bool,
-    pub token_matches: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Admission {
-    NotAdmin,
-    /// `touches_idle`: whether the request renews the idle timer. Event
-    /// streams and logout never do (L4).
-    Admit {
-        route: Route,
-        touches_idle: bool,
-    },
-    Refuse {
-        status: u16,
-        code: AdminCode,
-    },
-}
-
-fn refuse(code: AdminCode) -> Admission {
-    Admission::Refuse {
-        status: code.status(),
-        code,
-    }
-}
-
-fn single_equals(values: &[String], expected: &str) -> bool {
-    matches!(values, [only] if only == expected)
-}
-
-fn json_content_type(values: &[String]) -> bool {
-    matches!(values, [only] if only
-        .split(';')
-        .next()
-        .is_some_and(|essence| essence.trim().eq_ignore_ascii_case("application/json")))
-}
-
-/// Retained cookie and token checks for the predecessor endpoints only.
-pub fn legacy_session_valid(request: &RequestFacts, session: Option<&SessionFacts>) -> bool {
-    session.is_some_and(|session| {
-        admin_cookies(&request.cookie).len() == 1
-            && session.same_instance
-            && request.now_ms.saturating_sub(session.last_used_at_ms) < SESSION_IDLE_MS
-            && request.now_ms.saturating_sub(session.created_at_ms) < SESSION_ABSOLUTE_MS
-            && request.csrf_headers == 1
-            && session.token_matches
-    })
-}
-
-/// Admission of one request (§4.7 with review H1, M2, L1, L4). Order:
-/// path plane, Host, route, upgrade, method, then `Origin`, Fetch Metadata and
-/// peer (403), bearer and session (401), content type (400) and size (413).
-pub fn admit(request: &RequestFacts, session: Option<&SessionFacts>) -> Admission {
-    let route = match route(request.target.as_bytes()) {
-        PathMatch::NotAdmin => return Admission::NotAdmin,
-        PathMatch::NotFound => None,
-        PathMatch::Route { route } => Some(route),
-    };
-    if !single_equals(&request.host, &expected_host(request.listener_port)) {
-        return refuse(AdminCode::AdminHostRefused);
-    }
-    let Some(route) = route else {
-        return refuse(AdminCode::AdminNotFound);
-    };
-    if request.upgrade {
-        return refuse(AdminCode::AdminUpgradeRefused);
-    }
-    if request.method == "OPTIONS" {
-        return refuse(AdminCode::AdminPreflightRefused);
-    }
-    let api = route.is_api();
-    let expected_method = if api { "POST" } else { "GET" };
-    if request.method != expected_method {
-        return refuse(AdminCode::AdminMethodNotAllowed);
-    }
-    let origin = expected_origin(request.listener_port);
-    if !api {
-        if !(request.origin.is_empty() || single_equals(&request.origin, &origin)) {
-            return refuse(AdminCode::AdminOriginRefused);
-        }
-        let site_allowed = match request.sec_fetch_site.as_slice() {
-            [] => true,
-            [site] => {
-                site == "none"
-                    || site == "same-origin"
-                    || (site == "cross-site" && route == Route::Launch)
-            }
-            _ => false,
-        };
-        if !site_allowed {
-            return refuse(AdminCode::AdminFetchMetadataRefused);
-        }
-        if request.authorization > 0 {
-            return refuse(AdminCode::AdminBearerRefused);
-        }
-        return Admission::Admit {
-            route,
-            touches_idle: false,
-        };
-    }
-    if !single_equals(&request.origin, &origin) {
-        return refuse(AdminCode::AdminOriginRefused);
-    }
-    if !single_equals(&request.sec_fetch_site, "same-origin") {
-        return refuse(AdminCode::AdminFetchMetadataRefused);
-    }
-    if request.peer != PeerProof::SameUser {
-        return refuse(AdminCode::AdminPeerRefused);
-    }
-    if request.authorization > 0 {
-        return refuse(AdminCode::AdminBearerRefused);
-    }
-    let exchange = route == Route::Exchange;
-    if !exchange && !legacy_session_valid(request, session) {
-        return refuse(AdminCode::AdminSessionInvalid);
-    }
-    if !json_content_type(&request.content_type) {
-        return refuse(AdminCode::AdminMalformedRequest);
-    }
-    let limit = if exchange {
-        MAX_EXCHANGE_BODY_BYTES
-    } else {
-        MAX_REQUEST_BODY_BYTES
-    };
-    if request.content_length.is_some_and(|length| length > limit) {
-        return refuse(AdminCode::AdminRequestTooLarge);
-    }
-    let touches_idle = matches!(route, Route::Call { .. });
-    Admission::Admit {
-        route,
-        touches_idle,
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResponseKind {
     Api,
     Events,
-    /// The shell document, also served at `/admin/launch`.
+    /// The shell document.
     Shell,
     Asset,
     Redirect,
@@ -1113,7 +759,7 @@ pub enum Authorization {
     OwnerPipe,
     WindowLease,
     /// Session cookie, anti-forgery token and same-user peer proof.
-    AdminSessionCsrf,
+    AdminLocal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1155,7 +801,7 @@ impl Surface {
     pub const ALL: [Self; 4] = [Self::Pipe, Self::Airkctl, Self::Session, Self::Admin];
 }
 impl Authorization {
-    pub const ALL: [Self; 3] = [Self::OwnerPipe, Self::WindowLease, Self::AdminSessionCsrf];
+    pub const ALL: [Self; 3] = [Self::OwnerPipe, Self::WindowLease, Self::AdminLocal];
 }
 impl Effect {
     pub const ALL: [Self; 3] = [Self::Read, Self::Mutation, Self::Destructive];
@@ -1311,7 +957,7 @@ pub fn validate_table(rows: &[OperationRow], never: &[NeverOverHttp]) -> Result<
         if !distinct(&row.authorization) || !distinct(&row.conformance) {
             return Err("duplicate_entry");
         }
-        if surface(Surface::Admin) != authorized(Authorization::AdminSessionCsrf) {
+        if surface(Surface::Admin) != authorized(Authorization::AdminLocal) {
             return Err("authorization_admin");
         }
         if (surface(Surface::Pipe) || surface(Surface::Airkctl) || surface(Surface::Session))

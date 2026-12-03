@@ -5,16 +5,17 @@
 The service's `/admin` handler (split plan §7.1–7.3; [contracts](../../../../docs/split/contracts.md)
 §2.7 (A1, A2) and §4 (I3) as amended by §4.3a, §4.11 and the adopted
 [security review](../../../../docs/split/security-review-i3.md)). Every
-admission, exchange, cookie, header and envelope decision is
+admission, header and envelope decision is
 [`admin_contract`](../../../airk-endpoint/src/admin_contract/CONTRACT.md)'s; this module supplies the
 observations and carries out the admitted route.
 
-## Proposed local trust under decision 20
+## Local trust under decision 20
 
-The scoped routes, transport admission, record projection and browser
-helper relay are implemented for review. The predecessor routes remain
-served while the browser still uses them. The scoped event stream still
-needs its registered provider.
+The browser uses the scoped bookmark and local peer admission. Private native Admin retains its independent slot proofs.
+
+The predecessor sign-in and page-management endpoints are retired. The
+registered helper supplies project-scoped turn observations. Browser durable
+trail observations still need an admitted record provider.
 
 Supply the actual listener Host and Origin facts and the same-account
 peer proof to the I3 decision for every served route. Apply the retained
@@ -135,15 +136,12 @@ Injected-dispatch handler evidence does not establish live-listener qualificatio
 - `AdminPlane::end()`: service end; every session ends and every grant's
   nonce is revoked.
   Native call admission can capture a private in-memory `SessionPermit` after
-  validating actual cookie/CSRF facts and renewing idle lifetime once. Its
+  validating the native slot and proof and renewing idle lifetime once. Its
   pure live-bit/expiry check takes no mutex, so canonical actor/worker gates
   can recheck it without reversing the secrets-to-catalog lock order. Logout,
   expiry observation, eviction and owner drop invalidate every cloned permit;
   no permit extends the session's absolute expiry. Full session purging still
   runs through SecretsGuard so A2 revocation occurs after the secrets lock.
-- `AdminPlane::launch_code(port)`: A1, served only on the owner pipe in
-  `service_runtime::connection` (`admin_listener_unavailable` without a
-  listener).
 - `AdminPlane::handle(request, peer, port, draining)`: called by
   `http_gateway::Gateway::handle_on_connection` for every origin-form target
   `admin_contract::route` places in the admin plane, before the bearer
@@ -161,19 +159,12 @@ Injected-dispatch handler evidence does not establish live-listener qualificatio
 
 ## Owned state and invariants
 
-- Launch codes: 256 random bits (`ring::rand::SystemRandom`), unpadded
-  base64url; only SHA-256 of the text is stored; TTL 60 s on the injected
-  clock; ≤ 8 outstanding, oldest evicted; one atomic compare-and-remove per
-  exchange attempt.
-- Sessions: in memory, ≤ 16 oldest evicted, idle 30 min (renewed only by an
-  admitted `call`) and absolute 12 h, bound to the service instance; cookie
-  and anti-forgery token are independent 256-bit values stored as SHA-256
-  and compared in constant time.
-- No `Debug` on secret holders. The Admin launch and exchange use the A1
-  reply, the exchange body and `Set-Cookie`. The authenticated Workbench
-  bootstrap response is a separate secret channel for the one-use
-  `bootstrap` and live `page_credential`. Review diagnostics redact both
-  body fields and the `x-airk-workbench-page` request header.
+- Browser review, preparation and recovery custody is bound to the service
+  space and service incarnation. Project subscriptions have separate bounded
+  cursor tables. Neither is a browser authentication session.
+- Private native Admin slots retain the independent proofs, 30-minute idle
+  and 12-hour absolute bounds, eviction and service-replacement revocation.
+  Only the native owner transport supplies those proofs.
 - The operation table is `fixtures/split/i3/admin_operations.json`, read with
   `include_str!` and validated once by `validate_table`; a row is served only
   when its surfaces list `admin`, the body names the row's `method` (or the
@@ -378,258 +369,22 @@ Injected-dispatch handler evidence does not establish live-listener qualificatio
   exchange permits 8 attempts per 60-second code lifetime before body/secret
   work (`admin_exchange_rate_limited`). These budgets never alter public-read
   plane admission.
-## Workbench events (draft for WB-1E)
+## Workbench events
 
-The browser Workbench is served by the service. Its event adapter extends
-`POST /admin/api/v1/events` and uses the existing bounded NDJSON body. The
-legacy `{cursor?}` request keeps its existing management stream. Advertise
-Workbench support only when the negotiated operation and owner capabilities
-are available. A closed
-`{"workbench":{"scope": ...,"cursor"?: ...,"start_at"?: ...}}` subscribes
-to one native `turn {conversation_id,click_id}` or
-`trail {index_id,session_id}` scope. The subscription uses either a
-non-null cursor or optional `start_at`. The closed decoder refuses a
-request containing both fields before any native read. A consumer can
-hold a turn and a trail subscription within the existing Admin budget.
-[Native event owner](../../../airk-core/src/service_events/CONTRACT.md) ·
-[Workbench decision 13](../../../../docs/Workbench-v2/decisions.md)
+`POST /admin/api/v1/spaces/<project-id>/events` accepts the closed
+Workbench wrapper after the local checks and retained process proof.
+Subscriptions resolve the helper registered to that project. The surviving
+turn provider relays only the native `Read` for an admitted turn address.
+A replacement helper cannot reuse cursors bound to the old generation.
+EOF or service shutdown discards queued private output before reporting
+`owner_ended` or `service_restarted`. A reconnect remains a read.
 
-### Page bootstrap and admission
-
-The explicit Workbench opener in the authenticated top-level Admin document
-posts `{"kind":"prepare"}` to `/admin/api/v1/workbench/bootstrap`.
-After the existing Host, origin, Fetch Metadata, same-user peer, Admin
-cookie and CSRF checks, the trusted launcher hook establishes a pending
-binding to the original 1C launcher and one host owner generation.
-Workbench bootstrap, renewal and event requests require a retained
-same-user browser process proof. A failed native process lookup or a
-platform without an equivalent proof returns `admin_peer_refused`
-before the launcher or page source is consulted.
-Return `{kind:"prepared",bootstrap,expires_in_ms}` in a no-store JSON
-response. The initiating document immediately posts
-`{kind:"bind",bootstrap}` to the same endpoint, repeating the native
-launch and Admin binding checks. Consume the matching ticket atomically.
-A successful response contains `{kind:"bound",page_credential,owner_id,lease_ms}`.
-The proof and the separate page credential each use 256 random bits.
-Retain only their digests. Expire preparation within 30 seconds. Hold at
-most two pending or live page bindings per Admin session and sixteen
-across the service. At capacity, refuse before reserving a launcher.
-Bootstrap may bind the temporary host. Agent admission remains the
-separate explicit 1C Send.
-
-Keep both secrets in that document's memory and out of URLs, fragments,
-browser history, storage, cookies, Referer, host frames, diagnostics and
-unredacted logs.
-The same-origin exchange uses Fetch and preserves the existing CSP.
-A sibling tab sharing the cookie and process cannot redeem the original
-ticket or claim the bound owner. Navigation and reload have no inherited
-credential. Valid Workbench requests present the bound secret in
-`x-airk-workbench-page` in addition to the current Admin proof. Check the
-same-human peer per existing platform policy. Invalid, expired and foreign
-page authority receive the existing uniform `admin_session_invalid`
-refusal before cursor or owner lookup.
-
-The browser renews only its bound page owner generation with
-`POST /admin/api/v1/workbench/renew` and the exact body
-`{"schema":"airk.workbench.page-renew/1"}`. Present the live page
-credential in `x-airk-workbench-page` and repeat current Admin cookie,
-CSRF, origin, Fetch Metadata and peer admission. Recheck the original
-Admin session and service instance, exact live page generation and host
-liveness before extending that lease. The server derives the target from
-credential custody. The request carries no owner selector. On success the
-Admin result is `{schema:"airk.workbench.page-renew/1",owner_id,lease_ms}`
-with `lease_ms:30000` from this accepted renewal. An I2 `renew_owner`
-frame, W1 lease body, unknown field or version is
-`admin_malformed_request`. A W1 lease supplied in place of the live page
-credential is `admin_session_invalid`. Expired leases cannot be revived.
-Renewal extends neither the Admin idle lifetime nor another page's lease.
-
-Event reads and replay do not renew the 30-second page lease or Admin
-idle time. Logout, expiry, owner loss and service replacement invalidate
-credentials independently of subscriber progress. Observing 1C host
-death revokes that page's lease and frees its capacity at the next
-page-capacity check. The macOS socket observer still requires native qualification before claiming a supported
-browser journey.
-
-### Delivery and recovery
-
-The opaque 32-lowercase-hex cursor names one completed line's checkpoint
-or event position. Retain at most the existing 256 cursor positions per
-Admin session across its streams. Bind each to the service instance,
-session, page-owner generation, exact scope, current native grant and
-native position. Check all bindings before use. Unknown, foreign,
-wrong-scope and evicted cursors have the same `cursor_unavailable`
-outcome. An invalid page remains an authentication failure even with
-a valid old cursor.
-
-| Line | Contract |
-| --- | --- |
-| `event {cursor,event}` | One complete native Workbench event. The event is `{kind:"owner",event}` with the validated 1C frame and original cursor, or `{kind:"trail",notice}` with the content-free 1D notice. |
-| `checkpoint {cursor,snapshot}` | A current native position. A turn snapshot is `{kind:"turn",turn}` with the complete 1C turn. A trail snapshot is `{kind:"trail",through_sequence}` from the admitted 1D read. |
-| `resync {reason}` | Discloses overflow, unavailable/foreign cursor, native gap, lost scope or owner, ended or expired session, or service replacement. It carries no cursor and names no foreign scope. |
-| `closing {}` | Last line when the connection can still deliver it. Normal 120-second rollover closes without a resync. Socket loss can appear as plain EOF. |
-
-Without a cursor, `start_at` defaults to `retained`. Replay the bounded
-native retained suffix only when its requested coverage is known. If the
-prefix or an unread range is unavailable, emit `native_gap` then close.
-An explicit `start_at:"current"` obtains a checkpoint at the current
-authorized native snapshot, then follows its live tail. Keep the preceding
-gap visible when displaying the new snapshot. A valid cursor replays
-strictly after its native position. Retain only the last fully parsed and
-applied cursor in the client. Repeated delivery after a lost read can be
-deduplicated by the original owner cursor or by scoped durable trail sequence.
-
-Use the same 32-row native pages, 1,000 ms poll interval, 2 streams per
-session and 16 globally, 256 lines or 1 MiB per subscriber queue, and
-120-second subscription limit. Bound encoded bytes including the newline.
-The subscriber never blocks a producer. On overflow keep the already
-queued authorized prefix, then emit `overflow` and close. Register no
-cursor for a line that cannot enter the queue. Revocation takes precedence
-over overflow. On scope, session, page or service loss, discard queued
-private lines before any further body emission and end with the relevant
-resync and closing if the connection can deliver them. Release reservation
-on body end or drop. Plain EOF proves neither source settlement nor delivery
-of a final line.
-
-Turn phase, terminal outcome, uncertainty and Stop settlement come from
-the native host. A terminal turn event can precede process drain and does not
-close the subscription. An interrupted stream resumes only observation of
-the original scope while its authority is live. After replacement, fresh
-authorization can read eligible durable trail evidence, and the old owner's
-unconfirmed outcome remains unknown unless reconciled by a retained witness.
-Opening, retrying, reconnecting and consuming a stream or checkpoint never
-start a CLI, send or resend a click, relay a permission or resume vendor work.
-Only named owner commands under the 1C contract have those effects.
-Replayed permission requests are historical observations until the original
-host confirms they remain pending. The original owner validates scope,
-option and liveness again on a separate permission response.
-
-### I2 projection and implementation dependencies
-
-The VS Code UI uses `airkctl` only. The amended I2 owner contract
-specifies `trail_read`, its scoped cursor and gap, and exactly which
-fields remain when comparing I2 and I3. Deliver the same native notice,
-owner event and turn snapshot through both surfaces. Retain their native
-identities and state. A foreign cursor, old owner or ended session
-cannot act as a fallback.
-[I2 projection and parity](../../../airkctl/src/contract/CONTRACT.md#scoped-trail-read-and-i3-parity)
-
-The transport takes a verified browser launcher through
-`AdminPlane::with_workbench_launcher`. The launcher proves the original
-native launcher identity from the accepted connection and supplies the
-read-only source for that exact owner generation. The native owner must
-observe the supplied monotonic `WorkbenchPageLease` through renewal and
-revocation. The page source independently rechecks peer, host liveness,
-selection and 1D privacy. These synchronous checks cannot block or call
-back into Admin.
-
-The resident service requires a production launcher before it admits
-these routes. The committed 1C owner must attach that launcher, adopt the
-shared turn types and expose the bounded read. The 1D owner supplies an
-authorized read with a retained boundary and privacy-change signal.
-Neither Workbench audience enters the management event log or MCP.
-Qualify production browser/I2 parity after those provider integrations.
-[1C lifecycle](../../../airkctl/src/workbench/CONTRACT.md) ·
-[I2 contract](../../../airkctl/src/contract/CONTRACT.md) ·
-[1D owner](../../../airk-store/src/service/workbench_records/CONTRACT.md) ·
-[Semantic cases](../../../../fixtures/split/i3/workbench_event_cases.json)
-
-### Superseded helper-initiated launch proposal
-
-Decision 20 supersedes this launch-code proposal. The section is retained
-with its review vectors until the replacement and its deletion evidence
-are reviewed. It adds no live route, capability or wire shape.
-
-1. The user runs `airkctl workbench open` (`airk workbench open` after the
-   rename). That temporary process is the browser helper and 1C host. It
-   opens the private native connection to the resident service. Both ends
-   verify the live same-user peer. The service observes the exact retained
-   connection and the helper's process identity. The helper allocates its
-   owner ID on that connection. That ID is the page owner generation and
-   the exact host `hello.owner_id` used by the admission claim.
-2. The service reserves a slot and returns a fresh 256-bit single-use
-   launch credential over that connection. Only its digest is stored.
-   Bind the launch to the service instance, retained connection, native
-   process identity and owner generation. Each owner generation can
-   receive one reservation and one launch. Its monotonic deadline is 30
-   seconds from issuance. Exchange and Bind share that deadline. A
-   pending launch counts toward the 16-owner service limit. Apply the
-   existing two-owner limit when attaching to an Admin session. Release
-   pending capacity on cancellation, EOF, expiry or an authenticated
-   launch that cannot attach. A mismatched request leaves the intended
-   helper and its reservation alone.
-3. The helper opens the Workbench document at a fixed service URL. The
-   proposed launch exchange is a same-origin Fetch POST from that
-   top-level document to `/admin/api/v1/workbench/launch`. Its closed JSON
-   body is `{"schema":"airk.workbench.browser-launch/1","launch":"…"}`.
-   Use the existing A1 Host, Origin, Fetch Metadata, same-user peer,
-   rate and body bounds. After validating and consuming the launch
-   against the matching live helper, mint an Admin session if the
-   document lacks a live Admin cookie. When reusing a live session,
-   issue a separate CSRF proof bound to this page reservation. Bound
-   these proofs by the page cap and keep existing session proofs, A2
-   grants and sibling page credentials valid. The page proof cannot
-   authorize a generic Admin mutation. Return the no-store JSON
-   result `{kind:"prepared",bootstrap,expires_in_ms,csrf}`. A matching
-   live record can issue one response. Repeated, foreign, expired or
-   replaced launches receive `admin_launch_code_invalid` without
-   identifying the helper.
-4. The same document immediately submits the existing
-   `{kind:"bind",bootstrap}` to the bootstrap endpoint using the Admin
-   session and its issued CSRF proof. Bind consumes the bootstrap and
-   returns the page credential and the already-started helper's
-   `owner_id`. It rechecks the original bound browser process, the exact
-   native connection, the original owner generation and the launch
-   deadline. The live 30-second page lease starts at Bind. A page cannot
-   create a helper with `{kind:"prepare"}`. A regular Admin page without
-   a paired helper can use search and records. Agent chat shows the
-   `airkctl workbench open` command.
-
-The A1 pattern here is private native issuance followed by an authenticated
-browser exchange. The current `airkctl admin open` uses a redirect document
-and a launch-code fragment. That delivery mechanism cannot carry a Workbench
-launch credential. The Workbench navigation URL contains only the fixed
-`/admin/workbench` route and the verified service origin. Launch,
-bootstrap and page credentials, the owner selector, claim and packet
-are excluded from all URL components. If delivery is unavailable, the
-helper cancels its pending launch and the site keeps agent chat unavailable.
-
-A platform delivery adapter must deliver the launch credential to the
-specific top-level document before exchange. It must prove that a sibling
-tab sharing the browser process or Admin state cannot obtain the credential.
-Opening the fixed URL by itself cannot establish that authority. Selecting
-and qualifying the delivery adapter is an open security review item. Keep
-agent chat unavailable on each platform or browser until that work passes. Do not use
-navigation form submission with a persisted POST body, browser storage,
-a shared cookie or an origin-policy exception as the credential channel.
-The launch, bootstrap and page credential remain excluded from history,
-Referer, diagnostic capture and logs. They are redacted in their approved
-body or header channels. Existing Admin opener isolation and CSP apply.
-
-The helper owns every agent process and its OS job or process group. The
-service relays requests and observations on the retained private connection
-and has no process-start, job-ownership or kill authority for the helper or
-agent tree. The helper may accept a Send only after Bind and a valid page
-lease. It observes the service connection and page lease independently
-of event reads. EOF, logout, service or owner replacement, or observed
-browser process loss revokes authority and starts teardown. A tab that
-vanishes without an observed close stops renewing and reaches the same
-teardown at the 30-second lease deadline. The helper discards pending
-claims, stops and drains its contained tree, and exits. A lost receipt
-leaves the outcome unknown. Reopening, reconnecting and replacement issue
-no automatic Send, launch transfer or permission response.
-
-The proposed confirmation remains
-`POST /admin/api/v1/call/workbench.admission.claim` with only
-`conversation_id` and `click_id`. After current Admin and page checks, the
-native owner fences the staged preview against the live A2 grant and sends
-the private claim followed by Send to the same helper. Return the existing
-uniform `admin_session_invalid` for another page's click. A changed scope
-or elapsed private claim reports `workbench_packet_binding_mismatch` in
-status. An already-spent click reads its retained status or reports
-`unknown`. Confirmations carry no claim, packet, locator, W1 lease or W4
-lease values. [Native handoff and lifecycle](../../../airkctl/src/workbench/CONTRACT.md)
-· [Proposal vectors](../../../../fixtures/split/i3/workbench_browser_launch_proposal.json)
+Reuse the management stream's fixed line, byte, duration and service caps.
+The per-space budget is two streams. A cursor identifies a complete
+enqueued line in the matching project, scope and generation. Rejected
+lines receive no usable cursor. No observation renews a lease or starts
+work. I2 retains the owner-native turn and durable trail projections.
+Browser durable trail streaming needs its own admitted record provider.
 
 ## T0
 

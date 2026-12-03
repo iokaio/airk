@@ -1,24 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `airkctl admin url` and `airkctl admin open` (split plan §7.1; contracts
-//! §2.7 A1 and §4.5 as amended by the adopted security review H1, H2, M5).
-//!
-//! Both ask the service for a single-use launch code over the owner pipe
-//! and build `http://127.0.0.1:<port>/admin/launch#c=<code>` (local trust plan C); the code is
-//! only ever in the fragment. `url` prints it for manual use. `open` never
-//! puts it in a process argument (H1): it writes an owner-only redirect file
-//! in the service's owner-private control folder and opens that file.
+//! Open or print the bookmark for an AIRK Admin space.
 use crate::contract::{ErrorLine, ExitClass};
-use airk_core::service::{ControlMethod, ControlResponse};
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
-
-/// The owner-private folder, inside the control root, for redirect files.
-const REDIRECT_FOLDER: &str = "admin-launch";
-
-/// The launch URL (`admin_contract::launch_url`): the code in the fragment.
-pub fn launch_url(port: u16, code: &str) -> String {
-    format!("http://127.0.0.1:{port}/admin/launch#c={code}")
-}
+use airk_core::{
+    index_catalog::QueryProjectId,
+    service::{ControlMethod, ControlResponse},
+};
+use std::{ffi::OsString, path::Path};
 
 /// The admin pages a route may open (contracts §4.5, U97).
 pub const PAGES: [&str; 11] = [
@@ -35,54 +22,33 @@ pub const PAGES: [&str; 11] = [
     "help",
 ];
 
-/// Percent-encoding of everything but the RFC 3986 unreserved characters.
-fn encode(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
-/// A page route, `<page>[?<name>=<value>…]`, with each value encoded. A
-/// route only selects a page and prefills fields; it never starts an action.
-pub fn route(page: &str, prefill: &[(&str, &str)]) -> String {
-    let query: Vec<String> = prefill
-        .iter()
-        .map(|(name, value)| format!("{name}={}", encode(value)))
-        .collect();
-    if query.is_empty() {
-        page.to_owned()
-    } else {
-        format!("{page}?{}", query.join("&"))
-    }
-}
-
-/// The launch URL that opens `route` once signed in: `#c=<code>&route=<encoded>`.
-/// The page drops the code from history and keeps only the route.
-pub fn with_route(url: String, route: Option<&str>) -> String {
-    match route {
-        Some(route) => format!("{url}&route={}", encode(route)),
-        None => url,
-    }
-}
-
-/// The stderr warning `admin url` writes (M5).
-pub const URL_WARNING: &str = "warning: this URL is a single-use AIRK Admin sign-in secret, valid for 60 seconds. Open it only in your own browser on this computer; never paste it into a page or share it.";
-
 fn failed(code: &str, message: &str) -> ErrorLine {
     ErrorLine::new(ExitClass::Refused, code, false, message)
 }
 
-/// A1 over the owner pipe; the launch URL.
-pub fn url(control: &Path, version: &str) -> Result<String, ErrorLine> {
-    match crate::service::request(control, ControlMethod::AdminLaunchCode {}, version)? {
-        ControlResponse::AdminLaunchCode { code, port, .. } => Ok(launch_url(port, code.as_str())),
-        // A Failure carries only its code; no launch code reaches an error.
+fn bookmark(port: u16, project: Option<QueryProjectId>, page: Option<&str>) -> String {
+    let space = project.map_or_else(|| "service".to_owned(), |id| id.to_string());
+    let screen = page
+        .filter(|page| PAGES.contains(page))
+        .unwrap_or("index-library");
+    format!("http://127.0.0.1:{port}/admin/spaces/{space}/manage/{screen}")
+}
+
+/// Resolve the current loopback listener over private native control.
+pub fn url(
+    control: &Path,
+    version: &str,
+    project: Option<QueryProjectId>,
+    page: Option<&str>,
+) -> Result<String, ErrorLine> {
+    match crate::service::request(control, ControlMethod::HttpEndpoint, version)? {
+        ControlResponse::HttpEndpoint {
+            endpoint: Some(endpoint),
+        } if endpoint.validate().is_ok() => Ok(bookmark(endpoint.url.port(), project, page)),
+        ControlResponse::HttpEndpoint { .. } => Err(failed(
+            "admin_listener_unavailable",
+            "the AIRK loopback listener is unavailable",
+        )),
         other => Err(crate::service::refusal(&other)),
     }
 }
@@ -109,52 +75,7 @@ pub fn local_desktop(
     Ok(())
 }
 
-/// The redirect document: navigates to the launch URL without a referrer.
-pub fn redirect_document(url: &str) -> String {
-    format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"referrer\" content=\"no-referrer\">\n<meta http-equiv=\"refresh\" content=\"0;url={url}\">\n<title>AIRK Admin</title>\n</head>\n<body></body>\n</html>\n"
-    )
-}
-
-/// Write the redirect file, owner-only, under `control`. Earlier redirect
-/// files are removed first ("deleted on the next run", H1).
-fn write_redirect(control: &Path, url: &str) -> Result<PathBuf, ErrorLine> {
-    let unavailable = |error: &dyn std::fmt::Display| {
-        failed(
-            "admin_launch_unprotected",
-            &format!("the owner-only launch file could not be written: {error}"),
-        )
-    };
-    let folder = control.join(REDIRECT_FOLDER);
-    airk_ipc::endpoint::prepare_root(&folder).map_err(|error| unavailable(&error))?;
-    if let Ok(entries) = std::fs::read_dir(&folder) {
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            if name.to_string_lossy().starts_with("launch-") {
-                let _ = std::fs::remove_file(entry.path());
-            }
-        }
-    }
-    let mut nonce = [0u8; 16];
-    getrandom::fill(&mut nonce).map_err(|error| unavailable(&error))?;
-    let name: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
-    let path = folder.join(format!("launch-{name}.html"));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&path).map_err(|error| unavailable(&error))?;
-    std::io::Write::write_all(&mut file, redirect_document(url).as_bytes())
-        .and_then(|()| file.sync_all())
-        .map_err(|error| unavailable(&error))?;
-    Ok(path)
-}
-
-/// Open a local file with the desktop's default handler. Only the redirect
-/// file's path is an argument, never the launch URL.
+/// Open a validated local bookmark with the desktop's default handler.
 pub(crate) fn browse(path: &Path) -> Result<(), ErrorLine> {
     #[cfg(windows)]
     let mut command = {
@@ -190,22 +111,23 @@ pub(crate) fn browse(path: &Path) -> Result<(), ErrorLine> {
     } else {
         Err(failed(
             "admin_open_failed",
-            "the desktop could not open the AIRK Admin launch file",
+            "the desktop could not open the AIRK Admin bookmark",
         ))
     }
 }
 
-/// `admin open`: refuse without a local desktop, then A1, the redirect
-/// file and the default browser. Returns the redirect file's path.
-pub fn open(control: &Path, version: &str, route: Option<&str>) -> Result<PathBuf, ErrorLine> {
+/// Open the current bookmark in a local graphical session.
+pub fn open(
+    control: &Path,
+    version: &str,
+    project: Option<QueryProjectId>,
+    page: Option<&str>,
+) -> Result<(), ErrorLine> {
     local_desktop(
         |name| std::env::var_os(name),
         cfg!(all(unix, not(target_os = "macos"))),
     )?;
-    let url = with_route(url(control, version)?, route);
-    let path = write_redirect(control, &url)?;
-    browse(&path)?;
-    Ok(path)
+    browse(Path::new(&url(control, version, project, page)?))
 }
 
 #[cfg(test)]
@@ -213,38 +135,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn routes_encode_their_prefill_and_ride_after_the_code() {
-        let route = route("index-library", &[("root", "C:\\Users\\me\\My Docs")]);
-        assert_eq!(route, "index-library?root=C%3A%5CUsers%5Cme%5CMy%20Docs");
+    fn admin_bookmarks_name_the_service_or_explicit_project() {
         assert_eq!(
-            with_route("http://127.0.0.1:1/admin/launch#c=abc".into(), Some(&route)),
-            "http://127.0.0.1:1/admin/launch#c=abc&route=index-library%3Froot%3DC%253A%255CUsers%255Cme%255CMy%2520Docs"
+            bookmark(41234, None, None),
+            "http://127.0.0.1:41234/admin/spaces/service/manage/index-library"
         );
-        assert_eq!(with_route("u".into(), None), "u");
-    }
-
-    /// `fixtures/split/i1/admin_launch_code.json`, case `one_shot_url`.
-    #[test]
-    fn the_url_carries_the_code_only_in_its_fragment() {
-        let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../fixtures/split/i1/admin_launch_code.json"
-        ))
-        .unwrap();
-        let case = fixture["cases"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|case| case["name"] == "one_shot_url")
-            .unwrap();
-        let transcript = case["transcript"].as_array().unwrap();
-        let reply = &transcript[1]["reply"];
-        let url = launch_url(
-            u16::try_from(reply["port"].as_u64().unwrap()).unwrap(),
-            reply["code"].as_str().unwrap(),
+        let project: QueryProjectId = "prj_11111111111111111111111111111111".parse().unwrap();
+        assert_eq!(
+            bookmark(41234, Some(project), Some("overview")),
+            "http://127.0.0.1:41234/admin/spaces/prj_11111111111111111111111111111111/manage/overview"
         );
-        assert_eq!(format!("{url}\n"), transcript[3]["write"].as_str().unwrap());
-        let document = redirect_document(&url);
-        assert!(document.contains(&format!("content=\"0;url={url}\"")));
     }
 
     #[test]

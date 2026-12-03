@@ -118,9 +118,7 @@ async function build(target) {
     'utf8',
   );
   if (html.includes('{{')) throw new Error('src/index.html: unreplaced placeholder');
-  // Security review M1: /admin/launch serves the same shell document as /admin/.
   files.set('index.html', html);
-  files.set('launch.html', html);
 
   const names = [...files.keys()].sort();
   const manifestFiles = {};

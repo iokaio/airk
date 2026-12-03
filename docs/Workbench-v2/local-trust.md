@@ -16,7 +16,7 @@ The published browser origin is `http://127.0.0.1:<port>`, using the retained in
 
 Origin-less GET is required for address-bar navigation, bookmarks and ordinary asset loading. A present `null`, foreign, duplicated or comma-joined Origin always fails. An API POST with an absent Origin fails even from a terminal. A non-browser client using HTTP may supply that exact Origin and still has to pass the native peer check. Native I1/I2 clients use their existing authenticated local transport. There is no user-agent, Fetch Metadata, Referer, CORS or localhost-proxy exception to the trust checks. Keep the existing browser isolation, framing and content policies.
 
-Use `admin_host_refused`, `admin_origin_refused` and `admin_peer_refused` for the respective admission failures. Treat missing, ambiguous, inaccessible or foreign-account peer observations as refusal. For Workbench, reject a failed Windows retained-process lookup and any platform without equivalent proof before consulting the helper registry or any private provider. The normal same-account check can still serve ordinary Admin routes on a platform with a qualified Admin observer. An event subscription is read-only and its reconnect runs admission again. [I3 contract](../../crates/airk-endpoint/src/admin_contract/CONTRACT.md#proposed-local-trust-under-decision-20)
+Use `admin_host_refused`, `admin_origin_refused` and `admin_peer_refused` for the respective admission failures. Treat missing, ambiguous, inaccessible or foreign-account peer observations as refusal. For Workbench, reject a failed Windows retained-process lookup and any platform without equivalent proof before consulting the helper registry or any private provider. The normal same-account check can still serve ordinary Admin routes on a platform with a qualified Admin observer. An event subscription is read-only and its reconnect runs admission again. [I3 contract](../../crates/airk-endpoint/src/admin_contract/CONTRACT.md#local-trust-under-decision-20)
 
 ## Project bookmarks and scope
 
@@ -41,7 +41,7 @@ An allowed shell path loads the app even when its project ID no longer resolves.
 
 A bookmark restores the project and screen without a code or expiry. Restore saved view preferences by project and revalidate any saved index selection against the live catalog. User drafts and private content follow the existing native persistence and disclosure rules. An expired or removed record shows its unavailable state within the project. Navigating to a bookmark has no indexing, mutation, agent-start or Send effect.
 
-Build A2 scope from the URL's resolved project and the request's explicit native selection against current catalog membership and revision. Reuse the native admission and canonical read path for both single and combined indexes. The browser receives the observation and coverage, while the native scope reference remains with its owner for the read or claim. Replace the cookie-held ambient selection with explicit, validated selection on scoped calls. Tabs may select different members without changing one another's coverage. Neither a service-wide operation nor a browser-supplied project label can broaden a scoped call. Catalog or containment changes still invalidate affected reads and draft evidence. [Admin transport proposal](../../crates/airk-https/src/admin_plane/CONTRACT.md#proposed-local-trust-under-decision-20)
+Build A2 scope from the URL's resolved project and the request's explicit native selection against current catalog membership and revision. Reuse the native admission and canonical read path for both single and combined indexes. The browser receives the observation and coverage, while the native scope reference remains with its owner for the read or claim. Replace the cookie-held ambient selection with explicit, validated selection on scoped calls. Tabs may select different members without changing one another's coverage. Neither a service-wide operation nor a browser-supplied project label can broaden a scoped call. Catalog or containment changes still invalidate affected reads and draft evidence. [Admin transport](../../crates/airk-https/src/admin_plane/CONTRACT.md#proposed-local-trust-under-decision-20)
 
 ## Browser record disclosure
 
@@ -157,7 +157,13 @@ Use contract and fixture review first. Bring up the surviving browser path and c
 
 Keep generic credential redaction for incoming unexpected headers. Keep native safety checks for scoped delivery, operation confirmation, audited process starts and request or stream bounds. Browser stream cursors bind the service incarnation, project, audience and helper generation where applicable. Keep the 16-stream service cap, use two streams per space, and keep queue and stream-duration bounds as resource limits. Stream end is reconnectable observation, not expiry of the bookmark or an agent job. Existing MCP and public evidence policy are separate. Any now-dead cross-plane cookie rule requires its own negative parity evidence before deletion.
 
-VS Code stays on I2 for Workbench and native Admin, with W1/W4 and the existing private I1 control and deadlines. Its ordinary Admin opener points to the new bookmark route. CLI/session and MCP keep their canonical native operations. The browser-facing `admin open` and `admin url` commands keep their entry points and change their output and open mechanism. The new Workbench behavior on the CLI is the helper registration and optional direct navigation.
+VS Code stays on I2 for Workbench and native Admin, with W1/W4 and the existing private I1 control and deadlines. Its ordinary Admin opener points to the new bookmark route. CLI/session and MCP keep their canonical native operations. The browser-facing `admin open` and `admin url` commands keep their entry points. `--show-set` names a project bookmark. Existing `--for-folder` and `--show-index` callers open the service index library without copying their values into the URL. The new Workbench behavior on the CLI is the helper registration and optional direct navigation.
+
+The former A1 and I3 exchange transcripts in `fixtures/split/i1/admin_launch_code.json`
+and `fixtures/split/i3/launch_exchange.json` remain historical. They document the
+retired wire and are outside the current gate. HTTP retired-route regressions
+exercise their replacements. The private Admin I1 slot keeps its own proof,
+deadlines and close semantics.
 
 ## Browser implementation handoff
 

@@ -174,7 +174,7 @@ enum Command {
         #[command(subcommand)]
         action: ScopeCommand,
     },
-    /// AIRK Admin in the browser: open it, or print a single-use sign-in URL.
+    /// Open AIRK Admin in the browser or print its local bookmark.
     Admin {
         #[command(subcommand)]
         action: AdminCommand,
@@ -265,10 +265,9 @@ enum Command {
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
 enum AdminCommand {
-    /// Open AIRK Admin in this computer's default browser, signed in.
+    /// Open AIRK Admin in this computer's default browser.
     ///
-    /// Needs a local graphical session (refused over SSH). The single-use
-    /// sign-in link goes through an owner-only file, never a command line.
+    /// Needs a local graphical session (refused over SSH).
     Open {
         /// The service's control directory (default: --service-runtime-dir, else the installation's).
         #[arg(long)]
@@ -276,9 +275,7 @@ enum AdminCommand {
         #[command(flatten)]
         page: AdminPage,
     },
-    /// Print a single-use AIRK Admin sign-in URL (valid 60 seconds) for manual use.
-    ///
-    /// The URL is a secret: open it only in your own browser and never paste it into a page.
+    /// Print the local AIRK Admin bookmark.
     Url {
         /// The service's control directory (default: --service-runtime-dir, else the installation's).
         #[arg(long)]
@@ -288,43 +285,21 @@ enum AdminCommand {
     },
 }
 
-/// The page AIRK Admin opens on, with fields to prefill (U97). A route
-/// never starts an action.
+/// The Admin screen to open.
 #[derive(clap::Args)]
 struct AdminPage {
     /// The page to open.
     #[arg(long, value_parser = crate::admin::PAGES)]
     page: Option<String>,
-    /// Index library: prefill a new index for this folder.
+    /// Open the index library from a folder action.
     #[arg(long = "for-folder", requires = "page")]
-    for_folder: Option<PathBuf>,
-    /// Index library: show this index (`idx_…`).
+    _for_folder: Option<PathBuf>,
+    /// Open the index library from an index action.
     #[arg(long = "show-index", requires = "page")]
-    show_index: Option<String>,
-    /// Index library: show this index set (`prj_…`).
+    _show_index: Option<String>,
+    /// Open this project space (`prj_…`).
     #[arg(long = "show-set", requires = "page")]
-    show_set: Option<String>,
-}
-
-impl AdminPage {
-    fn route(&self) -> Option<String> {
-        let page = self.page.as_deref()?;
-        let folder = self
-            .for_folder
-            .as_ref()
-            .map(|path| path.to_string_lossy().into_owned());
-        let mut prefill = Vec::new();
-        if let Some(folder) = folder.as_deref() {
-            prefill.push(("root", folder));
-        }
-        if let Some(index) = self.show_index.as_deref() {
-            prefill.push(("index", index));
-        }
-        if let Some(set) = self.show_set.as_deref() {
-            prefill.push(("set", set));
-        }
-        Some(crate::admin::route(page, &prefill))
-    }
+    show_set: Option<airk_core::index_catalog::QueryProjectId>,
 }
 
 #[derive(Subcommand)]
@@ -1994,7 +1969,8 @@ fn this_airkctl() -> Result<PathBuf, ErrorLine> {
 fn admin_command(cx: &mut Context, selection: Selection, action: AdminCommand) -> u8 {
     let (AdminCommand::Open { runtime_dir, page } | AdminCommand::Url { runtime_dir, page }) =
         &action;
-    let route = page.route();
+    let screen = page.page.as_deref();
+    let project = page.show_set;
     let control = match runtime_dir.clone().or(selection.control) {
         Some(control) => control,
         None => match installed(cx) {
@@ -2003,26 +1979,20 @@ fn admin_command(cx: &mut Context, selection: Selection, action: AdminCommand) -
         },
     };
     match action {
-        AdminCommand::Url { .. } => match crate::admin::url(&control, VERSION) {
-            Ok(url) => {
-                let url = crate::admin::with_route(url, route.as_deref());
-                let _ = writeln!(cx.io.stderr, "airkctl: {}", crate::admin::URL_WARNING);
-                match cx.output {
-                    Output::Json => json_line(cx, &serde_json::json!({ "url": url })),
-                    Output::Text => {
-                        let result = writeln!(cx.io.stdout, "{url}");
-                        written(cx, result)
-                    }
+        AdminCommand::Url { .. } => match crate::admin::url(&control, VERSION, project, screen) {
+            Ok(url) => match cx.output {
+                Output::Json => json_line(cx, &serde_json::json!({ "url": url })),
+                Output::Text => {
+                    let result = writeln!(cx.io.stdout, "{url}");
+                    written(cx, result)
                 }
-            }
+            },
             Err(line) => fail(cx, &line),
         },
-        AdminCommand::Open { .. } => {
-            match crate::admin::open(&control, VERSION, route.as_deref()) {
-                Ok(_) => 0,
-                Err(line) => fail(cx, &line),
-            }
-        }
+        AdminCommand::Open { .. } => match crate::admin::open(&control, VERSION, project, screen) {
+            Ok(_) => 0,
+            Err(line) => fail(cx, &line),
+        },
     }
 }
 

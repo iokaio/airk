@@ -128,11 +128,6 @@ fn native_admin_secret_and_private_responses_never_enter_public_projection() {
             lease: WindowLease::from_bytes([3; 32]),
             ttl_ms: 30000,
         },
-        ControlResponse::AdminLaunchCode {
-            code: cookie.clone().try_into().unwrap(),
-            port: 41234,
-            expires_in_ms: 60000,
-        },
     ] {
         assert!(response.carries_private_transport_secret());
         let projected = serde_json::to_value(response.public_metadata()).unwrap();

@@ -162,8 +162,8 @@ fn document() -> Value {
     replacement_i2["next_cursor"] = replacement_i2["events"][0]["cursor"].clone();
     json!({
         "schema":"airk.workbench.event-delivery.cases/1",
-        "limits":{"per_session":2,"service":16,"queued_lines":256,"queued_bytes":1048576,
-            "cursor_positions_per_session":256,"native_page":32,"poll_ms":1000,"stream_seconds":120},
+        "limits":{"per_space":2,"service":16,"queued_lines":256,"queued_bytes":1048576,
+            "cursor_positions_per_space":256,"native_page":32,"poll_ms":1000,"stream_seconds":120},
         "cases":[
             {"name":"slow_consumer_preserves_complete_ordered_lines",
                 "input":{"request":subscribe(turn_scope()),"producer_sequences":[1,2],"reader_paused":true},
@@ -178,21 +178,19 @@ fn document() -> Value {
                     "queued_encoded_bytes":1048576,"next_encoded_line_bytes":16},
                 "expected":{"delivered_prefix_count":16,"failed_line_has_cursor":false,
                     "lines":closed("overflow"),"effects":no_effects()}},
-            {"name":"logout_purges_unemitted_private_lines_before_terminal_control",
-                "input":{"request":subscribe(turn_scope()),"queued_sequences":[2,3],"logout":true,
+            {"name":"helper_exit_purges_unemitted_private_lines_before_terminal_control",
+                "input":{"request":subscribe(turn_scope()),"queued_sequences":[2,3],"helper_exited":true,
                     "can_write_final_lines":true},
-                "expected":{"discarded_count":2,"lines":closed("session_ended"),
-                    "credential_reuse_http":{"status":401,"code":"admin_session_invalid"},
-                    "effects":no_effects()}},
-            {"name":"service_replacement_ends_old_delivery_and_refuses_old_page",
+                "expected":{"discarded_count":2,"lines":closed("owner_ended"),"effects":no_effects()}},
+            {"name":"service_replacement_ends_old_delivery_and_refuses_old_cursor",
                 "input":{"request":resume(turn_scope(),2),"service_generation_changed":true,
-                    "old_stream_can_write_final_lines":true},
+                    "old_stream_can_write_final_lines":true,"replacement_helper_connected":true},
                 "expected":{"lines":closed("service_restarted"),
-                    "credential_reuse_http":{"status":401,"code":"admin_session_invalid"},
+                    "resume_lines":closed("cursor_unavailable"),
                     "old_owner_terminal_inferred":false,"effects":no_effects()}},
             {"name":"reconnect_at_last_complete_cursor_only_observes",
                 "input":{"request":resume(turn_scope(),2),"interrupted_sequence":3,
-                    "same_live_page":true,"retained_sequences":[3,4,5,6,7]},
+                    "same_helper_generation":true,"retained_sequences":[3,4,5,6,7]},
                 "expected":{"lines":[permission,resolved,child,terminal,settled],
                     "terminal_turn_closed_stream":false,"effects":no_effects()}},
             {"name":"retained_gap_remains_visible_after_current_checkpoint",
@@ -233,33 +231,16 @@ fn document() -> Value {
                     "old_owner_request":resume(turn_scope(),2)},
                 "expected":{"lines":[trail_event(10,&statement)],
                     "i2":replacement_i2,
-                    "old_owner_http":{"status":401,"code":"admin_session_invalid"},
+                    "old_owner_lines":closed("cursor_unavailable"),
                     "old_turn_events":[],"effects":no_effects()}}
         ],
-        "bootstrap":{
-            "prepare":{"kind":"prepare"},
-            "prepared":{"kind":"prepared","bootstrap":"A".repeat(43),"expires_in_ms":30000},
-            "bind":{"kind":"bind","bootstrap":"A".repeat(43)},
-            "bound":{"kind":"bound","page_credential":"Q".repeat(43),"owner_id":OWNER,"lease_ms":30000},
-            "header":"x-airk-workbench-page",
-            "path":"/admin/api/v1/workbench/bootstrap",
-            "synthetic_secrets_in_urls_or_logs":false,
-            "second_redemption_http":{"status":401,"code":"admin_session_invalid"},
-            "effects":no_effects()
-        },
-        "renewal":{
-            "path":"/admin/api/v1/workbench/renew",
-            "request":{"schema":"airk.workbench.page-renew/1"},
-            "result":{"schema":"airk.workbench.page-renew/1","owner_id":OWNER,"lease_ms":30000},
-            "invalid_bodies":[
-                {"id":OWNER,"request":{"renew_owner":{}}},
-                {"schema":"airk.workbench.page-renew/1","window_lease":OWNER},
-                {"schema":"airk.workbench.page-renew/2"}
-            ],
-            "w1_in_place_of_page_proof":{"status":401,"code":"admin_session_invalid"},
-            "renews_admin_idle":false,"renews_another_owner":false,
-            "event_read_renews_page":false,"effects":no_effects()
-        }
+        "removed_routes":[
+            "/admin/launch",
+            "/admin/api/v1/session",
+            "/admin/api/v1/session/logout",
+            "/admin/api/v1/workbench/bootstrap",
+            "/admin/api/v1/workbench/renew"
+        ]
     })
 }
 
@@ -291,11 +272,11 @@ fn emit_workbench_event_semantic_cases() {
     assert_eq!(
         retained["limits"],
         json!({
-            "per_session": MAX_STREAMS_PER_SESSION,
+            "per_space": MAX_STREAMS_PER_SESSION,
             "service": MAX_STREAMS,
             "queued_lines": STREAM_BUFFER_EVENTS,
             "queued_bytes": STREAM_BUFFER_BYTES,
-            "cursor_positions_per_session": STREAM_BUFFER_EVENTS,
+            "cursor_positions_per_space": STREAM_BUFFER_EVENTS,
             "native_page": NATIVE_EVENT_PAGE_LIMIT,
             "poll_ms": EVENT_POLL_MS,
             "stream_seconds": STREAM_SECONDS,
@@ -343,21 +324,8 @@ fn emit_workbench_event_semantic_cases() {
         }
     }
     roundtrip::<WorkbenchTrailReadRequest>(&json!({"index_id":INDEX,"session_id":CONVERSATION}));
-    let bootstrap = &retained["bootstrap"];
-    roundtrip::<WorkbenchPageBootstrapRequest>(&bootstrap["prepare"]);
-    roundtrip::<WorkbenchPageBootstrapRequest>(&bootstrap["bind"]);
-    roundtrip::<WorkbenchPageBootstrapResult>(&bootstrap["prepared"]);
-    roundtrip::<WorkbenchPageBootstrapResult>(&bootstrap["bound"]);
-    assert_eq!(bootstrap["header"], WORKBENCH_PAGE_HEADER);
-    assert_eq!(bootstrap["path"], WORKBENCH_PAGE_BOOTSTRAP_PATH);
-    assert_eq!(bootstrap["bound"]["lease_ms"], WORKBENCH_PAGE_LEASE_MS);
-    let renewal = &retained["renewal"];
-    assert_eq!(renewal["path"], WORKBENCH_PAGE_RENEW_PATH);
-    assert_eq!(renewal["result"]["lease_ms"], WORKBENCH_PAGE_LEASE_MS);
-    roundtrip::<WorkbenchPageRenewRequest>(&renewal["request"]);
-    roundtrip::<WorkbenchPageRenewResult>(&renewal["result"]);
-    for invalid in renewal["invalid_bodies"].as_array().unwrap() {
-        assert!(serde_json::from_value::<WorkbenchPageRenewRequest>(invalid.clone()).is_err());
+    for path in retained["removed_routes"].as_array().unwrap() {
+        assert!(super::super::local::route(path.as_str().unwrap()).is_none());
     }
 }
 
@@ -392,8 +360,6 @@ fn draft_event_requests_refuse_cross_plane_and_secret_fields() {
             Err(AdminCode::AdminMalformedRequest)
         );
     }
-    let forged = json!({"kind":"bind","bootstrap":"synthetic","owner_id":OWNER});
-    assert!(serde_json::from_value::<WorkbenchPageBootstrapRequest>(forged).is_err());
     let mut leaked = owner_event(
         4,
         json!({

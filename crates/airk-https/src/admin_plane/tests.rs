@@ -7,8 +7,9 @@ mod session_permit;
 mod ui_pilot_cases;
 mod workbench_delivery;
 use super::*;
-use airk_endpoint::admin_contract::{COOKIE_NAME, MAX_SESSIONS, session_cookie};
+use airk_endpoint::admin_contract::MAX_SESSIONS;
 use http_body_util::Full;
+use secrets::{SESSION_ABSOLUTE_MS, SESSION_IDLE_MS};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
@@ -17,7 +18,6 @@ use std::{
 };
 
 const PORT: u16 = 41234;
-const ADMIN_LAUNCH: &str = include_str!("../../../../fixtures/split/i1/admin_launch_code.json");
 const MANIFEST: &str = include_str!("../../../airk-cli/admin-assets/manifest.json");
 
 fn hex(bytes: &[u8]) -> String {
@@ -44,20 +44,6 @@ fn plane(instance: u8) -> (AdminPlane, Arc<AtomicU64>) {
     (plane, now)
 }
 
-fn launch(plane: &AdminPlane) -> String {
-    match plane.launch_code(PORT) {
-        ControlResponse::AdminLaunchCode {
-            code,
-            port,
-            expires_in_ms,
-        } => {
-            assert_eq!((port, expires_in_ms), (PORT, 60_000));
-            code.as_str().to_owned()
-        }
-        _ => panic!("A1 did not issue a code"),
-    }
-}
-
 #[test]
 fn secret_text_is_canonical_unpadded_base64url() {
     assert_eq!(
@@ -69,78 +55,17 @@ fn secret_text_is_canonical_unpadded_base64url() {
         "__________________________________________8"
     );
     for byte in [0u8, 7, 0x80, 0xfe] {
-        assert!(contract::is_secret_text(&secrets::secret_text(&[byte; 32])));
+        assert!(
+            airk_core::native_admin::NativeAdminSessionSecret::new(
+                secrets::secret_text(&[byte; 32]),
+                secrets::secret_text(&[0; 32])
+            )
+            .is_ok()
+        );
     }
 }
 
-/// Replays `fixtures/split/i1/admin_launch_code.json`: issuance, stored
-/// digests, single use, expiry, eviction and restart.
-#[test]
-fn launch_codes_follow_the_reviewed_transcripts() {
-    let fixture: Value = serde_json::from_str(ADMIN_LAUNCH).unwrap();
-    let instance = Incarnation::from_bytes([0xe1; 16]);
-    let mut replayed = 0;
-    for case in fixture["cases"].as_array().unwrap() {
-        let name = case["name"].as_str().unwrap();
-        let transcript = case["transcript"].as_array().unwrap();
-        if transcript.iter().any(|step| {
-            matches!(step["channel"].as_str(), Some("session" | "http"))
-                || step.get("refused_before_dispatch").is_some()
-        }) {
-            continue;
-        }
-        let mut codes = secrets::LaunchCodes::new(instance);
-        let mut issued = 0u8;
-        let mut created = 0;
-        for step in transcript {
-            let now = step["at_ms"].as_u64().unwrap();
-            if let Some(reply) = step.get("reply") {
-                issued += 1;
-                let (text, ttl) = codes.issue(&[issued; 32], now);
-                assert_eq!(text, reply["code"].as_str().unwrap(), "{name}");
-                assert_eq!(ttl, reply["expires_in_ms"].as_u64().unwrap(), "{name}");
-            } else if let Some(stored) = step.get("service_stores") {
-                let digests = codes.stored_digests();
-                let (digest, issued_at) = digests.last().unwrap();
-                assert_eq!(hex(digest), stored["sha256"].as_str().unwrap(), "{name}");
-                assert_eq!(
-                    *issued_at,
-                    stored["issued_at_ms"].as_u64().unwrap(),
-                    "{name}"
-                );
-            } else if step["harness"] == "service_restarts" {
-                codes = secrets::LaunchCodes::new(Incarnation::from_bytes([0xe2; 16]));
-            } else if let Some(presented) = step.get("consume") {
-                let request = contract::ExchangeRequest {
-                    code: presented.as_str().unwrap().to_owned(),
-                };
-                let stored = codes.consume(&request.code);
-                let outcome = contract::exchange(&request, stored.as_ref(), now);
-                match step["expect"]["result"].as_str().unwrap() {
-                    "session_created" => {
-                        assert_eq!(outcome, Ok(()), "{name} at {now}");
-                        created += 1;
-                    }
-                    _ => assert_eq!(
-                        outcome,
-                        Err(AdminCode::AdminLaunchCodeInvalid),
-                        "{name} at {now}"
-                    ),
-                }
-            }
-        }
-        let expected = &case["expected"];
-        if let Some(outstanding) = expected["outstanding"].as_u64() {
-            assert_eq!(codes.outstanding() as u64, outstanding, "{name}");
-        }
-        if let Some(sessions) = expected["sessions_created"].as_u64() {
-            assert_eq!(created, sessions, "{name}");
-        }
-        replayed += 1;
-    }
-    assert!(replayed >= 7, "{replayed}");
-}
-
+/// Private native Admin validity survives the HTTP trust migration.
 #[test]
 fn sessions_expire_evict_and_bind_to_their_instance() {
     let mut sessions = secrets::Sessions::new(Incarnation::from_bytes([1; 16]));
@@ -247,9 +172,7 @@ fn the_reviewed_table_validates_and_names_control_methods() {
     let stop = json!({"lifecycle": {"action": "stop"}});
     assert!(operations::names("Lifecycle.Stop", &stop));
     assert!(!operations::names("Lifecycle.Restart", &stop));
-    let launch = serde_json::to_value(ControlMethod::AdminLaunchCode {}).unwrap();
-    assert!(table.never_over_http(&launch));
-    assert!(!table.never_over_http(&health));
+    assert!(serde_json::from_value::<ControlMethod>(json!({"admin_launch_code":{}})).is_err());
 }
 
 #[test]
@@ -348,7 +271,6 @@ fn request(
 
 const HOST: (&str, &str) = ("host", "127.0.0.1:41234");
 const ORIGIN: (&str, &str) = ("origin", "http://127.0.0.1:41234");
-const SAME_ORIGIN: (&str, &str) = ("sec-fetch-site", "same-origin");
 const JSON: (&str, &str) = ("content-type", "application/json");
 
 async fn answer(
@@ -356,9 +278,38 @@ async fn answer(
     request: Request<Full<Bytes>>,
     proof: PeerProof,
 ) -> (u16, http::HeaderMap, Bytes) {
-    let response = plane
-        .handle(request, Some(ConnectionPeer::proven(proof)), PORT, false)
-        .await;
+    let response = if let Some(PrivateSlot(slot, proof)) =
+        request.extensions().get::<PrivateSlot>().cloned()
+    {
+        let admitted = plane
+            .secrets()
+            .sessions
+            .native_permit(&slot, &proof, (plane.clock)())
+            .is_some();
+        if !admitted {
+            refusal(AdminCode::AdminSessionInvalid)
+        } else {
+            let operation = request
+                .uri()
+                .path()
+                .strip_prefix("/admin/api/v1/call/")
+                .unwrap()
+                .to_owned();
+            plane
+                .call(
+                    &operation,
+                    Some(&slot),
+                    request.into_body(),
+                    SelectedReadCaller::Browser,
+                )
+                .await
+                .unwrap_or_else(refusal)
+        }
+    } else {
+        plane
+            .handle(request, Some(ConnectionPeer::proven(proof)), PORT, false)
+            .await
+    };
     let status = response.status().as_u16();
     let headers = response.headers().clone();
     let body = response.into_body().collect().await.unwrap().to_bytes();
@@ -373,36 +324,22 @@ fn code_of(body: &Bytes) -> String {
         .to_owned()
 }
 
-/// Exchange a fresh code; returns (cookie value, anti-forgery token).
-async fn sign_in(plane: &AdminPlane) -> (String, String) {
-    let code = launch(plane);
-    let body = json!({ "code": code }).to_string();
-    let (status, headers, reply) = answer(
-        plane,
-        request(
-            "POST",
-            "/admin/api/v1/session",
-            &[HOST, ORIGIN, SAME_ORIGIN, JSON],
-            &body,
-        ),
-        PeerProof::SameUser,
-    )
-    .await;
-    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&reply));
-    let set_cookie = headers["set-cookie"].to_str().unwrap().to_owned();
-    let cookie = set_cookie
-        .strip_prefix(&format!("{COOKIE_NAME}="))
-        .and_then(|rest| rest.split(';').next())
-        .unwrap()
-        .to_owned();
-    assert_eq!(set_cookie, session_cookie(&cookie));
-    let envelope: Value = serde_json::from_slice(&reply).unwrap();
-    assert_eq!(envelope["operation"], "session.exchange");
-    let result: ExchangeResponse = serde_json::from_value(envelope["result"].clone()).unwrap();
-    result.validate().unwrap();
-    assert_eq!(result.service_instance, plane.instance.to_string());
-    (cookie, result.csrf)
+/// Mint a private native slot for the post-admission I1 proof tests.
+fn private_slot(plane: &AdminPlane) -> (String, String) {
+    // Leave the retained mutation and recovery fixture identities at their
+    // independently specified positions in the deterministic test sequence.
+    let _fixture_serial = (plane.random)().unwrap();
+    let first = (plane.random)().unwrap();
+    let second = (plane.random)().unwrap();
+    let minted = plane
+        .secrets()
+        .sessions
+        .create(&first, &second, (plane.clock)());
+    (minted.cookie, minted.csrf)
 }
+
+#[derive(Clone)]
+struct PrivateSlot(String, String);
 
 #[tokio::test]
 async fn static_routes_need_no_session_and_carry_the_contract_headers() {
@@ -445,18 +382,26 @@ async fn static_routes_need_no_session_and_carry_the_contract_headers() {
         .await;
         assert_eq!(status, expected);
     }
-    let (status, _, launch_page) = answer(
-        &plane,
-        request(
-            "GET",
-            "/admin/launch",
-            &[HOST, ("sec-fetch-site", "cross-site")],
-            "",
-        ),
-        PeerProof::SameUser,
-    )
-    .await;
-    assert_eq!((status, launch_page), (200, body));
+    for (method, target) in [
+        ("GET", "/admin/launch"),
+        ("POST", "/admin/api/v1/session"),
+        ("POST", "/admin/api/v1/session/logout"),
+        ("POST", "/admin/api/v1/workbench/bootstrap"),
+        ("POST", "/admin/api/v1/workbench/renew"),
+    ] {
+        let (status, headers, reply) = answer(
+            &plane,
+            request(method, target, &[HOST, ORIGIN, JSON], "{}"),
+            PeerProof::SameUser,
+        )
+        .await;
+        assert_eq!(
+            (status, code_of(&reply).as_str()),
+            (404, "admin_not_found"),
+            "{target}"
+        );
+        assert!(!headers.contains_key("set-cookie"));
+    }
     for path in ["/admin", "/admin/"] {
         let (status, headers, _) = answer(
             &plane,
@@ -487,21 +432,23 @@ async fn static_routes_need_no_session_and_carry_the_contract_headers() {
         (status, code_of(&body).as_str()),
         (401, "admin_bearer_refused")
     );
-    // No launch code was issued by any of this.
-    assert_eq!(plane.outstanding_codes(), 0);
 }
 
 #[tokio::test]
-async fn legacy_browser_settings_mutation_refuses_before_prepared_custody() {
+async fn browser_settings_mutation_refuses_before_prepared_custody() {
     let (plane, sent, _) = r04_recovery_plane(vec![]);
-    let (cookie, csrf) = sign_in(&plane).await;
     for method in [
         json!({"prepared":"01010101010101010101010101010101"}),
         json!({"agent_settings_apply":{"request":{}}}),
     ] {
         let (status, _, body) = answer(
             &plane,
-            api_call(&cookie, &csrf, "agents.settings_apply", &method.to_string()),
+            request(
+                "POST",
+                "/admin/api/v1/call/agents.settings_apply",
+                &[HOST, ORIGIN, JSON],
+                &method.to_string(),
+            ),
             PeerProof::SameUser,
         )
         .await;
@@ -511,215 +458,6 @@ async fn legacy_browser_settings_mutation_refuses_before_prepared_custody() {
         );
     }
     assert!(sent.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn the_exchange_is_single_use_and_requires_a_same_user_peer() {
-    let (plane, now) = plane(1);
-    let code = launch(&plane);
-    let body = json!({ "code": code }).to_string();
-    let exchange = || {
-        request(
-            "POST",
-            "/admin/api/v1/session",
-            &[HOST, ORIGIN, SAME_ORIGIN, JSON],
-            &body,
-        )
-    };
-    // A foreign or unproven peer is refused before the code is consumed.
-    for proof in [PeerProof::OtherUser, PeerProof::Unavailable] {
-        let (status, _, reply) = answer(&plane, exchange(), proof).await;
-        assert_eq!(
-            (status, code_of(&reply).as_str()),
-            (403, "admin_peer_refused")
-        );
-    }
-    assert_eq!(plane.outstanding_codes(), 1);
-    let (status, _, _) = answer(&plane, exchange(), PeerProof::SameUser).await;
-    assert_eq!(status, 200);
-    assert_eq!((plane.outstanding_codes(), plane.sessions()), (0, 1));
-    let (status, _, reply) = answer(&plane, exchange(), PeerProof::SameUser).await;
-    assert_eq!(
-        (status, code_of(&reply).as_str()),
-        (401, "admin_launch_code_invalid")
-    );
-    // Expiry at 60 s on the injected clock.
-    let late = launch(&plane);
-    now.store(60_000, Ordering::SeqCst);
-    let body = json!({ "code": late }).to_string();
-    let (status, _, reply) = answer(
-        &plane,
-        request(
-            "POST",
-            "/admin/api/v1/session",
-            &[HOST, ORIGIN, SAME_ORIGIN, JSON],
-            &body,
-        ),
-        PeerProof::SameUser,
-    )
-    .await;
-    assert_eq!(
-        (status, code_of(&reply).as_str()),
-        (401, "admin_launch_code_invalid")
-    );
-    // A code from another instance (a restart) is unknown here.
-    let (other, _) = self::plane(2);
-    let foreign = launch(&other);
-    let body = json!({ "code": foreign }).to_string();
-    let (status, _, _) = answer(
-        &plane,
-        request(
-            "POST",
-            "/admin/api/v1/session",
-            &[HOST, ORIGIN, SAME_ORIGIN, JSON],
-            &body,
-        ),
-        PeerProof::SameUser,
-    )
-    .await;
-    assert_eq!(status, 401);
-}
-
-#[tokio::test]
-async fn calls_need_the_cookie_the_token_and_a_reviewed_operation() {
-    let (plane, _) = plane(1);
-    let (cookie, csrf) = sign_in(&plane).await;
-    let cookie_header = format!("{COOKIE_NAME}={cookie}");
-    let call = |target: &str, csrf: Option<&str>, body: &str| {
-        let mut headers = vec![
-            HOST,
-            ORIGIN,
-            SAME_ORIGIN,
-            JSON,
-            ("cookie", cookie_header.as_str()),
-        ];
-        if let Some(csrf) = csrf {
-            headers.push(("x-airk-csrf", csrf));
-        }
-        request("POST", target, &headers, body)
-    };
-    let (status, _, reply) = answer(
-        &plane,
-        call("/admin/api/v1/call/service.health", None, "\"health\""),
-        PeerProof::SameUser,
-    )
-    .await;
-    assert_eq!(
-        (status, code_of(&reply).as_str()),
-        (401, "admin_session_invalid")
-    );
-    let (status, _, reply) = answer(
-        &plane,
-        call(
-            "/admin/api/v1/call/no.such_operation",
-            Some(csrf.as_str()),
-            "\"health\"",
-        ),
-        PeerProof::SameUser,
-    )
-    .await;
-    assert_eq!(
-        (status, code_of(&reply).as_str()),
-        (404, "admin_operation_unknown")
-    );
-    // The body must decode as the row's own method.
-    let (status, _, reply) = answer(
-        &plane,
-        call(
-            "/admin/api/v1/call/service.health",
-            Some(csrf.as_str()),
-            "\"resources\"",
-        ),
-        PeerProof::SameUser,
-    )
-    .await;
-    assert_eq!(
-        (status, code_of(&reply).as_str()),
-        (400, "admin_malformed_request")
-    );
-    let (status, _, reply) = answer(
-        &plane,
-        call(
-            "/admin/api/v1/call/service.health",
-            Some(csrf.as_str()),
-            "{\"admin_launch_code\":{}}",
-        ),
-        PeerProof::SameUser,
-    )
-    .await;
-    assert_eq!(
-        (status, code_of(&reply).as_str()),
-        (404, "admin_operation_unknown")
-    );
-    // A mutation whose reply never arrives has an unknown outcome; it is
-    // neither refused nor retryable under a new key.
-    let forget = json!({"client_request_forget": {"nonce": "1c".repeat(16)}}).to_string();
-    let (status, _, reply) = answer(
-        &plane,
-        call(
-            "/admin/api/v1/call/requests.forget",
-            Some(csrf.as_str()),
-            &forget,
-        ),
-        PeerProof::SameUser,
-    )
-    .await;
-    assert_eq!(
-        (status, code_of(&reply).as_str()),
-        (503, "service_request_outcome_unknown")
-    );
-    // A valid cookie and token from a foreign peer are refused (H1).
-    let (status, _, reply) = answer(
-        &plane,
-        call(
-            "/admin/api/v1/call/service.health",
-            Some(csrf.as_str()),
-            "\"health\"",
-        ),
-        PeerProof::OtherUser,
-    )
-    .await;
-    assert_eq!(
-        (status, code_of(&reply).as_str()),
-        (403, "admin_peer_refused")
-    );
-    // Logout clears the cookie and ends the session.
-    let (status, headers, _) = answer(
-        &plane,
-        call("/admin/api/v1/session/logout", Some(csrf.as_str()), "{}"),
-        PeerProof::SameUser,
-    )
-    .await;
-    assert_eq!(status, 200);
-    assert_eq!(headers["set-cookie"], CLEAR_SESSION_COOKIE);
-    assert_eq!(plane.sessions(), 0);
-    let (status, _, reply) = answer(
-        &plane,
-        call(
-            "/admin/api/v1/call/service.health",
-            Some(csrf.as_str()),
-            "\"health\"",
-        ),
-        PeerProof::SameUser,
-    )
-    .await;
-    assert_eq!(
-        (status, code_of(&reply).as_str()),
-        (401, "admin_session_invalid")
-    );
-    // A session of another instance is unknown after a restart.
-    let (restarted, _) = self::plane(2);
-    let (status, _, _) = answer(
-        &restarted,
-        call(
-            "/admin/api/v1/call/service.health",
-            Some(csrf.as_str()),
-            "\"health\"",
-        ),
-        PeerProof::SameUser,
-    )
-    .await;
-    assert_eq!(status, 401);
 }
 
 #[test]
@@ -818,20 +556,15 @@ fn scripted_plane(
 }
 
 fn api_call(cookie: &str, csrf: &str, operation: &str, body: &str) -> Request<Full<Bytes>> {
-    let cookie = format!("{COOKIE_NAME}={cookie}");
-    request(
+    let mut call = request(
         "POST",
         &format!("/admin/api/v1/call/{operation}"),
-        &[
-            HOST,
-            ORIGIN,
-            SAME_ORIGIN,
-            JSON,
-            ("cookie", cookie.as_str()),
-            ("x-airk-csrf", csrf),
-        ],
+        &[HOST, ORIGIN, JSON],
         body,
-    )
+    );
+    call.extensions_mut()
+        .insert(PrivateSlot(cookie.into(), csrf.into()));
+    call
 }
 
 async fn envelope(plane: &AdminPlane, request: Request<Full<Bytes>>) -> (u16, Value) {
@@ -843,17 +576,7 @@ async fn envelope(plane: &AdminPlane, request: Request<Full<Bytes>>) -> (u16, Va
         .path()
         .strip_prefix("/admin/api/v1/call/")
         .map(str::to_owned);
-    let cookie = request
-        .headers()
-        .get("cookie")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix(&format!("{COOKIE_NAME}=")))
-        .map(str::to_owned);
-    let csrf = request
-        .headers()
-        .get(CSRF_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
+    let slot = request.extensions().get::<PrivateSlot>().cloned();
     let (status, _, body) = answer(plane, request, PeerProof::SameUser).await;
     let reply: Value = serde_json::from_slice(&body).unwrap();
     if status == 200
@@ -871,8 +594,7 @@ async fn envelope(plane: &AdminPlane, request: Request<Full<Bytes>>) -> (u16, Va
         && let Ok(ack) =
             serde_json::from_value::<contract::MutationPreparation>(reply["result"].clone())
     {
-        let cookie = cookie.expect("workflow has admitted cookie");
-        let csrf = csrf.expect("workflow has admitted CSRF");
+        let PrivateSlot(cookie, csrf) = slot.expect("workflow has a private slot");
         let operation = operation.unwrap();
         let retained = ack.preparation;
         let (status, _, bytes) = answer(
@@ -954,7 +676,7 @@ async fn custody_envelope(
 #[tokio::test]
 async fn admin_cannot_apply_workbench_owner_settings() {
     let (plane, sent, _) = scripted_plane(Vec::new());
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     for change in [
         json!({"key":"workbench.childLimit","value":8}),
         json!({"key":"workbench.childLimitCautionAcceptedFor","value":8}),
@@ -1009,7 +731,7 @@ fn search_body() -> String {
 #[tokio::test]
 async fn mutations_answer_with_a_server_generated_request() {
     let (plane, sent, _) = scripted_plane(vec![Some(ControlResponse::ClientErrorRecorded {})]);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let pause = json!({"pause": {"project": "ab".repeat(32), "paused": true}});
     let (status, reply) = envelope(
         &plane,
@@ -1045,7 +767,7 @@ async fn mutations_answer_with_a_server_generated_request() {
 #[tokio::test]
 async fn gpu_policy_mutation_dispatches_only_the_requested_boolean() {
     let (plane, sent, _) = scripted_plane(vec![Some(ControlResponse::ClientErrorRecorded {})]);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let operation = "service.allow_gpu";
     for body in [
         json!({"set_gpu_allowed": {"allow_gpu": false, "preset": "balanced"}}),
@@ -1082,7 +804,7 @@ async fn keyed_mutations_fill_the_key_from_the_service_epoch() {
             code: "lifecycle_request_in_progress".into(),
         }),
     ]);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let (status, reply) = envelope(
         &plane,
         api_call(
@@ -1108,7 +830,7 @@ async fn keyed_mutations_fill_the_key_from_the_service_epoch() {
 #[tokio::test]
 async fn the_admin_grant_belongs_to_its_session() {
     let (plane, sent, catalog) = scripted_plane(Vec::new());
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let search = |cookie: &str, csrf: &str| api_call(cookie, csrf, "search.call", &search_body());
     // No grant yet: the search is refused, typed.
     let (status, reply) = envelope(&plane, search(&cookie, &csrf)).await;
@@ -1162,7 +884,7 @@ async fn the_admin_grant_belongs_to_its_session() {
     );
     catalog.store(12, Ordering::SeqCst);
     // Another session has no grant.
-    let (other_cookie, other_csrf) = sign_in(&plane).await;
+    let (other_cookie, other_csrf) = private_slot(&plane);
     let (status, reply) = envelope(&plane, search(&other_cookie, &other_csrf)).await;
     assert_eq!(
         (status, error_code(&reply).as_str()),
@@ -1178,22 +900,8 @@ async fn the_admin_grant_belongs_to_its_session() {
     )
     .await;
     assert_eq!(status, 400);
-    // Logout drops the session and its grant. Nothing reached the pipe.
-    let session_cookie = format!("{COOKIE_NAME}={cookie}");
-    let logout = request(
-        "POST",
-        "/admin/api/v1/session/logout",
-        &[
-            HOST,
-            ORIGIN,
-            SAME_ORIGIN,
-            JSON,
-            ("cookie", session_cookie.as_str()),
-            ("x-airk-csrf", csrf.as_str()),
-        ],
-        "{}",
-    );
-    assert_eq!(answer(&plane, logout, PeerProof::SameUser).await.0, 200);
+    // Closing the private slot drops its grant.
+    assert!(plane.secrets().sessions.remove(&cookie));
     assert!(plane.secrets().sessions.grant(&cookie, 0).is_none());
     assert!(sent.lock().unwrap().is_empty());
 }
@@ -1279,7 +987,7 @@ async fn mapped_rows_are_served_by_their_mapping() {
     let (plane, sent, _) = scripted_plane(vec![Some(ControlResponse::Failure {
         code: "logs_unavailable".into(),
     })]);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     // logs.export is Logs.
     let logs = json!({"logs": {"limit": 10}});
     let (status, _) = envelope(
@@ -1310,7 +1018,7 @@ async fn reviews_keep_the_request_identity_in_the_session() {
         Some(epoch(2)),
         Some(epoch(3)),
     ]);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let create = json!({"operation": "create_project", "id": SET, "name": "Docs"});
     let preview = json!({"catalog_preview": {"request": {
         "expected_catalog_revision": 3, "operation": create}}});
@@ -1376,7 +1084,7 @@ async fn reviews_keep_the_request_identity_in_the_session() {
     }
     assert_eq!(sent.lock().unwrap().len(), 4);
     // Another session never sees this session's token.
-    let (other_cookie, other_csrf) = sign_in(&plane).await;
+    let (other_cookie, other_csrf) = private_slot(&plane);
     let receipt = json!({"method": {"catalog_receipt": {}}, "review": "06".repeat(16)});
     let (status, reply) = envelope(
         &plane,
@@ -1407,7 +1115,7 @@ async fn destructive_calls_need_the_typed_target_name() {
             code: "catalog_entity_unknown".into(),
         }),
     ]);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let id = "3b".repeat(32);
     let execute = |text: Option<&str>| {
         let mut body = json!({"method": {"plan_execute": {"id": id, "preview": "3c".repeat(32),
@@ -1557,7 +1265,7 @@ async fn r04_through_handler(name: &str) {
     }
     script.push(Some(r04_response(&case["response"])));
     let (plane, sent, _) = scripted_plane(script);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     if reviewed {
         let (status, preview) = envelope(
             &plane,
@@ -1799,7 +1507,7 @@ async fn r04_generated_unknown_redacts_identity_without_issuing_a_review() {
     let case = r04_case("catalog_unknown");
     let (plane, sent, _) =
         scripted_plane(vec![Some(epoch(7)), Some(r04_response(&case["response"]))]);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let (status, reply) = envelope(
         &plane,
         api_call(
@@ -1827,7 +1535,7 @@ async fn r04_unknown_apply_keeps_the_existing_receipt_identity_without_replay() 
             fence: None,
         }),
     ]);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let (status, preview) = envelope(
         &plane,
         api_call(
@@ -2012,7 +1720,7 @@ async fn r04_unknown_generated_pair(split: bool, lost: bool) {
     }
     script.push(Some(r04_known_recovery_reply(split)));
     let (plane, sent, _) = r04_recovery_plane(script);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let (status, reply) = envelope(
         &plane,
         api_call(
@@ -2056,7 +1764,7 @@ async fn r04_unknown_generated_pair(split: bool, lost: bool) {
         (status, error_code(&reply).as_str()),
         (400, "admin_review_unknown")
     );
-    let (foreign_cookie, foreign_csrf) = sign_in(&plane).await;
+    let (foreign_cookie, foreign_csrf) = private_slot(&plane);
     let receipt = json!({"recover":token});
     let receipt_operation = r04_recovery_operation(split);
     let (status, reply) = envelope(
@@ -2137,7 +1845,7 @@ async fn r04_recovery_capacity_refuses_before_another_generated_effect() {
         script.extend([Some(epoch(7)), Some(r04_unknown_metadata())]);
     }
     let (plane, sent, _) = r04_recovery_plane(script);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     for _ in 0..contract::MAX_REVIEWS_PER_SESSION {
         let (status, reply) = envelope(
             &plane,
@@ -2209,7 +1917,7 @@ async fn r04_competing_pending_reservations_refuse_before_the_extra_effect() {
         Arc::new(|| 0),
         Arc::new(move || Some([sequence.fetch_add(1, Ordering::SeqCst) + 1; 32])),
     ));
-    let (cookie, _) = sign_in(&plane).await;
+    let (cookie, _) = private_slot(&plane);
     let mut tasks = Vec::new();
     for _ in 0..contract::MAX_REVIEWS_PER_SESSION {
         let plane = plane.clone();
@@ -2273,7 +1981,7 @@ async fn r04_ordinary_preview_pressure_never_evicts_pinned_recovery() {
     }
     script.push(Some(r04_known_recovery_reply(false)));
     let (plane, sent, _) = r04_recovery_plane(script);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let (status, reply) = envelope(
         &plane,
         api_call(
@@ -2342,7 +2050,7 @@ async fn r04_normal_success_releases_reservation_for_ordinary_eviction() {
         Some(r04_response(&fixture["review"]["response"])),
     ]);
     let (plane, sent, _) = r04_recovery_plane(script);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let mut first = None;
     for _ in 0..contract::MAX_REVIEWS_PER_SESSION {
         let (status, reply) = envelope(
@@ -2410,7 +2118,7 @@ async fn r04_no_effect_refusal_releases_its_reserved_review_slot() {
     }
     script.extend([Some(epoch(7)), Some(r04_unknown_metadata())]);
     let (plane, _, _) = r04_recovery_plane(script);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     for _ in 0..contract::MAX_REVIEWS_PER_SESSION {
         let (status, reply) = envelope(
             &plane,
@@ -2445,7 +2153,7 @@ async fn r04_recovery_handle_lifetime_follows_its_session_and_service() {
     for end in ["expiry", "logout", "service_end", "restart"] {
         let (plane, sent, now) =
             r04_recovery_plane(vec![Some(epoch(7)), Some(r04_unknown_metadata())]);
-        let (cookie, csrf) = sign_in(&plane).await;
+        let (cookie, csrf) = private_slot(&plane);
         let (status, reply) = envelope(
             &plane,
             api_call(
@@ -2462,7 +2170,7 @@ async fn r04_recovery_handle_lifetime_follows_its_session_and_service() {
                 now.store(SESSION_IDLE_MS, Ordering::SeqCst);
             }
             "logout" => {
-                assert_eq!(envelope(&plane, logout(&cookie, &csrf)).await.0, 200);
+                assert!(plane.secrets().sessions.remove(&cookie));
             }
             "service_end" | "restart" => plane.end(),
             _ => unreachable!(),
@@ -2595,7 +2303,7 @@ async fn r04_actual_setup_apply_and_receipt_preserve_data_but_not_session_identi
             receipt: Some(receipt),
         }),
     ]);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let selection = json!({"catalog_index_setup_draft": {"selection": {
         "expected_catalog_revision": 3, "name": "Docs", "primary_root": "/fiction/docs", "data_root": "/fiction/index",
         "collection": "docs", "additional_roots": [], "setup_watch": false
@@ -2710,7 +2418,7 @@ async fn r04_observed_cancellation_releases_read_custody_but_pins_uncertain_muta
             Arc::new(|| 0),
             Arc::new(move || Some([sequence.fetch_add(1, Ordering::SeqCst) + 1; 32])),
         ));
-        let (cookie, csrf) = sign_in(&plane).await;
+        let (cookie, csrf) = private_slot(&plane);
         let body = if read {
             fixture["review"]["body"].clone()
         } else {
@@ -2772,23 +2480,6 @@ fn recorded_authority() -> (
     (authority, registered, revoked, accept)
 }
 
-fn logout(cookie: &str, csrf: &str) -> Request<Full<Bytes>> {
-    let session_cookie = format!("{COOKIE_NAME}={cookie}");
-    request(
-        "POST",
-        "/admin/api/v1/session/logout",
-        &[
-            HOST,
-            ORIGIN,
-            SAME_ORIGIN,
-            JSON,
-            ("cookie", session_cookie.as_str()),
-            ("x-airk-csrf", csrf),
-        ],
-        "{}",
-    )
-}
-
 /// Selection authority §3.1, §3.3 (N4) for A2: each stored grant registers
 /// a fresh live nonce nested in the plane's lock; replacing it, logging out
 /// and service end revoke the dropped nonce once the lock is released; a
@@ -2799,7 +2490,7 @@ async fn admin_grants_hold_a_live_nonce_until_their_session_drops_them() {
     let (authority, registered, revoked, _) = recorded_authority();
     let plane = plane.with_selection_authority(authority);
     // The launch code, cookie and token draw random 1-3.
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let select = |cookie: &str, csrf: &str, index: &str| {
         api_call(cookie, csrf, "search.select_scope", &grant_body(index, 12))
     };
@@ -2832,18 +2523,13 @@ async fn admin_grants_hold_a_live_nonce_until_their_session_drops_them() {
     assert_eq!(registered.lock().unwrap().len(), 2);
     assert_eq!(revoked.lock().unwrap().len(), 1);
     // Logout revokes the session's grant.
-    assert_eq!(
-        answer(&plane, logout(&cookie, &csrf), PeerProof::SameUser)
-            .await
-            .0,
-        200
-    );
+    assert!(plane.secrets().sessions.remove(&cookie));
     assert_eq!(
         *revoked.lock().unwrap(),
         [first.grant_nonce, second.grant_nonce]
     );
     // Service end revokes every remaining grant.
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let (status, _) = envelope(&plane, select(&cookie, &csrf, GRANTED_INDEX)).await;
     assert_eq!(status, 200);
     let third = registered.lock().unwrap()[2];
@@ -2861,7 +2547,7 @@ async fn an_admin_grant_the_gate_refuses_is_not_stored() {
     let (authority, registered, revoked, accept) = recorded_authority();
     accept.store(false, Ordering::SeqCst);
     let plane = plane.with_selection_authority(authority);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let (status, reply) = envelope(
         &plane,
         api_call(
@@ -2941,7 +2627,7 @@ fn every_dropped_admin_grant_hands_back_its_nonce() {
 #[tokio::test]
 async fn invalid_original_read_parent_observes_no_scope_or_backend() {
     let (plane, sent, _) = scripted_plane(Vec::new());
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let (status, reply) = envelope(
         &plane,
         api_call(

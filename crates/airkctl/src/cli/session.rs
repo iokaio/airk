@@ -788,7 +788,6 @@ fn relay_rule(method: &ControlMethod) -> Relay {
         | M::HandoffPublish { .. }
         // A1 is owner pipe only (contracts §2.7, §3.8); A2 belongs to an
         // admin session, which a window session never is.
-        | M::AdminLaunchCode {}
         | M::AdminScopeGrant { .. }
         | M::AgentSettingsApplyOwner { .. }
         | M::WorkbenchRecordsOwner { .. }

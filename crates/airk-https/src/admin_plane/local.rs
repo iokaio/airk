@@ -49,7 +49,7 @@ impl Drop for SelectionHold {
 
 struct ScopedBody {
     inner: BoxBody<Bytes, std::convert::Infallible>,
-    _scope: SelectionHold,
+    _scope: Arc<SelectionHold>,
 }
 
 impl Body for ScopedBody {
@@ -61,6 +61,10 @@ impl Body for ScopedBody {
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
         Pin::new(&mut self.inner).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
     }
 
     fn size_hint(&self) -> SizeHint {
@@ -99,6 +103,11 @@ impl AdminPlane {
         self
     }
 
+    pub fn with_browser_event_source(mut self, source: BrowserEventSource) -> Self {
+        self.browser_event_source = Some(source);
+        self
+    }
+
     pub(super) async fn handle_project<B>(
         &self,
         request: Request<B>,
@@ -115,13 +124,7 @@ impl AdminPlane {
         };
         let uri = request.uri();
         let target = uri.path_and_query().map_or("", |value| value.as_str());
-        let facts = request_facts(
-            &request,
-            target.to_owned(),
-            port,
-            (self.clock)(),
-            peer.proof().await,
-        );
+        let facts = request_facts(&request, target.to_owned(), port, peer.proof().await);
         let checked = transport_facts(&facts, uri, Some(peer));
         let route = match local::admit(&checked) {
             Ok(route) => route,
@@ -144,7 +147,7 @@ impl AdminPlane {
                 space: Space::Project(project),
                 operation,
             } => {
-                let permit = match self.admit_admin_request(false) {
+                let permit = match self.admit_admin_request() {
                     Ok(permit) => permit,
                     Err(code) => return refusal(code),
                 };
@@ -157,10 +160,16 @@ impl AdminPlane {
             }
             LocalRoute::Events {
                 space: Space::Project(project),
-            } => match read_body(request.into_body(), MAX_REQUEST_BODY_BYTES).await {
-                Ok(body) => project_events(project, peer, &body).await,
-                Err(code) => Err(code),
-            },
+            } => {
+                let _permit = match self.admit_admin_request() {
+                    Ok(permit) => permit,
+                    Err(code) => return refusal(code),
+                };
+                match read_body(request.into_body(), MAX_REQUEST_BODY_BYTES).await {
+                    Ok(body) => project_events(self, project, peer, &body).await,
+                    Err(code) => Err(code),
+                }
+            }
             _ => Err(AdminCode::AdminNotFound),
         };
         result.unwrap_or_else(refusal)
@@ -192,7 +201,7 @@ impl AdminPlane {
                             tokio::task::spawn_blocking(move || describe(&listing, project))
                                 .await
                                 .map_err(|_| AdminCode::AdminInternal)?;
-                        Ok(success(operation, value, None))
+                        Ok(success(operation, value))
                     }
                     Err(code) => Ok(native(
                         operation,
@@ -271,7 +280,7 @@ impl AdminPlane {
                     .as_ref()
                     .ok_or(AdminCode::NotYetServed)?;
                 match handler(project, request).await {
-                    Ok(result) => Ok(success(operation, result, None)),
+                    Ok(result) => Ok(success(operation, result)),
                     Err(code) => Ok(native(
                         operation,
                         ControlResponse::Failure { code: code.into() },
@@ -308,6 +317,10 @@ impl AdminPlane {
             .ok_or(AdminCode::NotYetServed)?;
         let parent =
             airk_mcp::read_attempt::ReadAttemptContext::for_tool(&tool, Default::default());
+        let parent = self.read_parent.as_ref().map_or_else(
+            || parent.clone(),
+            |transport| transport.narrowed(parent.deadline()),
+        );
         let parent = match &self.delivery_guard_factory {
             Some(factory) => parent.with_delivery_guard_factory(factory.clone()),
             None => parent,
@@ -331,10 +344,15 @@ impl AdminPlane {
         if !(authority.register)(&selection_ref) {
             return Ok(scope_refusal(operation));
         }
-        let hold = SelectionHold {
+        let hold = Arc::new(SelectionHold {
             authority: authority.clone(),
             nonce: selection_ref.grant_nonce,
-        };
+        });
+        // The transport can still be flushing after Hyper has consumed the
+        // final frame. Keep the selection on the original delivery context.
+        context
+            .retain_lifetime_guard(hold.clone())
+            .map_err(|_| AdminCode::AdminInternal)?;
         let response = reader(SelectedRead {
             caller,
             read_attempt: None,
@@ -365,7 +383,7 @@ impl AdminPlane {
                     return Err(AdminCode::AdminInternal);
                 }
                 let result = serde_json::to_value(result).map_err(|_| AdminCode::AdminInternal)?;
-                success(operation, result, None)
+                success(operation, result)
             }
             (_, response) => native(operation, response),
         };
@@ -380,18 +398,22 @@ impl AdminPlane {
 }
 
 async fn project_events(
+    plane: &AdminPlane,
     project: QueryProjectId,
     peer: &ConnectionPeer,
     body: &[u8],
 ) -> Result<HttpResponse, AdminCode> {
     let request = local::decode_events(Space::Project(project), body)?;
-    if matches!(
-        request,
-        contract::workbench_events::AdminEventStreamRequest::Workbench(_)
-    ) {
-        peer.workbench_peer().await?;
-    }
-    Err(AdminCode::NotYetServed)
+    let contract::workbench_events::AdminEventStreamRequest::Workbench(request) = request else {
+        return Err(AdminCode::AdminNotFound);
+    };
+    peer.workbench_peer().await?;
+    let source = plane
+        .browser_event_source
+        .as_ref()
+        .and_then(|lookup| lookup(project))
+        .ok_or(AdminCode::NotYetServed)?;
+    events::open_workbench(plane, project, source, request.workbench)
 }
 
 fn scope_refusal(operation: &str) -> HttpResponse {

@@ -22,9 +22,7 @@ use std::{
 
 /// Observations from an accepted connection with a retained process proof.
 #[derive(Clone)]
-pub struct WorkbenchPeer {
-    pub client: SocketAddr,
-    pub listener: SocketAddr,
+pub(super) struct WorkbenchPeer {
     #[cfg(any(windows, test))]
     _proof: WorkbenchProof,
     #[cfg(not(any(windows, test)))]
@@ -49,17 +47,6 @@ impl WorkbenchPeer {
             WorkbenchProof::Windows(process) => process.live(),
             #[cfg(test)]
             WorkbenchProof::Fixture => false,
-        }
-    }
-
-    /// A new connection may use a different socket from the same live browser.
-    pub fn same_live_process(&self, other: &Self) -> bool {
-        match (&self._proof, &other._proof) {
-            (WorkbenchProof::Windows(original), WorkbenchProof::Windows(current)) => {
-                original.same_live_process(current)
-            }
-            #[cfg(test)]
-            _ => false,
         }
     }
 }
@@ -113,8 +100,6 @@ impl ConnectionPeer {
         #[cfg(test)]
         if self.workbench_fixture {
             return Ok(WorkbenchPeer {
-                client: self.client,
-                listener: self.server,
                 _proof: WorkbenchProof::Fixture,
             });
         }
@@ -129,11 +114,13 @@ impl ConnectionPeer {
                     .flatten()
                     .filter(workbench::Process::live)
                     .ok_or(AdminCode::AdminPeerRefused)?;
-            Ok(WorkbenchPeer {
-                client,
-                listener,
+            let proof = WorkbenchPeer {
                 _proof: WorkbenchProof::Windows(Arc::new(process)),
-            })
+            };
+            proof
+                .process_live()
+                .then_some(proof)
+                .ok_or(AdminCode::AdminPeerRefused)
         }
         #[cfg(not(windows))]
         Err(AdminCode::AdminPeerRefused)

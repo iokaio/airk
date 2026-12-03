@@ -17,7 +17,7 @@
   "authorization": [
    "owner_pipe",
    "window_lease",
-   "admin_session_csrf"
+   "admin_local"
   ],
   "effect": [
    "read",
@@ -65,7 +65,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -86,7 +86,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -107,7 +107,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -128,7 +128,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -150,7 +150,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -172,7 +172,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -194,7 +194,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -215,7 +215,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -256,7 +256,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -278,7 +278,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -300,7 +300,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -321,7 +321,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -347,7 +347,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -373,7 +373,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -398,7 +398,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -424,7 +424,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -450,7 +450,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -471,7 +471,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -493,7 +493,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -515,7 +515,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -536,7 +536,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -561,7 +561,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -582,7 +582,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -603,7 +603,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -624,7 +624,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -650,7 +650,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -676,7 +676,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -703,7 +703,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -724,7 +724,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -745,7 +745,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -767,7 +767,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -788,7 +788,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -809,7 +809,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -830,7 +830,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -851,7 +851,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -872,7 +872,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -893,7 +893,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -914,7 +914,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -936,7 +936,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -957,7 +957,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -978,7 +978,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -999,7 +999,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -1020,7 +1020,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -1062,7 +1062,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -1086,7 +1086,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -1110,7 +1110,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -1174,7 +1174,7 @@
     "admin"
    ],
    "authorization": [
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1195,7 +1195,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1216,7 +1216,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1237,7 +1237,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1258,7 +1258,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1279,7 +1279,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1300,7 +1300,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1321,7 +1321,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1342,7 +1342,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1363,7 +1363,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1384,7 +1384,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1405,7 +1405,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1426,7 +1426,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1447,7 +1447,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1468,7 +1468,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1489,7 +1489,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1510,7 +1510,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "request_key",
@@ -1539,7 +1539,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1561,7 +1561,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1583,7 +1583,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "request_key",
@@ -1613,7 +1613,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "request_key",
@@ -1643,7 +1643,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1691,7 +1691,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "request_key",
@@ -1714,7 +1714,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1735,7 +1735,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "destructive",
    "idempotency": "operation_digest",
@@ -1763,7 +1763,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "operation_digest",
@@ -1790,7 +1790,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "destructive",
    "idempotency": "operation_digest",
@@ -1818,7 +1818,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "request_key",
@@ -1846,7 +1846,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "request_key",
@@ -1874,7 +1874,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1895,7 +1895,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "request_key",
@@ -1923,7 +1923,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "destructive",
    "idempotency": "operation_digest",
@@ -1946,7 +1946,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1967,7 +1967,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1988,7 +1988,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "destructive",
    "idempotency": "operation_digest",
@@ -2011,7 +2011,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -2032,7 +2032,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -2053,7 +2053,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "request_key",
@@ -2081,7 +2081,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "request_key",
@@ -2109,7 +2109,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -2130,7 +2130,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -2151,7 +2151,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -2173,7 +2173,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -2194,7 +2194,7 @@
    ],
    "authorization": [
     "owner_pipe",
-    "admin_session_csrf"
+    "admin_local"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -2296,7 +2296,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "request_key",
@@ -2324,7 +2324,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "request_key",
@@ -2358,7 +2358,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "request_key",
@@ -2392,7 +2392,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "request_key",
@@ -2426,7 +2426,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "request_key",
@@ -2456,7 +2456,7 @@
      "surfaces": [],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "request_key",
@@ -2491,7 +2491,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "request_key",
@@ -2526,7 +2526,7 @@
      "authorization": [
       "owner_pipe",
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "request_key",
@@ -2592,7 +2592,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "request_key",
@@ -2625,7 +2625,7 @@
       "admin"
      ],
      "authorization": [
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "request_key",
@@ -2660,7 +2660,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "read",
      "idempotency": "request_key",
@@ -2687,7 +2687,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "read",
@@ -2721,7 +2721,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "destructive",
      "idempotency": "request_key",
@@ -2756,7 +2756,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "read",
      "idempotency": "read",
@@ -2782,7 +2782,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "request_key",
@@ -2815,7 +2815,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "request_key",
@@ -2849,7 +2849,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "read",
      "idempotency": "read",
@@ -2876,7 +2876,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "read",
      "idempotency": "read",
@@ -2904,7 +2904,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "request_key",
@@ -2938,7 +2938,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "request_key",
@@ -2972,7 +2972,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "request_key",
@@ -3006,7 +3006,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "request_key",
@@ -3040,7 +3040,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "request_key",
@@ -3074,7 +3074,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "operation_digest",
@@ -3106,7 +3106,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "request_key",
@@ -3140,7 +3140,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "destructive",
      "idempotency": "operation_digest",
@@ -3168,7 +3168,7 @@
      ],
      "authorization": [
       "owner_pipe",
-      "admin_session_csrf"
+      "admin_local"
      ],
      "effect": "mutation",
      "idempotency": "request_key",

@@ -585,7 +585,6 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::ConfigurationPrepared { .. }
         | ControlResponse::ClientErrorRecorded { .. }
         | ControlResponse::LifecycleStatus { .. }
-        | ControlResponse::AdminLaunchCode { .. }
         | ControlResponse::AdminScopeGranted { .. } => {
             NativeOutcome::Success(RequestState::Completed)
         }

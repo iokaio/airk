@@ -1155,15 +1155,6 @@ fn canonical_control(
             ControlMethod::WorkspaceScopeDefaults {} => {
                 open_reads::workspace_defaults_response(&state).await
             }
-            // A1 (contracts §2.7): owner pipe only; the code is in this reply only.
-            ControlMethod::AdminLaunchCode {} => {
-                match state.http.get().map(|owner| owner.descriptor()) {
-                    Some(Ok(descriptor)) => state.admin.launch_code(descriptor.url.port()),
-                    _ => ControlResponse::Failure {
-                        code: "admin_listener_unavailable".into(),
-                    },
-                }
-            }
             // M22/M23 (U100) and M21 (U101): file system and OS work off the
             // async workers; a failure carries its leading code.
             ControlMethod::StorageInventory {} => {
@@ -1803,8 +1794,9 @@ async fn serve_owned(
             open_reads::listing(&state, true).await
         })
     }));
-    let admin =
-        admin.with_browser_workbench(browser_workbench::admin_handler(reader_state.clone()));
+    let admin = admin
+        .with_browser_workbench(browser_workbench::admin_handler(reader_state.clone()))
+        .with_browser_event_source(browser_workbench::event_source(reader_state.clone()));
     let policy_state = reader_state.clone();
     let admin = admin.with_delivery_guard_factory(Arc::new(move |expected, context| {
         let state = policy_state

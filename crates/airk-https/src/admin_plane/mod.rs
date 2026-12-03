@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The service's `/admin` plane (split plan §7, Phase 5): launch codes (A1),
-//! sessions, embedded assets and admin dispatch over the I3 contract.
-//!
-//! Every decision is `admin_contract`'s; this module supplies observations
-//! (headers, the same-user peer proof, the session lookup, the injected
-//! clock) and carries out the admitted route. An admin `call` hands the
-//! decoded `ControlMethod` to the injected `Dispatch`, which the service sets
-//! to its own control endpoint, so the browser reaches the same canonical
-//! handlers as the pipe. See `CONTRACT.md`.
+//! Same-account loopback Admin HTTP and private native Admin dispatch.
 mod assets;
 mod confirm;
 mod events;
@@ -26,22 +18,18 @@ pub use assets::digests as embedded_asset_digests;
 pub use local::{BrowserCatalog, BrowserWorkbench};
 pub use native::{NativeDispatch, NativeDispatchCheck, NativeServiceLive};
 pub(crate) use peer::ConnectionPeer;
-pub use peer::WorkbenchPeer;
-pub use workbench::{WorkbenchLauncher, WorkbenchPageLease, WorkbenchPageSource, WorkbenchRead};
+pub use workbench::{BrowserEventSource, WorkbenchEventSource, WorkbenchRead};
 
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
     index_catalog::CatalogRevision,
     scoped_reads::{SelectionOwnerKind, SelectionScopeRef},
-    service::{
-        AdminLaunchSecret, ControlMethod, ControlResponse, ToolSelection, WindowScopeSelection,
-    },
+    service::{ControlMethod, ControlResponse, ToolSelection, WindowScopeSelection},
 };
 use airk_endpoint::admin_contract::{
-    self as contract, AdminCode, CLEAR_SESSION_COOKIE, CSRF_HEADER, Effect, ErrorBody, ErrorClass,
-    ExchangeResponse, FailureEnvelope, KeyMode, MAX_EXCHANGE_BODY_BYTES, MAX_REQUEST_BODY_BYTES,
-    PeerProof, RequestFacts, RequestKeyRule, RequestProgress, ResponseKind, ReviewedCall, Route,
-    SESSION_ABSOLUTE_MS, SESSION_IDLE_MS, SuccessEnvelope,
+    self as contract, AdminCode, Effect, ErrorBody, ErrorClass, FailureEnvelope, KeyMode,
+    MAX_REQUEST_BODY_BYTES, PeerProof, RequestKeyRule, RequestProgress, ResponseKind, ReviewedCall,
+    Route, SuccessEnvelope,
 };
 use airk_mcp::remote::http::HttpResponse;
 use bytes::Bytes;
@@ -133,11 +121,9 @@ const CHUNK_BYTES: usize = 256 * 1024;
 const MAX_PREPARED_REPLY_BYTES: usize = 64 * 1024;
 
 struct Secrets {
-    codes: secrets::LaunchCodes,
     sessions: secrets::Sessions,
     active_requests: usize,
     active_streams: usize,
-    exchange_attempts: std::collections::VecDeque<u64>,
     event_wait: Option<events::Wait>,
 }
 
@@ -149,8 +135,7 @@ impl Drop for AdminRequestPermit {
     }
 }
 
-/// The admin plane of one service instance. Codes and sessions live only
-/// in memory, so a restart ends all of them (§4.5 step 5).
+/// The admin plane of one service instance. Request custody lives in memory.
 pub struct AdminPlane {
     dispatch: Dispatch,
     instance: Incarnation,
@@ -167,7 +152,7 @@ pub struct AdminPlane {
     selection_reader: Option<SelectionReader>,
     browser_catalog: Option<BrowserCatalog>,
     browser_workbench: Option<BrowserWorkbench>,
-    workbench_launcher: Option<WorkbenchLauncher>,
+    browser_event_source: Option<BrowserEventSource>,
     delivery_guard_factory: Option<airk_mcp::read_attempt::ReadDeliveryGuardFactory>,
     read_parent: Option<airk_mcp::read_attempt::ReadAttemptContext>,
 }
@@ -301,11 +286,9 @@ impl AdminPlane {
             clock,
             random,
             secrets: Arc::new(Mutex::new(Secrets {
-                codes: secrets::LaunchCodes::new(instance),
                 sessions: secrets::Sessions::new(instance),
                 active_requests: 0,
                 active_streams: 0,
-                exchange_attempts: std::collections::VecDeque::new(),
                 event_wait: None,
             })),
             native: Arc::new(Mutex::new(native::Requests::default())),
@@ -315,7 +298,7 @@ impl AdminPlane {
             selection_reader: None,
             browser_catalog: None,
             browser_workbench: None,
-            workbench_launcher: None,
+            browser_event_source: None,
             delivery_guard_factory: None,
             read_parent: None,
         }
@@ -346,16 +329,10 @@ impl AdminPlane {
             selection_reader: self.selection_reader.clone(),
             browser_catalog: self.browser_catalog.clone(),
             browser_workbench: self.browser_workbench.clone(),
-            workbench_launcher: self.workbench_launcher.clone(),
+            browser_event_source: self.browser_event_source.clone(),
             delivery_guard_factory: self.delivery_guard_factory.clone(),
             read_parent: Some(parent),
         }
-    }
-
-    /// Install the verified native browser launcher. The default remains unavailable.
-    pub fn with_workbench_launcher(mut self, launcher: WorkbenchLauncher) -> Self {
-        self.workbench_launcher = Some(launcher);
-        self
     }
 
     /// Serve searches under A2 grants (selection authority S2).
@@ -398,27 +375,6 @@ impl AdminPlane {
         }
     }
 
-    /// A1 (contracts §2.7): issue one launch code for the listener on `port`.
-    /// The reply is the only place the code text exists.
-    pub fn launch_code(&self, port: u16) -> ControlResponse {
-        let unavailable = || ControlResponse::Failure {
-            code: "admin_launch_unavailable".into(),
-        };
-        let Some(random) = (self.random)() else {
-            return unavailable();
-        };
-        let now = (self.clock)();
-        let (text, expires_in_ms) = self.secrets().codes.issue(&random, now);
-        match AdminLaunchSecret::try_from(text) {
-            Ok(code) => ControlResponse::AdminLaunchCode {
-                code,
-                port,
-                expires_in_ms,
-            },
-            Err(_) => unavailable(),
-        }
-    }
-
     /// Serve one admin-plane request (`contract::route` placed it here).
     /// `port` is the listener's; `draining` refuses API work while the
     /// listener closes.
@@ -448,8 +404,7 @@ impl AdminPlane {
             Some(peer) if peer.is_loopback() => peer.proof().await,
             _ => PeerProof::Unavailable,
         };
-        let now = (self.clock)();
-        let facts = request_facts(&request, target, port, now, proof);
+        let facts = request_facts(&request, target, port, proof);
         let route = match contract::route(facts.target.as_bytes()) {
             contract::PathMatch::Route { route } => Some(route),
             _ => None,
@@ -466,33 +421,11 @@ impl AdminPlane {
         if facts.authorization > 0 {
             return refusal(AdminCode::AdminBearerRefused);
         }
-        let cookies: Vec<String> = contract::admin_cookies(&facts.cookie)
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        let csrf: Vec<String> = request
-            .headers()
-            .get_all(CSRF_HEADER)
-            .iter()
-            .filter_map(|value| value.to_str().ok().map(str::to_owned))
-            .collect();
-        if route.is_api() && route != Route::Exchange {
-            let mut secrets = self.secrets();
-            let cookie_refs: Vec<&str> = cookies.iter().map(String::as_str).collect();
-            let csrf_refs: Vec<&str> = csrf.iter().map(String::as_str).collect();
-            let session = secrets.sessions.facts(&cookie_refs, &csrf_refs, now);
-            if !contract::legacy_session_valid(&facts, session.as_ref()) {
-                return refusal(AdminCode::AdminSessionInvalid);
-            }
-            if let (Route::Call { .. }, [cookie]) = (&route, cookies.as_slice()) {
-                secrets.sessions.touch(cookie, now);
-            }
-        }
         if draining && route.is_api() {
             return refusal(AdminCode::ServiceDraining);
         }
         let _permit = if route.is_api() {
-            match self.admit_admin_request(matches!(route, Route::Exchange)) {
+            match self.admit_admin_request() {
                 Ok(permit) => Some(permit),
                 Err(code) => return refusal(code),
             }
@@ -501,35 +434,16 @@ impl AdminPlane {
         };
         match route {
             Route::Redirect | Route::Shell => {
-                let mut response = respond(308, ResponseKind::Redirect, None, None, Bytes::new());
+                let mut response = respond(308, ResponseKind::Redirect, None, Bytes::new());
                 response.headers_mut().insert(
                     http::header::LOCATION,
                     http::HeaderValue::from_static(contract::local::PROJECT_PICKER),
                 );
                 response
             }
-            Route::Launch => static_asset(assets::SHELL, ResponseKind::Shell),
             Route::Asset { name } => static_asset(&name, ResponseKind::Asset),
-            Route::Exchange => match self.exchange(request.into_body()).await {
-                Ok(response) => response,
-                Err(code) => refusal(code),
-            },
-            Route::Logout => {
-                if let [cookie] = cookies.as_slice() {
-                    self.secrets().sessions.remove(cookie);
-                }
-                success(
-                    "session.logout",
-                    Value::Object(Default::default()),
-                    Some(CLEAR_SESSION_COOKIE),
-                )
-            }
             Route::Call { operation } => {
-                // Admission named exactly one admin cookie for this session.
-                let cookie = match cookies.as_slice() {
-                    [cookie] => Some(cookie.as_str()),
-                    _ => None,
-                };
+                let cookie = Some(secrets::SERVICE_SPACE);
                 match self
                     .call(
                         &operation,
@@ -543,52 +457,15 @@ impl AdminPlane {
                     Err(code) => refusal(code),
                 }
             }
-            Route::WorkbenchBootstrap | Route::WorkbenchRenew => {
-                let ([cookie], Some(peer)) = (cookies.as_slice(), peer.as_ref()) else {
-                    return refusal(AdminCode::AdminSessionInvalid);
-                };
-                let (parts, body) = request.into_parts();
-                let result = match read_body(body, MAX_REQUEST_BODY_BYTES).await {
-                    Ok(body) => {
-                        let peer = match peer.workbench_peer().await {
-                            Ok(peer) => peer,
-                            Err(code) => return refusal(code),
-                        };
-                        if route == Route::WorkbenchBootstrap {
-                            workbench::bootstrap(self, cookie, peer, &body)
-                        } else {
-                            workbench::renew(self, cookie, &parts.headers, peer, &body)
-                        }
-                    }
-                    Err(code) => Err(code),
-                };
-                result.unwrap_or_else(refusal)
-            }
-            Route::Events => {
-                let cookie = match cookies.as_slice() {
-                    [cookie] => cookie.as_str(),
-                    _ => return refusal(AdminCode::AdminSessionInvalid),
-                };
-                match self.event_stream(cookie, peer.as_ref(), request).await {
-                    Ok(response) => response,
-                    Err(code) => refusal(code),
-                }
-            }
+            Route::Events => match self.event_stream(request).await {
+                Ok(response) => response,
+                Err(code) => refusal(code),
+            },
         }
     }
 
-    fn admit_admin_request(&self, exchange: bool) -> Result<AdminRequestPermit, AdminCode> {
-        let now = (self.clock)();
+    fn admit_admin_request(&self) -> Result<AdminRequestPermit, AdminCode> {
         let mut secrets = self.secrets();
-        if exchange {
-            secrets
-                .exchange_attempts
-                .retain(|at| now.saturating_sub(*at) < contract::EXCHANGE_WINDOW_MS);
-            if secrets.exchange_attempts.len() >= contract::EXCHANGE_BURST {
-                return Err(AdminCode::AdminExchangeRateLimited);
-            }
-            secrets.exchange_attempts.push_back(now);
-        }
         if secrets.active_requests >= contract::MAX_ADMIN_REQUESTS {
             return Err(AdminCode::AdminStreamLimit);
         }
@@ -596,63 +473,15 @@ impl AdminPlane {
         Ok(AdminRequestPermit(self.secrets.clone()))
     }
 
-    async fn event_stream<B>(
-        &self,
-        cookie: &str,
-        peer: Option<&ConnectionPeer>,
-        request: Request<B>,
-    ) -> Result<HttpResponse, AdminCode>
+    async fn event_stream<B>(&self, request: Request<B>) -> Result<HttpResponse, AdminCode>
     where
         B: Body<Data = Bytes> + Send + 'static,
         B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
-        let (parts, body) = request.into_parts();
-        let bytes = read_body(body, MAX_REQUEST_BODY_BYTES).await?;
-        use contract::workbench_events::{AdminEventStreamRequest, decode_event_stream_request};
-
-        match decode_event_stream_request(&bytes)? {
-            AdminEventStreamRequest::Management(request) => events::open(self, cookie, request),
-            AdminEventStreamRequest::Workbench(request) => {
-                let peer = peer
-                    .ok_or(AdminCode::AdminPeerRefused)?
-                    .workbench_peer()
-                    .await?;
-                if self.workbench_launcher.is_none() {
-                    return Err(AdminCode::NotYetServed);
-                }
-                let access = workbench::page_access(self, cookie, &parts.headers, peer)?;
-                events::open_workbench(self, cookie, access, request.workbench)
-            }
-        }
-    }
-
-    /// §4.5 step 3-4: consume the code, then mint a fresh session.
-    async fn exchange<B>(&self, body: B) -> Result<HttpResponse, AdminCode>
-    where
-        B: Body<Data = Bytes> + Send + 'static,
-        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
-    {
-        let body = read_body(body, MAX_EXCHANGE_BODY_BYTES).await?;
-        let request = contract::decode_exchange(&body)?;
-        let (Some(cookie), Some(csrf)) = ((self.random)(), (self.random)()) else {
-            return Err(AdminCode::AdminInternal);
-        };
-        let now = (self.clock)();
-        let minted = {
-            let mut secrets = self.secrets();
-            let stored = secrets.codes.consume(&request.code);
-            contract::exchange(&request, stored.as_ref(), now)?;
-            secrets.sessions.create(&cookie, &csrf, now)
-        };
-        let result = ExchangeResponse {
-            csrf: minted.csrf,
-            idle_expires_in_ms: SESSION_IDLE_MS,
-            absolute_expires_in_ms: SESSION_ABSOLUTE_MS,
-            service_instance: self.instance.to_string(),
-        };
-        let result = serde_json::to_value(&result).map_err(|_| AdminCode::AdminInternal)?;
-        let cookie = contract::session_cookie(&minted.cookie);
-        Ok(success("session.exchange", result, Some(&cookie)))
+        let bytes = read_body(request.into_body(), MAX_REQUEST_BODY_BYTES).await?;
+        let request =
+            serde_json::from_slice(&bytes).map_err(|_| AdminCode::AdminMalformedRequest)?;
+        events::open(self, secrets::SERVICE_SPACE, request)
     }
 
     /// One reviewed operation through the canonical control handler.
@@ -670,6 +499,9 @@ impl AdminPlane {
         self.require_native_admission()?;
         if caller != SelectedReadCaller::NativeOwner && browser_owner_policy(operation) {
             return Ok(settings_owner_required(operation));
+        }
+        if cookie == Some(secrets::SERVICE_SPACE) && operation == "search.select_scope" {
+            return Err(AdminCode::AdminOperationUnknown);
         }
         let table = operations::table().map_err(|_| AdminCode::AdminInternal)?;
         let row = table
@@ -903,7 +735,6 @@ impl AdminPlane {
             return Ok(success(
                 operation,
                 serde_json::json!({"acknowledged":token}),
-                None,
             ));
         }
         let (token, submit) = if body.get("prepared").is_some() {
@@ -931,7 +762,7 @@ impl AdminPlane {
             purpose: secrets::ReviewPurpose::Prepared,
         };
         match prepared.state {
-            secrets::PreparedState::Known { status, envelope } => Ok(api(status, &envelope, None)),
+            secrets::PreparedState::Known { status, envelope } => Ok(api(status, &envelope)),
             secrets::PreparedState::Ready if !submit => {
                 preparation_response(operation, token, prepared.receipt_operation)
             }
@@ -1355,11 +1186,6 @@ impl AdminPlane {
     }
 
     #[cfg(test)]
-    fn outstanding_codes(&self) -> usize {
-        self.secrets().codes.outstanding()
-    }
-
-    #[cfg(test)]
     fn sessions(&self) -> usize {
         self.secrets().sessions.len()
     }
@@ -1377,7 +1203,6 @@ fn preparation_response(
     Ok(success(
         operation,
         serde_json::to_value(result).map_err(|_| AdminCode::AdminInternal)?,
-        None,
     ))
 }
 
@@ -1494,15 +1319,26 @@ fn count(headers: &HeaderMap, name: &'static str) -> u32 {
     u32::try_from(headers.get_all(name).iter().count()).unwrap_or(u32::MAX)
 }
 
+struct RequestFacts {
+    listener_port: u16,
+    method: String,
+    target: String,
+    host: Vec<String>,
+    origin: Vec<String>,
+    content_type: Vec<String>,
+    content_length: Option<u64>,
+    upgrade: bool,
+    authorization: u32,
+    peer: PeerProof,
+}
+
 fn request_facts<B>(
     request: &Request<B>,
     target: String,
     port: u16,
-    now_ms: u64,
     peer: PeerProof,
 ) -> RequestFacts {
     let headers = request.headers();
-    let first = |name: &'static str| values(headers, name).into_iter().next();
     let content_length = match values(headers, "content-length").as_slice() {
         [only] => only.trim().parse().ok(),
         _ => None,
@@ -1515,20 +1351,14 @@ fn request_facts<B>(
         });
     RequestFacts {
         listener_port: port,
-        now_ms,
         method: request.method().as_str().to_owned(),
         target,
         host: values(headers, "host"),
         origin: values(headers, "origin"),
-        sec_fetch_site: values(headers, "sec-fetch-site"),
-        sec_fetch_mode: first("sec-fetch-mode"),
-        sec_fetch_dest: first("sec-fetch-dest"),
         content_type: values(headers, "content-type"),
         content_length,
         upgrade,
         authorization: count(headers, "authorization"),
-        cookie: values(headers, "cookie"),
-        csrf_headers: count(headers, CSRF_HEADER),
         peer,
     }
 }
@@ -1581,7 +1411,6 @@ fn respond(
     status: u16,
     kind: ResponseKind,
     content_type: Option<&str>,
-    set_cookie: Option<&str>,
     body: Bytes,
 ) -> HttpResponse {
     let mut builder = Response::builder().status(status);
@@ -1590,9 +1419,6 @@ fn respond(
     }
     if let Some(content_type) = content_type {
         builder = builder.header(http::header::CONTENT_TYPE, content_type);
-    }
-    if let Some(cookie) = set_cookie {
-        builder = builder.header(http::header::SET_COOKIE, cookie);
     }
     builder = builder.header(http::header::CONTENT_LENGTH, body.len().to_string());
     builder
@@ -1609,39 +1435,31 @@ fn respond(
         })
 }
 
-fn api(status: u16, envelope: &impl serde::Serialize, set_cookie: Option<&str>) -> HttpResponse {
+fn api(status: u16, envelope: &impl serde::Serialize) -> HttpResponse {
     let body = serde_json::to_vec(envelope).unwrap_or_default();
-    respond(
-        status,
-        ResponseKind::Api,
-        None,
-        set_cookie,
-        Bytes::from(body),
-    )
+    respond(status, ResponseKind::Api, None, Bytes::from(body))
 }
 
 /// An admin-plane refusal in the §4.4 envelope.
 pub(crate) fn refusal(code: AdminCode) -> HttpResponse {
-    api(code.status(), &FailureEnvelope::new(code), None)
+    api(code.status(), &FailureEnvelope::new(code))
 }
 
-fn success(operation: &str, result: Value, set_cookie: Option<&str>) -> HttpResponse {
-    success_request(operation, result, set_cookie, None)
+fn success(operation: &str, result: Value) -> HttpResponse {
+    success_request(operation, result, None)
 }
 
 fn success_request(
     operation: &str,
     result: Value,
-    set_cookie: Option<&str>,
     request: Option<RequestProgress>,
 ) -> HttpResponse {
-    success_review(operation, result, set_cookie, request, None)
+    success_review(operation, result, request, None)
 }
 
 fn success_review(
     operation: &str,
     result: Value,
-    set_cookie: Option<&str>,
     request: Option<RequestProgress>,
     review: Option<String>,
 ) -> HttpResponse {
@@ -1653,7 +1471,7 @@ fn success_review(
         request,
         review,
     };
-    api(200, &envelope, set_cookie)
+    api(200, &envelope)
 }
 
 /// A mutation whose reply was lost twice: it may have been accepted, so it
@@ -1672,7 +1490,7 @@ fn outcome_unknown(review: Option<String>) -> HttpResponse {
         },
         review,
     };
-    api(ErrorClass::Unavailable.status(), &envelope, None)
+    api(ErrorClass::Unavailable.status(), &envelope)
 }
 
 fn prepared_unavailable(token: Incarnation, body_unavailable: bool) -> HttpResponse {
@@ -1684,20 +1502,14 @@ fn prepared_unavailable(token: Incarnation, body_unavailable: bool) -> HttpRespo
     envelope.error.class = ErrorClass::Unavailable;
     envelope.error.retryable = false;
     envelope.review = Some(token.to_string());
-    api(ErrorClass::Unavailable.status(), &envelope, None)
+    api(ErrorClass::Unavailable.status(), &envelope)
 }
 
 fn static_asset(name: &str, kind: ResponseKind) -> HttpResponse {
     match assets::find(name) {
         Some(asset) => {
             let content_type = (kind == ResponseKind::Asset).then_some(asset.content_type);
-            respond(
-                200,
-                kind,
-                content_type,
-                None,
-                Bytes::from_static(asset.bytes),
-            )
+            respond(200, kind, content_type, Bytes::from_static(asset.bytes))
         }
         None => refusal(AdminCode::AdminNotFound),
     }
@@ -1766,7 +1578,7 @@ fn native_value(
     disposition: mutations::NativeOutcome,
 ) -> HttpResponse {
     if matches!(disposition, mutations::NativeOutcome::Success(_)) {
-        return success_review(operation, value, None, request, review);
+        return success_review(operation, value, request, review);
     }
     let (code, class) = match disposition {
         mutations::NativeOutcome::Refused(code) => (code, ErrorClass::Refused),
@@ -1782,7 +1594,7 @@ fn native_value(
     if let Some(admin) = AdminCode::parse(&code) {
         let mut envelope = FailureEnvelope::new(admin);
         envelope.error.native = Some(value);
-        return api(admin.status(), &envelope, None);
+        return api(admin.status(), &envelope);
     }
     let retryable = class == ErrorClass::Refused
         && (code == "registry_busy" || code == "runtime_upgrade_in_progress");
@@ -1798,5 +1610,5 @@ fn native_value(
         },
         review,
     };
-    api(class.status(), &envelope, None)
+    api(class.status(), &envelope)
 }

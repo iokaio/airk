@@ -73,9 +73,9 @@ test('browser signed-out Help uses actual route capture and Back/Forward without
       await browser.call('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/admin/#help` });
       await browser.observed(`location.pathname==='/admin/'&&document.readyState==='complete'`);
       const bundle = await build({ stdin: { resolveDir: `${root}/packages/admin/src`, sourcefile: 'offline-app-dom.tsx', contents: `
-        import {h,render} from 'preact'; import {App} from './app'; import {takeLaunchCode} from './session';
+        import {h,render} from 'preact'; import {App} from './app';
         window.unexpectedNativeCalls=0;window.fetch=()=>{window.unexpectedNativeCalls++;return Promise.reject(Error('Offline Help must not fetch'));};
-        window.mountOfflineApp=()=>{takeLaunchCode();const host=document.createElement('main');document.body.append(host);
+        window.mountOfflineApp=()=>{const host=document.createElement('main');document.body.append(host);
           window.unmountHelp=()=>render(null,host);render(h(App,{initialGate:{kind:'none'}}),host);};window.mountOfflineApp();
       ` }, bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic', jsxImportSource: 'preact' });
       await browser.evaluate(bundle.outputFiles[0].text);

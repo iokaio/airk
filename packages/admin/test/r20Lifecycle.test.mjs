@@ -57,8 +57,8 @@ test('restart guidance explains the local start before confirmation and after na
     assert.equal(control.props.action,'Stop for restart');
     const after=text(actual.Signed({gate:{kind:'restarted'}})).replace(/\s+/g,' ');
     assert.match(after,/accepted stop for restart/);
-    assert.match(after,/airkctl service start.*airkctl admin open/);
-    assert.match(after,/does not start a replacement service/);
+    assert.match(after,/airkctl service start locally and reload this bookmark/);
+    assert.match(after,/If the endpoint changed, run airkctl admin open/);
     assert.doesNotMatch(after,/When it is back|service is restarting/);
   }finally{mounted.close();editor.close();}
 });

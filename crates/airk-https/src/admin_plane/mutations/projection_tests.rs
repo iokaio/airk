@@ -236,10 +236,13 @@ fn r18_actual_setup_review_apply_receipt_and_unknown_preserve_public_evidence() 
 
 #[test]
 fn r18_private_transport_response_is_refused_before_public_serialization() {
-    let response = ControlResponse::AdminLaunchCode {
-        code: "A".repeat(43).try_into().unwrap(),
-        port: 12345,
-        expires_in_ms: 1000,
+    let response = ControlResponse::AdminNativeOpened {
+        service_instance: Incarnation::from_bytes([1; 16]),
+        session: airk_core::native_admin::NativeAdminSessionSecret::new(
+            "A".repeat(43),
+            "E".repeat(43),
+        )
+        .unwrap(),
     };
     assert!(matches!(
         public_projection(&response, None),

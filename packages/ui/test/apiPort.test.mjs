@@ -26,8 +26,6 @@ test('actual API native port retains full I3 outcome and never reads browser cre
     } }));
     assert.equal(actual.adoptNativeSession(lifetime), lifetime.session);
     assert.equal(await actual.call('usage.document', native.request.admin_body), reply); assert.equal(calls, 1);
-    assert.equal(actual.takeLaunchCode(), null); assert.equal(actual.takeInitialRoute(), null);
-    assert.equal(actual.restoreSession(), lifetime.session); assert.equal((await actual.exchange('not-a-native-secret')).kind, 'failed');
     assert.deepEqual(actual.currentSession(), { kind: 'native', serviceInstance: 'a'.repeat(32) });
   } finally { globalThis.window = saved.window; globalThis.fetch = saved.fetch; }
 });
@@ -38,7 +36,7 @@ test('actual API native logout closes captured owner once without browser logout
   try {
     const lifetime = actual.createNativeSessionLifetime(port({ close: async () => { closed++; } }));
     actual.adoptNativeSession(lifetime); await actual.logout(); await actual.logout();
-    assert.equal(closed, 1); assert.equal(actual.currentSession(), null); assert.equal(actual.restoreSession(), null);
+    assert.equal(closed, 1); assert.equal(actual.currentSession(), null);
     assert.deepEqual(await actual.call('service.health', 'health'), { kind: 'no_session' });
   } finally { globalThis.window = saved.window; globalThis.fetch = saved.fetch; }
 });

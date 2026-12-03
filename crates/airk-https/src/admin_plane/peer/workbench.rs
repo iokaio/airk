@@ -14,7 +14,6 @@ use windows_sys::Win32::{
 };
 
 pub(super) struct Process {
-    pid: u32,
     handle: OwnedHandle,
 }
 
@@ -43,7 +42,7 @@ impl Process {
         }
         // SAFETY: OpenProcess returned a new live handle, owned by this value.
         let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
-        let process = Self { pid, handle };
+        let process = Self { handle };
         // Take a second socket observation with the process handle retained.
         (process_handle_user(process.handle.as_handle()).ok()? == current_user().ok()?
             && socket_owner() == Some(pid)
@@ -55,11 +54,6 @@ impl Process {
         // SAFETY: the owned handle has synchronization rights; zero never waits.
         (unsafe { WaitForSingleObject(self.handle.as_raw_handle(), 0) }) == WAIT_TIMEOUT
     }
-
-    pub(super) fn same_live_process(&self, other: &Self) -> bool {
-        // Windows cannot reuse a PID while its process object is still retained.
-        self.pid == other.pid && self.live() && other.live()
-    }
 }
 
 #[cfg(test)]
@@ -68,7 +62,7 @@ mod tests {
     use std::net::{TcpListener, TcpStream};
 
     #[tokio::test]
-    async fn browser_peer_matches_a_new_socket_from_the_retained_live_process() {
+    async fn each_browser_socket_proves_a_live_same_account_process() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let server = listener.local_addr().unwrap();
         let first = TcpStream::connect(server).unwrap();
@@ -88,7 +82,7 @@ mod tests {
             .workbench_peer()
             .await
             .unwrap();
-        assert!(identity.same_live_process(&current));
+        assert!(current.process_live());
 
         let unrelated = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let no_match = ConnectionPeer::new(first_peer, unrelated.local_addr().unwrap());

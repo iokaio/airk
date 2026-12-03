@@ -3,41 +3,47 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
-import { indexes, project, query, respond, scopeIdentity, workspace } from '../../ui/test/fixtures/workbenchSearch.mjs';
+import { describe, indexes, namespace, project, query, respond, revision, scopeIdentity, workspace } from '../../ui/test/fixtures/workbenchSearch.mjs';
 
-const compiled = await build({ absWorkingDir: fileURLToPath(new URL('../', import.meta.url)),
-  entryPoints: ['src/workbenchSearch.ts'], bundle: true, write: false, platform: 'node', format: 'esm',
-  jsx: 'automatic', jsxImportSource: 'preact' });
-const { browserWorkbenchSearch } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'));
+const root = fileURLToPath(new URL('../', import.meta.url));
+const compiled = await build({ absWorkingDir: root,
+  stdin: { contents: "export {browserWorkbenchSearch} from './src/workbenchSearch'; export {projectObservation} from './src/projectSpace';", resolveDir: root },
+  bundle: true, write: false, platform: 'node', format: 'esm', jsx: 'automatic', jsxImportSource: 'preact' });
+const { browserWorkbenchSearch, projectObservation } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'));
 const unchanged = () => {};
 const ok = (operation, result) => ({ kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', operation, ok: true, result } });
 
-test('a singleton search still uses the combined owner and keeps complete I3 evidence', async () => {
+test('a scoped singleton uses the combined owner and keeps its complete I3 evidence', async () => {
   const reads = [];
-  const port = browserWorkbenchSearch(async (operation, request) => {
-    const value = respond(operation, request);
-    if (operation === 'catalog.page') {
-      value.page.items = value.page.items.filter(item => ![item.value.id, item.value.index_id].includes(indexes[1].id));
-    }
-    const reply = ok(operation, value);
-    if (operation === 'search.call') reads.push({ request, reply });
+  const port = browserWorkbenchSearch(projectObservation(describe([indexes[0]]), project), async (operation, request) => {
+    assert.notEqual(operation, 'search.select_scope');
+    return ok(operation, respond(operation, request));
+  }, async (id, operation, request) => {
+    assert.equal(id, project);
+    const reply = ok(operation, respond(operation, request));
+    reads.push({ request, reply });
     return reply;
   });
   const result = await port.search(query, undefined, unchanged);
   assert.equal(result.partial, false);
   assert.equal(result.citations[0].title, 'write_payout_row');
-  assert.deepEqual(reads.map(read => read.request.tools_call.arguments.index_ids), [[indexes[0].id], [indexes[0].id]]);
-  assert.deepEqual(reads.map(read => read.request.tools_call.arguments.project_ids), [[project], [project]]);
+  const selection = { namespace, expected_catalog_revision: revision, index_ids: [indexes[0].id], project_ids: [project] };
+  assert.deepEqual(reads.map(read => read.request.selection), [selection, selection]);
+  assert.deepEqual(reads.map(read => read.request.method.tools_call.arguments.index_ids), [[indexes[0].id], [indexes[0].id]]);
   assert.deepEqual(result.native.map(packet => packet.response), reads.map(read => read.reply));
 });
 
-test('a replaced grant cannot surface a different selection or dispatch a stale follow-up', async () => {
+test('an unrelated project reply cannot surface in the bookmark or dispatch a stale follow-up', async () => {
   let calls = [];
-  const port = browserWorkbenchSearch(async (operation, request) => {
+  const port = browserWorkbenchSearch(projectObservation(describe(), project), async (operation, request) => {
+    calls.push(operation);
+    return ok(operation, respond(operation, request));
+  }, async (id, operation, request) => {
+    assert.equal(id, project);
     calls.push(operation);
     const value = respond(operation, request);
-    if (operation === 'search.call' && request.tools_call.tool === 'find_code') {
-      value.result.structuredContent.selection.selection.scope_identity = 'fe'.repeat(32);
+    if (request.method.tools_call.tool === 'find_code') {
+      value.result.structuredContent.selection.project_ids = ['prj_' + 'fe'.repeat(16)];
     }
     return ok(operation, value);
   });
@@ -57,33 +63,7 @@ test('a replaced grant cannot surface a different selection or dispatch a stale 
   assert.deepEqual(calls, ['catalog.page']);
 });
 
-test('browser record preview fetches titles and an explicit export fetches exactly one snapshot', async () => {
-  const requests = [];
-  const classCode = 'review_note';
-  const rows = [
-    { id: '00'.repeat(15) + '11', class: classCode, title: 'Release review', snapshot: '12'.repeat(32) },
-    { id: '00'.repeat(15) + '13', class: classCode, title: 'Follow-up review', snapshot: '14'.repeat(32) },
-  ];
-  const native = (value) => ok('search.call', { status: 'tool_result', result: { structuredContent: value } });
-  const bundle = '{"items":["selected private record"]}';
-  const client = browserWorkbenchSearch(async (operation, request) => {
-    if (operation !== 'search.call') return ok(operation, respond(operation, request));
-    const invocation = request.tools_call;
-    requests.push(invocation);
-    if (invocation.tool === 'workbench_records_preview') {
-      return native({ scope_identity: scopeIdentity, items: rows });
-    }
-    assert.equal(invocation.tool, 'workbench_record_export');
-    assert.deepEqual(invocation.arguments, { scope_identity: scopeIdentity, id: rows[0].id, class: classCode, snapshot: rows[0].snapshot });
-    return native({ scope_identity: scopeIdentity, id: rows[0].id, class: classCode, snapshot: rows[0].snapshot, bundle });
-  });
-  const preview = await client.recordPreview(indexes[0].id, classCode, unchanged);
-  assert.equal(requests.length, 1);
-  assert.equal(requests[0].tool, 'workbench_records_preview');
-  assert.equal(preview.items.length, 2);
-  assert.ok(!JSON.stringify(preview).includes('selected private record'));
-  await assert.rejects(client.recordExport(preview, { ...preview.items[1] }, unchanged), /scope changed/);
-  assert.equal(requests.length, 1);
-  assert.equal(await client.recordExport(preview, preview.items[0], unchanged), bundle);
-  assert.equal(requests.length, 2);
+test('the browser search port exposes only project search and citation reads', () => {
+  const port = browserWorkbenchSearch(projectObservation(describe(), project));
+  assert.deepEqual(Object.keys(port).sort(), ['open', 'search']);
 });

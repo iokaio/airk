@@ -11,11 +11,6 @@ use serde::{Deserialize, Serialize};
 
 use super::{AdminCode, EventStreamRequest, schema};
 
-pub const WORKBENCH_PAGE_HEADER: &str = "x-airk-workbench-page";
-pub const WORKBENCH_PAGE_BOOTSTRAP_PATH: &str = "/admin/api/v1/workbench/bootstrap";
-pub const WORKBENCH_PAGE_RENEW_PATH: &str = "/admin/api/v1/workbench/renew";
-pub const WORKBENCH_PAGE_LEASE_MS: u64 = 30_000;
-
 /// The legacy shape and its stream contract stay separate.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(untagged)]
@@ -97,54 +92,5 @@ pub enum WorkbenchStreamResync {
     ServiceRestarted,
 }
 
-/// Explicit page open and single-use bind. A pending launch names no agent turn.
-#[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum WorkbenchPageBootstrapRequest {
-    Prepare {},
-    Bind {
-        #[schemars(schema_with = "schema::secret")]
-        bootstrap: String,
-    },
-}
-
-/// The successful Admin envelope's result. Both secrets are response-body only.
-#[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum WorkbenchPageBootstrapResult {
-    Prepared {
-        #[schemars(schema_with = "schema::secret")]
-        bootstrap: String,
-        expires_in_ms: u64,
-    },
-    Bound {
-        #[schemars(schema_with = "schema::secret")]
-        page_credential: String,
-        #[schemars(schema_with = "schema::incarnation")]
-        owner_id: Incarnation,
-        lease_ms: u64,
-    },
-}
-
-#[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(tag = "schema", deny_unknown_fields)]
-pub enum WorkbenchPageRenewRequest {
-    #[serde(rename = "airk.workbench.page-renew/1")]
-    V1 {},
-}
-
-#[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(tag = "schema", deny_unknown_fields)]
-pub enum WorkbenchPageRenewResult {
-    #[serde(rename = "airk.workbench.page-renew/1")]
-    V1 {
-        #[schemars(schema_with = "schema::incarnation")]
-        owner_id: Incarnation,
-        lease_ms: u64,
-    },
-}
-
 #[cfg(test)]
 mod cases;
-#[cfg(test)]
-mod launch_proposal;

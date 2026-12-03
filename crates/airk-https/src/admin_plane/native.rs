@@ -127,12 +127,11 @@ impl AdminPlane {
     fn native_valid(&self, session: &NativeAdminSessionSecret) -> bool {
         self.secrets()
             .sessions
-            .facts(&[session.cookie()], &[session.csrf()], (self.clock)())
-            .is_some_and(|facts| facts.same_instance && facts.token_matches)
+            .native_valid(session.cookie(), session.csrf(), (self.clock)())
     }
 
     /// Only the authenticated owner control endpoint may call this entry.
-    /// It shares the browser plane's session count, expiry and A2 authority.
+    /// The native session count, expiry and A2 authority apply to this slot.
     pub fn native_open(&self, deadline_ns: u64) -> ControlResponse {
         if now().is_none_or(|now| now >= deadline_ns || deadline_ns - now > MAX_DEADLINE_NS) {
             return failure("admin_native_deadline");
@@ -348,7 +347,7 @@ impl AdminPlane {
             selection_reader,
             browser_catalog: None,
             browser_workbench: None,
-            workbench_launcher: None,
+            browser_event_source: None,
             delivery_guard_factory: self.delivery_guard_factory.clone(),
             read_parent: Some(read_context.clone()),
             native_admission: Some(Arc::new(move || {

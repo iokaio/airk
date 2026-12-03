@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// Browser Workbench uses the authenticated Admin I3 port and the same native readers as Admin Search.
-import { call, type CallResult } from './api';
+// Browser Workbench reads use explicit per-request scope for the bookmarked project.
+import { call, callProject, type CallResult } from './api';
+import { projectSelection } from './projectSpace';
+import type { KnownSpace } from './recordBrowser';
 import { browse, parentOf } from './folderPicker';
-import { itemOf, type CatalogHeader } from './catalogRequests';
-import { body, isCatalogId, isDigest, isIncarnation, OPS } from './operations';
+import { itemOf } from './catalogRequests';
+import { body, isCatalogId, OPS } from './operations';
 import { returnedSearchScopeMatches, searchBody, type ReturnedScopeBinding } from './SearchScreen';
 import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCodec';
 import {
@@ -16,7 +18,6 @@ type BrowserPort = typeof call;
 type CheckCurrent = () => void;
 type FolderCandidate = NonNullable<ReturnType<typeof browseChild>>;
 type WorkbenchScope = {
-  header: CatalogHeader;
   indexes: SearchIndex[];
   registered: string[];
   excluded: SearchCoverage[];
@@ -26,7 +27,7 @@ function failure(result: CallResult): string {
   switch (result.kind) {
     case 'failed': return result.envelope.error.code;
     case 'transport': return result.message;
-    case 'no_session': return 'Sign in again to use Workbench.';
+    case 'no_session': return 'The project view has changed.';
     case 'ok': return 'The service returned an unexpected response.';
   }
 }
@@ -36,23 +37,22 @@ function resultOf(result: CallResult) {
   return fields(result.envelope.result);
 }
 
-const itemKinds = { indexes: 'index', projects: 'project', memberships: 'membership', sources: 'source' } as const;
+const itemKinds = { memberships: 'membership', sources: 'source' } as const;
 
-async function catalog(port: BrowserPort, check: CheckCurrent): Promise<WorkbenchScope> {
-  let header: CatalogHeader | undefined;
+async function catalog(port: BrowserPort, project: KnownSpace, check: CheckCurrent): Promise<WorkbenchScope> {
+  const { namespace, revision } = project;
+  if (revision === null) throw Error('The project catalog revision is unavailable.');
   const list = async (kind: keyof typeof itemKinds, indexId?: string) => {
     const rows = [], seen = new Set<string>();
     let after: unknown = null;
     for (let n = 0; n < 128; n++) {
       check();
-      const reply = await port(OPS.catalogPage, body.catalogPage(kind, { indexId }, after, header?.revision ?? null));
+      const reply = await port(OPS.catalogPage, body.catalogPage(kind, kind === 'sources' ? { indexId } : { projectId: project.id }, after, revision));
       check();
-      const page = fields(resultOf(reply).page), namespace = string(page.namespace), revision = Number(page.revision);
-      if (!isIncarnation(namespace) || !Number.isSafeInteger(page.revision) || revision < 0 || !Array.isArray(page.items)
-          || (header && (header.namespace !== namespace || header.revision !== revision))) {
-        throw Error('The index catalog changed or could not be confirmed. Search again.');
+      const page = fields(resultOf(reply).page);
+      if (page.namespace !== namespace || page.revision !== revision || !Array.isArray(page.items)) {
+        throw Error('The index catalog changed. Reload this project and search again.');
       }
-      header = { namespace, revision };
       for (const value of page.items) {
         const item = itemOf(value);
         if (!item || item.kind !== itemKinds[kind]) throw Error('The catalog returned an unexpected item.');
@@ -69,33 +69,41 @@ async function catalog(port: BrowserPort, check: CheckCurrent): Promise<Workbenc
     throw Error('The index catalog exceeded the page limit. Global coverage is unavailable.');
   };
 
-  const definitions = await list('indexes'), sets = await list('projects'), memberships = await list('memberships');
-  const projects = new Set(sets.map(entry => string(entry.id)));
-  const ids = definitions.map(entry => string(entry.id)), registered: string[] = [], indexes: SearchIndex[] = [];
+  const memberships = await list('memberships');
+  const registered = project.members.flatMap(member => member.roots.map(root => root.path)), indexes: SearchIndex[] = [];
   const excluded: SearchCoverage[] = [];
-  if (projects.size !== sets.length || [...projects].some(id => !isCatalogId('prj_', id))
-      || new Set(ids).size !== ids.length || ids.some(id => !isCatalogId('idx_', id))) {
-    throw Error('The service returned invalid index catalog identities.');
-  }
+  if (memberships.some(row => row.project_id !== project.id)) throw Error('The service returned a different project membership.');
 
-  for (const value of definitions) {
-    if (value.tombstone !== false) continue;
-    const indexId = string(value.id), name = string(value.name) || indexId, backing = fields(value.backing);
+  for (const member of project.members) {
+    const indexId = member.id;
+    const exclude = (reason: string) => excluded.push({ indexId, name: member.name, kind: 'Scope', state: 'unqueried', reasons: [reason] });
+    if (member.state === 'unindexed' || !member.roots.length) {
+      exclude(member.state === 'missing' ? 'Index is missing' : 'Source setup incomplete');
+      continue;
+    }
+    check();
+    const reply = await port(OPS.catalogDetail, body.catalogDetail({ kind: 'index', id: indexId }, revision));
+    check();
+    const detail = fields(resultOf(reply).detail), item = itemOf(detail.item);
+    if (detail.namespace !== namespace || detail.revision !== revision || item?.kind !== 'index'
+        || item.value.id !== indexId || item.value.tombstone !== false) {
+      throw Error('The index catalog changed. Reload this project and search again.');
+    }
+    const value = item.value, name = string(value.name) || member.name, backing = fields(value.backing);
     const primaryRoot = absoluteRoot(backing.root), collection = string(backing.collection);
-    if (primaryRoot) registered.push(primaryRoot);
-    const exclude = (reason: string) => excluded.push({ indexId, name, kind: 'Scope', state: 'unqueried', reasons: [reason] });
     if (!primaryRoot || !collection) {
       exclude('Index root could not be verified');
       continue;
     }
-    const memberRows = memberships.filter(member => member.index_id === indexId && projects.has(string(member.project_id))
-      && array(member.scope).length > 0);
+    const memberRows = memberships.filter(row => row.index_id === indexId && array(row.scope).length > 0);
     const roots = new Map<string, SourceFolder>(), aliases = new Set<string>();
     for (const source of await list('sources', indexId)) {
       if (source.enabled !== true) continue;
       const rootId = string(source.id), path = absoluteRoot(source.canonical_path);
+      const observedRoot = member.roots.find(root => root.id === rootId);
+      if (!observedRoot) continue;
       const sourceAliases = array(source.aliases).map(string);
-      if (!isCatalogId('src_', rootId) || source.index_id !== indexId || !path || roots.has(rootId)
+      if (!isCatalogId('src_', rootId) || source.index_id !== indexId || !path || rootKey(path) !== rootKey(observedRoot.path) || roots.has(rootId)
           || typeof source.owner !== 'boolean' || (source.owner && rootKey(path) !== rootKey(primaryRoot))
           || !Array.isArray(source.aliases) || (source.owner && sourceAliases.length > 0)
           || sourceAliases.some(alias => !/^[a-z0-9_-]{1,32}$/.test(alias) || aliases.has(alias))
@@ -103,10 +111,9 @@ async function catalog(port: BrowserPort, check: CheckCurrent): Promise<Workbenc
         throw Error('The service returned an invalid source roster.');
       }
       roots.set(rootId, { path, primary: source.owner, aliases: sourceAliases });
-      registered.push(path);
       sourceAliases.forEach(alias => aliases.add(alias));
     }
-    if (value.source_import !== 'complete' || [...roots.values()].filter(root => root.primary).length !== 1) {
+    if (value.source_import !== 'complete' || roots.size !== member.roots.length) {
       exclude('Source setup incomplete');
       continue;
     }
@@ -127,8 +134,7 @@ async function catalog(port: BrowserPort, check: CheckCurrent): Promise<Workbenc
     if (scope.size > 0) indexes.push({ id: indexId, name, collection, roots, projects: scope });
     else exclude('Index has no readable index set');
   }
-  if (!header) throw Error('The index catalog is unavailable.');
-  return { header, indexes, registered, excluded };
+  return { indexes, registered, excluded };
 }
 
 /** Browse navigation stays inside the server's confirmed folder observation. */
@@ -188,7 +194,7 @@ async function missingFolders(port: BrowserPort, workspace: string, registered: 
   return { missing: [...missing.values()], partial: true };
 }
 
-type Selection = { header: CatalogHeader; indexIds: string[]; projectIds: string[] };
+type Selection = ReturnType<typeof projectSelection>;
 type NativePacket = { operation: string; request: unknown; response: CallResult };
 
 export type WorkbenchSearchResult = {
@@ -202,38 +208,26 @@ export type WorkbenchSearchResult = {
   selection?: Selection;
 };
 
-type RecordPreviewItem = { id: string; title: string; owner: string; status: string; citations: unknown[]; source?: unknown; snapshot: string };
-type RecordPreview = { selection: Selection; identity: string; recordClass: string; items: RecordPreviewItem[] };
-
-export function browserWorkbenchSearch(port: BrowserPort = call) {
+export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = call, scoped: typeof callProject = callProject) {
   let metadata: ReturnType<typeof createBrowserNativeMetadataCodec> | undefined;
 
-  const grant = async (selection: Selection, check: CheckCurrent) => {
-    const { namespace, revision } = selection.header;
-    check();
-    const reply = await port(OPS.searchSelectScope, body.searchSelectScope(namespace, revision, selection.indexIds, selection.projectIds));
-    check();
-    const value = resultOf(reply), identity = string(value.scope_identity);
-    if (value.status !== 'admin_scope_granted' || value.catalog_revision !== revision || !isDigest(identity)) {
-      throw Error('The service did not confirm the search scope.');
-    }
-    return identity;
-  };
-
-  const read = async (binding: ReturnedScopeBinding, tool: string, args: Record<string, unknown>,
+  const read = async (selection: Selection, tool: string, args: Record<string, unknown>,
       check: CheckCurrent, retain: (packet: NativePacket) => void) => {
     check();
     // Explicit subset fields keep singleton reads on the combined owner too.
-    const request = body.searchCall(tool, { ...args, project_ids: binding.projectIds, index_ids: binding.indexIds }, 'full');
-    const reply = await port(OPS.searchCall, request);
+    const method = body.searchCall(tool, { ...args, project_ids: selection.project_ids, index_ids: selection.index_ids }, 'full');
+    const request = { selection, method };
+    const reply = await scoped(project.id, 'search.call', request);
     check();
     if (reply.kind === 'failed') retain({ operation: tool, request, response: reply });
     const original = resultOf(reply);
-    const error = string(fields(searchBody(original).error).code);
+    const raw = searchBody(original), observation = fields(fields(raw.selection).selection);
+    const binding: ReturnedScopeBinding = {
+      scopeIdentity: string(observation.scope_identity), catalogRevision: selection.expected_catalog_revision,
+      indexIds: selection.index_ids, projectIds: selection.project_ids,
+    };
     if (!returnedSearchScopeMatches(original, binding)) {
-      // An interleaved Admin view may replace the session grant. Its reply is
-      // never exposed here, including through the complete-result inspector.
-      throw Error(error || 'The result did not match the admitted search scope. Search again.');
+      throw Error(string(fields(raw.error).code) || 'The result did not match the bookmarked project scope.');
     }
     metadata ??= createBrowserNativeMetadataCodec();
     const verified = await metadata.materializeNativeMetadata(searchBody(original), check);
@@ -242,62 +236,15 @@ export function browserWorkbenchSearch(port: BrowserPort = call) {
     retain({ operation: tool, request, response: reply });
     // Project the original native JSON so that agent pointers and publication
     // references address exactly the bytes delivered by the service.
-    return searchBody(original);
-  };
-
-  const binding = (selection: Selection, scopeIdentity: string): ReturnedScopeBinding => ({
-    scopeIdentity, catalogRevision: selection.header.revision,
-    indexIds: selection.indexIds, projectIds: selection.projectIds,
-  });
-
-  const recordRead = async (tool: string, args: Record<string, unknown>, check: CheckCurrent) => {
-    check();
-    const reply = await port(OPS.searchCall, body.searchCall(tool, args, 'full'));
-    check();
-    return fields(searchBody(resultOf(reply)));
+    return raw;
   };
 
   return {
-    async recordIndexes(check: CheckCurrent) {
-      const found = await catalog(port, check);
-      return found.indexes.map(index => ({ id: index.id, name: index.name }));
-    },
-
-    async recordPreview(index: string, recordClass: string, check: CheckCurrent): Promise<RecordPreview> {
-      const found = await catalog(port, check);
-      if (!found.indexes.some(entry => entry.id === index)) throw Error('The selected index is unavailable.');
-      const selection = { header: found.header, indexIds: [index], projectIds: [] };
-      const identity = await grant(selection, check);
-      const preview = await recordRead('workbench_records_preview', { scope_identity: identity, class: recordClass }, check);
-      if (preview.scope_identity !== identity || !Array.isArray(preview.items)) throw Error('The record preview is unavailable.');
-      const items = preview.items.map(value => {
-        const row = fields(value);
-        const id = string(row.id), snapshot = string(row.snapshot);
-        if (row.class !== recordClass || !isIncarnation(id) || !isDigest(snapshot)) throw Error('The record preview did not match the selection.');
-        return { id, snapshot, title: string(row.title), owner: string(row.decision_owner),
-          status: string(row.status), citations: array(row.citations), source: row.source };
-      });
-      return { selection, identity, recordClass, items };
-    },
-
-    async recordExport(preview: RecordPreview, item: RecordPreviewItem, check: CheckCurrent): Promise<string> {
-      if (!preview.items.includes(item) || await grant(preview.selection, check) !== preview.identity) {
-        throw Error('The record scope changed. Preview the titles again.');
-      }
-      const detail = await recordRead('workbench_record_export', {
-        scope_identity: preview.identity, class: preview.recordClass, snapshot: item.snapshot, id: item.id,
-      }, check);
-      if (detail.id !== item.id || detail.class !== preview.recordClass || detail.snapshot !== item.snapshot
-          || detail.scope_identity !== preview.identity || typeof detail.bundle !== 'string') {
-        throw Error('The record changed or expired. Preview the titles again.');
-      }
-      return detail.bundle;
-    },
-
     async search(query: string, workspace: string | undefined, check: CheckCurrent): Promise<WorkbenchSearchResult> {
-      const scope = await catalog(port, check);
+      const scope = await catalog(port, project, check);
       const result: WorkbenchSearchResult = {
-        query, citations: [], coverage: [...scope.excluded], missing: [], native: [], notices: [], partial: scope.excluded.length > 0,
+        query, citations: [], coverage: [...scope.excluded], missing: [], native: [], notices: [],
+        partial: project.state === 'partial' || project.truncated || scope.excluded.length > 0,
       };
       if (workspace) {
         try {
@@ -316,25 +263,7 @@ export function browserWorkbenchSearch(port: BrowserPort = call) {
         result.partial = true;
         return result;
       }
-      const selection = {
-        header: scope.header,
-        indexIds: scope.indexes.map(index => index.id).sort(),
-        projectIds: [...new Set(scope.indexes.flatMap(index => [...index.projects.keys()]))].sort(),
-      };
-      if (selection.indexIds.length > 32 || selection.projectIds.length > 32) {
-        result.notices.push('The library exceeds the native limit of 32 indexes or index sets per search. Choose a smaller scope in Admin Search.');
-        result.partial = true;
-        return result;
-      }
-      let admitted: ReturnedScopeBinding;
-      try {
-        admitted = binding(selection, await grant(selection, check));
-      } catch (error) {
-        check();
-        result.notices.push(error instanceof Error ? error.message : 'The index scope is unavailable.');
-        result.partial = true;
-        return result;
-      }
+      const selection = projectSelection(project, scope.indexes.map(index => index.id).sort());
       result.selection = selection;
       const slices = [
         { label: 'Code', tool: 'find_code', args: { query, limit: 32, max_bytes: 65536, detail: true }, project: projectCode },
@@ -342,7 +271,7 @@ export function browserWorkbenchSearch(port: BrowserPort = call) {
       ] as const;
       for (const slice of slices) {
         try {
-          const raw = await read(admitted, slice.tool, slice.args, check, packet => result.native.push(packet));
+          const raw = await read(selection, slice.tool, slice.args, check, packet => result.native.push(packet));
           const projected = slice.project(raw, scope.indexes);
           result.citations.push(...projected.citations);
           result.coverage.push(...projected.coverage);
@@ -362,10 +291,9 @@ export function browserWorkbenchSearch(port: BrowserPort = call) {
 
     async open(result: WorkbenchSearchResult, citation: SearchCitation, check: CheckCurrent) {
       if (!result.selection || !result.citations.includes(citation)) throw Error('Search again to open this citation.');
-      const identity = await grant(result.selection, check);
-      const admitted = { ...binding(result.selection, identity), indexIds: [citation.indexId], projectIds: citation.projects };
+      const selection = projectSelection(project, [citation.indexId]);
       let native: NativePacket | undefined;
-      const raw = await read(admitted, 'read_file', {
+      const raw = await read(selection, 'read_file', {
         path: citation.path, revision: citation.revision, start_line: citation.range.start, end_line: citation.range.end,
         follow_moves: false, max_bytes: 8192, ...(citation.hash ? { known_hash: citation.hash } : {}),
       }, check, packet => { native = packet; });

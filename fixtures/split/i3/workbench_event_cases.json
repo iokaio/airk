@@ -1,38 +1,4 @@
 {
-  "bootstrap": {
-    "bind": {
-      "bootstrap": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-      "kind": "bind"
-    },
-    "bound": {
-      "kind": "bound",
-      "lease_ms": 30000,
-      "owner_id": "01010101010101010101010101010101",
-      "page_credential": "QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ"
-    },
-    "effects": {
-      "child_starts": 0,
-      "new_turns": 0,
-      "permission_relays": 0,
-      "vendor_resumes": 0,
-      "vendor_sends": 0
-    },
-    "header": "x-airk-workbench-page",
-    "path": "/admin/api/v1/workbench/bootstrap",
-    "prepare": {
-      "kind": "prepare"
-    },
-    "prepared": {
-      "bootstrap": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-      "expires_in_ms": 30000,
-      "kind": "prepared"
-    },
-    "second_redemption_http": {
-      "code": "admin_session_invalid",
-      "status": 401
-    },
-    "synthetic_secrets_in_urls_or_logs": false
-  },
   "cases": [
     {
       "expected": {
@@ -203,10 +169,6 @@
     },
     {
       "expected": {
-        "credential_reuse_http": {
-          "code": "admin_session_invalid",
-          "status": 401
-        },
         "discarded_count": 2,
         "effects": {
           "child_starts": 0,
@@ -218,7 +180,7 @@
         "lines": [
           {
             "kind": "resync",
-            "reason": "session_ended"
+            "reason": "owner_ended"
           },
           {
             "kind": "closing"
@@ -227,7 +189,7 @@
       },
       "input": {
         "can_write_final_lines": true,
-        "logout": true,
+        "helper_exited": true,
         "queued_sequences": [
           2,
           3
@@ -242,14 +204,10 @@
           }
         }
       },
-      "name": "logout_purges_unemitted_private_lines_before_terminal_control"
+      "name": "helper_exit_purges_unemitted_private_lines_before_terminal_control"
     },
     {
       "expected": {
-        "credential_reuse_http": {
-          "code": "admin_session_invalid",
-          "status": 401
-        },
         "effects": {
           "child_starts": 0,
           "new_turns": 0,
@@ -266,10 +224,20 @@
             "kind": "closing"
           }
         ],
-        "old_owner_terminal_inferred": false
+        "old_owner_terminal_inferred": false,
+        "resume_lines": [
+          {
+            "kind": "resync",
+            "reason": "cursor_unavailable"
+          },
+          {
+            "kind": "closing"
+          }
+        ]
       },
       "input": {
         "old_stream_can_write_final_lines": true,
+        "replacement_helper_connected": true,
         "request": {
           "workbench": {
             "cursor": "00000000000000000000000000000002",
@@ -282,7 +250,7 @@
         },
         "service_generation_changed": true
       },
-      "name": "service_replacement_ends_old_delivery_and_refuses_old_page"
+      "name": "service_replacement_ends_old_delivery_and_refuses_old_cursor"
     },
     {
       "expected": {
@@ -482,7 +450,7 @@
           6,
           7
         ],
-        "same_live_page": true
+        "same_helper_generation": true
       },
       "name": "reconnect_at_last_complete_cursor_only_observes"
     },
@@ -959,10 +927,15 @@
             "kind": "event"
           }
         ],
-        "old_owner_http": {
-          "code": "admin_session_invalid",
-          "status": 401
-        },
+        "old_owner_lines": [
+          {
+            "kind": "resync",
+            "reason": "cursor_unavailable"
+          },
+          {
+            "kind": "closing"
+          }
+        ],
         "old_turn_events": []
       },
       "input": {
@@ -1008,54 +981,21 @@
     }
   ],
   "limits": {
-    "cursor_positions_per_session": 256,
+    "cursor_positions_per_space": 256,
     "native_page": 32,
-    "per_session": 2,
+    "per_space": 2,
     "poll_ms": 1000,
     "queued_bytes": 1048576,
     "queued_lines": 256,
     "service": 16,
     "stream_seconds": 120
   },
-  "renewal": {
-    "effects": {
-      "child_starts": 0,
-      "new_turns": 0,
-      "permission_relays": 0,
-      "vendor_resumes": 0,
-      "vendor_sends": 0
-    },
-    "event_read_renews_page": false,
-    "invalid_bodies": [
-      {
-        "id": "01010101010101010101010101010101",
-        "request": {
-          "renew_owner": {}
-        }
-      },
-      {
-        "schema": "airk.workbench.page-renew/1",
-        "window_lease": "01010101010101010101010101010101"
-      },
-      {
-        "schema": "airk.workbench.page-renew/2"
-      }
-    ],
-    "path": "/admin/api/v1/workbench/renew",
-    "renews_admin_idle": false,
-    "renews_another_owner": false,
-    "request": {
-      "schema": "airk.workbench.page-renew/1"
-    },
-    "result": {
-      "lease_ms": 30000,
-      "owner_id": "01010101010101010101010101010101",
-      "schema": "airk.workbench.page-renew/1"
-    },
-    "w1_in_place_of_page_proof": {
-      "code": "admin_session_invalid",
-      "status": 401
-    }
-  },
+  "removed_routes": [
+    "/admin/launch",
+    "/admin/api/v1/session",
+    "/admin/api/v1/session/logout",
+    "/admin/api/v1/workbench/bootstrap",
+    "/admin/api/v1/workbench/renew"
+  ],
   "schema": "airk.workbench.event-delivery.cases/1"
 }

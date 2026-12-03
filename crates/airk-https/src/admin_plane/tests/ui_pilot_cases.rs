@@ -13,7 +13,7 @@ async fn ui_pilot_i3_semantic_cases() {
         let response: ControlResponse =
             serde_json::from_value(case["native_response"].clone()).unwrap();
         let (plane, sent, _) = scripted_plane(vec![Some(response)]);
-        let (cookie, csrf) = sign_in(&plane).await;
+        let (cookie, csrf) = private_slot(&plane);
         let (status, body) = envelope(
             &plane,
             api_call(
@@ -81,7 +81,7 @@ async fn ui_pilot_i3_semantic_cases() {
             json!(sentinel)
         };
         let (plane, sent, _) = scripted_plane(vec![]);
-        let (cookie, csrf) = sign_in(&plane).await;
+        let (cookie, csrf) = private_slot(&plane);
         let operation = case["request"]["admin_operation"].as_str().unwrap();
         let (status, body) = envelope(
             &plane,

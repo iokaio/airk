@@ -4,7 +4,6 @@ use crate::identity::{Incarnation, Sha256Digest};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-pub use crate::native_admin::AdminLaunchSecret;
 pub use crate::scope_records::ScopedReadRef;
 
 pub use crate::service_records::{
@@ -716,15 +715,8 @@ pub enum ControlMethod {
     ExplorerHandoff {
         handoff_id: Incarnation,
     },
-    /// A1 (contracts §2.7): a single-use admin launch code for this
-    /// service's `/admin` plane. Owner pipe only: never relayed by a session
-    /// and never over HTTP. A struct variant, so an unknown field is refused.
-    AdminLaunchCode {},
-    /// A2 (contracts §2.7, §4.6; U77): the admin session's read grant over
-    /// existing indexes, the W4 selection without a lease. Served only by
-    /// the service's admin plane, which binds the grant to the calling
-    /// session and service instance in memory; the pipe has no admin
-    /// session and refuses it (`admin_session_required`).
+    /// A checked read grant for a private native Admin slot. The browser
+    /// uses explicit project selections on scoped calls.
     AdminScopeGrant {
         selection: WindowScopeSelection,
     },
@@ -740,7 +732,19 @@ impl ControlMethod {
         // The console never receives an evidence bearer credential. Evidence
         // brokerage remains on the dedicated scoped read transports.
         match method {
-            Self::Arbiter { .. } | Self::ArbiterDeviceRead { .. } | Self::ArbiterApplication { .. } | Self::ArbiterNextRead { .. } | Self::ArbiterContextAction { .. } | Self::ArbiterFocusApplication { .. } | Self::ArbiterFocusRank { .. } | Self::ArbiterResidentFocusRank { .. } | Self::ArbiterCardModel { .. } | Self::ArbiterScoreCards { .. } | Self::ArbiterFocusBatch { .. } | Self::ArbiterImport { .. } | Self::ArbiterImportDevice { .. } => {
+            Self::Arbiter { .. }
+            | Self::ArbiterDeviceRead { .. }
+            | Self::ArbiterApplication { .. }
+            | Self::ArbiterNextRead { .. }
+            | Self::ArbiterContextAction { .. }
+            | Self::ArbiterFocusApplication { .. }
+            | Self::ArbiterFocusRank { .. }
+            | Self::ArbiterResidentFocusRank { .. }
+            | Self::ArbiterCardModel { .. }
+            | Self::ArbiterScoreCards { .. }
+            | Self::ArbiterFocusBatch { .. }
+            | Self::ArbiterImport { .. }
+            | Self::ArbiterImportDevice { .. } => {
                 return Some("console_private_setup_forbidden");
             }
             Self::Connect { .. } => {
@@ -755,9 +759,7 @@ impl ControlMethod {
             | Self::PrepareUpgradeCheckpoint { .. }
             | Self::ObserveUpgradeCheckpoint { .. }
             | Self::UpgradeRecoveryProbe { .. }
-            | Self::ReleaseUpgradeAdmission { .. }
-            // A1 is owner pipe only (contracts §2.7, §3.8).
-            | Self::AdminLaunchCode {} => {
+            | Self::ReleaseUpgradeAdmission { .. } => {
                 return Some("console_private_setup_forbidden");
             }
             // M2 is an `airkctl` read (split step 3a.1); the retiring console relay
@@ -1852,13 +1854,6 @@ pub enum ControlResponse {
         explicitly_stopped: bool,
         pending: Option<crate::service_lifecycle::LifecycleRecord>,
     },
-    /// A1: the launch code (this reply only), the listener's port and the
-    /// code's remaining lifetime.
-    AdminLaunchCode {
-        code: AdminLaunchSecret,
-        port: u16,
-        expires_in_ms: u64,
-    },
     /// A2: the admin grant's identity, catalog revision and the calling
     /// session's current expiry (the grant ends with the session).
     AdminScopeGranted {
@@ -1876,7 +1871,6 @@ impl ControlResponse {
             self,
             Self::Connection { .. }
                 | Self::WindowOpened { .. }
-                | Self::AdminLaunchCode { .. }
                 | Self::WorkbenchHelperRegistered { .. }
                 | Self::AdminNativeOpened { .. }
                 | Self::AdminNativeChunk { .. }

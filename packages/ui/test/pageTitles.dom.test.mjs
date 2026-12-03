@@ -13,8 +13,8 @@ const root=fileURLToPath(new URL('../../../',import.meta.url));
 test('all twelve Admin destinations expose their exact independent rail label as one visible page heading',
  {skip:browserAvailable?false:'Chromium unavailable.'},async t=>{
  const bundle=await build({stdin:{resolveDir:`${root}/packages/admin/src`,sourcefile:'page-titles-observation.tsx',contents:`
-  import {h,render} from 'preact';import {App} from './app';import {restoreSession} from './session';
-  sessionStorage.setItem('airk-admin-csrf:'+ 'c'.repeat(32),'synthetic-title-view-only');restoreSession();
+  import {h,render} from 'preact';import {App} from './app';import {adoptBrowserSpace} from './session';
+  adoptBrowserSpace('service','c'.repeat(32));
   window.fetch=()=>new Promise(()=>{});render(h(App,{initialGate:{kind:'none'}}),document.body);
  `},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',jsxImportSource:'preact'});
  const server=createServer((_request,response)=>{response.setHeader('Content-Type','text/html');response.end('<!doctype html><title>Isolated title view test</title><body></body>');});

@@ -1,30 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
-// Entry point for both /admin/ and /admin/launch (one document, review M1).
 import { render } from 'preact';
-import { App, type Gate } from './app';
-import { exchange, restoreSession, takeLaunchCode } from './session';
+import { App } from './app';
+import { BrowserProjectPage } from './BrowserProjectPage';
+import { browserPath, parseBrowserPath, PICKER } from './browserRoutes';
+import { observeBrowserHealth, observedInstance } from './api';
+import { adoptBrowserSpace } from './session';
 
 async function start(): Promise<void> {
-  // Before any other action: read and clear `#c=` (review M1, I3).
-  const code = takeLaunchCode();
-  let gate: Gate = { kind: 'none' };
-  if (code !== null) {
-    const outcome = await exchange(code);
-    if (outcome.kind === 'failed') gate = { kind: 'exchange_failed', response: outcome.response };
-  } else {
-    // Same tab reload only; a new tab has no token and makes no data call.
-    restoreSession();
-  }
   const root = document.getElementById('app');
   if (root === null) return;
+  const { pathname, hash, search } = window.location;
+  // The root redirect carries the old fragment to the project picker.
+  const legacyHelp = hash === '#help' && (pathname === '/admin' || pathname === '/admin/' || pathname === PICKER);
+  const path = legacyHelp ? browserPath({ space: 'service', area: 'manage', view: 'help' }) : pathname;
+  const route = parseBrowserPath(path);
+  if (!route) {
+    render(<div class="gate"><h1>Choose a project space</h1><a href={PICKER}>Open project picker</a></div>, root);
+    return;
+  }
+  if (hash || search) window.history.replaceState(null, '', path);
   root.className = '';
   root.replaceChildren();
-  render(<App initialGate={gate} />, root);
+  document.title = route.area === 'workbench' ? 'AIRK Workbench' : 'AIRK Admin';
+  if (route.space === 'service' && route.area === 'manage') {
+    const instance = route.view === 'help' ? null : observedInstance(await observeBrowserHealth());
+    adoptBrowserSpace(route.space, instance);
+    render(<App initialGate={{ kind: 'none' }} browserView={route.view} />, root);
+  } else {
+    adoptBrowserSpace(route.space, null);
+    render(<BrowserProjectPage route={route} />, root);
+  }
 }
 
 void start().catch(() => {
   const root = document.getElementById('app');
   if (root === null) return;
   root.className = 'gate';
-  root.textContent = 'AIRK Admin could not start. Run airkctl admin open to open a fresh session.';
+  render(<div><h1>AIRK Admin</h1><p>Could not open this page. Reload it or choose a project space.</p>
+    <a href={PICKER}>Open project picker</a></div>, root);
 });

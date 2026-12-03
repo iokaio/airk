@@ -3332,10 +3332,7 @@
   {
    "target": "/admin/launch",
    "expect": {
-    "match": "route",
-    "route": {
-     "kind": "launch"
-    }
+    "match": "not_found"
    }
   },
   {
@@ -3371,19 +3368,13 @@
   {
    "target": "/admin/api/v1/session",
    "expect": {
-    "match": "route",
-    "route": {
-     "kind": "exchange"
-    }
+    "match": "not_found"
    }
   },
   {
    "target": "/admin/api/v1/session/logout",
    "expect": {
-    "match": "route",
-    "route": {
-     "kind": "logout"
-    }
+    "match": "not_found"
    }
   },
   {
@@ -3428,19 +3419,13 @@
   {
    "target": "/admin/api/v1/workbench/bootstrap",
    "expect": {
-    "match": "route",
-    "route": {
-     "kind": "workbench_bootstrap"
-    }
+    "match": "not_found"
    }
   },
   {
    "target": "/admin/api/v1/workbench/renew",
    "expect": {
-    "match": "route",
-    "route": {
-     "kind": "workbench_renew"
-    }
+    "match": "not_found"
    }
   },
   {

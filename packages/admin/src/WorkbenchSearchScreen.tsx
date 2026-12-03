@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
-import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCitation } from '../../ui/src/workbench/search';
 import { FolderPicker } from './folderPicker';
 import { PageVisible } from './pageVisibility';
 import { currentSession } from './session';
+import type { KnownSpace } from './recordBrowser';
 import { browseWorkbenchFolders, browserWorkbenchSearch, type WorkbenchSearchResult } from './workbenchSearch';
-
 import { WorkbenchRecordTransfer } from './WorkbenchRecordTransfer';
 
 type Activity = 'Search' | 'Context' | 'Brief' | 'Records';
@@ -21,6 +21,7 @@ type Viewer = {
 };
 
 export function WorkbenchSearchScreen(props: {
+  project: KnownSpace;
   onIndexFolder(path: string): void;
   onIndexLibrary(): void;
 }): JSX.Element {
@@ -41,8 +42,14 @@ export function WorkbenchSearchScreen(props: {
   const visible = useContext(PageVisible);
   const active = useRef(visible);
   active.current = visible;
-  const [port] = useState(() => browserWorkbenchSearch());
+  const port = useMemo(() => browserWorkbenchSearch(props.project), [props.project]);
   const current = (ticket: number) => active.current && ticket === serial.current && session.current === currentSession();
+  useLayoutEffect(() => {
+    serial.current++;
+    setViewer(undefined);
+    setBusy(false);
+    setResult(undefined);
+  }, [props.project]);
 
   useLayoutEffect(() => {
     if (!visible) {
@@ -159,7 +166,7 @@ export function WorkbenchSearchScreen(props: {
     </div>
     {activity === 'Search' ? <>
       <form class="wb-form" onSubmit={event => { event.preventDefault(); void search(); }}>
-        <label for="wb-query">Search across indexes</label>
+        <label for="wb-query">Search project indexes</label>
         <div class="wb-search-input">
           <input id="wb-query" ref={input} type="search" autocomplete="off" value={query}
             onInput={event => setQuery(event.currentTarget.value)} />
@@ -238,7 +245,7 @@ export function WorkbenchSearchScreen(props: {
         <pre>{JSON.stringify(result.native, null, 2)}</pre>
       </details> : null}
     </section> : null}
-    {activity === 'Records' && visible ? <WorkbenchRecordTransfer port={port} /> : null}
+    {activity === 'Records' && visible ? <WorkbenchRecordTransfer /> : null}
     {activity === 'Brief' || activity === 'Context' ? <section aria-label={activity}>
       <h2>{activity === 'Brief' ? 'Pinned to brief' : 'Selected context'}</h2>
       {kept[activity].length ? <ul class="wb-citations">{kept[activity].map(card)}</ul>

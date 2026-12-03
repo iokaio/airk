@@ -244,20 +244,20 @@ def path_cases():
     other = {"match": "not_admin"}
     yield path("/admin", route(REDIRECT))
     yield path("/admin/", route(SHELL))
-    yield path("/admin/launch", route(LAUNCH))
+    yield path("/admin/launch", gone)
     yield path("/admin/assets/app.3f2a9c.js", route({"kind": "asset", "name": "app.3f2a9c.js"}))
     yield path("/admin/assets/inter-latin_400.woff2", route({"kind": "asset", "name": "inter-latin_400.woff2"}))
     yield path("/admin/assets/" + "a" * 128, route({"kind": "asset", "name": "a" * 128}))
-    yield path("/admin/api/v1/session", route(EXCHANGE))
-    yield path("/admin/api/v1/session/logout", route(LOGOUT))
+    yield path("/admin/api/v1/session", gone)
+    yield path("/admin/api/v1/session/logout", gone)
     yield path("/admin/api/v1/call/storage.purge", route({"kind": "call", "operation": "storage.purge"}))
     yield path("/admin/api/v1/call/catalog.index_setup_draft",
                route({"kind": "call", "operation": "catalog.index_setup_draft"}))
     yield path("/admin/api/v1/call/" + "a" * 30 + "." + "b" * 33, route({"kind": "call",
                                                                        "operation": "a" * 30 + "." + "b" * 33}))
     yield path("/admin/api/v1/events", route(EVENTS))
-    yield path("/admin/api/v1/workbench/bootstrap", route(WORKBENCH_BOOTSTRAP))
-    yield path("/admin/api/v1/workbench/renew", route(WORKBENCH_RENEW))
+    yield path("/admin/api/v1/workbench/bootstrap", gone)
+    yield path("/admin/api/v1/workbench/renew", gone)
     yield path("/admin/api/v1/workbench/bootstrap#synthetic", gone)
     yield path("/admin/api/v1/workbench/bootstrap/", gone)
     yield path("/admin/api/v1/workbench/renew?credential=synthetic", gone)
@@ -590,7 +590,7 @@ def row(operation, method, plane, surfaces, effect, idempotency, conformance):
     if set(surfaces) & {"pipe", "airkctl", "session"}:
         authorization.append("owner_pipe")
     if "admin" in surfaces:
-        authorization.append("admin_session_csrf")
+        authorization.append("admin_local")
     value = {"operation": operation, "method": method, "plane": plane, "surfaces": surfaces,
              "authorization": authorization, "effect": effect, "idempotency": idempotency,
              "conformance": conformance}
@@ -776,10 +776,10 @@ def invalid_tables():
     yield bad("no_surface", "surfaces", {**good, "surfaces": []})
     yield bad("surface_twice", "surfaces", {**good, "surfaces": ["pipe", "pipe", "airkctl", "admin"]})
     yield bad("authorization_twice", "duplicate_entry",
-              {**good, "authorization": ["owner_pipe", "owner_pipe", "admin_session_csrf"]})
+              {**good, "authorization": ["owner_pipe", "owner_pipe", "admin_local"]})
     yield bad("admin_without_csrf_rule", "authorization_admin", {**good, "authorization": ["owner_pipe"]})
     yield bad("csrf_rule_without_admin", "authorization_admin", {**good, "surfaces": ["pipe", "airkctl"]})
-    yield bad("pipe_without_owner_rule", "authorization_owner_pipe", {**good, "authorization": ["admin_session_csrf"]})
+    yield bad("pipe_without_owner_rule", "authorization_owner_pipe", {**good, "authorization": ["admin_local"]})
     yield bad("read_with_request_key", "effect_idempotency", {**read, "idempotency": "request_key"})
     yield bad("mutation_with_read_idempotency", "effect_idempotency", {**good, "idempotency": "read"})
     yield bad("destructive_without_digest", "effect_idempotency", {**good, "effect": "destructive"})
@@ -817,7 +817,7 @@ def operations_document():
         "generator": GENERATOR,
         "status": "Reviewed table (C5, amended by U98 on 12 November 2026). admin_plane/CONTRACT.md lists the rows the service serves and the rows it refuses.",
         "enumerations": {"plane": ["management", "evidence"], "surface": ["pipe", "airkctl", "session", "admin"],
-                         "authorization": ["owner_pipe", "window_lease", "admin_session_csrf"],
+                         "authorization": ["owner_pipe", "window_lease", "admin_local"],
                          "effect": ["read", "mutation", "destructive"],
                          "idempotency": ["read", "request_key", "operation_digest", "natural"],
                          "conformance": ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9"],

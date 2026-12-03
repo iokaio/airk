@@ -207,7 +207,7 @@ Commands:
   hook           The hook adapter a client runs for one event (`airk.agent.hook/1`): reads the client's event on stdin, sends an observation to the service and exits 0 without output
   agents         Agent configuration: endpoint, manual, list, connect, repair and remove; agents need no token (U110)
   scope          Workspace default scopes agents read when a call names no index or index set (U110)
-  admin          AIRK Admin in the browser: open it, or print a single-use sign-in URL
+  admin          Open AIRK Admin in the browser or print its local bookmark
   explorer       Offline Explorer drafts, validation and templates; results go to a new --output-file
   settings       Read one project setting view; read-only
   configure      Apply a guarded project configuration draft from --file or --stdin (JSON with an "operation")
@@ -277,13 +277,13 @@ Options:
 ## airkctl admin
 
 ```text
-AIRK Admin in the browser: open it, or print a single-use sign-in URL
+Open AIRK Admin in the browser or print its local bookmark
 
 Usage: airkctl admin [OPTIONS] <COMMAND>
 
 Commands:
-  open  Open AIRK Admin in this computer's default browser, signed in
-  url   Print a single-use AIRK Admin sign-in URL (valid 60 seconds) for manual use
+  open  Open AIRK Admin in this computer's default browser
+  url   Print the local AIRK Admin bookmark
 
 Options:
       --output <OUTPUT>
@@ -316,9 +316,9 @@ Options:
 ## airkctl admin open
 
 ```text
-Open AIRK Admin in this computer's default browser, signed in.
+Open AIRK Admin in this computer's default browser.
 
-Needs a local graphical session (refused over SSH). The single-use sign-in link goes through an owner-only file, never a command line.
+Needs a local graphical session (refused over SSH).
 
 Usage: airkctl admin open [OPTIONS]
 
@@ -341,7 +341,7 @@ Options:
           The AIRK service's control directory
 
       --for-folder <FOR_FOLDER>
-          Index library: prefill a new index for this folder
+          Open the index library from a folder action
 
       --service-project <SERVICE_PROJECT>
           A registered project binding
@@ -352,13 +352,13 @@ Options:
           [default: .]
 
       --show-index <SHOW_INDEX>
-          Index library: show this index (`idx_…`)
+          Open the index library from an index action
 
       --data-dir <DATA_DIR>
           The project's data folder (default: the installation's data location)
 
       --show-set <SHOW_SET>
-          Index library: show this index set (`prj_…`)
+          Open this project space (`prj_…`)
 
       --collection <COLLECTION>
           [default: default]
@@ -370,9 +370,7 @@ Options:
 ## airkctl admin url
 
 ```text
-Print a single-use AIRK Admin sign-in URL (valid 60 seconds) for manual use.
-
-The URL is a secret: open it only in your own browser and never paste it into a page.
+Print the local AIRK Admin bookmark
 
 Usage: airkctl admin url [OPTIONS]
 
@@ -395,7 +393,7 @@ Options:
           The AIRK service's control directory
 
       --for-folder <FOR_FOLDER>
-          Index library: prefill a new index for this folder
+          Open the index library from a folder action
 
       --service-project <SERVICE_PROJECT>
           A registered project binding
@@ -406,19 +404,19 @@ Options:
           [default: .]
 
       --show-index <SHOW_INDEX>
-          Index library: show this index (`idx_…`)
+          Open the index library from an index action
 
       --data-dir <DATA_DIR>
           The project's data folder (default: the installation's data location)
 
       --show-set <SHOW_SET>
-          Index library: show this index set (`prj_…`)
+          Open this project space (`prj_…`)
 
       --collection <COLLECTION>
           [default: default]
 
   -h, --help
-          Print help (see a summary with '-h')
+          Print help
 ```
 
 ## airkctl agents

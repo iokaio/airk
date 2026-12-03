@@ -167,6 +167,13 @@ fn accepted_name(request: &LocalRequest<'_>) -> Option<&'static str> {
 }
 
 /// Shared browser admission for both the scoped routes and retained predecessors.
+fn json_content_type(values: &[String]) -> bool {
+    matches!(values, [only] if only
+        .split(';')
+        .next()
+        .is_some_and(|essence| essence.trim().eq_ignore_ascii_case("application/json")))
+}
+
 pub fn admit_transport(request: &LocalRequest<'_>, api: Option<bool>) -> Result<(), AdminCode> {
     if !request.origin_form || !request.loopback_connection {
         return Err(AdminCode::AdminHostRefused);
@@ -194,7 +201,7 @@ pub fn admit_transport(request: &LocalRequest<'_>, api: Option<bool>) -> Result<
         return Err(AdminCode::AdminPeerRefused);
     }
     if api {
-        if !super::json_content_type(request.content_type) {
+        if !json_content_type(request.content_type) {
             return Err(AdminCode::AdminMalformedRequest);
         }
         if request

@@ -15,7 +15,7 @@ export type AcknowledgedMutationCall = {
  * Codes the admin plane itself produces. Native refusals keep their own
  * code with class `refused`.
  */
-export type AdminCode = "admin_host_refused" | "admin_origin_refused" | "admin_fetch_metadata_refused" | "admin_bearer_refused" | "admin_not_found" | "admin_operation_unknown" | "admin_method_not_allowed" | "admin_upgrade_refused" | "admin_malformed_request" | "admin_request_too_large" | "admin_stream_limit" | "admin_exchange_rate_limited" | "admin_internal" | "not_yet_served" | "service_draining" | "admin_peer_refused" | "admin_preflight_refused" | "admin_session_invalid" | "admin_launch_code_invalid" | "upgrade_in_progress" | "cookie_on_bearer_plane" | "admin_review_unknown" | "admin_review_capacity" | "admin_confirmation_mismatch";
+export type AdminCode = "admin_host_refused" | "admin_origin_refused" | "admin_bearer_refused" | "admin_not_found" | "admin_operation_unknown" | "admin_method_not_allowed" | "admin_upgrade_refused" | "admin_malformed_request" | "admin_request_too_large" | "admin_stream_limit" | "admin_internal" | "not_yet_served" | "service_draining" | "admin_peer_refused" | "admin_preflight_refused" | "admin_session_invalid" | "upgrade_in_progress" | "cookie_on_bearer_plane" | "admin_review_unknown" | "admin_review_capacity" | "admin_confirmation_mismatch";
 
 /**
  * The legacy shape and its stream contract stay separate.
@@ -86,7 +86,7 @@ export type AgentMemberEvidence = {
 
 export type AgentSourceState = "current" | "moved" | "unchecked" | "indexed_only";
 
-export type Authorization = "owner_pipe" | "window_lease" | "admin_session_csrf";
+export type Authorization = "owner_pipe" | "window_lease" | "admin_local";
 
 export type BlockReason = "stale_preview" | "invalid_draft" | "oversized_pins" | "request_too_large";
 
@@ -215,24 +215,6 @@ export type EvidenceEdit = "original" | {
 export type ExcerptLines = {
     first: number;
     last: number;
-};
-
-/**
- * `POST /admin/api/v1/session` body. `Debug` redacts the code.
- */
-export type ExchangeRequest = {
-    code: string;
-};
-
-/**
- * The `result` of a successful exchange. The token is returned only here
- * and kept in page memory (M1). `Debug` redacts it.
- */
-export type ExchangeResponse = {
-    absolute_expires_in_ms: number;
-    csrf: string;
-    idle_expires_in_ms: number;
-    service_instance: string;
 };
 
 export type FailureEnvelope = {
@@ -681,7 +663,7 @@ export type WindowScopeSelection = {
     project_ids: Array<string>;
 };
 
-export type WorkReadClass = "decision" | "brief" | "review_note" | "selected_evidence";
+export type WorkReadClass = "decision" | "brief" | "review_note" | "selected_evidence" | "change_report" | "activity";
 
 export type WorkReadRef = {
     class: WorkReadClass;
@@ -779,40 +761,6 @@ export type WorkbenchOwnerEvent = {
     child: WorkbenchChildSnapshot;
     cursor: WorkbenchTurnCursor;
     kind: "child";
-};
-
-/**
- * Explicit page open and single-use bind. A pending launch names no agent turn.
- */
-export type WorkbenchPageBootstrapRequest = {
-    kind: "prepare";
-} | {
-    bootstrap: string;
-    kind: "bind";
-};
-
-/**
- * The successful Admin envelope's result. Both secrets are response-body only.
- */
-export type WorkbenchPageBootstrapResult = {
-    bootstrap: string;
-    expires_in_ms: number;
-    kind: "prepared";
-} | {
-    kind: "bound";
-    lease_ms: number;
-    owner_id: string;
-    page_credential: string;
-};
-
-export type WorkbenchPageRenewRequest = {
-    schema: "airk.workbench.page-renew/1";
-};
-
-export type WorkbenchPageRenewResult = {
-    lease_ms: number;
-    owner_id: string;
-    schema: "airk.workbench.page-renew/1";
 };
 
 export type WorkbenchPermissionOption = {

@@ -41,17 +41,9 @@ fn page(first: u64, count: u64, more: bool) -> ControlResponse {
     }
 }
 
-async fn open(plane: &AdminPlane, cookie: &str, csrf: &str, body: Value) -> HttpResponse {
-    let mut request = api_call(cookie, csrf, "events", &body.to_string());
-    *request.uri_mut() = "/admin/api/v1/events".parse().unwrap();
-    plane
-        .handle(
-            request,
-            Some(ConnectionPeer::proven(PeerProof::SameUser)),
-            PORT,
-            false,
-        )
-        .await
+async fn open(plane: &AdminPlane, slot: &str, _proof: &str, body: Value) -> HttpResponse {
+    let request = serde_json::from_value(body).unwrap();
+    events::open(plane, slot, request).unwrap_or_else(refusal)
 }
 
 async fn frame(response: &mut HttpResponse) -> Value {
@@ -64,51 +56,30 @@ async fn frame(response: &mut HttpResponse) -> Value {
 }
 
 #[tokio::test]
-async fn reserved_workbench_events_cannot_dispatch_native_reads() {
-    let (plane, sent, _) = r04_recovery_plane(vec![]);
-    let (cookie, csrf) = sign_in(&plane).await;
-    let scope = json!({"kind":"turn","conversation_id":"01".repeat(16),"click_id":"02".repeat(16)});
-    let mut malformed = open(
-        &plane,
-        &cookie,
-        &csrf,
-        json!({"workbench":{"scope":scope,"cursor":"03".repeat(16),"start_at":"current"}}),
-    )
-    .await;
-    assert_eq!(malformed.status(), 400);
-    assert_eq!(
-        frame(&mut malformed).await["error"]["code"],
-        "admin_malformed_request"
-    );
-
-    let subscription = json!({"workbench":{"scope":scope}});
-    let mut unproven = open(&plane, &cookie, &csrf, subscription.clone()).await;
-    assert_eq!(unproven.status(), 403);
-    assert_eq!(
-        frame(&mut unproven).await["error"]["code"],
-        "admin_peer_refused"
-    );
-
-    let mut request = api_call(&cookie, &csrf, "events", &subscription.to_string());
-    *request.uri_mut() = "/admin/api/v1/events".parse().unwrap();
-    let mut pending = plane
+async fn service_space_event_stream_does_not_need_credentials() {
+    let (plane, sent, _) = r04_recovery_plane(vec![Some(page(1, 1, false))]);
+    let send = |headers: &[(&str, &str)]| request("POST", "/admin/api/v1/events", headers, "{}");
+    let mut stream = plane
         .handle(
-            request,
-            Some(ConnectionPeer::workbench_fixture()),
+            send(&[HOST, ORIGIN, JSON]),
+            Some(ConnectionPeer::proven(PeerProof::SameUser)),
             PORT,
             false,
         )
         .await;
-    assert_eq!(pending.status(), 503);
-    assert_eq!(frame(&mut pending).await["error"]["code"], "not_yet_served");
-    assert!(sent.lock().unwrap().is_empty());
+    assert_eq!(stream.status(), 200);
+    assert_eq!(frame(&mut stream).await["kind"], "event");
+    assert!(matches!(
+        sent.lock().unwrap().first(),
+        Some(method) if method.get("events").is_some()
+    ));
 }
 
 #[tokio::test]
 async fn admin_events_preserve_full_native_event_and_reconnect_with_session_cursor() {
     let (plane, sent, clock) =
         r04_recovery_plane(vec![Some(page(1, 1, false)), Some(page(2, 1, false))]);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let mut first = open(&plane, &cookie, &csrf, json!({})).await;
     assert_eq!(first.status(), 200);
     assert_eq!(first.headers()["content-type"], "application/x-ndjson");
@@ -138,7 +109,7 @@ async fn admin_events_preserve_full_native_event_and_reconnect_with_session_curs
 #[tokio::test]
 async fn admin_events_stream_caps_release_on_body_drop_and_cursors_do_not_cross_sessions() {
     let (plane, _, _) = r04_recovery_plane(vec![Some(page(1, 1, false))]);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let mut first = open(&plane, &cookie, &csrf, json!({})).await;
     let cursor = frame(&mut first).await["cursor"].clone();
     let second = open(&plane, &cookie, &csrf, json!({})).await;
@@ -147,7 +118,7 @@ async fn admin_events_stream_caps_release_on_body_drop_and_cursors_do_not_cross_
     drop(first);
     let third = open(&plane, &cookie, &csrf, json!({})).await;
     assert_eq!(third.status(), 200);
-    let (other, other_csrf) = sign_in(&plane).await;
+    let (other, other_csrf) = private_slot(&plane);
     let mut foreign = open(&plane, &other, &other_csrf, json!({"cursor":cursor})).await;
     assert_eq!(
         frame(&mut foreign).await,
@@ -173,7 +144,7 @@ async fn admin_events_expiry_logout_restart_and_sequence_gap_are_distinct() {
             let wake = wake.clone();
             Box::pin(async move { wake.notified().await })
         }));
-        let (cookie, csrf) = sign_in(&plane).await;
+        let (cookie, csrf) = private_slot(&plane);
         let mut response = open(&plane, &cookie, &csrf, json!({})).await;
         frame(&mut response).await;
         match reason {
@@ -221,7 +192,7 @@ async fn admin_events_queue_overflow_is_disclosed_without_unbounded_buffering() 
             response
         })
     });
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let mut response = open(&plane, &cookie, &csrf, json!({})).await;
     tokio::time::timeout(Duration::from_secs(5), notified.notified())
         .await
@@ -239,31 +210,22 @@ async fn admin_events_queue_overflow_is_disclosed_without_unbounded_buffering() 
 }
 
 #[tokio::test]
-async fn admin_exchange_rate_and_separate_request_capacity_use_injected_observations() {
-    let (plane, clock) = plane(1);
-    for attempt in 0..9 {
-        let request = request(
-            "POST",
-            "/admin/api/v1/session",
-            &[HOST, ORIGIN, SAME_ORIGIN, JSON],
-            &json!({"code":"A".repeat(43)}).to_string(),
-        );
-        let (status, _, bytes) = answer(&plane, request, PeerProof::SameUser).await;
-        assert_eq!(status, if attempt < 8 { 401 } else { 503 });
-        if attempt == 8 {
-            assert_eq!(code_of(&bytes), "admin_exchange_rate_limited");
-        }
-    }
-    clock.store(60_000, Ordering::SeqCst);
-    let (cookie, csrf) = sign_in(&plane).await;
+async fn admin_browser_request_capacity_bounds_event_admission() {
+    let (plane, _, _) = r04_recovery_plane(vec![]);
     let permits: Vec<_> = (0..16)
-        .map(|_| plane.admit_admin_request(false).unwrap())
+        .map(|_| plane.admit_admin_request().unwrap())
         .collect();
-    let response = open(&plane, &cookie, &csrf, json!({})).await;
-    assert_eq!(response.status(), 503);
+    let stream = || request("POST", "/admin/api/v1/events", &[HOST, ORIGIN, JSON], "{}");
+    let peer = || Some(ConnectionPeer::proven(PeerProof::SameUser));
+    assert_eq!(
+        plane.handle(stream(), peer(), PORT, false).await.status(),
+        503
+    );
     drop(permits);
-    let response = open(&plane, &cookie, &csrf, json!({})).await;
-    assert_eq!(response.status(), 200);
+    assert_eq!(
+        plane.handle(stream(), peer(), PORT, false).await.status(),
+        200
+    );
 }
 
 #[tokio::test]
@@ -272,7 +234,7 @@ async fn admin_events_global_slots_remain_bounded_until_body_end_or_drop() {
     let mut bodies = Vec::new();
     let mut first_cookie = String::new();
     for index in 0..8 {
-        let (cookie, csrf) = sign_in(&plane).await;
+        let (cookie, csrf) = private_slot(&plane);
         if index == 0 {
             first_cookie = cookie.clone();
         }
@@ -286,7 +248,7 @@ async fn admin_events_global_slots_remain_bounded_until_body_end_or_drop() {
     // owns buffered bytes. Delivery/drop owns final reclamation.
     plane.secrets().sessions.remove(&first_cookie);
     clock.store(60_000, Ordering::SeqCst);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     assert_eq!(open(&plane, &cookie, &csrf, json!({})).await.status(), 503);
     drop(bodies.remove(0));
     assert_eq!(open(&plane, &cookie, &csrf, json!({})).await.status(), 200);
@@ -301,7 +263,7 @@ async fn admin_events_deadline_closes_without_expiring_or_renewing_the_session()
         let wake = wake.clone();
         Box::pin(async move { wake.notified().await })
     }));
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let mut response = open(&plane, &cookie, &csrf, json!({})).await;
     frame(&mut response).await;
     clock.store(120_000, Ordering::SeqCst);
@@ -332,7 +294,7 @@ async fn admin_events_expiry_revokes_the_sessions_native_selection_without_anoth
         let wake = wake.clone();
         Box::pin(async move { wake.notified().await })
     }));
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let (status, reply) = envelope(
         &plane,
         api_call(

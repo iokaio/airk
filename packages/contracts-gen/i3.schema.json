@@ -21,7 +21,6 @@
           "enum": [
             "admin_host_refused",
             "admin_origin_refused",
-            "admin_fetch_metadata_refused",
             "admin_bearer_refused",
             "admin_not_found",
             "admin_operation_unknown",
@@ -30,7 +29,6 @@
             "admin_malformed_request",
             "admin_request_too_large",
             "admin_stream_limit",
-            "admin_exchange_rate_limited",
             "admin_internal",
             "not_yet_served",
             "service_draining"
@@ -49,12 +47,7 @@
         },
         {
           "const": "admin_session_invalid",
-          "description": "Zero or several admin cookies, an unknown cookie, an expired or\nforeign-instance session, or a missing or wrong anti-forgery token:\none uniform answer (M2 rule 3).",
-          "type": "string"
-        },
-        {
-          "const": "admin_launch_code_invalid",
-          "description": "Unknown, expired, used, foreign-instance or malformed launch code.",
+          "description": "A private native Admin slot or its proof is no longer valid.",
           "type": "string"
         },
         {
@@ -354,7 +347,7 @@
           "type": "string"
         },
         {
-          "const": "admin_session_csrf",
+          "const": "admin_local",
           "description": "Session cookie, anti-forgery token and same-user peer proof.",
           "type": "string"
         }
@@ -885,51 +878,6 @@
       "required": [
         "first",
         "last"
-      ],
-      "type": "object"
-    },
-    "ExchangeRequest": {
-      "additionalProperties": false,
-      "description": "`POST /admin/api/v1/session` body. `Debug` redacts the code.",
-      "properties": {
-        "code": {
-          "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$",
-          "type": "string"
-        }
-      },
-      "required": [
-        "code"
-      ],
-      "type": "object"
-    },
-    "ExchangeResponse": {
-      "additionalProperties": false,
-      "description": "The `result` of a successful exchange. The token is returned only here\nand kept in page memory (M1). `Debug` redacts it.",
-      "properties": {
-        "absolute_expires_in_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "csrf": {
-          "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$",
-          "type": "string"
-        },
-        "idle_expires_in_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "service_instance": {
-          "pattern": "^[0-9a-f]{32}$",
-          "type": "string"
-        }
-      },
-      "required": [
-        "csrf",
-        "idle_expires_in_ms",
-        "absolute_expires_in_ms",
-        "service_instance"
       ],
       "type": "object"
     },
@@ -2201,7 +2149,9 @@
         "decision",
         "brief",
         "review_note",
-        "selected_evidence"
+        "selected_evidence",
+        "change_report",
+        "activity"
       ],
       "type": "string"
     },
@@ -2649,145 +2599,6 @@
         }
       ]
     },
-    "WorkbenchPageBootstrapRequest": {
-      "description": "Explicit page open and single-use bind. A pending launch names no agent turn.",
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "const": "prepare",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "bootstrap": {
-              "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$",
-              "type": "string"
-            },
-            "kind": {
-              "const": "bind",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "bootstrap"
-          ],
-          "type": "object"
-        }
-      ]
-    },
-    "WorkbenchPageBootstrapResult": {
-      "description": "The successful Admin envelope's result. Both secrets are response-body only.",
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "bootstrap": {
-              "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$",
-              "type": "string"
-            },
-            "expires_in_ms": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "kind": {
-              "const": "prepared",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "bootstrap",
-            "expires_in_ms"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "const": "bound",
-              "type": "string"
-            },
-            "lease_ms": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "owner_id": {
-              "pattern": "^[0-9a-f]{32}$",
-              "type": "string"
-            },
-            "page_credential": {
-              "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "page_credential",
-            "owner_id",
-            "lease_ms"
-          ],
-          "type": "object"
-        }
-      ]
-    },
-    "WorkbenchPageRenewRequest": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "schema": {
-              "const": "airk.workbench.page-renew/1",
-              "type": "string"
-            }
-          },
-          "required": [
-            "schema"
-          ],
-          "type": "object"
-        }
-      ]
-    },
-    "WorkbenchPageRenewResult": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "lease_ms": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "owner_id": {
-              "pattern": "^[0-9a-f]{32}$",
-              "type": "string"
-            },
-            "schema": {
-              "const": "airk.workbench.page-renew/1",
-              "type": "string"
-            }
-          },
-          "required": [
-            "schema",
-            "owner_id",
-            "lease_ms"
-          ],
-          "type": "object"
-        }
-      ]
-    },
     "WorkbenchPermissionOption": {
       "additionalProperties": false,
       "properties": {
@@ -3222,8 +3033,6 @@
   "roots": [
     "Envelope",
     "AdminCode",
-    "ExchangeRequest",
-    "ExchangeResponse",
     "StreamLine",
     "EventStreamRequest",
     "RecordDetailsRequest",
@@ -3235,10 +3044,6 @@
     "AdminEventStreamRequest",
     "WorkbenchEventStreamRequest",
     "WorkbenchStreamLine",
-    "WorkbenchPageBootstrapRequest",
-    "WorkbenchPageBootstrapResult",
-    "WorkbenchPageRenewRequest",
-    "WorkbenchPageRenewResult",
     "OperationRow",
     "SetGpuAllowed",
     "ResourceConfiguration",

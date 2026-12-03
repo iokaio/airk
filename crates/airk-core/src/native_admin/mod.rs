@@ -9,15 +9,15 @@ use serde::{Deserialize, Serialize};
 /// it; the service stores only its SHA-256.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub struct AdminLaunchSecret(String);
+struct AdminNativeToken(String);
 
-impl AdminLaunchSecret {
+impl AdminNativeToken {
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-impl TryFrom<String> for AdminLaunchSecret {
+impl TryFrom<String> for AdminNativeToken {
     type Error = String;
     fn try_from(value: String) -> std::result::Result<Self, String> {
         let bytes = value.as_bytes();
@@ -35,15 +35,15 @@ impl TryFrom<String> for AdminLaunchSecret {
     }
 }
 
-impl From<AdminLaunchSecret> for String {
-    fn from(code: AdminLaunchSecret) -> String {
+impl From<AdminNativeToken> for String {
+    fn from(code: AdminNativeToken) -> String {
         code.0
     }
 }
 
-impl std::fmt::Debug for AdminLaunchSecret {
+impl std::fmt::Debug for AdminNativeToken {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("AdminLaunchSecret(<redacted>)")
+        formatter.write_str("AdminNativeToken(<redacted>)")
     }
 }
 
@@ -57,8 +57,8 @@ pub const MAX_DEADLINE_NS: u64 = 120_000_000_000;
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NativeAdminSessionSecret {
-    cookie: AdminLaunchSecret,
-    csrf: AdminLaunchSecret,
+    cookie: AdminNativeToken,
+    csrf: AdminNativeToken,
 }
 impl NativeAdminSessionSecret {
     pub fn new(cookie: String, csrf: String) -> Result<Self> {

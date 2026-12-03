@@ -1,7 +1,9 @@
-# Browser Workbench search
+# Browser Workbench
 
-Open **Workbench** in the signed-in Admin shell and search across the readable index sets. To check for missing indexes, choose a workspace folder before searching. **Index this folder** opens the Index Library with that folder filled in. Return to Workbench and run the retained query after indexing completes.
+Open a project from the Admin picker. Its Workbench URL identifies the project and screen. Search reads the project's admitted indexes. To check for missing indexes, choose a workspace folder before searching. **Index this folder** opens Index Library with that folder filled in. Return to the project and run the retained query after indexing completes.
 
-**Open citation** reads the indexed revision in the browser viewer. The Context and Brief activities keep selected citations in the signed-in page.
+**Open citation** reads the indexed revision in the browser viewer. Context and Brief keep selected citations in the page.
 
-This directory projects scoped I3 code and document evidence into citations, coverage, and role prompts. The browser adapter in [Admin](../../../admin/src/workbenchSearch.ts) obtains the catalog and scope grant, runs the canonical reads, and retains their complete responses for inspection. The citation tests use the [Workbench role fixtures](../../../../fixtures/workbench-v2/README.md).
+**Records** rechecks titles for up to 16 recently opened records in this browser. Expand a record to read its saved text. The bookmark carries the record ID. Until the service offers the project record list, a bookmark opens records already known to this browser. You can also look up a known ID from the Records screen.
+
+This directory projects scoped I3 code and document evidence into citations, coverage, and role prompts. The [Admin adapter](../../../admin/src/workbenchSearch.ts) sends the project's current catalog selection with each read and retains the complete indexed-evidence responses for inspection. The tests use the [Workbench role fixtures](../../../../fixtures/workbench-v2/README.md).

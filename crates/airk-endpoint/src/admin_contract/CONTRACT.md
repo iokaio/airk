@@ -9,11 +9,11 @@ the browser adapter (split plan §7; [contracts](../../../../docs/split/contract
 C5: types, pure decisions and fixtures only. Its one consumer is the Phase 5
 handler [`admin_plane`](../../../airk-https/src/admin_plane/CONTRACT.md).
 
-## Proposed local trust under decision 20
+## Local trust under decision 20
 
-The scoped calls and helper relay below are implemented for review.
-The legacy interface remains active until its callers move. The scoped
-event stream still needs its registered provider.
+These routes use cookieless admission. Project turn subscriptions observe
+the helper registered to that project. Browser durable trail streaming
+remains unavailable until its record provider is admitted.
 
 - Accept the actual loopback listener only. For a listener port other than
   80, require exactly one `Host` of `127.0.0.1:<port>` or
@@ -59,8 +59,7 @@ event stream still needs its registered provider.
   `workbench.turn.read` and `workbench.turn.stop` take `BrowserTurnAddress`.
 - Retire `/admin/launch`, exchange, logout, bootstrap and renewal
   routes. Browser cookies, CSRF and page credentials create no
-  authority. Remove their browser-only DTOs and refusal/session-expiry
-  shapes once the replacement vectors pass. Keep typed project,
+  authority. Their browser-only DTOs and admission refusals are retired. Keep typed project,
   selection, event and mutation-recovery identities. They have exact
   native scope and resource custody. No ID authenticates a browser.
 
@@ -105,31 +104,13 @@ Only the separately authenticated native owner channel may update them.
 
 ## Interface
 
-- **Constants**: envelope schema `airk-admin/1`, cookie `airk_admin` (`HttpOnly; SameSite=Strict; Path=/`; local trust plan C dropped the `__Host-` prefix and `Secure` for plain-HTTP loopback, since Safari keeps no `Secure` cookie on `http://127.0.0.1`; cookies are not port-scoped, so another local HTTP service on 127.0.0.1 could read or overwrite it, which `HttpOnly` and the server-side session binding limit), origin and launch URL `http://127.0.0.1:<port>`,
-  header `x-airk-csrf`, 256-bit secrets as 43-character canonical base64url,
-  code TTL 60 s, session idle 30 min / absolute 12 h / ≤ 16, bodies ≤ 1 KiB
-  (exchange) and ≤ 64 KiB, responses ≤ 32 MiB, streams ≤ 2 per session and
-  ≤ 16 total, 256 events / 1 MiB buffer, 120 s per stream.
-- **Routes** (`route`): an allowlist on raw target bytes. Every target starting
-  with `/admin` is the admin plane; only `[A-Za-z0-9/._-]` can match; exact
-  routes plus `/admin/assets/<name>` and `/admin/api/v1/call/<operation>`.
-  Anything else under the plane is 404; a target that is not origin-form is
-  never admin-routed.
-- **Admission** (`admit(&RequestFacts, Option<&SessionFacts>) -> Admission`):
-  plane, Host (403), route (404), `Upgrade` (400), `OPTIONS` (403) and method
-  (405), then `Origin`, Fetch Metadata and same-user peer proof (403), bearer
-  (401 `admin_bearer_refused`), session and token (one uniform 401
-  `admin_session_invalid`), content type (400) and declared size (413).
-  Static GETs need no session or peer proof; `/admin/launch` alone also accepts
-  `Sec-Fetch-Site: cross-site` (H1 redirect file). The exchange ignores
-  presented cookies (M2). Only `call` renews the idle timer (L4).
-- **Peer proof** (`peer_proof`): pure decision over the Windows SID, Linux
-  `/proc/net/tcp` uid or macOS own-socket observation; missing → unavailable.
-- **Launch exchange** (`decode_exchange`, `exchange`, `launch_url`): fragment
-  delivery; every code failure is the same 401 `admin_launch_code_invalid`.
-- **Cookies** (`admin_cookies`, `session_cookie`, `CLEAR_SESSION_COOKIE`,
-  `bearer_plane_cookie`): exact-name counting; the bearer plane refuses only
-  that name (403 `cookie_on_bearer_plane`, after its existing checks).
+- **Wire and limits**. `airk-admin/1` envelopes, 64 KiB request bodies,
+  two streams per space and sixteen per service, 256 lines or 1 MiB queued,
+  and a 120-second stream duration.
+- **Admission**. `local::route` selects the closed browser routes.
+  `local::admit_transport` checks target form, Host, Origin and same-account
+  proof. Browser calls carry no session authority. The surviving MCP
+  compatibility check still refuses the old exact cookie name on that plane.
 - **Headers** (`response_headers`): CSP with Trusted Types and
   `form-action 'none'`, `nosniff`, `no-referrer`, `X-Frame-Options: DENY`,
   COOP/CORP, Permissions-Policy, `no-store` except digest-named assets; no
@@ -163,26 +144,23 @@ Only the separately authenticated native owner channel may update them.
   32 reviews; `admin_review_capacity` is 409/`refused`, nonretryable when custody
   cannot be reserved. Handler custody and UI consumers land separately.
 
-## Workbench I3 additions (draft for WB-1E)
+## Workbench I3 events
 
 The legacy events POST body is exactly `EventStreamRequest {cursor?}`.
 It keeps its current opaque cursor, resync reasons, limits and encoding.
-The same endpoint accepts a separate closed `WorkbenchEventStreamRequest
+The project event endpoint accepts a separate closed `WorkbenchEventStreamRequest
 {workbench}` wrapper with its own NDJSON lines. Its subscription is either
 `{scope,cursor}` with a non-null cursor or `{scope,start_at?}` for an
 initial observation. Setting both fields refuses `admin_malformed_request`
 before any native read. Unknown fields and mixed legacy and Workbench
 shapes receive the same refusal.
 
-The page bootstrap is `POST /admin/api/v1/workbench/bootstrap`. The
-versioned page renewal is `POST /admin/api/v1/workbench/renew`. Both
-require existing Admin session, same-human peer, origin and anti-forgery
-admission. Renewal also requires the separate `x-airk-workbench-page`
-credential. Keep this header and the `bootstrap` and `page_credential`
-body fields in the redaction lists. The bootstrap response is an
-authenticated secret channel. Credentials never enter URLs, browser
-history or Referer.
-[Admin transport and I2 projection](../../../airk-https/src/admin_plane/CONTRACT.md#workbench-events-draft-for-wb-1e)
+The Workbench wrapper is served at
+`POST /admin/api/v1/spaces/<project-id>/events`. It also requires a retained
+same-account browser process proof. Old bootstrap and renewal paths are
+absent from the route table. The private I2 owner protocol keeps its own
+deadlines.
+[Admin delivery](../../../airk-https/src/admin_plane/CONTRACT.md#workbench-events)
 
 ## Invariants
 
@@ -211,7 +189,7 @@ history or Referer.
   `MutationPreparation` in the success result; it sends no mutation. The client
   retains that acknowledgment before submitting `PreparedMutationCall` to the
   same operation. The opaque handle is bound to the exact operation, native
-  method and original key in the current cookie/service lifetime. Submit
+  method and original key in the service-space or private native custody lifetime. Submit
   atomically claims it once; concurrent/repeated submits never redispatch.
   `RecoverMutationCall` at that same operation observes the cached known answer
   or calls only the matching native receipt read with the original identity.
@@ -240,9 +218,7 @@ history or Referer.
 
 - Leaf module: only serde, serde_json and schemars. It must not import any
   other module of this crate.
-- Secrets (code, cookie, token) never appear in `Debug`; `RequestFacts` has no
-  `Debug`. Redaction lists cover `authorization`, `cookie`, `x-airk-csrf` and
-  the exchange fields `code` and `csrf` (L9).
+- Incoming credential headers are redacted; HTTP issues no browser credentials.
 - Decisions take injected observations and an injected clock; no I/O.
 - Contract values change only with a reviewed fixture change. Fixture
   expectations are written by hand in the generator, never computed by it.

@@ -64,7 +64,7 @@ async fn r17_ack_precedes_effects_and_lost_submit_recovers_the_original_native_k
             None,
             Some(r04_response(&case["response"])),
         ]);
-        let (cookie, csrf) = sign_in(&plane).await;
+        let (cookie, csrf) = private_slot(&plane);
         let token = prepare(&plane, &cookie, &csrf, split).await;
         assert_eq!(sent.lock().unwrap().len(), 1, "prepare only reads epoch");
         let (status, unknown) = call(
@@ -122,7 +122,7 @@ async fn r17_ack_precedes_effects_and_lost_submit_recovers_the_original_native_k
 #[tokio::test]
 async fn r17_ready_recovery_and_changed_body_or_operation_never_dispatch() {
     let (plane, sent, _) = r04_recovery_plane(vec![Some(epoch(7))]);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let token = prepare(&plane, &cookie, &csrf, false).await;
     let (status, ready) = call(
         &plane,
@@ -155,10 +155,10 @@ async fn r17_ready_recovery_and_changed_body_or_operation_never_dispatch() {
 async fn r17_foreign_expired_and_logout_handles_refuse_before_dispatch() {
     for end in ["foreign", "expired", "logout"] {
         let (plane, sent, clock) = r04_recovery_plane(vec![Some(epoch(7))]);
-        let (mut cookie, mut csrf) = sign_in(&plane).await;
+        let (mut cookie, mut csrf) = private_slot(&plane);
         let token = prepare(&plane, &cookie, &csrf, false).await;
         match end {
-            "foreign" => (cookie, csrf) = sign_in(&plane).await,
+            "foreign" => (cookie, csrf) = private_slot(&plane),
             "expired" => clock.store(SESSION_IDLE_MS, Ordering::SeqCst),
             "logout" => {
                 plane.secrets().sessions.remove(&cookie);
@@ -186,7 +186,7 @@ async fn r17_missing_receipt_remains_unknown_and_never_unlocks_replay() {
         None,
         Some(r04_recovery_reply(false)),
     ]);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let token = prepare(&plane, &cookie, &csrf, false).await;
     call(
         &plane,
@@ -233,7 +233,7 @@ async fn r17_known_reply_cache_is_bounded_without_truncating_original_delivery()
     let expected = serde_json::to_value(&response).unwrap();
     assert!(serde_json::to_vec(&response).unwrap().len() > 65_536);
     let (plane, sent, _) = r04_recovery_plane(vec![Some(epoch(7)), Some(response)]);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let token = prepare(&plane, &cookie, &csrf, false).await;
     let (status, reply) = call(
         &plane,
@@ -276,7 +276,7 @@ async fn r17_known_reply_cache_is_bounded_without_truncating_original_delivery()
 #[tokio::test]
 async fn r17_lifecycle_lost_reply_has_no_invented_receipt_or_status_substitution() {
     let (plane, sent, _) = r04_recovery_plane(vec![Some(epoch(7)), None, None]);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let (status, ack) = call(
         &plane,
         &cookie,
@@ -342,7 +342,7 @@ async fn r17_concurrent_submit_claims_the_prepared_method_once() {
             })
         })
     });
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let (_, ack) = call(
         &plane,
         &cookie,
@@ -392,7 +392,7 @@ async fn r17_concurrent_submit_claims_the_prepared_method_once() {
 #[tokio::test]
 async fn r17_prepared_slots_share_existing_capacity_and_cannot_be_evicted() {
     let (plane, sent, _) = r04_recovery_plane((0..33).map(|_| Some(epoch(7))).collect());
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let mut tokens = Vec::new();
     for _ in 0..32 {
         tokens.push(prepare(&plane, &cookie, &csrf, false).await);
@@ -431,7 +431,7 @@ async fn r17_explicit_known_acknowledgment_keeps_review_and_preparation_maps_bou
         .flat_map(|_| [Some(epoch(7)), Some(r04_policy_success())])
         .collect();
     let (plane, sent, _) = r04_recovery_plane(script);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let mut first = None;
     for iteration in 0..40 {
         let token = prepare(&plane, &cookie, &csrf, false).await;
@@ -497,7 +497,7 @@ async fn r17_lost_ack_reply_is_idempotent_and_unknown_ack_never_releases_custody
             code: "key_conflict".into(),
         }),
     ]);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let token = prepare(&plane, &cookie, &csrf, false).await;
     assert_eq!(
         call(
@@ -541,7 +541,7 @@ async fn r17_lost_ack_reply_is_idempotent_and_unknown_ack_never_releases_custody
     assert_eq!(sent.lock().unwrap().len(), 2);
 
     let (plane, sent, _) = r04_recovery_plane(vec![Some(epoch(7)), None, None]);
-    let (cookie, csrf) = sign_in(&plane).await;
+    let (cookie, csrf) = private_slot(&plane);
     let token = prepare(&plane, &cookie, &csrf, false).await;
     assert_eq!(
         call(

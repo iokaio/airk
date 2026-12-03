@@ -5,7 +5,7 @@
 //! path ever reaches the filesystem.
 include!(concat!(env!("OUT_DIR"), "/admin_assets.rs"));
 
-/// The one shell document; `/admin/` and `/admin/launch` both serve it (M1).
+/// The shell document for bookmarked Admin spaces.
 pub(super) const SHELL: &str = "index.html";
 
 pub(super) struct Asset {

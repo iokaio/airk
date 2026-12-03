@@ -55,7 +55,7 @@ export function listingOf(result: CallResult): { listing: FolderListing } | { er
     const code = result.envelope.error.code;
     return { error: FAILURES[code] ?? `The service refused the listing: ${code}.` };
   }
-  if (result.kind === 'no_session') return { error: 'Sign in again to browse folders.' };
+  if (result.kind === 'no_session') return { error: 'Reload this view to browse folders.' };
   return { error: 'The service did not answer the listing.' };
 }
 

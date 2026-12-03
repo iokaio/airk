@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-// The browser I3 adapter: POST /admin/api/v1/call/<operation> with X-AIRK-CSRF.
+// Local browser transport and the existing private native Admin adapter.
 import { endsSession, parseEnvelope } from './envelope';
 import type { ApiResult } from '../../ui/src/apiPort';
 import { isNativeUiSession, nativeLifetimeOf } from '../../ui/src/nativeSessionLifetime';
 import type { Operation } from './operations';
 import { currentSession, dropSession, type Session } from './session';
+import { projectId } from './browserRoutes';
 import { createPreparedMutations, preparationAdmissionRefused, preparationOf, preparationScope, preparedUnresolved, preparesMutation } from './preparedMutations';
 export { bindPreparationScope, preparationAdmissionRefused, preparationOf, recoverPreparedResult } from './preparedMutations';
 
 const CALL_PREFIX = '/admin/api/v1/call/';
 
 export const NOT_RUNNING =
-  'The service did not answer. If it is stopped, start it with `airk` or `airkctl service start`, then run `airkctl admin open` for a new session.';
+  'The service did not answer. If it is stopped, start it with airkctl service start, then reload this bookmark.';
 
 export type CallResult = ApiResult;
 
@@ -127,12 +128,25 @@ export function callReviewed(
 export async function call(operation: Operation, body: unknown): Promise<CallResult> {
   const session = currentSession();
   if (session === null) return { kind: 'no_session' };
-  if (preparesMutation(operation)) return preparations(session).run(operation, body, preparationScope(body));
+  if (session.kind === 'browser' && operation === 'agents.settings_apply') return ownerSettingsOnly();
+  if (preparesMutation(operation)) {
+    let instance = serviceInstanceOf(session);
+    if (!instance && session.kind === 'browser') {
+      const health = await observeBrowserHealth();
+      if (currentSession() !== session) return { kind: 'no_session' };
+      instance = observedInstance(health) ?? undefined;
+      if (instance) observedInstances.set(session, instance);
+    }
+    if (!instance) return { kind: 'transport', status: null, message: 'Service identity is unavailable. Reload before submitting an action.' };
+    return preparations(session, instance).run(operation, body, preparationScope(body));
+  }
   return send(session, operation, body);
 }
 
+const observedInstances = new WeakMap<Session, string>();
+const serviceInstanceOf = (session: Session) => session.serviceInstance ?? observedInstances.get(session);
 const preparedSessions = new WeakMap<object, ReturnType<typeof createPreparedMutations>>();
-function preparations(session: Session) {
+function preparations(session: Session, serviceInstance: string) {
   let owner = preparedSessions.get(session);
   if (!owner) {
     let storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined;
@@ -142,7 +156,7 @@ function preparations(session: Session) {
       try { storage = window.sessionStorage; }
       catch { storage = { getItem() { throw Error('storage_unavailable'); }, setItem() { throw Error('storage_unavailable'); }, removeItem() { throw Error('storage_unavailable'); } }; }
     }
-    owner = createPreparedMutations({ serviceInstance: session.serviceInstance, storage,
+    owner = createPreparedMutations({ serviceInstance, storage,
       ...(isNativeUiSession(session) ? { initial: nativeLifetimeOf(session)?.preparations } : {}),
       current: () => currentSession() === session,
       send: (operation, body, acknowledgment) => send(session, operation, body, acknowledgment),
@@ -151,15 +165,19 @@ function preparations(session: Session) {
   }
   return owner;
 }
-export function pendingPreparations() { const session = currentSession(); return session ? preparations(session).list() : []; }
+function currentPreparations() {
+  const session = currentSession(), instance = session && serviceInstanceOf(session);
+  return session && instance ? preparations(session, instance) : undefined;
+}
+export function pendingPreparations() { return currentPreparations()?.list() ?? []; }
 export function onPreparationChange(listener: () => void): () => void {
-  const session = currentSession(); return session ? preparations(session).subscribe(listener) : () => {};
+  return currentPreparations()?.subscribe(listener) ?? (() => {});
 }
 export function recoverPreparation(handle: string): Promise<CallResult> {
-  const session = currentSession(); return session ? preparations(session).recover(handle) : Promise.resolve({ kind: 'no_session' });
+  return currentPreparations()?.recover(handle) ?? Promise.resolve({ kind: 'no_session' });
 }
 export function acknowledgePreparation(handle: string): Promise<CallResult> {
-  const session = currentSession(); return session ? preparations(session).acknowledge(handle) : Promise.resolve({ kind: 'no_session' });
+  return currentPreparations()?.acknowledge(handle) ?? Promise.resolve({ kind: 'no_session' });
 }
 
 async function send(session: Session, operation: Operation, body: unknown, acknowledgment = false): Promise<CallResult> {
@@ -171,17 +189,43 @@ async function send(session: Session, operation: Operation, body: unknown, ackno
     if (result.kind !== 'no_session' && endsSession(result) && currentSession() === session) dropSession();
     return result;
   }
+  return postBrowser(CALL_PREFIX + operation, body, acknowledgment);
+}
+
+function ownerSettingsOnly(): CallResult {
+  return { kind: 'failed', status: 409, envelope: { ok: false, schema: 'airk-admin/1',
+    error: { class: 'refused', code: 'settings_owner_required', retryable: false } } };
+}
+
+export function observedInstance(reply: CallResult): string | null {
+  const instance = reply.kind === 'ok' ? record(record(reply.envelope.result)?.observation)?.instance : undefined;
+  return typeof instance === 'string' && /^[0-9a-f]{32}$/.test(instance) ? instance : null;
+}
+
+export function observeBrowserHealth(): Promise<CallResult> {
+  return postBrowser(CALL_PREFIX + 'service.health', 'health');
+}
+
+type ProjectOperation = 'project.describe' | 'search.call' | 'workbench.record.details' | 'workbench.capabilities';
+export async function callProject(project: string, operation: ProjectOperation, request: unknown): Promise<CallResult> {
+  const session = currentSession();
+  if (session?.kind !== 'browser' || session.space !== project || !projectId(project)) return { kind: 'no_session' };
+  const result = await postBrowser('/admin/api/v1/spaces/' + project + '/call/' + operation, request);
+  return currentSession() === session ? result : { kind: 'no_session' };
+}
+
+async function postBrowser(path: string, body: unknown, acknowledgment = false): Promise<CallResult> {
   let response: Response;
   const controller = acknowledgment ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), 15_000) : null;
   try {
-    response = await fetch(`${CALL_PREFIX}${operation}`, {
+    response = await fetch(path, {
       method: 'POST',
-      credentials: 'same-origin',
+      credentials: 'omit',
       cache: 'no-store',
       redirect: 'error',
       referrerPolicy: 'no-referrer',
-      headers: { 'Content-Type': 'application/json', 'X-AIRK-CSRF': session.csrf },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       ...(controller ? { signal: controller.signal } : {}),
     });
@@ -189,8 +233,6 @@ async function send(session: Session, operation: Operation, body: unknown, ackno
     if (timer !== null) clearTimeout(timer);
     return { kind: 'transport', status: null, message: NOT_RUNNING };
   }
-  // Headers already establish authorization loss even if the body never arrives.
-  if (response.status === 401 && currentSession() === session) dropSession();
   let text: string;
   try {
     text = await response.text();
@@ -198,8 +240,5 @@ async function send(session: Session, operation: Operation, body: unknown, ackno
     return { kind: 'transport', status: response.status,
       message: `HTTP ${response.status}: the response body could not be read. The request outcome is unconfirmed.` };
   } finally { if (timer !== null) clearTimeout(timer); }
-  const parsed = parseEnvelope(response.status, text);
-  // Review M1: the token is removed on any 401.
-  if (endsSession(parsed) && currentSession() === session) dropSession();
-  return parsed;
+  return parseEnvelope(response.status, text);
 }

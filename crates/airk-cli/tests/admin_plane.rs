@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The `/admin` plane against a live reviewed service (split Phase 5): A1 via
-//! `airkctl admin url`, the launch-code exchange over real loopback HTTP
-//! (local trust plan C), admin reads through the canonical handlers, a keyed
-//! mutation round trip, the admin read grant (A2), and the cross-plane
-//! refusals.
+//! Real loopback Admin admission and native owner parity on an isolated service.
 mod common;
 use airk_core::{
     service::{ControlMethod, ControlResponse, ToolResponseMode, ToolSelection},
@@ -293,18 +289,18 @@ fn admin_url(control: &Path) -> (u8, String, String) {
     )
 }
 
-/// (port, code) of a launch URL.
-fn parse_launch(url: &str) -> (u16, String) {
-    let rest = url
-        .trim()
+fn bookmark_port(url: &str) -> u16 {
+    url.trim()
         .strip_prefix("http://127.0.0.1:")
-        .expect("loopback launch URL");
-    let (port, fragment) = rest.split_once("/admin/launch#c=").expect("launch path");
-    (port.parse().unwrap(), fragment.to_owned())
+        .unwrap()
+        .strip_suffix("/admin/spaces/service/manage/index-library")
+        .unwrap()
+        .parse()
+        .unwrap()
 }
 
 #[test]
-fn admin_sign_in_reads_and_cross_plane_refusals() -> Result<()> {
+fn cookieless_admin_reads_and_cross_plane_refusals() -> Result<()> {
     let source = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     let service = common::Service::reviewed(source.path(), data.path(), "admin-plane");
@@ -316,9 +312,8 @@ fn admin_sign_in_reads_and_cross_plane_refusals() -> Result<()> {
 
     let (code, stdout, stderr) = admin_url(&control);
     assert_eq!(code, 0, "{stderr}");
-    assert!(stderr.contains("single-use"), "{stderr}");
-    let (port, launch_code) = parse_launch(&stdout);
-    assert_eq!(launch_code.len(), 43);
+    assert!(stderr.is_empty(), "{stderr}");
+    let port = bookmark_port(&stdout);
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://{host}");
     let api = |target: &str, extra: &[(&str, &str)], body: &str| -> Result<Reply> {
@@ -364,44 +359,31 @@ fn admin_sign_in_reads_and_cross_plane_refusals() -> Result<()> {
         (401, "admin_bearer_refused")
     );
 
-    let session_body = json!({ "code": launch_code }).to_string();
-    let signed_in = api("/admin/api/v1/session", &[], &session_body)?;
-    assert_eq!(
-        signed_in.status,
-        200,
-        "{}",
-        String::from_utf8_lossy(&signed_in.body)
-    );
-    let set_cookie = signed_in.header("set-cookie").context("session cookie")?;
-    let cookie = set_cookie
-        .split(';')
-        .next()
-        .context("cookie pair")?
-        .to_owned();
-    assert!(cookie.starts_with("airk_admin="), "{set_cookie}");
-    // Local trust plan C: no `Secure` and no `__Host-` prefix over plain HTTP.
-    assert_eq!(
-        set_cookie.split_once('=').map(|(_, rest)| rest
-            .split_once(';')
-            .map(|(_, attributes)| attributes.trim())),
-        Some(Some("HttpOnly; SameSite=Strict; Path=/")),
-        "{set_cookie}"
-    );
-    let envelope = signed_in.json();
-    assert_eq!(envelope["operation"], "session.exchange");
-    let csrf = envelope["result"]["csrf"]
-        .as_str()
-        .context("anti-forgery token")?
-        .to_owned();
-
-    // Replay of a consumed code.
-    let replay = api("/admin/api/v1/session", &[], &session_body)?;
-    assert_eq!(
-        (replay.status, replay.code().as_str()),
-        (401, "admin_launch_code_invalid")
-    );
-
-    let authenticated = [("Cookie", cookie.as_str()), ("X-AIRK-CSRF", csrf.as_str())];
+    let shell = exchange(
+        port,
+        http_request(
+            "GET",
+            "/admin/spaces/service/manage/index-library",
+            &[("Host", host.as_str())],
+            "",
+        ),
+    )?;
+    assert_eq!(shell.status, 200);
+    assert!(shell.header("set-cookie").is_none());
+    for target in [
+        "/admin/api/v1/session",
+        "/admin/api/v1/session/logout",
+        "/admin/api/v1/workbench/bootstrap",
+        "/admin/api/v1/workbench/renew",
+    ] {
+        let retired = api(target, &[], "{}")?;
+        assert_eq!(
+            (retired.status, retired.code().as_str()),
+            (404, "admin_not_found")
+        );
+        assert!(retired.header("set-cookie").is_none());
+    }
+    let authenticated: [(&str, &str); 0] = [];
     let health = api(
         "/admin/api/v1/call/service.health",
         &authenticated,
@@ -461,16 +443,13 @@ fn admin_sign_in_reads_and_cross_plane_refusals() -> Result<()> {
     };
     assert_eq!(listed["result"], serde_json::to_value(pipe)?);
 
-    // The cookie alone is not a session: the anti-forgery token is required.
-    let missing = api(
+    let with_old_headers = api(
         "/admin/api/v1/call/service.health",
-        &[("Cookie", cookie.as_str())],
+        &[("Cookie", "airk_admin=retired"), ("X-AIRK-CSRF", "retired")],
         "\"health\"",
     )?;
-    assert_eq!(
-        (missing.status, missing.code().as_str()),
-        (401, "admin_session_invalid")
-    );
+    assert_eq!(with_old_headers.status, 200);
+    assert!(with_old_headers.header("set-cookie").is_none());
     let unknown = api(
         "/admin/api/v1/call/no.such_operation",
         &authenticated,
@@ -489,7 +468,7 @@ fn admin_sign_in_reads_and_cross_plane_refusals() -> Result<()> {
             "/mcp",
             &[
                 ("Host", host.as_str()),
-                ("Cookie", cookie.as_str()),
+                ("Cookie", "airk_admin=retired"),
                 ("Content-Type", "application/json"),
             ],
             "{}",
@@ -527,60 +506,62 @@ fn admin_sign_in_reads_and_cross_plane_refusals() -> Result<()> {
         );
     }
 
-    // A2: the admin read grant over the reviewed fixture's index at the
-    // current catalog revision, bound to this session.
     let selection = service.reviewed_scope();
     let ControlResponse::Health { observation } = service.request(ControlMethod::Health) else {
         anyhow::bail!("health unavailable");
     };
     let clock = observation.catalog_clock.context("catalog clock")?;
-    let grant = json!({"admin_scope_grant": {"selection": {
+    let scope = json!({
         "namespace": clock.namespace,
         "expected_catalog_revision": clock.revision,
         "index_ids": [selection.index_id],
-        "project_ids": [selection.project_id],
-    }}})
-    .to_string();
-    let granted = api(
-        "/admin/api/v1/call/search.select_scope",
-        &authenticated,
-        &grant,
-    )?;
-    assert_eq!(
-        granted.status,
-        200,
-        "{}",
-        String::from_utf8_lossy(&granted.body)
-    );
-    let granted = granted.json();
-    assert_eq!(granted["result"]["status"], "admin_scope_granted");
-    assert_eq!(granted["result"]["catalog_revision"], json!(clock.revision));
-    // S2: a read under the session's current grant is served through the
-    // canonical selection read; the pipe never resolves an admin selection.
-    let search = json!({"tools_call": {"tool": "airk_status", "arguments": {},
-        "selection": "admin", "response_mode": "terse", "usage_client": "unknown"}})
-    .to_string();
-    let searched = api("/admin/api/v1/call/search.call", &authenticated, &search)?;
-    assert_eq!(
-        searched.status,
-        200,
-        "{}",
-        String::from_utf8_lossy(&searched.body)
-    );
-    assert_eq!(searched.json()["result"]["status"], "tool_result");
-    // N3: the grant's nonce never reaches the browser.
-    assert!(!String::from_utf8_lossy(&searched.body).contains("grant_nonce"));
-    let pipe = service.request(ControlMethod::ToolsCall {
-        read_attempt: None,
-        tool: "airk_status".into(),
-        arguments: Default::default(),
-        selection: ToolSelection::Admin,
-        response_mode: ToolResponseMode::Terse,
-        usage_client: ClientFamily::Unknown,
+        "project_ids": [selection.project_id]
     });
+    let grant = json!({"admin_scope_grant": {"selection": scope}}).to_string();
     assert_eq!(
-        serde_json::to_value(pipe)?,
-        json!({"status": "failure", "code": "admin_scope_not_granted"})
+        api("/admin/api/v1/call/search.select_scope", &[], &grant)?.status,
+        404
+    );
+
+    let native_deadline = || -> Result<u64> {
+        airk_process::monotonic::now_ns()?
+            .checked_add(30_000_000_000)
+            .context("Admin original deadline")
+    };
+    let ControlResponse::AdminNativeOpened {
+        session: native_session,
+        ..
+    } = service.request(ControlMethod::AdminNativeOpen {
+        deadline_ns: native_deadline()?,
+    })
+    else {
+        anyhow::bail!("private native Admin slot unavailable")
+    };
+    let response = native_admin_call(
+        &service,
+        &native_session,
+        0x54,
+        "search.select_scope",
+        grant,
+        native_deadline()?,
+    )?;
+    assert_eq!(response["result"]["status"], "admin_scope_granted");
+
+    let project_api = |screen: &str| {
+        format!(
+            "/admin/api/v1/spaces/{}/call/{screen}",
+            selection.project_id
+        )
+    };
+    let project_search = project_api("search.call");
+    assert_eq!(
+        api(&project_api("project.describe"), &[], "{}")?.status,
+        200
+    );
+    let owner_policy = api(&project_api("agents.settings_apply"), &[], "{}")?;
+    assert_eq!(
+        (owner_policy.status, owner_policy.code().as_str()),
+        (409, "settings_owner_required")
     );
 
     let fixture_text = "# Owned Admin fixture evidence\nThis indexed source retains the original publication and source locations.\n";
@@ -674,7 +655,8 @@ fn admin_sign_in_reads_and_cross_plane_refusals() -> Result<()> {
                     std::time::Instant::now() < deadline,
                     "original I3 Index/readiness observation deadline expired"
                 );
-                let wire_response = index_api("/admin/api/v1/call/search.call", &status_request)?;
+                let scoped = json!({"selection":scope,"method":serde_json::from_str::<Value>(&status_request)?}).to_string();
+                let wire_response = index_api(&project_search, &scoped)?;
                 let response = wire_response.json();
                 let parsed = (|| -> Result<bool> {
                     ensure!(
@@ -790,48 +772,21 @@ fn admin_sign_in_reads_and_cross_plane_refusals() -> Result<()> {
         };
         let request = serde_json::to_string(&request)?;
         let original_answer_request: Value = serde_json::from_str(&request)?;
-        let browser = api("/admin/api/v1/call/search.call", &authenticated, &request)?;
+        let browser_input = json!({"selection":scope,"method":original_answer_request}).to_string();
+        let browser = api(&project_search, &authenticated, &browser_input)?;
         ensure!(
             browser.status == 200,
             "finite browser Answer refused without replay: {}",
             String::from_utf8_lossy(&browser.body)
         );
-        let native_session = airk_core::native_admin::NativeAdminSessionSecret::new(
-            cookie
-                .strip_prefix("airk_admin=")
-                .context("owned session cookie")?
-                .to_owned(),
-            csrf.clone(),
+        let mut native = native_admin_call(
+            &service,
+            &native_session,
+            call_identity,
+            "search.call",
+            request,
+            native_deadline()?,
         )?;
-        let request_id = airk_core::identity::Incarnation::from_bytes([call_identity; 16]);
-        let mut response = service.request(ControlMethod::AdminNativeCall {
-            session: native_session.clone(),
-            request_id,
-            operation: "search.call".into(),
-            body: serde_json::value::RawValue::from_string(request)?,
-            deadline_ns: airk_process::monotonic::now_ns()?
-                .checked_add(30_000_000_000)
-                .context("Admin original deadline")?,
-        });
-        let mut assembly = airk_core::native_admin::NativeAdminAssembly::default();
-        let mut native = loop {
-            let ControlResponse::AdminNativeChunk { chunk } = response else {
-                anyhow::bail!(
-                    "finite native Admin Answer refused without replay: {}",
-                    serde_json::to_string(&response)?
-                )
-            };
-            let next = chunk.validate()?;
-            if let Some(result) = assembly.push(&chunk)? {
-                break result;
-            }
-            response = service.request(ControlMethod::AdminNativeRead {
-                session: native_session.clone(),
-                request_id,
-                offset: next,
-            });
-        };
-        ensure!(assembly.complete(), "native Admin Answer stream incomplete");
         let mut browser = browser.json();
         let browser_result = browser
             .pointer("/result/result")
@@ -908,17 +863,222 @@ fn admin_sign_in_reads_and_cross_plane_refusals() -> Result<()> {
         );
     }
 
-    // Logout ends the session.
-    let logout = api("/admin/api/v1/session/logout", &authenticated, "{}")?;
-    assert_eq!(logout.status, 200);
-    let after = api(
-        "/admin/api/v1/call/service.health",
-        &authenticated,
-        "\"health\"",
-    )?;
-    assert_eq!(
-        (after.status, after.code().as_str()),
-        (401, "admin_session_invalid")
-    );
     service.shutdown_reviewed()
+}
+
+fn native_admin_call(
+    service: &common::Service,
+    session: &airk_core::native_admin::NativeAdminSessionSecret,
+    identity: u8,
+    operation: &str,
+    body: String,
+    deadline_ns: u64,
+) -> Result<Value> {
+    let request_id = airk_core::identity::Incarnation::from_bytes([identity; 16]);
+    let mut response = service.request(ControlMethod::AdminNativeCall {
+        session: session.clone(),
+        request_id,
+        operation: operation.into(),
+        body: serde_json::value::RawValue::from_string(body)?,
+        deadline_ns,
+    });
+    let mut assembly = airk_core::native_admin::NativeAdminAssembly::default();
+    loop {
+        let ControlResponse::AdminNativeChunk { chunk } = response else {
+            anyhow::bail!(
+                "private native Admin call refused: {}",
+                serde_json::to_string(&response)?
+            );
+        };
+        let next = chunk.validate()?;
+        if let Some(result) = assembly.push(&chunk)? {
+            ensure!(assembly.complete(), "private Admin response incomplete");
+            return Ok(result);
+        }
+        response = service.request(ControlMethod::AdminNativeRead {
+            session: session.clone(),
+            request_id,
+            offset: next,
+        });
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn paired_browser_bookmark_reads_record_and_reaches_registered_helper() -> Result<()> {
+    use airk_core::{
+        identity::Incarnation,
+        workbench_records::{Authority, RecordBody, RecordDraft, WorkbenchId},
+    };
+    use airk_service::workbench_records::{RecordScope, WriteResult};
+
+    let source = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    let service = common::Service::reviewed(source.path(), data.path(), "wb-browser-pair");
+    let scope = service.reviewed_scope();
+    let ControlResponse::Health { observation } = service.request(ControlMethod::Health) else {
+        anyhow::bail!("health unavailable");
+    };
+    let clock = observation.catalog_clock.context("catalog clock")?;
+    let record: WorkbenchId = "50505050505050505050505050505050".parse()?;
+    let private_text = "Decision text retained for the explicit record expansion";
+    let store = airk_service::workbench_records::bind(&service.control)?;
+    assert!(matches!(
+        store.save_record(
+            &RecordScope::new(scope.index_id, []),
+            RecordDraft {
+                id: record,
+                index_id: scope.index_id,
+                body: RecordBody::Decision {
+                    text: private_text.into(),
+                    decided_by: "Fixture owner".into(),
+                    authority: Authority::Unverified,
+                    scope: "Isolated project".into(),
+                    corrects: None,
+                    references: vec![],
+                },
+            }
+        )?,
+        WriteResult::Accepted(_)
+    ));
+    let (status, url, stderr) = admin_url(&service.control);
+    assert_eq!(status, 0, "{stderr}");
+    let port = bookmark_port(&url);
+    let host = format!("127.0.0.1:{port}");
+    let origin = format!("http://{host}");
+    let project = scope.project_id;
+    let shell = format!("/admin/spaces/{project}/workbench/records");
+    for _ in 0..2 {
+        let response = exchange(port, http_request("GET", &shell, &[("Host", &host)], ""))?;
+        assert_eq!(response.status, 200);
+        assert!(response.header("set-cookie").is_none());
+        assert!(String::from_utf8_lossy(&response.body).contains("/admin/assets/app."));
+    }
+    let call = |operation: &str, body: Value| {
+        let target = format!("/admin/api/v1/spaces/{project}/call/{operation}");
+        exchange(
+            port,
+            http_request(
+                "POST",
+                &target,
+                &[
+                    ("Host", &host),
+                    ("Origin", &origin),
+                    ("Content-Type", "application/json"),
+                ],
+                &body.to_string(),
+            ),
+        )
+    };
+    let reference = json!({"class":"decision","id":record});
+    let summary = call(
+        "search.call",
+        json!({
+            "selection":{"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+                         "index_ids":[scope.index_id],"project_ids":[project]},
+            "method":{"tools_call":{"tool":"read_work","arguments":{"ref":reference,"view":"detail"},
+                      "selection":"admin","response_mode":"full","usage_client":"unknown"}}
+        }),
+    )?;
+    assert_eq!(summary.status, 200, "{}", summary.json());
+    let value = summary.json();
+    let work = value
+        .pointer("/result/result/structuredContent/result")
+        .context("saved work summary")?;
+    assert_eq!(work["status"], "found");
+    assert_eq!(work["record"]["title"], "Decision");
+    assert!(work["record"]["full_text"].is_null());
+    assert!(!String::from_utf8_lossy(&summary.body).contains(private_text));
+    let expanded = call(
+        "workbench.record.details",
+        json!({"index_id":scope.index_id,"ref":reference}),
+    )?;
+    assert_eq!(expanded.status, 200, "{}", expanded.json());
+    assert_eq!(
+        expanded
+            .json()
+            .pointer("/result/result/record/full_text/body/text"),
+        Some(&json!(private_text))
+    );
+
+    let generation = Incarnation::from_bytes([0x71; 16]);
+    let control = service.control.clone();
+    let folder = source.path().canonicalize()?;
+    let (closed, stop_helper) = tokio::sync::oneshot::channel();
+    let helper = std::thread::spawn(move || -> Result<()> {
+        use airk_core::{
+            service::{ControlRequest, PROTOCOL_VERSION},
+            workbench_owner::{WorkbenchOwnerRequest, WorkbenchOwnerRequestFrame},
+        };
+        use airk_ipc::{
+            endpoint,
+            workbench::{HELPER_FRAME_DEADLINE, HELPER_REQUEST_BYTES, read_helper_frame},
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(async {
+            let mut stream = endpoint::connect(&endpoint::endpoint(&control, "control")?).await?;
+            endpoint::write_message(&mut stream, &ControlRequest {
+                protocol: PROTOCOL_VERSION,
+                expected_instance: Some(observation.instance),
+                method: ControlMethod::WorkbenchRegisterHelper {
+                    project: Some(project), working_directory: folder.to_string_lossy().into_owned(),
+                    owner_id: generation,
+                },
+            }, HELPER_FRAME_DEADLINE).await?;
+            let response: ControlResponse = endpoint::read_message(&mut stream, HELPER_FRAME_DEADLINE)
+                .await?.context("helper registration response")?;
+            ensure!(matches!(response, ControlResponse::WorkbenchHelperRegistered {project: received, port: active }
+                if received == project && active == port), "helper registration refused");
+            let mut stop_helper = stop_helper;
+            loop {
+                let frame: WorkbenchOwnerRequestFrame = tokio::select! {
+                    _ = &mut stop_helper => break,
+                    frame = read_helper_frame(&mut stream, HELPER_REQUEST_BYTES) => frame?.context("helper proof connection closed")?,
+                };
+                let result = match serde_json::from_str::<WorkbenchOwnerRequest>(frame.request.get())? {
+                    WorkbenchOwnerRequest::Hello { .. } => json!({"status":"hello","protocol":1,"owner_id":generation,"lease_ms":0}),
+                    WorkbenchOwnerRequest::Capabilities {} => json!({"status":"capabilities","clients":[]}),
+                    _ => anyhow::bail!("browser observation tried to start work"),
+                };
+                endpoint::write_message(&mut stream, &json!({"id":frame.id,"outcome":result}), HELPER_FRAME_DEADLINE).await?;
+            }
+            Ok(())
+        })
+    });
+    let connected = (|| -> Result<()> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            let response = call("workbench.capabilities", json!({}))?;
+            if response.status == 200 {
+                assert_eq!(
+                    response.json()["result"]["owner_generation"],
+                    json!(generation)
+                );
+                break;
+            }
+            ensure!(
+                response.code() == "workbench_helper_unavailable"
+                    && std::time::Instant::now() < deadline,
+                "helper capability observation failed: {}",
+                response.json()
+            );
+            std::thread::yield_now();
+        }
+        if std::env::var_os("AIRK_TEST_BROWSER_INSPECT").is_some() {
+            eprintln!(
+                "Browser fixture {origin}{shell} index={} record={record}",
+                scope.index_id
+            );
+            let _ = std::io::stdin().read_line(&mut String::new())?;
+        }
+        Ok(())
+    })();
+    let _ = closed.send(());
+    let helper_result = helper.join().expect("registered helper fixture panicked");
+    let shutdown = service.shutdown_reviewed();
+    connected?;
+    helper_result?;
+    shutdown
 }

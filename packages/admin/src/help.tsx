@@ -332,7 +332,7 @@ type Viewing = { kind: 'topic'; id: string } | { kind: 'tool'; name: string };
 
 type TopicView = { reply: HelpReply; content: string; problem?: Problem; observations?: readonly CallResult[] } | { problem: Problem } | null;
 
-export function Help(props: BundledHelpProps = {}): JSX.Element {
+export function Help({ offlineFirst, ...bundled }: BundledHelpProps & { offlineFirst?: boolean } = {}): JSX.Element {
   const [catalog, runCatalog] = useCall();
   const [toolHelp, runToolHelp] = useCall();
   const [topicCall, runTopic] = useCall();
@@ -342,6 +342,7 @@ export function Help(props: BundledHelpProps = {}): JSX.Element {
   const [filter, setFilter] = useState('');
   // Only the latest topic request may update the reading pane.
   const latest = useRef(0);
+  const [live, setLive] = useState(false);
 
   /** Loads a topic from line `start`; a continuation appends to the shown text. */
   const openTopic = async (id: string, start = 1, previous = ''): Promise<void> => {
@@ -373,9 +374,10 @@ export function Help(props: BundledHelpProps = {}): JSX.Element {
   };
 
   useEffect(() => {
+    if (offlineFirst && !live) return;
     void runCatalog(OPS.toolsCatalog, body.toolsList());
     void openTopic('');
-  }, []);
+  }, [offlineFirst, live]);
 
   const needle = filter.trim().toLowerCase();
   const matches = (...texts: string[]): boolean => needle === '' || texts.some((t) => t.toLowerCase().includes(needle));
@@ -390,9 +392,7 @@ export function Help(props: BundledHelpProps = {}): JSX.Element {
   const groupOrder = [...GROUPS.map(([name]) => name), 'Other tools'].filter((g) => grouped.has(g));
   const catalogProblem = catalog.phase === 'done' ? callProblem(catalog.result) : null;
 
-  return (
-    <>
-    <BundledHelp {...props} />
+  const livePanel = (
     <div class="help-layout">
       <aside class="help-index" aria-label="Help topics and tools">
         <label class="field">
@@ -486,8 +486,14 @@ export function Help(props: BundledHelpProps = {}): JSX.Element {
         )}
       </section>
     </div>
-    </>
   );
+  return <>
+    <BundledHelp {...bundled} />
+    {offlineFirst ? <details class="panel" onToggle={event => { if (event.currentTarget.open) setLive(true); }}>
+      <summary>Live service Help</summary>
+      {live ? livePanel : null}
+    </details> : livePanel}
+  </>;
 }
 
 function TopicPane(props: {

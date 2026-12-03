@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Workbench observations on the existing bounded Admin NDJSON body.
 use super::*;
-use crate::admin_plane::workbench::{Access, Cursor};
+use crate::admin_plane::workbench::WorkbenchEventSource;
 use WorkbenchStreamResync as End;
+use airk_core::index_catalog::QueryProjectId;
 use airk_core::service_events::workbench::{WorkbenchEventPosition, WorkbenchEventScope};
 use contract::workbench_events::{WorkbenchEventSubscription, WorkbenchReplayStart};
 
 #[derive(Clone)]
 pub(super) struct Watch {
-    access: Access,
+    source: Arc<dyn WorkbenchEventSource>,
     scope: WorkbenchEventScope,
     generation: Incarnation,
-    grant: Option<SelectionScopeRef>,
     clock: Clock,
     secrets: Arc<Mutex<Secrets>>,
     cookie: String,
@@ -34,20 +34,8 @@ impl Watch {
         {
             return Some(End::ServiceRestarted);
         }
-        if !self.access.live() {
+        if !self.source.is_live() {
             return Some(End::OwnerEnded);
-        }
-        if let Some(grant) = self.grant {
-            let current = guarded(&self.secrets, self.selection.as_ref())
-                .sessions
-                .grant(&self.cookie, (self.clock)())
-                .and_then(|grant| grant.selection_ref);
-            if current != Some(grant) {
-                return Some(End::ScopeEnded);
-            }
-        }
-        if !self.access.source.scope_live(&self.scope, self.grant) {
-            return Some(End::ScopeEnded);
         }
         None
     }
@@ -62,8 +50,8 @@ impl Watch {
 
 pub(in crate::admin_plane) fn open_workbench(
     plane: &AdminPlane,
-    cookie: &str,
-    access: Access,
+    project: QueryProjectId,
+    source: Arc<dyn WorkbenchEventSource>,
     request: WorkbenchEventSubscription,
 ) -> Result<HttpResponse, AdminCode> {
     plane.require_native_admission()?;
@@ -76,20 +64,10 @@ pub(in crate::admin_plane) fn open_workbench(
         ),
     };
     let now = (plane.clock)();
-    let (grant, generation) = match scope {
-        WorkbenchEventScope::Turn { .. } => (None, access.source.owner_id()),
-        WorkbenchEventScope::Trail { .. } => {
-            let grant = plane
-                .secrets()
-                .sessions
-                .grant(cookie, now)
-                .and_then(|grant| grant.selection_ref)
-                .ok_or(AdminCode::AdminSessionInvalid)?;
-            (Some(grant), plane.instance)
-        }
-    };
-    if !access.live() || !access.source.scope_live(&scope, grant) {
-        return Err(AdminCode::AdminSessionInvalid);
+    let cookie = project.to_string();
+    let generation = source.owner_id();
+    if !source.is_live() {
+        return Err(AdminCode::NotYetServed);
     }
     let (lease, position, wait) = {
         let mut secrets = plane.secrets();
@@ -97,32 +75,26 @@ pub(in crate::admin_plane) fn open_workbench(
             return Err(AdminCode::AdminStreamLimit);
         }
         let position = cursor
-            .and_then(|cursor| secrets.sessions.workbench_cursor(cookie, cursor, now))
-            .filter(|cursor| {
-                Arc::ptr_eq(&access.lease, &cursor.lease)
-                    && cursor.grant == grant
-                    && cursor.position.scope == scope
-                    && cursor.position.source_generation == generation
-            })
-            .map(|cursor| cursor.position);
-        let (lease, _, _) = secrets.sessions.reserve_stream(cookie, None, now)?;
+            .and_then(|cursor| secrets.sessions.workbench_cursor(&cookie, cursor))
+            .filter(|position| position.source_generation == generation && position.scope == scope);
+        secrets.sessions.observe_space(project)?;
+        let (lease, _, _) = secrets.sessions.reserve_stream(&cookie, None, now)?;
         secrets.active_streams += 1;
         (lease, position, secrets.event_wait.clone())
     };
     let permit = Permit {
         secrets: plane.secrets.clone(),
-        cookie: cookie.into(),
+        cookie: cookie.clone(),
         lease: lease.clone(),
         selection: plane.selection.clone(),
     };
     let watch = Watch {
-        access,
+        source,
         scope,
         generation,
-        grant,
         clock: plane.clock.clone(),
         secrets: plane.secrets.clone(),
-        cookie: cookie.into(),
+        cookie,
         selection: plane.selection.clone(),
         native_admission: plane.native_admission.clone(),
     };
@@ -202,14 +174,9 @@ impl Producer {
             self.queued.fetch_sub(len, Ordering::SeqCst);
             return Err(End::Overflow);
         }
-        let cursor = Cursor {
-            lease: self.watch.access.lease.clone(),
-            grant: self.watch.grant,
-            position,
-        };
         let registered = guarded(&self.watch.secrets, self.watch.selection.as_ref())
             .sessions
-            .store_workbench_cursor(&self.watch.cookie, token, cursor, (self.watch.clock)());
+            .store_workbench_cursor(&self.watch.cookie, token, position, (self.watch.clock)());
         if registered.is_err() {
             self.queued.fetch_sub(len, Ordering::SeqCst);
             return Err(self
@@ -239,12 +206,10 @@ impl Producer {
             }
             let query = WorkbenchRead {
                 scope: self.watch.scope.clone(),
-                grant: self.watch.grant,
                 position: position.clone(),
                 current,
             };
-            let Ok(page) =
-                tokio::time::timeout_at(deadline, self.watch.access.source.read(query)).await
+            let Ok(page) = tokio::time::timeout_at(deadline, self.watch.source.read(query)).await
             else {
                 return Ok(());
             };
