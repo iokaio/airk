@@ -527,12 +527,7 @@ fn keeping_disposition_retains_locator_when_evidence_expires() {
     assert_eq!(kept.evidence[0].result, Lookup::Missing);
 }
 
-#[test]
-fn refuses_unknown_store_and_row_versions() {
-    let (_temp, control) = installation();
-    let repo = bind_fixture(&control);
-    let scope = scope();
-    let (note, _) = drafts();
+fn retained_store_v1(control: &Path) -> Connection {
     let folder = SetupDirectory::open_canonical(&control.canonicalize().unwrap())
         .unwrap()
         .create_dir(OsStr::new(database::STORE_DIR))
@@ -542,10 +537,124 @@ fn refuses_unknown_store_and_row_versions() {
             .open_file(OsStr::new(database::DB_NAME), SetupFileMode::CreateNew)
             .unwrap(),
     );
-    let db = raw(&control);
+    let db = raw(control);
     db.execute_batch(STORE).unwrap();
-    db.execute("UPDATE wb_format SET version='airk.workbench.store/2'", [])
+    db
+}
+
+#[test]
+fn recipe_policy_upgrades_retained_v1_without_changing_record_bytes() {
+    let (_temp, control) = installation();
+    let repo = bind_fixture(&control);
+    let scope = scope();
+    let payload = RECORD.lines().next().unwrap().as_bytes();
+    let original = WorkRecord::decode(payload).unwrap();
+    let digest = payload_digest(RECORD_SCHEMA, payload);
+    let db = retained_store_v1(&control);
+    db.execute(
+        "INSERT INTO wb_record (index_id, id, class, payload_json, payload_sha256) VALUES (?1, ?2, 'review_note', ?3, ?4)",
+        params![scope.index.to_string(), original.id.to_string(), payload, digest.as_bytes().as_slice()],
+    ).unwrap();
+    db.execute(
+        "INSERT INTO wb_class_policy VALUES ('review_note', 0, 'until_removed', NULL)",
+        [],
+    )
+    .unwrap();
+    let version = || {
+        db.query_row("SELECT version FROM wb_format", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap()
+    };
+
+    assert_eq!(
+        found(repo.read_record(&scope, original.id).unwrap()),
+        original
+    );
+    assert_eq!(version(), "airk.workbench.store/1");
+    repo.set_policy(
+        RecordClass::SavedQuery,
+        ClassPolicy::default_for(RecordClass::SavedQuery),
+    )
+    .unwrap();
+    assert_eq!(version(), "airk.workbench.store/2");
+    assert_eq!(
+        found(repo.read_record(&scope, original.id).unwrap()),
+        original
+    );
+    let retained: (Vec<u8>, Vec<u8>) = db
+        .query_row(
+            "SELECT payload_json, payload_sha256 FROM wb_record",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
         .unwrap();
+    assert_eq!(retained, (payload.to_vec(), digest.as_bytes().to_vec()));
+    let policy = repo
+        .read_snapshot(|snapshot| snapshot.class_policy(RecordClass::ReviewNote))
+        .unwrap();
+    assert!(!policy.enabled);
+}
+
+#[test]
+fn saved_query_capture_is_admitted_by_its_own_policy() {
+    let (_temp, control) = installation();
+    let repo = bind_fixture(&control);
+    let scope = scope();
+    let original_id = id(84);
+    let body = serde_json::from_value(serde_json::json!({
+        "class": "saved_query",
+        "recipe": {
+            "title": "Filtered local query",
+            "capture": "full_text",
+            "inputs": { "query": "wb_probe", "path_prefix": "api/", "mode": "lexical" }
+        }
+    }))
+    .unwrap();
+    let input = RecordDraft {
+        id: original_id,
+        index_id: scope.index,
+        body,
+    };
+    let first = accepted(repo.save_record(&scope, input.clone()).unwrap());
+    assert_eq!(first.capture, Some(Capture::FullText));
+    assert_eq!(
+        found(repo.read_record(&scope, original_id).unwrap()).body,
+        input.body
+    );
+
+    repo.set_policy(
+        RecordClass::SavedQuery,
+        ClassPolicy {
+            capture: Some(Capture::Outline),
+            ..ClassPolicy::default_for(RecordClass::SavedQuery)
+        },
+    )
+    .unwrap();
+    let next = RecordDraft {
+        id: id(85),
+        ..input
+    };
+    let written = accepted(repo.save_record(&scope, next.clone()).unwrap());
+    let retry = accepted(repo.save_record(&scope, next.clone()).unwrap());
+    assert_eq!(written.saved_at_ms, retry.saved_at_ms);
+    assert_eq!(written.capture, Some(Capture::Outline));
+    let outline = found(repo.read_record(&scope, next.id).unwrap());
+    assert!(matches!(outline.body, RecordBody::SavedQuery { recipe } if recipe.inputs.is_none()));
+}
+
+#[test]
+fn refuses_unknown_store_and_row_versions() {
+    let (_temp, control) = installation();
+    let repo = bind_fixture(&control);
+    let scope = scope();
+    let (note, _) = drafts();
+    let db = retained_store_v1(&control);
+    db.execute(
+        "UPDATE wb_format SET version='airk.workbench.store/999'",
+        [],
+    )
+    .unwrap();
     let path = control.join(database::STORE_DIR).join(database::DB_NAME);
     let before = std::fs::read(&path).unwrap();
     assert!(

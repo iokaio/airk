@@ -70,7 +70,7 @@ pub(super) fn run(cx: &mut Context, control: PathBuf, request: SelectionArgs) ->
         ControlMethod::WindowScopeGrant {
             window_id,
             lease: lease.clone(),
-            selection,
+            selection: selection.clone(),
         },
         VERSION,
         Some(instance),
@@ -83,6 +83,7 @@ pub(super) fn run(cx: &mut Context, control: PathBuf, request: SelectionArgs) ->
                     window_id,
                     lease: lease.clone(),
                     instance,
+                    selection: Some(selection),
                     refused: None,
                 };
                 let mut io = super::Io {

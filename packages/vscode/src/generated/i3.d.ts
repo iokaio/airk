@@ -88,6 +88,12 @@ export type AgentSourceState = "current" | "moved" | "unchecked" | "indexed_only
 
 export type Authorization = "owner_pipe" | "window_lease" | "admin_local" | "admin_local_read";
 
+export type Binding = {
+    arg: string;
+    from: string;
+    select: string;
+};
+
 export type BlockReason = "stale_preview" | "invalid_draft" | "oversized_pins" | "request_too_large";
 
 export type BrowserConfirmTurn = {
@@ -195,6 +201,11 @@ export type BrowserPreviewOutcome = {
     status: "blocked";
 };
 
+export type BrowserRecipeRequest = {
+    request: RecipeMutation;
+    selection: WindowScopeSelection;
+};
+
 export type BrowserTurnAddress = {
     click_id: Incarnation;
     conversation_id: Incarnation;
@@ -211,6 +222,15 @@ export type BrowserTurnConfirmation = {
 } | {
     status: "unknown";
 };
+
+export type Budgets = {
+    calls?: number;
+    fanout?: number;
+    max_bytes?: number;
+    seconds?: number;
+};
+
+export type Capture = "outline" | "full_text";
 
 /**
  * How a destructive row's typed text is checked (U98). The service reads
@@ -403,6 +423,11 @@ export type OperationRow = {
     surfaces: Array<Surface>;
 };
 
+export type Output = {
+    max_bytes?: number;
+    view?: string;
+};
+
 export type PacketReceipt = {
     attachment_budget_bytes: number;
     attachment_bytes: number;
@@ -447,6 +472,43 @@ export type RankedOrigin = {
     source_relative_path: string;
     source_root_id: string;
 };
+
+export type RecipeMutation = {
+    id: WorkbenchId;
+    operation: "save_query";
+    recipe: SavedQuery;
+} | {
+    id: WorkbenchId;
+    operation: "save_read_plan";
+    recipe: ReusableReadPlan;
+} | {
+    class: RecordClass;
+    id: WorkbenchId;
+    operation: "preview_removal";
+} | {
+    class: RecordClass;
+    expected_snapshot: Sha256Digest;
+    id: WorkbenchId;
+    operation: "remove";
+} | {
+    class: RecordClass;
+    expected_snapshot: Sha256Digest;
+    id: WorkbenchId;
+    operation: "export_record";
+} | {
+    classes: Array<RecordClass>;
+    operation: "export_classes";
+} | {
+    bundle: string;
+    classes: Array<RecordClass>;
+    operation: "preview_bundle";
+} | {
+    bundle: string;
+    operation: "apply_bundle";
+    review: Incarnation;
+};
+
+export type RecordClass = "conversation" | "brief" | "decision" | "selected_evidence" | "change_report" | "review_note" | "activity" | "saved_query" | "reusable_read_plan";
 
 /**
  * The fixed Detail operation accepts one saved record in one project member.
@@ -508,6 +570,29 @@ export type ResourceConfiguration = {
 
 export type ResourcePreset = "balanced" | "responsive" | "throughput";
 
+export type ReusableReadPlan = {
+    capture: Capture;
+    inputs: ReusableReadPlanInputs | null;
+    title: string;
+};
+
+/**
+ * The caller's inputs for fresh preparation of a bounded native plan.
+ * Preparation adds the current publication and scope under the native owner.
+ */
+export type ReusableReadPlanInputs = {
+    budgets: Budgets;
+    output: Output;
+    path_prefix: string;
+    steps: Array<Step>;
+    tier?: string | null;
+    verification?: VerificationMode | null;
+    verification_deadline_ms?: number | null;
+    verification_max_bytes?: number | null;
+    verification_max_sources?: number | null;
+    verification_scope?: VerificationScope | null;
+};
+
 /**
  * The body of a call to a row with a review-mode request key or a
  * confirmation (U98). Every other row's body is the bare method object.
@@ -533,6 +618,31 @@ export type RevisionEnvelope = {
 };
 
 export type RevisionToken = string;
+
+export type SavedEvidenceKind = "code" | "document" | "configuration" | "unknown";
+
+export type SavedQuery = {
+    capture: Capture;
+    inputs: SavedQueryInputs | null;
+    title: string;
+};
+
+/**
+ * The portable search form. Absence preserves native configured defaults.
+ */
+export type SavedQueryInputs = {
+    evidence_kind?: SavedEvidenceKind | null;
+    exclude_path_prefix?: string | null;
+    full_chunks?: boolean | null;
+    language?: string | null;
+    limit?: number | null;
+    max_bytes?: number | null;
+    mode?: SavedSearchMode | null;
+    path_prefix?: string | null;
+    query: string;
+};
+
+export type SavedSearchMode = "lexical" | "vector" | "hybrid";
 
 /**
  * Project-only diagnostics. The owner-wide ring counters are deliberately absent.
@@ -713,6 +823,13 @@ export type SharedBudgets = {
     verification_max_sources: number;
 };
 
+export type Step = {
+    args?: Record<string, unknown>;
+    bind?: Array<Binding>;
+    id: string;
+    tool: string;
+};
+
 /**
  * One NDJSON line of `/admin/api/v1/events`. Cursors are opaque and scoped
  * to the service instance and the session.
@@ -763,6 +880,10 @@ export type TurnDraft = {
 
 export type TurnKind = "work" | "read_only";
 
+export type VerificationMode = "off" | "report" | "require";
+
+export type VerificationScope = "response" | "steps";
+
 export type VisibleSkill = {
     name: string;
     text: string;
@@ -779,7 +900,7 @@ export type WindowScopeSelection = {
     project_ids: Array<string>;
 };
 
-export type WorkReadClass = "decision" | "brief" | "review_note" | "selected_evidence" | "change_report" | "activity";
+export type WorkReadClass = "decision" | "brief" | "review_note" | "selected_evidence" | "change_report" | "activity" | "saved_query" | "reusable_read_plan";
 
 export type WorkReadRef = {
     class: WorkReadClass;

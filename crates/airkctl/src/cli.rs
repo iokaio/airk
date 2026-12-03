@@ -71,6 +71,8 @@ pub struct WindowRoute {
     pub window_id: airk_core::identity::Incarnation,
     pub lease: airk_core::service::WindowLease,
     pub instance: airk_core::identity::Incarnation,
+    /// The exact catalog selection present when this route was captured.
+    pub selection: Option<airk_core::service::WindowScopeSelection>,
     /// The routed call's refusal code (`ControlResponse::Failure`), set by
     /// the call so the session can react to `scoped_read_unavailable`.
     pub refused: Option<String>,
@@ -129,6 +131,11 @@ enum Command {
     Rotate,
     /// Review and submit a public bug report, feature request or feedback.
     Feedback,
+    /// List, read and manage saved Workbench records.
+    Records {
+        #[command(subcommand)]
+        action: crate::workbench::RecordsEntry,
+    },
     /// Open the interactive Workbench or run a scoped Workbench operation.
     ///
     /// With no subcommand, opens the console. Use --web for the browser.
@@ -924,6 +931,8 @@ enum ToolsCommand {
         /// (U110), as for an agent's MCP call.
         #[arg(long)]
         workspace: Option<String>,
+        #[arg(long, hide = true, conflicts_with_all = ["indexes", "sets", "workspace"])]
+        require_window_scope: Option<String>,
     },
     /// Open a connection-bound interactive console with help and examples.
     Shell,
@@ -3584,6 +3593,7 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
             }
         }
         Command::Feedback => feedback::run(cx),
+        Command::Records { action } => workbench::records_entry(cx, selection, action),
         Command::Workbench { launch, action, .. } => {
             workbench::enter(cx, selection, launch, action)
         }
@@ -3681,8 +3691,12 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
                     indexes,
                     sets,
                     workspace,
+                    require_window_scope,
                 },
         } => match crate::tools::read_arguments(args.as_deref(), args_file.as_deref()) {
+            Ok(arguments) if let Some(expected) = require_window_scope.as_deref() => {
+                workbench::required_window_read(cx, &selection, tool, arguments, expected)
+            }
             // `list_scopes` reads no project: it always takes the open path.
             Ok(arguments)
                 if indexes.is_empty()
@@ -3856,7 +3870,8 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
         return feedback::interactive_required(&mut cx);
     }
     if !native_owner
-        && matches!(&cli.command, Command::Workbench { action, .. } if action.as_ref().is_none_or(crate::workbench::Command::needs_native_owner))
+        && (matches!(&cli.command, Command::Workbench { action, .. } if action.as_ref().is_none_or(crate::workbench::Command::needs_native_owner))
+            || matches!(&cli.command, Command::Records { action } if action.needs_native_owner()))
     {
         return fail(
             &mut cx,

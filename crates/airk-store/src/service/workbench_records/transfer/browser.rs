@@ -26,6 +26,8 @@ fn detail_available(class: RecordClass) -> bool {
             | RecordClass::SelectedEvidence
             | RecordClass::ChangeReport
             | RecordClass::ReviewNote
+            | RecordClass::SavedQuery
+            | RecordClass::ReusableReadPlan
     )
 }
 
@@ -67,6 +69,8 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                         ("Decision", Some(decided_by.clone()), None)
                     }
                     RecordBody::ReviewNote { .. } => ("Review note", None, None),
+                    RecordBody::SavedQuery { recipe } => (recipe.title.as_str(), None, None),
+                    RecordBody::ReusableReadPlan { recipe } => (recipe.title.as_str(), None, None),
                     RecordBody::ChangeReport { .. } => ("Change report", None, None),
                     RecordBody::SelectedEvidence { source, .. } => {
                         ("Selected evidence", None, Some(source.clone()))
@@ -117,6 +121,12 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                 ) == expected,
                 Refusal::PreviewChanged
             );
+            if class.is_recipe() {
+                ensure!(
+                    Policies::read(&snapshot)?.admits(class, row.body.capture()),
+                    Refusal::PreviewChanged
+                );
+            }
             let item = Item::from_record(origin.origin_scope, &row)?;
             Ok(Bundle::build(
                 snapshot.now_ms,

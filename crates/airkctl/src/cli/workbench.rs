@@ -8,7 +8,7 @@ use crate::{
     contract::{ErrorLine, ExitClass},
     workbench::{
         Command as WorkbenchCommand, ConsoleOptions, IndexCommand, OpenRecordCommand, ReadInput,
-        ReadScope, RecordCommand, RecordListInput, RecordReadInput,
+        ReadScope, RecordCommand, RecordListInput, RecordReadInput, RecordsCommand, RecordsEntry,
     },
 };
 use airk_core::{
@@ -141,17 +141,9 @@ fn run(cx: &mut Context, selection: Selection, action: WorkbenchCommand) -> u8 {
             WorkView::Detail,
             None,
         ),
-        WorkbenchCommand::Record { action } => match action {
-            RecordCommand::List(input) => list_records(cx, selection, input),
-            RecordCommand::Show { class, input } => {
-                read_record(cx, selection, input, class.into(), WorkView::Detail, None)
-            }
-            RecordCommand::Trace {
-                class,
-                input,
-                cursor,
-            } => read_record(cx, selection, input, class.into(), WorkView::Trace, cursor),
-        },
+        WorkbenchCommand::Record { action } => {
+            records_entry(cx, selection, RecordsEntry::Read(action))
+        }
         WorkbenchCommand::Help { topic, input } => {
             native_read(cx, selection, "airk_help", input, "topic", topic)
         }
@@ -174,12 +166,9 @@ fn run(cx: &mut Context, selection: Selection, action: WorkbenchCommand) -> u8 {
         ),
         WorkbenchCommand::Scoring { action } => scoring(cx, &selection, action),
         WorkbenchCommand::Settings { action } => settings::run(cx, selection, action),
-        WorkbenchCommand::Records {
-            action: crate::workbench::RecordsCommand::Settings { action },
-        } => settings::records(cx, selection, action),
-        WorkbenchCommand::Records {
-            action: crate::workbench::RecordsCommand::Owner,
-        } => record_owner(cx, &selection),
+        WorkbenchCommand::Records { action } => {
+            records_entry(cx, selection, RecordsEntry::Manage(action))
+        }
         WorkbenchCommand::Preview {
             binding,
             prompt_file,
@@ -286,6 +275,24 @@ fn open(
     _: bool,
 ) -> u8 {
     crate::workbench::open()
+}
+
+pub(super) fn records_entry(cx: &mut Context, selection: Selection, entry: RecordsEntry) -> u8 {
+    match entry {
+        RecordsEntry::Read(RecordCommand::List(input)) => list_records(cx, selection, input),
+        RecordsEntry::Read(RecordCommand::Show { class, input }) => {
+            read_record(cx, selection, input, class.into(), WorkView::Detail, None)
+        }
+        RecordsEntry::Read(RecordCommand::Trace {
+            class,
+            input,
+            cursor,
+        }) => read_record(cx, selection, input, class.into(), WorkView::Trace, cursor),
+        RecordsEntry::Manage(RecordsCommand::Settings { action }) => {
+            settings::records(cx, selection, action)
+        }
+        RecordsEntry::Manage(RecordsCommand::Owner) => record_owner(cx, &selection),
+    }
 }
 
 fn record_owner(cx: &mut Context, selection: &Selection) -> u8 {
@@ -508,6 +515,39 @@ fn read_work(
         _ => return operation_failed(cx, "Could not encode the Workbench record request.".into()),
     };
     scoped_read(cx, selection, READ_WORK_TOOL, arguments, scope)
+}
+
+pub(super) fn required_window_read(
+    cx: &mut Context,
+    selection: &Selection,
+    tool: String,
+    arguments: Map<String, Value>,
+    expected: &str,
+) -> u8 {
+    let expected = match serde_json::from_str::<airk_core::service::WindowScopeSelection>(expected)
+    {
+        Ok(expected) => expected,
+        Err(_) => return usage(cx, "Invalid required recipe window scope."),
+    };
+    if selection.project.is_some()
+        || cx
+            .io
+            .window
+            .as_ref()
+            .and_then(|route| route.selection.as_ref())
+            != Some(&expected)
+    {
+        return fail(
+            cx,
+            &ErrorLine::new(
+                ExitClass::Refused,
+                "window_scope_not_granted",
+                false,
+                "Apply the window's search scope before reading a Workbench recipe.",
+            ),
+        );
+    }
+    call(cx, selection, tool, arguments, ReadProjection::Workbench)
 }
 
 fn scoped_read(

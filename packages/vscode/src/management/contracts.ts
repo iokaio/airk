@@ -120,6 +120,7 @@ export type ManagementMessage =
     | { readonly type: 'workspace'; readonly indexIds: readonly string[]; readonly projectIds: readonly string[]; readonly reviewed: ReviewedWorkspace }
     | { readonly type: 'record-settings'; readonly recordClass: string; readonly expectedRevision: string; readonly capture?: string; readonly retention?: string }
     | { readonly type: 'record-disclosure'; readonly enabled: boolean }
+    | { readonly type: 'recipes' }
     | { readonly type: 'run-activity'; readonly session: string; readonly cursor?: string }
     | { readonly type: 'scoring-setting'; readonly setting: ScoringSetting; readonly expectedRevision: string; readonly enabled: boolean }
     | { readonly type: 'scoring-acquisition'; readonly action: ScoringAction; readonly expectedRevision: string; readonly profileSha256: string }
@@ -148,7 +149,7 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
     }
     if (!Object.keys(row).every(key => ['type', 'screen', 'operation', 'body', 'indexIds', 'projectIds', 'client', 'project',
         'recordClass', 'expectedRevision', 'capture', 'retention', 'enabled', 'topic', 'selected', 'setting', 'action', 'profileSha256', 'format', 'reviewed'].includes(key))) return undefined;
-    if (row.type === 'ready' || row.type === 'refresh' || row.type === 'service-command' || row.type === 'open-guides' || row.type === 'feedback') return Object.keys(row).length === 1 ? { type: row.type } : undefined;
+    if (row.type === 'ready' || row.type === 'refresh' || row.type === 'service-command' || row.type === 'open-guides' || row.type === 'feedback' || row.type === 'recipes') return Object.keys(row).length === 1 ? { type: row.type } : undefined;
     if (row.type === 'screen') { const screen = screenOf(row.screen); return screen && Object.keys(row).length === 2 ? { type: 'screen', screen } : undefined; }
     if (row.type === 'native') {
         const operation = typeof row.operation === 'string' ? row.operation : '';
@@ -167,7 +168,7 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
             reviewed: { namespace: reviewed.namespace, revision: reviewed.revision } };
     }
     if (row.type === 'record-settings') {
-        if (typeof row.recordClass !== 'string' || !/^(activity|conversation|brief|decision|selectedEvidence|changeReport|reviewNote)$/.test(row.recordClass)
+        if (typeof row.recordClass !== 'string' || !/^(activity|conversation|brief|decision|selectedEvidence|changeReport|reviewNote|savedQuery|reusableReadPlan)$/.test(row.recordClass)
             || typeof row.expectedRevision !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(row.expectedRevision)) return undefined;
         if (row.capture !== undefined && row.capture !== 'outline' && row.capture !== 'full_text') return undefined;
         if (row.retention !== undefined && row.retention !== 'days_90' && row.retention !== 'until_removed') return undefined;

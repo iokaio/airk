@@ -80,7 +80,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
         self.read_snapshot(|snapshot| {
             let mut selection = Selection::new(&snapshot, &classes)?;
             let (mut db, _pin) = self
-                .connect_archive(false)?
+                .connect_archive(database::Access::Read)?
                 .context("archive origin missing")?;
             let tx = db.transaction()?;
             let origin = rows::origin(&tx, origin_scope)?.context("archive origin missing")?;

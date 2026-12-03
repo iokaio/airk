@@ -36,6 +36,73 @@ const role = await readFile(new URL('../../../fixtures/workbench-v2/architect/st
 const prose = role.split(/\r?\n/).find(line => line.startsWith('3. Save the recommendation.'))
   + ' <img src=x onerror="window.untrusted=true">';
 
+test('browser recipes reject out-of-scope replies and drop a pending result when the index changes', {
+  skip: browserAvailable ? false : 'Edge is unavailable.', timeout: 30_000,
+}, async t => {
+  const path = projectBase + '/workbench/search';
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  const server = createServer(async (req, res) => {
+    if (req.url === path) return res.writeHead(200, Object.fromEntries(cspFixture.kinds.shell)).end(shell);
+    if (req.url === '/admin/assets/test.js') return res.writeHead(200, { 'Content-Type': 'application/javascript' }).end(javascript);
+    if (req.url === '/admin/assets/test.css') return res.writeHead(200, { 'Content-Type': 'text/css' }).end(stylesheet);
+    if (req.method !== 'POST') return res.writeHead(404).end();
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const request = JSON.parse(Buffer.concat(chunks).toString());
+    const operation = req.url.split('/').at(-1);
+    let reply = operation === 'workbench.scope' ? {
+      index_ids: request.index_ids, project_ids: [project],
+      selection: { owner: 'admin', scope_identity: scopeIdentity, catalog_revision: revision },
+    } : describe();
+    if (operation === 'search.call') {
+      const selected = request.selection.index_ids[0];
+      if (selected === indexes[0].id) {
+        entered.resolve();
+        await release.promise;
+      }
+      reply = { status: 'tool_result', result: { isError: false, structuredContent: {
+        schema: 'airk.workbench.read-work-list/1', result: {
+          project_id: project, index_id: indexes[0].id, disclosure: 'titles_only', next_cursor: null,
+          records: [{ ref: { class: 'saved_query', id: '91'.repeat(16) },
+            record: { title: 'Contents from the retired index', full_text: null } }],
+        },
+      } } };
+    }
+    res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end(envelope(operation, reply));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const browser = await browserHarness();
+  t.after(() => browser.close());
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  await browser.call('Network.setCookie', { name: 'airk_local', value: 'fixture-only', url: origin, path: '/admin', httpOnly: true, sameSite: 'Strict' });
+  await browser.call('Page.navigate', { url: origin + path });
+  const area = 'document.querySelector(\'section[aria-label="Saved searches and workflow guides"]\')';
+  await browser.observed(area);
+  await browser.evaluate('window.recipeReplies=0;const originalFetch=window.fetch;window.fetch=async (...args)=>{const reply=await originalFetch(...args);if(String(args[0]).endsWith("search.call")){await reply.clone().text();window.recipeReplies++;}return reply;};');
+  const select = id => browser.evaluate('{const node=' + area + '.querySelector("select");node.value='
+    + JSON.stringify(id) + ';node.dispatchEvent(new Event("change",{bubbles:true}));}');
+  const list = async () => {
+    const button = '[...' + area + '.querySelectorAll("button")].find(button=>button.textContent==="List saved recipes")';
+    await browser.observed(button);
+    await browser.evaluate('{const button=' + button + ';button.closest("details").open=true;button.click();}');
+  };
+  assert.equal(await browser.evaluate(area + '.querySelector("select").value'), '');
+  await select(indexes[0].id);
+  await list();
+  await entered.promise;
+  await select(indexes[1].id);
+  release.resolve();
+  await browser.observed('window.recipeReplies===1');
+  assert.equal(await browser.evaluate(area + '.textContent.includes("Contents from the retired index")'), false);
+  await list();
+  await browser.observed(area + '.querySelector("[role=alert]")?.textContent.includes("different selection")');
+  assert.equal(await browser.evaluate(area + '.textContent.includes("Contents from the retired index")'), false);
+});
+
 test('browser Workbench retains search through explicit indexing, opens the indexed cell, and curates locally', {
   skip: browserAvailable ? false : 'Edge is unavailable.',
 }, async t => {

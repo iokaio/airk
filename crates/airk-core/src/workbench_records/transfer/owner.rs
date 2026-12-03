@@ -47,6 +47,10 @@ pub enum Request {
         session_id: WorkbenchId,
         review: Incarnation,
     },
+    Recipe {
+        scope: NativeScope,
+        request: super::super::RecipeMutation,
+    },
     SaveReport {
         scope: NativeScope,
         id: super::WorkbenchId,
@@ -98,6 +102,7 @@ impl Request {
                 source: ExportSource::Native { scope, .. },
                 ..
             }
+            | Self::Recipe { scope, .. }
             | Self::SaveReport { scope, .. }
             | Self::ReopenReport { scope, .. }
             | Self::TrailSessions { scope, .. }

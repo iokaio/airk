@@ -3,8 +3,10 @@
 
 mod browser;
 mod locator;
+mod recipe;
 
 pub(super) use browser::{BROWSER_DETAIL, BROWSER_PREVIEW, browser_read};
+pub(super) use recipe::browser_recipe;
 
 use super::{State, open_reads};
 use crate::workbench_records::{Lookup, RecordScope, WriteResult, bind, reads::Scope};
@@ -76,6 +78,16 @@ impl Reviews {
         Ok(id)
     }
 
+    fn retire_imports_after_reset<T>(&self, result: Result<T>) -> Result<T> {
+        if result.as_ref().is_err_and(|error| {
+            error.downcast_ref::<Refusal>() == Some(&Refusal::ImportArchiveReset)
+        }) && let Ok(mut saved) = self.0.lock()
+        {
+            saved.retain(|review| !matches!(review.binding, ReviewTarget::Import(_)));
+        }
+        result
+    }
+
     fn get(&self, id: Incarnation) -> Result<ReviewTarget> {
         let saved = self
             .0
@@ -107,8 +119,15 @@ pub(super) async fn respond(state: Arc<State>, request: Request) -> ControlRespo
             } else {
                 error.downcast_ref::<Refusal>().map_or_else(
                     || {
-                        if error.to_string() == "identity_conflict" {
-                            "identity_conflict".into()
+                        if let Some(refusal) =
+                            error.downcast_ref::<airk_core::workbench_records::FormatRefusal>()
+                        {
+                            refusal.code().into()
+                        } else if matches!(
+                            error.to_string().as_str(),
+                            "identity_conflict" | "record_removed"
+                        ) {
+                            error.to_string()
                         } else {
                             "workbench_records_request_failed".into()
                         }
@@ -183,24 +202,11 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
         Ok::<_, anyhow::Error>(())
     };
     let result = match request {
-        Request::PreviewImport { input, mut classes } => {
-            let bundle = read_bundle(&input)?;
-            classes.sort_by_key(|class| class.code());
-            let binding = ReviewBinding::new(&bundle, classes, destination)?;
-            let plan = repo.preview_import(&bundle, &binding, destination)?;
-            let review = state
-                .record_transfer_reviews
-                .issue(ReviewTarget::Import(binding.clone()))?;
-            json!({"status":"previewed","review":review,"manifest_sha256":binding.manifest_sha256,
-                "classes":binding.classes,"plan":plan})
+        Request::PreviewImport { input, classes } => {
+            preview_bundle(state, &repo, &read_bundle(&input)?, classes, destination)?
         }
         Request::ApplyImport { input, review } => {
-            let bundle = read_bundle(&input)?;
-            let ReviewTarget::Import(binding) = state.record_transfer_reviews.get(review)? else {
-                return Err(Refusal::PreviewChanged.into());
-            };
-            let applied = repo.apply_import(&bundle, &binding, destination)?;
-            json!({"status":"applied","manifest_sha256":bundle.digest(),"result":applied})
+            apply_bundle(state, &repo, &read_bundle(&input)?, review, destination)?
         }
         Request::Export {
             source,
@@ -227,9 +233,7 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
             };
             let bytes = export.bundle.encode()?;
             let (parent, leaf) = bundle_path(&output)?;
-            let result = json!({"status":"exported","manifest":export.bundle.manifest(),
-                "manifest_sha256":export.bundle.digest(),"capture":export.capture,"capture_counts":export.capture_counts,
-                "omissions":export.omissions,"unbundled_references":export.unbundled_references});
+            let result = export_receipt(&export);
             require_response_bound(&result)?;
             publish_bundle(&parent, leaf, &bytes, |stage| {
                 repo.check_export_delivery(&export)?;
@@ -250,7 +254,21 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
             Lookup::Missing => json!({"status":"missing"}),
         },
         Request::RemoveImport { key } => {
-            json!({"status":if repo.remove_import(key)? {"removed"} else {"missing"}})
+            let removed = state
+                .record_transfer_reviews
+                .retire_imports_after_reset(repo.remove_import(key))?;
+            json!({"status":if removed {"removed"} else {"missing"}})
+        }
+        Request::Recipe { scope, request } => {
+            let (scope, definition, _) =
+                admit_scope(listing.context("Workbench catalog unavailable")?, scope)?;
+            let operation = || recipe::run(&repo, &scope, definition.id, request);
+            let result = gate.context("Workbench catalog unavailable")?.with_issue(
+                ticket.context("Workbench catalog issue unavailable")?,
+                operation,
+            )??;
+            require_response_bound(&result)?;
+            return Ok(result);
         }
         Request::SaveReport { scope, id, input } => {
             let (scope, definition, _) =
@@ -364,6 +382,47 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
     live()?;
     require_response_bound(&result)?;
     Ok(result)
+}
+
+fn export_receipt(export: &airk_store::service::workbench_records::transfer::Export) -> Value {
+    json!({"status":"exported","manifest":export.bundle.manifest(),
+        "manifest_sha256":export.bundle.digest(),"capture":export.capture,"capture_counts":export.capture_counts,
+        "omissions":export.omissions,"unbundled_references":export.unbundled_references})
+}
+
+fn preview_bundle(
+    state: &State,
+    repo: &crate::workbench_records::RecordRepository,
+    bundle: &Bundle,
+    mut classes: Vec<RecordClass>,
+    destination: airk_core::identity::Sha256Digest,
+) -> Result<Value> {
+    classes.sort_by_key(|class| class.code());
+    let binding = ReviewBinding::new(bundle, classes, destination)?;
+    let plan = repo.preview_import(bundle, &binding, destination)?;
+    let review = state
+        .record_transfer_reviews
+        .issue(ReviewTarget::Import(binding.clone()))?;
+    Ok(
+        json!({"status":"previewed","review":review,"manifest_sha256":binding.manifest_sha256,
+        "classes":binding.classes,"plan":plan}),
+    )
+}
+
+fn apply_bundle(
+    state: &State,
+    repo: &crate::workbench_records::RecordRepository,
+    bundle: &Bundle,
+    review: Incarnation,
+    destination: airk_core::identity::Sha256Digest,
+) -> Result<Value> {
+    let ReviewTarget::Import(binding) = state.record_transfer_reviews.get(review)? else {
+        return Err(Refusal::PreviewChanged.into());
+    };
+    let applied = state
+        .record_transfer_reviews
+        .retire_imports_after_reset(repo.apply_import(bundle, &binding, destination))?;
+    Ok(json!({"status":"applied","manifest_sha256":bundle.digest(),"result":applied}))
 }
 
 fn require_response_bound(result: &Value) -> Result<()> {

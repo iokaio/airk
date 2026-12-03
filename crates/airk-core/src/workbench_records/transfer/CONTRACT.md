@@ -51,13 +51,20 @@ to handle a body still requires its current class capture setting.
 [AgentSettings owner](../../agent_assist/CONTRACT.md#workbench-v2-settings)
 
 In an admitted browser workspace, the class preview shows titles,
-status, owners, citations and locators. Every body included in a download
-requires its own explicit detail request for the exact item, scope and
-retained snapshot. Use only the separately admitted selections when
-assembling the download. The class preview and linked lookups fetch no
-detail. Recheck detail permission, scope, expiry and capture before
-release. Apply the class's existing detail exclusions. CLI and VS Code
-use the private owner channel. MCP provides no transfer operation.
+status, owners, citations and locators. A per-record download requires an
+explicit detail request for the exact item, scope and retained snapshot.
+The class preview and linked lookups fetch no detail. Recheck detail
+permission, scope, expiry and capture before release.
+
+Under decision 37, the browser records owner also accepts an explicit
+`export_classes` request for Saved Query and Reusable Read Plan. It requires
+a same-user peer and a live Project selection covering the whole selected
+index. The class request authorizes every eligible recipe in those chosen
+classes. It uses the native export's capture, expiry and delivery checks
+and returns the manifest, capture counts and omissions under the browser
+bundle and response limits. The per-record detail rule applies to other
+browser record downloads. CLI and VS Code use the private owner channel.
+MCP provides no transfer operation.
 [Decision 21](../../../../../docs/Workbench-v2/decisions.md)
 
 ## Bundle and manifest
@@ -189,6 +196,17 @@ digests, unknown root scopes and duplicate full keys.
 Only an explicit valid `airk.workbench.transfer/1` bundle is accepted.
 Setup and discovery never search for bundles. Transfer makes no index or
 source changes. [Import storage and replay](../../../../airk-store/src/service/workbench_records/transfer/CONTRACT.md)
+
+## Recipe classes
+
+The selected classes and entry class tags also accept `saved_query` and
+`reusable_read_plan` under decision 37. Their payloads use the original
+record envelope and digest, with the recipe fields defined by the record
+contract. Recipe entries have no locators, references, evidence, or local
+publication identity. Full-text imports follow the destination class's
+capture policy. Outline entries preserve titles and contain no replayable
+inputs. The existing manifest checks, expiry, identity, and duplicate
+precedence apply to both classes.
 
 ## Retained cases
 

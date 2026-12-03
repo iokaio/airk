@@ -63,6 +63,7 @@ impl Window {
             window_id: self.window_id,
             lease: self.lease.clone(),
             instance: self.service_instance,
+            selection: Some(self.selection.clone()),
             refused: None,
         }
     }

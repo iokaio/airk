@@ -88,7 +88,7 @@ def production_roster(root, native):
     event_routes = [f"{project_api}{{project}}/{project_events}"]
     event_routes += source_matches(root, browser_contract, r'^        "([^"]+)" => \{\n            return Some\(LocalRoute::Events')
     browser_ops = source_matches(root, browser_workbench, r'^        "(workbench\.[^"]+)" (?:if|=>)')
-    browser_ops += source_matches(root, browser_workbench, r'^pub const PERMISSION_DECISION_OPERATION: &str = "([^"]+)";')
+    browser_ops += source_matches(root, browser_workbench, r'^pub const (?:PERMISSION_DECISION|RECIPE)_OPERATION: &str = "([^"]+)";')
     browser_ops += source_matches(root, browser_contract, r'^pub const (?:RECORD_DETAILS|SCORING_STATUS)_OPERATION: &str = "([^"]+)";')
     browser_ops += source_matches(root, "crates/airk-https/src/admin_plane/local.rs",
                                   r'^            "(project\.describe|search\.call)" => \{')
@@ -112,7 +112,7 @@ def production_roster(root, native):
     parser = read_json(root, "crates/airk-mcp/src/help/cli_commands.json")
     if native["cliCommands"] != parser:
         raise ValueError("Native Help command reference differs from the emitted client parser")
-    cli = [path for path in parser if path == "workbench" or path.startswith("workbench ")]
+    cli = [path for path in parser if path.split(" ", 1)[0] in {"workbench", "records"}]
     return {
         "vscode_command": commands, "vscode_screen": view, "vscode_action": actions,
         "management_command": management_commands, "management_screen": management_screens,

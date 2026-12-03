@@ -11,6 +11,19 @@ export type AssertionOutcome = "passed" | "failed";
 
 export type Authority = "unverified";
 
+export type Binding = {
+    arg: string;
+    from: string;
+    select: string;
+};
+
+export type Budgets = {
+    calls?: number;
+    fanout?: number;
+    max_bytes?: number;
+    seconds?: number;
+};
+
 export type Capture = "outline" | "full_text";
 
 export type CaptureState = "complete" | "missing" | "truncated" | "unknown";
@@ -43,6 +56,8 @@ export type Gap = {
 };
 
 export type GapKind = "unsupported" | "completion_unknown" | "stream_interrupted" | "capture_truncated" | "out_of_root" | "revision_unavailable";
+
+export type Incarnation = string;
 
 export type IndexId = string;
 
@@ -90,6 +105,11 @@ export type Observation = {
     kind: "gap";
 };
 
+export type Output = {
+    max_bytes?: number;
+    view?: string;
+};
+
 export type ProjectedEvent = {
     disclosed_capture: Capture;
     row: TrailEvent;
@@ -131,7 +151,42 @@ export type ReadWorkResult = {
 
 export type ReadWorkVersion = "airk.workbench.read-work/1";
 
-export type RecordClass = "conversation" | "brief" | "decision" | "selected_evidence" | "change_report" | "review_note" | "activity";
+export type RecipeMutation = {
+    id: WorkbenchId;
+    operation: "save_query";
+    recipe: SavedQuery;
+} | {
+    id: WorkbenchId;
+    operation: "save_read_plan";
+    recipe: ReusableReadPlan;
+} | {
+    class: RecordClass;
+    id: WorkbenchId;
+    operation: "preview_removal";
+} | {
+    class: RecordClass;
+    expected_snapshot: Sha256Digest;
+    id: WorkbenchId;
+    operation: "remove";
+} | {
+    class: RecordClass;
+    expected_snapshot: Sha256Digest;
+    id: WorkbenchId;
+    operation: "export_record";
+} | {
+    classes: Array<RecordClass>;
+    operation: "export_classes";
+} | {
+    bundle: string;
+    classes: Array<RecordClass>;
+    operation: "preview_bundle";
+} | {
+    bundle: string;
+    operation: "apply_bundle";
+    review: Incarnation;
+};
+
+export type RecordClass = "conversation" | "brief" | "decision" | "selected_evidence" | "change_report" | "review_note" | "activity" | "saved_query" | "reusable_read_plan";
 
 export type RecordReference = {
     class: RecordClass;
@@ -159,9 +214,57 @@ export type Retention = {
 
 export type RetentionMode = "days_90" | "until_removed";
 
+export type ReusableReadPlan = {
+    capture: Capture;
+    inputs: ReusableReadPlanInputs | null;
+    title: string;
+};
+
+/**
+ * The caller's inputs for fresh preparation of a bounded native plan.
+ * Preparation adds the current publication and scope under the native owner.
+ */
+export type ReusableReadPlanInputs = {
+    budgets: Budgets;
+    output: Output;
+    path_prefix: string;
+    steps: Array<Step>;
+    tier?: string | null;
+    verification?: VerificationMode | null;
+    verification_deadline_ms?: number | null;
+    verification_max_bytes?: number | null;
+    verification_max_sources?: number | null;
+    verification_scope?: VerificationScope | null;
+};
+
 export type RevisionToken = string;
 
 export type Runner = "cargo" | "dotnet_test" | "pytest" | "unknown";
+
+export type SavedEvidenceKind = "code" | "document" | "configuration" | "unknown";
+
+export type SavedQuery = {
+    capture: Capture;
+    inputs: SavedQueryInputs | null;
+    title: string;
+};
+
+/**
+ * The portable search form. Absence preserves native configured defaults.
+ */
+export type SavedQueryInputs = {
+    evidence_kind?: SavedEvidenceKind | null;
+    exclude_path_prefix?: string | null;
+    full_chunks?: boolean | null;
+    language?: string | null;
+    limit?: number | null;
+    max_bytes?: number | null;
+    mode?: SavedSearchMode | null;
+    path_prefix?: string | null;
+    query: string;
+};
+
+export type SavedSearchMode = "lexical" | "vector" | "hybrid";
 
 export type SavedWorkBody = {
     authority: Authority;
@@ -198,6 +301,12 @@ export type SavedWorkBody = {
     state: ActivityState;
     through_sequence: number;
     witnesses: Array<WitnessReference>;
+} | {
+    class: "saved_query";
+    recipe: SavedQuery;
+} | {
+    class: "reusable_read_plan";
+    recipe: ReusableReadPlan;
 };
 
 export type SavedWorkRecord = {
@@ -232,6 +341,13 @@ export type SourceRootId = string;
 export type StatementBasis = "observed_result" | "stated_rationale" | "inferred_risk" | "open_question";
 
 export type Status = "observed" | "asserted";
+
+export type Step = {
+    args?: Record<string, unknown>;
+    bind?: Array<Binding>;
+    id: string;
+    tool: string;
+};
 
 export type Termination = {
     code: number;
@@ -333,6 +449,10 @@ export type TurnComparison = {
     turn_id: WorkbenchId;
 };
 
+export type VerificationMode = "off" | "report" | "require";
+
+export type VerificationScope = "response" | "steps";
+
 export type Witness = {
     client: Client | null;
     kind: WitnessKind;
@@ -398,7 +518,7 @@ export type WorkPage = {
     view: WorkView;
 };
 
-export type WorkReadClass = "decision" | "brief" | "review_note" | "selected_evidence" | "change_report" | "activity";
+export type WorkReadClass = "decision" | "brief" | "review_note" | "selected_evidence" | "change_report" | "activity" | "saved_query" | "reusable_read_plan";
 
 export type WorkReadRef = {
     class: WorkReadClass;

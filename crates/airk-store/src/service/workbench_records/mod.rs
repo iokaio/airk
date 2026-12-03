@@ -3,6 +3,7 @@
 
 mod database;
 mod read;
+mod recipe;
 mod report;
 mod rows;
 mod trail_management;
@@ -10,6 +11,7 @@ pub mod transfer;
 
 pub use database::UnsupportedStoreVersion;
 pub use read::{ReadSnapshot, TRAIL_SCAN_LIMIT};
+pub use recipe::RecipeRemoval;
 pub use report::{LinkStatus, ReopenedChangeReport, ReportLink, ReportWitness};
 
 use crate::store_fs::SetupDirectory;
@@ -81,8 +83,7 @@ impl ClassPolicy {
         Self {
             enabled: true,
             retention: RetentionMode::Days90,
-            capture: matches!(class, RecordClass::Activity | RecordClass::Conversation)
-                .then_some(Capture::Outline),
+            capture: class.default_capture(),
         }
     }
 }
@@ -98,6 +99,10 @@ pub struct RecordSettings {
     pub selected_evidence_retention: RetentionMode,
     pub change_report_retention: RetentionMode,
     pub review_note_retention: RetentionMode,
+    pub saved_query_capture: Capture,
+    pub saved_query_retention: RetentionMode,
+    pub reusable_read_plan_capture: Capture,
+    pub reusable_read_plan_retention: RetentionMode,
     pub activity_retention: RetentionMode,
 }
 
@@ -111,10 +116,14 @@ impl RecordSettings {
             RecordClass::ChangeReport => self.change_report_retention,
             RecordClass::ReviewNote => self.review_note_retention,
             RecordClass::Activity => self.activity_retention,
+            RecordClass::SavedQuery => self.saved_query_retention,
+            RecordClass::ReusableReadPlan => self.reusable_read_plan_retention,
         };
         let capture = match class {
             RecordClass::Conversation => Some(self.conversation_capture),
             RecordClass::Activity => Some(self.activity_capture),
+            RecordClass::SavedQuery => Some(self.saved_query_capture),
+            RecordClass::ReusableReadPlan => Some(self.reusable_read_plan_capture),
             _ => None,
         };
         ClassPolicy {
@@ -329,6 +338,9 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
             if !policy.enabled {
                 return Ok(WriteResult::RecordingOff);
             }
+            if input.body.class().is_recipe() {
+                recipe::require_available(db, scope, input.id)?;
+            }
             let record = save_one(db, scope, input, policy, now)?;
             Ok(WriteResult::Accepted((&record).into()))
         })
@@ -491,11 +503,9 @@ fn save_one(
     now: u64,
 ) -> Result<WorkRecord> {
     scope.record(&input)?;
-    let capture = if input.body.class() == RecordClass::Conversation {
-        policy.capture
-    } else {
-        None
-    };
+    // Activity capture belongs to trail events. Record bodies that carry
+    // capture use the policy for their own class.
+    let capture = input.body.capture().and(policy.capture);
     if let Some(original) = rows::record(db, scope.index, input.id)? {
         ensure!(
             original.matches_retry(input, capture),

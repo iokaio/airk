@@ -13,6 +13,7 @@ import {
 import { agentManagementConfirmation, isAgentManagementMessage } from '../airkctl/agents/management';
 import { ManagementNative } from './native';
 import { chooseWorkbenchExport } from '../workbench/export';
+import { manageWorkbenchRecipes } from '../workbenchRecipes';
 import { managementHtml } from './webview';
 
 interface Surface { readonly webview: vscode.Webview }
@@ -27,11 +28,12 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
     private disposed = false;
     private generation = 0;
     private scoringChangeInProgress = false;
+    private recipesInProgress = false;
     private state: ManagementState = {
         screen: 'indexes', ready: { trusted: vscode.workspace.isTrusted, nativeEnabled: false, service: 'not_observed' }, busy: false,
         observations: [], workspaceChoices: [], workspaceFolders: [],
     };
-    constructor(private readonly context: vscode.ExtensionContext, host: AirkctlExplorerHost, private readonly airkctl: Airkctl,
+    constructor(private readonly context: vscode.ExtensionContext, private readonly host: AirkctlExplorerHost, private readonly airkctl: Airkctl,
         private readonly openFeedback: () => Promise<void>) {
         this.native = new ManagementNative({ host, airkctl });
         this.state = { ...this.state, ready: this.native.readiness(), workspaceFolders: (vscode.workspace.workspaceFolders ?? [])
@@ -86,6 +88,7 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         if (message.type === 'export-catalog') { await this.exportCatalog(message.selected); return; }
         if (message.type === 'service-command') { await vscode.commands.executeCommand('airk.serviceStart'); return; }
         if (message.type === 'feedback') { await this.openFeedback(); return; }
+        if (message.type === 'recipes') { await this.recipes(); return; }
         if (message.type === 'catalog-watch-status' && this.state.screen === 'indexes') {
             await this.append(this.native.watchStatus(message.project)); return;
         }
@@ -144,6 +147,24 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
             return;
         }
         if (message.type === 'help') await this.append(this.native.help(message.topic));
+    }
+
+    private async recipes(): Promise<void> {
+        const generation = this.generation;
+        const active = () => {
+            const ready = this.native.readiness();
+            return !this.disposed && this.state.screen === 'records' && this.generation === generation
+                && ready.trusted && ready.nativeEnabled && ready.service === 'ready';
+        };
+        if (!active() || this.recipesInProgress) return;
+        this.recipesInProgress = true;
+        try {
+            await manageWorkbenchRecipes(this.airkctl, this.host, active);
+        } catch (error) {
+            if (active()) void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
+        } finally {
+            this.recipesInProgress = false;
+        }
     }
 
     private async changeScoring(message: ScoringChange): Promise<void> {

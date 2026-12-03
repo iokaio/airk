@@ -345,6 +345,8 @@ pub(crate) enum RecordReadClass {
     SelectedEvidence,
     ChangeReport,
     Activity,
+    SavedQuery,
+    ReusableReadPlan,
 }
 
 impl From<RecordReadClass> for WorkReadClass {
@@ -356,6 +358,8 @@ impl From<RecordReadClass> for WorkReadClass {
             RecordReadClass::SelectedEvidence => Self::SelectedEvidence,
             RecordReadClass::ChangeReport => Self::ChangeReport,
             RecordReadClass::Activity => Self::Activity,
+            RecordReadClass::SavedQuery => Self::SavedQuery,
+            RecordReadClass::ReusableReadPlan => Self::ReusableReadPlan,
         }
     }
 }
@@ -455,6 +459,29 @@ pub(crate) enum IndexCommand {
 pub(crate) enum ServiceCommand {
     /// Observe service and installation status without starting the service.
     Status,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum RecordsEntry {
+    #[command(flatten)]
+    Read(RecordCommand),
+    #[command(flatten)]
+    Manage(RecordsCommand),
+}
+
+impl RecordsEntry {
+    pub(crate) fn needs_native_owner(&self) -> bool {
+        matches!(
+            self,
+            Self::Manage(RecordsCommand::Owner)
+                | Self::Manage(RecordsCommand::Settings {
+                    action: Some(
+                        RecordSettingsCommand::Set { .. }
+                            | RecordSettingsCommand::Disclosure { .. }
+                    ),
+                })
+        )
+    }
 }
 
 #[derive(Subcommand)]
@@ -634,6 +661,8 @@ pub(crate) enum SettingsRecordClass {
     SelectedEvidence,
     ChangeReport,
     ReviewNote,
+    SavedQuery,
+    ReusableReadPlan,
 }
 
 impl SettingsRecordClass {
@@ -646,11 +675,16 @@ impl SettingsRecordClass {
             Self::SelectedEvidence => "selectedEvidence",
             Self::ChangeReport => "changeReport",
             Self::ReviewNote => "reviewNote",
+            Self::SavedQuery => "savedQuery",
+            Self::ReusableReadPlan => "reusableReadPlan",
         }
     }
 
     pub(crate) fn supports_capture(self) -> bool {
-        matches!(self, Self::Activity | Self::Conversation)
+        matches!(
+            self,
+            Self::Activity | Self::Conversation | Self::SavedQuery | Self::ReusableReadPlan
+        )
     }
 }
 

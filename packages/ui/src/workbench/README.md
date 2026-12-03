@@ -8,4 +8,11 @@ Open a project from the Admin picker. Its Workbench URL identifies the project a
 
 **Records** rechecks titles for up to 16 recently opened records in this browser. Expand a record to read its saved text. The bookmark carries the record ID. Until the service offers the project record list, a bookmark opens records already known to this browser. You can also look up a known ID from the Records screen.
 
+**Saved searches and plans** uses one selected index. Save a search with its
+filters or save the portable inputs from a reviewed guide. Export one saved
+recipe to a v2 bundle, then choose that file in another project's recipe view
+and review the incoming manifest before importing. Run an imported query or
+prepare its reusable plan against the newly selected index. Use **Preview
+removal** to inspect the exact recipe before deleting it.
+
 This directory projects scoped I3 code and document evidence into citations, coverage, and role prompts. The [Admin adapter](../../../admin/src/workbenchSearch.ts) sends the project's current catalog selection with each read and retains the complete indexed-evidence responses for inspection. The tests use the [Workbench role fixtures](../../../../fixtures/workbench-v2/README.md).

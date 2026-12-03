@@ -15,6 +15,35 @@ pub use crate::read_limits::MAX_STEP_REPORTS;
 /// which plan validation enforces in `1024..=MAX_OUTPUT_BYTES`.
 pub const MAX_OUTPUT_BYTES: usize = 524_288;
 
+pub const READ_PLAN_TOOLS: &[&str] = &[
+    "search",
+    "symbols",
+    "references",
+    "read_file",
+    "outline",
+    "list_files",
+    "file_info",
+    "imports",
+    "code_facts",
+    "document_facts",
+    "context",
+    "relationships",
+    "status",
+    "diagnostics",
+    "capabilities",
+    "query_scope",
+    "help",
+];
+
+/// A provider-qualified byte-span ID belongs to its original publication.
+pub fn revision_bound_symbol(value: &str) -> bool {
+    ["syntax:", "scip:", "ctags:", "lsp:"].iter().any(|prefix| {
+        value
+            .strip_prefix(prefix)
+            .is_some_and(|tail| !tail.starts_with(':'))
+    })
+}
+
 /// The MCP tool names of Parse.
 pub fn is_parse_tool(tool: &str) -> bool {
     matches!(tool, "airk_parse" | "parse")
@@ -28,7 +57,7 @@ pub enum Mode {
     Execute,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct Budgets {
     pub calls: usize,
@@ -47,7 +76,7 @@ impl Default for Budgets {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct Output {
     pub view: String,
@@ -62,7 +91,7 @@ impl Default for Output {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
     pub arg: String,
@@ -70,7 +99,7 @@ pub struct Binding {
     pub select: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
     pub id: String,

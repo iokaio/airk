@@ -120,6 +120,14 @@ impl RepositoryAdmission for NativeAdmission {
             ),
             change_report_retention: retention(&settings.workbench_records_change_report_retention),
             review_note_retention: retention(&settings.workbench_records_review_note_retention),
+            saved_query_capture: capture(&settings.workbench_records_saved_query_capture),
+            saved_query_retention: retention(&settings.workbench_records_saved_query_retention),
+            reusable_read_plan_capture: capture(
+                &settings.workbench_records_reusable_read_plan_capture,
+            ),
+            reusable_read_plan_retention: retention(
+                &settings.workbench_records_reusable_read_plan_retention,
+            ),
             activity_retention: retention(&settings.workbench_records_activity_retention),
         })
     }

@@ -199,6 +199,9 @@ pub(super) fn admin_handler(
                 let observation = scope.resolved.observation().map_err(|_| SHIFTED)?;
                 return serde_json::to_value(observation).map_err(|_| SHIFTED);
             }
+            if let BrowserWorkbenchCall::Recipe(input) = request {
+                return super::record_transfer::browser_recipe(&state, project, *input).await;
+            }
             let unavailable = match &request {
                 BrowserWorkbenchCall::DecidePermission(_) => PERMISSION_STALE,
                 _ => NO_HELPER,
@@ -837,7 +840,7 @@ impl Helper {
                 )
             }
             BrowserWorkbenchCall::Feedback(action) => self.feedback(action).await,
-            BrowserWorkbenchCall::Scope(_) => Err(SHIFTED),
+            BrowserWorkbenchCall::Scope(_) | BrowserWorkbenchCall::Recipe(_) => Err(SHIFTED),
             BrowserWorkbenchCall::Prepare(input) => self.prepare(state, project, *input).await,
             BrowserWorkbenchCall::Confirm(input) => self.confirm(state, project, input).await,
             BrowserWorkbenchCall::Read(input) => self.address(input, false).await,

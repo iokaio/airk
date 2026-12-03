@@ -30,7 +30,7 @@ export interface ManagementRead {
 const record = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const CLI_CLASSES: Record<string, string> = {
     activity: 'activity', conversation: 'conversation', brief: 'brief', decision: 'decision', selectedEvidence: 'selected-evidence',
-    changeReport: 'change-report', reviewNote: 'review-note',
+    changeReport: 'change-report', reviewNote: 'review-note', savedQuery: 'saved-query', reusableReadPlan: 'reusable-read-plan',
 };
 
 /** IDE-native owner of one native Admin lifetime and exact read/action receipts. */

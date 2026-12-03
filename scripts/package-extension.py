@@ -69,7 +69,7 @@ MODULES = ("extension.js", "extensionUpdateLoader.js", "uninstallHook.js", "serv
            "workbench/evidencePanel.js", "workbench/evidenceReads.js", "workbench/evidenceWebview.js", "workbench/export.js",
            "management/impact/impact.js", "management/catalog.js", "management/index.js", "management/panel.js", "management/contracts.js", "management/native.js", "management/helpPanel.js", "management/webview.js",
            "management/serviceWebview.js", "management/serviceRequestPage.js",
-           "workbenchView.js", "workbenchContracts.js", "workbenchRender.js", "workbenchAnswerNavigation.js", "sharedCapabilityFields.js",
+           "workbenchRecipes.js", "workbenchRecipeScope.js", "workbenchView.js", "workbenchContracts.js", "workbenchRender.js", "workbenchAnswerNavigation.js", "sharedCapabilityFields.js",
            "answerDeadline.js", "answerPresentation.js", "workbenchAnswerClient.js",
            "workbenchSessions.js", "workbenchStrategies.js")
 # esbuild outputs; referenced by URI or path from host modules, never require()d.

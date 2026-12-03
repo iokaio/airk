@@ -276,6 +276,7 @@ fn online_window_admission_preserves_original_bound_selection() {
             window_id: id,
             lease: lease.clone(),
             instance,
+            selection: None,
             refused: None,
         };
         let mut stdin = std::io::empty();

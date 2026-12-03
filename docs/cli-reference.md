@@ -83,6 +83,15 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl progress`](#airkctl-progress)
 - [`airkctl projects`](#airkctl-projects)
 - [`airkctl read`](#airkctl-read)
+- [`airkctl records`](#airkctl-records)
+- [`airkctl records list`](#airkctl-records-list)
+- [`airkctl records owner`](#airkctl-records-owner)
+- [`airkctl records settings`](#airkctl-records-settings)
+- [`airkctl records settings disclosure`](#airkctl-records-settings-disclosure)
+- [`airkctl records settings set`](#airkctl-records-settings-set)
+- [`airkctl records settings show`](#airkctl-records-settings-show)
+- [`airkctl records show`](#airkctl-records-show)
+- [`airkctl records trace`](#airkctl-records-trace)
 - [`airkctl refs`](#airkctl-refs)
 - [`airkctl related`](#airkctl-related)
 - [`airkctl relationships`](#airkctl-relationships)
@@ -217,6 +226,7 @@ Commands:
   open           Open the AIRK project picker or a saved browser screen
   rotate         Replace the browser HTTP access token and invalidate browser cookies
   feedback       Review and submit a public bug report, feature request or feedback
+  records        List, read and manage saved Workbench records
   workbench      Open the interactive Workbench or run a scoped Workbench operation
   arbiter        Explicit optional model configuration, provisioning and recovery
   version        Print the version document: airkctl, its contracts and the installation
@@ -3981,6 +3991,439 @@ Options:
 
   -h, --help
           Print help
+```
+
+## airkctl records
+
+```text
+List, read and manage saved Workbench records
+
+Usage: airkctl records [OPTIONS] <COMMAND>
+
+Commands:
+  list      List one page of saved records for a catalog Project
+  show      Show one saved record and its citations
+  trace     Trace one page of direct references, including retained locators
+  settings  Inspect or change record capture, retention and loopback disclosure
+  owner     Run an explicit record operation from a JSON request on stdin
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl records list
+
+```text
+List one page of saved records for a catalog Project.
+
+A one-shot command needs --index, --set or --workspace resolving to one index. An I2 session can reuse its admitted window scope.
+
+Usage: airkctl records list [OPTIONS] --project <PROJECT>
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --project <PROJECT>
+          Catalog Project to list within the admitted index
+
+      --class <CLASSES>
+          Restrict results to these record classes (repeatable)
+
+          [possible values: decision, brief, review-note, selected-evidence, change-report, activity, saved-query, reusable-read-plan]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --retention <RETENTION>
+          Restrict results to this saved retention mode
+
+          [possible values: days_90, until_removed]
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --limit <LIMIT>
+          Native record page size
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --max-bytes <MAX_BYTES>
+          Native response byte budget
+
+      --collection <COLLECTION>
+          [default: default]
+
+      --cursor <CURSOR>
+          Continue a list page with the same native selection and filters
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+## airkctl records owner
+
+```text
+Run an explicit record operation from a JSON request on stdin
+
+Usage: airkctl records owner [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl records settings
+
+```text
+Inspect or change record capture, retention and loopback disclosure
+
+Usage: airkctl records settings [OPTIONS] [COMMAND]
+
+Commands:
+  show        Show the global settings document with the record policies and revision
+  set         Set capture or retention for new records of one class on the owner channel
+  disclosure  Read or change saved-work disclosure on the owner channel
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl records settings disclosure
+
+```text
+Read or change saved-work disclosure on the owner channel
+
+Usage: airkctl records settings disclosure [OPTIONS]
+
+Options:
+      --full-text <FULL_TEXT>
+          Local programs running as you can read saved records when full text is enabled
+
+          [possible values: true, false]
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl records settings set
+
+```text
+Set capture or retention for new records of one class on the owner channel
+
+Usage: airkctl records settings set [OPTIONS] --expected-revision <EXPECTED_REVISION> <CLASS>
+
+Arguments:
+  <CLASS>
+          [possible values: activity, conversation, brief, decision, selected-evidence, change-report, review-note, saved-query, reusable-read-plan]
+
+Options:
+      --expected-revision <EXPECTED_REVISION>
+          Revision returned by records settings show
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --capture <CAPTURE>
+          Activity and conversation capture level
+
+          [possible values: outline, full_text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --retention <RETENTION>
+          Retention for this record class
+
+          [possible values: days_90, until_removed]
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl records settings show
+
+```text
+Show the global settings document with the record policies and revision
+
+Usage: airkctl records settings show [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl records show
+
+```text
+Show one saved record and its citations.
+
+A one-shot command needs --index, --set or --workspace resolving to one index. An I2 session can reuse its admitted window scope.
+
+Usage: airkctl records show [OPTIONS] <CLASS> <ID>
+
+Arguments:
+  <CLASS>
+          [possible values: decision, brief, review-note, selected-evidence, change-report, activity, saved-query, reusable-read-plan]
+
+  <ID>
+          ID of the accepted record snapshot
+
+Options:
+      --limit <LIMIT>
+          Native reference page size
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --max-bytes <MAX_BYTES>
+          Native response byte budget
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+## airkctl records trace
+
+```text
+Trace one page of direct references, including retained locators.
+
+A one-shot command needs --index, --set or --workspace resolving to one index. An I2 session can reuse its admitted window scope.
+
+Usage: airkctl records trace [OPTIONS] <CLASS> <ID>
+
+Arguments:
+  <CLASS>
+          [possible values: decision, brief, review-note, selected-evidence, change-report, activity, saved-query, reusable-read-plan]
+
+  <ID>
+          ID of the accepted record snapshot
+
+Options:
+      --limit <LIMIT>
+          Native reference page size
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --max-bytes <MAX_BYTES>
+          Native response byte budget
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --collection <COLLECTION>
+          [default: default]
+
+      --cursor <CURSOR>
+          Continue a reference page from the same native selection
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ## airkctl refs
@@ -8201,7 +8644,7 @@ Options:
       --class <CLASSES>
           Restrict results to these record classes (repeatable)
 
-          [possible values: decision, brief, review-note, selected-evidence, change-report, activity]
+          [possible values: decision, brief, review-note, selected-evidence, change-report, activity, saved-query, reusable-read-plan]
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
@@ -8258,7 +8701,7 @@ Usage: airkctl workbench record show [OPTIONS] <CLASS> <ID>
 
 Arguments:
   <CLASS>
-          [possible values: decision, brief, review-note, selected-evidence, change-report, activity]
+          [possible values: decision, brief, review-note, selected-evidence, change-report, activity, saved-query, reusable-read-plan]
 
   <ID>
           ID of the accepted record snapshot
@@ -8320,7 +8763,7 @@ Usage: airkctl workbench record trace [OPTIONS] <CLASS> <ID>
 
 Arguments:
   <CLASS>
-          [possible values: decision, brief, review-note, selected-evidence, change-report, activity]
+          [possible values: decision, brief, review-note, selected-evidence, change-report, activity, saved-query, reusable-read-plan]
 
   <ID>
           ID of the accepted record snapshot
@@ -8549,7 +8992,7 @@ Usage: airkctl workbench records settings set [OPTIONS] --expected-revision <EXP
 
 Arguments:
   <CLASS>
-          [possible values: activity, conversation, brief, decision, selected-evidence, change-report, review-note]
+          [possible values: activity, conversation, brief, decision, selected-evidence, change-report, review-note, saved-query, reusable-read-plan]
 
 Options:
       --expected-revision <EXPECTED_REVISION>

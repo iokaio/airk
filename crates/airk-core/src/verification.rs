@@ -405,7 +405,9 @@ mod combined_projection_tests;
 mod inventory;
 pub use inventory::{ReferenceInventory, SavedSourceReference};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum VerificationMode {
     Off,
@@ -414,7 +416,9 @@ pub enum VerificationMode {
     Require,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum VerificationScope {
     #[default]
@@ -424,7 +428,9 @@ pub enum VerificationScope {
 
 /// Flat canonical controls. Omission selects the published bounded Report preset;
 /// explicit Off is the no-source-I/O path. Supplied budgets override that preset.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct VerificationControls {
     #[serde(

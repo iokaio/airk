@@ -288,6 +288,24 @@ struct Fixture {
     indexes: Vec<IndexId>,
     projects: Vec<QueryProjectId>,
 }
+struct FixtureSeed {
+    owner: tempfile::TempDir,
+    candidate: PathBuf,
+    control: PathBuf,
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    evidence_sources: bool,
+}
+
+struct FixtureTopology {
+    dedicated_is_indexed: bool,
+    count: usize,
+    removed_last_parent: Option<bool>,
+    shared: bool,
+    same_source_aliases: bool,
+    agent_code: bool,
+    whole_first_project: bool,
+}
+
 struct AgentParitySession {
     stream: std::net::TcpStream,
     thread: Option<std::thread::JoinHandle<u8>>,
@@ -1228,6 +1246,44 @@ impl Fixture {
             None => (fixture_candidate(&base, helper)?, base.join("control")),
         };
         airk_cli::local_ipc::prepare_root(&control)?;
+        Self::seed_catalog(
+            FixtureSeed {
+                owner,
+                candidate,
+                control,
+                #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+                evidence_sources: installed.is_some(),
+            },
+            FixtureTopology {
+                dedicated_is_indexed,
+                count,
+                removed_last_parent,
+                shared,
+                same_source_aliases,
+                agent_code,
+                whole_first_project: false,
+            },
+        )
+    }
+
+    fn seed_catalog(seed: FixtureSeed, topology: FixtureTopology) -> Result<Self> {
+        let FixtureSeed {
+            owner,
+            candidate,
+            control,
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            evidence_sources,
+        } = seed;
+        let FixtureTopology {
+            dedicated_is_indexed,
+            count,
+            removed_last_parent,
+            shared,
+            same_source_aliases,
+            agent_code,
+            whole_first_project,
+        } = topology;
+        let base = owner.path().canonicalize()?;
         let namespace = Incarnation::from_bytes([110; 16]);
         drop(ServiceRegistry::open(&control, namespace)?);
         // Empty authority-1 catalog through the real owned Genesis adapter.
@@ -1310,7 +1366,7 @@ impl Fixture {
             airk_store::service::data_scope::bind(&data, &control, namespace)?;
             let collection = format!("combined{n}");
             #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-            if installed.is_some() {
+            if evidence_sources {
                 match n {
                     0 => {
                         combined_reads::management_evidence::write_documents_and_citations(&source)?
@@ -1363,10 +1419,10 @@ impl Fixture {
         let mut memberships = vec![(0, 0, "api"), (1, 0, "impl"), (0, 1, "api"), (2, 2, "")];
         memberships.extend((3..count).map(|index| (0, index, "api")));
         for (project, index, prefix) in memberships {
-            let prefix = if same_source_aliases && project == 1 && index == 0 {
-                "api"
-            } else {
-                prefix
+            let prefix = match (whole_first_project, same_source_aliases, project, index) {
+                (true, _, 0, _) => "",
+                (_, true, 1, 0) => "api",
+                _ => prefix,
             };
             tx.execute(
                 "INSERT INTO project_index_memberships VALUES(?1,?2,1)",
@@ -5152,7 +5208,12 @@ fn current_member_copy(raw: &Value, status: bool) -> Result<Value> {
     // the actual requested primitive's MCP body. Future/evidence objects are
     // never recursively interpreted as these owned headers.
     let mut result = current_observations(raw, &[], true)?;
-    if let Some(freshness) = raw.get("freshness") {
+    // The compact Status freshness is a state and a verification flag.
+    // Preserve that exact shape. Only the dated observation has a clock.
+    if let Some(freshness) = raw
+        .get("freshness")
+        .filter(|freshness| !status || freshness.get("observed_unix_ms").is_some())
+    {
         let _: airk_core::changes::FreshnessObservation =
             serde_json::from_value(freshness.clone())?;
         result["freshness"] = current_observations(freshness, &["/observed_unix_ms"], false)?;
@@ -10559,6 +10620,655 @@ mod surface_closure {
             "verification_required_unmet"
         );
         Ok(())
+    }
+
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    #[test]
+    fn isolated_i4_recipe_routes_compare_browser_editor_and_cli() -> Result<()> {
+        let parent = std::env::temp_dir().canonicalize()?;
+        let i4 = common::i4_fixture::I4Fixture::prepare(&parent, &std::env::current_exe()?)?;
+        let fixture = Fixture::seed_catalog(
+            FixtureSeed {
+                owner: tempfile::tempdir_in(&parent)?,
+                candidate: i4.airk.clone(),
+                control: i4.control.clone(),
+                evidence_sources: false,
+            },
+            FixtureTopology {
+                dedicated_is_indexed: true,
+                count: 3,
+                removed_last_parent: None,
+                shared: false,
+                same_source_aliases: false,
+                agent_code: true,
+                whole_first_project: true,
+            },
+        )?;
+        let service = i4.start()?;
+        let result = common::block_on(compare_recipe_routes(&fixture));
+        let cleanup = service.shutdown();
+        result.and(cleanup)
+    }
+
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    async fn compare_recipe_routes(fixture: &Fixture) -> Result<()> {
+        let index = fixture.indexes[2];
+        let project = fixture.projects[2];
+        let clock = pipe::clock(&fixture.control).await?;
+        let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+            "index_ids":[index],"project_ids":[project]});
+        let native = McpSession::start_scope(fixture, http::Scope::indexes([index]))?;
+        let endpoint = native.transport.endpoint.clone();
+        let mut editor = AgentParitySession::start(fixture)?;
+        let request = json!({"schema":"airk.parse.request/1","mode":"prepare",
+            "recipe":{"id":"airk.core/explain","parameters":{}}});
+        let expected_scope = selection.to_string();
+        let refused = editor.call(json!({"invoke":{"argv":["tools","call","airk_parse",
+            "--require-window-scope",expected_scope,"--args",request.to_string(),"--output","json"],"deadline_ms":15000}}))?;
+        ensure!(
+            refused["error"]["code"] == "window_scope_not_granted" && refused["stdout"] == "",
+            "unguided read did not refuse its missing WindowScope: {refused}"
+        );
+        let mut crossed = selection.clone();
+        crossed["index_ids"] = json!([fixture.indexes[0]]);
+        let refused = browser(fixture, &endpoint, project, "workbench.scope", crossed).await;
+        ensure!(
+            refused.is_err(),
+            "the browser granted an index outside its Project"
+        );
+        let admin_grant = browser(
+            fixture,
+            &endpoint,
+            project,
+            "workbench.scope",
+            selection.clone(),
+        )
+        .await?;
+        assert_eq!(admin_grant["index_ids"], json!([index]));
+        assert_eq!(admin_grant["project_ids"], json!([project]));
+        let granted = editor.call(json!({"scope_select":{"selection":selection}}))?;
+        assert_eq!(granted["status"], "scope", "{granted}");
+        let mut stale = selection.clone();
+        stale["expected_catalog_revision"] = json!(clock.revision.get() + 1);
+        let refused = editor.call(json!({"invoke":{"argv":["tools","call","airk_parse",
+            "--require-window-scope",stale.to_string(),"--args",request.to_string(),"--output","json"],"deadline_ms":15000}}))?;
+        ensure!(
+            refused["error"]["code"] == "window_scope_not_granted" && refused["stdout"] == "",
+            "native recipe read accepted a different captured WindowScope: {refused}"
+        );
+        let scoped_editor = |editor: &mut AgentParitySession,
+                             tool: &str,
+                             args: &Value|
+         -> Result<Value> {
+            let result = editor.call(json!({"invoke":{"argv":["tools","call",tool,"--require-window-scope",expected_scope,
+                "--args",args.to_string(),"--output","json"],"deadline_ms":15000}}))?;
+            ensure!(result["exit_code"] == 0, "scoped editor {tool}: {result}");
+            body(&serde_json::from_str(
+                result["stdout"].as_str().context("scoped editor stdout")?,
+            )?)
+        };
+
+        fn compare(label: &str, left: &Value, right: &Value) -> Result<()> {
+            let left = parity_comparison_copy(left)?;
+            let right = parity_comparison_copy(right)?;
+            ensure!(
+                first_difference(&left, &right, "").is_none(),
+                "{label}: {:?}",
+                first_difference(&left, &right, "")
+            );
+            Ok(())
+        }
+
+        let saved_query: Result<()> = async {
+        let id = "71717171717171717171717171717171";
+        let recipe = json!({"title":"Filtered local query","capture":"full_text",
+            "inputs":{"query":"wb_probe","path_prefix":"api/","exclude_path_prefix":"api/generated/",
+                "mode":"lexical","language":"rust","evidence_kind":"code","limit":7,"max_bytes":8127,"full_chunks":true}});
+        let request = json!({"operation":"save_query","id":id,"recipe":recipe});
+        let browser_receipt = browser(
+            fixture,
+            &endpoint,
+            project,
+            "workbench.record.recipe",
+            json!({"selection":selection,"request":request}),
+        )
+        .await
+        .context("save filtered query through Admin")?;
+        let raw = common::ctl::Ctl::new()
+            .arg("--service-runtime-dir")
+            .arg(&fixture.control)
+            .args(["records", "owner", "--output", "json"])
+            .input(
+                json!({"action":"recipe","scope":{"index_id":index,"roots":[]},"request":request})
+                    .to_string(),
+            )
+            .output()?;
+        ensure!(
+            raw.status.success(),
+            "{}",
+            String::from_utf8_lossy(&raw.stderr)
+        );
+        ensure!(
+            browser_receipt == serde_json::from_slice::<Value>(&raw.stdout)?
+                && browser_receipt["status"] == "saved",
+            "browser and CLI returned different save receipts"
+        );
+        let reference = json!({"class":"saved_query","id":id});
+        let list = json!({"view":"list","project_id":project,"classes":["saved_query"]});
+        let listed =
+            browser_read(fixture, &endpoint, project, &selection, "read_work", &list).await?;
+        assert_eq!(listed["result"]["disclosure"], "titles_only");
+        assert_eq!(listed["result"]["records"][0]["ref"], reference);
+        assert!(listed["result"]["records"][0]["record"]["full_text"].is_null());
+        let owner_list = scoped_editor(&mut editor, "read_work", &list)?;
+        assert_eq!(owner_list["result"]["disclosure"], "full_text");
+        assert_eq!(owner_list["result"]["records"][0]["ref"], reference);
+        assert_eq!(
+            owner_list["result"]["records"][0]["record"]["full_text"]["body"],
+            json!({"class":"saved_query","recipe":recipe})
+        );
+        let (code, stdout, stderr) = airkctl_full(
+            fixture,
+            &[
+                "records",
+                "list",
+                "--project",
+                &project.to_string(),
+                "--index",
+                &index.to_string(),
+                "--class",
+                "saved-query",
+                "--output",
+                "json",
+            ],
+        )
+        .await?;
+        assert_eq!(code, 0, "{stderr}\\n{stdout}");
+        assert_eq!(owner_list, body(&serde_json::from_str(&stdout)?)?);
+        let saved = scoped_editor(
+            &mut editor,
+            "read_work",
+            &json!({"ref":reference,"view":"detail"}),
+        )?;
+        let expanded = browser(
+            fixture,
+            &endpoint,
+            project,
+            "workbench.record.details",
+            json!({"index_id":index,"ref":reference}),
+        )
+        .await?;
+        ensure!(
+            saved == expanded,
+            "browser and editor returned different complete saved queries"
+        );
+        ensure!(
+            saved["result"]["record"]["full_text"]["body"]
+                == json!({"class":"saved_query","recipe":recipe}),
+            "saved query lost arguments"
+        );
+
+        let review = browser(fixture, &endpoint, project, "workbench.record.recipe",
+            json!({"selection":selection,"request":{"operation":"preview_removal","id":id,"class":"saved_query"}})).await?;
+        let snapshot = &review["preview"]["snapshot"];
+        ensure!(
+            snapshot.is_string(),
+            "removal preview returned no snapshot: {review}"
+        );
+        let exported = browser(fixture, &endpoint, project, "workbench.record.recipe",
+            json!({"selection":selection,"request":{"operation":"export_record","id":id,"class":"saved_query","expected_snapshot":snapshot}})).await?;
+        let bundle = exported["bundle"]
+            .as_str()
+            .context("recipe bundle missing")?;
+        let class_export = browser(fixture, &endpoint, project, "workbench.record.recipe",
+            json!({"selection":selection,"request":{"operation":"export_classes","classes":["saved_query"]}})).await?;
+        assert_eq!(
+            class_export["manifest"]["entries"],
+            exported["manifest"]["entries"]
+        );
+        assert_eq!(class_export["manifest"]["classes"], json!(["saved_query"]));
+        assert_eq!(class_export["capture_counts"]["full_text"], 1);
+        assert_eq!(class_export["omissions"], json!([]));
+        let destination = fixture.projects[0];
+        let destination_index = fixture.indexes[1];
+        let destination_scope = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+            "index_ids":[destination_index],"project_ids":[destination]});
+        for (code, bad) in [
+            (
+                "bundle_malformed",
+                json!({"schema":"airk.workbench.transfer/1"}).to_string(),
+            ),
+            ("bundle_limit", " ".repeat(60 * 1024 + 1)),
+        ] {
+            let refused = browser(fixture, &endpoint, destination, "workbench.record.recipe",
+                json!({"selection":destination_scope,"request":{"operation":"preview_bundle","bundle":bad,"classes":["saved_query"]}})).await;
+            let Err(refused) = refused else {
+                anyhow::bail!("browser accepted invalid transfer; expected {code}");
+            };
+            ensure!(
+                refused
+                    .to_string()
+                    .contains(&format!("\"code\":\"{code}\"")),
+                "expected {code}, got {refused:#}"
+            );
+        }
+        let incoming = browser(fixture, &endpoint, destination, "workbench.record.recipe",
+            json!({"selection":destination_scope,"request":{"operation":"preview_bundle","bundle":bundle,"classes":["saved_query"]}})).await?;
+        ensure!(
+            incoming["plan"]["items"][0]["outcome"] == "imported",
+            "bundle preview changed: {incoming}"
+        );
+        let accepted = browser(fixture, &endpoint, destination, "workbench.record.recipe",
+            json!({"selection":destination_scope,"request":{"operation":"apply_bundle","bundle":bundle,"review":incoming["review"]}})).await?;
+        ensure!(
+            accepted["result"]["items"][0]["outcome"] == "imported",
+            "bundle apply changed: {accepted}"
+        );
+        let duplicate = browser(fixture, &endpoint, destination, "workbench.record.recipe",
+            json!({"selection":destination_scope,"request":{"operation":"preview_bundle","bundle":bundle,"classes":["saved_query"]}})).await?;
+        assert_eq!(duplicate["plan"]["items"][0]["outcome"], "already_imported");
+        let decoded_bundle: Value = serde_json::from_str(bundle)?;
+        let args = &decoded_bundle["items"][0]["payload"]["body"]["recipe"]["inputs"];
+        ensure!(
+            args == &recipe["inputs"],
+            "transfer lost exact search arguments"
+        );
+        let mut destination_read = browser_read(
+            fixture,
+            &endpoint,
+            destination,
+            &destination_scope,
+            "airk_search",
+            args,
+        )
+        .await?;
+        ensure!(
+            destination_read["execution"]["served_mode"] == "lexical"
+                && destination_read["scope_observation"]["members"][0]["index_id"]
+                    == json!(destination_index)
+                && destination_read["publication"]["token"].is_string(),
+            "imported search did not execute on the destination member: {destination_read}"
+        );
+        let mut regrouped = browser_read(
+            fixture,
+            &endpoint,
+            destination,
+            &destination_scope,
+            "airk_search",
+            &recipe["inputs"],
+        )
+        .await?;
+        for response in [&mut destination_read, &mut regrouped] {
+            use airk_core::scoped_reads::{ScopeObservation, SelectionOwnerKind};
+            let observed: ScopeObservation =
+                serde_json::from_value(response["scope_observation"].clone())?;
+            observed.validate()?;
+            assert_eq!(observed.selection.owner, SelectionOwnerKind::Admin);
+            assert_eq!(observed.selection.catalog_revision, clock.revision);
+            assert_eq!(observed.members.len(), 1);
+            assert_eq!(observed.members[0].index_id, destination_index);
+            assert_eq!(observed.members[0].memberships[0].project_id, destination);
+            let verified: airk_core::verification::VerificationReceipt =
+                serde_json::from_value(response["source_verification"].clone())?;
+            ensure!(
+                verified.selection_digest == airk_kernel::verification::selection_digest(response)?,
+                "unbound destination verification"
+            );
+            // Each HTTP call issues independent delivery authority. Retain
+            // the exact membership, roots, revisions and publication.
+            response["scope_observation"]["fingerprint"] = json!("<admin-request>");
+            response["scope_observation"]["selection"]["scope_identity"] = json!("<admin-request>");
+            response["source_verification"]["selection_digest"] =
+                json!(airk_kernel::verification::selection_digest(response)?);
+        }
+        compare(
+            "imported and original search arguments",
+            &destination_read,
+            &regrouped,
+        )?;
+        let removed = browser(fixture, &endpoint, project, "workbench.record.recipe",
+            json!({"selection":selection,"request":{"operation":"remove","id":id,"class":"saved_query","expected_snapshot":snapshot}})).await?;
+        ensure!(
+            removed["status"] == "removed",
+            "source recipe was not removed"
+        );
+
+        eprintln!("native owner, browser and framed editor saved-query comparison completed");
+        Ok(())
+        }.await;
+        if let Err(error) = &saved_query {
+            eprintln!("saved query comparison failed: {error:#}");
+        }
+        use airk_core::scoped_reads::{ScopeObservation, SelectionOwnerKind};
+        let window = fixture
+            .window_for(&SessionScope {
+                project_ids: vec![project],
+                index_ids: Some(vec![index]),
+            })
+            .await?;
+
+        let compare_plan = |raw: &Value, owner| -> Result<Value> {
+            let admitted_index = |value: &mut Value| -> Result<()> {
+                let Some(observation) = value.get_mut("scope_observation") else {
+                    return Ok(());
+                };
+                let scope: ScopeObservation = serde_json::from_value(observation.clone())?;
+                scope.validate()?;
+                ensure!(
+                    scope.selection.owner == owner
+                        && scope.selection.catalog_revision == clock.revision
+                        && scope.members.len() == 1
+                        && scope.members[0].index_id == index
+                        && scope.members[0].source_root_ids
+                            == [SourceRootId::from_identity(Incarnation::from_bytes(
+                                [52; 16]
+                            ))]
+                        && scope.members[0].memberships.len() == 1
+                        && scope.members[0].memberships[0].project_id == project,
+                    "guide observation crossed its admitted Project"
+                );
+                let authority = match owner {
+                    SelectionOwnerKind::Admin => admin_grant["selection"]["scope_identity"].clone(),
+                    SelectionOwnerKind::Window => json!(window.scope_identity),
+                    _ => Value::Null,
+                };
+                ensure!(
+                    observation["selection"]["scope_identity"] == authority,
+                    "guide result did not match the live source grant"
+                );
+                observation["fingerprint"] = json!("<scoped-delivery>");
+                observation["selection"]["scope_identity"] = json!("<scoped-delivery>");
+                observation["selection"]["owner"] = json!("<scoped-delivery>");
+                Ok(())
+            };
+            fn payload_bytes(result: &Value) -> Result<usize> {
+                let steps = result["steps"]
+                    .as_array()
+                    .context("missing guide step receipts")?;
+                steps
+                    .iter()
+                    .filter_map(|step| step.get("result").filter(|value| !value.is_null()))
+                    .try_fold(0, |sum, value| Ok(sum + serde_json::to_vec(value)?.len()))
+            }
+            let mut body = workbench_comparison_copy(raw)
+                .with_context(|| format!("complete native guide receipt for {owner:?}"))?;
+            let raw_bytes = payload_bytes(raw)?;
+            ensure!(
+                raw["payload_bytes"] == json!(raw_bytes)
+                    && raw["plan"]["budgets"]["max_bytes"]
+                        .as_u64()
+                        .is_some_and(|cap| raw_bytes as u64 <= cap),
+                "native guide payload accounting changed"
+            );
+            admitted_index(&mut body)?;
+            for step in body["steps"]
+                .as_array_mut()
+                .context("missing guide step receipts")?
+            {
+                if let Some(result) = step.get_mut("result") {
+                    admitted_index(result)?;
+                    if let Some(native) = result.get_mut("structuredContent") {
+                        admitted_index(native)?;
+                    }
+                    if let Some(native) = result
+                        .pointer_mut("/content/0/text")
+                        .filter(|value| value.is_object())
+                    {
+                        admitted_index(native)?;
+                    }
+                }
+            }
+            // Length changes only with the independently validated native
+            // observations above. Compare the normalized length as well.
+            body["payload_bytes"] = json!(payload_bytes(&body)?);
+            Ok(body)
+        };
+        let compare_guides = |guide: &str, browser: &Value, owner: &Value| -> Result<()> {
+            let browser = compare_plan(browser, SelectionOwnerKind::Admin)?;
+            let owner = compare_plan(owner, SelectionOwnerKind::Window)?;
+            ensure!(
+                browser == owner,
+                "{guide}: {:?}",
+                first_difference(&browser, &owner, "")
+            );
+            Ok(())
+        };
+
+        let mut explained = None;
+        for (guide, parameters) in [
+            (
+                "airk.core/bug",
+                json!({"query":"wb_probe","symbol":"wb_probe"}),
+            ),
+            (
+                "airk.core/api",
+                json!({"query":"probe","symbol":"wb_probe"}),
+            ),
+            ("airk.core/explain", json!({})),
+        ] {
+            let request = json!({"schema":"airk.parse.request/1","mode":"prepare","verification":"off",
+                "recipe":{"id":guide,"parameters":parameters},"path_prefix":"api/"});
+            let preview = browser_read(
+                fixture,
+                &endpoint,
+                project,
+                &selection,
+                "airk_parse",
+                &request,
+            )
+            .await?;
+            ensure!(
+                preview["status"] == "prepared",
+                "{guide} preview: {preview}"
+            );
+            assert_eq!(preview["executed"], false);
+            assert_eq!(preview["steps"], json!([]));
+            assert!(preview["plan"]["publication"].is_string());
+            assert_eq!(preview["plan"]["path_prefix"], "api/");
+            let i2 = scoped_editor(&mut editor, "airk_parse", &request)?;
+            compare_guides(guide, &preview, &i2)?;
+            let prepare_args = request.to_string();
+            let (code, stdout, stderr) = airkctl_routed(
+                fixture,
+                Some(&window),
+                &[
+                    "tools",
+                    "call",
+                    "airk_parse",
+                    "--require-window-scope",
+                    &expected_scope,
+                    "--args",
+                    &prepare_args,
+                ],
+            )
+            .await?;
+            assert_eq!(code, 0, "{stderr}\\n{stdout}");
+            let cli_preview = body(&serde_json::from_str(&stdout)?)?;
+            compare_guides(guide, &preview, &cli_preview)?;
+
+            let execute = json!({"schema":"airk.parse.request/1","mode":"execute","plan":preview["plan"],
+                "expected_digest":preview["plan"]["digest"]});
+            let browser = browser_read(
+                fixture,
+                &endpoint,
+                project,
+                &selection,
+                "airk_parse",
+                &execute,
+            )
+            .await?;
+            assert_eq!(browser["executed"], true, "{browser}");
+            assert_eq!(browser["plan"], preview["plan"]);
+            assert_eq!(browser["steps"][0]["tool"], "status");
+            let i2 = scoped_editor(&mut editor, "airk_parse", &execute)?;
+            compare_guides(guide, &browser, &i2)?;
+
+            let text = execute.to_string();
+            let (code, stdout, stderr) = airkctl_routed(
+                fixture,
+                Some(&window),
+                &[
+                    "tools",
+                    "call",
+                    "airk_parse",
+                    "--require-window-scope",
+                    &expected_scope,
+                    "--args",
+                    &text,
+                ],
+            )
+            .await?;
+            assert_eq!(code, 0, "{stderr}\n{stdout}");
+            let cli = body(&serde_json::from_str(&stdout)?)?;
+            compare_guides(guide, &browser, &cli)?;
+            eprintln!(
+                "complete {guide} preview and execution compared across browser, editor and CLI"
+            );
+            if guide == "airk.core/explain" {
+                explained = Some((request, preview, execute, browser));
+            }
+        }
+
+        let (request, preview, execute, receipt) = explained.context("Explain receipt missing")?;
+        let pages = json!([
+            {"request":request,"response":preview},
+            {"request":execute,"response":receipt}
+        ]);
+        let argv = ["workbench", "result", "export", "retained", "--json"];
+        for format in ["json", "markdown"] {
+            let export = json!({"schema":"airk.workbench.export-request/1","kind":"evidence",
+                "format":format,"selection":{"mode":"complete"},"pages":pages});
+            let web = browser(
+                fixture,
+                &endpoint,
+                project,
+                "workbench.result.export",
+                export.clone(),
+            )
+            .await?;
+            let document = web["document"].as_str().context("guide export document")?;
+            if format == "json" {
+                let rendered: Value = serde_json::from_str(document)?;
+                for offset in 0..2 {
+                    assert_eq!(
+                        rendered["pages"][offset]["request"],
+                        pages[offset]["request"]
+                    );
+                    assert_eq!(
+                        rendered["pages"][offset]["response"],
+                        pages[offset]["response"]
+                    );
+                }
+            }
+            let input = export.to_string();
+            let cli = common::ctl::Ctl::new()
+                .args(argv)
+                .input(input.as_bytes())
+                .output()?;
+            assert!(
+                cli.status.success(),
+                "{}",
+                String::from_utf8_lossy(&cli.stderr)
+            );
+            assert_eq!(cli.stdout, document.as_bytes());
+            let result =
+                editor.call(json!({"invoke":{"argv":argv,"stdin":input,"deadline_ms":15000}}))?;
+            assert_eq!(result["exit_code"], 0, "{result}");
+            assert_eq!(result["stdout"], document);
+        }
+
+        let mut inputs = preview["plan"].as_object().context("Explain plan")?.clone();
+        for nonportable in [
+            "schema",
+            "collection",
+            "publication",
+            "catalog",
+            "digest",
+            "query_scope",
+            "scope_identity",
+        ] {
+            inputs.remove(nonportable);
+        }
+        let id = "72727272727272727272727272727272";
+        let saved = browser(fixture, &endpoint, project, "workbench.record.recipe",
+            json!({"selection":selection,"request":{"operation":"save_read_plan","id":id,
+                "recipe":{"title":"Explain source fixture","capture":"full_text","inputs":inputs}}})).await?;
+        assert_eq!(saved["status"], "saved", "{saved}");
+        let details = browser(
+            fixture,
+            &endpoint,
+            project,
+            "workbench.record.details",
+            json!({"index_id":index,"ref":{"class":"reusable_read_plan","id":id}}),
+        )
+        .await?;
+        let saved_inputs = &details["result"]["record"]["full_text"]["body"]["recipe"]["inputs"];
+        assert_eq!(saved_inputs, &Value::Object(inputs));
+
+        #[cfg(feature = "local-inference")]
+        {
+            let path = Path::new(&fixture.registrations[2].root).join("api/probe.rs");
+            let mut edited = fs::read(&path)?;
+            edited.extend_from_slice(b"\n// New indexed publication for reusable guide.\n");
+            fs::write(&path, edited)?;
+            fixture_pause(fixture, 2, false).await?;
+            fixture_job(fixture, 2, airk_core::service::JobKind::Index).await?;
+            fixture_pause(fixture, 2, true).await?;
+            let latest = pipe::clock(&fixture.control).await?;
+            let refreshed = json!({"namespace":latest.namespace,"expected_catalog_revision":latest.revision,
+                "index_ids":[index],"project_ids":[project]});
+            let old = browser_read(
+                fixture,
+                &endpoint,
+                project,
+                &refreshed,
+                "airk_parse",
+                &execute,
+            )
+            .await?;
+            assert_eq!(old["status"], "publication_changed", "{old}");
+            assert_eq!(old["executed"], false);
+            let mut plan = saved_inputs
+                .as_object()
+                .context("saved portable inputs")?
+                .clone();
+            plan.insert("schema".into(), json!("airk.parse.plan/1"));
+            let reprepare = json!({"schema":"airk.parse.request/1","mode":"prepare","plan":plan});
+            let prepared = browser_read(
+                fixture,
+                &endpoint,
+                project,
+                &refreshed,
+                "airk_parse",
+                &reprepare,
+            )
+            .await?;
+            assert_eq!(prepared["status"], "prepared", "{prepared}");
+            assert_ne!(
+                prepared["plan"]["publication"],
+                preview["plan"]["publication"]
+            );
+            assert_eq!(prepared["plan"]["steps"], saved_inputs["steps"]);
+            assert_eq!(prepared["plan"]["budgets"], saved_inputs["budgets"]);
+            let execute_new = json!({"schema":"airk.parse.request/1","mode":"execute",
+                "plan":prepared["plan"],"expected_digest":prepared["plan"]["digest"]});
+            let replay = browser_read(
+                fixture,
+                &endpoint,
+                project,
+                &refreshed,
+                "airk_parse",
+                &execute_new,
+            )
+            .await?;
+            assert_eq!(replay["executed"], true, "{replay}");
+            assert_eq!(
+                replay["plan"]["publication"],
+                prepared["plan"]["publication"]
+            );
+            eprintln!("portable plan re-prepared and executed after fixture publication changed");
+        }
+        saved_query
     }
 
     #[tokio::test]

@@ -11,6 +11,7 @@ import type { AirkctlSession, InvokeResult } from './session';
 import { MAX_INVOKE_ARG_BYTES, SessionError } from './session';
 import type { LaunchSpec } from '../model';
 import type { ReadRouteView } from '../explorerContracts';
+import type { WindowSelection } from '../generated/i2';
 
 /** The subset of the former MCP session the evidence client uses. */
 export interface ToolTransport {
@@ -33,11 +34,14 @@ export class ToolCallError extends Error {
 export interface ToolSelection {
     readonly open?: { readonly indexes: readonly string[]; readonly sets: readonly string[] };
     readonly window?: boolean;
+    readonly requireWindowScope?: WindowSelection;
     readonly project?: string;
 }
 export function selectionArguments(selection: ToolSelection): string[] {
     if (selection.open) { return [...selection.open.indexes.flatMap(name => ['--index', name]), ...selection.open.sets.flatMap(name => ['--set', name])]; }
-    if (selection.window) { return []; }
+    if (selection.window) {
+        return selection.requireWindowScope ? ['--require-window-scope', JSON.stringify(selection.requireWindowScope)] : [];
+    }
     if (selection.project) { return ['--service-project', selection.project]; }
     return [];
 }

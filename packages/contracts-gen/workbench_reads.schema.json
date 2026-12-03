@@ -31,6 +31,56 @@
       ],
       "type": "string"
     },
+    "Binding": {
+      "additionalProperties": false,
+      "properties": {
+        "arg": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "select": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "arg",
+        "from",
+        "select"
+      ],
+      "type": "object"
+    },
+    "Budgets": {
+      "additionalProperties": false,
+      "properties": {
+        "calls": {
+          "default": 12,
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fanout": {
+          "default": 12,
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_bytes": {
+          "default": 524288,
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seconds": {
+          "default": 30,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "Capture": {
       "enum": [
         "outline",
@@ -178,6 +228,10 @@
         "out_of_root",
         "revision_unavailable"
       ],
+      "type": "string"
+    },
+    "Incarnation": {
+      "pattern": "^[0-9a-f]{32}$",
       "type": "string"
     },
     "IndexId": {
@@ -403,6 +457,22 @@
         }
       ]
     },
+    "Output": {
+      "additionalProperties": false,
+      "properties": {
+        "max_bytes": {
+          "default": 262144,
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "view": {
+          "default": "raw",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "ProjectedEvent": {
       "additionalProperties": false,
       "properties": {
@@ -583,6 +653,188 @@
       ],
       "type": "string"
     },
+    "RecipeMutation": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "operation": {
+              "const": "save_query",
+              "type": "string"
+            },
+            "recipe": {
+              "$ref": "#/$defs/SavedQuery"
+            }
+          },
+          "required": [
+            "operation",
+            "id",
+            "recipe"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "operation": {
+              "const": "save_read_plan",
+              "type": "string"
+            },
+            "recipe": {
+              "$ref": "#/$defs/ReusableReadPlan"
+            }
+          },
+          "required": [
+            "operation",
+            "id",
+            "recipe"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "$ref": "#/$defs/RecordClass"
+            },
+            "id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "operation": {
+              "const": "preview_removal",
+              "type": "string"
+            }
+          },
+          "required": [
+            "operation",
+            "id",
+            "class"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "$ref": "#/$defs/RecordClass"
+            },
+            "expected_snapshot": {
+              "$ref": "#/$defs/Sha256Digest"
+            },
+            "id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "operation": {
+              "const": "remove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "operation",
+            "id",
+            "class",
+            "expected_snapshot"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "$ref": "#/$defs/RecordClass"
+            },
+            "expected_snapshot": {
+              "$ref": "#/$defs/Sha256Digest"
+            },
+            "id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "operation": {
+              "const": "export_record",
+              "type": "string"
+            }
+          },
+          "required": [
+            "operation",
+            "id",
+            "class",
+            "expected_snapshot"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "classes": {
+              "items": {
+                "$ref": "#/$defs/RecordClass"
+              },
+              "type": "array"
+            },
+            "operation": {
+              "const": "export_classes",
+              "type": "string"
+            }
+          },
+          "required": [
+            "operation",
+            "classes"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bundle": {
+              "type": "string"
+            },
+            "classes": {
+              "items": {
+                "$ref": "#/$defs/RecordClass"
+              },
+              "type": "array"
+            },
+            "operation": {
+              "const": "preview_bundle",
+              "type": "string"
+            }
+          },
+          "required": [
+            "operation",
+            "bundle",
+            "classes"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bundle": {
+              "type": "string"
+            },
+            "operation": {
+              "const": "apply_bundle",
+              "type": "string"
+            },
+            "review": {
+              "$ref": "#/$defs/Incarnation"
+            }
+          },
+          "required": [
+            "operation",
+            "bundle",
+            "review"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "RecordClass": {
       "enum": [
         "conversation",
@@ -591,7 +843,9 @@
         "selected_evidence",
         "change_report",
         "review_note",
-        "activity"
+        "activity",
+        "saved_query",
+        "reusable_read_plan"
       ],
       "type": "string"
     },
@@ -697,6 +951,111 @@
       ],
       "type": "string"
     },
+    "ReusableReadPlan": {
+      "additionalProperties": false,
+      "properties": {
+        "capture": {
+          "$ref": "#/$defs/Capture"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReusableReadPlanInputs"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "capture",
+        "inputs"
+      ],
+      "type": "object"
+    },
+    "ReusableReadPlanInputs": {
+      "additionalProperties": false,
+      "description": "The caller's inputs for fresh preparation of a bounded native plan.\nPreparation adds the current publication and scope under the native owner.",
+      "properties": {
+        "budgets": {
+          "$ref": "#/$defs/Budgets"
+        },
+        "output": {
+          "$ref": "#/$defs/Output"
+        },
+        "path_prefix": {
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "type": "array"
+        },
+        "tier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verification": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VerificationMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "verification_deadline_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "verification_max_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "verification_max_sources": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "verification_scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VerificationScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "path_prefix",
+        "steps",
+        "budgets",
+        "output"
+      ],
+      "type": "object"
+    },
     "RevisionToken": {
       "pattern": "^airk-r1:[0-9a-f]{32}:(0|[1-9][0-9]{0,19}):[0-9a-f]{64}$",
       "type": "string"
@@ -707,6 +1066,123 @@
         "dotnet_test",
         "pytest",
         "unknown"
+      ],
+      "type": "string"
+    },
+    "SavedEvidenceKind": {
+      "enum": [
+        "code",
+        "document",
+        "configuration",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "SavedQuery": {
+      "additionalProperties": false,
+      "properties": {
+        "capture": {
+          "$ref": "#/$defs/Capture"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SavedQueryInputs"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "capture",
+        "inputs"
+      ],
+      "type": "object"
+    },
+    "SavedQueryInputs": {
+      "additionalProperties": false,
+      "description": "The portable search form. Absence preserves native configured defaults.",
+      "properties": {
+        "evidence_kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SavedEvidenceKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exclude_path_prefix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "full_chunks": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "language": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_bytes": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SavedSearchMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path_prefix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "query": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "SavedSearchMode": {
+      "enum": [
+        "lexical",
+        "vector",
+        "hybrid"
       ],
       "type": "string"
     },
@@ -919,6 +1395,40 @@
             "witnesses"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "const": "saved_query",
+              "type": "string"
+            },
+            "recipe": {
+              "$ref": "#/$defs/SavedQuery"
+            }
+          },
+          "required": [
+            "class",
+            "recipe"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "const": "reusable_read_plan",
+              "type": "string"
+            },
+            "recipe": {
+              "$ref": "#/$defs/ReusableReadPlan"
+            }
+          },
+          "required": [
+            "class",
+            "recipe"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -1071,6 +1581,34 @@
         "asserted"
       ],
       "type": "string"
+    },
+    "Step": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "additionalProperties": true,
+          "default": {},
+          "type": "object"
+        },
+        "bind": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Binding"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "tool"
+      ],
+      "type": "object"
     },
     "Termination": {
       "oneOf": [
@@ -1597,6 +2135,21 @@
       ],
       "type": "object"
     },
+    "VerificationMode": {
+      "enum": [
+        "off",
+        "report",
+        "require"
+      ],
+      "type": "string"
+    },
+    "VerificationScope": {
+      "enum": [
+        "response",
+        "steps"
+      ],
+      "type": "string"
+    },
     "Witness": {
       "additionalProperties": false,
       "properties": {
@@ -1889,7 +2442,9 @@
         "review_note",
         "selected_evidence",
         "change_report",
-        "activity"
+        "activity",
+        "saved_query",
+        "reusable_read_plan"
       ],
       "type": "string"
     },
@@ -1974,7 +2529,8 @@
     "ReadWorkRequest",
     "ReadWorkResponse",
     "WorkList",
-    "WorkListResult"
+    "WorkListResult",
+    "RecipeMutation"
   ],
   "title": "AIRK Workbench read contract draft",
   "workbench_reads_contract": 1

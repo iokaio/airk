@@ -1,4 +1,4 @@
-# Imported Workbench records · airk.workbench.import-store/1
+# Imported Workbench records · airk.workbench.import-store/2
 
 The resident service admits explicit transfer requests. Store owns the
 archive, transactions, duplicate check and reopen. The archive is a
@@ -10,12 +10,18 @@ control root. Core owns portable item bytes and digest.
 ## Storage identity
 
 Open through the admitted pinned Workbench directory and private-file
-checks. Validate the singleton marker `airk.workbench.import-store/1`
-and its layout before reading any item or writing. Refuse missing,
-unknown or malformed markers and incompatible schemas. An explicit
-eligible apply can bootstrap the archive through the owner's exclusive
-staging and durable publication rules. Preview and reopen preserve
-absence.
+checks. Validate the singleton marker and exact layout before reading an
+item or writing. Version 2 admits the two recipe classes in item rows.
+Under decision 43, the first write against an exact version 1 archive
+recreates an empty version 2 layout in one immediate transaction. That
+request returns `import_archive_reset` before applying its import or
+removal. Preview the original bundle again to repopulate the archive.
+The new layout contains no version 1 items, labels or removal markers.
+The native records database is separate and keeps its own version rules.
+Missing, unknown and malformed markers and incompatible layouts are
+refused. An eligible apply can bootstrap an absent archive through the
+owner's exclusive staging and durable publication rules. Preview and
+reopen preserve absence.
 
 | Stored rows | Exact fields |
 | --- | --- |
@@ -32,7 +38,7 @@ its raw 32-byte manifest item digest and original expiry. On read,
 verify the digest and agreement of identity, class and expiry with the
 decoded item. Validate label forms and require all referenced roots
 to be present in that origin. Enforce foreign keys. Search indexes can
-be rebuilt from these rows. [Retained SQL layout](../../../../tests/fixtures/workbench_records/import-store-v1.sql)
+be rebuilt from these rows. [Retained version 2 SQL layout](../../../../tests/fixtures/workbench_records/import-store-v2.sql) · [Version 1 layout for reset detection](../../../../tests/fixtures/workbench_records/import-store-v1.sql)
 
 Store display labels for the first accepted use of each origin or root.
 Later exports can use renamed labels. They do not replace labels of an
@@ -80,7 +86,7 @@ its current snapshot. A per-item refusal supplies no payload.
 | 2 | `removed` | A removal marker exists for this complete key. Omit it regardless of the incoming bytes or later policy. |
 | 3 | `expired` | The incoming preserved lifetime ended. Omit it. |
 | 4 | `recording_off` | The receiving class is disabled. Omit it. |
-| 5 | `capture_refused` | The receiving class capture is outline and the item is a full-text Conversation or trail event. Omit it. |
+| 5 | `capture_refused` | The receiving capture is outline and the item is a full-text conversation, trail event, saved query or reusable read plan. Omit it. |
 | 6 | `already_imported` | The existing row has this complete key and identical verified item bytes. Reuse it and its lifetime. |
 | 7 | `identity_conflict` | The existing row has this key and different item bytes. Refuse the apply as a whole. |
 | 8 | `imported` | Insert the canonical portable bytes and required metadata. |

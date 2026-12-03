@@ -671,7 +671,7 @@ const SCOPE_UNAVAILABLE: &str = "scoped_read_unavailable";
 
 /// The window-scope read routing of a snapshot holding a W4 grant.
 fn window_route(snapshot: &Snapshot) -> Option<crate::cli::WindowRoute> {
-    let (Some(instance), Some(window), Some(_)) =
+    let (Some(instance), Some(window), Some(selection)) =
         (snapshot.instance, &snapshot.window, &snapshot.scope)
     else {
         return None;
@@ -680,6 +680,7 @@ fn window_route(snapshot: &Snapshot) -> Option<crate::cli::WindowRoute> {
         window_id: window.id,
         lease: window.lease.clone(),
         instance,
+        selection: Some(selection.clone()),
         refused: None,
     })
 }
@@ -920,7 +921,7 @@ fn refused_command(argv: &[String]) -> bool {
         Some((&"workbench", [])) => !argv
             .iter()
             .any(|arg| matches!(arg.as_str(), "-h" | "--help")),
-        Some((&"workbench", ["records", "owner", ..])) => true,
+        Some((&"workbench", ["records", "owner", ..])) | Some((&"records", ["owner", ..])) => true,
         Some((&"workbench", [action, ..])) => REFUSED_COMMANDS.contains(&("workbench", action)),
         Some((group, rest)) => REFUSED_COMMANDS
             .iter()

@@ -213,16 +213,20 @@ pub enum WorkReadClass {
     SelectedEvidence,
     ChangeReport,
     Activity,
+    SavedQuery,
+    ReusableReadPlan,
 }
 
 impl WorkReadClass {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Decision,
         Self::Brief,
         Self::ReviewNote,
         Self::SelectedEvidence,
         Self::ChangeReport,
         Self::Activity,
+        Self::SavedQuery,
+        Self::ReusableReadPlan,
     ];
 
     pub fn of(class: RecordClass) -> Option<Self> {
@@ -241,6 +245,8 @@ impl From<WorkReadClass> for RecordClass {
             WorkReadClass::SelectedEvidence => Self::SelectedEvidence,
             WorkReadClass::ChangeReport => Self::ChangeReport,
             WorkReadClass::Activity => Self::Activity,
+            WorkReadClass::SavedQuery => Self::SavedQuery,
+            WorkReadClass::ReusableReadPlan => Self::ReusableReadPlan,
         }
     }
 }
@@ -607,6 +613,12 @@ pub enum SavedWorkBody {
         state: ActivityState,
         witnesses: Vec<WitnessReference>,
     },
+    SavedQuery {
+        recipe: super::SavedQuery,
+    },
+    ReusableReadPlan {
+        recipe: super::ReusableReadPlan,
+    },
 }
 
 /// Adapts an already admitted native page to the Workbench I2 notice body.
@@ -656,11 +668,12 @@ pub fn schema_document() -> serde_json::Value {
     generator.subschema_for::<ReadWorkResult>();
     generator.subschema_for::<ReadWorkRequest>();
     generator.subschema_for::<ReadWorkResponse>();
+    generator.subschema_for::<super::RecipeMutation>();
     serde_json::json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "AIRK Workbench read contract draft",
         "workbench_reads_contract": 1,
-        "roots": ["TrailQuery", "ReadWork", "TrailQueryResult", "ReadWorkResult", "ReadWorkRequest", "ReadWorkResponse", "WorkList", "WorkListResult"],
+        "roots": ["TrailQuery", "ReadWork", "TrailQueryResult", "ReadWorkResult", "ReadWorkRequest", "ReadWorkResponse", "WorkList", "WorkListResult", "RecipeMutation"],
         "$defs": generator.definitions(),
     })
 }

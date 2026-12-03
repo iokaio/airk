@@ -229,6 +229,10 @@ fn render_saved_text(out: &mut dyn Write, text: &SavedWorkText) -> io::Result<()
                 render_report_section(out, question, statements)?;
             }
         }
+        SavedWorkBody::SavedQuery { recipe } => render_recipe_input(out, recipe.inputs.as_ref())?,
+        SavedWorkBody::ReusableReadPlan { recipe } => {
+            render_recipe_input(out, recipe.inputs.as_ref())?
+        }
         SavedWorkBody::Activity {
             session_id,
             through_sequence,
@@ -251,6 +255,18 @@ fn render_saved_text(out: &mut dyn Write, text: &SavedWorkText) -> io::Result<()
         }
     }
     Ok(())
+}
+
+fn render_recipe_input(
+    out: &mut dyn Write,
+    inputs: Option<&impl serde::Serialize>,
+) -> io::Result<()> {
+    if let Some(inputs) = inputs {
+        serde_json::to_writer_pretty(&mut *out, inputs)?;
+        writeln!(out)
+    } else {
+        writeln!(out, "This record was saved with outline capture.")
+    }
 }
 
 fn render_report_section(

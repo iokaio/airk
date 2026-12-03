@@ -449,6 +449,10 @@ settings! {
     workbench_records_decision_retention: String = "days_90".to_owned(), "workbench.records.decision.retention", "Workbench", Limit::OneOf(WORKBENCH_RETENTIONS), true, "Retention for decision records.";
     workbench_records_selected_evidence_retention: String = "days_90".to_owned(), "workbench.records.selectedEvidence.retention", "Workbench", Limit::OneOf(WORKBENCH_RETENTIONS), true, "Retention for selected evidence records.";
     workbench_records_change_report_retention: String = "days_90".to_owned(), "workbench.records.changeReport.retention", "Workbench", Limit::OneOf(WORKBENCH_RETENTIONS), true, "Retention for change report records.";
+    workbench_records_saved_query_capture: String = "full_text".to_owned(), "workbench.records.savedQuery.capture", "Workbench", Limit::OneOf(WORKBENCH_CAPTURES), true, "Capture level for saved query records.";
+    workbench_records_saved_query_retention: String = "days_90".to_owned(), "workbench.records.savedQuery.retention", "Workbench", Limit::OneOf(WORKBENCH_RETENTIONS), true, "Retention for saved query records.";
+    workbench_records_reusable_read_plan_capture: String = "full_text".to_owned(), "workbench.records.reusableReadPlan.capture", "Workbench", Limit::OneOf(WORKBENCH_CAPTURES), true, "Capture level for reusable read plan records.";
+    workbench_records_reusable_read_plan_retention: String = "days_90".to_owned(), "workbench.records.reusableReadPlan.retention", "Workbench", Limit::OneOf(WORKBENCH_RETENTIONS), true, "Retention for reusable read plan records.";
     workbench_records_review_note_retention: String = "days_90".to_owned(), "workbench.records.reviewNote.retention", "Workbench", Limit::OneOf(WORKBENCH_RETENTIONS), true, "Retention for review note records.";
     workbench_records_activity_retention: String = "days_90".to_owned(), "workbench.records.activity.retention", "Workbench", Limit::OneOf(WORKBENCH_RETENTIONS), true, "Retention for activity records.";
     workbench_read_work_loopback_full_text: bool = false, "workbench.readWork.loopbackFullText", "Workbench", Limit::Flag, true, "Allow full saved-work text to local programs on the loopback MCP endpoint.";

@@ -88,6 +88,8 @@ impl CaptureCounts {
 pub struct CapturePolicy {
     pub conversation: Capture,
     pub activity: Capture,
+    pub saved_query: Capture,
+    pub reusable_read_plan: Capture,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,20 +173,12 @@ pub enum UnresolvedReason {
 
 #[derive(Clone, Copy)]
 struct Policies {
-    rows: [ClassPolicy; 7],
+    rows: [ClassPolicy; 9],
     capture: CapturePolicy,
 }
 
 impl Policies {
-    const CLASSES: [RecordClass; 7] = [
-        RecordClass::Conversation,
-        RecordClass::Brief,
-        RecordClass::Decision,
-        RecordClass::SelectedEvidence,
-        RecordClass::ChangeReport,
-        RecordClass::ReviewNote,
-        RecordClass::Activity,
-    ];
+    const CLASSES: [RecordClass; 9] = RecordClass::ALL;
 
     fn read(snapshot: &super::ReadSnapshot<'_>) -> Result<Self> {
         let mut rows = Self::CLASSES.map(ClassPolicy::default_for);
@@ -196,6 +190,8 @@ impl Policies {
             capture: CapturePolicy {
                 conversation: rows[0].capture.context("no Conversation capture")?,
                 activity: rows[6].capture.context("no Activity capture")?,
+                saved_query: rows[7].capture.context("no Saved query capture")?,
+                reusable_read_plan: rows[8].capture.context("no Reusable read plan capture")?,
             },
         })
     }
@@ -215,9 +211,9 @@ impl Policies {
 impl<A: RepositoryAdmission> RecordRepository<A> {
     fn connect_archive(
         &self,
-        create: bool,
+        access: database::Access,
     ) -> Result<Option<(Connection, crate::store_fs::SetupDirectory)>> {
-        database::open_format(&self.control_path, &self.admission, create, FORMAT)
+        database::open_archive(&self.control_path, &self.admission, access, FORMAT)
     }
 
     pub fn preview_import(
@@ -229,7 +225,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
         review.validate(bundle, destination)?;
         self.read_snapshot(|snapshot| {
             let policies = Policies::read(&snapshot)?;
-            let Some((mut archive, _pin)) = self.connect_archive(false)? else {
+            let Some((mut archive, _pin)) = self.connect_archive(database::Access::Read)? else {
                 return classify(None, bundle, review, policies, snapshot.now_ms);
             };
             let tx = archive.transaction()?;
@@ -256,7 +252,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
         review.validate(bundle, destination)?;
         self.read_snapshot(|snapshot| {
             let policies = Policies::read(&snapshot)?;
-            let existing = self.connect_archive(false)?;
+            let existing = self.connect_archive(database::Access::WriteExisting)?;
             let (mut archive, _pin) = match existing {
                 Some(existing) => existing,
                 None => {
@@ -268,7 +264,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                     {
                         return Ok(preview);
                     }
-                    self.connect_archive(true)?
+                    self.connect_archive(database::Access::Create)?
                         .context("Workbench archive was not opened")?
                 }
             };
@@ -302,7 +298,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
     pub fn reopen_import(&self, key: Key) -> Result<Lookup<ReopenedItem>> {
         self.read_snapshot(|snapshot| {
             let policies = Policies::read(&snapshot)?;
-            let Some((mut db, _pin)) = self.connect_archive(false)? else {
+            let Some((mut db, _pin)) = self.connect_archive(database::Access::Read)? else {
                 return Ok(Lookup::Missing);
             };
             let tx = db.transaction()?;
@@ -342,7 +338,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
     }
 
     pub fn remove_import(&self, key: Key) -> Result<bool> {
-        let Some((mut db, _pin)) = self.connect_archive(false)? else {
+        let Some((mut db, _pin)) = self.connect_archive(database::Access::WriteExisting)? else {
             return Ok(false);
         };
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;

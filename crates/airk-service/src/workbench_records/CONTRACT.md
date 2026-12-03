@@ -97,8 +97,26 @@ and refuses an existing destination.
 | `trail_sessions` | Native `scope`, bounded roster `query` |
 | `preview_trail_removal` | Native `scope`, exact `session_id` |
 | `apply_trail_removal` | Same native `scope` and `session_id`, original `review` |
+| `recipe` | One native scope and one typed save, removal preview or exact-snapshot removal for a recipe record. |
 | `save_report` | Native `scope`, `id`, `input` with only the report body |
 | `reopen_report` | Native `scope`, `id` |
+
+The browser's recipe route requires a retained same-user peer, one current
+Project/index selection, and membership covering every enabled root in that
+index. It shares native record writes and exact-snapshot removal. The route
+exports a selected recipe at its reviewed snapshot or explicitly selected
+recipe classes. The class export uses the owner export's manifest,
+capture counts, and omission receipts. Uploads
+take portable bytes within the existing browser request limit. Import review
+uses the same manifest and duplicate validators as owner transfer and binds
+the token to the local installation, Project and index. Browser callers have
+no file-path control. A mixed bundle can be reviewed for its selected
+recipe classes. Browser recipes have a 60 KiB bundle limit within the
+Admin request bounds. A write that encounters a verified v1 import archive
+returns `import_archive_reset` after recreating its empty v2 layout. The
+service retires outstanding import reviews so the original bundle can be
+previewed again.
+
 
 A native scope names `index_id` and lists enabled root IDs in `roots`.
 An empty list selects the index's enabled roots. An export source names

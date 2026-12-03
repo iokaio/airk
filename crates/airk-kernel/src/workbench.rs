@@ -17,6 +17,7 @@ use std::{
 };
 
 pub mod combined;
+mod guide;
 mod locations;
 mod natural;
 pub use locations::locations;
@@ -62,26 +63,6 @@ fn retain_search_failure(error: anyhow::Error) -> anyhow::Error {
         None => error,
     }
 }
-
-const TOOLS: &[&str] = &[
-    "search",
-    "symbols",
-    "references",
-    "read_file",
-    "outline",
-    "list_files",
-    "file_info",
-    "imports",
-    "code_facts",
-    "document_facts",
-    "context",
-    "relationships",
-    "status",
-    "diagnostics",
-    "capabilities",
-    "query_scope",
-    "help",
-];
 
 #[derive(Debug)]
 struct DefinitionChoice(Vec<String>);
@@ -145,6 +126,9 @@ fn binding(arg: &str, from: &str, select: &str) -> Binding {
     }
 }
 fn recipe(recipe: &Recipe) -> Result<Vec<Step>> {
+    if let Some(steps) = guide::recipe(recipe)? {
+        return Ok(steps);
+    }
     ensure!(
         recipe
             .parameters
@@ -181,7 +165,7 @@ fn recipe(recipe: &Recipe) -> Result<Vec<Step>> {
             step("capabilities", "capabilities", json!({})),
         ],
         _ => bail!(
-            "unknown recipe: definition, impact, tests, documents, component or readiness required"
+            "unknown recipe: definition, impact, tests, documents, component, readiness, airk.core/bug, airk.core/api or airk.core/explain required"
         ),
     };
     if recipe.id == "definition" {
@@ -1375,7 +1359,7 @@ fn fields(tool: &str) -> &'static [&'static str] {
 }
 /// Forms and agents inspect the same closed argument inventory used by validation.
 pub fn operation_catalog() -> Value {
-    let operations:Map<String,Value>=TOOLS.iter().map(|tool|{
+    let operations:Map<String,Value>=READ_PLAN_TOOLS.iter().map(|tool|{
         if *tool == "query_scope" {return (tool.to_string(),airk_core::combined_reads::query_scope::schema());}
         let properties:Map<String,Value>=fields(tool).iter().copied().chain(std::iter::once("reply_detail")).chain(verification_fields(tool).iter().copied()).map(|key|{
             let schema = if matches!(*tool,"symbols"|"imports"|"code_facts"|"document_facts") && matches!(key,"kind"|"language") {
@@ -1386,7 +1370,7 @@ pub fn operation_catalog() -> Value {
         let required:Vec<&str>=match *tool {"search"=>vec!["query"],"references"=>vec!["name"],"read_file"=>vec!["path","start_line","end_line"],"file_info"|"outline"|"context"=>vec!["path"],"relationships"=>vec!["symbol"],_=>vec![]};
         (tool.to_string(),json!({"type":"object","additionalProperties":false,"properties":properties,"required":required}))
     }).collect();
-    json!({"catalog":CATALOG,"operations":operations,"selectors":["unique_definition_path","hit_locations","selected_symbol_ids"],"recipes":["definition","documents","impact","tests","component","readiness"],"classifier":"candidate suggestions only"})
+    json!({"catalog":CATALOG,"operations":operations,"selectors":["unique_definition_path","hit_locations","selected_symbol_ids"],"recipes":["definition","documents","impact","tests","component","readiness","airk.core/bug","airk.core/api","airk.core/explain"],"classifier":"candidate suggestions only"})
 }
 
 fn argument_schema(key: &str) -> Value {
@@ -1565,7 +1549,7 @@ fn reply_detail(args: &Map<String, Value>) -> Result<Option<airk_core::reply::Re
 }
 fn validate_step(step: &Step, prefix: &str, bound: bool) -> Result<()> {
     ensure!(
-        TOOLS.contains(&step.tool.as_str()),
+        READ_PLAN_TOOLS.contains(&step.tool.as_str()),
         "operation is not read-only evidence"
     );
     if step.tool == "query_scope" {
@@ -1754,13 +1738,7 @@ fn has_revision_bound_symbol_inputs(plan: &Plan) -> bool {
             step.args
                 .get(*field)
                 .and_then(Value::as_str)
-                .is_some_and(|value| {
-                    ["syntax:", "scip:", "ctags:", "lsp:"].iter().any(|prefix| {
-                        value
-                            .strip_prefix(prefix)
-                            .is_some_and(|tail| !tail.starts_with(':'))
-                    })
-                })
+                .is_some_and(revision_bound_symbol)
         })
     })
 }
@@ -1974,7 +1952,12 @@ impl Kernel {
             plan
         } else {
             let (steps, tier) = if let Some(recipe_request) = request.recipe {
-                (recipe(&recipe_request)?, "recipe")
+                let tier = if guide::is_guide(&recipe_request.id) {
+                    guide::TIER
+                } else {
+                    "recipe"
+                };
+                (recipe(&recipe_request)?, tier)
             } else {
                 let (steps, missing) = parse_text(request.text.as_deref().unwrap())?;
                 needs = missing;
@@ -2204,6 +2187,12 @@ impl Kernel {
         let expected = request
             .expected_digest
             .or_else(|| (!plan.digest.is_empty()).then(|| plan.digest.clone()));
+        if plan.tier == guide::TIER && request.mode == Mode::Execute {
+            ensure!(
+                expected.is_some() && plan.publication.is_some(),
+                "prepare the workflow guide before running it"
+            );
+        }
         // A prepared plan's identity is checked before refreshing its token.
         if let Some(expected) = expected {
             ensure!(

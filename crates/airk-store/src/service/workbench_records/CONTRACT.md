@@ -1,4 +1,4 @@
-# Workbench local record store · airk.workbench.store/1
+# Workbench local record store · airk.workbench.store/2
 
 The resident service owns the data and authorizes access. The database,
 schema, row validation and transactions are owned by
@@ -22,8 +22,11 @@ sidecars stay in that directory. Database opens do not take an arbitrary
 caller-supplied filename. A native reader bound to the same admitted
 installation uses the same repository path and rules.
 
-The version is the exact string **airk.workbench.store/1** in the singleton
-wb_format row. A previously absent store can be initialized by a writer. Bootstrap a
+The current version is **airk.workbench.store/2** in the singleton wb_format
+row. An exact version 1 layout remains readable. The first writer upgrades
+that layout in one immediate transaction. It widens the two class checks
+and adds the recipe removal table while copying existing payload and digest
+bytes exactly. A previously absent store can be initialized by a writer. Bootstrap a
 complete database under an owner-private staging name, close and flush it,
 then publish through the pinned parent's native no-replace operation. If
 another writer wins publication, open and validate that winner. A crash in
@@ -35,8 +38,10 @@ digest mismatch is a read error, distinct from absence. Logical reads do not
 create a store. SQLite may perform recovery of its own rollback journal in
 an already admitted existing store.
 
-The retained [SQL fixture](../../../tests/fixtures/workbench_records/store-v1.sql)
-defines the exact logical table fields, key order and constraints. The
+The [retained version 2 fixture](../../../tests/fixtures/workbench_records/store-v2.sql)
+and [version 1 fixture](../../../tests/fixtures/workbench_records/store-v1.sql)
+define the table fields, key order and constraints. The v2 fixture is checked
+against the current bootstrap layout. The
 authoritative data consists of the version marker, per-class policy rows,
 sequence heads, record rows and trail rows. The relational keys and sequence
 hold scope, identity and order. A record class and trail session/sequence
@@ -106,8 +111,9 @@ An absent database or invalid review cannot initialize or change the store.
 ## Policy and disclosure
 
 An absent class-policy row uses the enabled class default and days_90
-retention. Its capture is outline for Activity and Conversations. Each of
-those two classes can select full_text independently. The native repository
+retention. Capture defaults to outline for Activity and Conversations, and
+full text for Saved query and Reusable read plan. Each supports independent
+capture and retention. The native repository
 expects the service caller to supply an admitted index and roots, and to
 allow recording for that scope.
 In the resident service the native admission adapter supplies a single
@@ -131,9 +137,11 @@ Native reads suppress expired payloads at the acceptance-time deadline.
 Removal and expiry cleanup are separate from class configuration. Once a
 row is physically removed and no longer present for lookup, an unresolved
 reference is missing. A surviving reference retains its locator and
-the evidence expires on its own schedule. The store needs no permanent
-deletion log. A caller uses
-the original IDs only while retrying within the accepted record lifetime.
+the evidence expires on its own schedule. Recipe removal requires a preview
+of the record's exact payload digest. The removal transaction verifies that
+digest, deletes the row and retains its opaque index and record ID so a delayed
+save retry cannot restore the deleted recipe. A caller uses the original IDs
+only while retrying within the accepted record lifetime.
 Record types and reopen never confer access to a source, an unrelated scope,
 or a saved vendor session. Public loopback handlers get a separate approved
 projection. The private DB and conversation data have no public transport

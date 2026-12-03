@@ -16,6 +16,11 @@ Catalog row exports use the native Workbench projector for complete and filtered
 
 The agent command, request validation and webview controls live in `src/airkctl/agents`. The Agents screen uses the verified native session for workspace MCP entries, manual configuration, and hook operations. The explicit Workbench client check reports adapter and sign-in status separately from MCP connection results. Policy edits send the complete revision-checked request to the same verified owner command as `airkctl agents settings-apply`. Browser Admin exposes policy reads and directs edits to the CLI or editor.
 
+Saved searches and workflow guides use the selected window's admitted
+index. The management host previews plans through the private I2 tool
+session and uses the native records owner for writes and transfers.
+The UI opens complete request and read receipts in JSON documents.
+
 Run the extension compile and test suite from the repository root:
 
 ```text

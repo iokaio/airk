@@ -10,6 +10,7 @@ import { currentSession } from './session';
 import type { KnownSpace } from './recordBrowser';
 import { browseWorkbenchFolders, browserWorkbenchSearch, type WorkbenchSearchResult, type NativePacket } from './workbenchSearch';
 import { WorkbenchRecordTransfer } from './WorkbenchRecordTransfer';
+import { WorkbenchRecipes } from './WorkbenchRecipes';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
 import { evidenceExportPages, WorkbenchEvidenceScreen } from './WorkbenchEvidenceScreen';
 import { BrowserImpact } from './impact/BrowserImpact';
@@ -203,6 +204,7 @@ export function WorkbenchSearchScreen(props: {
           <option value="documents">Documents</option>
         </select>
       </form>
+      {visible && <WorkbenchRecipes project={props.project} query={query} />}
       <details class="wb-guides">
         <summary>Role guide</summary>
         <ul>{ROLE_GUIDES.map(guide => <li key={guide.role}>

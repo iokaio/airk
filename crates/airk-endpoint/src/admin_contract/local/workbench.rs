@@ -106,9 +106,19 @@ pub enum BrowserTurnConfirmation {
     Unknown,
 }
 
+pub const RECIPE_OPERATION: &str = "workbench.record.recipe";
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserRecipeRequest {
+    pub selection: WindowScopeSelection,
+    pub request: airk_core::workbench_records::RecipeMutation,
+}
+
 pub enum BrowserWorkbenchCall {
     Capabilities,
     Scope(WindowScopeSelection),
+    Recipe(Box<BrowserRecipeRequest>),
     Prepare(Box<BrowserPrepareTurn>),
     Confirm(BrowserConfirmTurn),
     Read(BrowserTurnAddress),
@@ -133,6 +143,11 @@ pub fn decode(operation: &str, body: &[u8]) -> Result<BrowserWorkbenchCall, Admi
         }
         "workbench.capabilities" => Err(AdminCode::AdminMalformedRequest),
         "workbench.scope" => closed(body).map(BrowserWorkbenchCall::Scope),
+        RECIPE_OPERATION => {
+            airk_core::workbench_records::require_unique_json_keys(body)
+                .map_err(|_| AdminCode::AdminMalformedRequest)?;
+            closed(body).map(BrowserWorkbenchCall::Recipe)
+        }
         "workbench.prepare_turn" => closed(body).map(BrowserWorkbenchCall::Prepare),
         "workbench.admission.claim" => closed(body).map(BrowserWorkbenchCall::Confirm),
         "workbench.turn.read" => closed(body).map(BrowserWorkbenchCall::Read),

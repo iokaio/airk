@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { selectionArguments } from '../airkctl/tools';
+import { captureRecipeWindow, recipeMembershipRoots, recipeReadMatchesScope, serializeRecipeResponse } from '../workbenchRecipeScope';
+
+const namespace = '10'.repeat(16);
+const identity = '20'.repeat(32);
+const index = 'idx_' + '30'.repeat(16);
+const project = 'prj_' + '40'.repeat(16);
+const root = 'src_' + '50'.repeat(16);
+const otherRoot = 'src_' + '60'.repeat(16);
+const revision = 3;
+const selection = { namespace, expected_catalog_revision: revision, project_ids: [project], index_ids: [index] };
+const admitted = { namespace, identity, index, project, revision };
+
+test('recipe window capture rejects missing, ambiguous and malformed scope', () => {
+    assert.equal(captureRecipeWindow(undefined), undefined);
+    assert.equal(captureRecipeWindow({ scope_identity: identity }), undefined);
+    assert.equal(captureRecipeWindow({ scope_identity: 'wrong', window_scope_selection: selection }), undefined);
+    assert.equal(captureRecipeWindow({ scope_identity: identity, window_scope_selection: { ...selection, index_ids: [] } }), undefined);
+    assert.equal(captureRecipeWindow({ scope_identity: identity, window_scope_selection: { ...selection, project_ids: [project, project] } }), undefined);
+    assert.deepEqual(captureRecipeWindow({ scope_identity: identity, window_scope_selection: selection }), admitted);
+    assert.deepEqual(selectionArguments({ window: true, requireWindowScope: selection }),
+        ['--require-window-scope', JSON.stringify(selection)]);
+});
+
+test('recipe roots follow the exact catalog membership and disclose whole roots separately', () => {
+    const catalog = { status: 'catalog_page', page: { namespace, revision, continuation: null, items: [{
+        kind: 'membership', value: { index_id: index, project_id: project, scope: [
+            { source_root_id: root, kind: 'subtree', path: '' },
+            { source_root_id: otherRoot, kind: 'subtree', path: 'api/' },
+        ] },
+    }] } };
+    assert.deepEqual(recipeMembershipRoots(catalog, admitted), [root, otherRoot]);
+    assert.deepEqual(recipeMembershipRoots(catalog, admitted, true), [root]);
+    assert.deepEqual(recipeMembershipRoots(catalog, { ...admitted, revision: revision + 1 }), []);
+    assert.deepEqual(recipeMembershipRoots({ ...catalog, page: { ...catalog.page, continuation: {} } }, admitted), []);
+});
+
+test('recipe native results keep the exact owner, index, project, revision and allowed source roots', () => {
+    for (const owner of ['admin', 'window'] as const) {
+        const scope = { ...admitted, owner, roots: [root] };
+        const observation = {
+            schema: 1, qualifier: 'selected_subset', fingerprint: '70'.repeat(32),
+            selection: { owner, scope_identity: identity, catalog_revision: revision },
+            members: [{ index_id: index, memberships: [{ project_id: project }], source_root_ids: [root] }],
+        };
+        const preview = { scope_observation: observation, steps: [] };
+        assert.equal(recipeReadMatchesScope(preview, scope, 'airk_parse', {}), true);
+        assert.equal(recipeReadMatchesScope({ ...preview, scope_observation: undefined }, scope, 'airk_parse', {}), false);
+        assert.equal(recipeReadMatchesScope(preview, { ...scope, revision: revision + 1 }, 'airk_parse', {}), false);
+        assert.equal(recipeReadMatchesScope(preview, { ...scope, identity: '80'.repeat(32) }, 'airk_parse', {}), false);
+        assert.equal(recipeReadMatchesScope(preview, { ...scope, roots: [otherRoot] }, 'airk_parse', {}), false);
+        const crossed = { ...observation, members: [{ ...observation.members[0], source_root_ids: [root, otherRoot] }] };
+        assert.equal(recipeReadMatchesScope({ ...preview, steps: [{ result: { scope_observation: crossed } }] },
+            scope, 'airk_parse', {}), false);
+    }
+});
+
+test('record views keep their native selector and final UTF-8 byte bounds', () => {
+    const scope = { ...admitted, owner: 'window' as const, roots: [root] };
+    const list = { schema: 'airk.workbench.read-work-list/1', result: { project_id: project, index_id: index } };
+    assert.equal(recipeReadMatchesScope(list, scope, 'read_work', { view: 'list' }), true);
+    assert.equal(recipeReadMatchesScope(list, { ...scope, index: 'idx_' + '80'.repeat(16) }, 'read_work', { view: 'list' }), false);
+    const ref = { class: 'saved_query', id: 'ab'.repeat(16) };
+    const detail = { schema: 'airk.workbench.read-work/1', result: { view: 'detail', ref } };
+    assert.equal(recipeReadMatchesScope(detail, scope, 'read_work', { view: 'detail', ref }), true);
+    assert.equal(recipeReadMatchesScope(detail, scope, 'read_work', { view: 'detail', ref: { ...ref, id: root } }), false);
+    assert.equal(serializeRecipeResponse({ body: 'é' }), '{"body":"é"}');
+    assert.throws(() => serializeRecipeResponse({ body: '日'.repeat(1_400_000) }), /serialized byte limit/);
+});

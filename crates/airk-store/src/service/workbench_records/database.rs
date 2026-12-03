@@ -3,6 +3,7 @@
 
 use super::RepositoryAdmission;
 use crate::store_fs::{SetupDirectory, SetupFileMode};
+use airk_core::workbench_records::transfer::Refusal;
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::{
@@ -16,8 +17,9 @@ use std::{
 
 pub(super) const STORE_DIR: &str = "workbench-records";
 pub(super) const DB_NAME: &str = "records.sqlite3";
-const STORE_VERSION: &str = "airk.workbench.store/1";
 const SCHEMA: &str = include_str!("schema.sql");
+const NATIVE_SCHEMA_V2: &str = include_str!("recipes-schema.sql");
+const ARCHIVE_SCHEMA_V2: &str = include_str!("transfer/recipes-schema.sql");
 const BUSY: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
@@ -35,7 +37,14 @@ pub(super) fn open(
     admission: &impl RepositoryAdmission,
     create: bool,
 ) -> Result<Option<(Connection, SetupDirectory)>> {
-    open_format(control, admission, create, NATIVE)
+    let access = if create { Access::Create } else { Access::Read };
+    open_format(
+        control,
+        admission,
+        access,
+        NATIVE,
+        Previous::Native(NATIVE_V1),
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -48,19 +57,59 @@ pub(super) struct StoreFormat {
 }
 
 const NATIVE: StoreFormat = StoreFormat {
+    version: "airk.workbench.store/2",
+    schema: NATIVE_SCHEMA_V2,
+    ..NATIVE_V1
+};
+const NATIVE_V1: StoreFormat = StoreFormat {
     database: DB_NAME,
     marker: "wb_format",
-    version: STORE_VERSION,
+    version: "airk.workbench.store/1",
     marker_query: "SELECT version FROM wb_format WHERE singleton=1",
     schema: SCHEMA,
 };
 
-pub(super) fn open_format(
+#[derive(Clone, Copy)]
+pub(super) enum Access {
+    Read,
+    WriteExisting,
+    Create,
+}
+
+#[derive(Clone, Copy)]
+enum Previous {
+    Native(StoreFormat),
+    Archive(StoreFormat),
+}
+
+pub(super) fn open_archive(
     control: &Path,
     admission: &impl RepositoryAdmission,
-    create: bool,
-    format: StoreFormat,
+    access: Access,
+    previous: StoreFormat,
 ) -> Result<Option<(Connection, SetupDirectory)>> {
+    let current = StoreFormat {
+        version: "airk.workbench.import-store/2",
+        schema: ARCHIVE_SCHEMA_V2,
+        ..previous
+    };
+    open_format(
+        control,
+        admission,
+        access,
+        current,
+        Previous::Archive(previous),
+    )
+}
+
+fn open_format(
+    control: &Path,
+    admission: &impl RepositoryAdmission,
+    access: Access,
+    format: StoreFormat,
+    previous: Previous,
+) -> Result<Option<(Connection, SetupDirectory)>> {
+    let create = matches!(access, Access::Create);
     let Some(pin) = admission.open_directory(OsStr::new(STORE_DIR), create)? else {
         return Ok(None);
     };
@@ -88,9 +137,93 @@ pub(super) fn open_format(
             && !exists(&parent.join(format!("{}-shm", format.database)))?,
         "unexpected Workbench journal mode"
     );
-    let connection = connection(&path)?;
-    verify(&connection, format)?;
+    let mut connection = connection(&path)?;
+    if verify(&connection, format).is_err() {
+        let prior = match previous {
+            Previous::Native(prior) | Previous::Archive(prior) => prior,
+        };
+        if matches!(access, Access::Read) {
+            if verify(&connection, prior).is_err() {
+                // A concurrent writer may have replaced the layout between reads.
+                verify(&connection, format)?;
+            }
+        } else {
+            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if verify(&tx, format).is_err() {
+                verify(&tx, prior)?;
+                match previous {
+                    Previous::Native(_) => {
+                        migrate(
+                            &tx,
+                            format,
+                            &["wb_class_policy", "wb_record", "wb_recipe_removed"],
+                        )?;
+                    }
+                    Previous::Archive(_) => {
+                        reset_archive(&tx, format)?;
+                        verify(&tx, format)?;
+                        tx.commit()?;
+                        return Err(Refusal::ImportArchiveReset.into());
+                    }
+                }
+                verify(&tx, format)?;
+            }
+            tx.commit()?;
+        }
+    }
     Ok(Some((connection, directory)))
+}
+
+fn reset_archive(db: &Connection, format: StoreFormat) -> Result<()> {
+    db.execute_batch(
+        "PRAGMA secure_delete=ON;
+         DROP TABLE wb_import_removed;
+         DROP TABLE wb_import_item;
+         DROP TABLE wb_import_root;
+         DROP TABLE wb_import_origin;
+         DROP TABLE wb_import_format;",
+    )?;
+    db.execute_batch(format.schema)?;
+    Ok(())
+}
+
+fn migrate(db: &Connection, format: StoreFormat, tables: &[&str]) -> Result<()> {
+    for table in tables {
+        let prefix = format!("CREATE TABLE {table} (");
+        let definition = format
+            .schema
+            .split(';')
+            .find_map(|statement| statement.find(&prefix).map(|start| &statement[start..]))
+            .context("missing Workbench migration table definition")?;
+        let exists = db
+            .query_row(
+                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1",
+                [table],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if !exists {
+            db.execute_batch(definition)?;
+            continue;
+        }
+        // Names and definitions are compile-time layout data. The replacement
+        // retains the column order and copies exact payload and digest bytes.
+        db.execute_batch(&format!(
+            "ALTER TABLE {table} RENAME TO {table}_previous;
+             {definition};
+             INSERT INTO {table} SELECT * FROM {table}_previous;
+             DROP TABLE {table}_previous;"
+        ))?;
+    }
+    db.execute(
+        &format!(
+            "UPDATE {} SET version = ?1 WHERE singleton = 1",
+            format.marker
+        ),
+        [format.version],
+    )?;
+    Ok(())
 }
 
 fn require_private_journal(path: &Path, mut check: impl FnMut() -> Result<()>) -> Result<()> {
@@ -256,6 +389,14 @@ mod tests {
         assert_eq!(
             super::SCHEMA,
             include_str!("../../../tests/fixtures/workbench_records/store-v1.sql")
+        );
+        assert_eq!(
+            super::NATIVE_SCHEMA_V2,
+            include_str!("../../../tests/fixtures/workbench_records/store-v2.sql")
+        );
+        assert_eq!(
+            super::ARCHIVE_SCHEMA_V2,
+            include_str!("../../../tests/fixtures/workbench_records/import-store-v2.sql")
         );
     }
 }

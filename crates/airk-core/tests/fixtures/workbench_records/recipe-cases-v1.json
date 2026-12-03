@@ -1,0 +1,119 @@
+{
+  "schema": "airk.workbench.recipe-cases/1",
+  "records": [
+    {
+      "case": "unknown_recipe_record_version",
+      "record": "reusable_read_plan",
+      "path": "/schema",
+      "value": "airk.workbench.record/2",
+      "refusal": "unknown_version"
+    },
+    {
+      "case": "stale_revision",
+      "record": "reusable_read_plan",
+      "path": "/body/recipe/inputs/steps/1/args/revision",
+      "value": "airk-r1:old",
+      "refusal": "invalid_payload"
+    },
+    {
+      "case": "stale_symbol",
+      "record": "reusable_read_plan",
+      "path": "/body/recipe/inputs/steps/1/args/name",
+      "value": "syntax:stale",
+      "refusal": "invalid_payload"
+    },
+    {
+      "case": "project_selector_in_plan",
+      "record": "reusable_read_plan",
+      "path": "/body/recipe/inputs/steps/0",
+      "value": {
+        "id": "status",
+        "tool": "query_scope",
+        "args": {
+          "project_id": "prj_01010101010101010101010101010101"
+        },
+        "bind": []
+      },
+      "refusal": "invalid_payload"
+    },
+    {
+      "case": "index_selector_in_plan",
+      "record": "reusable_read_plan",
+      "path": "/body/recipe/inputs/steps/1/args/index_id",
+      "value": "idx_01010101010101010101010101010101",
+      "refusal": "invalid_payload"
+    },
+    {
+      "case": "root_selector_in_plan",
+      "record": "reusable_read_plan",
+      "path": "/body/recipe/inputs/steps/1/args/source_root_id",
+      "value": "src_01010101010101010101010101010101",
+      "refusal": "invalid_payload"
+    },
+    {
+      "case": "root_scope_in_plan",
+      "record": "reusable_read_plan",
+      "path": "/body/recipe/inputs/steps/1/args/root_scope",
+      "value": "sensitive",
+      "refusal": "invalid_payload"
+    },
+    {
+      "case": "project_selector_in_query",
+      "record": "saved_query",
+      "path": "/body/recipe/inputs/project_id",
+      "value": "prj_01010101010101010101010101010101",
+      "refusal": "invalid_payload"
+    },
+    {
+      "case": "outline_with_inputs",
+      "record": "saved_query",
+      "path": "/body/recipe/capture",
+      "value": "outline",
+      "refusal": "invalid_payload"
+    },
+    {
+      "case": "oversized_portable_plan_inputs",
+      "record": "reusable_read_plan",
+      "path": "/body/recipe/inputs/steps/1/args/query",
+      "repeat_ascii_bytes": 24577,
+      "refusal": "invalid_payload"
+    }
+  ],
+  "bundles": [
+    {
+      "case": "unknown_recipe_bundle_version",
+      "from": "\"schema\":\"airk.workbench.transfer/1\"",
+      "to": "\"schema\":\"airk.workbench.transfer/2\"",
+      "refusal": "unsupported_bundle_version"
+    },
+    {
+      "case": "changed_manifest_labels",
+      "from": "\"workspace\":\"Recipe fixture\"",
+      "to": "\"workspace\":\"Recipe fixturE\"",
+      "refusal": "manifest_mismatch"
+    },
+    {
+      "case": "changed_recipe_item_bytes",
+      "from": "\"title\":\"Queue policy\"",
+      "to": "\"title\":\"Queue policY\"",
+      "refusal": "manifest_mismatch"
+    }
+  ],
+  "archive": {
+    "capture_refused": {
+      "policy_capture": "outline",
+      "expected": "capture_refused"
+    },
+    "already_imported": {
+      "expected": "already_imported"
+    },
+    "identity_conflict": {
+      "changed_title": "Same identity, changed query title",
+      "expected": "identity_conflict"
+    },
+    "first_v1_write": {
+      "expected": "import_archive_reset",
+      "next_version": "airk.workbench.import-store/2"
+    }
+  }
+}

@@ -447,7 +447,12 @@ where
         plan
     } else {
         let (steps, tier) = if let Some(recipe_request) = request.recipe {
-            (recipe(&recipe_request)?, "recipe")
+            let tier = if guide::is_guide(&recipe_request.id) {
+                guide::TIER
+            } else {
+                "recipe"
+            };
+            (recipe(&recipe_request)?, tier)
         } else {
             let (steps, missing) = parse_combined_text(request.text.as_deref().unwrap())?;
             needs = missing;
@@ -473,10 +478,18 @@ where
         plan.catalog.is_empty() || plan.catalog == CATALOG,
         "plan catalog changed; prepare again"
     );
-    ensure!(
-        plan.publication.is_none(),
-        "combined plans require member publications, never a scalar publication"
-    );
+    let guide_index = if plan.tier == guide::TIER {
+        let Some([index]) = selection.index_ids.as_deref() else {
+            bail!("workflow guide requires one explicit index");
+        };
+        Some(*index)
+    } else {
+        ensure!(
+            plan.publication.is_none(),
+            "combined plans require member publications, never a scalar publication"
+        );
+        None
+    };
     if let Some(previous) = &plan.query_scope {
         ensure!(
             serde_json::to_value(canonical(previous.clone(), basis)?)?
@@ -492,6 +505,12 @@ where
     let expected = request
         .expected_digest
         .or_else(|| (!plan.digest.is_empty()).then(|| plan.digest.clone()));
+    if guide_index.is_some() && request.mode == Mode::Execute {
+        ensure!(
+            expected.is_some() && plan.publication.is_some(),
+            "prepare the workflow guide before running it"
+        );
+    }
     if let Some(expected) = &expected {
         ensure!(
             *expected == digest(&plan)?,
@@ -664,11 +683,7 @@ where
             step.args
                 .get(*key)
                 .and_then(Value::as_str)
-                .is_some_and(|id| {
-                    ["syntax:", "scip:", "ctags:", "lsp:"]
-                        .iter()
-                        .any(|prefix| id.starts_with(prefix))
-                })
+                .is_some_and(revision_bound_symbol)
         }) && !step.args.contains_key("revision")
             && !step.args.contains_key("origin_publication")
             && step.bind.is_empty()
@@ -684,6 +699,25 @@ where
             expected == digest(&plan)?,
             "prepared plan controls changed; prepare again"
         );
+    }
+    let mut preview_calls = 0;
+    if let Some(index) = guide_index {
+        ensure!(
+            plan.steps.first().is_some_and(|step| step.tool == "status"),
+            "workflow guide needs its first status read"
+        );
+        if request.mode == Mode::Prepare && needs.is_empty() {
+            let status = reader("status".into(), Map::new()).await?;
+            let current = guide::member_publication(&status, index)?;
+            ensure!(
+                plan.publication
+                    .as_ref()
+                    .is_none_or(|prior| prior == &current),
+                "workflow guide publication changed; prepare again"
+            );
+            plan.publication = Some(current);
+            preview_calls = 1;
+        }
     }
     plan.digest = digest(&plan)?;
     let mut result = ResultEnvelope {
@@ -721,7 +755,7 @@ where
         ],
         truncated: false,
         completeness: vec![],
-        calls: 0,
+        calls: preview_calls,
         payload_bytes: 0,
     };
     if request.mode == Mode::Prepare || !result.requires_input.is_empty() {
@@ -844,6 +878,13 @@ where
                         .push(format!("{}: read failed", step.id));
                 }
                 Ok(value) => {
+                    if let Some(index) = guide_index {
+                        let current = guide::member_publication(&value, index)?;
+                        ensure!(
+                            Some(&current) == plan.publication.as_ref(),
+                            "workflow guide publication changed; prepare again"
+                        );
+                    }
                     let bytes = serde_json::to_vec(&value)?.len();
                     if bytes > remaining {
                         report.status = "failed".into();

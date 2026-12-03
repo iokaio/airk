@@ -3,8 +3,9 @@
 Core owns the native payloads and validation for Workbench v2. The [Store
 database contract](../../../airk-store/src/service/workbench_records/CONTRACT.md)
 owns durability and reopen. The service admits the installation and scope. Workbench decisions 6, 7 and 11
-authorize these formats. Export and import need a separate reviewed format
-and manifest before the first bundle writer. [Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
+authorize the original formats. Workbench decision 37 adds the saved query
+and reusable read plan classes. The transfer contract owns portable bundles
+and their manifest. [Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
 
 ## Common encoding and identity
 
@@ -132,6 +133,15 @@ individual immutable conversation snapshots under a stable conversation ID.
 | change_report | **requested, decided_by, rationale, changes, evidence, remaining**. Each is an array of statements with **text, basis, references**. Basis is observed_result, stated_rationale, inferred_risk, or open_question. An observed result needs a reference to its evidence. |
 | review_note | **text**, **author**, **disposition** (nullable), **references** (record references). Disposition is request_owner_approval, offer_patch, hold_sign_off, or accept_wording. Dissent and annotation can be recorded as text. |
 | activity | **session_id**, **through_sequence**, **state** (reviewed, reverted, observed, passed, or unknown), **witnesses** (trail references). The activity class also governs retention and admission of trail events. |
+| saved_query | **recipe** contains **title**, **capture**, and **inputs**. Full text keeps the exact query and supplied mode, language, evidence category, include and exclude path prefixes, result limit, byte budget, and full-chunk setting. Omitted arguments keep the native defaults. |
+| reusable_read_plan | **recipe** contains **title**, **capture**, and **inputs**. Full text keeps the relative path prefix, ordered read steps and bindings, budgets, and output selection. A fresh native Parse preparation supplies the admitted scope, publication and digest. |
+
+A recipe record stores portable inputs only. The full-text default allows
+rerunning a saved recipe. Outline capture retains the title and sets the
+inputs to null. Supplied inputs must fit 24 KiB. Portable plan steps refuse
+catalog selections, cached response data, publication tokens, continuations,
+and literal provider IDs tied to a publication. The native read planner
+validates execution under the current admitted scope.
 
 Record prose is private. It carries the stated authority and scope as entered.
 A reference to expired, removed, or unresolved evidence remains explicit on

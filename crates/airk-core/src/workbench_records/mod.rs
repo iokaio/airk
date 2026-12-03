@@ -2,12 +2,14 @@
 //! Native types for local Workbench payloads. The service admits callers and Store owns disk I/O.
 
 pub mod reads;
+mod recipe;
 mod record;
 mod strict_json;
 mod trail;
 pub mod trail_management;
 pub mod transfer;
 
+pub use recipe::*;
 pub use record::*;
 pub use trail::*;
 

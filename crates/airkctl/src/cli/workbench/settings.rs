@@ -73,7 +73,10 @@ pub(super) fn records(
             let name = class.key_segment();
             if let Some(capture) = capture {
                 if !class.supports_capture() {
-                    return usage(cx, "Capture applies to activity and conversation records.");
+                    return usage(
+                        cx,
+                        "Capture applies to activity, conversation, saved query and reusable read plan records.",
+                    );
                 }
                 changes.push(change(format!("workbench.records.{name}.capture"), capture));
             }

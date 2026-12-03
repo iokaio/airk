@@ -348,6 +348,22 @@ fn project_record(row: &WorkRecord, full: bool) -> SavedWorkRecord {
                 witnesses: witnesses.clone(),
             }),
         ),
+        RecordBody::SavedQuery { recipe } => (
+            recipe.title.clone(),
+            None,
+            None,
+            full.then(|| SavedWorkBody::SavedQuery {
+                recipe: recipe.clone(),
+            }),
+        ),
+        RecordBody::ReusableReadPlan { recipe } => (
+            recipe.title.clone(),
+            None,
+            None,
+            full.then(|| SavedWorkBody::ReusableReadPlan {
+                recipe: recipe.clone(),
+            }),
+        ),
         RecordBody::Conversation { .. } => {
             unreachable!("conversation is never admitted by read_work")
         }

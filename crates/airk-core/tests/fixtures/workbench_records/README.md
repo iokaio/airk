@@ -5,6 +5,11 @@ These invented payloads pin the exact fields and digest inputs for the
 line is one payload. The delimiter LF is outside the digest. The conversation JSONL has both admitted capture levels. The separate
 semantic fixture lists literal interpretation and refusal expectations.
 
+`recipes-v1.jsonl` retains a Saved Query and a Reusable Read Plan.
+`recipe-cases-v1.json` specifies exact refusal codes for record and bundle
+mutations and expected archive outcomes. Run those cases through
+`cargo nextest run --profile ci -p airk-core -p airk-store --no-default-features --locked --timings -E 'test(recipe_)'`.
+
 From the repository root, run the Rust contract vectors with
 
 ```console

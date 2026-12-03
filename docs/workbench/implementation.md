@@ -92,6 +92,16 @@ Sessions are local to extension storage, with ten recent sessions per project, a
 
 ## Agent and CLI interface
 
+Workbench v2 offers three named Workflow guides through the same native
+Parse request. Use `airk.core/bug` or `airk.core/api` with `query` and `symbol`,
+or `airk.core/explain` with an empty parameter object. All accept a
+collection-relative `path_prefix`. Preview requires one selected index and
+observes its current publication. Run the returned plan with its digest.
+The first plan step checks status against that publication, and each admitted
+member receipt must carry the same pin. A changed publication requires a
+new preview. Reusable inputs omit the old scope, digest, publication and
+cached evidence. [Recipe records](../../crates/airk-core/src/workbench_records/CONTRACT.md)
+
 The unified MCP catalog includes `parse` and grant-bound `query_scope`, for 29 public tools. Native `airk_parse` remains the compatibility alias. An editor attachment is unnecessary. `schema` is `airk.parse.request/1`; `mode` defaults to `prepare`. Supply exactly one of `text`, `recipe` or `plan`. `plan.steps` contains stable IDs, public operation names, argument objects and optional bindings to earlier steps. The kernel owns validation and execution; it does not recursively call MCP.
 
 ```json

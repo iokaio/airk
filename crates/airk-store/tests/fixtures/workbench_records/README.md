@@ -1,8 +1,9 @@
 # Workbench store fixture
 
-store-v1.sql is the retained logical layout of the
-[Workbench database](../../../src/service/workbench_records/CONTRACT.md).
-It contains only an empty database schema and its format marker. Load it
-into an isolated SQLite database for native reopen checks. The
-[Core fixtures](../../../../airk-core/tests/fixtures/workbench_records/)
-hold the synthetic record payloads.
+`store-v2.sql` and `import-store-v2.sql` pin the exact bootstrap layouts
+for the [native records database](../../../src/service/workbench_records/CONTRACT.md)
+and the [import archive](../../../src/service/workbench_records/transfer/CONTRACT.md).
+The version 1 layouts exercise native record retention and the import
+archive reset. Each fixture contains an empty schema and its format marker.
+The [Core fixtures](../../../../airk-core/tests/fixtures/workbench_records/)
+supply synthetic payloads for the disposable databases.

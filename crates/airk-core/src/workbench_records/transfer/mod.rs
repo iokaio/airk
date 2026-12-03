@@ -33,11 +33,12 @@ pub enum Refusal {
     ManifestMismatch,
     DuplicateIdentity,
     PreviewChanged,
+    ImportArchiveReset,
 }
 
-impl std::fmt::Display for Refusal {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
+impl Refusal {
+    pub const fn code(self) -> &'static str {
+        match self {
             Self::BundleLimit => "bundle_limit",
             Self::BundleUnrecognized => "bundle_unrecognized",
             Self::UnsupportedBundleVersion => "unsupported_bundle_version",
@@ -46,9 +47,17 @@ impl std::fmt::Display for Refusal {
             Self::ManifestMismatch => "manifest_mismatch",
             Self::DuplicateIdentity => "duplicate_identity",
             Self::PreviewChanged => "preview_changed",
-        })
+            Self::ImportArchiveReset => "import_archive_reset",
+        }
     }
 }
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.code())
+    }
+}
+
 impl std::error::Error for Refusal {}
 type Checked<T> = Result<T, Refusal>;
 impl From<serde_json::Error> for Refusal {

@@ -161,13 +161,14 @@ function addScreenControls(root) {
     }
     if (state.screen === 'agents') addAgentControls(root);
     if (state.screen === 'records') {
+        root.append(button('Saved searches and workflow guides', () => vscode.postMessage({ type: 'recipes' })));
         const card = text('section', '', 'card'), record = document.createElement('select'), revision = document.createElement('input'), capture = document.createElement('select'), retention = document.createElement('select');
-        for (const value of ['activity', 'conversation', 'brief', 'decision', 'selectedEvidence', 'changeReport', 'reviewNote']) { const option = document.createElement('option'); option.value = value; option.textContent = value; record.append(option); }
+        for (const value of ['activity', 'conversation', 'brief', 'decision', 'selectedEvidence', 'changeReport', 'reviewNote', 'savedQuery', 'reusableReadPlan']) { const option = document.createElement('option'); option.value = value; option.textContent = value; record.append(option); }
         revision.maxLength = 128; revision.setAttribute('aria-label', 'Expected settings revision');
         for (const value of ['', 'outline', 'full_text']) { const option = document.createElement('option'); option.value = value; option.textContent = value || 'Keep capture'; capture.append(option); }
         for (const value of ['', 'days_90', 'until_removed']) { const option = document.createElement('option'); option.value = value; option.textContent = value || 'Keep retention'; retention.append(option); }
         card.append(text('h2', 'Revision-checked record policy'), field('Record class', record), field('Expected revision from complete result', revision),
-            field('Capture (activity/conversation)', capture), field('Retention', retention), button('Review and apply record setting', () => vscode.postMessage({ type: 'record-settings', recordClass: record.value,
+            field('Capture', capture), field('Retention', retention), button('Review and apply record setting', () => vscode.postMessage({ type: 'record-settings', recordClass: record.value,
                 expectedRevision: revision.value, ...(capture.value ? { capture: capture.value } : {}), ...(retention.value ? { retention: retention.value } : {}) })));
         const disclosure = document.createElement('input'); disclosure.type = 'checkbox';
         card.append(field('Full saved-record text for same-user local programs', disclosure),

@@ -23,9 +23,35 @@ pub enum RecordClass {
     ChangeReport,
     ReviewNote,
     Activity,
+    SavedQuery,
+    ReusableReadPlan,
 }
 
 impl RecordClass {
+    pub const ALL: [Self; 9] = [
+        Self::Conversation,
+        Self::Brief,
+        Self::Decision,
+        Self::SelectedEvidence,
+        Self::ChangeReport,
+        Self::ReviewNote,
+        Self::Activity,
+        Self::SavedQuery,
+        Self::ReusableReadPlan,
+    ];
+
+    pub const fn default_capture(self) -> Option<Capture> {
+        match self {
+            Self::Activity | Self::Conversation => Some(Capture::Outline),
+            Self::SavedQuery | Self::ReusableReadPlan => Some(Capture::FullText),
+            _ => None,
+        }
+    }
+
+    pub const fn is_recipe(self) -> bool {
+        matches!(self, Self::SavedQuery | Self::ReusableReadPlan)
+    }
+
     pub const fn code(self) -> &'static str {
         match self {
             Self::Conversation => "conversation",
@@ -35,6 +61,8 @@ impl RecordClass {
             Self::ChangeReport => "change_report",
             Self::ReviewNote => "review_note",
             Self::Activity => "activity",
+            Self::SavedQuery => "saved_query",
+            Self::ReusableReadPlan => "reusable_read_plan",
         }
     }
 }
@@ -284,6 +312,12 @@ pub enum RecordBody {
         state: ActivityState,
         witnesses: Vec<WitnessReference>,
     },
+    SavedQuery {
+        recipe: SavedQuery,
+    },
+    ReusableReadPlan {
+        recipe: ReusableReadPlan,
+    },
 }
 
 impl RecordBody {
@@ -344,14 +378,28 @@ impl RecordBody {
             Self::ChangeReport { .. } => RecordClass::ChangeReport,
             Self::ReviewNote { .. } => RecordClass::ReviewNote,
             Self::Activity { .. } => RecordClass::Activity,
+            Self::SavedQuery { .. } => RecordClass::SavedQuery,
+            Self::ReusableReadPlan { .. } => RecordClass::ReusableReadPlan,
         }
     }
 
     pub fn capture(&self) -> Option<Capture> {
         match self {
             Self::Conversation { conversation } => Some(conversation.capture()),
+            Self::SavedQuery { recipe } => Some(recipe.capture),
+            Self::ReusableReadPlan { recipe } => Some(recipe.capture),
             _ => None,
         }
+    }
+
+    fn project(&mut self, capture: Capture) -> Checked<()> {
+        match self {
+            Self::Conversation { conversation } => conversation.project(capture),
+            Self::SavedQuery { recipe } => recipe.project(capture),
+            Self::ReusableReadPlan { recipe } => recipe.project(capture),
+            _ => return Err(FormatRefusal::InvalidPayload),
+        }
+        Ok(())
     }
 
     fn validate(&self, index: IndexId) -> Checked<()> {
@@ -418,6 +466,8 @@ impl RecordBody {
                 Ok(())
             }
             Self::ReviewNote { references, .. } => validate_refs(references),
+            Self::SavedQuery { recipe } => recipe.validate(),
+            Self::ReusableReadPlan { recipe } => recipe.validate(),
             Self::Activity {
                 through_sequence, ..
             } => require((1..=MAX_JSON_INTEGER).contains(through_sequence)),
@@ -450,14 +500,12 @@ impl WorkRecord {
         retention: RetentionMode,
         capture: Option<Capture>,
     ) -> Checked<Self> {
-        match (&mut input.body, capture) {
-            (RecordBody::Conversation { conversation }, Some(capture)) => {
-                conversation.project(capture)
+        require(input.body.capture().is_some() == capture.is_some())?;
+        if let Some(capture) = capture {
+            if input.body.class().is_recipe() {
+                input.body.validate(input.index_id)?;
             }
-            (RecordBody::Conversation { .. }, None) | (_, Some(_)) => {
-                return Err(FormatRefusal::InvalidPayload);
-            }
-            _ => {}
+            input.body.project(capture)?;
         }
         input.body.validate(input.index_id)?;
         Ok(Self {
@@ -486,17 +534,14 @@ impl WorkRecord {
             return false;
         }
         let mut retained = self.body.clone();
-        if let (
-            RecordBody::Conversation { conversation },
-            RecordBody::Conversation {
-                conversation: reference,
-            },
-            Some(admitted),
-        ) = (&mut input.body, &mut retained, admitted)
-        {
-            let compare_at = reference.capture().narrower(admitted);
-            conversation.project(compare_at);
-            reference.project(compare_at);
+        if input.body.class() != retained.class() {
+            return false;
+        }
+        if let (Some(original), Some(admitted)) = (retained.capture(), admitted) {
+            let compare_at = original.narrower(admitted);
+            if input.body.project(compare_at).is_err() || retained.project(compare_at).is_err() {
+                return false;
+            }
         }
         retained == input.body
     }

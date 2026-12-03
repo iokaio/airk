@@ -10,7 +10,8 @@ import { searchBody } from './SearchScreen';
 
 export const RECORD_CLASSES = [
   ['decision', 'Decision'], ['brief', 'Brief'], ['review_note', 'Review note'],
-  ['selected_evidence', 'Selected evidence'],
+  ['selected_evidence', 'Selected evidence'], ['saved_query', 'Saved query'],
+  ['reusable_read_plan', 'Reusable read plan'],
 ] as const satisfies readonly (readonly [WorkReadClass, string])[];
 export type KnownSpace = Exclude<ProjectSpace, { state: 'not_found' }>;
 export type RecordAddress = { indexId: string; ref: WorkReadRef };
@@ -71,9 +72,9 @@ export async function readRecordSummary(project: KnownSpace, address: RecordAddr
     retained: { request: { selection, method }, response: reply } };
 }
 
-/** Only an expanded record row invokes this function. It returns that record's text alone. */
-export async function readRecordDetails(project: KnownSpace, address: RecordAddress,
-  retain?: (page: WorkbenchExportPage) => void): Promise<string | null> {
+/** Only an explicit request for one selected record invokes this function. */
+export async function readRecordBody(project: KnownSpace, address: RecordAddress,
+  retain?: (page: WorkbenchExportPage) => void): Promise<Record<string, unknown> | null> {
   const { indexId, ref } = address;
   projectSelection(project, [indexId]);
   const request: RecordDetailsRequest = { index_id: indexId, ref };
@@ -82,10 +83,18 @@ export async function readRecordDetails(project: KnownSpace, address: RecordAddr
   if (page.status === 'expired' || page.status === 'not_found') return null;
   const saved = fields(fields(fields(page.record).full_text).body);
   if (page.status !== 'found' || saved.class !== ref.class) throw Error('The service returned details for a different record.');
-  const prose = ref.class === 'selected_evidence' ? saved.excerpt : saved.text;
-  if (prose === null || typeof prose === 'string') {
-    retain?.({ request, response: reply });
-    return prose;
+  retain?.({ request, response: reply });
+  return saved;
+}
+
+export async function readRecordDetails(project: KnownSpace, address: RecordAddress,
+  retain?: (page: WorkbenchExportPage) => void): Promise<string | null> {
+  const saved = await readRecordBody(project, address, retain);
+  if (!saved) return null;
+  if (address.ref.class === 'saved_query' || address.ref.class === 'reusable_read_plan') {
+    return JSON.stringify(saved.recipe, null, 2);
   }
+  const prose = address.ref.class === 'selected_evidence' ? saved.excerpt : saved.text;
+  if (prose === null || typeof prose === 'string') return prose;
   throw Error('The service returned invalid saved record text.');
 }
