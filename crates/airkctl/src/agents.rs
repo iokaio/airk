@@ -107,8 +107,8 @@ fn name_refused(code: &str, name: &str) -> ErrorLine {
 /// U110: `{"schema":1,"entries":[...]}` from a workspace-defaults answer.
 fn workspace_document(response: ControlResponse) -> Result<Value, ErrorLine> {
     match response {
-        ControlResponse::WorkspaceScopeDefaults { entries } => {
-            Ok(serde_json::json!({"schema": 1, "entries": entries}))
+        ControlResponse::WorkspaceScopeDefaults(defaults) => {
+            Ok(serde_json::json!({"schema": 1, "entries": defaults.entries}))
         }
         other => Err(crate::service::refusal(&other)),
     }
@@ -147,11 +147,13 @@ pub fn workspace_default(
     }
     workspace_document(crate::service::request(
         control,
-        ControlMethod::WorkspaceScopeDefault {
-            folders,
-            index_ids: indexes,
-            index_set_ids: sets,
-        },
+        ControlMethod::WorkspaceScopeDefault(
+            airk_core::agent_workspace::WorkspaceScopeDefaultRequest {
+                folders,
+                index_ids: indexes,
+                index_set_ids: sets,
+            },
+        ),
         version,
     )?)
 }

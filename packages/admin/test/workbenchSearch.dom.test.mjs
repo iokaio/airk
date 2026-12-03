@@ -198,6 +198,19 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   assert.ok(calls.filter(call => call.operation === 'search.call').every(call =>
     call.url === '/admin/api/v1/spaces/' + project + '/call/search.call' && call.request.selection.project_ids[0] === project));
   assert.ok(calls.every(call => !call.operation.includes('agent')));
+
+  await click('Search');
+  await browser.observed('document.querySelector("#wb-search-index") !== null');
+  const beforeSwitch = calls.length;
+  await browser.evaluate(`{const select=document.querySelector("#wb-search-index");select.value=${JSON.stringify(indexes[1].id)};select.dispatchEvent(new Event('change',{bubbles:true}));}`);
+  await browser.observed('document.querySelector(".wb-status").textContent === ""');
+  await browser.evaluate('document.querySelector("#wb-query").focus()');
+  await key('Enter', 13);
+  await browser.observed('document.querySelector(".wb-coverage")?.textContent.includes("Search is limited to the selected index.")');
+  const narrowed = calls.slice(beforeSwitch).filter(call => call.operation === 'search.call');
+  assert.deepEqual(narrowed.map(call => call.request.selection.index_ids), [[indexes[1].id], [indexes[1].id]]);
+  assert.ok(narrowed.every(call => call.request.selection.expected_catalog_revision === revision));
+  assert.ok(narrowed.every(call => call.request.selection.project_ids[0] === project));
 });
 
 const page = disclosure => ({

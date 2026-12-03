@@ -248,6 +248,8 @@ export const body = {
   agentSettings: (section: string) => ({ agent_settings: { section } }),
   /** Natural idempotency: a stale `expected_revision` is refused with `settings_revision_changed`. */
   agentSettingsApply: (request: import('../../contracts-gen/i3').SettingsApply) => ({ agent_settings_apply: { request } }),
+  scopeDefaults: () => ({ workspace_scope_defaults: {} }),
+  scopeDefault: (request: import('../../contracts-gen/i3').WorkspaceScopeDefaultRequest) => ({ workspace_scope_default: request }),
   serviceStop: () => ({ lifecycle: { action: 'stop' } }),
   serviceRestart: () => ({ lifecycle: { action: 'restart' } }),
   toolsList: () => ({ tools_catalog: { detail: { list: { schemas: false } } } }),

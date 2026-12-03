@@ -63,6 +63,29 @@ test('an unrelated project reply cannot surface in the bookmark or dispatch a st
   assert.deepEqual(calls, ['catalog.page']);
 });
 
+test('an explicit index sends only its project-bound selection and never widens on a missing choice', async () => {
+  const requests = [];
+  const port = browserWorkbenchSearch(projectObservation(describe(), project),
+    async (operation, request) => ok(operation, respond(operation, request)),
+    async (id, operation, request) => {
+      assert.equal(id, project);
+      requests.push(request);
+      return ok(operation, respond(operation, request));
+    });
+  const selected = indexes[1].id;
+  const result = await port.search(query, undefined, unchanged, selected);
+  const selection = { namespace, expected_catalog_revision: revision, index_ids: [selected], project_ids: [project] };
+  assert.deepEqual(result.selection, selection);
+  assert.equal(requests.length, 2);
+  for (const request of requests) {
+    assert.deepEqual(request.selection, selection);
+    assert.deepEqual(request.method.tools_call.arguments.index_ids, [selected]);
+    assert.deepEqual(request.method.tools_call.arguments.project_ids, [project]);
+  }
+  await assert.rejects(port.search(query, undefined, unchanged, 'idx_' + 'fe'.repeat(16)), /no longer in this project/);
+  assert.equal(requests.length, 2);
+});
+
 test('the browser search port exposes only project search and citation reads', () => {
   const port = browserWorkbenchSearch(projectObservation(describe(), project));
   assert.deepEqual(Object.keys(port).sort(), ['open', 'search']);

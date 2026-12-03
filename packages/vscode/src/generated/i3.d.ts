@@ -999,3 +999,29 @@ export type WorkbenchTurnSnapshot = {
 };
 
 export type WorkbenchUncertainReason = "vendor_ack_missing" | "vendor_completion_missing" | "owner_lost_after_fence" | "restart_outcome_unknown";
+
+/**
+ * One folder's default scope.
+ */
+export type WorkspaceDefault = {
+    applied_unix_ms: number;
+    folder: string;
+    index_ids: Array<IndexId>;
+    index_set_ids: Array<string>;
+};
+
+/**
+ * Replace the whole-index defaults of these folders. Empty selections clear them.
+ */
+export type WorkspaceScopeDefaultRequest = {
+    folders: Array<string>;
+    index_ids: Array<IndexId>;
+    index_set_ids: Array<string>;
+};
+
+/**
+ * Complete default listing returned by both the native read and mutation.
+ */
+export type WorkspaceScopeDefaultsResult = {
+    entries: Array<WorkspaceDefault>;
+};

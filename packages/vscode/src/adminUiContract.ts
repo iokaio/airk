@@ -53,6 +53,8 @@ export const OPS = {
   agentsEndpoint: 'agents.endpoint',
   agentsSettings: 'agents.settings',
   agentsSettingsApply: 'agents.settings_apply',
+  scopeDefaults: 'scope.defaults',
+  scopeDefault: 'scope.default',
   serviceStop: 'service.stop',
   serviceRestart: 'service.restart',
   arbiterStatus: 'arbiter.status',

@@ -1223,11 +1223,9 @@ fn canonical_control(
                 }
             }
             ControlMethod::AgentEndpoint {} => agents::endpoint(&state.control_root).await,
-            ControlMethod::WorkspaceScopeDefault {
-                folders,
-                index_ids,
-                index_set_ids,
-            } => open_reads::set_workspace_default(&state, folders, index_ids, index_set_ids).await,
+            ControlMethod::WorkspaceScopeDefault(request) => {
+                open_reads::set_workspace_default(&state, request).await
+            }
             ControlMethod::WorkspaceScopeDefaults {} => {
                 open_reads::workspace_defaults_response(&state).await
             }

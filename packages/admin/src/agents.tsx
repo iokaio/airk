@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Agents: how a coding agent reaches this service's MCP endpoint (U110). The
-// page explains connecting an agent and choosing its scope (per call, or the
-// workspace default a VS Code window's applied search scope stores), reads the
+// page explains connecting an agent and choosing its scope (per call or from
+// stored workspace defaults), reads the
 // live endpoint (agents.endpoint, M15a), and shows manual snippets in the exact
 // shape `airkctl agents connect` writes: the endpoint URL and the response-mode
 // header only. The endpoint is plain HTTP on 127.0.0.1 (local trust plan C) and
@@ -214,8 +214,8 @@ function ConnectCard(): JSX.Element {
         automatically.
       </p>
       <p>
-        Applying a search scope in a VS Code window stores it as the workspace default of that window's folders. From
-        a terminal:
+        Applying a search scope in VS Code saves the selected whole indexes and sets for the window's workspace
+        folders. You can also edit those defaults on this page in Browser Admin or use this terminal command.
       </p>
       <Cmd text="airkctl scope default --workspace <folder> --index <index id> --set <index set id>" />
       <p class="muted">

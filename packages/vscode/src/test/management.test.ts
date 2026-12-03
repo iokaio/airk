@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
+import Module from 'node:module';
+import { WindowScope, type ScopeSession } from '../airkctl/features/windowScope';
 import {
     MANAGEMENT_OPERATIONS, MANAGEMENT_SCREENS, exportManagement, parseManagementMessage, reviewedScoringStatus,
     resultSignals, retryObservation, type ManagementState, type NativeObservation,
@@ -36,8 +38,11 @@ test('management messages preserve exact inputs and reject unreviewed shapes', (
         { type: 'native', operation: 'catalog.page', body: { catalog_page: { request: { limit: 32 } } } });
     assert.equal(parseManagementMessage({ type: 'native', operation: 'catalog.page', body: {}, extra: true }), undefined);
     assert.equal(parseManagementMessage({ type: 'record-settings', recordClass: 'conversation', expectedRevision: 'revision-4' }), undefined);
-    assert.deepEqual(parseManagementMessage({ type: 'workspace', indexIds: ['idx_0123456789abcdef0123456789abcdef'], projectIds: [] }),
-        { type: 'workspace', indexIds: ['idx_0123456789abcdef0123456789abcdef'], projectIds: [] });
+    const scope = { type: 'workspace', indexIds: ['idx_0123456789abcdef0123456789abcdef'], projectIds: [] };
+    const reviewed = { namespace: 'ab'.repeat(16), revision: 4 };
+    assert.deepEqual(parseManagementMessage({ ...scope, reviewed }), { ...scope, reviewed });
+    assert.equal(parseManagementMessage(scope), undefined);
+    assert.equal(parseManagementMessage({ ...scope, reviewed: { ...reviewed, revision: -1 } }), undefined);
     assert.equal(parseManagementMessage({ type: 'agent-connect', client: 'gemini', project: 'C:\\repo' }), undefined);
     assert.deepEqual(parseManagementMessage({ type: 'record-disclosure', enabled: true }), { type: 'record-disclosure', enabled: true });
     assert.deepEqual(parseManagementMessage({ type: 'agent-disconnect' }), { type: 'agent-disconnect' });
@@ -135,6 +140,72 @@ test('management HTML is an accessible, self-contained IDE view', () => {
     assert.match(html, /Search bundled guides/);
     assert.match(html, /Feedback and issue reporting/);
     assert.match(html, /type: 'feedback'/);
+});
+
+test('Management applies the confirmed narrowing, clear and external WindowScope change to the choices it sends to the webview', async () => {
+    const vscode = { workspace: { isTrusted: true, workspaceFolders: [], getConfiguration: () => ({ inspect: () => undefined }) },
+        window: { showErrorMessage: (message: string) => assert.fail(message) } };
+    const moduleLoader = Module as unknown as { _load(name: string, ...args: unknown[]): unknown };
+    const original = moduleLoader._load;
+    moduleLoader._load = function (name, ...args) { return name === 'vscode' ? vscode : original.call(this, name, ...args); };
+    let Controller: typeof import('../management/panel').ManagementController;
+    try { ({ ManagementController: Controller } = require('../management/panel')); }
+    finally { moduleLoader._load = original; }
+
+    const namespace = '12'.repeat(16), indexA = 'idx_' + 'ab'.repeat(16), indexB = 'idx_' + 'cd'.repeat(16), set = 'prj_' + 'ef'.repeat(16);
+    const reviewed = { namespace, revision: 5 };
+    const grants: unknown[] = [], stored = new Map<string, unknown>();
+    const scope = new WindowScope({
+        async control(method) {
+            const { kind } = (method as { catalog_page: { request: { kind: string } } }).catalog_page.request;
+            const items = kind === 'indexes' ? [indexA, indexB].map(id => ({ kind: 'index', value: { id, name: id, tombstone: false,
+                definition_revision: 1, source_revision: 1, backing: { root: `/fixture/${id}` } } })) : kind === 'projects' ? [{ kind: 'project', value: { id: set, name: 'Set',
+                    definition_revision: 1, scope_revision: 1, defaults_revision: 1, default_indexes: [] } }] :
+                [indexA, indexB].map(index_id => ({ kind: 'membership', value: { index_id, project_id: set,
+                    revision: 1, scope: [{ source_root_id: 'src_' + 'ba'.repeat(16), kind: 'subtree', path: 'api' }] } }));
+            return { status: 'catalog_page', page: { namespace, revision: 5, items, continuation: null } };
+        },
+        async scopeSelect(selection) {
+            grants.push(structuredClone(selection));
+            return { status: 'scope', catalog_revision: 5, scope_identity: 'ad'.repeat(32), expires_at_ms: 1000 };
+        },
+        async scopeRelease() { grants.push(null); return { status: 'scope_released' }; },
+    } as ScopeSession, () => ['window-scope/1'], {
+        get: <T>(key: string) => stored.get(key) as T | undefined,
+        update: async (key, value) => { stored.set(key, value); },
+    }, () => undefined);
+    const panelStates: ManagementState[] = [];
+    const controller = new Controller({ subscriptions: [] } as unknown as import('vscode').ExtensionContext,
+        { windowScope: scope } as unknown as import('../airkctl/features/explorerHost').AirkctlExplorerHost,
+        { state: { kind: 'ready' }, session: { json: async () => ({ schema: 1, entries: [] }) } } as unknown as import('../airkctl').Airkctl,
+        async () => {});
+    controller.resolveWebviewView({ webview: { onDidReceiveMessage() {}, postMessage: (message: { state: ManagementState }) => panelStates.push(message.state) } } as unknown as import('vscode').WebviewView);
+    const receive = (message: NonNullable<ReturnType<typeof parseManagementMessage>>) =>
+        (controller as unknown as { receive: (value: typeof message) => Promise<void> }).receive(message);
+    const checked = () => panelStates.at(-1)?.workspaceChoices.filter(choice => choice.selected).map(choice => choice.id);
+    await scope.readSearchScope();
+    await scope.applySearchScope({ index_ids: [indexA, indexB], project_ids: [set] }, reviewed);
+    await receive({ type: 'screen', screen: 'workspace' });
+    assert.deepEqual(checked(), [indexA, indexB, set]);
+
+    await receive({ type: 'workspace', indexIds: [indexA], projectIds: [set], reviewed });
+    assert.deepEqual(checked(), [indexA, set]);
+    const applied = panelStates.at(-1)?.observations.at(-1);
+    assert.equal(applied?.operation, 'window.scope.apply');
+    assert.deepEqual((applied?.output as { binding: unknown }).binding, scope.retryScope());
+    assert.deepEqual(grants.at(-1), { namespace, expected_catalog_revision: 5, index_ids: [indexA], project_ids: [set] });
+    await receive({ type: 'workspace', indexIds: [indexB], projectIds: [set], reviewed: { namespace, revision: 4 } });
+    assert.equal(panelStates.at(-1)?.observations.at(-1)?.ok, false);
+    assert.deepEqual(checked(), [indexA, set]);
+
+    await receive({ type: 'workspace', indexIds: [], projectIds: [], reviewed });
+    assert.equal(grants.at(-1), null);
+    assert.deepEqual(checked(), []);
+    await scope.applySearchScope({ index_ids: [indexB], project_ids: [set] }, reviewed);
+    assert.deepEqual(checked(), [indexB, set]);
+    await scope.clearSearchScope();
+    assert.deepEqual(checked(), []);
+    controller.dispose();
 });
 
 test('package contributions expose the distinct view and declare its compiled modules', () => {

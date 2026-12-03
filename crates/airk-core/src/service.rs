@@ -488,11 +488,7 @@ pub enum ControlMethod {
     AgentEndpoint {},
     /// U110: set (or, with no indexes and no sets, clear) the default scope
     /// of each workspace folder. Answers [`ControlResponse::WorkspaceScopeDefaults`].
-    WorkspaceScopeDefault {
-        folders: Vec<String>,
-        index_ids: Vec<crate::index_catalog::IndexId>,
-        index_set_ids: Vec<crate::index_catalog::QueryProjectId>,
-    },
+    WorkspaceScopeDefault(crate::agent_workspace::WorkspaceScopeDefaultRequest),
     /// U110: every stored workspace default.
     WorkspaceScopeDefaults {},
     /// M20 (U80): mark a stuck lifecycle record abandoned in the ledger; a
@@ -797,7 +793,7 @@ impl ControlMethod {
             | Self::LoginStartup { .. }
             | Self::FolderBrowse { .. }
             | Self::AgentEndpoint {}
-            | Self::WorkspaceScopeDefault { .. }
+            | Self::WorkspaceScopeDefault(_)
             | Self::WorkspaceScopeDefaults {}
             | Self::AdminScopeGrant { .. }
             | Self::AgentHookCapabilities {}
@@ -1661,9 +1657,7 @@ pub enum ControlResponse {
         manual: Vec<crate::agent_manual::AgentManualEntry>,
     },
     /// U110: every stored workspace default (after a change, when one was made).
-    WorkspaceScopeDefaults {
-        entries: Vec<crate::agent_workspace::WorkspaceDefault>,
-    },
+    WorkspaceScopeDefaults(crate::agent_workspace::WorkspaceScopeDefaultsResult),
     /// M15a/M15 refused. `message` is the full error chain bounded to 4,096
     /// characters, as the pre-split CLI's `operation_failed` line carried it.
     AgentRefused {

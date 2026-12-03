@@ -3613,6 +3613,85 @@
         "restart_outcome_unknown"
       ],
       "type": "string"
+    },
+    "WorkspaceDefault": {
+      "additionalProperties": false,
+      "description": "One folder's default scope.",
+      "properties": {
+        "applied_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "index_ids": {
+          "items": {
+            "$ref": "#/$defs/IndexId"
+          },
+          "type": "array"
+        },
+        "index_set_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "folder",
+        "index_ids",
+        "index_set_ids",
+        "applied_unix_ms"
+      ],
+      "type": "object"
+    },
+    "WorkspaceScopeDefaultRequest": {
+      "additionalProperties": false,
+      "description": "Replace the whole-index defaults of these folders. Empty selections clear them.",
+      "properties": {
+        "folders": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "index_ids": {
+          "items": {
+            "$ref": "#/$defs/IndexId"
+          },
+          "type": "array"
+        },
+        "index_set_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "folders",
+        "index_ids",
+        "index_set_ids"
+      ],
+      "type": "object"
+    },
+    "WorkspaceScopeDefaultsResult": {
+      "additionalProperties": false,
+      "description": "Complete default listing returned by both the native read and mutation.",
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/WorkspaceDefault"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "entries"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3651,6 +3730,8 @@
     "AgentConfigRefusal",
     "SettingsDocument",
     "SettingsApply",
+    "WorkspaceScopeDefaultRequest",
+    "WorkspaceScopeDefaultsResult",
     "AgentEvidence"
   ],
   "title": "airk admin I3 contract"

@@ -277,6 +277,26 @@ where
     )
 }
 
+/// Exercise the real I2 and W4 broker paths with a disposable host process.
+#[cfg(all(windows, feature = "test-support"))]
+pub fn serve_scope_fixture<R, W>(
+    input: R,
+    output: W,
+    mut options: Options,
+    child: std::process::Child,
+) -> u8
+where
+    R: Read + Send + 'static,
+    W: Write + Send + 'static,
+{
+    let Ok(broker) = crate::workbench::broker::Broker::with_scope_fixture(child) else {
+        return ExitClass::Internal.code();
+    };
+    options.owner = Some(Box::new(|| false));
+    options.capabilities.push(workbench::CAPABILITY.into());
+    serve_streams_with(input, output, options, broker)
+}
+
 fn serve_streams_with<R, W>(
     input: R,
     output: W,

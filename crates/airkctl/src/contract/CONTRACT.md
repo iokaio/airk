@@ -139,6 +139,14 @@ installed-process startup journey; that qualification uses the matched pair.
   URL-only form and ignores `--connection-id`. Its actions and `agents remove`
   actions keep their existing fields, `connectionId` included (the id a legacy
   credential field names, else null).
+- **Exact Workbench scope:** `scope select --namespace <id> --revision <n>
+  --index <idx_id>… --set <prj_id>…` opens a one-shot W4 window, grants
+  the supplied selection and reports the native scope identity, revision
+  and expiry. With `--tool <name>` and optional `--args` or `--args-file`,
+  the same invocation reads through M3 under that grant. JSON carries
+  the complete native tool envelope. The invocation closes its window
+  after success or refusal and retains no default. A framed session
+  remains the entry point for successive reads under a held window.
 - **Workspace defaults (U110):** `scope default --workspace <absolute folder>…
   [--index <id|name>]… [--set <id|name>]…` stores the default scope of each
   folder in the service (no selector clears it); `scope defaults` lists them.

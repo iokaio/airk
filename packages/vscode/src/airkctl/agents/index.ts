@@ -9,6 +9,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { Airkctl } from '../index';
 import type { Entry } from '../../generated/i2';
+import type { WorkspaceDefault } from '../../generated/i3';
 import { PROJECT_FILES, removeAll, MAX_BYTES, type Agent, type Removal } from './recognizer';
 const INCARNATION = /^[0-9a-f]{32}$/;
 export type Client = 'claude' | 'codex' | 'vscode';
@@ -137,7 +138,7 @@ export function workspaceDefaults(airkctl: AgentsRunner): Promise<unknown> {
     return airkctl.session.json(['scope', 'defaults']);
 }
 /** One stored workspace default as `scope default`/`scope defaults` print it. */
-export interface WorkspaceDefault { folder: string; index_ids: string[]; index_set_ids: string[]; applied_unix_ms: number }
+export type { WorkspaceDefault };
 /** The entries of a `scope defaults` document; a malformed document throws. */
 export function workspaceDefaultEntries(document: unknown): WorkspaceDefault[] {
     const object = document && typeof document === 'object' && !Array.isArray(document) ? document as Record<string, unknown> : undefined;

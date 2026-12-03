@@ -20,6 +20,8 @@ mod split;
 
 mod combined_reads {
     mod management_runtime;
+    #[cfg(windows)]
+    mod scope_host;
 }
 
 use airk_core::{
@@ -277,11 +279,31 @@ struct Fixture {
 struct AgentParitySession {
     stream: std::net::TcpStream,
     thread: Option<std::thread::JoinHandle<u8>>,
-    next: u8,
+    next: u32,
 }
 
 impl AgentParitySession {
     fn start(fixture: &Fixture) -> Result<Self> {
+        Self::with_full_responses(fixture, false)
+    }
+
+    fn with_full_responses(fixture: &Fixture, full_responses: bool) -> Result<Self> {
+        Self::spawn(fixture, full_responses, |reader, server, options| {
+            airkctl::cli::session::serve_streams(reader, server, options)
+        })
+    }
+
+    fn spawn(
+        fixture: &Fixture,
+        full_responses: bool,
+        serve: impl FnOnce(
+            std::net::TcpStream,
+            std::net::TcpStream,
+            airkctl::cli::session::Options,
+        ) -> u8
+        + Send
+        + 'static,
+    ) -> Result<Self> {
         use airkctl::contract::{I2_CONTRACT, SESSION_PROTOCOL};
         let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
         let stream = std::net::TcpStream::connect(listener.local_addr()?)?;
@@ -292,10 +314,9 @@ impl AgentParitySession {
         let mut options =
             airkctl::cli::session::Options::new(env!("CARGO_PKG_VERSION"), "0".repeat(64));
         options.control_root = Some(fixture.control.clone());
+        options.full_responses = full_responses;
         options.capabilities = vec!["window-scope/1".into(), "admin-management/1".into()];
-        let thread = std::thread::spawn(move || {
-            airkctl::cli::session::serve_streams(reader, server, options)
-        });
+        let thread = std::thread::spawn(move || serve(reader, server, options));
         let mut session = Self {
             stream,
             thread: Some(thread),
@@ -308,7 +329,9 @@ impl AgentParitySession {
     }
 
     fn call(&mut self, request: Value) -> Result<Value> {
-        let id = Incarnation::from_bytes([self.next; 16]);
+        let mut key = [0; 16];
+        key[..4].copy_from_slice(&self.next.to_be_bytes());
+        let id = Incarnation::from_bytes(key);
         self.next += 1;
         airk_ipc::frame::write_frame(&mut self.stream, &json!({"id":id,"request":request}))?;
         let frame: Value = airk_ipc::frame::read_frame_limited(
@@ -9485,6 +9508,764 @@ fn workbench_session(session: &mut AgentParitySession, tool: &str, args: &Value)
     body(&serde_json::from_str(
         result["stdout"].as_str().context("I2 stdout missing")?,
     )?)
+}
+
+/// Compare complete logical bodies across independently issued W4 or A2
+/// leases. Member authorization fingerprints include the private grant nonce
+/// and the aggregate authority includes those fingerprints. The already
+/// authenticated result digest and documented timing fields are handled by
+/// the common comparator. Keep the public grant identity, selections,
+/// sources, publications, availability, and every evidence field.
+fn management_scope_comparison(value: &Value, owner: &str, cross_owner: bool) -> Result<Value> {
+    let mut comparable = parity_comparison_copy(value)?;
+    let selected = &value["selection"]["selection"];
+    assert_eq!(selected["owner"], owner);
+    if cross_owner {
+        // The selected-scope digest includes the owner kind in its input.
+        let _: Sha256Digest = serde_json::from_value(value["selection"]["identity"].clone())?;
+        comparable["selection"]["identity"] = Value::Null;
+        comparable["selection"]["selection"]["owner"] = Value::Null;
+    }
+    let fingerprint = value["publication_vector"]["authority"].clone();
+    let _: Sha256Digest = serde_json::from_value(fingerprint.clone())?;
+    let mut delivery = value["delivery_observation"].clone();
+    assert_eq!(delivery["receipt"]["scope_identity"], fingerprint);
+    let receipt = delivery["receipt"]
+        .as_object_mut()
+        .context("native delivery receipt missing")?;
+    receipt.remove("result_digest");
+    receipt.insert("scope_identity".into(), Value::Null);
+    assert!(
+        comparable["cursor"].is_null(),
+        "compare paging separately under its original lease"
+    );
+    comparable["publication_vector"]["authority"] = Value::Null;
+    comparable["delivery_observation"] = delivery;
+    for member in comparable["members"]
+        .as_array_mut()
+        .context("native members missing")?
+    {
+        if let Some(observation) = member.pointer_mut("/result/scope_observation") {
+            let typed: airk_core::scoped_reads::ScopeObservation =
+                serde_json::from_value(observation.clone())?;
+            typed.validate()?;
+            assert_eq!(&observation["selection"], selected);
+            observation["fingerprint"] = Value::Null;
+            if cross_owner {
+                observation["selection"]["owner"] = Value::Null;
+            }
+        }
+    }
+    Ok(comparable)
+}
+
+fn assert_management_scope_parity(
+    label: &str,
+    (left_owner, left): (&str, &Value),
+    (right_owner, right): (&str, &Value),
+) -> Result<()> {
+    let cross_owner = left_owner != right_owner;
+    let left_comparison = management_scope_comparison(left, left_owner, cross_owner)
+        .with_context(|| format!("{label}: left grant"))?;
+    let right_comparison = management_scope_comparison(right, right_owner, cross_owner)
+        .with_context(|| format!("{label}: right grant"))?;
+    if let Some(difference) = first_difference(&left_comparison, &right_comparison, "") {
+        let retained = save_replies(label, &json!({"left":left,"right":right}))?;
+        anyhow::bail!(
+            "{label}: {difference}; complete replies: {}",
+            retained.display()
+        );
+    }
+    Ok(())
+}
+
+/// W4, native Admin and bookmarked I3 use the same scope grant at the same
+/// revision, even when one registered member has no indexed publication.
+#[tokio::test]
+async fn management_scope_switches_through_browser_i2_and_cli() -> Result<()> {
+    use airk_core::service::WindowScopeSelection;
+    use bytes::Bytes;
+    use http_body_util::{BodyExt, Full};
+    use hyper::client::conn::http1;
+    use hyper_util::rt::TokioIo;
+
+    let f = Fixture::new(false)?;
+    let first_root = &f.registrations[0];
+    let first_source = Path::new(&first_root.root);
+    let continued = first_source.join("api/second.md");
+    let continued_text = "# Second published file for the retained scope cursor\n";
+    fs::write(&continued, continued_text)?;
+    let indexing = airk_kernel::Kernel::open_service_collection(
+        first_source,
+        Some(first_root.data_root.clone().into()),
+        &first_root.collection,
+    )?;
+    indexing.index()?;
+    drop(indexing);
+    {
+        // Project 0 starts with one published and one unpublished member.
+        // Add the other published root without changing either publication.
+        let db = Connection::open(f.control.join("service-1.4.sqlite3"))?;
+        let index = f.indexes[2].to_string();
+        let project = f.projects[0].to_string();
+        db.execute(
+            "INSERT INTO project_index_memberships VALUES(?1,?2,1)",
+            params![project, index],
+        )?;
+        assert_eq!(
+            db.execute(
+                "INSERT INTO project_index_scopes SELECT ?1,index_id,id,'subtree','api' FROM index_sources WHERE index_id=?2",
+                params![project, index],
+            )?,
+            1,
+        );
+    }
+    let _service = f.start().await?;
+    let clock = pipe::clock(&f.control).await?;
+    let mut i2 = AgentParitySession::with_full_responses(&f, true)?;
+    let listener = http::HttpMcpSession::start(&f.control, http::Scope::none())?;
+    let token = airk_ipc::http_access::load(&f.control, &listener.endpoint)?;
+    let port = listener.endpoint.url.port();
+    let host = format!("127.0.0.1:{port}");
+    let origin = format!("http://{host}");
+    let socket = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+    let (mut browser, connection) = http1::handshake(TokioIo::new(socket)).await?;
+    let connection = tokio::spawn(connection);
+    let mut previous = None;
+    for (indexes, project) in [
+        (vec![f.indexes[0]], f.projects[0]),
+        (f.indexes.clone(), f.projects[0]),
+        (vec![f.indexes[2]], f.projects[2]),
+    ] {
+        let selection = WindowScopeSelection {
+            namespace: clock.namespace,
+            expected_catalog_revision: clock.revision,
+            index_ids: indexes.clone(),
+            project_ids: vec![project],
+        };
+        let grant = i2.call(json!({"scope_select":{"selection":selection}}))?;
+        assert_eq!(grant["status"], "scope", "{grant}");
+        let admin = i2.admin(
+            "search.select_scope",
+            json!({"admin_scope_grant":{"selection":selection}}),
+        )?;
+        assert_eq!(
+            admin["result"]["catalog_revision"],
+            grant["catalog_revision"]
+        );
+        assert_eq!(admin["result"]["scope_identity"], grant["scope_identity"]);
+
+        let namespace = selection.namespace.to_string();
+        let revision = u64::from(selection.expected_catalog_revision).to_string();
+        let project_id = project.to_string();
+        let index_names: Vec<_> = indexes.iter().map(ToString::to_string).collect();
+        let mut cli = vec![
+            "--output",
+            "json",
+            "scope",
+            "select",
+            "--namespace",
+            &namespace,
+            "--revision",
+            &revision,
+            "--set",
+            &project_id,
+        ];
+        for index in &index_names {
+            cli.extend(["--index", index]);
+        }
+        let (code, output, stderr) = airkctl_full(&f, &cli).await?;
+        ensure!(code == 0, "CLI grant refused: {stderr}");
+        let cli_grant: Value = serde_json::from_str(&output)?;
+        assert_eq!(cli_grant["status"], "window_scope_granted");
+        assert_eq!(cli_grant["scope_identity"], grant["scope_identity"]);
+        assert_eq!(cli_grant["catalog_revision"], grant["catalog_revision"]);
+
+        let arguments = json!({"index_ids":indexes,"project_ids":[project],
+            "limit_per_index":8,"max_bytes":8192,"verification":"off","member_availability":"report"});
+        let arguments_string = arguments.to_string();
+        cli.extend(["--tool", "airk_list_files", "--args", &arguments_string]);
+        let (code, output, stderr) = airkctl_full(&f, &cli).await?;
+        ensure!(code == 0, "CLI scope read refused: {stderr}");
+        let cli_result: Value = serde_json::from_str(&output)?;
+        let window_result = workbench_session(&mut i2, "airk_list_files", &arguments)?;
+        let cli_body = body(&cli_result)?;
+        assert_management_scope_parity(
+            "same CLI and framed W4 read",
+            ("window", &cli_body),
+            ("window", &window_result),
+        )?;
+        let window_binding = &window_result["selection"]["selection"];
+        assert_eq!(window_binding["scope_identity"], grant["scope_identity"]);
+        assert_eq!(
+            window_binding["catalog_revision"],
+            grant["catalog_revision"]
+        );
+
+        let method = json!({"tools_call":{"tool":"airk_list_files","arguments":arguments,
+            "selection":"admin","response_mode":"full","usage_client":"unknown"}});
+        let admin_result = i2.admin("search.call", method.clone())?;
+        let target = format!("/admin/api/v1/spaces/{project}/call/search.call");
+        let browser_request = |selection: &WindowScopeSelection, method: &Value| {
+            hyper::Request::post(&target)
+                .header("host", &host)
+                .header("origin", &origin)
+                .header("authorization", format!("Bearer {token}"))
+                .header("sec-fetch-site", "same-origin")
+                .header("x-airk-request", "1")
+                .header("content-type", "application/json")
+                .body(Full::new(Bytes::from(
+                    json!({"selection":selection,"method":method}).to_string(),
+                )))
+        };
+        let response = browser
+            .send_request(browser_request(&selection, &method)?)
+            .await?;
+        assert_eq!(response.status(), 200);
+        let browser_result: Value =
+            serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+        let browser_body = body(&browser_result["result"]["result"])?;
+        assert_eq!(
+            browser_body["selection"]["selection"]["scope_identity"],
+            grant["scope_identity"]
+        );
+        assert_eq!(
+            browser_body["selection"]["selection"]["catalog_revision"],
+            grant["catalog_revision"]
+        );
+        assert_management_scope_parity(
+            "same bookmarked I3 and framed native Admin read",
+            ("admin", &browser_body),
+            ("admin", &body(&admin_result["result"]["result"])?),
+        )?;
+        assert_management_scope_parity(
+            "same granted selection through W4 and A2",
+            ("window", &window_result),
+            ("admin", &browser_body),
+        )?;
+        assert_eq!(
+            browser_body["members"]
+                .as_array()
+                .context("member observations")?
+                .len(),
+            indexes.len()
+        );
+        if indexes.len() > 1 {
+            let missing = browser_body["members"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|member| member["index_id"] == json!(f.indexes[1]))
+                .context("unpublished index was erased")?;
+            assert_ne!(missing["outcome"], "complete");
+        }
+        if let Some(cursor) = previous.take() {
+            let mut foreign = method.clone();
+            foreign["tools_call"]["arguments"]["cursor"] = cursor;
+            let response = browser
+                .send_request(browser_request(&selection, &foreign)?)
+                .await?;
+            let refused: Value =
+                serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+            assert_eq!(
+                refused
+                    .pointer("/result/result/structuredContent/error/code")
+                    .or_else(|| refused.pointer("/error/code")),
+                Some(&json!("combined_cursor_expired")),
+                "{refused}",
+            );
+        }
+        if indexes.as_slice() == [f.indexes[0]] {
+            let mut first_page = method.clone();
+            first_page["tools_call"]["arguments"]["limit_per_index"] = json!(1);
+            let response = browser
+                .send_request(browser_request(&selection, &first_page)?)
+                .await?;
+            assert_eq!(response.status(), 200);
+            let paged: Value =
+                serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+            let page_body = body(&paged["result"]["result"])?;
+            let cursor = page_body["cursor"]
+                .as_str()
+                .context("published member did not produce a continuation")?;
+            stable_cursor(cursor)?;
+            previous = Some(json!(cursor));
+        }
+        if indexes.len() > 1 {
+            let mut stale = selection.clone();
+            stale.expected_catalog_revision =
+                airk_core::index_catalog::CatalogRevision::try_from(u64::from(clock.revision) + 1)?;
+            let reply = i2.call(json!({"scope_select":{"selection":stale}}))?;
+            assert_eq!(reply["code"], "scoped_read_unavailable", "{reply}");
+            let response = browser
+                .send_request(browser_request(&stale, &method)?)
+                .await?;
+            let refused: Value =
+                serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+            assert_eq!(refused["error"]["code"], reply["code"], "{refused}");
+            let stale_revision = u64::from(stale.expected_catalog_revision).to_string();
+            let revision_position = cli.iter().position(|arg| *arg == "--revision").unwrap() + 1;
+            cli[revision_position] = &stale_revision;
+            let (code, output, stderr) = airkctl_full(&f, &cli).await?;
+            assert_ne!(code, 0, "CLI granted a stale scope: {output}");
+            let refused: Value = serde_json::from_str(&stderr)?;
+            assert_eq!(refused["code"], reply["code"], "{refused}");
+        }
+    }
+    drop(browser);
+    connection.await??;
+
+    let folder = f.registrations[0].root.as_str();
+    let primary = f.indexes[2].to_string();
+    let secondary = f.indexes[0].to_string();
+    let set = f.projects[2].to_string();
+    let other_set = f.projects[0].to_string();
+    let (code, output, stderr) = airkctl_full(
+        &f,
+        &[
+            "--output",
+            "json",
+            "scope",
+            "default",
+            "--workspace",
+            folder,
+            "--index",
+            &primary,
+            "--index",
+            &secondary,
+            "--set",
+            &set,
+            "--set",
+            &other_set,
+        ],
+    )
+    .await?;
+    ensure!(code == 0, "scope default failed: {stderr}");
+    let saved: Value = serde_json::from_str(&output)?;
+    assert_eq!(
+        saved["entries"][0]["index_ids"],
+        json!([primary, secondary])
+    );
+    assert_eq!(
+        saved["entries"][0]["index_set_ids"],
+        json!([set, other_set])
+    );
+    drop(i2);
+    let mut reopened = AgentParitySession::start(&f)?;
+    let response = reopened.call(
+        json!({"invoke":{"argv":["--output","json","scope","defaults"],"deadline_ms":15000}}),
+    )?;
+    assert_eq!(response["exit_code"], 0, "{response}");
+    let observed: Value =
+        serde_json::from_str(response["stdout"].as_str().context("I2 defaults output")?)?;
+    assert_eq!(observed, saved);
+    assert_eq!(fs::read_to_string(continued)?, continued_text);
+    f.assert_sources_unchanged()
+}
+
+#[tokio::test]
+async fn management_workspace_defaults_cross_browser_cookie_native_i2_and_cli() -> Result<()> {
+    use airk_ipc::http_access::{self, LaunchReply};
+    use bytes::Bytes;
+    use http_body_util::{BodyExt, Full};
+    use hyper::{Request, client::conn::http1, header};
+    use hyper_util::rt::TokioIo;
+
+    let f = Fixture::new(false)?;
+    let _service = f.start().await?;
+    let listener = http::HttpMcpSession::start(&f.control, http::Scope::none())?;
+    let token = http_access::load(&f.control, &listener.endpoint)?;
+    let port = listener.endpoint.url.port();
+    let host = format!("127.0.0.1:{port}");
+    let origin = format!("http://{host}");
+    let bookmark = "/admin/spaces/service/manage/agents";
+    let open = || async {
+        let socket = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        let (mut client, connection) = http1::handshake(TokioIo::new(socket)).await?;
+        let driver = tokio::spawn(connection);
+        let launch = Request::post(http_access::LAUNCH_PATH)
+            .header(header::HOST, &host)
+            .header(header::ORIGIN, &origin)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header("x-airk-request", "1")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Full::new(Bytes::from(
+                json!({"target":bookmark}).to_string(),
+            )))?;
+        let launched = client.send_request(launch).await?;
+        assert_eq!(launched.status(), 200);
+        let LaunchReply { proof } =
+            serde_json::from_slice(&launched.into_body().collect().await?.to_bytes())?;
+        let entered = client
+            .send_request(
+                Request::get(format!("{}?l={proof}", http_access::ENTER_PATH))
+                    .header(header::HOST, &host)
+                    .header("sec-fetch-site", "none")
+                    .body(Full::new(Bytes::new()))?,
+            )
+            .await?;
+        assert_eq!(entered.status(), 303);
+        assert_eq!(entered.headers()[header::LOCATION], bookmark);
+        let (cookie, _) = entered.headers()[header::SET_COOKIE]
+            .to_str()?
+            .split_once(';')
+            .context("browser session cookie absent")?;
+        let cookie = header::HeaderValue::from_str(cookie)?;
+        entered.into_body().collect().await?;
+        let shell = client
+            .send_request(
+                Request::get(bookmark)
+                    .header(header::HOST, &host)
+                    .header(header::COOKIE, &cookie)
+                    .header("sec-fetch-site", "same-origin")
+                    .body(Full::new(Bytes::new()))?,
+            )
+            .await?;
+        assert_eq!(shell.status(), 200);
+        shell.into_body().collect().await?;
+        Ok::<_, anyhow::Error>((client, driver, cookie))
+    };
+    let post =
+        |operation: &str, value: &Value, cookie: Option<&header::HeaderValue>, origin: &str| {
+            let mut request = Request::post(format!("/admin/api/v1/call/{operation}"))
+                .header(header::HOST, &host)
+                .header(header::ORIGIN, origin)
+                .header("sec-fetch-site", "same-origin")
+                .header("x-airk-request", "1")
+                .header(header::CONTENT_TYPE, "application/json");
+            if let Some(cookie) = cookie {
+                request = request.header(header::COOKIE, cookie);
+            }
+            request.body(Full::new(Bytes::from(value.to_string())))
+        };
+    let (mut browser, browser_driver, cookie) = open().await?;
+    let read = json!({"workspace_scope_defaults":{}});
+    let folder = f.registrations[0].root.as_str();
+    let indexes = [f.indexes[2], f.indexes[0]];
+    let sets = [f.projects[2], f.projects[0]];
+    let write = json!({"workspace_scope_default":{
+        "folders":[folder], "index_ids":indexes, "index_set_ids":sets
+    }});
+    for (cookie, origin) in [
+        (None, origin.as_str()),
+        (Some(&cookie), "http://127.0.0.1:1"),
+    ] {
+        let refused = browser
+            .send_request(post("scope.default", &write, cookie, origin)?)
+            .await?;
+        assert!(refused.status().is_client_error());
+        refused.into_body().collect().await?;
+    }
+    let empty =
+        airk_cli::service_runtime::request(&f.control, ControlMethod::WorkspaceScopeDefaults {})
+            .await?;
+    assert_eq!(
+        serde_json::to_value(empty)?,
+        json!({"status":"workspace_scope_defaults","entries":[]})
+    );
+
+    let saved = browser
+        .send_request(post("scope.default", &write, Some(&cookie), &origin)?)
+        .await?;
+    assert_eq!(saved.status(), 200);
+    let saved: Value = serde_json::from_slice(&saved.into_body().collect().await?.to_bytes())?;
+    assert_eq!(saved["operation"], "scope.default");
+    let result = &saved["result"];
+    let entry = &result["entries"][0];
+    let applied = entry["applied_unix_ms"]
+        .as_u64()
+        .context("applied time absent")?;
+    assert!(applied > 0);
+    assert_eq!(
+        result,
+        &json!({"status":"workspace_scope_defaults","entries":[{
+            "folder":folder, "index_ids":indexes, "index_set_ids":sets, "applied_unix_ms":applied
+        }]})
+    );
+
+    let mut malformed = write.clone();
+    malformed["workspace_scope_default"]["scope"] = json!({"subtree":"api"});
+    let refused = browser
+        .send_request(post("scope.default", &malformed, Some(&cookie), &origin)?)
+        .await?;
+    assert_eq!(refused.status(), 400);
+    refused.into_body().collect().await?;
+    drop(browser);
+    browser_driver.await??;
+
+    let (mut reopened, reopened_driver, reopened_cookie) = open().await?;
+    let response = reopened
+        .send_request(post(
+            "scope.defaults",
+            &read,
+            Some(&reopened_cookie),
+            &origin,
+        )?)
+        .await?;
+    assert_eq!(response.status(), 200);
+    let response: Value =
+        serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+    assert_eq!(response["operation"], "scope.defaults");
+    let native =
+        airk_cli::service_runtime::request(&f.control, ControlMethod::WorkspaceScopeDefaults {})
+            .await?;
+    assert_eq!(&response["result"], result);
+    assert_eq!(serde_json::to_value(native)?, *result);
+    let cli_result = json!({"schema":1,"entries":result["entries"]});
+    let defaults_argv = ["--output", "json", "scope", "defaults"];
+    let (code, output, stderr) = airkctl_full(&f, &defaults_argv).await?;
+    ensure!(code == 0, "CLI defaults failed: {stderr}");
+    assert_eq!(serde_json::from_str::<Value>(&output)?, cli_result);
+    let mut editor = AgentParitySession::start(&f)?;
+    let response = editor.call(json!({"invoke":{"argv":defaults_argv,"deadline_ms":15000}}))?;
+    assert_eq!(response["exit_code"], 0, "{response}");
+    assert_eq!(
+        serde_json::from_str::<Value>(response["stdout"].as_str().context("I2 defaults output")?)?,
+        cli_result
+    );
+
+    // A newly connected agent uses the Browser's stored whole-index default,
+    // including the unpublished member of set 0 and paths outside its API subtree.
+    let mut mcp = McpSession::start_scope(&f, http::Scope::none())?;
+    let tool_args = json!({"query":"boundaryneedle","limit":32,"max_bytes":32768,"detail":true});
+    let nested = format!("{folder}/nested");
+    let mut agent_args = tool_args.clone();
+    agent_args["workspace"] = json!(nested);
+    let agent_reply = mcp.call(2, "find_code", agent_args)?;
+    let agent_read = body(&agent_reply["result"])?;
+    // Combined replies bind the original bytes to a delivery receipt and
+    // disclose the open selection there. No read_scope decoration is added.
+    assert_eq!(agent_read["selection"]["selection"]["owner"], "agent");
+    assert!(agent_read["delivery_observation"].is_object());
+    let selected = agent_read["selection"]["index_ids"]
+        .as_array()
+        .context("default selection")?;
+    assert_eq!(selected.len(), f.indexes.len());
+    assert!(
+        f.indexes
+            .iter()
+            .all(|index| selected.contains(&json!(index)))
+    );
+    let unpublished = agent_read["members"]
+        .as_array()
+        .context("default members")?
+        .iter()
+        .find(|member| member["index_id"] == json!(f.indexes[1]))
+        .context("unpublished default member missing")?;
+    assert_ne!(unpublished["outcome"], "complete");
+    assert!(
+        agent_read["members"]
+            .to_string()
+            .contains("private/policy.md")
+    );
+    let tool_args_text = tool_args.to_string();
+    let (code, output, stderr) = airkctl_full(
+        &f,
+        &[
+            "--output",
+            "json",
+            "tools",
+            "call",
+            "find_code",
+            "--args",
+            &tool_args_text,
+            "--workspace",
+            &nested,
+        ],
+    )
+    .await?;
+    ensure!(code == 0, "CLI workspace default read failed: {stderr}");
+    assert_management_scope_parity(
+        "same Browser-stored workspace default through MCP and CLI",
+        ("agent", &agent_read),
+        ("agent", &body(&serde_json::from_str(&output)?)?),
+    )?;
+
+    let index_ids = indexes.map(|id| id.to_string());
+    let set_ids = sets.map(|id| id.to_string());
+    let response = editor.call(json!({"invoke":{"argv":[
+        "--output","json","scope","default","--workspace",folder,
+        "--index",index_ids[1],"--index",index_ids[0],"--set",set_ids[1],"--set",set_ids[0]
+    ],"deadline_ms":15000}}))?;
+    assert_eq!(response["exit_code"], 0, "{response}");
+    let changed: Value = serde_json::from_str(
+        response["stdout"]
+            .as_str()
+            .context("I2 default write output")?,
+    )?;
+    let response = reopened
+        .send_request(post(
+            "scope.defaults",
+            &read,
+            Some(&reopened_cookie),
+            &origin,
+        )?)
+        .await?;
+    assert_eq!(response.status(), 200);
+    let response: Value =
+        serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+    assert_eq!(response["result"]["entries"], changed["entries"]);
+    assert_eq!(
+        changed["entries"][0]["index_ids"],
+        json!([indexes[1], indexes[0]])
+    );
+    assert_eq!(
+        changed["entries"][0]["index_set_ids"],
+        json!([sets[1], sets[0]])
+    );
+
+    let clear =
+        json!({"workspace_scope_default":{"folders":[folder],"index_ids":[],"index_set_ids":[]}});
+    let cleared = reopened
+        .send_request(post(
+            "scope.default",
+            &clear,
+            Some(&reopened_cookie),
+            &origin,
+        )?)
+        .await?;
+    assert_eq!(cleared.status(), 200);
+    let cleared: Value = serde_json::from_slice(&cleared.into_body().collect().await?.to_bytes())?;
+    assert_eq!(
+        cleared["result"],
+        json!({"status":"workspace_scope_defaults","entries":[]})
+    );
+    let (code, output, stderr) = airkctl_full(&f, &defaults_argv).await?;
+    ensure!(code == 0, "CLI defaults after clearing failed: {stderr}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&output)?,
+        json!({"schema":1,"entries":[]})
+    );
+    let no_default = mcp.call(
+        3,
+        "find_code",
+        json!({"query":"boundaryneedle","workspace":nested}),
+    )?;
+    assert_eq!(
+        no_default["result"]["structuredContent"]["error"]["code"],
+        "scope_required"
+    );
+    drop(reopened);
+    reopened_driver.await??;
+    f.assert_sources_unchanged()
+}
+
+/// Kill the real parent while the test keeps the session's stdin open. The
+/// scope lease must be released by owner-watch, independently of pipe EOF.
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "requires the matched AIRK_TEST_SCOPE_CLIENT image and AIRK_TEST_SCOPE_NODE executable"]
+async fn management_scope_window_owner_exit_releases_native_window() -> Result<()> {
+    use airkctl::contract::{I2_CONTRACT, MAX_RESPONSE_FRAME_BYTES, SESSION_PROTOCOL};
+    use std::io::Write;
+
+    let client = std::env::var_os("AIRK_TEST_SCOPE_CLIENT")
+        .map(PathBuf::from)
+        .context("AIRK_TEST_SCOPE_CLIENT needs the matching built airkctl.exe")?;
+    let node = std::env::var_os("AIRK_TEST_SCOPE_NODE")
+        .map(PathBuf::from)
+        .context("AIRK_TEST_SCOPE_NODE needs the verified Node executable")?;
+    let f = Fixture::new(false)?;
+    let _service = f.start().await?;
+    let clock = pipe::clock(&f.control).await?;
+    let label = "Scope owner exit fixture";
+    let mut command = Command::new(node);
+    // Keep the session in the fixture job, outside Node's own kill-on-close job.
+    command.args([
+        "-e",
+        "const fs = require('node:fs'); const cp = require('node:child_process'); const start = Buffer.alloc(1); if (fs.readSync(0, start) !== 1 || start[0] !== 33) process.exit(9); const child = cp.spawn(process.argv[1], process.argv.slice(2), { stdio: 'inherit', windowsHide: true, detached: true }); child.on('exit', code => process.exit(code ?? 9));",
+        "--",
+    ]);
+    command
+        .arg(client)
+        .arg("--service-runtime-dir")
+        .arg(&f.control)
+        .args(["session", "--owner-watch", "--label", label])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut owner = OwnedProcess::start_with_process_limit(command, 2)?;
+    let mut writer = owner.child.stdin.take().context("owner stdin missing")?;
+    let mut reader = owner.child.stdout.take().context("owner stdout missing")?;
+    let (frames, received) = std::sync::mpsc::sync_channel(8);
+    let collector = std::thread::spawn(move || {
+        loop {
+            let frame = airk_ipc::frame::read_frame_limited::<_, Value>(
+                &mut reader,
+                MAX_RESPONSE_FRAME_BYTES,
+            );
+            let ended = !matches!(frame, Ok(Some(_)));
+            if frames.send(frame).is_err() || ended {
+                break;
+            }
+        }
+    });
+
+    // The launcher cannot spawn the child before the fixture job owns it.
+    writer.write_all(b"!")?;
+    let exchange =
+        |writer: &mut std::process::ChildStdin, id: u8, request: Value| -> Result<Value> {
+            let id = Incarnation::from_bytes([id; 16]);
+            airk_ipc::frame::write_frame(writer, &json!({"id":id, "request":request}))?;
+            let frame = received
+                .recv_timeout(Duration::from_secs(20))??
+                .context("owner session ended")?;
+            assert_eq!(frame["id"], json!(id), "{frame}");
+            Ok(frame["outcome"].clone())
+        };
+    let hello = exchange(
+        &mut writer,
+        1,
+        json!({"hello":{"protocol":SESSION_PROTOCOL,
+        "client":{"name":"scope-owner-exit","version":"1"},"i2_contracts":[I2_CONTRACT]}}),
+    )?;
+    assert_eq!(hello["status"], "hello", "{hello}");
+    let selected = exchange(
+        &mut writer,
+        2,
+        json!({"scope_select":{"selection":{
+            "namespace":clock.namespace, "expected_catalog_revision":clock.revision,
+            "index_ids":[f.indexes[0]], "project_ids":[f.projects[0]]
+        }}}),
+    )?;
+    assert_eq!(selected["status"], "scope", "{selected}");
+
+    let windows = |reply| -> Result<Vec<airk_core::service::AssistanceWindow>> {
+        let ControlResponse::AssistanceWindows { windows } = reply else {
+            anyhow::bail!(
+                "native window list refused: {}",
+                serde_json::to_string(&reply)?
+            );
+        };
+        Ok(windows)
+    };
+    let before = windows(
+        airk_cli::service_runtime::request(&f.control, ControlMethod::AssistanceWindows {}).await?,
+    )?;
+    let id = before
+        .iter()
+        .find(|window| window.label == label)
+        .context("fresh owner window missing from native listing")?
+        .window_id;
+
+    owner.child.kill()?;
+    owner.child.wait()?;
+    assert!(
+        received.recv_timeout(Duration::from_secs(20))??.is_none(),
+        "late frame was delivered"
+    );
+    collector
+        .join()
+        .map_err(|_| anyhow::anyhow!("owner frame reader failed"))?;
+    drop(writer);
+    let after = windows(
+        airk_cli::service_runtime::request(&f.control, ControlMethod::AssistanceWindows {}).await?,
+    )?;
+    assert!(
+        after.iter().all(|window| window.window_id != id),
+        "native scope lease survived owner exit"
+    );
+    Ok(())
 }
 
 fn workbench_mcp(session: &mut McpSession, id: u64, tool: &str, args: &Value) -> Result<Value> {

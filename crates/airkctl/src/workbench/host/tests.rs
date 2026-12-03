@@ -1134,14 +1134,29 @@ fn claude_fixture_subprocess() {
     }
     let prompt = prompt.unwrap();
     assert_eq!(prompt["type"], "user");
-    assert_eq!(prompt["message"]["content"][0]["text"], "fixture prompt");
-    let attachment = prompt["message"]["content"][1]["text"].as_str().unwrap();
-    assert_eq!(
-        attachment.as_bytes(),
-        snapshot("fixture prompt", FIXTURE_ROUTE)
-            .2
-            .attachment_bytes()
-    );
+    let attachment = if role == "scope-owner-child" {
+        assert_eq!(
+            prompt["message"]["content"][0]["text"],
+            "Check the isolated fixture."
+        );
+        assert_eq!(
+            std::env::current_dir().unwrap().canonicalize().unwrap(),
+            PathBuf::from(std::env::var_os("TMP").unwrap())
+                .canonicalize()
+                .unwrap()
+        );
+        ""
+    } else {
+        assert_eq!(prompt["message"]["content"][0]["text"], "fixture prompt");
+        let attachment = prompt["message"]["content"][1]["text"].as_str().unwrap();
+        assert_eq!(
+            attachment.as_bytes(),
+            snapshot("fixture prompt", FIXTURE_ROUTE)
+                .2
+                .attachment_bytes()
+        );
+        attachment
+    };
     if role == "lost-ack" {
         return;
     }
@@ -1186,6 +1201,8 @@ fn claude_fixture_subprocess() {
     } else {
         send(delta(if role == "preview-echo" {
             attachment
+        } else if role == "scope-owner-child" {
+            "fixture cwd verified"
         } else {
             "streaming"
         }));
@@ -1742,6 +1759,57 @@ fn fixture_preview_binding(
 }
 
 #[test]
+#[ignore = "launched by the live Scope management fixture"]
+fn scope_owner_subprocess() -> anyhow::Result<()> {
+    use airk_core::service::{ControlMethod, ControlRequest, ControlResponse, PROTOCOL_VERSION};
+    use airk_ipc::{endpoint, workbench::HELPER_FRAME_DEADLINE};
+
+    let browser_root = std::env::var_os("AIRK_TEST_SCOPE_BROWSER_CONTROL").map(PathBuf::from);
+    let channel = if browser_root.is_some() {
+        OwnerChannel::BrowserHelper
+    } else {
+        OwnerChannel::Fixture(OwnerKind::VscodePanel)
+    };
+    let mut host =
+        Host::with_channel(channel, &pending_packet_owner).map_err(anyhow::Error::msg)?;
+    host.preview_adapter = PreviewAdapter {
+        binding: fixture_preview_binding,
+        launch: |binding| {
+            Ok(prepare(Path::new(&binding.working_directory), "scope-owner-child").launch)
+        },
+    };
+    let Some(root) = browser_root else {
+        assert_eq!(
+            serve(std::io::stdin(), std::io::stderr(), &mut host, || true),
+            0
+        );
+        return Ok(());
+    };
+    let project = std::env::var("AIRK_TEST_SCOPE_BROWSER_PROJECT")?.parse()?;
+    let working_directory = std::env::var("AIRK_TEST_SCOPE_BROWSER_FOLDER")?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        let health = airk_ipc::control::request_once(&root, ControlMethod::Health, env!("CARGO_PKG_VERSION"), None).await?;
+        let ControlResponse::Health { observation } = health else { anyhow::bail!("fixture health refused") };
+        let address = endpoint::endpoint(&root, "control")?;
+        let mut stream = endpoint::connect(&address).await?;
+        endpoint::write_message(&mut stream, &ControlRequest {
+            protocol: PROTOCOL_VERSION,
+            expected_instance: Some(observation.instance),
+            method: ControlMethod::WorkbenchRegisterHelper { project: Some(project), working_directory, owner_id: host.owner_id },
+        }, HELPER_FRAME_DEADLINE).await?;
+        let response: Option<ControlResponse> = endpoint::read_message(&mut stream, HELPER_FRAME_DEADLINE).await?;
+        anyhow::ensure!(matches!(response, Some(ControlResponse::WorkbenchHelperRegistered { project: bound, .. }) if bound == project), "fixture registration refused");
+        super::browser::serve(stream, &mut host, || {
+            eprintln!("scope-browser-helper-ready");
+            Ok(())
+        }).await
+    })
+}
+
+#[test]
 fn preview_claim_and_send_keeps_the_exact_cli_attachment() {
     assert_preview_and_send(OwnerKind::VscodePanel, "vscode_panel", "window");
 }
@@ -1875,16 +1943,30 @@ fn assert_preview_and_send(kind: OwnerKind, wire_kind: &str, selection_owner: &s
     );
     assert_eq!(sent["turn"]["receipt"]["packet_id"], packet["packet_id"]);
     wait_for_event(&mut host, |host| text_seen(host, 2, attachment));
-    let read = request(
+    let original_cwd = host.turns[&(identity(1), identity(2))].cwd.clone();
+    assert_eq!(original_cwd, root.path().canonicalize().unwrap());
+    let owner = host.owner_id;
+    let revoked = request(
         &mut host,
         14,
+        json!({"workbench_admission_claim":{"scope_changed":{
+            "owner_generation": owner, "conversation_id": identity(1)
+        }}}),
+    )
+    .unwrap();
+    assert_eq!(revoked["status"], "workbench_admission_revoked");
+    assert_eq!(host.turns[&(identity(1), identity(2))].cwd, original_cwd);
+    let read = request(
+        &mut host,
+        15,
         json!({"read":{
             "conversation_id":identity(1),"click_id":identity(2)
         }}),
     )
     .unwrap();
-    let _: WorkbenchOwnerReply = serde_json::from_value(reply(identity(14), read)).unwrap();
-    request(&mut host, 15, stop_body(2)).unwrap();
+    assert_eq!(read["turn"]["receipt"], sent["turn"]["receipt"]);
+    let _: WorkbenchOwnerReply = serde_json::from_value(reply(identity(15), read)).unwrap();
+    request(&mut host, 16, stop_body(2)).unwrap();
     wait_for_event(&mut host, |host| host.settled());
 }
 

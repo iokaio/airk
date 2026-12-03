@@ -18,6 +18,7 @@ import { PreparedActions } from './preparedActions';
 import { onPreparationChange } from './api';
 import { PageVisible } from './pageVisibility';
 import { BrowserProjects } from './BrowserProjects';
+import { WorkspaceDefaults } from './workspaceDefaults';
 import { browserPath, parseBrowserPath, PICKER, type ManageView } from './browserRoutes';
 
 const PAGES = [
@@ -278,7 +279,10 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
             onActivity={() => setPage('activity')} onOpenItem={navigateCatalogItem} />
         </>)}
         {view('activity', <Activity onLogs={navigateLogs} />)}
-        {view('agents', <Agents />)}
+        {view('agents', <>
+          <Agents />
+          {browser && page === 'agents' ? <WorkspaceDefaults /> : null}
+        </>)}
         {view('agent-settings', <AgentSettings readOnly={browser} />)}
         {view('storage', <Storage />)}
         {view('recovery', <Recovery />)}

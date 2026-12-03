@@ -32,6 +32,7 @@ export function WorkbenchSearchScreen(props: {
 }): JSX.Element {
   const [query, setQuery] = useState('');
   const [workspace, setWorkspace] = useState<string>();
+  const [index, setIndex] = useState('');
   const [picker, setPicker] = useState(false);
   const [activity, setActivity] = useState<Activity>('Search');
   const [busy, setBusy] = useState(false);
@@ -60,7 +61,7 @@ export function WorkbenchSearchScreen(props: {
     setViewer(undefined);
     setBusy(false);
     setResult(undefined);
-  }, [props.project]);
+  }, [props.project, index]);
 
   useLayoutEffect(() => {
     if (!visible) {
@@ -96,7 +97,7 @@ export function WorkbenchSearchScreen(props: {
     setViewer(undefined);
     setResult(undefined);
     try {
-      const next = await port.search(requested, workspace, check);
+      const next = await port.search(requested, workspace, check, index || undefined);
       if (current(ticket)) setResult(next);
     } catch (error) {
       if (current(ticket)) setProblem(error instanceof Error ? error.message : 'Search is unavailable.');
@@ -204,6 +205,17 @@ export function WorkbenchSearchScreen(props: {
         </li>)}</ul>
       </details>
       <div class="wb-scope">
+        <label for="wb-search-index">Read scope</label>
+        <select id="wb-search-index" value={index} onChange={event => {
+          setProblem('');
+          setIndex(event.currentTarget.value);
+        }}>
+          <option value="">Entire index set</option>
+          {index && !props.project.members.some(member => member.id === index && member.roots.length > 0)
+            ? <option value={index}>Previously selected index unavailable</option> : null}
+          {props.project.members.filter(member => member.roots.length > 0).map(member =>
+            <option key={member.id} value={member.id}>{member.name}</option>)}
+        </select>
         <p>{workspace ? <>Check for missing indexes in <code>{workspace}</code></>
           : 'Choose a workspace folder to check for missing indexes.'}</p>
         <div class="wb-actions">

@@ -822,6 +822,14 @@ enum ServiceCommand {
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
 enum ScopeCommand {
+    /// Apply an exact catalog selection for this invocation, optionally running one scoped read.
+    Select {
+        /// The service's control directory (default: --service-runtime-dir, else the installation's).
+        #[arg(long)]
+        runtime_dir: Option<PathBuf>,
+        #[command(flatten)]
+        request: scope_selection::SelectionArgs,
+    },
     /// Set the default scope of each --workspace folder; with no --index and no --set, clear it.
     ///
     /// An agent read that names no index or index set and passes a workspace path (or whose
@@ -2267,12 +2275,14 @@ fn silence(
     Ok(serde_json::json!({"schema": 1, "silent_folders": folders}))
 }
 
-/// `scope default|defaults` (U110): the service-stored workspace defaults.
+mod scope_selection;
+
+/// Apply a one-shot window grant or manage service-stored workspace defaults.
 fn scope_command(cx: &mut Context, selection: Selection, action: ScopeCommand) -> u8 {
     let runtime_dir = match &action {
-        ScopeCommand::Default { runtime_dir, .. } | ScopeCommand::Defaults { runtime_dir } => {
-            runtime_dir.clone()
-        }
+        ScopeCommand::Select { runtime_dir, .. }
+        | ScopeCommand::Default { runtime_dir, .. }
+        | ScopeCommand::Defaults { runtime_dir } => runtime_dir.clone(),
     };
     let control = match runtime_dir.or(selection.control.clone()) {
         Some(control) => control,
@@ -2282,6 +2292,15 @@ fn scope_command(cx: &mut Context, selection: Selection, action: ScopeCommand) -
         },
     };
     let result = match action {
+        ScopeCommand::Select { request, .. } => {
+            if selection.project.is_some() || cx.io.window.is_some() {
+                return usage(
+                    cx,
+                    "scope select requires its own selection and cannot run inside a window or project",
+                );
+            }
+            return scope_selection::run(cx, control, request);
+        }
         ScopeCommand::Default {
             workspaces,
             indexes,

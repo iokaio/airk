@@ -1174,7 +1174,7 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::LoginStartup { .. }
         | ControlMethod::FolderBrowse { .. }
         | ControlMethod::AgentEndpoint {}
-        | ControlMethod::WorkspaceScopeDefault { .. }
+        | ControlMethod::WorkspaceScopeDefault(_)
         | ControlMethod::WorkspaceScopeDefaults {}
         | ControlMethod::AdminScopeGrant { .. } => {
             anyhow::bail!("not a registry method")

@@ -322,17 +322,19 @@ export class WindowScope {
         return this.searchScopeChoices()!;
     }
 
-    /** Grant `selection` at the loaded revision as a union (U104): every member of the checked index sets
-     * plus every checked index, each read through the index sets that hold it; an index in no index set
-     * first gets a visible index set named after it. Nothing selected releases. */
-    async applySearchScope(selection: Record<string, unknown>): Promise<Record<string, unknown>> {
+    /** Management takes an exact selection at its reviewed revision. The Explorer keeps
+     * its U104 union and can create a visible set for an index with no set. */
+    async applySearchScope(selection: Record<string, unknown>, reviewed?: { namespace: string; revision: number }): Promise<Record<string, unknown>> {
         this.require();
         const project_ids = ids(selection.project_ids, 'prj_'), index_ids = ids(selection.index_ids, 'idx_');
-        if (!project_ids.length && !index_ids.length) { await this.clearSearchScope(); return { status: 'scope_released' }; }
         await this.settled();
         const choices = this.choices;
+        if (reviewed && (choices?.namespace !== reviewed.namespace || choices.revision !== reviewed.revision)) {
+            throw new WindowScopeError('catalog_revision_changed_refresh', SCOPE_OUT_OF_DATE);
+        }
+        if (!project_ids.length && !index_ids.length) { await this.clearSearchScope(); return { status: 'scope_released' }; }
         if (choices?.namespace === undefined || choices.revision === undefined) { throw new WindowScopeError('search_scope_choices_required', 'Load the search choices first.'); }
-        const result = await this.grantChoice(choices.namespace, choices.revision, project_ids, index_ids, 'union', true, true);
+        const result = await this.grantChoice(choices.namespace, choices.revision, project_ids, index_ids, reviewed ? 'exact' : 'union', !reviewed, true);
         await this.store.update(WINDOW_SCOPE_CLEARED_KEY, undefined);
         return result;
     }

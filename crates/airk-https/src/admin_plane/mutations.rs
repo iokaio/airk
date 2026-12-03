@@ -544,7 +544,7 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::ToolsCatalog { .. }
         | ControlResponse::ToolResult { .. }
         | ControlResponse::AgentEndpoint { .. }
-        | ControlResponse::WorkspaceScopeDefaults { .. }
+        | ControlResponse::WorkspaceScopeDefaults(_)
         | ControlResponse::LifecycleAbandoned { .. }
         | ControlResponse::StorageInventory { .. }
         | ControlResponse::StoragePurgePlan { .. }

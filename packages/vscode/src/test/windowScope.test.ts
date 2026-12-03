@@ -101,6 +101,26 @@ test('apply sends exactly one scope_select frame with the set members at the rea
     assert.ok(changes >= 3);
 });
 
+test('management applies only its reviewed revision and does not create an index set', async () => {
+    let revision = 7, creates = 0;
+    const s = session(() => revision);
+    const scope = new WindowScope(s.fake, ready, memento(), base, undefined, {
+        createSet: async () => { creates++; return {}; },
+    });
+    await scope.readSearchScope();
+    const reviewed = { namespace, revision };
+    revision = 8;
+    await scope.readSearchScope();
+    await assert.rejects(scope.applySearchScope({ project_ids: [prj(1)] }, reviewed),
+        (error: any) => error.code === 'catalog_revision_changed_refresh');
+    await assert.rejects(scope.applySearchScope({ index_ids: [idx(3)] }, { namespace, revision }),
+        (error: any) => error.code === 'window_scope_index_not_readable');
+    assert.deepEqual(s.selects, []);
+    assert.equal(creates, 0);
+    await scope.applySearchScope({ project_ids: [prj(1)], index_ids: [idx(1)] }, { namespace, revision });
+    assert.deepEqual(s.selects, [{ namespace, expected_catalog_revision: 8, index_ids: [idx(1)], project_ids: [prj(1)] }]);
+});
+
 test('a refused grant keeps its code; scoped_read_unavailable marks an active scope out of date', async () => {
     let refuse = false;
     const s = session(() => 7, { select: () => refuse ? { status: 'refused', code: 'scoped_read_unavailable', retryable: false } : undefined });

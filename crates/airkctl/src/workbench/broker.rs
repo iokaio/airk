@@ -84,8 +84,10 @@ pub(crate) struct Broker {
     recording_refusal: Option<wire::Code>,
     #[cfg(test)]
     fixture: Option<Fixture>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     next_host: Option<Host>,
+    #[cfg(feature = "test-support")]
+    fixture_host: bool,
 }
 
 struct Preview {
@@ -138,7 +140,7 @@ impl Broker {
     }
 
     fn launch(&mut self, kind: WorkbenchOwnerKind) -> io::Result<Host> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(host) = self.next_host.take() {
             return Ok(host);
         }
@@ -150,6 +152,16 @@ impl Broker {
         let output = child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
         Ok(Self {
             next_host: Some(Host::attach(child, output)?),
+            ..Self::default()
+        })
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn with_scope_fixture(mut child: Child) -> io::Result<Self> {
+        let output = child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
+        Ok(Self {
+            next_host: Some(Host::attach(child, output)?),
+            fixture_host: true,
             ..Self::default()
         })
     }
@@ -325,6 +337,10 @@ impl Broker {
         #[cfg(test)]
         if let Some(fixture) = self.fixture.as_mut() {
             return (fixture.authorize)(authority, owner, coordinates);
+        }
+        #[cfg(feature = "test-support")]
+        if self.fixture_host {
+            return Err(wire::Code::RecordingPeerUnverified);
         }
         authorize(authority, owner, coordinates, deadline)
     }

@@ -244,6 +244,13 @@ Injected-dispatch handler evidence does not establish live-listener qualificatio
   |---|---|---|
   | `logs.export` | `LogsExport` | `Logs` |
 
+- **Workspace defaults** (`scope.defaults` and `scope.default`) are service-wide
+  management. The owner pipe and authenticated local Admin use the same native
+  read and write as `airkctl scope defaults` and `airkctl scope default`. The result
+  includes every folder, ordered whole-index and set IDs, and the applied time.
+  An empty selection clears the specified folders. Project and W4 subtree
+  restrictions belong to their temporary selection. The browser refreshes the
+  stored document after reopening or checking an unknown outcome.
 - **Request identities** (`mutations`; contracts §2.4, §4.3b, U98).
   - **R17 acknowledgment before dispatch:** effectful generate-mode rows
     (except native-journaled Enqueue/ConfigureProject) first return the Rust

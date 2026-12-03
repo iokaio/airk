@@ -75,6 +75,7 @@ export interface ManagementReadiness {
     readonly nativeEnabled: boolean;
     readonly service: string;
 }
+export interface ReviewedWorkspace { readonly namespace: string; readonly revision: number }
 export interface ManagementState {
     readonly screen: ManagementScreen;
     readonly ready: ManagementReadiness;
@@ -82,6 +83,7 @@ export interface ManagementState {
     readonly error?: string;
     readonly observations: readonly NativeObservation[];
     readonly workspaceChoices: readonly WorkspaceChoice[];
+    readonly workspaceRevision?: ReviewedWorkspace;
     readonly workspaceFolders: readonly string[];
 }
 export const SCORING_KEYS = {
@@ -99,7 +101,7 @@ export type ManagementMessage =
     | { readonly type: 'screen'; readonly screen: ManagementScreen }
     | { readonly type: 'refresh' }
     | { readonly type: 'native'; readonly operation: Operation; readonly body: unknown }
-    | { readonly type: 'workspace'; readonly indexIds: readonly string[]; readonly projectIds: readonly string[] }
+    | { readonly type: 'workspace'; readonly indexIds: readonly string[]; readonly projectIds: readonly string[]; readonly reviewed: ReviewedWorkspace }
     | { readonly type: 'agent-connect'; readonly client: 'claude' | 'codex' | 'vscode'; readonly project: string }
     | { readonly type: 'agent-repair' }
     | { readonly type: 'agent-disconnect' }
@@ -122,7 +124,7 @@ const jsonBytes = (value: unknown): number => { try { return Buffer.byteLength(J
 export function parseManagementMessage(value: unknown): ManagementMessage | undefined {
     const row = rec(value);
     if (!row || !Object.keys(row).every(key => ['type', 'screen', 'operation', 'body', 'indexIds', 'projectIds', 'client', 'project',
-        'recordClass', 'expectedRevision', 'capture', 'retention', 'enabled', 'topic', 'selected', 'setting', 'action', 'profileSha256', 'format'].includes(key))) return undefined;
+        'recordClass', 'expectedRevision', 'capture', 'retention', 'enabled', 'topic', 'selected', 'setting', 'action', 'profileSha256', 'format', 'reviewed'].includes(key))) return undefined;
     if (row.type === 'ready' || row.type === 'refresh' || row.type === 'agent-repair' || row.type === 'agent-disconnect' || row.type === 'service-command' || row.type === 'open-guides' || row.type === 'feedback') return Object.keys(row).length === 1 ? { type: row.type } : undefined;
     if (row.type === 'screen') { const screen = screenOf(row.screen); return screen && Object.keys(row).length === 2 ? { type: 'screen', screen } : undefined; }
     if (row.type === 'native') {
@@ -132,7 +134,12 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
     }
     if (row.type === 'workspace') {
         const valid = (items: unknown) => Array.isArray(items) && items.length <= 32 && items.every(item => typeof item === 'string' && item.length <= 64);
-        return valid(row.indexIds) && valid(row.projectIds) ? { type: 'workspace', indexIds: row.indexIds as string[], projectIds: row.projectIds as string[] } : undefined;
+        const reviewed = rec(row.reviewed);
+        if (typeof reviewed?.namespace !== 'string' || !/^[0-9a-f]{32}$/.test(reviewed.namespace)
+            || typeof reviewed.revision !== 'number' || !Number.isSafeInteger(reviewed.revision) || reviewed.revision < 0
+            || !valid(row.indexIds) || !valid(row.projectIds)) return undefined;
+        return { type: 'workspace', indexIds: row.indexIds as string[], projectIds: row.projectIds as string[],
+            reviewed: { namespace: reviewed.namespace, revision: reviewed.revision } };
     }
     if (row.type === 'agent-connect') return (row.client === 'claude' || row.client === 'codex' || row.client === 'vscode')
         && typeof row.project === 'string' && row.project.length > 0 && row.project.length <= 4096 ? { type: 'agent-connect', client: row.client, project: row.project } : undefined;

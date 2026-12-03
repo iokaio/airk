@@ -9,6 +9,7 @@ use crate::{
     index_catalog::{IndexId, MAX_SELECTION, QueryProjectId, unique_bounded},
 };
 use anyhow::{Result, ensure};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The stored file's name inside the service's private HTTP directory.
@@ -20,12 +21,30 @@ pub const MAX_ENTRIES: usize = 256;
 /// The longest accepted folder or workspace path.
 pub const MAX_PATH_BYTES: usize = 4096;
 
+/// Replace the whole-index defaults of these folders. Empty selections clear them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceScopeDefaultRequest {
+    pub folders: Vec<String>,
+    pub index_ids: Vec<IndexId>,
+    #[schemars(with = "Vec<String>")]
+    pub index_set_ids: Vec<QueryProjectId>,
+}
+
+/// Complete default listing returned by both the native read and mutation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceScopeDefaultsResult {
+    pub entries: Vec<WorkspaceDefault>,
+}
+
 /// One folder's default scope.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceDefault {
     pub folder: String,
     pub index_ids: Vec<IndexId>,
+    #[schemars(with = "Vec<String>")]
     pub index_set_ids: Vec<QueryProjectId>,
     pub applied_unix_ms: u64,
 }

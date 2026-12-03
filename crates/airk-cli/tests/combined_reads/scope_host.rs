@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Real I3 Browser and I2 WindowScope journeys with a deterministic vendor subprocess.
+use super::super::{AgentParitySession, Fixture, OwnedProcess, http, pipe, workbench_session};
+use airk_core::{identity::Incarnation, service::WindowScopeSelection};
+use anyhow::{Context, Result, ensure};
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full};
+use hyper::{Request, client::conn::http1};
+use hyper_util::rt::TokioIo;
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader},
+    os::windows::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+const OWNER_TEST: &str = "workbench::host::tests::scope_owner_subprocess";
+
+fn fixture_command() -> Result<Command> {
+    let image = std::env::var_os("AIRK_TEST_WB_SCOPE_HOST_IMAGE")
+        .map(PathBuf::from)
+        .context("set AIRK_TEST_WB_SCOPE_HOST_IMAGE to the matching airkctl library test image")?;
+    let mut command = Command::new(image);
+    command
+        .args(["--ignored", "--exact", OWNER_TEST, "--nocapture"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .creation_flags(0x08000000);
+    Ok(command)
+}
+
+fn id(byte: u8) -> Incarnation {
+    Incarnation::from_bytes([byte; 16])
+}
+
+fn prepare(conversation: Incarnation, scope: &Value, folder: &Path) -> Value {
+    json!({
+        "conversation_id":conversation,
+        "draft":{
+            "revision":id(89),"read_scope_id":scope["selection"]["scope_identity"],
+            "destination":"local deterministic fixture","prompt":"Check the isolated fixture.",
+            "history":[],"skill":null,"context_enabled":false,"attachment_budget_bytes":null,"evidence":[]
+        },
+        "viewed_revision":id(89),"adapter_id":"claude","working_directory":folder,
+        "history":{"kind":"fresh"},"turn_kind":"work","edit_mode":"ask_before_editing"
+    })
+}
+
+fn receipt(turn: &Value, folder: &Path, conversation: Incarnation, scope: &Value) -> Result<Value> {
+    let receipt = &turn["turn"]["receipt"];
+    assert!(
+        matches!(
+            turn["turn"]["phase"].as_str(),
+            Some("admitted" | "acknowledged" | "streaming")
+        ),
+        "{turn}"
+    );
+    assert_eq!(receipt["conversation_id"], json!(conversation));
+    assert_eq!(
+        receipt["read_scope_id"],
+        scope["selection"]["scope_identity"]
+    );
+    assert_eq!(
+        receipt["intended_write_folder"],
+        json!(folder.canonicalize()?)
+    );
+    assert_eq!(receipt["history"], json!({"kind":"fresh"}));
+    Ok(receipt.clone())
+}
+
+struct Browser {
+    port: u16,
+    token: String,
+    project: airk_core::index_catalog::QueryProjectId,
+}
+
+impl Browser {
+    async fn call(&self, operation: &str, input: Value) -> Result<(u16, Value)> {
+        let host = format!("127.0.0.1:{}", self.port);
+        let socket =
+            tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, self.port)).await?;
+        let (mut client, connection) = http1::handshake(TokioIo::new(socket)).await?;
+        let driver = tokio::spawn(connection);
+        let req = Request::post(format!(
+            "/admin/api/v1/spaces/{}/call/{operation}",
+            self.project
+        ))
+        .header("host", &host)
+        .header("origin", format!("http://{host}"))
+        .header("authorization", format!("Bearer {}", self.token))
+        .header("sec-fetch-site", "same-origin")
+        .header("x-airk-request", "1")
+        .header("content-type", "application/json")
+        .body(Full::new(Bytes::from(input.to_string())))?;
+        let reply = client.send_request(req).await?;
+        let status = reply.status().as_u16();
+        let body = serde_json::from_slice(&reply.into_body().collect().await?.to_bytes())?;
+        drop(client);
+        driver.await??;
+        Ok((status, body))
+    }
+
+    async fn ok(&self, operation: &str, input: Value) -> Result<Value> {
+        let (status, reply) = self.call(operation, input).await?;
+        ensure!(status == 200, "{operation}: {reply}");
+        Ok(reply["result"].clone())
+    }
+
+    async fn live_turn(&self, address: &Value) -> Result<Value> {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let turn = self.ok("workbench.turn.read", address.clone()).await?;
+                ensure!(
+                    turn["turn"]["phase"] != "terminal",
+                    "fixture child exited before its cwd observation: {turn}"
+                );
+                if turn["events"].to_string().contains("fixture cwd verified") {
+                    return Ok(turn);
+                }
+            }
+        })
+        .await?
+    }
+
+    async fn start_turn(
+        &self,
+        selection: &WindowScopeSelection,
+        scope: &Value,
+        folder: &Path,
+        conversation: Incarnation,
+    ) -> Result<Value> {
+        let mut draft = prepare(conversation, scope, folder);
+        draft["selection"] = json!(selection);
+        let preview = self.ok("workbench.prepare_turn", draft).await?;
+        assert_eq!(preview["outcome"]["status"], "ready", "{preview}");
+        assert_eq!(
+            preview["binding"]["intended_write_folder"],
+            json!(folder.canonicalize()?)
+        );
+        let address = json!({
+            "owner_generation":preview["owner_generation"], "conversation_id":conversation, "click_id":preview["click_id"]
+        });
+        let confirmed = self
+            .ok(
+                "workbench.admission.claim",
+                json!({"conversation_id":conversation,"click_id":preview["click_id"]}),
+            )
+            .await?;
+        assert_eq!(confirmed["status"], "turn", "{confirmed}");
+        Ok(address)
+    }
+}
+
+fn editor_scope(
+    session: &mut AgentParitySession,
+    selection: &WindowScopeSelection,
+) -> Result<Value> {
+    let granted = session.call(json!({"scope_select":{"selection":selection}}))?;
+    assert_eq!(granted["status"], "scope", "{granted}");
+    let arguments = json!({"index_ids":selection.index_ids,"project_ids":selection.project_ids,
+        "limit_per_index":8,"max_bytes":8192,"verification":"off","member_availability":"report"});
+    let read = workbench_session(session, "airk_list_files", &arguments)?;
+    let scope = read["selection"].clone();
+    assert_eq!(scope["selection"]["owner"], "window");
+    assert_eq!(
+        scope["selection"]["scope_identity"],
+        granted["scope_identity"]
+    );
+    Ok(scope)
+}
+
+fn editor_start(
+    session: &mut AgentParitySession,
+    scope: &Value,
+    folder: &Path,
+    conversation: Incarnation,
+    click: Incarnation,
+) -> Result<()> {
+    let mut draft = prepare(conversation, scope, folder);
+    draft["captured_scope"] = scope.clone();
+    let preview = session.call(json!({"prepare_turn":draft}))?;
+    let packet = &preview["result"]["outcome"]["request"];
+    assert_eq!(preview["status"], "turn_prepared", "{preview}");
+    assert_eq!(preview["result"]["outcome"]["status"], "ready", "{preview}");
+    assert_eq!(
+        preview["binding"]["intended_write_folder"],
+        json!(folder.canonicalize()?)
+    );
+    let claim = session.call(json!({"workbench_admission_claim":{"prepared":{
+        "conversation_id":conversation,"click_id":click,"packet_id":packet["packet_id"],"current_scope":scope
+    }}}))?;
+    assert_eq!(claim["status"], "workbench_admission_held", "{claim}");
+    let sent = session.call(json!({"send":{
+        "conversation_id":conversation,"click_id":click,"packet":packet,"adapter_id":"claude",
+        "history":{"kind":"fresh"},"turn_kind":"work","edit_mode":"ask_before_editing","allow_subagents":false
+    }}))?;
+    assert_eq!(sent["status"], "turn", "{sent}");
+    Ok(())
+}
+
+fn editor_live_turn(session: &mut AgentParitySession, address: &Value) -> Result<Value> {
+    let until = Instant::now() + Duration::from_secs(8);
+    loop {
+        let turn = session.call(json!({"read":address}))?;
+        ensure!(
+            turn["turn"]["phase"] != "terminal",
+            "fixture child exited before its cwd observation: {turn}"
+        );
+        if turn["events"].to_string().contains("fixture cwd verified") {
+            return Ok(turn);
+        }
+        ensure!(
+            Instant::now() < until,
+            "fixture child cwd observation timed out: {turn}"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the matched AIRK_TEST_WB_SCOPE_HOST_IMAGE airkctl library test image"]
+async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindings() -> Result<()> {
+    use rusqlite::{Connection, params};
+
+    let f = Fixture::new(false)?;
+    let project = f.projects[0];
+    let indexes = [f.indexes[0], f.indexes[2]];
+    let first_folder = Path::new(&f.registrations[0].root).join("api");
+    let second_folder = Path::new(&f.registrations[2].root).join("api");
+    {
+        let db = Connection::open(f.control.join("service-1.4.sqlite3"))?;
+        let index = indexes[1].to_string();
+        let project = project.to_string();
+        db.execute(
+            "INSERT INTO project_index_memberships VALUES(?1,?2,1)",
+            params![project, index],
+        )?;
+        assert_eq!(db.execute(
+            "INSERT INTO project_index_scopes SELECT ?1,index_id,id,'subtree','api' FROM index_sources WHERE index_id=?2",
+            params![project, index],
+        )?, 1);
+    }
+
+    let _service = f.start().await?;
+    let clock = pipe::clock(&f.control).await?;
+    let select = |index_ids: Vec<_>| WindowScopeSelection {
+        namespace: clock.namespace,
+        expected_catalog_revision: clock.revision,
+        index_ids,
+        project_ids: vec![project],
+    };
+    let wide = select(indexes.into());
+    let narrow = select(vec![indexes[1]]);
+    let listener = http::HttpMcpSession::start(&f.control, http::Scope::none())?;
+    let browser = Browser {
+        port: listener.endpoint.url.port(),
+        token: airk_ipc::http_access::load(&f.control, &listener.endpoint)?,
+        project,
+    };
+    let mut command = fixture_command()?;
+    command
+        .env("AIRK_TEST_SCOPE_BROWSER_CONTROL", &f.control)
+        .env("AIRK_TEST_SCOPE_BROWSER_PROJECT", project.to_string())
+        .env("AIRK_TEST_SCOPE_BROWSER_FOLDER", &first_folder);
+    let mut helper = OwnedProcess::start_with_process_limit(command, 5)?;
+    let stderr = helper
+        .child
+        .stderr
+        .take()
+        .context("helper readiness stream")?;
+    let ready = tokio::task::spawn_blocking(move || -> Result<_> {
+        let mut stderr = BufReader::new(stderr);
+        let mut line = String::new();
+        ensure!(
+            stderr.read_line(&mut line)? > 0 && line.trim_end() == "scope-browser-helper-ready",
+            "browser helper did not complete its owner handshake"
+        );
+        Ok(stderr)
+    });
+    let _readiness = tokio::time::timeout(Duration::from_secs(8), ready).await???;
+    let browser_scope = browser.ok("workbench.scope", json!(wide)).await?;
+    assert_eq!(browser_scope["selection"]["owner"], "admin");
+    let first = browser
+        .start_turn(&wide, &browser_scope, &first_folder, id(31))
+        .await?;
+    let initial = browser.live_turn(&first).await?;
+    let original = receipt(&initial, &first_folder, id(31), &browser_scope)?;
+    let new_scope = browser.ok("workbench.scope", json!(narrow)).await?;
+    assert_ne!(
+        new_scope["selection"]["scope_identity"],
+        browser_scope["selection"]["scope_identity"]
+    );
+    let mut crossed = prepare(id(32), &new_scope, &first_folder);
+    crossed["selection"] = json!(narrow);
+    let (status, refused) = browser.call("workbench.prepare_turn", crossed).await?;
+    assert!(status >= 400, "{refused}");
+    assert_eq!(
+        refused["error"]["code"],
+        "workbench_packet_binding_mismatch"
+    );
+    let retained = browser.ok("workbench.turn.read", first.clone()).await?;
+    assert_eq!(
+        receipt(&retained, &first_folder, id(31), &browser_scope)?,
+        original
+    );
+    let second = browser
+        .start_turn(&narrow, &new_scope, &second_folder, id(33))
+        .await?;
+    receipt(
+        &browser.live_turn(&second).await?,
+        &second_folder,
+        id(33),
+        &new_scope,
+    )?;
+    assert_eq!(
+        browser.ok("workbench.turn.read", first.clone()).await?["turn"]["receipt"],
+        original
+    );
+    browser.ok("workbench.turn.stop", first).await?;
+    browser.ok("workbench.turn.stop", second).await?;
+
+    let owner = fixture_command()?.spawn()?;
+    let mut editor = AgentParitySession::spawn(&f, true, |reader, server, options| {
+        airkctl::cli::session::serve_scope_fixture(reader, server, options, owner)
+    })?;
+    let first_scope = editor_scope(&mut editor, &wide)?;
+    let hello = editor.call(json!({"hello":{"protocol":1,"owner_kind":"vscode_panel"}}))?;
+    assert_eq!(hello["status"], "hello", "{hello}");
+    editor_start(&mut editor, &first_scope, &first_folder, id(34), id(35))?;
+    let first_address = json!({"conversation_id":id(34),"click_id":id(35)});
+    let first = editor_live_turn(&mut editor, &first_address)?;
+    let original = receipt(&first, &first_folder, id(34), &first_scope)?;
+    let current_scope = editor_scope(&mut editor, &narrow)?;
+    assert_ne!(
+        first_scope["selection"]["scope_identity"],
+        current_scope["selection"]["scope_identity"]
+    );
+    let read = editor.call(json!({"read":first_address}))?;
+    assert_eq!(
+        receipt(&read, &first_folder, id(34), &first_scope)?,
+        original
+    );
+    assert_eq!(
+        editor.call(json!({"scope_release":{}}))?["status"],
+        "scope_released"
+    );
+    let read = editor.call(json!({"read":first_address}))?;
+    assert_eq!(
+        receipt(&read, &first_folder, id(34), &first_scope)?,
+        original
+    );
+    let fresh_scope = editor_scope(&mut editor, &narrow)?;
+    editor_start(&mut editor, &fresh_scope, &second_folder, id(36), id(37))?;
+    let fresh_address = json!({"conversation_id":id(36),"click_id":id(37)});
+    let fresh = editor_live_turn(&mut editor, &fresh_address)?;
+    receipt(&fresh, &second_folder, id(36), &fresh_scope)?;
+    assert_eq!(
+        editor.call(json!({"read":first_address}))?["turn"]["receipt"],
+        original
+    );
+    editor.call(json!({"stop":first_address}))?;
+    editor.call(json!({"stop":{"conversation_id":id(36),"click_id":id(37)}}))?;
+    editor.call(json!({"close_owner":{}}))?;
+    f.assert_sources_unchanged()
+}

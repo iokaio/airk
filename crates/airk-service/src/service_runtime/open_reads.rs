@@ -585,10 +585,13 @@ async fn load_workspace_defaults(
 /// set or clear the default of each folder and answer every stored default.
 pub(super) async fn set_workspace_default(
     state: &Arc<State>,
-    folders: Vec<String>,
-    index_ids: Vec<airk_core::index_catalog::IndexId>,
-    index_set_ids: Vec<airk_core::index_catalog::QueryProjectId>,
+    request: agent_workspace::WorkspaceScopeDefaultRequest,
 ) -> ControlResponse {
+    let agent_workspace::WorkspaceScopeDefaultRequest {
+        folders,
+        index_ids,
+        index_set_ids,
+    } = request;
     let listing = match listing(state, false).await {
         Ok(listing) => listing,
         Err(code) => return refused(code),
@@ -619,9 +622,7 @@ pub(super) async fn set_workspace_default(
     })
     .await;
     match written {
-        Ok(Ok(defaults)) => ControlResponse::WorkspaceScopeDefaults {
-            entries: defaults.entries,
-        },
+        Ok(Ok(defaults)) => workspace_defaults_document(defaults),
         Ok(Err(error)) => tools_call::failed(&error),
         Err(error) => tools_call::failed(&error.into()),
     }
@@ -634,11 +635,15 @@ pub(super) async fn workspace_defaults_response(state: &Arc<State>) -> ControlRe
         Err(code) => return refused(code),
     };
     match load_workspace_defaults(state, listing.namespace).await {
-        Ok(defaults) => ControlResponse::WorkspaceScopeDefaults {
-            entries: defaults.entries,
-        },
+        Ok(defaults) => workspace_defaults_document(defaults),
         Err(error) => tools_call::failed(&error),
     }
+}
+
+fn workspace_defaults_document(defaults: WorkspaceDefaults) -> ControlResponse {
+    ControlResponse::WorkspaceScopeDefaults(agent_workspace::WorkspaceScopeDefaultsResult {
+        entries: defaults.entries,
+    })
 }
 
 #[cfg(test)]

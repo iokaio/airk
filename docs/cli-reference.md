@@ -91,6 +91,7 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl scope`](#airkctl-scope)
 - [`airkctl scope default`](#airkctl-scope-default)
 - [`airkctl scope defaults`](#airkctl-scope-defaults)
+- [`airkctl scope select`](#airkctl-scope-select)
 - [`airkctl search`](#airkctl-search)
 - [`airkctl service`](#airkctl-service)
 - [`airkctl service abandon-lifecycle`](#airkctl-service-abandon-lifecycle)
@@ -4261,6 +4262,7 @@ Workspace default scopes agents read when a call names no index or index set (U1
 Usage: airkctl scope [OPTIONS] <COMMAND>
 
 Commands:
+  select    Apply an exact catalog selection for this invocation, optionally running one scoped read
   default   Set the default scope of each --workspace folder; with no --index and no --set, clear it
   defaults  Print every stored workspace default: {"schema":1,"entries":[...]}
 
@@ -4374,6 +4376,65 @@ Options:
 
       --collection <COLLECTION>
           [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl scope select
+
+```text
+Apply an exact catalog selection for this invocation, optionally running one scoped read
+
+Usage: airkctl scope select [OPTIONS] --namespace <NAMESPACE> --revision <REVISION> --index <INDEXES> --set <SETS>
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+          The service's control directory (default: --service-runtime-dir, else the installation's)
+
+      --namespace <NAMESPACE>
+          Catalog namespace shown by the index library
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --revision <REVISION>
+          Exact catalog revision the indexes and sets were selected from
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --index <INDEXES>
+          Selected index ID (repeatable, in the order selected)
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --set <SETS>
+          Selected index set ID (repeatable, in the order selected)
+
+      --collection <COLLECTION>
+          [default: default]
+
+      --tool <TOOL>
+          Optionally run a native read under the exact selection
+
+      --args <ARGS>
+          Complete native tool argument object
+
+      --args-file <ARGS_FILE>
+          Read the complete native tool argument object from a JSON file
 
   -h, --help
           Print help

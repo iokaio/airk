@@ -5,11 +5,12 @@ import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { agentEntries, connectAgent, listAgents, removeAgentEntries, repairAgents } from '../airkctl/agents/index';
 import { AirkctlToolSession } from '../airkctl/tools';
 import { AdminUiHost } from '../adminUiHost';
+import { WindowScopeError, type SearchScopeChoices } from '../airkctl/features/windowScope';
 import type { AdminUiObservation, AdminUiRequest, Operation } from '../adminUiContract';
 import type { ErrorLine } from '../generated/i2';
 import {
     MANAGEMENT_OPERATIONS, type ManagementReadiness, type ManagementScreen, type NativeObservation,
-    type WorkspaceChoice, resultSignals, retryObservation, SCORING_KEYS, type ScoringChange,
+    type ReviewedWorkspace, type WorkspaceChoice, resultSignals, retryObservation, SCORING_KEYS, type ScoringChange,
 } from './contracts';
 
 export interface ManagementNativeDependencies {
@@ -20,6 +21,7 @@ export interface ManagementNativeDependencies {
 export interface ManagementRead {
     readonly observations: readonly NativeObservation[];
     readonly workspaceChoices: readonly WorkspaceChoice[];
+    readonly workspaceRevision?: ReviewedWorkspace;
     readonly workspaceFolders: readonly string[];
 }
 
@@ -99,16 +101,29 @@ export class ManagementNative implements vscode.Disposable {
         return (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath);
     }
 
-    private async workspace(): Promise<{ observation: NativeObservation; choices: WorkspaceChoice[] }> {
+    workspaceSnapshot(loaded: SearchScopeChoices | undefined = this.deps.host.windowScope.searchScopeChoices()): {
+        choices: WorkspaceChoice[]; reviewed?: ReviewedWorkspace;
+    } {
+        if (!loaded) return { choices: [] };
+        const selectedIndexes = new Set(loaded.selectedIndexIds), selectedProjects = new Set(loaded.selectedProjectIds);
+        const choices: WorkspaceChoice[] = [
+            ...loaded.indexes.map(item => ({ kind: 'index' as const, id: String(item.id), name: String(item.name ?? item.id), selected: selectedIndexes.has(String(item.id)) })),
+            ...loaded.projects.map(item => ({ kind: 'set' as const, id: String(item.id), name: String(item.name ?? item.id), selected: selectedProjects.has(String(item.id)) })),
+        ];
+        const reviewed = loaded.namespace !== undefined && loaded.revision !== undefined
+            ? { namespace: loaded.namespace, revision: loaded.revision } : undefined;
+        return { choices, reviewed };
+    }
+
+    onWorkspaceChange(listener: () => void): vscode.Disposable {
+        return this.deps.host.windowScope.onDidChange(listener);
+    }
+
+    private async workspace(): Promise<{ observation: NativeObservation; choices: WorkspaceChoice[]; reviewed?: ReviewedWorkspace }> {
         try {
-            await this.deps.host.windowScope.loadChoices();
-            const loaded = this.deps.host.windowScope.searchScopeChoices() ?? await this.deps.host.windowScope.readSearchScope();
-            const selectedIndexes = new Set(loaded.selectedIndexIds), selectedProjects = new Set(loaded.selectedProjectIds);
-            const choices: WorkspaceChoice[] = [
-                ...(loaded.indexes ?? []).map(item => ({ kind: 'index' as const, id: String(item.id), name: String(item.name ?? item.id), selected: selectedIndexes.has(String(item.id)) })),
-                ...(loaded.projects ?? []).map(item => ({ kind: 'set' as const, id: String(item.id), name: String(item.name ?? item.id), selected: selectedProjects.has(String(item.id)) })),
-            ];
-            return { observation: this.observation('workspace', 'window.scope', { folders: this.folders() }, loaded, null, true), choices };
+            const loaded = await this.deps.host.windowScope.readSearchScope();
+            return { ...this.workspaceSnapshot(loaded),
+                observation: this.observation('workspace', 'window.scope', { folders: this.folders() }, loaded, null, true) };
         } catch (error) {
             return { observation: this.observation('workspace', 'window.scope', { folders: this.folders() }, null, null, false,
                 error instanceof Error ? error.message : String(error)), choices: [] };
@@ -148,8 +163,8 @@ export class ManagementNative implements vscode.Disposable {
             return { observations, workspaceChoices: [], workspaceFolders: folders };
         }
         if (screen === 'workspace') {
-            const scope = await this.workspace();
-            return { observations: [scope.observation], workspaceChoices: scope.choices, workspaceFolders: folders };
+            const [scope, defaults] = await Promise.all([this.workspace(), this.command(screen, 'scope.defaults', ['scope', 'defaults'])]);
+            return { observations: [scope.observation, defaults], workspaceChoices: scope.choices, workspaceRevision: scope.reviewed, workspaceFolders: folders };
         }
         return { observations: await Promise.all(calls.map(call => call())), workspaceChoices: [], workspaceFolders: folders };
     }
@@ -173,12 +188,16 @@ export class ManagementNative implements vscode.Disposable {
             ...(directory ? [directory] : [])], {});
     }
 
-    async applyWorkspace(indexIds: readonly string[], projectIds: readonly string[]): Promise<NativeObservation> {
+    async applyWorkspace(indexIds: readonly string[], projectIds: readonly string[], reviewed: ReviewedWorkspace): Promise<NativeObservation> {
+        const selection = { index_ids: [...indexIds], project_ids: [...projectIds] };
+        const input = { ...selection, namespace: reviewed.namespace, expected_catalog_revision: reviewed.revision };
         try {
-            const output = await this.deps.host.windowScope.applySearchScope({ index_ids: [...indexIds], project_ids: [...projectIds] });
-            return this.observation('workspace', 'window.scope.apply', { index_ids: indexIds, project_ids: projectIds }, output, null, true);
+            const grant = await this.deps.host.windowScope.applySearchScope(selection, reviewed);
+            const binding = this.deps.host.windowScope.retryScope();
+            return this.observation('workspace', 'window.scope.apply', input, { grant, binding }, null, true);
         } catch (error) {
-            return this.observation('workspace', 'window.scope.apply', { index_ids: indexIds, project_ids: projectIds }, null, null, false,
+            const response = error instanceof WindowScopeError ? error.nativeResponse ?? { code: error.code } : null;
+            return this.observation('workspace', 'window.scope.apply', input, response, null, false,
                 error instanceof Error ? error.message : String(error));
         }
     }

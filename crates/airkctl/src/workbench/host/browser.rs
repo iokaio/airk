@@ -82,7 +82,7 @@ async fn send(output: &mut (impl AsyncWrite + Unpin), frame: &serde_json::Value)
     endpoint::write_message_limited(output, frame, HELPER_FRAME_DEADLINE, HELPER_REPLY_BYTES).await
 }
 
-async fn serve(
+pub(super) async fn serve(
     stream: Stream,
     host: &mut Host<'_>,
     open_page: impl FnOnce() -> Result<()>,

@@ -40,7 +40,7 @@ function resultOf(result: CallResult) {
 
 const itemKinds = { memberships: 'membership', sources: 'source' } as const;
 
-async function catalog(port: BrowserPort, project: KnownSpace, check: CheckCurrent): Promise<WorkbenchScope> {
+async function catalog(port: BrowserPort, project: KnownSpace, check: CheckCurrent, selectedIndex?: string): Promise<WorkbenchScope> {
   const { namespace, revision } = project;
   if (revision === null) throw Error('The project catalog revision is unavailable.');
   const list = async (kind: keyof typeof itemKinds, indexId?: string) => {
@@ -75,8 +75,12 @@ async function catalog(port: BrowserPort, project: KnownSpace, check: CheckCurre
   const excluded: SearchCoverage[] = [];
   if (memberships.some(row => row.project_id !== project.id)) throw Error('The service returned a different project membership.');
 
+  if (selectedIndex && !project.members.some(member => member.id === selectedIndex)) {
+    throw Error('The selected index is no longer in this project. Choose a read scope again.');
+  }
   for (const member of project.members) {
     const indexId = member.id;
+    if (selectedIndex && indexId !== selectedIndex) continue;
     const exclude = (reason: string) => excluded.push({ indexId, name: member.name, kind: 'Scope', state: 'unqueried', reasons: [reason] });
     if (member.state === 'unindexed' || !member.roots.length) {
       exclude(member.state === 'missing' ? 'Index is missing' : 'Source setup incomplete');
@@ -261,12 +265,13 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
   };
 
   return {
-    async search(query: string, workspace: string | undefined, check: CheckCurrent): Promise<WorkbenchSearchResult> {
-      const scope = await catalog(port, project, check);
+    async search(query: string, workspace: string | undefined, check: CheckCurrent, selectedIndex?: string): Promise<WorkbenchSearchResult> {
+      const scope = await catalog(port, project, check, selectedIndex);
       const result: WorkbenchSearchResult = {
         query, citations: [], coverage: [...scope.excluded], missing: [], native: [], notices: [],
         partial: project.state === 'partial' || project.truncated || scope.excluded.length > 0,
       };
+      if (selectedIndex) result.notices.push('Search is limited to the selected index.');
       if (workspace) {
         try {
           const folders = await missingFolders(port, workspace, scope.registered, check);

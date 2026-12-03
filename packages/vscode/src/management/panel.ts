@@ -2,6 +2,7 @@
 import * as vscode from 'vscode';
 import { randomBytes } from 'node:crypto';
 import { isAbsolute } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { Airkctl } from '../airkctl';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import {
@@ -17,6 +18,8 @@ interface Surface { readonly webview: vscode.Webview }
 
 export class ManagementController implements vscode.WebviewViewProvider, vscode.Disposable {
     private readonly native: ManagementNative;
+    private readonly workspaceSubscription: vscode.Disposable;
+    private workspaceApplying = false;
     private readonly surfaces = new Set<vscode.Webview>();
     private readonly actionObservations = new Map<ManagementScreen, NativeObservation[]>();
     private editor?: vscode.WebviewPanel;
@@ -32,6 +35,9 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         this.native = new ManagementNative({ host, airkctl });
         this.state = { ...this.state, ready: this.native.readiness(), workspaceFolders: (vscode.workspace.workspaceFolders ?? [])
             .filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath) };
+        this.workspaceSubscription = this.native.onWorkspaceChange(() => {
+            if (this.state.screen === 'workspace' && this.reconcileWorkspace()) this.sendAll();
+        });
     }
 
     resolveWebviewView(view: vscode.WebviewView): void {
@@ -89,7 +95,19 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
             }
             await this.append(this.native.call(this.state.screen, message.operation, message.body)); return;
         }
-        if (message.type === 'workspace') await this.append(this.native.applyWorkspace(message.indexIds, message.projectIds));
+        if (message.type === 'workspace') {
+            const ready = this.native.readiness();
+            if (this.state.screen !== 'workspace' || this.state.busy || this.workspaceApplying || !ready.trusted || !ready.nativeEnabled || ready.service !== 'ready') return;
+            this.workspaceApplying = true;
+            try {
+                const observation = await this.native.applyWorkspace(message.indexIds, message.projectIds, message.reviewed);
+                if (this.disposed) return;
+                if (this.state.screen === 'workspace' && observation.ok) this.reconcileWorkspace();
+                this.recordObservation(observation);
+                this.sendAll();
+            } finally { this.workspaceApplying = false; }
+            return;
+        }
         if (message.type === 'agent-connect') await this.append(this.native.connectAgent(message.client, message.project));
         if (message.type === 'agent-repair') {
             const answer = await vscode.window.showWarningMessage('Repair AIRK agent entries in the open workspace? The complete native edit receipt will be retained.', { modal: true }, 'Repair reviewed entries');
@@ -182,7 +200,8 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
             const result = await this.native.read(this.state.screen);
             if (generation !== this.generation || this.disposed) return;
             this.state = { ...this.state, busy: false, observations: [...result.observations, ...(this.actionObservations.get(this.state.screen) ?? [])], workspaceChoices: result.workspaceChoices,
-                workspaceFolders: result.workspaceFolders, ready: this.native.readiness() };
+                workspaceFolders: result.workspaceFolders, workspaceRevision: result.workspaceRevision, ready: this.native.readiness() };
+            if (this.state.screen === 'workspace' && result.workspaceRevision) this.reconcileWorkspace();
         } catch (error) {
             if (generation !== this.generation || this.disposed) return;
             this.state = { ...this.state, busy: false, error: error instanceof Error ? error.message : String(error) };
@@ -190,17 +209,28 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         this.sendAll();
     }
 
+    private reconcileWorkspace(): boolean {
+        const { choices, reviewed } = this.native.workspaceSnapshot();
+        if (isDeepStrictEqual(choices, this.state.workspaceChoices) && isDeepStrictEqual(reviewed, this.state.workspaceRevision)) return false;
+        this.state = { ...this.state, workspaceChoices: choices, workspaceRevision: reviewed };
+        return true;
+    }
+
     private async append(work: Promise<NativeObservation>): Promise<void> {
         try {
             const observation = await work;
-            if (this.disposed) return;
-            const held = this.actionObservations.get(observation.screen) ?? [];
-            this.actionObservations.set(observation.screen, [...held, observation]);
-            if (observation.screen === this.state.screen) {
-                this.state = { ...this.state, observations: [...this.state.observations, observation], ready: this.native.readiness() };
-            }
+            this.recordObservation(observation);
         } catch (error) { this.state = { ...this.state, error: error instanceof Error ? error.message : String(error) }; }
         this.sendAll();
+    }
+
+    private recordObservation(observation: NativeObservation): void {
+        if (this.disposed) return;
+        const held = this.actionObservations.get(observation.screen) ?? [];
+        this.actionObservations.set(observation.screen, [...held, observation]);
+        if (observation.screen === this.state.screen) {
+            this.state = { ...this.state, observations: [...this.state.observations, observation], ready: this.native.readiness() };
+        }
     }
 
     private async exportCatalog(selected: readonly string[]): Promise<void> {
@@ -243,6 +273,6 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
     private sendAll(): void { for (const webview of this.surfaces) this.send(webview); }
     dispose(): void {
         if (this.disposed) return;
-        this.disposed = true; this.generation++; this.surfaces.clear(); this.actionObservations.clear(); this.editor?.dispose(); this.editor = undefined; this.native.dispose();
+        this.disposed = true; this.generation++; this.surfaces.clear(); this.actionObservations.clear(); this.editor?.dispose(); this.editor = undefined; this.workspaceSubscription.dispose(); this.native.dispose();
     }
 }

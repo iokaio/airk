@@ -132,14 +132,15 @@ function addScreenControls(root) {
     root.append(actions);
     if (state.screen === 'service') root.append(button('Start AIRK Service', () => vscode.postMessage({ type: 'service-command' }), true));
     if (state.screen === 'workspace') {
-        const card = text('section', '', 'card'); card.append(text('h2', 'Read scope'));
+        const card = text('section', '', 'card'); card.append(text('h2', 'Read scope'),
+            text('p', 'Select index sets to read their members. Also select indexes to narrow the read within those sets.', 'muted'));
         const choices = text('div', '', 'fields');
         for (const choice of state.workspaceChoices) { const input = document.createElement('input'); input.type = 'checkbox'; input.checked = choice.selected; input.dataset.scope = choice.kind; input.value = choice.id;
             const label = text('label', choice.name, 'inline'); label.prepend(input); choices.append(label); }
         card.append(choices, button('Review and apply workspace scope', () => {
             const indexIds = [...card.querySelectorAll('input[data-scope="index"]:checked')].map(node => node.value);
             const projectIds = [...card.querySelectorAll('input[data-scope="set"]:checked')].map(node => node.value);
-            vscode.postMessage({ type: 'workspace', indexIds, projectIds });
+            if (state.workspaceRevision) vscode.postMessage({ type: 'workspace', indexIds, projectIds, reviewed: state.workspaceRevision });
         })); root.append(card);
     }
     if (state.screen === 'agents') {

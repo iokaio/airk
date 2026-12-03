@@ -330,6 +330,15 @@ over HTTP. No stage control grants native source scope, model qualification or
 permission to download assets on an ordinary read. Existing outcome custody,
 unknown/nonreplayable effects and dispatch/liveness rechecks remain mandatory.
 
+## Workspace defaults
+
+Service-wide Admin exposes `scope.defaults` with `{ "workspace_scope_defaults": {} }`
+and `scope.default` with `{ "workspace_scope_default": <WorkspaceScopeDefaultRequest> }`.
+The latter replaces or clears whole-index and set selections for the supplied
+absolute folders. Both use the canonical native store and return the complete
+`workspace_scope_defaults` result with the ordered IDs and applied timestamp
+for every entry. The request and result are Rust-owned I3 schema roots.
+
 ## Final-plan D04 manual setup projection
 
 The existing read-only `agents.endpoint` operation retains the complete native
