@@ -50,6 +50,12 @@ pub enum RoleRequest {
         runtime_dir: PathBuf,
         idle_exit_seconds: Option<u64>,
     },
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    ServiceI4Fixture {
+        runtime_dir: PathBuf,
+        fixture_root: PathBuf,
+        idle_exit_seconds: Option<u64>,
+    },
     /// U75: append one client error while the service is down (step 3b.2).
     RecordError {
         runtime_dir: PathBuf,
@@ -123,6 +129,8 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
         "service-foreground" => {
             let mut runtime_dir = None;
             let mut idle_exit_seconds = None;
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            let mut fixture_root = None;
             let mut rest = arguments[1..].iter();
             while let Some(flag) = rest.next() {
                 let value = rest
@@ -131,6 +139,10 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 match flag.to_str() {
                     Some("--runtime-dir") if runtime_dir.is_none() => {
                         runtime_dir = Some(PathBuf::from(value));
+                    }
+                    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+                    Some("--fixture-i4-root") if fixture_root.is_none() => {
+                        fixture_root = Some(PathBuf::from(value));
                     }
                     Some("--idle-exit-seconds") if idle_exit_seconds.is_none() => {
                         let seconds = value
@@ -149,6 +161,18 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 runtime_dir.is_absolute(),
                 "role_admission_refused: --runtime-dir must be absolute"
             );
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            if let Some(fixture_root) = fixture_root {
+                ensure!(
+                    fixture_root.is_absolute(),
+                    "role_admission_refused: --fixture-i4-root must be absolute"
+                );
+                return Ok(RoleRequest::ServiceI4Fixture {
+                    runtime_dir,
+                    fixture_root,
+                    idle_exit_seconds,
+                });
+            }
             Ok(RoleRequest::ServiceForeground {
                 runtime_dir,
                 idle_exit_seconds,
@@ -473,6 +497,19 @@ pub async fn run(request: RoleRequest) -> Result<()> {
             // the service's own admission, exactly as `airk serve` had them.
             crate::service_runtime::serve_with_idle(
                 &runtime_dir,
+                idle_exit_seconds.map(std::time::Duration::from_secs),
+            )
+            .await
+        }
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        RoleRequest::ServiceI4Fixture {
+            runtime_dir,
+            fixture_root,
+            idle_exit_seconds,
+        } => {
+            crate::service_runtime::serve_i4_fixture(
+                &runtime_dir,
+                &fixture_root,
                 idle_exit_seconds.map(std::time::Duration::from_secs),
             )
             .await

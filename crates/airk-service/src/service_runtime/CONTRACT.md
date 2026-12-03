@@ -26,6 +26,26 @@ setup owner's lock only when the bound operation requested start, the live
 I4 pair/root IDs and native image/signatures match. Other development control
 roots retain their independent lifecycle. This adds no lifecycle record fields.
 
+## Windows I4 foreground tests
+
+An explicit `--fixture-i4-root` argument on a Windows debug
+`test-i4-fixture` build selects a fresh owner-private fixture before the
+normal setup gate runs. Admission canonicalizes the candidate and native I4
+roots and refuses overlap before reading the fixture records. It refuses
+redirected fixture roots and checks the control directory and executable
+paths against the disposable layout before publishing the process-wide root.
+The I4 resolver uses that root, and native LocalAppData discovery fails
+closed after selection. The service pins the validated canonical pointer and
+record for its lifetime. Startup, recording and subsequent storage reads
+use the same I4 metadata and normal control transports.
+
+The recording reader verifies the two fixture image hashes and recognizes
+the admitted synthetic signer only in this mode. The test selector, path
+selection and synthetic signer are compiled out of release builds and
+builds without the feature. Production discovery uses the fixed native
+pointer and the Windows signature verifier.
+[Fixture usage](../../../airk-cli/tests/common/README.md)
+
 ## Accepted stop and restart
 
 - A matching `Lifecycle` request is durably accepted through the existing

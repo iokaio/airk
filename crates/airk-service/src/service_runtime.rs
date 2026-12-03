@@ -29,6 +29,8 @@ mod explorer;
 mod first_start;
 mod folders;
 mod http;
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+mod i4_fixture;
 mod journal;
 mod lifecycle;
 mod login;
@@ -1646,6 +1648,17 @@ fn acquire_single_instance(root: &Path) -> Result<airk_store::service::ServiceLe
 
 pub async fn serve_with_idle(root: &Path, idle_grace: Option<Duration>) -> Result<()> {
     serve_with_admission(root, idle_grace, None).await
+}
+
+/// Run the regular foreground service with its disposable I4 record pinned.
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub async fn serve_i4_fixture(
+    control: &Path,
+    root: &Path,
+    idle_grace: Option<Duration>,
+) -> Result<()> {
+    let _metadata = i4_fixture::admit(root, control)?;
+    serve_with_idle(control, idle_grace).await
 }
 
 #[cfg(all(feature = "local-inference", feature = "test-support"))]

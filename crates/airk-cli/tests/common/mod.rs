@@ -5,6 +5,8 @@
 #![allow(dead_code)]
 pub mod ctl;
 pub mod http;
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub mod i4_fixture;
 pub mod parity;
 pub mod pipe;
 pub mod read_retry;

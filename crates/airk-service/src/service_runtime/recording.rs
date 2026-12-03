@@ -87,6 +87,12 @@ impl Recording {
         let pointer = airk_process::user_folders::install_pointer()?;
         let Discovery::Verified(installation) =
             install_reader::read(&pointer, |signing, images| {
+                #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
+                if let Some(root) = airk_process::user_folders::i4_fixture_root() {
+                    // The canonical reader still hashes both exact fixture images.
+                    return super::i4_fixture::verify_images(root, signing, images)
+                        .map_err(|error| ("installation_unverified".into(), error.to_string()));
+                }
                 let airk_core::install_record::Signing::Windows {
                     publisher,
                     identity_eku,

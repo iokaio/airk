@@ -32,6 +32,16 @@ pub fn checked(path: PathBuf) -> Result<PathBuf> {
 
 #[cfg(windows)]
 pub fn known_folder(folder: KnownFolder) -> Result<PathBuf> {
+    #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
+    ensure!(
+        folder != KnownFolder::LocalAppData || i4_fixture_root().is_none(),
+        "native LocalAppData discovery refused in an I4 fixture"
+    );
+    raw_known_folder(folder)
+}
+
+#[cfg(windows)]
+fn raw_known_folder(folder: KnownFolder) -> Result<PathBuf> {
     let id = match folder {
         KnownFolder::Profile => &windows_sys::Win32::UI::Shell::FOLDERID_Profile,
         KnownFolder::LocalAppData => &windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData,
@@ -160,6 +170,11 @@ pub fn home() -> Result<PathBuf> {
 /// it. Moved from `airkctl` `install.rs` (split Phase 7) so both share one
 /// definition.
 pub fn install_pointer() -> Result<PathBuf> {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if let Some(root) = i4_fixture_root() {
+        return Ok(root.join("install-pointer").join("current.json"));
+    }
+
     #[cfg(windows)]
     let base = known_folder(KnownFolder::LocalAppData)?.join("AIRK");
     #[cfg(target_os = "macos")]
@@ -170,6 +185,77 @@ pub fn install_pointer() -> Result<PathBuf> {
     anyhow::bail!("AIRK installations are unsupported on this platform");
     #[cfg(any(windows, unix))]
     Ok(base.join("install-pointer").join("current.json"))
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+static I4_FIXTURE_ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Confine and validate one root before selecting it for the lifetime of this
+/// Windows debug fixture process. Validation receives the ordinary drive path
+/// used by the I4 record and only runs after native installation overlap checks.
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub fn select_i4_fixture_root<T>(
+    root: &Path,
+    validate: impl FnOnce(&Path) -> Result<T>,
+) -> Result<T> {
+    use std::{
+        os::windows::ffi::OsStrExt,
+        path::{Component, Prefix},
+    };
+    use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
+
+    ensure!(i4_fixture_root().is_none(), "I4 fixture already selected");
+    let canonical = canonical_location(root)?;
+    let local_app_data = canonical_location(&raw_known_folder(KnownFolder::LocalAppData)?)?;
+    let native = canonical_location(&local_app_data.join("AIRK"))?;
+    let overlaps = |native: &Path| {
+        canonical
+            .components()
+            .zip(native.components())
+            .all(|(left, right)| {
+                let wide = |part: Component<'_>| {
+                    part.as_os_str()
+                        .encode_wide()
+                        .chain(Some(0))
+                        .collect::<Vec<_>>()
+                };
+                let (left, right) = (wide(left), wide(right));
+                // SAFETY: both UTF-16 strings are terminated and live through the call.
+                (unsafe { CompareStringOrdinal(left.as_ptr(), -1, right.as_ptr(), -1, 1) })
+                    == CSTR_EQUAL
+            })
+    };
+    ensure!(
+        !overlaps(&native) && !overlaps(&local_app_data.join("AIRK")),
+        "I4 fixture overlaps the fixed installation root"
+    );
+    let _pinned = crate::directory::OpenedDirectory::open(root)
+        .context("I4 fixture root is missing or redirected")?;
+    ensure!(
+        canonical_location(root)? == canonical,
+        "I4 fixture root changed during admission"
+    );
+    ensure!(
+        matches!(canonical.components().next(), Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::VerbatimDisk(_))),
+        "I4 fixture root must be a local Windows drive path"
+    );
+    let local = PathBuf::from(
+        canonical
+            .to_str()
+            .and_then(|path| path.strip_prefix(r"\\?\"))
+            .context("I4 fixture root must be a local Windows drive path")?,
+    );
+    let validated = validate(&local)?;
+    I4_FIXTURE_ROOT
+        .set(local)
+        .map_err(|_| anyhow::anyhow!("I4 fixture already selected"))?;
+    Ok(validated)
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub fn i4_fixture_root() -> Option<&'static Path> {
+    I4_FIXTURE_ROOT.get().map(PathBuf::as_path)
 }
 
 /// An absolute location whose existing ancestor is canonicalized and whose
