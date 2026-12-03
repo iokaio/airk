@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Exercise the Linux foreground console with a local I1 fixture and fake Claude."""
+"""Exercise the Linux and macOS foreground console with a local I1 fixture and fake Claude."""
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -119,6 +120,28 @@ def start_console(binary, root, master, slave, read_json, write_json):
     os.execve(binary, argv, env)
 
 
+@contextmanager
+def watch_process_exit(pid):
+    if sys.platform == "darwin":
+        watcher = select.kqueue()
+        try:
+            event = select.kevent(
+                pid, filter=select.KQ_FILTER_PROC,
+                flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                fflags=select.KQ_NOTE_EXIT,
+            )
+            watcher.control([event], 0, 0)
+            yield watcher.fileno()
+        finally:
+            watcher.close()
+        return
+
+    pidfd = os.pidfd_open(pid)
+    try:
+        yield pidfd
+    finally:
+        os.close(pidfd)
+
 def exercise(binary, root, listener, expect_gap):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("4H", 28, 110, 0, 0))
@@ -193,14 +216,11 @@ def exercise(binary, root, listener, expect_gap):
         second = send("stop fixture turn")
         until(lambda: b"Fake Claude received stop fixture turn" in screen)
         active_pid = int((root / "vendor.pid").read_text())
-        pidfd = os.pidfd_open(active_pid)
-        try:
-            assert not select.select([pidfd], [], [], 0)[0]
+        with watch_process_exit(active_pid) as exit_fd:
+            assert not select.select([exit_fd], [], [], 0)[0]
             os.write(master, b"\x03")
             until(lambda: settled_after(second, "cancelled"))
-            assert select.select([pidfd], [], [], 0)[0]
-        finally:
-            os.close(pidfd)
+            assert select.select([exit_fd], [], [], 0)[0]
         if expect_gap:
             event_start, screen_start = len(events), len(screen)
             os.write(master, b"/subagents on\x1bOQ")
@@ -213,8 +233,13 @@ def exercise(binary, root, listener, expect_gap):
         os.write(master, b"\x1b[21~")
         until(lambda: process_status is not None)
         while select.select([master], [], [], 0)[0]:
-            screen.extend(os.read(master, 65536))
-        assert process_status == 0 and termios.tcgetattr(slave) == saved
+            data = os.read(master, 65536)
+            if not data:
+                break
+            screen.extend(data)
+        # Darwin invalidates the slave ioctl after the controlling session exits.
+        mode_fd = master if sys.platform == "darwin" else slave
+        assert process_status == 0 and termios.tcgetattr(mode_fd) == saved
         assert b"\x1b[?1049h" in screen and b"\x1b[?1049l" in screen
         assert methods[-1] == "window_close"
         print(f"Completed fake turn; Ctrl+C cancelled and drained vendor PID {active_pid}.")
