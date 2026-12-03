@@ -1115,6 +1115,38 @@ mod tests {
     use airk_core::{identity::Incarnation, index_catalog::*};
 
     #[test]
+    fn cached_session_map_respects_the_active_read_scope() -> Result<()> {
+        use airk_core::agent_assist::map::MapFocus;
+
+        let directory = tempfile::tempdir()?;
+        let source = directory.path().join("source");
+        for folder in ["public_api", "private_module"] {
+            std::fs::create_dir_all(source.join(folder))?;
+            std::fs::write(source.join(folder).join("entry.rs"), "pub fn entry() {}\n")?;
+        }
+        let native = Kernel::open(&source, Some(directory.path().join("state")))?;
+        native.configure_vectors(false)?;
+        native.index()?;
+        let whole = native.session_map(MapFocus::Full)?;
+        assert_eq!(whole.files, 2);
+
+        let mut authority = fixture(&native.root_id());
+        authority.backing = airk_core::service::ProjectRegistration::new(
+            native.root_id(),
+            native.data_root.to_string_lossy().into(),
+            native.collection.clone(),
+        )?
+        .binding;
+        authority.atoms[0].1.path = "public_api".into();
+        let narrowed = native.with_selection_reads(authority)?;
+        let partial = narrowed.session_map(MapFocus::Full)?;
+        assert_eq!(partial.files, 1);
+        assert!(!partial.text.contains("private_module"));
+        assert_eq!(native.session_map(MapFocus::Full)?.files, 2);
+        Ok(())
+    }
+
+    #[test]
     fn related_symbol_resolution_keeps_explicit_paths_inside_the_selected_subtree() -> Result<()> {
         use airk_core::agent_assist::tools::{Outcome, RelatedRequest};
         let directory = tempfile::tempdir()?;

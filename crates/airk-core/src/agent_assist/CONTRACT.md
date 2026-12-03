@@ -767,6 +767,7 @@ human-confirmed Send. [Workbench decisions](../../../../docs/Workbench-v2/decisi
 | `tools.map.enabled` | Boolean for `airk_session_map` | false |
 | `tools.coveringTests.enabled` | Boolean for `airk_covering_tests` | false |
 | `tools.related.enabled` | Boolean for `related_code` and `airk_related_code` | false |
+| `workbench.review.testPathPattern` | Nonempty Rust regex, at most 512 UTF-8 bytes, without control characters, subject to a bounded regex compile | Match test directories and common test file names |
 | `workbench.records.activity.capture` | Choice `outline` or `full_text` | outline |
 | `workbench.records.conversation.capture` | Choice `outline` or `full_text` | outline |
 | `workbench.records.conversation.retention` | Choice `days_90` or `until_removed` | days_90 |
@@ -777,6 +778,11 @@ human-confirmed Send. [Workbench decisions](../../../../docs/Workbench-v2/decisi
 | `workbench.records.reviewNote.retention` | Same retention choices | days_90 |
 | `workbench.records.activity.retention` | Same retention choices | days_90 |
 | `workbench.readWork.loopbackFullText` | Boolean, with the owner-only access rules below | false |
+
+Workbench review captures the effective test-path pattern in each result. The
+pattern controls review classification and stays outside the retrieval
+settings digest. Use the revision-checked owner settings operation to change
+it. A rejected pattern leaves the prior revision in place.
 
 Use the authenticated owner I1 channel for every write to these keys.
 The CLI and VS Code use AgentSettingsApplyOwner with the existing

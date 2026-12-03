@@ -169,6 +169,7 @@ fn console_with_active_turn(
         pending: BTreeMap::new(),
         children: BTreeMap::new(),
         search: search::SearchPage::default(),
+        screen: None,
         working_directory: root.display().to_string(),
         review: None,
         confirmation: None,

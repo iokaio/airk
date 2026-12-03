@@ -60,9 +60,12 @@ const COMMANDS: &str = concat!(
     "/more                Continue the most recent Search page\n",
     "/excerpt <number>    Inspect a returned indexed passage\n",
     "/find <query>        Find code definitions or uses\n",
-    "/related <JSON>      Follow native related-evidence arguments\n",
+    "/impact <JSON>       Review changed paths or a unified diff\n",
+    "/related <JSON>      Read related code\n",
+    "/map <JSON>          Read the session map\n",
+    "/tests <JSON>        Read covering tests\n",
     "/evidence            Inspect the draft evidence\n",
-    "/evidence add <number|JSON>  Attach a Search passage or native EvidenceDraft\n",
+    "/evidence add <screen|number|JSON>  Attach the current evidence, a Search passage or native EvidenceDraft\n",
     "/evidence pin|unpin|remove|restore|forget <id>\n",
     "/evidence trim <id> <start> <end>  Trim by UTF-8 byte offsets\n",
     "/preview             Review the exact outgoing packet\n",
@@ -113,6 +116,7 @@ struct Chat {
     pending: BTreeMap<Incarnation, WorkbenchOwnerEvent>,
     children: BTreeMap<Incarnation, WorkbenchChildSnapshot>,
     search: search::SearchPage,
+    screen: Option<EvidenceDraft>,
     working_directory: String,
     review: Option<Review>,
     confirmation: Option<Incarnation>,
@@ -213,6 +217,7 @@ impl Chat {
             pending: BTreeMap::new(),
             children: BTreeMap::new(),
             search: search::SearchPage::default(),
+            screen: None,
             working_directory,
             review: None,
             confirmation: None,
@@ -523,13 +528,16 @@ impl Chat {
             }
 
             "/find" if !arg.is_empty() => self.read_tool(cx, "find_code", "query", arg),
-            "/related" => self.read_args(
-                cx,
-                "related_code",
-                serde_json::from_str(arg).map_err(|_| {
-                    owner_error("usage", "Use /related with the native argument object.")
-                })?,
-            ),
+            "/impact" | "/related" | "/map" | "/tests" => {
+                use airk_core::workbench_packet::ScreenOperation;
+                let operation = match verb {
+                    "/impact" => ScreenOperation::ReviewChanges,
+                    "/related" => ScreenOperation::RelatedCode,
+                    "/map" => ScreenOperation::SessionMap,
+                    _ => ScreenOperation::CoveringTests,
+                };
+                self.read_screen(cx, operation, arg)
+            }
             "/help" if !arg.is_empty() => self.read_tool(cx, "airk_help", "topic", arg),
             "/help" => console_write(writeln!(cx.io.stderr, "{COMMANDS}\n{}", draft::COMMANDS)),
             "/evidence" => self.evidence(cx, arg),
@@ -629,10 +637,31 @@ impl Chat {
         }
         let (verb, data) = arg.split_once(' ').ok_or_else(evidence_usage)?;
         if verb == "add" {
-            let item = if let Some(passage) = self.search.passage(data) {
+            let item = if data == "screen" {
+                let mut item = self.screen.clone().ok_or_else(|| {
+                    owner_error(
+                        "workbench_screen_context_unavailable",
+                        "Read a screen before attaching its context.",
+                    )
+                })?;
+                let airk_core::workbench_packet::EvidenceOrigin::Screen(origin) = &item.origin
+                else {
+                    return Err(evidence_usage());
+                };
+                if self.scope.observe()?.selection.scope_identity
+                    != origin.screen_context.read_scope_id
+                {
+                    return Err(owner_error(
+                        "workbench_scope_changed",
+                        "Read the screen again in the current scope.",
+                    ));
+                }
+                item.id = id()?;
+                item
+            } else if let Some(passage) = self.search.passage(data) {
                 EvidenceDraft {
                     id: id()?,
-                    origin: passage.origin.clone(),
+                    origin: passage.origin.clone().into(),
                     lines: passage.lines(),
                     original_text: passage.hit.text.clone(),
                     edit: EvidenceEdit::Original,
@@ -1066,6 +1095,48 @@ impl Chat {
         value: &str,
     ) -> Result<(), ErrorLine> {
         self.read_args(cx, tool, Map::from_iter([(key.into(), value.into())]))
+    }
+
+    fn read_screen(
+        &mut self,
+        cx: &mut Context,
+        operation: airk_core::workbench_packet::ScreenOperation,
+        arg: &str,
+    ) -> Result<(), ErrorLine> {
+        self.screen = None;
+        let mut arguments: Map<String, Value> = if arg.is_empty() {
+            Map::new()
+        } else {
+            serde_json::from_str(arg)
+                .map_err(|_| owner_error("usage", "Enter the native argument object."))?
+        };
+        arguments.insert("response_mode".into(), Value::String("full".into()));
+        let scope = self.scope.observe()?.selection.scope_identity;
+        let response = self.scope.tool(operation.tool(), arguments.clone())?;
+        if let ControlResponse::ToolResult { result } = &response
+            && result["isError"] == false
+            && self.scope.observe()?.selection.scope_identity == scope
+        {
+            let body = super::super::native_body(result);
+            let text = serde_json::to_string_pretty(&serde_json::json!({
+                "arguments": arguments, "result": body,
+            }))
+            .map_err(|_| output_error())?;
+            self.screen = EvidenceDraft::screen(id()?, operation, scope, text).ok();
+        }
+        Self::show_read(cx, response)?;
+        if self.screen.is_some() {
+            console_write(writeln!(
+                cx.io.stderr,
+                "/evidence add screen attaches this result."
+            ))?;
+        } else {
+            console_write(writeln!(
+                cx.io.stderr,
+                "This result is unavailable for screen context. Narrow the read if it exceeds the evidence item limit."
+            ))?;
+        }
+        Ok(())
     }
 
     fn read_args(

@@ -2,6 +2,7 @@
 import { EVIDENCE_READS } from './evidenceReads';
 
 export const evidenceControls = '<details id="evidenceDesk"><summary>Evidence</summary>'
+    + '<button id="openImpact" type="button">Impact and agent facts</button>'
     + '<label for="evidenceIndex">Originating index</label><select id="evidenceIndex"></select>'
     + '<form id="evidenceRead"><label for="evidenceTool">Read operation</label><select id="evidenceTool"></select>'
     + '<label for="evidenceArgs">Native arguments</label><textarea id="evidenceArgs" rows="8"></textarea>'
@@ -43,6 +44,7 @@ $('evidenceBatch').addEventListener('submit', event => {
     send({ type: 'evidence.check', source: $('evidenceCitations').value, ...(indexId ? { indexId } : {}) });
 });
 $('evidenceNext').addEventListener('click', () => send({ type: 'evidence.next' }));
+$('openImpact').addEventListener('click', () => send({ type: 'impact.open' }));
 $('exportEvidence').addEventListener('click', () => send({ type: 'export' }));
 for (const [id, target] of [['evidenceExport', 'evidence'], ['sourceExport', 'source']]) {
     $(id).addEventListener('click', () => send({ type: 'evidence.export', target }));

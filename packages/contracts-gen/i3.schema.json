@@ -1077,7 +1077,7 @@
           ]
         },
         "origin": {
-          "$ref": "#/$defs/QualifiedOrigin"
+          "$ref": "#/$defs/EvidenceOrigin"
         },
         "original_text": {
           "type": "string"
@@ -1148,6 +1148,16 @@
             "replace"
           ],
           "type": "object"
+        }
+      ]
+    },
+    "EvidenceOrigin": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/QualifiedOrigin"
+        },
+        {
+          "$ref": "#/$defs/ScreenEvidenceOrigin"
         }
       ]
     },
@@ -1887,6 +1897,43 @@
       "additionalProperties": false,
       "description": "The service management scoring read takes an empty object.",
       "type": "object"
+    },
+    "ScreenContextOrigin": {
+      "additionalProperties": false,
+      "properties": {
+        "operation": {
+          "$ref": "#/$defs/ScreenOperation"
+        },
+        "read_scope_id": {
+          "$ref": "#/$defs/Sha256Digest"
+        }
+      },
+      "required": [
+        "operation",
+        "read_scope_id"
+      ],
+      "type": "object"
+    },
+    "ScreenEvidenceOrigin": {
+      "additionalProperties": false,
+      "properties": {
+        "screen_context": {
+          "$ref": "#/$defs/ScreenContextOrigin"
+        }
+      },
+      "required": [
+        "screen_context"
+      ],
+      "type": "object"
+    },
+    "ScreenOperation": {
+      "enum": [
+        "review_changes",
+        "covering_tests",
+        "related_code",
+        "session_map"
+      ],
+      "type": "string"
     },
     "SecretRule": {
       "enum": [

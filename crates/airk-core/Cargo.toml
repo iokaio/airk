@@ -21,3 +21,4 @@ serde_json.workspace = true
 sha2.workspace = true
 subtle.workspace = true
 schemars = "1.2.2"
+regex = "=1.13.1"

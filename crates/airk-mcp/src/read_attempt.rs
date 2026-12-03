@@ -252,6 +252,13 @@ impl ReadAttemptContext {
             .clone()
     }
 
+    /// The review classifier and on-demand tools share this request's settings snapshot.
+    pub fn review_test_path_pattern(&self) -> String {
+        self.tool_settings()
+            .workbench_review_test_path_pattern
+            .clone()
+    }
+
     /// Return the canonical refusal for a disabled explicit tool operation.
     pub fn tool_availability_refusal(&self, tool: &str) -> Option<rmcp::model::CallToolResult> {
         crate::tool_catalog::tool_availability_refusal(tool, self)

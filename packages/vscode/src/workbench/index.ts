@@ -9,6 +9,7 @@ import { normalizeSelection } from './evidenceReads';
 
 export interface WorkbenchVscodeRegistration extends vscode.Disposable {
     openFeedback(): Promise<void>;
+    addScreenEvidence(origin: import('../generated/i2').ScreenContextOrigin, text: string, label: string): Promise<void>;
 }
 
 export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: AirkctlExplorerHost, airkctl: Airkctl, output: vscode.OutputChannel): WorkbenchVscodeRegistration {
@@ -74,5 +75,8 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
         vscode.commands.registerCommand('airk.workbench2.open', open),
         vscode.commands.registerCommand('airk.workbench2.searchSelection', searchSelection),
         vscode.commands.registerCommand('airk.feedback', () => panel.openFeedback()));
-    return Object.assign(disposable, { openFeedback: () => panel.openFeedback() });
+    return Object.assign(disposable, {
+        openFeedback: () => panel.openFeedback(),
+        addScreenEvidence: panel.addScreenEvidence.bind(panel),
+    });
 }

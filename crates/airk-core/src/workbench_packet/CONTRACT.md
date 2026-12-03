@@ -66,7 +66,7 @@ Public tool and trail projections exclude private request and ledger bodies.
 
 ## Evidence, filtering and bytes
 
-Candidates keep the canonical [1A qualified origin](../combined_reads/CONTRACT.md).
+Source candidates keep the canonical [1A qualified origin](../combined_reads/CONTRACT.md).
 Its index, root, project memberships, relative path and exact publication
 come from the admitted native evidence result. An optional line range
 is one-based, inclusive and records the original excerpt bounds.
@@ -77,7 +77,20 @@ origin against the admitted scope. Core checks shape and binding metadata.
 The terminal's local edit check uses those same Core rules for the edited
 item before replacing the draft revision.
 
-The context checkbox starts checked. The default cap is 4,096 bytes.
+Decision 41 also admits the closed origin object
+{"screen_context":{"operation":"session_map","read_scope_id":"<sha256>"}}.
+The other operation values are review_changes, covering_tests and
+related_code. Its line range is null. The scope digest must be nonzero and
+match the draft and frozen request read_scope_id. The host checks that
+request scope against live admission at Send. Source-origin objects retain
+their exact existing shape and must still pass the qualified-origin check.
+The screen origin labels a local retained read; it provides no source
+locator, authority, agent launch or independent Send capability.
+
+Screen results use the same candidate selection, omission, trim, edit and
+digest as source excerpts. The same text redaction applies. The closed
+screen origin has no path or collection metadata. The exact origin appears
+in the frozen outgoing preview. The default cap remains 4,096 bytes.
 The setting may raise it to 32,768 bytes inclusive. Count the exact bytes
 after filtering and JSON escaping. The default and all explicit settings
 fit whole items only. An unchecked checkbox produces the empty string,

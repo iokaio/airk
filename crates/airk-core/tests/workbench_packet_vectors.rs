@@ -5,9 +5,9 @@ use airk_core::{
     combined_reads::QualifiedOrigin,
     identity::{Incarnation, Sha256Digest},
     workbench_packet::{
-        BlockReason, EvidenceDraft, EvidenceEdit, ExcerptLines, HistoryChoice, HistoryDraft,
-        HistoryEntry, OmissionReason, SecretRule, TurnDraft, TurnOutcome, TurnRequest, TurnResult,
-        VisibleSkill, freeze_turn, schema_document,
+        BlockReason, EvidenceDraft, EvidenceEdit, EvidenceOrigin, ExcerptLines, HistoryChoice,
+        HistoryDraft, HistoryEntry, OmissionReason, SecretRule, TurnDraft, TurnOutcome,
+        TurnRequest, TurnResult, VisibleSkill, freeze_turn, schema_document,
     },
 };
 use serde::Deserialize;
@@ -135,7 +135,7 @@ fn empty_draft() -> TurnDraft {
 fn item(origin: QualifiedOrigin, text: String) -> EvidenceDraft {
     EvidenceDraft {
         id: id(1),
-        origin,
+        origin: origin.into(),
         lines: Some(ExcerptLines { first: 2, last: 5 }),
         original_text: text,
         edit: EvidenceEdit::Original,
@@ -171,7 +171,10 @@ fn draft(case: &Case, origin: &QualifiedOrigin) -> TurnDraft {
         );
         evidence.id = id(spec.id);
         if let Some(path) = &spec.path {
-            evidence.origin.source_relative_path.clone_from(path);
+            let EvidenceOrigin::Source(origin) = &mut evidence.origin else {
+                panic!("source fixture has no source origin")
+            };
+            origin.source_relative_path.clone_from(path);
         }
         if let Some([start, end]) = spec.trim {
             evidence.edit = EvidenceEdit::Trim { start, end };
@@ -362,6 +365,107 @@ fn workbench_packet_schema() {
         let existing: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         assert_eq!(schema, existing);
     }
+}
+
+#[test]
+fn screen_context_uses_the_existing_wire_budget_redaction_and_scope() {
+    let mut draft = empty_draft();
+    let scope = draft.read_scope_id;
+    let valid = json!({
+        "id":id(2), "origin":{"screen_context":{"operation":"session_map","read_scope_id":scope}},
+        "lines":null, "original_text":"é\r\nsession structure", "edit":{"trim":{"start":4,"end":21}},
+        "pinned":false, "removed":false,
+    });
+    let item: EvidenceDraft = serde_json::from_value(valid.clone()).unwrap();
+    draft.evidence.push(item.clone());
+    let TurnOutcome::Ready { request, receipt } =
+        freeze_turn(&draft, draft.revision, id(3)).outcome
+    else {
+        panic!("screen attachment refused")
+    };
+    let bytes = request.attachment_bytes();
+    let attached: Value = serde_json::from_slice(bytes).unwrap();
+    assert_eq!(receipt.attachment_budget_bytes, 4096);
+    assert_eq!(receipt.attachment_bytes as usize, bytes.len());
+    assert_eq!(
+        attached["items"][0],
+        json!({
+            "origin":valid["origin"], "lines":null, "state":"trimmed", "text":"session structure"
+        })
+    );
+    request
+        .validate_with_origins(|_| panic!("screen claimed an indexed source"))
+        .unwrap();
+
+    // Rehash an otherwise canonical frozen attachment with a different item scope.
+    // The receiver must refuse even if the surrounding request has the live scope.
+    use sha2::Digest;
+    let wrong = Sha256Digest::from_bytes([23; 32]);
+    let changed = std::str::from_utf8(bytes)
+        .unwrap()
+        .replace(&scope.to_string(), &wrong.to_string());
+    let mut forged = serde_json::to_value(request).unwrap();
+    forged["attachment_utf8"] = json!(changed);
+    forged["packet_sha256"] = json!(Sha256Digest::from_bytes(
+        sha2::Sha256::digest(changed.as_bytes()).into()
+    ));
+    let forged: TurnRequest = serde_json::from_value(forged).unwrap();
+    assert_eq!(forged.read_scope_id(), scope);
+    assert!(
+        forged
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("screen-context scope")
+    );
+
+    let mut stale = valid.clone();
+    stale["origin"]["screen_context"]["read_scope_id"] = json!(Sha256Digest::from_bytes([23; 32]));
+    draft.evidence[0] = serde_json::from_value(stale).unwrap();
+    assert!(matches!(
+        freeze_turn(&draft, draft.revision, id(3)).outcome,
+        TurnOutcome::Blocked {
+            reason: BlockReason::InvalidDraft,
+            ..
+        }
+    ));
+
+    let mut invalid_operation = valid.clone();
+    invalid_operation["origin"]["screen_context"]["operation"] = json!("execute");
+    assert!(serde_json::from_value::<EvidenceDraft>(invalid_operation).is_err());
+    let mut extra_origin = valid.clone();
+    extra_origin["origin"]["screen_context"]["path"] = json!("unknown");
+    assert!(serde_json::from_value::<EvidenceDraft>(extra_origin).is_err());
+
+    let mut removed = item.clone();
+    removed.removed = true;
+    let mut secret = item.clone();
+    secret.id = id(4);
+    secret.original_text = "api_key = private-example".into();
+    secret.edit = EvidenceEdit::Original;
+    let mut over_budget = item;
+    over_budget.id = id(5);
+    over_budget.original_text = "x".repeat(4096);
+    over_budget.edit = EvidenceEdit::Original;
+    draft.evidence = vec![removed, secret, over_budget];
+    let TurnOutcome::Ready { request, receipt } =
+        freeze_turn(&draft, draft.revision, id(3)).outcome
+    else {
+        panic!("ordinary omission policy refused the draft")
+    };
+    assert!(request.attachment_bytes().is_empty());
+    assert_eq!(
+        receipt
+            .omissions
+            .iter()
+            .map(|item| item.reason)
+            .collect::<Vec<_>>(),
+        vec![
+            OmissionReason::UserRemoved,
+            OmissionReason::SecretRedaction,
+            OmissionReason::Budget
+        ]
+    );
 }
 
 fn valid_request_wire() -> Value {

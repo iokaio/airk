@@ -56,6 +56,8 @@ def production_roster(root, native):
     management_contract = "packages/vscode/src/management/contracts.ts"
     management_index = "packages/vscode/src/management/index.ts"
     management_commands = source_matches(root, management_index, r"^    '(airk\.management2\.[a-z]+)':")
+    management_commands += source_matches(root, "packages/vscode/src/management/impact/impact.ts",
+                                          r"^export const IMPACT_COMMAND = '(airk\.management2\.[a-z]+)';$")
     contributions = [item["command"] for item in extension["contributes"]["commands"]
                      if item["command"].startswith("airk.management2.")]
     if Counter(contributions) != Counter(management_commands):

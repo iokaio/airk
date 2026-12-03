@@ -143,7 +143,7 @@ export type EvidenceDraft = {
     edit: EvidenceEdit;
     id: Incarnation;
     lines: ExcerptLines | null;
-    origin: QualifiedOrigin;
+    origin: EvidenceOrigin;
     original_text: string;
     pinned: boolean;
     removed: boolean;
@@ -157,6 +157,8 @@ export type EvidenceEdit = "original" | {
 } | {
     replace: string;
 };
+
+export type EvidenceOrigin = QualifiedOrigin | ScreenEvidenceOrigin;
 
 export type ExcerptLines = {
     first: number;
@@ -291,6 +293,17 @@ export type ScopeSelectionObservation = {
     owner: SelectionOwnerKind;
     scope_identity: Sha256Digest;
 };
+
+export type ScreenContextOrigin = {
+    operation: ScreenOperation;
+    read_scope_id: Sha256Digest;
+};
+
+export type ScreenEvidenceOrigin = {
+    screen_context: ScreenContextOrigin;
+};
+
+export type ScreenOperation = "review_changes" | "covering_tests" | "related_code" | "session_map";
 
 export type SecretRule = "sensitive_path" | "private_key_marker" | "credential_key" | "credential_prefix";
 

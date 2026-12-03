@@ -712,3 +712,15 @@ independently. Add missing- or wrong-owner refusals, lease expiry, incomplete
 drain and child-cap races. Real browser and extension relays remain 1E
 qualification. No native Workbench runtime or live provider is exercised by the
 contract fixtures.
+
+## Screen context
+
+Under Decision 41, Workbench Preview accepts a screen-context item only
+inside the ordinary TurnDraft. The closed origin binds the result to the
+captured selected-scope identity. Before Send, the owner revalidates the
+frozen attachment and requires the same live selection identity. Source
+items still use the qualified-origin claim roster. A screen read,
+attachment edit and preview do not dispatch an agent. The console retains
+the last successful /impact, /related, /map or /tests result and adds it to
+the same draft with /evidence add screen. The existing evidence list,
+trim and remove commands apply to both forms.

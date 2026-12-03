@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { EvidenceDraft, EvidenceEdit, QualifiedOrigin } from '../../../contracts-gen/i3';
+import type { EvidenceDraft, EvidenceEdit, QualifiedOrigin, ScreenOperation } from '../../../contracts-gen/i3';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -22,6 +22,21 @@ export function contextItem(key: string, title: string, origin: QualifiedOrigin,
     evidence: {
       id: browserId(), origin, lines, original_text: text,
       edit: 'original', pinned, removed: false,
+    },
+  };
+}
+
+export function screenContextItem(operation: ScreenOperation, readScope: string, original: string): ContextItem {
+  const labels: Record<ScreenOperation, string> = {
+    review_changes: 'Changed-file review', covering_tests: 'Covering tests',
+    related_code: 'Related code', session_map: 'Session map',
+  };
+  const key = browserId();
+  return {
+    key, title: labels[operation],
+    evidence: {
+      id: key, origin: { screen_context: { operation, read_scope_id: readScope } },
+      lines: null, original_text: original, edit: 'original', pinned: false, removed: false,
     },
   };
 }

@@ -31,9 +31,11 @@ function ContextRow(props: { item: ContextItem; disabled: boolean; onChange(evid
   return <li class="wb-citation">
     <details>
       <summary>{item.title} · {evidenceState(evidence)}{evidence.pinned ? ' · Pinned' : ''}</summary>
-      <p class="wb-locator"><code>{evidence.origin.source_relative_path}</code>
-        {lines ? ' · lines ' + lines.first + '–' + lines.last : ''}</p>
-      <p class="wb-locator"><code>{evidence.origin.publication.token}</code></p>
+      {'screen_context' in evidence.origin ? <p class="wb-locator">From this screen</p> : <>
+        <p class="wb-locator"><code>{evidence.origin.source_relative_path}</code>
+          {lines ? ' · lines ' + lines.first + '–' + lines.last : ''}</p>
+        <p class="wb-locator"><code>{evidence.origin.publication.token}</code></p>
+      </>}
       <pre class="wb-compose-text">{evidenceText(evidence)}</pre>
       <div class="wb-actions">
         <button type="button" class="secondary" disabled={disabled} data-help-action="remove-or-restore-item" onClick={() => {
@@ -75,7 +77,7 @@ export function ComposerContext(props: {
     {props.enabled ? props.items.length
       ? <ul class="wb-citations">{props.items.map(item => <ContextRow key={item.key} disabled={props.disabled} item={item}
         onChange={evidence => props.onChange({ ...item, evidence })} />)}</ul>
-      : <p>Open a search citation to add its indexed excerpt.</p>
+      : <p>Add a search excerpt or screen result to inspect it here.</p>
       : <p>This turn has no evidence attachment.</p>}
   </section>;
 }

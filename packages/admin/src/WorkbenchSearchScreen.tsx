@@ -12,8 +12,9 @@ import { browseWorkbenchFolders, browserWorkbenchSearch, type WorkbenchSearchRes
 import { WorkbenchRecordTransfer } from './WorkbenchRecordTransfer';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
 import { evidenceExportPages, WorkbenchEvidenceScreen } from './WorkbenchEvidenceScreen';
+import { BrowserImpact } from './impact/BrowserImpact';
 
-type Activity = 'Search' | 'Evidence' | 'Context' | 'Brief' | 'Records';
+type Activity = 'Search' | 'Evidence' | 'Context' | 'Brief' | 'Run activity' | 'Records';
 type Curation = 'Context' | 'Brief';
 type Viewer = {
   citation: SearchCitation;
@@ -37,6 +38,9 @@ export function WorkbenchSearchScreen(props: {
   const [index, setIndex] = useState('');
   const [picker, setPicker] = useState(false);
   const [activity, setActivity] = useState<Activity>('Search');
+  const [impact, setImpact] = useState(false);
+  const impactScope = JSON.stringify([props.project.id, props.project.namespace, props.project.revision, props.project.members]);
+  useLayoutEffect(() => { setImpact(false); }, [impactScope]);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<WorkbenchSearchResult>();
   const [problem, setProblem] = useState('');
@@ -180,7 +184,7 @@ export function WorkbenchSearchScreen(props: {
   return <section class="wb-search" aria-labelledby="wb-title">
     <h1 id="wb-title">AIRK Workbench</h1>
     <div class="wb-activities" role="navigation" aria-label="Workbench activities">
-      {(['Search', 'Evidence', 'Context', 'Brief', 'Records'] as const).map(label =>
+      {(['Search', 'Evidence', 'Context', 'Brief', 'Run activity', 'Records'] as const).map(label =>
         <button key={label} type="button" class={activity === label ? '' : 'secondary'}
           aria-current={activity === label ? 'page' : undefined} onClick={() => navigate(label)}>{label}</button>)}
     </div>
@@ -255,7 +259,13 @@ export function WorkbenchSearchScreen(props: {
         </details> : null}
       </div> : null}
     </> : null}
-    {activity === 'Evidence' && visible ? <WorkbenchEvidenceScreen port={port} project={props.project.id} /> : null}
+    {activity === 'Evidence' && visible ? <>
+      <button type="button" class="secondary" aria-pressed={impact} onClick={() => setImpact(value => !value)}>
+        Impact and agent facts
+      </button>
+      {impact ? <BrowserImpact key={impactScope} project={props.project} onContext={props.onChatContext} /> : <WorkbenchEvidenceScreen port={port} project={props.project.id} />}
+    </> : null}
+    {activity === 'Run activity' && visible ? <BrowserImpact key={impactScope} project={props.project} initialScreen="trail" onContext={props.onChatContext} /> : null}
     {viewer ? <section class="wb-viewer" aria-labelledby="wb-viewer-title" onKeyDown={event => {
       if (event.key === 'Escape') { event.stopPropagation(); closeViewer(); }
     }}>

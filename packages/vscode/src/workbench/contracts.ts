@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {
     AgentEvidence, AgentLocation, AgentCoverage, AgentCoverageReason, HistoryEntry,
-    QualifiedOrigin, SelectedScopeObservation, TurnRequest, WorkbenchAdmissionBinding, WorkbenchFeedbackForm,
+    EvidenceOrigin, QualifiedOrigin, SelectedScopeObservation, TurnRequest, WorkbenchAdmissionBinding, WorkbenchFeedbackForm,
     WorkbenchFeedbackKind, WorkbenchFeedbackResult, WorkbenchFeedbackReview, WorkbenchTurnSnapshot, WorkbenchEditMode,
 } from '../generated/i2';
 
@@ -33,11 +33,8 @@ export interface CoverageRow { readonly indexId: string; readonly name: string; 
 export interface ContextDraft {
     readonly id: string;
     readonly nativeId: string;
-    readonly resultGeneration: number;
-    readonly resultIndexId: string;
-    readonly resultPublication: string;
     readonly label: string;
-    readonly origin: QualifiedOrigin;
+    readonly origin: EvidenceOrigin;
     readonly lines: { readonly first: number; readonly last: number } | null;
     readonly originalText: string;
     readonly text: string;
@@ -144,6 +141,7 @@ export type EvidenceMessage =
     | { readonly type: 'evidence.export'; readonly target: 'evidence' | 'source' };
 export type WebviewMessage =
     | EvidenceMessage
+    | { readonly type: 'impact.open' }
     | { readonly type: 'ready' }
     | { readonly type: 'help' }
     | { readonly type: 'export' }
@@ -198,6 +196,7 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
                 && (keys.length === 2 && row.indexId === undefined || keys.length === 3
                     && typeof row.indexId === 'string' && /^idx_[a-f0-9]{32}$/.test(row.indexId))
                 ? { type: row.type, source: row.source, ...(typeof row.indexId === 'string' ? { indexId: row.indexId } : {}) } : undefined;
+        case 'impact.open':
         case 'evidence.next':
             return keys.length === 1 ? { type: row.type } : undefined;
         case 'evidence.export':

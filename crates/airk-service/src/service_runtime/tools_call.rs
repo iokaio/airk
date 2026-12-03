@@ -17,6 +17,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value};
 use std::{path::Path, sync::Arc};
 
+mod impact;
 pub(super) mod singleton_focus;
 
 /// Decode a supplied original parent before any scope/backend work. None is
@@ -409,14 +410,18 @@ pub(super) async fn read_through(
 ) -> std::result::Result<Value, SelectionRead> {
     require_live(&context).map_err(SelectionRead::Failed)?;
     let result = async {
-        let result = call_with_context(
-            backend.as_ref(),
-            tool,
-            arguments,
-            response_mode(mode),
-            context.clone(),
-        )
-        .await?;
+        let result = if airk_core::tool_names::operation(&tool) == impact::OPERATION {
+            impact::review(backend.as_ref(), arguments, context.clone()).await?
+        } else {
+            call_with_context(
+                backend.as_ref(),
+                tool,
+                arguments,
+                response_mode(mode),
+                context.clone(),
+            )
+            .await?
+        };
         require_envelope(&result)?;
         Ok(result)
     }

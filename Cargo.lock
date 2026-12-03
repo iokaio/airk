@@ -142,6 +142,7 @@ name = "airk-core"
 version = "1.8.213"
 dependencies = [
  "anyhow",
+ "regex",
  "schemars",
  "serde",
  "serde_json",

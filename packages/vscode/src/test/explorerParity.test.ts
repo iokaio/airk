@@ -40,7 +40,7 @@ test('the split command set includes the reviewed lifecycle, Explorer, Workbench
     // Reviewed, checked-in list (plan §8.1, §8.5).
     assert.deepEqual([...contributed].sort(), ['airk.checkAgain', 'airk.downloadService', 'airk.enableNativeExecution', 'airk.explorer.open', 'airk.explorer.search',
         'airk.explorer.showSuggestions', 'airk.feedback', 'airk.httpCredential', 'airk.installationInstructions', 'airk.manageVscodeMcp', 'airk.manageWorkspaceTrust',
-        'airk.management2.agents', 'airk.management2.help', 'airk.management2.indexes', 'airk.management2.jobs', 'airk.management2.open',
+        'airk.management2.agents', 'airk.management2.help', 'airk.management2.impact', 'airk.management2.indexes', 'airk.management2.jobs', 'airk.management2.open',
         'airk.management2.records', 'airk.management2.scoring', 'airk.management2.service', 'airk.management2.workspace', 'airk.openAdmin',
         'airk.reconnectAgents', 'airk.serviceConnect', 'airk.serviceStart', 'airk.setupAgent', 'airk.showExtensionOutput', 'airk.workbench.clearSessions',
         'airk.workbench.focus', 'airk.workbench.newSession', 'airk.workbench.searchSelection', 'airk.workbench2.exportRecords', 'airk.workbench2.open',

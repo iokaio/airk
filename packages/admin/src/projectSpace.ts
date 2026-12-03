@@ -86,6 +86,10 @@ export async function listProjects(check: () => void): Promise<KnownProject[]> {
   throw Error('The project catalog exceeds the browser page limit.');
 }
 
+export function composerIndexes(project: { members: readonly ProjectMember[] }): ProjectMember[] {
+  return project.members.filter(member => member.state === 'catalogued' && member.roots.some(root => !root.missing));
+}
+
 export function projectSelection(
   project: Exclude<ProjectSpace, { state: 'not_found' }>,
   indexes: string[],

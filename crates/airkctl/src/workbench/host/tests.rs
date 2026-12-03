@@ -54,7 +54,7 @@ fn snapshot(
         attachment_budget_bytes: None,
         evidence: vec![EvidenceDraft {
             id: identity(88),
-            origin: origin.clone(),
+            origin: origin.clone().into(),
             lines: None,
             original_text: "fixture packet\r\nRésumé 🔎".into(),
             edit: EvidenceEdit::Original,

@@ -21,6 +21,8 @@ mod split;
 mod combined_reads {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     pub(super) mod management_evidence;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    mod management_impact;
     mod management_runtime;
     #[cfg(windows)]
     mod scope_host;

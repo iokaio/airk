@@ -34,6 +34,13 @@ Omit unselected row bodies and display that the original native payload
 was omitted. A subset carries no fresh verification claim. Full saved-source
 verification receipts are available in the complete original response.
 
+Review exports use the evidence kind. A review row is a changed-file entry
+with its original native read requests and results. The complete capture
+retains the submitted paths or diff, the supplied Git and dirty-buffer
+observations, the effective test-path pattern, candidate labels, refusals and
+the next page offset. Selected exports retain the same observations for the
+selected changed files and disclose omitted rows.
+
 Catalog exports normalize the I3 `CallResult` wrapper to the native page
 payload before rendering. They validate the original scope, namespace,
 revision and cursor chain and require the first request's `after` to be null.

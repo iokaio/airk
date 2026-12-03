@@ -7,6 +7,8 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub mod review;
+
 pub const LINEAGE_CONTRACT_VERSION: u32 = 2;
 pub const MAX_CHANGE_PATH_BYTES: usize = 4096;
 pub const MAX_LINEAGE_RECORDS: usize = 10_000;

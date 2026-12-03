@@ -92,10 +92,56 @@ pub enum EvidenceEdit {
 }
 
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum EvidenceOrigin {
+    Source(QualifiedOrigin),
+    Screen(ScreenEvidenceOrigin),
+}
+
+impl From<QualifiedOrigin> for EvidenceOrigin {
+    fn from(origin: QualifiedOrigin) -> Self {
+        Self::Source(origin)
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenEvidenceOrigin {
+    pub screen_context: ScreenContextOrigin,
+}
+
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenContextOrigin {
+    pub operation: ScreenOperation,
+    pub read_scope_id: Sha256Digest,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenOperation {
+    ReviewChanges,
+    CoveringTests,
+    RelatedCode,
+    SessionMap,
+}
+
+impl ScreenOperation {
+    pub const fn tool(self) -> &'static str {
+        match self {
+            Self::ReviewChanges => crate::changes::review::OPERATION,
+            Self::CoveringTests => "covering_tests",
+            Self::RelatedCode => "related_code",
+            Self::SessionMap => "session_map",
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EvidenceDraft {
     pub id: Incarnation,
-    pub origin: QualifiedOrigin,
+    pub origin: EvidenceOrigin,
     #[serde(deserialize_with = "nullable")]
     #[schemars(required, schema_with = "nullable_schema::<ExcerptLines>")]
     pub lines: Option<ExcerptLines>,
@@ -103,6 +149,32 @@ pub struct EvidenceDraft {
     pub edit: EvidenceEdit,
     pub removed: bool,
     pub pinned: bool,
+}
+
+impl EvidenceDraft {
+    pub fn screen(
+        id: Incarnation,
+        operation: ScreenOperation,
+        read_scope_id: Sha256Digest,
+        original_text: String,
+    ) -> Result<Self> {
+        let item = Self {
+            id,
+            origin: EvidenceOrigin::Screen(ScreenEvidenceOrigin {
+                screen_context: ScreenContextOrigin {
+                    operation,
+                    read_scope_id,
+                },
+            }),
+            lines: None,
+            original_text,
+            edit: EvidenceEdit::Original,
+            removed: false,
+            pinned: false,
+        };
+        validate_evidence_draft(&item)?;
+        Ok(item)
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
@@ -196,10 +268,12 @@ impl TurnRequest {
                 "invalid Workbench attachment item count"
             );
             for item in &parsed.items {
-                validate_origin(&item.origin, item.lines)?;
+                validate_origin(&item.origin, item.lines, Some(self.read_scope_id))?;
                 ensure!(
-                    admitted(&item.origin)
-                        && item.text.len() <= MAX_ITEM_TEXT_BYTES
+                    match &item.origin {
+                        EvidenceOrigin::Source(origin) => admitted(origin),
+                        EvidenceOrigin::Screen(_) => true,
+                    } && item.text.len() <= MAX_ITEM_TEXT_BYTES
                         && secrets::detect(&item.origin, &item.text).is_none(),
                     "invalid Workbench attachment evidence"
                 );
@@ -347,7 +421,7 @@ impl<T: Serialize> Attachment<T> {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AttachmentItem<O = QualifiedOrigin, T = String> {
+struct AttachmentItem<O = EvidenceOrigin, T = String> {
     origin: O,
     #[serde(deserialize_with = "nullable")]
     lines: Option<ExcerptLines>,
@@ -367,7 +441,24 @@ where
     Option::deserialize(deserializer)
 }
 
-fn validate_origin(origin: &QualifiedOrigin, lines: Option<ExcerptLines>) -> Result<()> {
+fn validate_origin(
+    origin: &EvidenceOrigin,
+    lines: Option<ExcerptLines>,
+    scope: Option<Sha256Digest>,
+) -> Result<()> {
+    let origin = match origin {
+        EvidenceOrigin::Source(origin) => origin,
+        EvidenceOrigin::Screen(origin) => {
+            let captured = origin.screen_context.read_scope_id;
+            ensure!(
+                lines.is_none()
+                    && captured.as_bytes() != &[0; 32]
+                    && scope.is_none_or(|scope| scope == captured),
+                "invalid Workbench screen-context scope or locator"
+            );
+            return Ok(());
+        }
+    };
     origin.validate_for(origin.project_ids.is_empty())?;
     ensure!(
         !origin.source_relative_path.chars().any(char::is_control)

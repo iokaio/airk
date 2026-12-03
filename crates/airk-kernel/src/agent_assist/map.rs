@@ -18,9 +18,19 @@ use std::sync::{Arc, Mutex, OnceLock};
 // The map's bounds, parts and wording are settings (decision A14): `map.*` and
 // `hooks.wording.*` in `airk-core/src/agent_assist/settings.rs`.
 
-/// Maps kept in memory, keyed by collection, publication token, focus, the settings digest, the
-/// client cap and the working folder.
-type Key = (String, String, MapFocus, String, usize, String);
+/// A map is reusable only for the same backing collection and admitted source scope.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Key {
+    root: std::path::PathBuf,
+    data_root: std::path::PathBuf,
+    collection: String,
+    publication: String,
+    scope: Option<airk_core::identity::Sha256Digest>,
+    focus: MapFocus,
+    settings: String,
+    cap: Option<usize>,
+    folder: String,
+}
 
 fn cache() -> &'static Mutex<BTreeMap<Key, Arc<SessionMap>>> {
     static CACHE: OnceLock<Mutex<BTreeMap<Key, Arc<SessionMap>>>> = OnceLock::new();
@@ -45,14 +55,17 @@ impl Kernel {
         let token = serde_json::to_string(&read.token()?)?;
         let resolved = resolved();
         let folder = folder.trim_matches('/').to_owned();
-        let key = (
-            self.collection.clone(),
-            token.clone(),
+        let key = Key {
+            root: self.root.clone(),
+            data_root: self.data_root.clone(),
+            collection: self.collection.clone(),
+            publication: token.clone(),
+            scope: read.read_scope_fingerprint(),
             focus,
-            resolved.digest.clone(),
-            cap.unwrap_or(0),
-            folder.clone(),
-        );
+            settings: resolved.digest.clone(),
+            cap,
+            folder: folder.clone(),
+        };
         if let Some(found) = cache()
             .lock()
             .ok()

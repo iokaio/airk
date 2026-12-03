@@ -39,7 +39,8 @@ const prose = role.split(/\r?\n/).find(line => line.startsWith('3. Save the reco
 test('browser Workbench retains search through explicit indexing, opens the indexed cell, and curates locally', {
   skip: browserAvailable ? false : 'Edge is unavailable.',
 }, async t => {
-  let indexed = false;
+  let indexed = false, impactRevision = revision, crossedImpact = false;
+  let heldImpact;
   const path = '/admin/spaces/' + project + '/workbench/search';
   const calls = [];
   const rowId = '1:/agent_evidence/members/0/locations/0';
@@ -61,9 +62,51 @@ test('browser Workbench retains search through explicit indexing, opens the inde
     const request = JSON.parse(Buffer.concat(chunks).toString());
     const operation = req.url.split('/').at(-1);
     calls.push({ operation, request, url: req.url, csrf: req.headers['x-airk-csrf'], cookie: req.headers.cookie, origin: req.headers.origin, requestHeader: req.headers['x-airk-request'], authorization: req.headers.authorization });
+    if (request.method?.tools_call?.tool === 'review_changes' && heldImpact) {
+      const held = heldImpact;
+      heldImpact = undefined;
+      held.started.resolve();
+      await held.release.promise;
+    }
+    const ok = result => res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end(envelope(operation, result));
+    const ownerGeneration = 'af'.repeat(16);
+    if (operation === 'workbench.capabilities') return ok({
+      status: 'capabilities', owner_generation: ownerGeneration,
+      clients: [{ adapter_id: 'fixture-client', adapter_version: '1.1', available: true,
+        executable: 'C:\\Fixture\\client.exe', destination: 'fixture client', edit_modes: ['ask_before_editing'], billing: 'unknown' }],
+    });
+    if (operation === 'workbench.prepare_turn') {
+      const decision = request.draft.evidence.filter(item => !item.removed && item.origin.screen_context);
+      const ids = decision.map(item => item.id);
+      return ok({
+        owner_generation: ownerGeneration, click_id: 'bf'.repeat(16),
+        binding: { adapter_id: 'fixture-client', adapter_version: '1.1', destination: 'fixture client',
+          working_directory: request.working_directory, intended_write_folder: request.working_directory,
+          turn_kind: 'work', effective_edit_mode: 'ask_before_editing' },
+        outcome: { status: 'ready', receipt: { packet_id: 'cf'.repeat(16), packet_sha256: 'ab'.repeat(32),
+          draft_revision: request.viewed_revision, context_enabled: true, destination: 'fixture client',
+          included_item_ids: ids, attachment_bytes: 350, attachment_budget_bytes: 4096,
+          omissions: request.draft.evidence.filter(item => !ids.includes(item.id)).map(item => ({
+            item_id: item.id, reason: item.removed ? 'user_removed' : 'budget', secret_rule: null,
+          })),
+        } },
+      });
+    }
     const data = operation === 'workbench.result.export'
       ? { document: request.selection.mode === 'complete' ? completeExport : selectedExport }
-      : respond(operation, request, indexed);
+      : operation === 'project.describe' && impactRevision !== revision
+        ? describe([indexes[1]], { name: 'Refreshed Impact scope', catalog_revision: impactRevision })
+        : operation === 'workbench.scope'
+          ? { identity: 'fe'.repeat(32), index_ids: request.index_ids, project_ids: request.project_ids,
+            selection: { owner: 'admin', catalog_revision: request.expected_catalog_revision, scope_identity: scopeIdentity } }
+        : request.method?.tools_call?.tool === 'review_changes'
+          ? { status: 'tool_result', result: { isError: false, structuredContent: {
+            files: [{ path: 'src/probe.rs', reads: [{ response: { isError: false, structuredContent: {
+              scope_observation: { selection: { owner: 'admin', catalog_revision: revision, scope_identity: scopeIdentity },
+                members: [{ index_id: crossedImpact ? indexes[1].id : request.selection.index_ids[0], memberships: [{ project_id: project }] }] },
+            } } }] }], total: 1,
+          } } }
+          : respond(operation, request, indexed);
     res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end(envelope(operation, data));
   });
   server.listen(0, '127.0.0.1');
@@ -210,6 +253,101 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   assert.deepEqual(narrowed.map(call => call.request.selection.index_ids), [[indexes[1].id]]);
   assert.ok(narrowed.every(call => call.request.selection.expected_catalog_revision === revision));
   assert.ok(narrowed.every(call => call.request.selection.project_ids[0] === project));
+
+  await click('Evidence');
+  await click('Impact and agent facts');
+  const impact = 'document.querySelector(\x27[aria-label="Workbench impact and agent facts"]\x27)';
+  await browser.observed(impact + '?.textContent.includes("Browser Admin cannot observe Git staging")');
+  await browser.evaluate('{const select=' + impact + '.querySelectorAll("select")[1];select.value='
+    + JSON.stringify(indexes[0].id) + ';select.dispatchEvent(new Event("change",{bubbles:true}));}');
+  await browser.evaluate('{const input=' + impact + '.querySelector("textarea");input.value="src/probe.rs";input.dispatchEvent(new Event("input",{bubbles:true}));}');
+  await browser.observed('!' + impact + '.querySelector("button").disabled');
+  await browser.evaluate(impact + '.querySelector("button").click()');
+  await browser.observed(impact + '?.textContent.includes("Original requests and complete native results")');
+  const review = calls.at(-1);
+  assert.equal(review.operation, 'search.call');
+  assert.deepEqual(review.request.method.tools_call, {
+    tool: 'review_changes', arguments: { view: 'changes', input: { format: 'paths', text: 'src/probe.rs', change: 'modified' } },
+    selection: 'admin', response_mode: 'full', usage_client: 'unknown',
+  });
+  assert.deepEqual(review.request.selection.index_ids, [indexes[0].id]);
+  assert.deepEqual(review.request.selection.project_ids, [project]);
+  assert.equal(review.request.selection.expected_catalog_revision, revision);
+
+  await click('Add current result to context');
+  await browser.observed(impact + '?.textContent.includes("Added to outgoing context.")');
+  assert.equal(calls.some(call => call.operation === 'workbench.prepare_turn' || call.operation === 'workbench.admission.claim'), false);
+  const projectLink = label => browser.evaluate('{const anchor=[...document.querySelectorAll("header nav a")]'
+    + '.find(a=>a.textContent.trim()===' + JSON.stringify(label) + ');history.pushState(null,"",anchor.pathname);'
+    + 'dispatchEvent(new PopStateEvent("popstate"));}');
+  await projectLink('Agent chat');
+
+  const contextRow = '[...(document.querySelector("#wb-context-title")?.parentElement.querySelectorAll("details") ?? [])]'
+    + '.find(row=>row.querySelector("summary").textContent.includes("Changed-file review"))';
+  await browser.observed(contextRow + '?.querySelector("summary").textContent.includes("Changed-file review")');
+  await browser.evaluate(contextRow + '.querySelector("summary").click()');
+  await browser.observed(contextRow + '?.textContent.includes("From this screen")');
+  await click('Choose or refresh clients');
+  await browser.observed('document.querySelector(".wb-compose select")?.value === "fixture-client"');
+  await browser.evaluate('{const field=document.querySelector(".wb-compose-controls textarea");'
+    + 'field.value="Inspect the review.";field.dispatchEvent(new Event("input",{bubbles:true}));}');
+  await click('Preview outgoing turn');
+  const included = "document.querySelector('.wb-compose-preview [aria-label=\"Included context\"]')";
+  await browser.observed(included + '?.textContent.includes("From this screen")');
+  assert.match(await browser.evaluate(included + '.textContent'), /Changed-file review/);
+  assert.equal(await browser.evaluate(included + '.children.length'), 1);
+  assert.deepEqual(await browser.evaluate('[...' + included + '.querySelectorAll("code")].map(code=>code.textContent)'),
+    ['review_changes', scopeIdentity]);
+  assert.equal(calls.filter(call => call.operation === 'workbench.prepare_turn').length, 1);
+  await click('Trim excerpt');
+  await browser.observed(contextRow + '.querySelector("textarea")');
+  await browser.evaluate(contextRow + '.querySelector("textarea").setSelectionRange(0,1)');
+  await click('Keep selected text');
+  await browser.observed(contextRow + '?.querySelector("summary").textContent.includes("Trimmed")');
+  await click('Remove item');
+  await browser.observed(contextRow + '?.querySelector("summary").textContent.includes("Removed")');
+  assert.equal(await browser.evaluate(included + ' === null'), true);
+  assert.equal(calls.filter(call => call.operation === 'workbench.prepare_turn').length, 1);
+  assert.equal(calls.some(call => call.operation === 'workbench.admission.claim'), false);
+  await projectLink('Search');
+  await browser.observed('document.querySelector(".wb-activities")?.textContent.includes("Run activity")');
+
+  await click('Run activity');
+  await browser.observed(impact + '?.querySelector("h2").textContent === "Run activity"');
+  assert.equal(await browser.evaluate(impact + '.querySelector("select").value'), 'trail');
+  assert.equal(await browser.evaluate(impact + '.querySelector("details") === null'), true);
+  await click('Evidence');
+  await browser.observed(impact + '?.textContent.includes("Browser Admin cannot observe Git staging")');
+  assert.equal(await browser.evaluate(impact + '.querySelectorAll("select")[1].value'), '');
+  const selectImpactIndex = () => browser.evaluate('{const select=' + impact + '.querySelectorAll("select")[1];select.value='
+    + JSON.stringify(indexes[0].id) + ';select.dispatchEvent(new Event("change",{bubbles:true}));}');
+  const enterImpactPath = () => browser.evaluate('{const input=' + impact + '.querySelector("textarea");input.value="src/probe.rs";input.dispatchEvent(new Event("input",{bubbles:true}));}');
+  await selectImpactIndex();
+  await enterImpactPath();
+  crossedImpact = true;
+  await browser.evaluate(impact + '.querySelector("button").click()');
+  await browser.observed(impact + '?.textContent.includes("review result did not match")');
+  assert.equal(await browser.evaluate(impact + '.querySelector("details") === null'), true);
+  crossedImpact = false;
+
+  await browser.evaluate('window.impactReadsSettled=0;const originalImpactFetch=window.fetch;window.fetch=async (...args)=>{'
+    + 'const reply=await originalImpactFetch(...args);if(String(args[0]).endsWith("search.call")'
+    + '&&JSON.parse(args[1].body).method.tools_call.tool==="review_changes"){await reply.clone().text();window.impactReadsSettled++;}return reply;};');
+  const held = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+  heldImpact = held;
+  t.after(() => held.release.resolve());
+  await browser.evaluate(impact + '.querySelector("button").click()');
+  await Promise.race([held.started.promise, once(server, 'error', { signal: AbortSignal.timeout(5000) })]);
+  impactRevision++;
+  await click('Refresh project');
+  await browser.observed('document.querySelector(".wb-project-coverage h2")?.textContent === "Refreshed Impact scope" && !' + impact);
+  held.release.resolve();
+  await click('Impact and agent facts');
+  await browser.observed('window.impactReadsSettled === 1 && ' + impact + '?.querySelector("textarea")');
+  assert.equal(await browser.evaluate(impact + '.querySelector("textarea").value'), '');
+  assert.equal(await browser.evaluate(impact + '.querySelectorAll("select")[1].value'), '');
+  assert.equal(await browser.evaluate(impact + '.querySelector("button").disabled'), true);
+  assert.equal(await browser.evaluate(impact + '.querySelector("details") === null'), true);
 });
 
 test('Evidence drops captures, cursors and late pages when its index or bookmark changes', {
@@ -644,9 +782,9 @@ test('browser composer starts on Send, answers a permission on click and stops i
         destination: 'fixture client', edit_modes: ['ask_before_editing', 'read_only'], billing: 'unknown' },
       { adapter_id: 'missing-client', available: false, edit_modes: ['automatic'] },
     ] });
-    if (operation === 'workbench.scope') return ok({ identity: scopeIdentity,
+    if (operation === 'workbench.scope') return ok({ identity: 'fe'.repeat(32),
       project_ids: [project], index_ids: indexes.slice(0, 2).map(index => index.id),
-      selection: { catalog_revision: revision } });
+      selection: { owner: 'admin', scope_identity: scopeIdentity, catalog_revision: revision } });
     if (operation === 'workbench.prepare_turn') {
       prepared = request;
       const oversized = request.draft.evidence.find(row => row.pinned && row.edit?.replace?.length > 4096);
@@ -752,6 +890,8 @@ test('browser composer starts on Send, answers a permission on click and stops i
     picker.value='Search';picker.dispatchEvent(new Event('change',{bubbles:true}));}`);
   await press('Preview outgoing turn');
   await browser.observed('document.querySelector(".wb-compose-preview")?.textContent.includes("Outgoing instructions")');
+  assert.match(await browser.evaluate('document.querySelector(".wb-compose-preview ul[aria-label]").textContent'),
+    /Indexed source/);
   assert.ok(prepared.draft.skill.text.startsWith(base));
   assert.ok(prepared.draft.skill.text.includes(skill));
   await browser.evaluate(`document.querySelector('[data-help-action="base-instruction"]').click()`);

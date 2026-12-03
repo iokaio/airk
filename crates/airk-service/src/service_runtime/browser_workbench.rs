@@ -865,7 +865,14 @@ impl Helper {
                 .evidence
                 .iter()
                 .filter(|row| !row.removed)
-                .any(|row| !origin_allowed(&scope.resolved, &row.origin))
+                .any(|row| match &row.origin {
+                    airk_core::workbench_packet::EvidenceOrigin::Source(origin) => {
+                        !origin_allowed(&scope.resolved, origin)
+                    }
+                    airk_core::workbench_packet::EvidenceOrigin::Screen(origin) => {
+                        origin.screen_context.read_scope_id != scope.reference.scope_identity
+                    }
+                })
         {
             return Err(SHIFTED);
         }

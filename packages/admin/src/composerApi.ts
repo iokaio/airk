@@ -80,7 +80,16 @@ function turnObservation(value: unknown, address: BrowserTurnAddress): TurnObser
 
 export function composerApi(project: string, invoke: ComposerCall) {
   const operation = async (op: ComposerOperation, request: Request) => browserResult(await invoke(project, op, request));
+  async function scopeIdentity(selection: WindowScopeSelection): Promise<string> {
+    const scope = fields(await operation('workbench.scope', selection));
+    const observed = fields(scope.selection);
+    if (!digest(scope.identity) || observed.owner !== 'admin' || !digest(observed.scope_identity)
+        || !matches(scope.project_ids, selection.project_ids) || !matches(scope.index_ids, selection.index_ids)
+        || observed.catalog_revision !== selection.expected_catalog_revision) throw invalid();
+    return observed.scope_identity;
+  }
   return {
+    scopeIdentity,
     async capabilities() {
       const result = await invoke(project, 'workbench.capabilities', {});
       if (result.kind === 'failed' && result.envelope.error.code === 'workbench_helper_unavailable') return null;
@@ -96,12 +105,10 @@ export function composerApi(project: string, invoke: ComposerCall) {
     async prepare(selection: WindowScopeSelection, conversation: string, revision: string, client: ComposerClient,
         folder: string, edit: EditMode, owner: string,
         input: { prompt: string; context: boolean; evidence: EvidenceDraft[]; skill?: VisibleSkill | null }, check: () => void) {
-      const scope = fields(await operation('workbench.scope', selection));
+      const readScope = await scopeIdentity(selection);
       check();
-      if (!digest(scope.identity) || !matches(scope.project_ids, selection.project_ids) || !matches(scope.index_ids, selection.index_ids)
-          || fields(scope.selection).catalog_revision !== selection.expected_catalog_revision) throw invalid();
       const draft: TurnDraft = {
-        revision, read_scope_id: scope.identity, destination: client.destination, prompt: input.prompt,
+        revision, read_scope_id: readScope, destination: client.destination, prompt: input.prompt,
         history: [], skill: input.skill ?? null, attachment_budget_bytes: null,
         context_enabled: input.context, evidence: input.context ? input.evidence : [],
       };

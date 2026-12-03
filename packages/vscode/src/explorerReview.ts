@@ -49,7 +49,7 @@ export async function changedPaths(root: string): Promise<{ git: ChangesReview['
                 const old = change.originalUri?.fsPath;
                 const originalPath = old && inside(root, old) ? path.relative(root, old).split(path.sep).join('/') : undefined;
                 seen.set(key, { ...(prior ?? { path: relative, file, change: kind(change.status), staged }),
-                    workingTree: prior?.workingTree || !staged, ...(originalPath ? { originalPath } : {}) });
+                    staged: prior?.staged || staged, workingTree: prior?.workingTree || !staged, ...(originalPath ? { originalPath } : {}) });
             }
         }
     }

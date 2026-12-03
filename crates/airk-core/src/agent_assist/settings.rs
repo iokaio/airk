@@ -38,6 +38,7 @@ pub enum Limit {
     Float(f64, f64),
     OneOf(&'static [&'static str]),
     Text(usize),
+    ReviewPattern,
     /// At most this many words, each at most the second figure in bytes.
     Words(usize, usize),
 }
@@ -111,6 +112,9 @@ impl SettingValue for String {
                 Ok(text.to_owned())
             }
             Limit::Text(max) => Err(format!("at most {max} bytes, no control characters")),
+            Limit::ReviewPattern => crate::changes::review::test_pattern(text)
+                .map(|_| text.to_owned())
+                .map_err(|error| error.to_string()),
             _ => Err("internal limit".into()),
         }
     }
@@ -435,6 +439,9 @@ settings! {
     tools_map_enabled: bool = false, "tools.map.enabled", "Workbench", Limit::Flag, true, "Enable the on-demand session map.";
     tools_covering_tests_enabled: bool = false, "tools.coveringTests.enabled", "Workbench", Limit::Flag, true, "Enable on-demand covering tests.";
     tools_related_enabled: bool = false, "tools.related.enabled", "Workbench", Limit::Flag, true, "Enable on-demand related locations.";
+    // Review captures its effective pattern separately from the retrieval settings stamp.
+    #[serde(skip)]
+    workbench_review_test_path_pattern: String = crate::changes::review::DEFAULT_TEST_PATTERN.to_owned(), "workbench.review.testPathPattern", "Workbench", Limit::ReviewPattern, true, "Classify changed paths as test candidates using a bounded Rust regular expression.";
     workbench_records_activity_capture: String = "outline".to_owned(), "workbench.records.activity.capture", "Workbench", Limit::OneOf(WORKBENCH_CAPTURES), true, "Capture level for activity records.";
     workbench_records_conversation_capture: String = "outline".to_owned(), "workbench.records.conversation.capture", "Workbench", Limit::OneOf(WORKBENCH_CAPTURES), true, "Capture level for conversation records.";
     workbench_records_conversation_retention: String = "days_90".to_owned(), "workbench.records.conversation.retention", "Workbench", Limit::OneOf(WORKBENCH_RETENTIONS), true, "Retention for conversation records.";
@@ -994,6 +1001,14 @@ impl Parsed {
                         None,
                     ),
                     Limit::Text(max) => ("text", None, None, Vec::new(), Some(max as u64), None),
+                    Limit::ReviewPattern => (
+                        "text",
+                        None,
+                        None,
+                        Vec::new(),
+                        Some(crate::changes::review::PATTERN_MAX_BYTES as u64),
+                        None,
+                    ),
                     Limit::Words(items, len) => (
                         "words",
                         None,
@@ -1525,6 +1540,42 @@ mod tests {
             store.fresh_workbench_child_policy(),
             Err("workbench_settings_unavailable")
         );
+    }
+
+    #[test]
+    fn workbench_settings_impact_pattern_refusal_preserves_revision_and_retrieval_digest() {
+        let (store, dir) = temp_store("workbench-review", None);
+        let before = store.document("");
+        let mut change = SettingsApply {
+            expected_revision: before.revision.clone(),
+            section: String::new(),
+            changes: vec![SettingChange {
+                key: "workbench.review.testPathPattern".into(),
+                value: Some(Value::from("[")),
+            }],
+            restore_all: false,
+            remove_section: false,
+        };
+        assert_eq!(
+            store.apply_owner(&change).unwrap_err().0,
+            "settings_invalid_value"
+        );
+        assert_eq!(store.document("").revision, before.revision);
+        change.changes[0].value = Some(Value::from(r"_spec\.ts$"));
+        assert_eq!(
+            store.apply(&change).unwrap_err().0,
+            "settings_owner_required"
+        );
+        let accepted = store.apply_owner(&change).unwrap();
+        assert_ne!(accepted.revision, before.revision);
+        assert_eq!(accepted.digest, before.digest);
+        let stored = accepted
+            .entries
+            .iter()
+            .find(|entry| entry.key == change.changes[0].key)
+            .unwrap();
+        assert_eq!(stored.value, serde_json::json!(r"_spec\.ts$"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -436,6 +436,11 @@ fn rows(body: &Value, kind: ExportKind, page: usize) -> Result<Vec<ExportRow>> {
             }
         }
         ExportKind::Evidence => {
+            if body["schema"] == crate::changes::review::RESULT_SCHEMA {
+                let files = body["files"].as_array().context("invalid review rows")?;
+                append_rows(&mut out, page, "/files", files)?;
+                return Ok(out);
+            }
             for field in ["hits", "results", "facts", "spans"] {
                 if let Some(values) = body[field].as_array() {
                     append_rows(&mut out, page, &format!("/{field}"), values)?;
@@ -648,6 +653,25 @@ fn observations(body: &Value, refusal: Option<Cow<'_, Value>>) -> Value {
             .collect()
     }
     let mut data = fields(body);
+    if body["schema"] == crate::changes::review::RESULT_SCHEMA {
+        let review_fields = [
+            "input_source",
+            "dirty_buffers",
+            "candidate_basis",
+            "tests_executed",
+            "test_path_pattern",
+            "view",
+            "offset",
+            "total",
+            "next_offset",
+            "read_errors",
+        ];
+        data.extend(
+            review_fields
+                .into_iter()
+                .filter_map(|key| body.get(key).map(|value| (key.into(), value.clone()))),
+        );
+    }
     for key in ["result", "page"] {
         if let Some(inner) = body.get(key).filter(|value| value.is_object()) {
             let value = fields(inner);

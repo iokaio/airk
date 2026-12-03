@@ -128,6 +128,42 @@ test('Workbench 2 commands open the editor panel and carry the selected query th
     owned.dispose();
 });
 
+test('the Evidence desk relays only the fixed Impact management command', async () => {
+    const f = vscodeFixture(), { api } = loadWithVscode(f.stub);
+    const owned = api.registerWorkbenchVscode(f.context, f.host, { session: f.session }, { appendLine() {} });
+    try {
+        await f.commands.get('airk.workbench2.open')!();
+        assert.match(f.panels[0].webview.html, /id="openImpact"/);
+        f.send({ type: 'impact.open', command: 'foreign.command' });
+        assert.ok(!f.posted.some(message => message.command));
+        f.send({ type: 'impact.open' });
+        await until(() => f.posted.some(message => message.command === 'airk.management2.impact'), 'impact command was not routed');
+        assert.deepEqual(f.posted.filter(message => message.command), [{ command: 'airk.management2.impact', args: [] }]);
+        assert.equal(f.invocations.length, 0);
+    } finally { owned.dispose(); }
+});
+
+test('the editor drafts, inspects, trims and removes scoped screen context without preparing or starting an agent', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    Object.assign(f.stub.workspace, { isTrusted: true });
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { host: f.host, session: f.session, output: { appendLine() {} } });
+    try {
+        const scope = f.host.windowScope.retryScope().scope_identity;
+        await assert.rejects(panel.addScreenEvidence({ operation: 'session_map', read_scope_id: 'ff'.repeat(32) },
+            'stale scope', 'Session map'), /scope changed/);
+        const origin = { operation: 'session_map', read_scope_id: scope };
+        await panel.addScreenEvidence(origin, 'é\r\nmap', 'Session map');
+        const [item] = panel.snapshot().composer.items;
+        assert.deepEqual(item.origin, { screen_context: origin });
+        assert.match(f.panels[0].webview.html, /From this screen/);
+        f.send({ type: 'composer.item', id: item.id, action: 'trim', start: 4, end: 7 });
+        await until(() => panel.snapshot().composer.items[0].text === 'map', 'screen trim did not update');
+        f.send({ type: 'composer.item', id: item.id, action: 'remove' });
+        await until(() => panel.snapshot().composer.items[0].removed, 'screen removal did not update');
+        assert.deepEqual(f.invocations, []);
+    } finally { panel.dispose(); }
+});
+
 test('the editor copies or saves the exact native export for the chosen retained rows', async () => {
     const pages = [{ request: { argument: 'payout' }, response: { continuation: 'opaque' } }];
     const id = '1:/result/records/0';

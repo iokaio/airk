@@ -8,6 +8,7 @@ import { WorkbenchOwnerClient, WorkbenchOwnerError } from '../airkctl/workbenchO
 import { AirkctlToolSession } from '../airkctl/tools';
 import { citationRead, defaultCodeSearch, type EvidenceRequest } from './evidenceReads';
 import { readEditorEvidence, WorkbenchEvidenceController } from './evidencePanel';
+import { IMPACT_COMMAND } from '../management/impact/impact';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { originArgs } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
@@ -72,6 +73,22 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (query) this.state = withQuery(this.state, query);
         this.send();
         if (query) await this.search(query);
+    }
+
+    async addScreenEvidence(origin: import('../generated/i2').ScreenContextOrigin, text: string, label: string): Promise<void> {
+        const current = () => vscode.workspace.isTrusted
+            && record(this.deps.host.windowScope.retryScope()).scope_identity === origin.read_scope_id;
+        if (!current()) throw new Error('The window scope changed. Read the screen again before attaching its result.');
+        if (Buffer.byteLength(text, 'utf8') > 65536) throw new Error('Narrow the read to fit the evidence item limit.');
+        await this.open();
+        if (!current()) throw new Error('The window scope changed before the result was attached.');
+        const items = this.state.composer.items;
+        if (items.length >= 128) throw new Error('Remove an item before adding more context.');
+        const id = randomBytes(16).toString('hex');
+        const item: ContextDraft = { id, nativeId: id, label, origin: { screen_context: origin }, lines: null,
+            originalText: text, text, edit: 'original', removed: false, pinned: false, truncated: false,
+            revision: origin.read_scope_id };
+        this.composer({ items: [...items, item] });
     }
 
     async openFeedback(): Promise<void> {
@@ -267,6 +284,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             await vscode.commands.executeCommand('airk.explorer.open', 'help?focus=workbench-open-help');
             return;
         }
+        if (message.type === 'impact.open') {
+            await vscode.commands.executeCommand(IMPACT_COMMAND);
+            return;
+        }
         if (message.type === 'search') { await this.search(message.query); return; }
         if (message.type === 'evidence.read' || message.type === 'evidence.check' || message.type === 'evidence.next') {
             await this.evidenceTools.run(message);
@@ -318,7 +339,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.composer({ prompt: `Propose options for ${query}. Use only the selected context.` }); return;
         }
         if (message.type === 'composer.useDraft') {
-            const labels = includedContextItems(this.state.composer).map(item => `${item.origin.source_relative_path}:${item.lines?.first ?? 1}`);
+            const labels = includedContextItems(this.state.composer).map(item => 'screen_context' in item.origin
+                ? item.label : item.origin.source_relative_path + ':' + (item.lines?.first ?? 1));
             if (!labels.length) { this.composer({ previewError: 'Preview and include context before using it in a draft.' }); return; }
             this.composer({ prompt: `Use the selected evidence in a draft for: ${labels.join(', ')}` }); return;
         }
@@ -361,7 +383,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         let item = this.state.composer.items.find(value => value.id === id);
         if (!item) {
             const observed = await this.readContextText(result);
-            item = { id, nativeId: randomBytes(16).toString('hex'), resultGeneration: result.generation, resultIndexId: result.indexId, resultPublication: result.origin.publication.token, label: result.name, origin: result.origin,
+            item = { id, nativeId: randomBytes(16).toString('hex'), label: result.name, origin: result.origin,
                 lines: { first: result.startLine, last: result.endLine }, originalText: observed.text,
                 text: observed.text, edit: 'original', removed: false, pinned: pin, truncated: observed.truncated || result.truncated, revision: result.origin.publication.token };
         } else {

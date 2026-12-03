@@ -113,7 +113,7 @@ fn prepare(draft: &TurnDraft, viewed_revision: Incarnation, packet_id: Incarnati
         omissions: Vec::new(),
     };
     if draft.context_enabled {
-        selected = match select(&draft.evidence, cap) {
+        selected = match select(&draft.evidence, cap, draft.read_scope_id) {
             Ok(value) => value,
             Err(SelectionError::InvalidDraft) => return refusal(BlockReason::InvalidDraft),
             Err(SelectionError::OversizedPins {
@@ -162,6 +162,7 @@ fn prepare(draft: &TurnDraft, viewed_revision: Incarnation, packet_id: Incarnati
 fn select(
     items: &[EvidenceDraft],
     cap: u32,
+    scope: Sha256Digest,
 ) -> std::result::Result<EvidenceSelection, SelectionError> {
     let mut candidates = Vec::new();
     let mut omissions = vec![None; items.len()];
@@ -177,7 +178,7 @@ fn select(
             omissions[index] = Some(omission(item.id, OmissionReason::UserRemoved, None));
             continue;
         }
-        let evidence = material(item).map_err(|_| SelectionError::InvalidDraft)?;
+        let evidence = material(item, Some(scope)).map_err(|_| SelectionError::InvalidDraft)?;
         if let Some(rule) = secrets::detect(evidence.origin, evidence.text) {
             omissions[index] = Some(omission(
                 item.id,
@@ -244,11 +245,14 @@ fn select(
 /// Check a candidate with the same origin, byte and trim rules as packet preparation.
 pub fn validate_evidence_draft(item: &EvidenceDraft) -> Result<()> {
     ensure!(nonzero(item.id), "evidence item identity is missing");
-    material(item).map(|_| ())
+    material(item, None).map(|_| ())
 }
 
-fn material(item: &EvidenceDraft) -> Result<AttachmentItem<&QualifiedOrigin, &str>> {
-    validate_origin(&item.origin, item.lines)?;
+fn material(
+    item: &EvidenceDraft,
+    scope: Option<Sha256Digest>,
+) -> Result<AttachmentItem<&EvidenceOrigin, &str>> {
+    validate_origin(&item.origin, item.lines, scope)?;
     let original = &item.original_text;
     ensure!(
         original.len() <= MAX_ITEM_TEXT_BYTES,

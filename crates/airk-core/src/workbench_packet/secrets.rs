@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Conservative, bounded tests over the bytes that an evidence item would disclose.
 
-use super::{QualifiedOrigin, SecretRule};
+use super::{EvidenceOrigin, SecretRule};
 
 const SENSITIVE_NAMES: &[&str] = &[".env", ".netrc", ".npmrc", "id_rsa", "id_ed25519"];
 const KEYS: &[&str] = &[
@@ -40,7 +40,10 @@ const PREFIXES: &[&str] = &[
     "akia",
 ];
 
-pub(super) fn detect(origin: &QualifiedOrigin, text: &str) -> Option<SecretRule> {
+pub(super) fn detect(origin: &EvidenceOrigin, text: &str) -> Option<SecretRule> {
+    let EvidenceOrigin::Source(origin) = origin else {
+        return detect_secret_text(text);
+    };
     let path = origin.source_relative_path.to_ascii_lowercase();
     let filename = path.rsplit('/').next().unwrap_or_default();
     if SENSITIVE_NAMES.contains(&filename)

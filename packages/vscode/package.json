@@ -52,6 +52,10 @@
     "out/workbench/contracts.js",
     "out/workbench/model.js",
     "out/workbench/webview.js",
+    "out/workbench/evidencePanel.js",
+    "out/workbench/evidenceReads.js",
+    "out/workbench/evidenceWebview.js",
+    "out/workbench/export.js",
     "out/management/index.js",
     "out/management/panel.js",
     "out/management/contracts.js",
@@ -59,6 +63,7 @@
     "out/management/webview.js",
     "out/management/serviceWebview.js",
     "out/management/serviceRequestPage.js",
+    "out/management/impact/impact.js",
     "out/airkctl/**/*.js",
     "out/*.css",
     "images/*.png",
@@ -380,6 +385,10 @@
       {
         "command": "airk.management2.open",
         "title": "AIRK: Open Management (v2)"
+      },
+      {
+        "command": "airk.management2.impact",
+        "title": "AIRK: Review Changes and Agent Facts (v2)"
       },
       {
         "command": "airk.management2.indexes",

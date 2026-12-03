@@ -9,7 +9,7 @@ import { callProject } from './api';
 import { ComposerContext } from './ComposerContext';
 import { composerApi, type ComposerClient } from './composerApi';
 import { appendEvent, emptyTranscript, streamTurn } from './composeEvents';
-import { projectSelection } from './projectSpace';
+import { composerIndexes, projectSelection } from './projectSpace';
 
 const MODE_LABELS: Record<EditMode, string> = {
   ask_before_editing: 'Ask before editing',
@@ -30,11 +30,12 @@ function workbenchRefusal(code: string): string {
 
 function Preview(props: { value: BrowserPreview; client: ComposerClient; items: ContextItem[]; prompt: string; instruction: VisibleSkill | null }): JSX.Element {
   const { outcome, binding } = props.value;
-  const names = new Map(props.items.map(item => [item.evidence.id, item.title]));
+  const items = new Map(props.items.map(item => [item.evidence.id, item]));
+  const included = outcome.status === 'ready' ? outcome.receipt.included_item_ids : [];
   const omissions: Omission[] = outcome.status === 'ready' ? outcome.receipt.omissions : outcome.omissions;
   const omitted = (item: Omission) => item.reason === 'secret_redaction'
     ? 'Sensitive content · ' + (item.secret_rule ?? 'redacted').replaceAll('_', ' ')
-    : (names.get(item.item_id) ?? 'Context item') + (item.reason === 'budget' ? ' · Outside the attachment budget' : ' · Removed');
+    : (items.get(item.item_id)?.title ?? 'Context item') + (item.reason === 'budget' ? ' · Outside the attachment budget' : ' · Removed');
   return <section class="panel wb-compose-preview" aria-label="Outgoing preview">
     <h2>Outgoing preview</h2>
     <dl>
@@ -58,6 +59,20 @@ function Preview(props: { value: BrowserPreview; client: ComposerClient; items: 
     {outcome.status === 'blocked' ? <p role="alert">{outcome.reason === 'oversized_pins'
       ? 'Pinned items exceed the attachment budget. Trim or unpin an item to prepare again.'
       : 'The helper blocked this preview · ' + outcome.reason.replaceAll('_', ' ')}</p> : null}
+    {included.length ? <><h3>Included context</h3><ul aria-label="Included context">{included.map(id => {
+      const item = items.get(id);
+      const origin = item?.evidence.origin;
+      return <li key={id}>
+        <strong>{item?.title ?? 'Context item'}</strong>
+        {origin ? 'screen_context' in origin ? <>
+          {' · From this screen · '}<code>{origin.screen_context.operation}</code>
+          {' · Scope '}<code>{origin.screen_context.read_scope_id}</code>
+        </> : <>
+          {' · Indexed source · '}<code>{origin.source_relative_path}</code>
+          {' · Publication '}<code>{origin.publication.token}</code>
+        </> : null}
+      </li>;
+    })}</ul></> : null}
     {omissions.length ? <><h3>Omissions</h3><ul>{omissions.map(item =>
       <li key={item.item_id}>{omitted(item)}</li>)}</ul></> : null}
   </section>;
@@ -74,7 +89,7 @@ export function BrowserComposer(props: {
   const selectedActivity = activityInstructions.find(row => row.name === activity);
   const instruction = visibleInstruction(includeBase, selectedActivity);
   const [context, setContext] = useState(true);
-  const indexes = project.members.filter(member => member.state === 'catalogued' && member.roots.some(root => !root.missing));
+  const indexes = composerIndexes(project);
   const folders = [...new Set(indexes.flatMap(index => index.roots.filter(root => !root.missing).map(root => root.path)))];
   const [folder, setFolder] = useState(folders[0] ?? '');
   const [helper, setHelper] = useState<Awaited<ReturnType<ReturnType<typeof composerApi>['capabilities']>>>();
