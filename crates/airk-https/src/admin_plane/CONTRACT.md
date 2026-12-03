@@ -61,6 +61,34 @@ The browser cannot enter that private slot or use it as admission.
 [I3 admission proposal](../../../airk-endpoint/src/admin_contract/CONTRACT.md#proposed-local-trust-under-decision-20)
 · [Design and deletion inventory](../../../../docs/Workbench-v2/local-trust.md)
 
+### Browser permission answers under decision 24
+
+The user accepts that a same-account program, including the agent, can
+submit a browser permission answer. Apply the normal project-scoped I3
+POST admission with the exact Host and Origin, same-account socket peer
+and retained process proof. These checks establish local admission.
+
+`POST /admin/api/v1/spaces/<project>/call/workbench.permission.decide`
+takes a closed object with `owner_generation`, `conversation_id`,
+`click_id`, `permission_id` and `choice_id`. Use the live helper
+registered for the URL's project and require its generation and an
+admitted conversation and click to match. Relay a single generated
+`DecidePermission` owner request on that retained connection. The host
+owns the pending permission, the offered options, expiry and the
+one-answer transition shared with the VS Code and terminal owners.
+
+Return `permission_relayed` with the matching permission ID after the
+host confirms delivery through the adapter writer. A missing, replaced
+or foreign helper or turn, or an expired, stopped, already answered or
+unknown permission, returns `workbench_permission_stale` without
+disclosing the offer. A current permission with an unoffered option
+returns `workbench_permission_choice_refused`. If delivery cannot be
+confirmed, report `workbench_permission_relay_unavailable` and observe
+the original turn. A disconnect, reconnect, stream replay or lost
+response cannot synthesize or retry an answer. The browser sends the
+request only from an explicit option activation and never auto-approves.
+[Host permission contract](../../../airkctl/src/workbench/CONTRACT.md#turn-and-approval)
+
 ### Browser record disclosure and owner policy under decision 21
 
 Tag selected reads explicitly when their transport admits them. Set the

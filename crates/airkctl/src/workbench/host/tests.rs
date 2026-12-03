@@ -248,6 +248,12 @@ fn declined_permission_is_forwarded_once_and_stale_reply_is_refused() {
         "conversation_id":identity(1),"click_id":identity(2),
         "permission_id":permission,"choice_id":"deny",
     }});
+    let mut forged = decision.clone();
+    forged["decide_permission"]["choice_id"] = json!("always_allow");
+    assert_eq!(
+        request(&mut host, 10, forged).unwrap()["code"],
+        "workbench_permission_choice_refused"
+    );
     assert!(request(&mut host, 11, decision.clone()).is_none());
     assert_eq!(turn(&host, 2).snapshot.phase, Phase::WaitingForApproval);
     assert_eq!(
@@ -265,6 +271,41 @@ fn declined_permission_is_forwarded_once_and_stale_reply_is_refused() {
     assert!(!temp.path().join("denied-canary.txt").exists());
     request(&mut host, 13, stop_body(2)).unwrap();
     wait_for_event(&mut host, |h| h.settled());
+}
+
+#[test]
+fn stopped_or_expired_permission_refuses_a_late_answer() {
+    for expired in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let policy = |_: TurnKey| Ok(prepare(temp.path(), "approval"));
+        let (kind, wire_kind) = if expired {
+            (OwnerKind::VscodePanel, "vscode_panel")
+        } else {
+            (OwnerKind::BrowserPage, "browser_page")
+        };
+        let mut host = Host::new(kind, &policy).unwrap();
+        hello(&mut host, wire_kind);
+        request(&mut host, 9, start_body(2)).unwrap();
+        wait_for_event(&mut host, |h| {
+            turn(h, 2).snapshot.phase == Phase::WaitingForApproval
+        });
+        let permission = turn(&host, 2).approval.as_ref().unwrap().id;
+        let decision = json!({"decide_permission":{
+            "conversation_id":identity(1),"click_id":identity(2),
+            "permission_id":permission,"choice_id":"deny",
+        }});
+        let refused = if expired {
+            let boundary = host.lease;
+            request_at(&mut host, 11, decision, boundary)
+        } else {
+            request(&mut host, 10, stop_body(2)).unwrap();
+            request(&mut host, 11, decision)
+        };
+        assert_eq!(refused.unwrap()["code"], "workbench_permission_stale");
+        assert!(turn(&host, 2).answer.is_none());
+        assert!(turn(&host, 2).approval.is_none());
+        wait_for_event(&mut host, |h| h.settled());
+    }
 }
 
 #[test]

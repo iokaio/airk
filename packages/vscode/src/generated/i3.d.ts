@@ -95,6 +95,19 @@ export type BrowserConfirmTurn = {
     conversation_id: Incarnation;
 };
 
+export type BrowserPermissionDecision = {
+    choice_id: string;
+    click_id: Incarnation;
+    conversation_id: Incarnation;
+    owner_generation: Incarnation;
+    permission_id: Incarnation;
+};
+
+export type BrowserPermissionOutcome = {
+    permission_id: Incarnation;
+    status: "permission_relayed";
+};
+
 export type BrowserPrepareTurn = {
     adapter_id: string;
     conversation_id: Incarnation;

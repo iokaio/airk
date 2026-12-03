@@ -57,6 +57,11 @@ remains unavailable until its record provider is admitted.
   `BrowserTurnConfirmation`. Claim-by-preview and Send travel in order
   on the native helper connection. The private packet stays there.
   `workbench.turn.read` and `workbench.turn.stop` take `BrowserTurnAddress`.
+  `workbench.permission.decide` takes `BrowserPermissionDecision` on the
+  project path and returns `BrowserPermissionOutcome` after a host
+  delivery witness. The stable native refusal codes and the accepted
+  same-account risk are defined by the Admin plane.
+  [Browser permission answers](../../../airk-https/src/admin_plane/CONTRACT.md#browser-permission-answers-under-decision-24)
 - Retire `/admin/launch`, exchange, logout, bootstrap and renewal
   routes. Browser cookies, CSRF and page credentials create no
   authority. Their browser-only DTOs and admission refusals are retired. Keep typed project,

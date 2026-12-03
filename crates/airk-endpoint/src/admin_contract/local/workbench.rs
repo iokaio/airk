@@ -40,6 +40,24 @@ pub struct BrowserTurnAddress {
     pub click_id: Incarnation,
 }
 
+pub const PERMISSION_DECISION_OPERATION: &str = "workbench.permission.decide";
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserPermissionDecision {
+    pub owner_generation: Incarnation,
+    pub conversation_id: Incarnation,
+    pub click_id: Incarnation,
+    pub permission_id: Incarnation,
+    pub choice_id: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum BrowserPermissionOutcome {
+    PermissionRelayed { permission_id: Incarnation },
+}
+
 #[derive(Serialize, JsonSchema)]
 pub struct BrowserPreview {
     pub owner_generation: Incarnation,
@@ -94,6 +112,7 @@ pub enum BrowserWorkbenchCall {
     Confirm(BrowserConfirmTurn),
     Read(BrowserTurnAddress),
     Stop(BrowserTurnAddress),
+    DecidePermission(BrowserPermissionDecision),
 }
 
 #[cfg(test)]
@@ -116,6 +135,7 @@ pub fn decode(operation: &str, body: &[u8]) -> Result<BrowserWorkbenchCall, Admi
         "workbench.admission.claim" => closed(body).map(BrowserWorkbenchCall::Confirm),
         "workbench.turn.read" => closed(body).map(BrowserWorkbenchCall::Read),
         "workbench.turn.stop" => closed(body).map(BrowserWorkbenchCall::Stop),
+        PERMISSION_DECISION_OPERATION => closed(body).map(BrowserWorkbenchCall::DecidePermission),
         _ => Err(AdminCode::AdminOperationUnknown),
     }
 }

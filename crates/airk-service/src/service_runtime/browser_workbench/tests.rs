@@ -19,6 +19,22 @@ async fn retained_helper_connection_is_project_pinned_and_eof_revokes_it() -> Re
     assert!(registry.lookup(project).is_none());
     let (service, mut host) = tokio::io::duplex(4 * 1024);
     let generation = helper.generation;
+    let conversation = Incarnation::from_bytes([3; 16]);
+    let click = Incarnation::from_bytes([4; 16]);
+    let permission = Incarnation::from_bytes([5; 16]);
+    helper
+        .conversations
+        .lock()
+        .await
+        .spent
+        .insert((conversation, click));
+    let decision = |generation, conversation_id, choice: &str| BrowserPermissionDecision {
+        owner_generation: generation,
+        conversation_id,
+        click_id: click,
+        permission_id: permission,
+        choice_id: choice.into(),
+    };
     let fake = async {
         let hello: WorkbenchOwnerRequestFrame = read_helper_frame(&mut host, HELPER_REQUEST_BYTES)
             .await?
@@ -52,6 +68,39 @@ async fn retained_helper_connection_is_project_pinned_and_eof_revokes_it() -> Re
             HELPER_FRAME_DEADLINE,
         )
         .await?;
+        for (offered_choice, outcome) in [
+            (
+                "forged",
+                json!({"status":"refused","code":"workbench_permission_choice_refused","retryable":false}),
+            ),
+            (
+                "deny",
+                json!({"status":"permission_relayed","permission_id":permission}),
+            ),
+            (
+                "deny",
+                json!({"status":"refused","code":"workbench_permission_stale","retryable":false}),
+            ),
+        ] {
+            let frame: WorkbenchOwnerRequestFrame =
+                read_helper_frame(&mut host, HELPER_REQUEST_BYTES)
+                    .await?
+                    .context("expected permission decision")?;
+            let request = serde_json::from_str(frame.request.get())?;
+            assert!(matches!(
+                request,
+                WorkbenchOwnerRequest::DecidePermission {
+                    conversation_id, click_id, permission_id, choice_id,
+                } if conversation_id == conversation && click_id == click
+                    && permission_id == permission && choice_id == offered_choice
+            ));
+            local_ipc::write_message(
+                &mut host,
+                &json!({"id":frame.id,"outcome":outcome}),
+                HELPER_FRAME_DEADLINE,
+            )
+            .await?;
+        }
         drop(host);
         Ok::<_, anyhow::Error>(())
     };
@@ -67,6 +116,45 @@ async fn retained_helper_connection_is_project_pinned_and_eof_revokes_it() -> Re
             selected.request(WorkbenchOwnerRequest::Capabilities {}, None).await,
             Ok(WorkbenchOwnerOutcome::Capabilities { clients }) if clients.is_empty()
         ));
+        assert_eq!(
+            selected
+                .decide_permission(decision(
+                    Incarnation::from_bytes([8; 16]),
+                    conversation,
+                    "deny"
+                ))
+                .await,
+            Err(PERMISSION_STALE)
+        );
+        assert_eq!(
+            selected
+                .decide_permission(decision(
+                    generation,
+                    Incarnation::from_bytes([9; 16]),
+                    "deny"
+                ))
+                .await,
+            Err(PERMISSION_STALE)
+        );
+        assert_eq!(
+            selected
+                .decide_permission(decision(generation, conversation, "forged"))
+                .await,
+            Err(PERMISSION_CHOICE_REFUSED)
+        );
+        assert_eq!(
+            selected
+                .decide_permission(decision(generation, conversation, "deny"))
+                .await
+                .expect("exact pending permission must relay"),
+            json!({"status":"permission_relayed","permission_id":permission})
+        );
+        assert_eq!(
+            selected
+                .decide_permission(decision(generation, conversation, "deny"))
+                .await,
+            Err(PERMISSION_STALE)
+        );
         Ok::<_, anyhow::Error>(())
     };
     let (relay, host, page) = tokio::time::timeout(HELPER_FRAME_DEADLINE, async {
@@ -78,6 +166,12 @@ async fn retained_helper_connection_is_project_pinned_and_eof_revokes_it() -> Re
     page?;
     drop(registration);
     assert!(helper.closed.is_cancelled());
+    assert_eq!(
+        helper
+            .decide_permission(decision(generation, conversation, "deny"))
+            .await,
+        Err(PERMISSION_STALE)
+    );
     assert!(registry.lookup(project).is_none());
     Ok(())
 }

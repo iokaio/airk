@@ -17,8 +17,9 @@ use airk_core::{
     workbench_packet::{TurnOutcome, TurnRequest},
 };
 use airk_endpoint::admin_contract::local::workbench::{
-    BrowserConfirmTurn, BrowserPrepareTurn, BrowserPreview, BrowserPreviewBinding,
-    BrowserPreviewOutcome, BrowserTurnAddress, BrowserTurnConfirmation, BrowserWorkbenchCall,
+    BrowserConfirmTurn, BrowserPermissionDecision, BrowserPermissionOutcome, BrowserPrepareTurn,
+    BrowserPreview, BrowserPreviewBinding, BrowserPreviewOutcome, BrowserTurnAddress,
+    BrowserTurnConfirmation, BrowserWorkbenchCall,
 };
 use airk_ipc::workbench::{
     HELPER_FRAME_DEADLINE, HELPER_REPLY_BYTES, HELPER_REQUEST_BYTES, read_helper_frame,
@@ -48,6 +49,9 @@ const MAX_HELPERS: usize = 8;
 const MAX_CONVERSATIONS: usize = 32;
 const NO_HELPER: &str = "workbench_helper_unavailable";
 const SHIFTED: &str = "workbench_packet_binding_mismatch";
+const PERMISSION_STALE: &str = "workbench_permission_stale";
+const PERMISSION_CHOICE_REFUSED: &str = "workbench_permission_choice_refused";
+const PERMISSION_RELAY_UNAVAILABLE: &str = "workbench_permission_relay_unavailable";
 type Rejected = &'static str;
 type TurnKey = (Incarnation, Incarnation);
 
@@ -147,7 +151,11 @@ pub(super) fn admin_handler(
                 let observation = scope.resolved.observation().map_err(|_| SHIFTED)?;
                 return serde_json::to_value(observation).map_err(|_| SHIFTED);
             }
-            let helper = state.browser_workbench.lookup(project).ok_or(NO_HELPER)?;
+            let unavailable = match &request {
+                BrowserWorkbenchCall::DecidePermission(_) => PERMISSION_STALE,
+                _ => NO_HELPER,
+            };
+            let helper = state.browser_workbench.lookup(project).ok_or(unavailable)?;
             helper.call(&state, project, request).await
         })
     })
@@ -741,6 +749,7 @@ impl Helper {
             BrowserWorkbenchCall::Confirm(input) => self.confirm(state, project, input).await,
             BrowserWorkbenchCall::Read(input) => self.address(input, false).await,
             BrowserWorkbenchCall::Stop(input) => self.address(input, true).await,
+            BrowserWorkbenchCall::DecidePermission(input) => self.decide_permission(input).await,
         }
     }
 
@@ -942,6 +951,46 @@ impl Helper {
             |_| json!({"status":"unknown"}),
             |outcome| confirmation(&outcome),
         ))
+    }
+
+    async fn decide_permission(&self, input: BrowserPermissionDecision) -> Result<Value, Rejected> {
+        if self.generation != input.owner_generation
+            || self.closed.is_cancelled()
+            || !self
+                .conversations
+                .lock()
+                .await
+                .spent
+                .contains(&(input.conversation_id, input.click_id))
+        {
+            return Err(PERMISSION_STALE);
+        }
+        let outcome = self
+            .request(
+                WorkbenchOwnerRequest::DecidePermission {
+                    conversation_id: input.conversation_id,
+                    click_id: input.click_id,
+                    permission_id: input.permission_id,
+                    choice_id: input.choice_id,
+                },
+                None,
+            )
+            .await
+            .map_err(|_| PERMISSION_RELAY_UNAVAILABLE)?;
+        match outcome {
+            WorkbenchOwnerOutcome::PermissionRelayed { permission_id }
+                if permission_id == input.permission_id =>
+            {
+                serde_json::to_value(BrowserPermissionOutcome::PermissionRelayed { permission_id })
+                    .map_err(|_| PERMISSION_RELAY_UNAVAILABLE)
+            }
+            WorkbenchOwnerOutcome::Refused { code, .. } => Err(match code.as_str() {
+                PERMISSION_STALE => PERMISSION_STALE,
+                PERMISSION_CHOICE_REFUSED => PERMISSION_CHOICE_REFUSED,
+                _ => PERMISSION_RELAY_UNAVAILABLE,
+            }),
+            _ => Err(PERMISSION_RELAY_UNAVAILABLE),
+        }
     }
 
     async fn address(&self, input: BrowserTurnAddress, stop: bool) -> Result<Value, Rejected> {

@@ -378,6 +378,54 @@
       ],
       "type": "object"
     },
+    "BrowserPermissionDecision": {
+      "additionalProperties": false,
+      "properties": {
+        "choice_id": {
+          "type": "string"
+        },
+        "click_id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "conversation_id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "owner_generation": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "permission_id": {
+          "$ref": "#/$defs/Incarnation"
+        }
+      },
+      "required": [
+        "owner_generation",
+        "conversation_id",
+        "click_id",
+        "permission_id",
+        "choice_id"
+      ],
+      "type": "object"
+    },
+    "BrowserPermissionOutcome": {
+      "oneOf": [
+        {
+          "properties": {
+            "permission_id": {
+              "$ref": "#/$defs/Incarnation"
+            },
+            "status": {
+              "const": "permission_relayed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "permission_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "BrowserPrepareTurn": {
       "additionalProperties": false,
       "properties": {
@@ -3039,6 +3087,8 @@
     "BrowserPrepareTurn",
     "BrowserConfirmTurn",
     "BrowserTurnAddress",
+    "BrowserPermissionDecision",
+    "BrowserPermissionOutcome",
     "BrowserPreview",
     "BrowserTurnConfirmation",
     "AdminEventStreamRequest",
