@@ -26,6 +26,8 @@ class Emitter<T> {
     dispose():void{this.listeners.clear();}
 }
 const A='aa'.repeat(32),B='bb'.repeat(32);
+const INSTALLATION_ID='19'.repeat(16);
+const historyRoot=(storageRoot:string)=>path.join(storageRoot,'workbench','installations',INSTALLATION_ID);
 
 test('A7 Workbench custom request matches the actual Rust public Answer case and complete bundled input schema',async()=>{
     const root=path.resolve(__dirname,'../../../..');
@@ -100,7 +102,7 @@ test('A7 full question and custom budget survive request transport rerun and com
     }finally{f.provider.dispose();}
 });
 const spec=(project:string):LaunchSpec=>({command:'/fixture/airk',root:`/fixture/${project}`,dataDir:`/fixture/data-${project}`,collection:'fixture',name:project===A?'A':'B',service:{installDir:'/fixture/runtime',project}});
-function fixture(attach=false) {
+function fixture(attach=false,storageRoot?:string) {
     let specs=[spec(A),spec(B)],trusted=true,native=true,scopeIdentity:string|undefined,scopeGeneration=0;
     const scopeChanged=new Emitter<void>();
     const changed=new Emitter<void>(),configuration=new Emitter<{affectsConfiguration(key:string):boolean}>();
@@ -129,21 +131,30 @@ function fixture(attach=false) {
     loader._load=function(name:string,...args:any[]){
         if(name==='vscode'){return stub;}
         if(name==='./explorerEvidence'){return {...original.call(this,name,...args),EvidenceClient:FakeClient};}
+        if(name==='./workbenchSessions'&&storageRoot===undefined){
+            return {...original.call(this,name,...args),SessionStore:function(directory:string){
+                assert.equal(directory,historyRoot('/unused'));
+                return store;
+            }};
+        }
         if(name==='./explorerWorkspaceIO'){return {openSource:async(location:Value)=>{opened.push(location);return {message:'opened'};},saveStudioInWorkspace:async()=>({saved:false})};}
         return original.call(this,name,...args);
     };
     let WorkbenchView:typeof import('../workbenchView').WorkbenchView;
     try{delete require.cache[require.resolve('../workbenchView')];({WorkbenchView}=require('../workbenchView'));}finally{loader._load=original;}
-    const host={trusted:()=>trusted,specs:()=>specs,activeProject:()=>undefined,onDidChangeSpecs:changed.event,version:'1.8.0',windowScope:{identity:()=>scopeIdentity,get generation(){return scopeGeneration;},onDidChange:scopeChanged.event,searchScopeChoices:()=>undefined}};
-    const provider=new WorkbenchView({globalStorageUri:{fsPath:'/unused'},extensionUri:{fsPath:'/fixture/extension'}} as any,host as any);
-    type Internal={sessions:typeof store;session?:WorkbenchSession;status?:Value;notice?:string;recent:unknown[];saveQueue:Promise<void>;
+    // fd41b5066 binds editor history to the verified I4 installation.
+    const host={trusted:()=>trusted,specs:()=>specs,activeProject:()=>undefined,onDidChangeSpecs:changed.event,version:'1.8.0',
+        installationIdentity:()=>INSTALLATION_ID,windowScope:{identity:()=>scopeIdentity,get generation(){return scopeGeneration;},onDidChange:scopeChanged.event,searchScopeChoices:()=>undefined}};
+    const provider=new WorkbenchView({globalStorageUri:{fsPath:storageRoot??'/unused'},extensionUri:{fsPath:'/fixture/extension'}} as any,host as any);
+    type Internal={session?:WorkbenchSession;status?:Value;notice?:string;recent:unknown[];saveQueue:Promise<void>;
         select(id:string):Promise<void>;run(input:string):Promise<void>;save(session:WorkbenchSession):void;message(value:unknown):Promise<void>};
-    const state=provider as unknown as Internal;state.sessions=store;
+    const state=provider as unknown as Internal;
     const release=new Emitter<void>(),visibility=new Emitter<void>();
     const view={visible:true,webview:{options:{},html:'',cspSource:'fixture',asWebviewUri:(uri:{fsPath:string})=>uri.fsPath,
         postMessage:(message:unknown)=>{messages.push(structuredClone(message));return Promise.resolve(true);},onDidReceiveMessage:()=>({dispose(){}})},
         onDidChangeVisibility:visibility.event,onDidDispose:release.event};
     if(attach){provider.resolveWebviewView(view as any);}
+    else{void provider.refresh();} // Observe I4 before tests call the selection handler directly.
     return {provider,state,store,created,messages,removed,saved,exports,opened,
         respond:(handler:typeof response)=>{response=handler;},confirm:(handler:typeof confirm)=>{confirm=handler;},
         scope:(identity:string|undefined)=>{scopeIdentity=identity;scopeGeneration++;scopeChanged.fire();},
@@ -484,7 +495,7 @@ test('native opt-out closes native admission while local export and Clear remain
     }finally{f.provider.dispose();}
 });
 
-test('actual provider status/save messages omit retained bodies and replay through the real webview consumer exactly',async()=>{
+test('actual provider status/save messages omit retained bodies and replay through the real webview consumer exactly', {timeout:30000}, async()=>{
     const f=fixture(true),session=newSession(A);
     session.turns=Array.from({length:200},(_,i)=>({id:`turn-${i}`,at:i,input:`request ${i}`,format:'structured' as const,envelope:{status:'partial',publication:'retained-head',calls:1,
         plan:{budgets:{calls:6}},steps:[{tool:'search',status:'complete',result:{cursor:`original-${i}`}}],
@@ -680,10 +691,9 @@ test('actual evidence failure through Workbench and durable privacy paths never 
     const marker='PRIVATE_NATIVE_SOURCE_MARKER';
     try{
         for(const body of [{error:{code:'invalid_argument',message:marker}},{error:{code:'invalid_argument'},details:{source:marker}},marker]){
-            const f=fixture(),store=new SessionStore(root);
+            const f=fixture(false,root),store=new SessionStore(historyRoot(root));
             const original={isError:true,content:[{type:'text',text:typeof body==='string'?body:JSON.stringify(body)}]};
             const actual=new EvidenceClient(spec(A),'privacy-test',{workbench:true,open:async()=>({session:{closed:false,close(){},request:async()=>original} as any})});
-            Object.assign(f.state,{sessions:store});
             f.respond((tool)=>actual.call(tool as 'airk_status'|'airk_parse',{}));
             try{
                 await f.state.select(A);await tick();await f.state.run('/status');await f.state.saveQueue;

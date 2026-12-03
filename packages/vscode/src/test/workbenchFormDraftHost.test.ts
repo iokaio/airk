@@ -2,11 +2,13 @@
 /** Independent host boundary checks: local per-session choices never become evidence calls. */
 import assert from 'node:assert/strict';
 import Module from 'node:module';
+import * as path from 'node:path';
 import test from 'node:test';
 import { applyWorkbenchUpdate, defaultWorkbenchFormDraft, normalizeWorkbenchFormDraft, object, parseWorkbenchMessage, Value, WorkbenchSession, WorkbenchState } from '../workbenchContracts';
 import { newSession } from '../workbenchSessions';
 
 const PROJECT='ab'.repeat(32),OTHER='cd'.repeat(32);
+const INSTALLATION_ID='29'.repeat(16);
 class Emitter<T>{
     readonly event=(_listener:(event:T)=>unknown)=>({dispose(){}});
     fire(_value:T):void{}
@@ -15,6 +17,12 @@ class Emitter<T>{
 function hostFixture(persistSessions=true){
     const records=new Map<string,WorkbenchSession>(),calls:string[]=[],messages:unknown[]=[];
     const saved:WorkbenchSession[]=[];
+    const store={
+        save:async(session:WorkbenchSession)=>{session.revision++;records.set(session.id,structuredClone(session));saved.push(structuredClone(session));return [];},
+        list:async(project:string)=>[...records.values()].filter(record=>record.project===project).map(record=>structuredClone(record)),
+        load:async(project:string,id:string)=>{const session=records.get(id);assert.equal(session?.project,project);return structuredClone(session);},
+        remove:async(project:string,id?:string)=>{for(const [key,session]of records)if(session.project===project&&(!id||key===id))records.delete(key);},
+    };
     const spec={command:'/fictional/airk',root:'/fictional/source',dataDir:'/fictional/data',collection:'fictional',name:'Fixture',service:{installDir:'/fictional/runtime',project:PROJECT}};
     class Client{
         readonly spec=spec;
@@ -30,22 +38,25 @@ function hostFixture(persistSessions=true){
     loader._load=function(name:string,...args:any[]){
         if(name==='vscode')return vscode;
         if(name==='./explorerEvidence')return {...original.call(this,name,...args),EvidenceClient:Client};
+        if(name==='./workbenchSessions')return {...original.call(this,name,...args),SessionStore:function(directory:string){
+            assert.equal(directory,path.join('/unused','workbench','installations',INSTALLATION_ID));
+            return store;
+        }};
         if(name==='./explorerWorkspaceIO')return {openSource:async()=>undefined,saveStudioInWorkspace:async()=>({saved:false})};
         return original.call(this,name,...args);
     };
     let View:typeof import('../workbenchView').WorkbenchView;
     try{delete require.cache[require.resolve('../workbenchView')];({WorkbenchView:View}=require('../workbenchView'));}finally{loader._load=original;}
-    const host={trusted:()=>true,specs:()=>[spec],activeProject:()=>PROJECT,onDidChangeSpecs:()=>({dispose(){}}),version:'1.8.3'};
+    // fd41b5066 requires a verified I4 installation before accessing history.
+    let projects:typeof spec[]=[];
+    const host={trusted:()=>true,specs:()=>projects,activeProject:()=>PROJECT,onDidChangeSpecs:()=>({dispose(){}}),version:'1.8.3',
+        installationIdentity:()=>INSTALLATION_ID};
     const provider=new View!({globalStorageUri:{fsPath:'/unused'},extensionUri:{fsPath:'/fictional/extension'}} as any,host as any);
-    type Internal={session?:WorkbenchSession;sessions:unknown;saveQueue:Promise<void>;state():WorkbenchState;message(message:unknown):Promise<void>};
+    type Internal={session?:WorkbenchSession;saveQueue:Promise<void>;state():WorkbenchState;message(message:unknown):Promise<void>};
     const state=provider as unknown as Internal;
-    const store={
-        save:async(session:WorkbenchSession)=>{session.revision++;records.set(session.id,structuredClone(session));saved.push(structuredClone(session));return [];},
-        list:async(project:string)=>[...records.values()].filter(record=>record.project===project).map(record=>structuredClone(record)),
-        load:async(project:string,id:string)=>{const session=records.get(id);assert.equal(session?.project,project);return structuredClone(session);},
-        remove:async(project:string,id?:string)=>{for(const [key,session]of records)if(session.project===project&&(!id||key===id))records.delete(key);},
-    };
-    state.sessions=store;
+    // Observe the install while the catalog is still empty, without a native status call.
+    void provider.refresh();
+    projects=[spec];
     state.session=newSession(PROJECT);
     const send=async(value:unknown)=>{const parsed=parseWorkbenchMessage(value);assert.ok(parsed,'fixture sends an accepted message shape');messages.push(parsed);await state.message(parsed);await state.saveQueue;};
     const choice=(tool:string,values?:Record<string,string>,extra:Value={})=>{
