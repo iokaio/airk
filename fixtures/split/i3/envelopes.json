@@ -28,12 +28,6 @@
    "retryable": false
   },
   {
-   "code": "admin_fetch_metadata_refused",
-   "class": "forbidden",
-   "status": 403,
-   "retryable": false
-  },
-  {
    "code": "admin_peer_refused",
    "class": "forbidden",
    "status": 403,
@@ -53,12 +47,6 @@
   },
   {
    "code": "admin_session_invalid",
-   "class": "unauthenticated",
-   "status": 401,
-   "retryable": false
-  },
-  {
-   "code": "admin_launch_code_invalid",
    "class": "unauthenticated",
    "status": 401,
    "retryable": false
@@ -101,12 +89,6 @@
   },
   {
    "code": "admin_stream_limit",
-   "class": "unavailable",
-   "status": 503,
-   "retryable": true
-  },
-  {
-   "code": "admin_exchange_rate_limited",
    "class": "unavailable",
    "status": 503,
    "retryable": true
@@ -161,29 +143,6 @@
   }
  ],
  "valid": [
-  {
-   "name": "exchange",
-   "json": {
-    "schema": "airk-admin/1",
-    "ok": true,
-    "operation": "session.exchange",
-    "result": {
-     "csrf": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
-     "idle_expires_in_ms": 1800000,
-     "absolute_expires_in_ms": 43200000,
-     "service_instance": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1"
-    }
-   }
-  },
-  {
-   "name": "logout",
-   "json": {
-    "schema": "airk-admin/1",
-    "ok": true,
-    "operation": "session.logout",
-    "result": {}
-   }
-  },
   {
    "name": "read",
    "json": {

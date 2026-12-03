@@ -742,7 +742,7 @@ async fn mutations_answer_with_a_server_generated_request() {
     let reply: SuccessEnvelope = serde_json::from_value(reply).unwrap();
     reply.validate().unwrap();
     let request = reply.request.unwrap();
-    // The launch code, cookie and token drew 1-3; the request nonce is 4.
+    // The native slot fixture consumes draws 1–3. The request nonce is draw 4.
     assert_eq!(request.nonce, "04".repeat(16));
     assert_eq!(request.state, contract::RequestState::Completed);
     assert_eq!(*sent.lock().unwrap(), [pause]);
@@ -1030,7 +1030,7 @@ async fn reviews_keep_the_request_identity_in_the_session() {
     assert_eq!(status, 200, "{reply}");
     let reply: SuccessEnvelope = serde_json::from_value(reply).unwrap();
     reply.validate().unwrap();
-    // The launch code, cookie and token drew 1-3; caller 4, nonce 5, token 6.
+    // The native slot fixture consumes draws 1–3. Caller, nonce and token use draws 4–6.
     assert_eq!(reply.review.as_deref(), Some("06".repeat(16).as_str()));
     let identity = json!({"caller": "04".repeat(16),
         "key": {"namespace": "0a".repeat(16), "epoch": 7, "nonce": "05".repeat(16)}});
@@ -2489,7 +2489,7 @@ async fn admin_grants_hold_a_live_nonce_until_their_session_drops_them() {
     let (plane, sent, _) = scripted_plane(Vec::new());
     let (authority, registered, revoked, _) = recorded_authority();
     let plane = plane.with_selection_authority(authority);
-    // The launch code, cookie and token draw random 1-3.
+    // The native slot fixture consumes draws 1–3.
     let (cookie, csrf) = private_slot(&plane);
     let select = |cookie: &str, csrf: &str, index: &str| {
         api_call(cookie, csrf, "search.select_scope", &grant_body(index, 12))

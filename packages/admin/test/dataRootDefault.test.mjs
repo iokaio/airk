@@ -52,11 +52,11 @@ test('an unknown data location is looked up at review time, and a failed lookup 
   const failed = dataRootChoice({
     typed: '',
     dataBase: null,
-    lookupError: 'Sign in again to browse folders.',
+    lookupError: 'Reload this view to browse folders.',
     collection: 'airk',
     collectionValid: true,
   });
-  assert.ok('missing' in failed && failed.missing.includes('Sign in again to browse folders.'));
+  assert.ok('missing' in failed && failed.missing.includes('Reload this view to browse folders.'));
   const invalid = dataRootChoice({ typed: '', dataBase: base, lookupError: null, collection: '..', collectionValid: false });
   assert.ok('missing' in invalid);
 });

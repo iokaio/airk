@@ -136,7 +136,10 @@ installed-process startup journey; that qualification uses the matched pair.
   4-byte big-endian length then JSON (the shared codec). Replies keep the
   protocol 1 `{id, outcome}` shape; events are `{event:{kind,…}}`. Budgets are
   the `MAX_*` constants. Cursors are scoped to one service incarnation and one
-  window. No frame carries a token, grant, lease or launch code.
+  window. No frame carries a token, grant, lease or launch code. Decision 20
+  retired A1. The former `admin_launch_code` method receives
+  `session_invalid_request` on a frame with a valid request ID, before the
+  session forwards any request on the pipe.
 
 ### Combined agent-code results
 

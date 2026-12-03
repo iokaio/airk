@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Generate the I3 admin HTTP contract fixtures (split C5).
 
-Writes, beside this file: admission_cases.json (Host/Origin/Fetch-Metadata,
-peer, cookie, session and path rules), launch_exchange.json (code exchange and
-the H1 peer cases), headers.json, envelopes.json and admin_operations.json.
+Writes the path, peer, and cross-plane credential fixtures, headers,
+envelopes, and Admin operation vectors beside this file. Decision 20 local
+admission uses the separate Rust-owned local_trust_cases.json. The generated
+launch_exchange.json retains the historical A1 transcript.
 
 Every expectation below is a reviewed statement of docs/split/contracts.md §4
 as amended by §4.11 and docs/split/security-review-i3.md (H1, M1, M2, M3 CSP,
 L1-L9, I3-I5), written literally per case and independently of the Rust code
-in crates/airk-cli/src/admin_contract/. Nothing here evaluates admission
+in crates/airk-endpoint/src/admin_contract/. Nothing here evaluates admission
 rules; expected outcomes are typed by hand.
 
     python fixtures/split/i3/admission_cases.py          # rewrite the JSON
@@ -42,38 +43,15 @@ def refuse(status, code):
     return {"outcome": "refuse", "status": status, "code": code}
 
 
-NOT_ADMIN = {"outcome": "not_admin"}
-HOST_REFUSED = refuse(403, "admin_host_refused")
-ORIGIN_REFUSED = refuse(403, "admin_origin_refused")
-SITE_REFUSED = refuse(403, "admin_fetch_metadata_refused")
 PEER_REFUSED = refuse(403, "admin_peer_refused")
-PREFLIGHT = refuse(403, "admin_preflight_refused")
-BEARER = refuse(401, "admin_bearer_refused")
-SESSION_INVALID = refuse(401, "admin_session_invalid")
-NOT_FOUND = refuse(404, "admin_not_found")
-METHOD = refuse(405, "admin_method_not_allowed")
-UPGRADE = refuse(400, "admin_upgrade_refused")
-MALFORMED = refuse(400, "admin_malformed_request")
-TOO_LARGE = refuse(413, "admin_request_too_large")
-SHELL, LAUNCH, REDIRECT = {"kind": "shell"}, {"kind": "launch"}, {"kind": "redirect"}
-EXCHANGE, LOGOUT, EVENTS = {"kind": "exchange"}, {"kind": "logout"}, {"kind": "events"}
-WORKBENCH_BOOTSTRAP = {"kind": "workbench_bootstrap"}
-WORKBENCH_RENEW = {"kind": "workbench_renew"}
-STOP = {"kind": "call", "operation": "service.stop"}
+SHELL, REDIRECT = {"kind": "shell"}, {"kind": "redirect"}
+EXCHANGE = {"kind": "exchange"}
+EVENTS = {"kind": "events"}
 LIVE = {"created_at_ms": NOW - 60_000, "last_used_at_ms": NOW - 1_000, "same_instance": True, "token_matches": True}
 
 
-def page(target, **fields):
-    """A top-level navigation launched by the OS opener."""
-    request = {"listener_port": PORT, "now_ms": NOW, "method": "GET", "target": target, "host": [HOST],
-               "sec_fetch_site": ["none"], "sec_fetch_mode": "navigate", "sec_fetch_dest": "document",
-               "peer": "unavailable"}
-    request.update(fields)
-    return request
-
-
 def api(target, **fields):
-    """A same-origin fetch from the shell with a live session."""
+    """A same-origin fetch in the historical A1 transcript."""
     request = {"listener_port": PORT, "now_ms": NOW, "method": "POST", "target": target, "host": [HOST],
                "origin": [ORIGIN], "sec_fetch_site": ["same-origin"], "sec_fetch_mode": "cors",
                "sec_fetch_dest": "empty", "content_type": ["application/json"], "content_length": 2,
@@ -90,145 +68,6 @@ def exchange_request(**fields):
 
 def case(name, request, expect, session=None):
     return {"name": name, "request": request, "session": session, "expect": expect}
-
-
-def admission_cases():
-    call = "/admin/api/v1/call/service.stop"
-    # Static pages: no data, no session, no peer proof.
-    yield case("shell_top_level_navigation", page("/admin/"), admit(SHELL))
-    yield case("shell_same_origin_reload", page("/admin/", sec_fetch_site=["same-origin"]), admit(SHELL))
-    yield case("shell_without_fetch_metadata", page("/admin/", sec_fetch_site=[]), admit(SHELL))
-    yield case("shell_same_site_refused", page("/admin/", sec_fetch_site=["same-site"]), SITE_REFUSED)
-    yield case("shell_cross_site_refused", page("/admin/", sec_fetch_site=["cross-site"]), SITE_REFUSED)
-    yield case("shell_unknown_fetch_site_refused", page("/admin/", sec_fetch_site=["Same-Origin"]), SITE_REFUSED)
-    yield case("shell_two_fetch_site_headers_refused", page("/admin/", sec_fetch_site=["none", "none"]), SITE_REFUSED)
-    yield case("launch_from_redirect_file_cross_site", page("/admin/launch", sec_fetch_site=["cross-site"]),
-               admit(LAUNCH))
-    yield case("launch_top_level_navigation", page("/admin/launch"), admit(LAUNCH))
-    yield case("launch_same_site_refused", page("/admin/launch", sec_fetch_site=["same-site"]), SITE_REFUSED)
-    yield case("asset_from_shell", page("/admin/assets/app.3f2a9c.js", sec_fetch_site=["same-origin"],
-                                        sec_fetch_mode="no-cors", sec_fetch_dest="script"),
-               admit({"kind": "asset", "name": "app.3f2a9c.js"}))
-    yield case("asset_cross_site_refused", page("/admin/assets/app.3f2a9c.js", sec_fetch_site=["cross-site"]),
-               SITE_REFUSED)
-    yield case("redirect_without_trailing_slash", page("/admin"), admit(REDIRECT))
-    yield case("static_exact_origin_allowed", page("/admin/", origin=[ORIGIN], sec_fetch_site=["same-origin"]),
-               admit(SHELL))
-    yield case("static_other_port_origin_refused", page("/admin/", origin=["http://127.0.0.1:3000"]),
-               ORIGIN_REFUSED)
-    # Local trust plan C: the old HTTPS origin of the same port is another origin.
-    yield case("static_https_origin_refused", page("/admin/", origin=["https://127.0.0.1:57421"]),
-               ORIGIN_REFUSED)
-    yield case("static_null_origin_refused", page("/admin/", origin=["null"]), ORIGIN_REFUSED)
-    yield case("static_bearer_refused", page("/admin/", authorization=1), BEARER)
-    yield case("static_needs_no_peer_proof", page("/admin/", peer="other_user"), admit(SHELL))
-    yield case("static_ignores_cookies", page("/admin/", cookie=[JAR, JAR]), admit(SHELL))
-    yield case("static_post_not_allowed", page("/admin/", method="POST"), METHOD)
-    yield case("static_head_not_allowed", page("/admin/", method="HEAD"), METHOD)
-    yield case("static_lowercase_method_not_allowed", page("/admin/", method="get"), METHOD)
-    yield case("static_preflight_refused", page("/admin/", method="OPTIONS"), PREFLIGHT)
-    yield case("shell_websocket_upgrade_refused", page("/admin/", upgrade=True), UPGRADE)
-    # Host: exact single 127.0.0.1:<port> (DNS rebinding).
-    yield case("host_other_port_refused", page("/admin/", host=["127.0.0.1:57422"]), HOST_REFUSED)
-    yield case("host_localhost_name_refused", page("/admin/", host=["localhost:57421"]), HOST_REFUSED)
-    yield case("host_twice_refused", page("/admin/", host=[HOST, HOST]), HOST_REFUSED)
-    yield case("host_missing_refused", page("/admin/", host=[]), HOST_REFUSED)
-    yield case("rebound_name_on_api_refused", api(call, host=["attacker.example:57421"]), HOST_REFUSED,
-               session=LIVE)
-    yield case("host_checked_before_unknown_path", page("/admin/nothing", host=["attacker.example"]), HOST_REFUSED)
-    # Session exchange: the code is checked separately (launch_exchange.json).
-    yield case("exchange_same_origin", exchange_request(), admit(EXCHANGE))
-    yield case("exchange_cross_origin_refused", exchange_request(origin=["https://evil.example"],
-                                                                 sec_fetch_site=["cross-site"]), ORIGIN_REFUSED)
-    yield case("exchange_missing_origin_refused", exchange_request(origin=[]), ORIGIN_REFUSED)
-    yield case("exchange_same_site_refused", exchange_request(sec_fetch_site=["same-site"]), SITE_REFUSED)
-    yield case("exchange_missing_fetch_site_refused", exchange_request(sec_fetch_site=[]), SITE_REFUSED)
-    yield case("exchange_navigation_site_none_refused", exchange_request(sec_fetch_site=["none"]), SITE_REFUSED)
-    yield case("exchange_bearer_refused", exchange_request(authorization=1), BEARER)
-    yield case("exchange_text_plain_refused", exchange_request(content_type=["text/plain"]), MALFORMED)
-    yield case("exchange_json_with_charset", exchange_request(content_type=["application/json; charset=utf-8"]),
-               admit(EXCHANGE))
-    yield case("exchange_two_content_types_refused",
-               exchange_request(content_type=["application/json", "application/json"]), MALFORMED)
-    yield case("exchange_body_exactly_1_kib", exchange_request(content_length=1024), admit(EXCHANGE))
-    yield case("exchange_body_over_1_kib_refused", exchange_request(content_length=1025), TOO_LARGE)
-    yield case("exchange_streamed_body_admitted_reader_bounds_it", exchange_request(content_length=None),
-               admit(EXCHANGE))
-    yield case("exchange_ignores_presented_cookies", exchange_request(cookie=[JAR, JAR]), admit(EXCHANGE))
-    yield case("exchange_get_not_allowed", exchange_request(method="GET"), METHOD)
-    yield case("exchange_preflight_refused", exchange_request(method="OPTIONS"), PREFLIGHT)
-    # Authenticated API calls.
-    yield case("call_with_live_session", api(call), admit(STOP, True), session=LIVE)
-    yield case("call_cross_origin_refused", api(call, origin=["https://evil.example"], sec_fetch_site=["cross-site"]),
-               ORIGIN_REFUSED, session=LIVE)
-    yield case("call_other_127_port_page_refused", api(call, origin=["http://127.0.0.1:3000"],
-                                                       sec_fetch_site=["same-site"]), ORIGIN_REFUSED, session=LIVE)
-    yield case("call_cross_site_form_post_refused",
-               api(call, origin=["https://evil.example"], sec_fetch_site=["cross-site"], sec_fetch_mode="navigate",
-                   content_type=["application/x-www-form-urlencoded"], csrf_headers=0), ORIGIN_REFUSED, session=LIVE)
-    yield case("call_missing_origin_refused", api(call, origin=[]), ORIGIN_REFUSED, session=LIVE)
-    yield case("call_missing_fetch_metadata_refused", api(call, sec_fetch_site=[]), SITE_REFUSED, session=LIVE)
-    yield case("call_same_site_with_exact_origin_refused", api(call, sec_fetch_site=["same-site"]), SITE_REFUSED,
-               session=LIVE)
-    yield case("call_peer_unavailable_refused", api(call, peer="unavailable"), PEER_REFUSED, session=LIVE)
-    yield case("call_bearer_refused", api(call, authorization=1), BEARER, session=LIVE)
-    yield case("call_bearer_checked_after_peer", api(call, authorization=1, peer="other_user"), PEER_REFUSED,
-               session=LIVE)
-    # One uniform 401 (M2 rule 3).
-    yield case("call_without_cookie", api(call, cookie=[]), SESSION_INVALID)
-    yield case("call_two_cookies_one_header", api(call, cookie=[JAR + "; " + JAR]), SESSION_INVALID, session=LIVE)
-    yield case("call_two_cookies_two_headers", api(call, cookie=[JAR, JAR]), SESSION_INVALID, session=LIVE)
-    yield case("call_unknown_cookie", api(call), SESSION_INVALID)
-    yield case("call_wrong_token", api(call), SESSION_INVALID, session={**LIVE, "token_matches": False})
-    yield case("call_missing_token_header", api(call, csrf_headers=0), SESSION_INVALID, session=LIVE)
-    yield case("call_two_token_headers", api(call, csrf_headers=2), SESSION_INVALID, session=LIVE)
-    yield case("call_idle_expired_at_30_min", api(call), SESSION_INVALID,
-               session={**LIVE, "last_used_at_ms": NOW - 1_800_000})
-    yield case("call_idle_just_inside_30_min", api(call), admit(STOP, True),
-               session={**LIVE, "last_used_at_ms": NOW - 1_799_999})
-    yield case("call_absolute_expired_at_12_h", api(call), SESSION_INVALID,
-               session={**LIVE, "created_at_ms": NOW - 43_200_000})
-    yield case("call_absolute_just_inside_12_h", api(call), admit(STOP, True),
-               session={**LIVE, "created_at_ms": NOW - 43_199_999})
-    yield case("call_session_of_previous_instance", api(call), SESSION_INVALID,
-               session={**LIVE, "same_instance": False})
-    yield case("call_cookie_name_case_differs", api(call, cookie=["__host-airk_admin=" + COOKIE]), SESSION_INVALID,
-               session=LIVE)
-    yield case("call_other_cookies_ignored", api(call, cookie=["theme=dark; " + JAR + "; lang=en"]),
-               admit(STOP, True), session=LIVE)
-    yield case("call_session_checked_before_content_type", api(call, cookie=[], content_type=["text/plain"]),
-               SESSION_INVALID)
-    yield case("call_text_plain_refused", api(call, content_type=["text/plain"]), MALFORMED, session=LIVE)
-    yield case("call_body_exactly_64_kib", api(call, content_length=65_536), admit(STOP, True), session=LIVE)
-    yield case("call_body_over_64_kib_refused", api(call, content_length=65_537), TOO_LARGE, session=LIVE)
-    yield case("call_get_not_allowed", api(call, method="GET"), METHOD, session=LIVE)
-    yield case("call_preflight_refused", api(call, method="OPTIONS"), PREFLIGHT, session=LIVE)
-    yield case("call_uppercase_operation_not_found", api("/admin/api/v1/call/Service.Stop"), NOT_FOUND, session=LIVE)
-    yield case("call_trailing_slash_not_found", api(call + "/"), NOT_FOUND, session=LIVE)
-    yield case("events_do_not_renew_idle", api("/admin/api/v1/events"), admit(EVENTS), session=LIVE)
-    yield case("events_websocket_upgrade_refused", api("/admin/api/v1/events", method="GET", upgrade=True), UPGRADE,
-               session=LIVE)
-    yield case("events_query_not_found", api("/admin/api/v1/events?cursor=1"), NOT_FOUND, session=LIVE)
-    bootstrap = "/admin/api/v1/workbench/bootstrap"
-    renew = "/admin/api/v1/workbench/renew"
-    yield case("workbench_bootstrap_post_requires_current_admin", api(bootstrap),
-               admit(WORKBENCH_BOOTSTRAP), session=LIVE)
-    yield case("workbench_bootstrap_get_refused", api(bootstrap, method="GET"), METHOD, session=LIVE)
-    yield case("workbench_bootstrap_cookie_required", api(bootstrap, cookie=[]), SESSION_INVALID)
-    yield case("workbench_bootstrap_query_refused", api(bootstrap + "?bootstrap=synthetic"), NOT_FOUND, session=LIVE)
-    yield case("workbench_renew_does_not_renew_admin_idle", api(renew), admit(WORKBENCH_RENEW), session=LIVE)
-    yield case("workbench_renew_cookie_required", api(renew, cookie=[]), SESSION_INVALID)
-    yield case("workbench_renew_get_refused", api(renew, method="GET"), METHOD, session=LIVE)
-    yield case("logout_with_live_session", api("/admin/api/v1/session/logout"), admit(LOGOUT), session=LIVE)
-    yield case("logout_without_session", api("/admin/api/v1/session/logout", cookie=[]), SESSION_INVALID)
-    # The bearer plane and unrelated paths stay with the existing pipeline.
-    yield case("mcp_is_not_admin", api("/mcp", cookie=[JAR]), NOT_ADMIN, session=LIVE)
-    yield case("api_v1_is_not_admin", api("/api/v1/tools/search"), NOT_ADMIN)
-    yield case("absolute_form_is_not_admin", page("http://127.0.0.1:57421/admin/"), NOT_ADMIN)
-    yield case("uppercase_admin_is_not_admin", page("/ADMIN/"), NOT_ADMIN)
-    yield case("admin_prefixed_word_not_found", page("/adminx"), NOT_FOUND)
-    yield case("traversal_to_mcp_not_found", api("/admin/../mcp"), NOT_FOUND, session=LIVE)
-    yield case("encoded_dot_not_found", page("/admin/%2e%2e/mcp"), NOT_FOUND)
 
 
 def path(target, expect):
@@ -317,15 +156,13 @@ def admission_document():
         "contract": CONTRACT,
         "generator": GENERATOR,
         "port": PORT,
-        "limits": {"launch_code_ttl_ms": 60_000, "session_idle_ms": 1_800_000, "session_absolute_ms": 43_200_000,
-                   "max_sessions": 16, "max_exchange_body_bytes": 1024, "max_request_body_bytes": 65_536,
+        "limits": {"max_sessions": 16, "max_request_body_bytes": 65_536,
                    "max_response_bytes": 33_554_432, "max_streams_per_session": 2, "max_streams": 16,
                    "stream_buffer_events": 256, "stream_buffer_bytes": 1_048_576, "stream_seconds": 120,
                    "max_asset_name_bytes": 128, "max_operation_bytes": 64, "secret_text_chars": 43,
                    "max_confirm_text_bytes": 256, "max_reviews_per_session": 32},
-        "conventions": ["`session` is the lookup result for the single admin cookie, or null when unknown.",
-                        "Cookie values are fixture placeholders, never real secrets."],
-        "cases": list(admission_cases()),
+        "conventions": ["Decision 20 browser admission is covered by local_trust_cases.json.",
+                        "Legacy cookie values exercise cross-plane refusal only."],
         "paths": list(path_cases()),
         "cookies": list(cookie_cases()),
         "bearer_plane": list(bearer_plane_cases()),
@@ -429,26 +266,21 @@ def headers_document():
             "redirect": security + no_store + [["location", "/admin/"]],
         },
         "never_sent_prefixes": ["access-control-"],
-        "cookie_name": "airk_admin",
-        "csrf_header": "x-airk-csrf",
-        "set_cookie": {"value": COOKIE,
-                       "header": "airk_admin=" + COOKIE + "; HttpOnly; SameSite=Strict; Path=/"},
-        "clear_cookie": "airk_admin=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
+        "never_sent_headers": ["set-cookie"],
         "redacted_request_headers": ["authorization", "cookie", "x-airk-csrf", "x-airk-workbench-page"],
-        "exchange_secret_fields": ["code", "csrf", "bootstrap", "page_credential"],
         "bare_status_exceptions": [400, 431],
     }
 
 
 CODES = [
     ("admin_host_refused", "forbidden", False), ("admin_origin_refused", "forbidden", False),
-    ("admin_fetch_metadata_refused", "forbidden", False), ("admin_peer_refused", "forbidden", False),
+    ("admin_peer_refused", "forbidden", False),
     ("admin_preflight_refused", "forbidden", False), ("admin_bearer_refused", "unauthenticated", False),
-    ("admin_session_invalid", "unauthenticated", False), ("admin_launch_code_invalid", "unauthenticated", False),
+    ("admin_session_invalid", "unauthenticated", False),
     ("admin_not_found", "not_found", False), ("admin_operation_unknown", "not_found", False),
     ("admin_method_not_allowed", "method_not_allowed", False), ("admin_upgrade_refused", "malformed", False),
     ("admin_malformed_request", "malformed", False), ("admin_request_too_large", "too_large", False),
-    ("admin_stream_limit", "unavailable", True), ("admin_exchange_rate_limited", "unavailable", True),
+    ("admin_stream_limit", "unavailable", True),
     ("admin_internal", "internal", False), ("not_yet_served", "unavailable", False),
     ("service_draining", "unavailable", True), ("upgrade_in_progress", "unavailable", True),
     ("cookie_on_bearer_plane", "forbidden", False),
@@ -487,10 +319,6 @@ def envelopes_document():
         "codes": [{"code": code, "class": klass, "status": STATUS[klass], "retryable": retryable}
                   for code, klass, retryable in CODES],
         "valid": [
-            {"name": "exchange", "json": success("session.exchange", {
-                "csrf": CSRF, "idle_expires_in_ms": 1_800_000, "absolute_expires_in_ms": 43_200_000,
-                "service_instance": INSTANCE})},
-            {"name": "logout", "json": success("session.logout", {})},
             {"name": "read", "json": success("service.health", {"status": "health", "version": "elided"})},
             {"name": "accepted_mutation", "json": success("jobs.enqueue", {"job": None},
                                                           {"nonce": nonce, "state": "accepted"})},
@@ -751,7 +579,7 @@ NEVER = [
     {"item": "upgrade_checkpoints", "methods": ["PrepareUpgradeCheckpoint", "ObserveUpgradeCheckpoint",
                                                 "UpgradeRecoveryProbe", "ReleaseUpgradeAdmission"],
      "reason": "Upgrade checkpoints are installer-class owner-pipe operations."},
-    {"item": "admin_launch_code", "methods": ["AdminLaunchCode"], "reason": "A1 is owner pipe only."},
+    {"item": "admin_launch_code", "methods": ["AdminLaunchCode"], "reason": "Decision 20 retired A1 on every plane."},
     {"item": "admin_session_revocation", "methods": ["AdminEndSessions"],
      "reason": "Ending every admin session after a suspected leak is an owner-pipe method (L4)."},
     {"item": "window_leases", "methods": ["WindowOpen", "WindowRenew", "WindowClose", "AssistanceDrain",

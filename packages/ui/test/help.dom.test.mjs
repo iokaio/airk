@@ -65,7 +65,7 @@ for (const host of ['browser', 'editor']) {
     });
 }
 
-test('browser signed-out Help uses actual route capture and Back/Forward without a session or native read',
+test('offline Help restores its search and article after Back, Forward and remount without a native read',
   { skip: browserAvailable ? false : 'Set AIRK_BROWSER to Chromium for real DOM qualification.' }, async () => {
     const server = createServer((_request, response) => { response.setHeader('Content-Type', 'text/html'); response.end('<!doctype html><html><head></head><body></body></html>'); });
     server.listen(0, '127.0.0.1'); await once(server, 'listening');

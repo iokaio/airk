@@ -2249,7 +2249,7 @@
    "methods": [
     "AdminLaunchCode"
    ],
-   "reason": "A1 is owner pipe only."
+   "reason": "Decision 20 retired A1 on every plane."
   },
   {
    "item": "admin_session_revocation",

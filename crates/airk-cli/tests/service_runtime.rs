@@ -4751,7 +4751,7 @@ fn airkctl_service_start_runs_the_private_role_until_healthy() -> Result<()> {
 
 /// The installed product's first start (the admitted `service-detached` role
 /// on a fresh control root) runs fresh catalog Genesis: the index library
-/// answers and AIRK Admin's listener serves a launch code. Before 1.8.32 a
+/// answers and the AIRK Admin loopback endpoint is available. Before 1.8.32 a
 /// split install had no catalog, so both failed (`invalid_registry_request`,
 /// `admin_listener_unavailable`).
 #[test]
@@ -4802,10 +4802,10 @@ fn an_installed_first_start_creates_the_index_catalog_and_serves_admin() -> Resu
     // The listener binds after Ready; wait for it under a deadline.
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        let launch = airkctl::service::request(&root, ControlMethod::HttpEndpoint, version)
+        let endpoint = airkctl::service::request(&root, ControlMethod::HttpEndpoint, version)
             .map_err(|line| anyhow::anyhow!("{}: {}", line.code, line.message))
-            .context("first-start Admin listener launch code")?;
-        match launch {
+            .context("first-start Admin loopback endpoint")?;
+        match endpoint {
             ControlResponse::HttpEndpoint { endpoint: Some(_) } => break,
             ControlResponse::Failure { code } if code == "admin_listener_unavailable" => {
                 ensure!(
@@ -4815,7 +4815,7 @@ fn an_installed_first_start_creates_the_index_catalog_and_serves_admin() -> Resu
                 std::thread::sleep(Duration::from_millis(50));
             }
             other => anyhow::bail!(
-                "unexpected admin launch answer: {}",
+                "unexpected Admin endpoint reply: {}",
                 serde_json::to_string(&other)?
             ),
         }

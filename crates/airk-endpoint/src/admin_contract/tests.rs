@@ -177,6 +177,9 @@ fn response_headers_match_the_reviewed_sets() {
         for prefix in strings(&fixture["never_sent_prefixes"]) {
             assert!(observed.iter().all(|pair| !pair[0].starts_with(&prefix)));
         }
+        for header in strings(&fixture["never_sent_headers"]) {
+            assert!(observed.iter().all(|pair| pair[0] != header), "{kind}");
+        }
     }
     assert_eq!(
         strings(&fixture["redacted_request_headers"]),
@@ -198,19 +201,7 @@ fn error_codes_and_classes_match_the_catalog() {
         let name = serialized(class);
         assert_eq!(classes[name.as_str().unwrap()], class.status(), "{name}");
     }
-    let rows: Vec<_> = cases(&fixture, "codes")
-        .iter()
-        .filter(|row| {
-            !matches!(
-                row["code"].as_str(),
-                Some(
-                    "admin_launch_code_invalid"
-                        | "admin_fetch_metadata_refused"
-                        | "admin_exchange_rate_limited"
-                )
-            )
-        })
-        .collect();
+    let rows = cases(&fixture, "codes");
     assert_eq!(rows.len(), AdminCode::ALL.len());
     for (row, code) in rows.iter().zip(AdminCode::ALL) {
         assert_eq!(row["code"], serialized(code));
