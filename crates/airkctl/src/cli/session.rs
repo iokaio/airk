@@ -268,6 +268,25 @@ where
     R: Read + Send + 'static,
     W: Write + Send + 'static,
 {
+    serve_streams_with(
+        input,
+        output,
+        options,
+        #[cfg(windows)]
+        crate::workbench::broker::Broker::default(),
+    )
+}
+
+fn serve_streams_with<R, W>(
+    input: R,
+    output: W,
+    options: Options,
+    #[cfg(windows)] workbench: crate::workbench::broker::Broker,
+) -> u8
+where
+    R: Read + Send + 'static,
+    W: Write + Send + 'static,
+{
     let Options {
         control_root,
         version,
@@ -339,7 +358,7 @@ where
             scope: Mutex::new(ScopeState::default()),
             admin: admin::Admin::default(),
             #[cfg(windows)]
-            workbench: Mutex::default(),
+            workbench: Mutex::new(workbench),
             clock: timing.clock.clone(),
         }),
         received: Received::now(timing.clock.as_ref()),
@@ -366,6 +385,8 @@ where
         window_closing: false,
         #[cfg(windows)]
         workbench_pending: None,
+        #[cfg(windows)]
+        workbench_feedback_pending: None,
         admin_closing: 0,
     };
     session.run(&receiver)
@@ -1690,6 +1711,8 @@ struct Session {
     admin_closing: usize,
     #[cfg(windows)]
     workbench_pending: Option<Incarnation>,
+    #[cfg(windows)]
+    workbench_feedback_pending: Option<Incarnation>,
 }
 
 impl Session {
@@ -1766,7 +1789,11 @@ impl Session {
                 }
                 #[cfg(windows)]
                 Some(Event::WorkbenchFinished(reply)) => {
-                    self.workbench_pending = None;
+                    if self.workbench_feedback_pending == Some(reply.id) {
+                        self.workbench_feedback_pending = None;
+                    } else if self.workbench_pending == Some(reply.id) {
+                        self.workbench_pending = None;
+                    }
                     if self.closing.is_none() {
                         self.workbench_reply(*reply);
                     }
@@ -1782,7 +1809,9 @@ impl Session {
     fn in_flight(&self) -> usize {
         let count = self.entries.len();
         #[cfg(windows)]
-        let count = count + usize::from(self.workbench_pending.is_some());
+        let count = count
+            + usize::from(self.workbench_pending.is_some())
+            + usize::from(self.workbench_feedback_pending.is_some());
         count
     }
 
@@ -1900,8 +1929,6 @@ impl Session {
     /// The window's grant and Assistance state end with its window or instance.
     fn reset_plane(&mut self) {
         self.close_admin_owner(false);
-        #[cfg(windows)]
-        self.close_workbench();
         {
             let mut scope = self.shared.scope();
             self.shared.epoch.fetch_add(1, Ordering::SeqCst);
@@ -1912,6 +1939,8 @@ impl Session {
                 scope.identity = None;
             }
         }
+        #[cfg(windows)]
+        self.close_workbench();
         self.delivered = 0;
         self.acked = None;
         self.shared.admin.verified_context();
@@ -2085,8 +2114,6 @@ impl Session {
             entry.cancelled.store(true, Ordering::SeqCst);
         }
         self.close_admin_owner(true);
-        #[cfg(windows)]
-        self.close_workbench();
         {
             let mut scope = self.shared.scope();
             scope.generation = scope.generation.wrapping_add(1);
@@ -2097,6 +2124,8 @@ impl Session {
             }
             scope.closing = true;
         }
+        #[cfg(windows)]
+        self.close_workbench();
         if self.subscription.take().is_some() {
             self.emit(SessionEvent::Closing);
         }
@@ -2206,7 +2235,7 @@ impl Session {
         };
         let id = request.id;
         #[cfg(windows)]
-        if self.workbench_pending == Some(id) {
+        if self.workbench_pending == Some(id) || self.workbench_feedback_pending == Some(id) {
             return self.respond(id, failed(SessionFailure::SessionInvalidRequest));
         }
         if self.entries.contains_key(&id) {

@@ -23,7 +23,10 @@ pub(super) fn decode(raw: &RawValue) -> Option<(Incarnation, Request)> {
 
 impl Session {
     pub(super) fn start_workbench(&mut self, id: Incarnation, request: Request) {
-        if self.entries.contains_key(&id) || self.workbench_pending == Some(id) {
+        if self.entries.contains_key(&id)
+            || self.workbench_pending == Some(id)
+            || self.workbench_feedback_pending == Some(id)
+        {
             self.workbench_reply(WorkbenchOwnerReply {
                 id,
                 outcome: refused("workbench_invalid_request"),
@@ -32,9 +35,13 @@ impl Session {
         }
         let (snapshot, shared, sender) =
             (self.snapshot(), self.shared.clone(), self.sender.clone());
-        let refusal = if self.workbench_pending.is_some()
-            || self.in_flight() >= crate::contract::MAX_IN_FLIGHT
-        {
+        let feedback = matches!(request, Request::FeedbackSubmit(_));
+        let lane_busy = if feedback {
+            self.workbench_feedback_pending.is_some()
+        } else {
+            self.workbench_pending.is_some()
+        };
+        let refusal = if lane_busy || self.in_flight() >= crate::contract::MAX_IN_FLIGHT {
             Some("workbench_admission_capacity")
         } else if !self.greeted || self.owner.is_none() || snapshot.window.is_none() {
             Some("workbench_owner_unverified")
@@ -46,6 +53,43 @@ impl Session {
                 id,
                 outcome: refused(code),
             });
+            return;
+        }
+        if let Request::FeedbackSubmit(input) = request {
+            // Enqueue on the current host before accepting the next I2 frame.
+            // The worker only observes the result and holds no owner or scope lock.
+            let pending = shared
+                .workbench
+                .try_lock()
+                .map_err(|_| "workbench_admission_capacity")
+                .and_then(|mut broker| broker.start_feedback(snapshot.epoch, input));
+            let pending = match pending {
+                Ok(pending) => pending,
+                Err(code) => {
+                    self.workbench_reply(WorkbenchOwnerReply {
+                        id,
+                        outcome: refused(code),
+                    });
+                    return;
+                }
+            };
+            let worker = std::thread::Builder::new()
+                .name("airkctl-session-feedback".into())
+                .spawn(move || {
+                    let outcome = pending.wait();
+                    let _ = sender.send(Event::WorkbenchFinished(Box::new(WorkbenchOwnerReply {
+                        id,
+                        outcome,
+                    })));
+                });
+            if worker.is_ok() {
+                self.workbench_feedback_pending = Some(id);
+            } else {
+                self.workbench_reply(WorkbenchOwnerReply {
+                    id,
+                    outcome: refused("feedback_outcome_unknown"),
+                });
+            }
             return;
         }
         let task = std::thread::Builder::new()
@@ -125,12 +169,23 @@ impl Shared {
             scope: scope.as_ref(),
             root: self.explicit_root.as_deref(),
         };
-        broker.request(
+        let outcome = broker.request(
             &authority,
             WorkbenchOwnerKind::VscodePanel,
             request,
             current,
-        )
+        );
+        if !self.scope_open(snapshot.epoch) {
+            broker.close();
+            return refused("workbench_owner_closed");
+        }
+        if let Some(code) = broker.take_recording_refusal() {
+            eprintln!(
+                "Workbench recording unavailable ({})",
+                serde_json::to_string(&code).expect("typed recording code")
+            );
+        }
+        outcome
     }
 }
 

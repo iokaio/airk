@@ -111,7 +111,7 @@ impl Chat {
             })?;
         let scope = Scope::open(control, project, options.index.clone())?;
         let observed = scope.observe()?;
-        let owner = Owner::open()?;
+        let owner = Owner::open(&scope)?;
         let clients = crate::workbench::client_routes();
         let mode = options.edit_mode.into();
         let client = clients
@@ -191,7 +191,7 @@ impl Chat {
 
     fn renew(&mut self) -> Result<(), ErrorLine> {
         self.owner
-            .renew()
+            .renew(&self.scope)
             .map_err(|error| unknown_if_active(error, self.active.is_some()))?;
         self.scope.renew()
     }
@@ -305,7 +305,7 @@ impl Chat {
             result,
             binding,
             billing,
-        } = self.owner.exchange(request)?
+        } = self.owner.exchange(&self.scope, request)?
         else {
             return Err(owner_lost());
         };
@@ -359,23 +359,33 @@ impl Chat {
                 current_scope: Box::new(current_scope),
             }));
         if !matches!(
-            self.owner.exchange(claim)?,
+            self.owner.exchange(&self.scope, claim)?,
             Outcome::WorkbenchAdmissionHeld {}
         ) {
             return Err(owner_lost());
         }
+        if let Some(code) = self.owner.take_recording_refusal() {
+            console_write(writeln!(
+                cx.io.stderr,
+                "Recording unavailable ({})",
+                serde_json::to_string(&code).expect("typed recording code")
+            ))?;
+        }
         let Outcome::Turn { turn } = self
             .owner
-            .exchange(Request::Send(Box::new(WorkbenchSendTurn {
-                conversation_id: self.conversation,
-                click_id: click,
-                packet: request,
-                adapter_id: review.binding.adapter_id,
-                history: review.binding.history,
-                turn_kind: review.binding.turn_kind,
-                edit_mode: review.binding.effective_edit_mode,
-                allow_subagents: false,
-            })))
+            .exchange(
+                &self.scope,
+                Request::Send(Box::new(WorkbenchSendTurn {
+                    conversation_id: self.conversation,
+                    click_id: click,
+                    packet: request,
+                    adapter_id: review.binding.adapter_id,
+                    history: review.binding.history,
+                    turn_kind: review.binding.turn_kind,
+                    edit_mode: review.binding.effective_edit_mode,
+                    allow_subagents: false,
+                })),
+            )
             .map_err(|error| unknown_if_active(error, true))?
         else {
             return Err(unknown_if_active(owner_lost(), true));
@@ -396,11 +406,14 @@ impl Chat {
                 "There is no active turn to stop.",
             ));
         };
-        let Outcome::Turn { turn } = self.owner.exchange(Request::Stop {
-            conversation_id: self.conversation,
-            click_id: active.click,
-            child_id: None,
-        })?
+        let Outcome::Turn { turn } = self.owner.exchange(
+            &self.scope,
+            Request::Stop {
+                conversation_id: self.conversation,
+                click_id: active.click,
+                child_id: None,
+            },
+        )?
         else {
             return Err(owner_lost());
         };
@@ -420,12 +433,15 @@ impl Chat {
             .and_then(|(id, choice)| Some((id.parse().ok()?, choice)))
             .filter(|(_, choice)| !choice.is_empty())
             .ok_or_else(|| owner_error("usage", "Use /permission <id> <choice>."))?;
-        let reply = self.owner.exchange(Request::DecidePermission {
-            conversation_id: self.conversation,
-            click_id: active.click,
-            permission_id: permission,
-            choice_id: choice.to_owned(),
-        })?;
+        let reply = self.owner.exchange(
+            &self.scope,
+            Request::DecidePermission {
+                conversation_id: self.conversation,
+                click_id: active.click,
+                permission_id: permission,
+                choice_id: choice.to_owned(),
+            },
+        )?;
         if !matches!(&reply, Outcome::PermissionRelayed { permission_id } if *permission_id == permission)
         {
             return Err(owner_lost());
@@ -452,11 +468,14 @@ impl Chat {
         let Some(active) = &self.active else {
             return Ok(());
         };
-        let reply = self.owner.exchange(Request::Read {
-            conversation_id: self.conversation,
-            click_id: active.click,
-            cursor: active.cursor.clone(),
-        })?;
+        let reply = self.owner.exchange(
+            &self.scope,
+            Request::Read {
+                conversation_id: self.conversation,
+                click_id: active.click,
+                cursor: active.cursor.clone(),
+            },
+        )?;
         let Outcome::TurnRead {
             turn,
             events,
@@ -635,6 +654,12 @@ fn render_preview(
         safe(attachment, true)
     ))?;
     console_write(output.flush())
+}
+
+impl Drop for Chat {
+    fn drop(&mut self) {
+        self.owner.close(&self.scope);
+    }
 }
 
 fn render_turn(cx: &mut Context, turn: &WorkbenchTurnSnapshot) -> Result<(), ErrorLine> {

@@ -60,6 +60,23 @@ fn frozen(grant: &GrantedScope) -> Box<TurnRequest> {
 
 #[test]
 fn prepared_is_staged_then_authorized_with_the_native_window_before_send() {
+    check_recording_attempt(WorkbenchOwnerKind::VscodePanel, None);
+    check_recording_attempt(WorkbenchOwnerKind::TerminalConsole, None);
+}
+
+#[test]
+fn recording_scope_refusal_is_typed_and_does_not_cancel_or_replay_send() {
+    check_recording_attempt(
+        WorkbenchOwnerKind::VscodePanel,
+        Some(wire::Code::RecordingScopeStale),
+    );
+    check_recording_attempt(
+        WorkbenchOwnerKind::TerminalConsole,
+        Some(wire::Code::RecordingScopeStale),
+    );
+}
+
+fn check_recording_attempt(owner: WorkbenchOwnerKind, expected_refusal: Option<wire::Code>) {
     let (grant, scope) = scope();
     let packet = frozen(&grant);
     let coords = Packet::from(packet.as_ref());
@@ -121,6 +138,7 @@ fn prepared_is_staged_then_authorized_with_the_native_window_before_send() {
                 } if Incarnation::from(conversation_id) == id(11) && Incarnation::from(click_id) == id(13)
                     && packet_id == coords.id && packet_sha256 == coords.sha256 && read_scope_id == coords.scope));
                 order.lock().unwrap().push("authorize");
+                expected_refusal.map_or(Ok(()), Err)
             }
         }),
     });
@@ -133,11 +151,12 @@ fn prepared_is_staged_then_authorized_with_the_native_window_before_send() {
             current_scope: Box::new(scope.clone()),
         }))
     };
-    let owner = WorkbenchOwnerKind::VscodePanel;
     assert!(matches!(
         broker.request(&authority, owner, prepared(), || true),
         Outcome::WorkbenchAdmissionHeld {}
     ));
+    assert_eq!(broker.take_recording_refusal(), expected_refusal);
+    assert_eq!(broker.take_recording_refusal(), None);
     let send = || {
         Request::Send(Box::new(WorkbenchSendTurn {
             conversation_id: id(11),

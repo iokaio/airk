@@ -2,10 +2,10 @@
 //! The terminal's physical owner holds a native W4 selection.
 
 use super::{ErrorLine, SelectedScopeObservation, VERSION, owner_error};
+use crate::workbench::broker::{GrantedScope, WindowAuthority};
 use airk_core::{
-    identity::{Incarnation, Sha256Digest},
-    index_catalog::{CatalogRevision, IndexId, QueryProjectId},
-    scoped_reads::SelectionOwnerKind,
+    identity::Incarnation,
+    index_catalog::{IndexId, QueryProjectId},
     service::{
         ControlMethod, ControlResponse, ToolResponseMode, ToolSelection, WindowLease,
         WindowScopeSelection,
@@ -23,7 +23,7 @@ pub(super) struct Scope {
     instance: Incarnation,
     window: Incarnation,
     lease: WindowLease,
-    grant: Option<(Sha256Digest, CatalogRevision)>,
+    grant: Option<GrantedScope>,
     observation_arguments: Map<String, Value>,
     renew_at: Instant,
 }
@@ -87,15 +87,16 @@ impl Scope {
             ]),
             renew_at: next_renew(ttl_ms),
         };
+        let selection = WindowScopeSelection {
+            namespace: clock.namespace,
+            expected_catalog_revision: clock.revision,
+            index_ids: indexes,
+            project_ids: vec![project],
+        };
         let response = scope.request(ControlMethod::WindowScopeGrant {
             window_id,
             lease: scope.lease.clone(),
-            selection: WindowScopeSelection {
-                namespace: clock.namespace,
-                expected_catalog_revision: clock.revision,
-                index_ids: indexes,
-                project_ids: vec![project],
-            },
+            selection: selection.clone(),
         })?;
         let ControlResponse::WindowScopeGranted {
             scope_identity,
@@ -105,8 +106,26 @@ impl Scope {
         else {
             return Err(crate::service::refusal(&response));
         };
-        scope.grant = Some((scope_identity, catalog_revision));
+        if catalog_revision != selection.expected_catalog_revision {
+            return Err(scope_unavailable());
+        }
+        scope.grant = Some(GrantedScope {
+            selection,
+            identity: scope_identity,
+        });
         Ok(scope)
+    }
+
+    pub fn authority(&self) -> WindowAuthority<'_> {
+        WindowAuthority {
+            instance: self.instance,
+            window_id: self.window,
+            lease: &self.lease,
+            epoch: 0,
+            generation: 1,
+            scope: self.grant.as_ref(),
+            root: Some(&self.root),
+        }
     }
 
     fn request(&self, method: ControlMethod) -> Result<ControlResponse, ErrorLine> {
@@ -146,11 +165,11 @@ impl Scope {
 
         let scope: SelectedScopeObservation =
             serde_json::from_value(body["selection"].clone()).map_err(|_| scope_unavailable())?;
-        let admitted = (
-            scope.selection.scope_identity,
-            scope.selection.catalog_revision,
-        );
-        if scope.selection.owner != SelectionOwnerKind::Window || Some(admitted) != self.grant {
+        if !self
+            .grant
+            .as_ref()
+            .is_some_and(|grant| grant.matches(&scope))
+        {
             return Err(scope_unavailable());
         }
         Ok(scope)

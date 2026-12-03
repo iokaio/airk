@@ -188,6 +188,13 @@ struct Client {
 
 impl Client {
     fn start(options: Options) -> Self {
+        Self::start_with(options, serve_streams)
+    }
+
+    fn start_with(
+        options: Options,
+        serve: impl FnOnce(Input, Output, Options) -> u8 + Send + 'static,
+    ) -> Self {
         let (input, frames) = channel();
         let (bytes, output) = channel();
         let (code, exit) = channel();
@@ -204,7 +211,7 @@ impl Client {
                 at: 0,
                 read_next,
             };
-            let _ = code.send(serve_streams(reader, writer, options));
+            let _ = code.send(serve(reader, writer, options));
         });
         Self {
             input: Some(input),
@@ -1466,5 +1473,147 @@ fn answer_invokes_may_ask_for_answers_ceiling_and_other_commands_keep_125_second
         argv(&["tools", "list"]),
     ] {
         assert_eq!(invoke_deadline_limit(&other), 125_000);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn feedback_bridge_keeps_stop_and_close_live_during_slow_gh() {
+    use crate::{
+        cli::feedback::tests::FakeGh,
+        workbench::{
+            broker::Broker, feedback_bridge_fixture, feedback_issue_pid, fixture_process_handle,
+            native_handles, require_handles_signalled_until,
+        },
+    };
+    use std::{os::windows::io::AsRawHandle, path::PathBuf};
+    use windows_sys::Win32::{Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject};
+
+    struct ReleaseOnDrop(PathBuf);
+    impl Drop for ReleaseOnDrop {
+        fn drop(&mut self) {
+            let _ = std::fs::write(&self.0, []);
+        }
+    }
+
+    for action in ["stop", "close", "eof"] {
+        let fake = FakeGh::new();
+        let release = ReleaseOnDrop(fake.path().join("release-issue"));
+        std::fs::write(fake.path().join("behavior"), "close-then-post").unwrap();
+        let host = feedback_bridge_fixture(&fake);
+        let host_handle = fixture_process_handle(host.id());
+        let broker = Broker::with_feedback_fixture(host).unwrap();
+        let clock = Arc::new(ManualClock::default());
+        let mut script = pipe("open_lease_held_by_session", &["window_open"], 1);
+        script.extend(close_a0());
+        let service = FakeService::new(E1, script.clone());
+        let mut options = options(&clock, Some(service.clone()), unused);
+        options.owner = Some(Box::new(|| false));
+        let mut client = Client::start_with(options, |input, output, options| {
+            serve_streams_with(input, output, options, broker)
+        });
+        assert!(
+            client.ask(&hello())["outcome"]["capabilities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|capability| capability == "workbench-owner-broker/1")
+        );
+        let owner = client.ask(&frame(
+            2,
+            json!({"hello":{"protocol":1,"owner_kind":"vscode_panel"}}),
+        ));
+        assert_eq!(owner["outcome"]["status"], "hello");
+        let form = client.ask(&frame(3, json!({"feedback_form":{}})));
+        assert_eq!(form["outcome"]["status"], "feedback_form");
+        let prepared = client.ask(&frame(
+            4,
+            json!({"feedback_prepare":{
+                "kind":"feedback","title":"Public suggestion",
+                "fields":["Workbench","Useful example","Café",""],"include_diagnostics":false
+            }}),
+        ));
+        assert_eq!(prepared["outcome"]["status"], "feedback_prepared");
+        let review = &prepared["outcome"]["review"];
+        client.send(&frame(
+            5,
+            json!({"feedback_submit":{
+                "review_id":review["review_id"],"duplicate_risk_digest":null
+            }}),
+        ));
+        let issue = fixture_process_handle(feedback_issue_pid(fake.path()));
+        let members = std::fs::read(fake.path().join("members.json")).unwrap();
+        let jobs = native_handles(serde_json::from_slice(&members).unwrap());
+        let custody: Value = serde_json::from_slice(
+            &std::fs::read(fake.path().join(".airk-feedback-custody/dispatches.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            custody["dispatches"][review["review_sha256"].as_str().unwrap()].is_number(),
+            "the reviewed digest must already be durable when gh receives delivery"
+        );
+
+        let drain = Instant::now() + Duration::from_secs(3);
+        if action == "stop" {
+            let reply = client.ask(&frame(
+                6,
+                json!({"stop":{"conversation_id":id(1),"click_id":id(2)}}),
+            ));
+            assert_eq!(reply["id"], id(6));
+            assert_eq!(reply["outcome"]["status"], "turn");
+            require_handles_signalled_until(&jobs, drain, 0);
+            // A reply before the normal 4 s broker deadline would be a
+            // refusal or timeout. Keep gh behind its explicit release gate.
+            assert!(client.buffer.is_empty());
+            assert!(matches!(
+                client.output.recv_timeout(Duration::from_millis(4_200)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ));
+        }
+
+        if action == "eof" {
+            let (frames, status, _) = client.eof();
+            assert!(frames.is_empty());
+            assert_eq!(status, 0);
+            require_handles_signalled_until(&jobs, drain, 0);
+        } else {
+            let reply = client.ask(&frame(7, json!({"close_owner":{}})));
+            assert_eq!(reply["id"], id(7));
+            assert_eq!(reply["outcome"]["status"], "owner_closed");
+            if action == "close" {
+                require_handles_signalled_until(&jobs, drain, 0);
+            }
+            // The editor's I2 connection and W1 lease outlive the panel.
+            assert_eq!(service.calls.lock().unwrap().len(), 1);
+            std::fs::write(&release.0, []).unwrap();
+            let posted = client.next();
+            assert_eq!(posted["id"], id(5));
+            assert_eq!(posted["outcome"]["result"]["status"], "posted");
+            assert_eq!(client.eof().1, 0);
+        }
+
+        if action == "eof" {
+            // SAFETY: both native process handles are owned for this assertion.
+            assert_eq!(
+                unsafe { WaitForSingleObject(issue.as_raw_handle(), 0) },
+                WAIT_TIMEOUT
+            );
+            assert_eq!(
+                unsafe { WaitForSingleObject(host_handle.as_raw_handle(), 0) },
+                WAIT_TIMEOUT
+            );
+            std::fs::write(&release.0, []).unwrap();
+        }
+        require_handles_signalled_until(
+            &[issue, host_handle],
+            Instant::now() + Duration::from_secs(8),
+            0,
+        );
+        assert_eq!(
+            std::fs::read_to_string(fake.path().join("events")).unwrap(),
+            "auth\nissue\n"
+        );
+        fake.assert_foreground_duplicate_refusal();
+        service.finished(&script);
     }
 }

@@ -390,6 +390,82 @@ test('duplicate-risk confirmation is single-use and bound to the warned review, 
     panel.dispose();
 });
 
+test('Preview and Send stay paused through feedback Close while Stop reaches the running turn', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const client = { id: 'claude', label: 'Claude', version: 'fixture-1', executable: '/fixture/claude',
+        workingDirectory: '/workspace', destination: 'Verified fixture route', billingMode: 'unknown',
+        editModes: ['automatic'], supportsResume: false, capabilitiesVerified: true, permissionRelay: false };
+    const reviewId = panelId(71);
+    let started!: () => void, finish!: () => void;
+    const startedPosting = new Promise<void>(resolve => { started = resolve; });
+    const finishPosting = new Promise<void>(resolve => { finish = resolve; });
+    const requests: string[] = [];
+    const native = {
+        clients: async () => [client],
+        prepare: async (draft: any) => { requests.push('preview'); return frozenPreview(0, panelId(88), draft); },
+        send: async (preview: any) => {
+            requests.push('send');
+            return { receipt: { adapter_id: client.id, adapter_version: client.version, allow_subagents: false, child_limit: 0,
+                click_id: panelId(91), conversation_id: panelId(92), destination: client.destination, effective_edit_mode: 'automatic',
+                executable: client.executable, history: { kind: 'fresh' }, intended_write_folder: client.workingDirectory,
+                owner_id: panelId(93), packet_id: preview.request.packet_id, packet_sha256: preview.request.packet_sha256,
+                process_owner_id: panelId(94), read_scope_id: preview.request.read_scope_id, turn_kind: 'work' },
+                phase: 'streaming', stop_status: 'running', terminal_kind: null, uncertain_reason: null, vendor_session_id: null, vendor_turn_id: null };
+        },
+        stop: async (turn: any) => {
+            requests.push('stop');
+            assert.equal(turn.receipt.click_id, panelId(91));
+            return { ...turn, phase: 'terminal', stop_status: 'stopped', terminal_kind: 'cancelled' };
+        },
+        feedbackForm: async () => duplicateForm,
+        feedbackPrepare: async () => ({ ...duplicateReview, review_id: reviewId }),
+        feedbackSubmit: async () => {
+            started();
+            await finishPosting;
+            return { status: 'posted', message: 'posted', issue_url: 'https://github.com/iokaio/airk-feedback/issues/1' };
+        },
+    };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, native });
+    await panel.openFeedback();
+    f.send({ type: 'composer.prompt', text: 'Keep this draft' });
+    f.send({ type: 'composer.clients' });
+    await until(() => panel.snapshot().composer.selectedClient === client.id, 'client picker did not settle');
+    f.send({ type: 'composer.preview' });
+    await until(() => !!panel.snapshot().composer.preview?.request, 'valid preview did not settle');
+    f.send({ type: 'composer.send' });
+    await until(() => panel.snapshot().composer.turn?.stop_status === 'running', 'turn did not start');
+    f.send({ type: 'composer.preview' });
+    await until(() => !!panel.snapshot().composer.preview?.request, 'new preview did not settle');
+    const preview = panel.snapshot().composer.preview;
+    f.send(duplicateDraft);
+    await until(() => panel.snapshot().feedback.review?.review_id === reviewId, 'feedback review did not settle');
+    f.send({ type: 'feedback.submit', reviewId });
+    await startedPosting;
+
+    const html = f.panels[0].webview.html;
+    assert.match(html, /id="feedbackPosting" role="status" hidden>Feedback is still posting/);
+    for (const closed of [false, true]) {
+        if (closed) f.send({ type: 'feedback.close' });
+        for (const action of ['preview', 'send']) f.send({ type: 'composer.' + action });
+        const state = panel.snapshot();
+        assert.equal(state.feedback.open, !closed);
+        assert.equal(state.feedback.submitting, true);
+        assert.deepEqual(state.composer.preview, preview);
+        assert.deepEqual(requests, ['preview', 'send', 'preview']);
+    }
+
+    f.send({ type: 'composer.stop' });
+    await until(() => panel.snapshot().composer.turn?.stop_status === 'stopped', 'Stop did not reach the running turn');
+    assert.deepEqual(requests, ['preview', 'send', 'preview', 'stop']);
+    assert.equal(panel.snapshot().feedback.submitting, true);
+    finish();
+    await until(() => !panel.snapshot().feedback.submitting, 'posting status did not clear');
+    f.send({ type: 'composer.send' });
+    await until(() => requests.at(-1) === 'send' && requests.length === 5, 'composer did not resume after posting');
+    assert.equal(panel.snapshot().composer.prompt, 'Keep this draft');
+    panel.dispose();
+});
+
 test('form Close and webview disposal during Submit discard UI authority and ignore the late receipt', async () => {
     for (const closeMode of ['form', 'webview'] as const) {
         const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);

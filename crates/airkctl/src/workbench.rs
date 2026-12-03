@@ -27,6 +27,11 @@ mod codex;
 mod grok;
 #[cfg(windows)]
 mod host;
+#[cfg(all(test, windows))]
+pub(crate) use host::{
+    feedback_bridge_fixture, feedback_issue_pid, fixture_process_handle, native_handles,
+    require_handles_signalled_until,
+};
 #[cfg(windows)]
 mod preview;
 #[cfg(windows)]

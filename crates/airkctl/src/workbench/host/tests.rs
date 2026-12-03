@@ -203,6 +203,16 @@ fn feedback_post(prepared: &Value, digest: Option<&str>) -> Value {
     }})
 }
 
+fn feedback_reply(host: &mut Host<'_>, id: u8, body: Value) -> Value {
+    if let Some(refused) = request(host, id, body) {
+        return refused;
+    }
+    wait_for_event(host, |host| host.feedback_delivery.is_none());
+    let frame = host.outcomes.pop().unwrap();
+    assert_eq!(frame["id"], json!(identity(id)));
+    frame["outcome"].clone()
+}
+
 #[test]
 fn feedback_confirmation_requires_the_warning_and_the_current_exact_review() {
     let mut host = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();
@@ -229,7 +239,7 @@ fn feedback_confirmation_requires_the_warning_and_the_current_exact_review() {
         "feedback_review_stale"
     );
     assert_eq!(
-        request(&mut host, 3, feedback_post(&first, None)).unwrap()["code"],
+        feedback_reply(&mut host, 3, feedback_post(&first, None))["code"],
         "feedback_duplicate_risk_unconfirmed"
     );
     assert_eq!(
@@ -251,13 +261,13 @@ fn feedback_confirmation_requires_the_warning_and_the_current_exact_review() {
         );
     }
     assert_eq!(
-        request(&mut host, 8, feedback_post(&second, None)).unwrap()["code"],
+        feedback_reply(&mut host, 8, feedback_post(&second, None))["code"],
         "feedback_duplicate_risk_unconfirmed"
     );
     let short_lease = Instant::now() + Duration::from_secs(2);
     host.lease = short_lease;
     assert_eq!(
-        request(&mut host, 9, approved.clone()).unwrap()["result"]["status"],
+        feedback_reply(&mut host, 9, approved.clone())["result"]["status"],
         "posted"
     );
     assert!(host.lease > short_lease);
@@ -268,16 +278,74 @@ fn feedback_confirmation_requires_the_warning_and_the_current_exact_review() {
 }
 
 const FEEDBACK_OWNER_FIXTURE: &str = "workbench::host::tests::feedback_custody_stdio_fixture";
+const FEEDBACK_STOP_FIXTURE: &str = "workbench::host::tests::feedback_stop_stdio_fixture";
 
 #[test]
 #[ignore = "launched by the feedback custody process test"]
 fn feedback_custody_stdio_fixture() {
     let mut host = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();
-    host.feedback_submit = crate::cli::feedback::tests::submit_owner_fixture;
+    host.feedback_submit = |review, digest| {
+        crate::cli::feedback::tests::submit_owner_fixture(review, digest, Duration::from_secs(3))
+    };
     assert_eq!(
         serve(std::io::stdin(), std::io::stderr(), &mut host, || true),
         0
     );
+}
+
+#[test]
+#[ignore = "launched by the feedback Stop process test"]
+fn feedback_stop_stdio_fixture() {
+    let root = std::env::current_dir().unwrap();
+    let policy = |_: TurnKey| Ok(prepare(&root, "children"));
+    let mut host = Host::new(OwnerKind::VscodePanel, &policy).unwrap();
+    host.feedback_submit = |review, digest| {
+        crate::cli::feedback::tests::submit_owner_fixture(review, digest, Duration::from_secs(35))
+    };
+    let bridge = std::env::var_os("AIRK_TEST_WORKBENCH_FEEDBACK_BRIDGE").is_some();
+    let mut input = std::io::stdin();
+    let mut output = std::io::stderr();
+    if bridge {
+        let hello: RequestFrame = airk_ipc::frame::read_frame(&mut input).unwrap().unwrap();
+        let id = hello.id;
+        let body = host.request(hello, Instant::now()).unwrap();
+        assert_eq!(body["status"], "hello");
+        airk_ipc::frame::write_frame(&mut output, &reply(id, body)).unwrap();
+    } else {
+        hello(&mut host, "vscode_panel");
+    }
+    assert_eq!(
+        request(&mut host, 9, start_body(2)).unwrap()["status"],
+        "turn"
+    );
+    wait_for_event(&mut host, |host| text_seen(host, 2, "children ready"));
+    let members = native_members(&host, 2);
+    if bridge {
+        std::fs::write(
+            root.join("members.json"),
+            serde_json::to_vec(&members).unwrap(),
+        )
+        .unwrap();
+    } else {
+        airk_ipc::frame::write_frame(&mut output, &json!({"fixture_members":members})).unwrap();
+    }
+    assert_eq!(serve(input, output, &mut host, || true), 0);
+}
+
+pub(crate) fn feedback_bridge_fixture(
+    fake: &crate::cli::feedback::tests::FakeGh,
+) -> std::process::Child {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    fake.configure_owner_fixture(&mut command);
+    command
+        .args(["--ignored", "--exact", FEEDBACK_STOP_FIXTURE, "--nocapture"])
+        .env("AIRK_TEST_WORKBENCH_FEEDBACK_BRIDGE", "1")
+        .current_dir(fake.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
 }
 
 struct FeedbackOwnerFixture {
@@ -287,16 +355,22 @@ struct FeedbackOwnerFixture {
 
 impl FeedbackOwnerFixture {
     fn launch(fake: &crate::cli::feedback::tests::FakeGh) -> Self {
+        let mut owner = Self::spawn(fake, FEEDBACK_OWNER_FIXTURE);
+        owner.send(
+            1,
+            json!({"hello":{"protocol":1,"owner_kind":"vscode_panel"}}),
+        );
+        assert_eq!(owner.reply(1)["status"], "hello");
+        owner
+    }
+
+    fn spawn(fake: &crate::cli::feedback::tests::FakeGh, fixture: &str) -> Self {
         let mut command = Command::new(std::env::current_exe().unwrap());
         fake.configure_owner_fixture(&mut command);
+        command.current_dir(fake.path());
         let mut process = FixtureDescendant(
             command
-                .args([
-                    "--ignored",
-                    "--exact",
-                    FEEDBACK_OWNER_FIXTURE,
-                    "--nocapture",
-                ])
+                .args(["--ignored", "--exact", fixture, "--nocapture"])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
@@ -313,13 +387,7 @@ impl FeedbackOwnerFixture {
                 }
             }
         });
-        let mut owner = Self { process, replies };
-        owner.send(
-            1,
-            json!({"hello":{"protocol":1,"owner_kind":"vscode_panel"}}),
-        );
-        assert_eq!(owner.reply(1)["status"], "hello");
-        owner
+        Self { process, replies }
     }
 
     fn send(&mut self, id: u8, body: Value) {
@@ -331,7 +399,14 @@ impl FeedbackOwnerFixture {
     }
 
     fn reply(&self, id: u8) -> Value {
-        let frame = self.replies.recv_timeout(Duration::from_secs(8)).unwrap();
+        self.reply_until(id, Instant::now() + Duration::from_secs(8))
+    }
+
+    fn reply_until(&self, id: u8, deadline: Instant) -> Value {
+        let frame = self
+            .replies
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
         assert_eq!(frame["id"], json!(identity(id)));
         frame["outcome"].clone()
     }
@@ -349,7 +424,7 @@ impl FeedbackOwnerFixture {
     }
 }
 
-fn feedback_issue_pid(root: &Path) -> u32 {
+pub(crate) fn feedback_issue_pid(root: &Path) -> u32 {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if let Ok(text) = std::fs::read_to_string(root.join("issue.pid"))
@@ -381,6 +456,7 @@ fn feedback_custody_survives_owner_reload_cli_and_close_during_delivery() {
             fixture_process_handle(issue),
         ];
         owner.dispose();
+        assert_eq!(owner.reply(4)["status"], "owner_closed");
         if mode == "close-then-post" {
             std::fs::write(fake.path().join("release-issue"), []).unwrap();
         }
@@ -452,6 +528,75 @@ fn workbench_host_open_hello_renew_and_tick_start_no_client_process() {
         "capabilities"
     );
 }
+
+#[test]
+fn feedback_delivery_keeps_native_stop_and_job_drain_responsive() {
+    use crate::cli::feedback::tests::FakeGh;
+    use windows_sys::Win32::{Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject};
+
+    let fake = FakeGh::new();
+    std::fs::write(fake.path().join("behavior"), "close-then-post").unwrap();
+    let mut owner = FeedbackOwnerFixture::spawn(&fake, FEEDBACK_STOP_FIXTURE);
+    let members = owner.replies.recv_timeout(Duration::from_secs(8)).unwrap();
+    let handles =
+        native_handles(serde_json::from_value(members["fixture_members"].clone()).unwrap());
+    let prepared = owner.prepare();
+    owner.send(3, feedback_post(&prepared, None));
+    let issue = fixture_process_handle(feedback_issue_pid(fake.path()));
+    owner.send(7, feedback_draft());
+    assert_eq!(owner.reply(7)["code"], "feedback_submission_in_progress");
+
+    // The fake gh cannot complete until this test releases it. Both the
+    // Stop reply and the job drain must precede that release.
+    let started = Instant::now();
+    let deadline = started + DRAIN_LIMIT + TICK * 5;
+    owner.send(5, stop_body(2));
+    let stop = owner.reply_until(5, deadline);
+    assert_eq!(stop["turn"]["terminal_kind"], "cancelled");
+    assert_eq!(stop["turn"]["stop_status"], "stopping");
+    require_handles_signalled_until(&handles, deadline, 0);
+    loop {
+        owner.send(
+            6,
+            json!({"read":{"conversation_id":identity(1),"click_id":identity(2),"cursor":null}}),
+        );
+        let snapshot = owner.reply_until(6, deadline);
+        match snapshot["turn"]["stop_status"].as_str() {
+            Some("stopped") => break,
+            Some("stopping") => {}
+            other => panic!("fixture Stop did not drain the turn: {other:?}"),
+        }
+    }
+    // SAFETY: the wait-only handle names the witnessed fake gh process.
+    assert_eq!(
+        unsafe { WaitForSingleObject(issue.as_raw_handle(), 0) },
+        WAIT_TIMEOUT
+    );
+    assert!(matches!(
+        owner.replies.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
+    let stop_elapsed = started.elapsed();
+
+    std::fs::write(fake.path().join("release-issue"), []).unwrap();
+    let posted = owner.reply(3);
+    assert_eq!(posted["result"]["status"], "posted");
+    assert_eq!(
+        posted["result"]["issue_url"],
+        "https://github.com/iokaio/airk-feedback/issues/17"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fake.path().join("events")).unwrap(),
+        "auth\nissue\n"
+    );
+    let owner_handle = fixture_process_handle(owner.process.0.id());
+    owner.dispose();
+    assert_eq!(owner.reply(4)["status"], "owner_closed");
+    require_handles_signalled(&[owner_handle, issue], 1);
+    assert!(owner.process.0.wait().unwrap().success());
+    println!("stop_reply_and_tree_drain_ms={}", stop_elapsed.as_millis());
+}
+
 fn start_body(click: u8) -> Value {
     json!({"send":{
         "conversation_id":identity(1),"click_id":identity(click),
@@ -1449,7 +1594,7 @@ fn twenty_windows_native_process_tree_cleanup_trials() {
     }
 }
 
-fn native_handles(pids: BTreeSet<u32>) -> Vec<std::os::windows::io::OwnedHandle> {
+pub(crate) fn native_handles(pids: BTreeSet<u32>) -> Vec<std::os::windows::io::OwnedHandle> {
     assert!(
         pids.len() >= 3,
         "fixture must be a CLI, child and grandchild"
@@ -1457,7 +1602,7 @@ fn native_handles(pids: BTreeSet<u32>) -> Vec<std::os::windows::io::OwnedHandle>
     pids.into_iter().map(fixture_process_handle).collect()
 }
 
-fn fixture_process_handle(pid: u32) -> std::os::windows::io::OwnedHandle {
+pub(crate) fn fixture_process_handle(pid: u32) -> std::os::windows::io::OwnedHandle {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
 
@@ -1469,10 +1614,17 @@ fn fixture_process_handle(pid: u32) -> std::os::windows::io::OwnedHandle {
 }
 
 fn require_handles_signalled(handles: &[std::os::windows::io::OwnedHandle], trial: u8) {
+    require_handles_signalled_until(handles, Instant::now() + Duration::from_secs(5), trial);
+}
+
+pub(crate) fn require_handles_signalled_until(
+    handles: &[std::os::windows::io::OwnedHandle],
+    deadline: Instant,
+    trial: u8,
+) {
     use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
     use windows_sys::Win32::System::Threading::WaitForSingleObject;
 
-    let deadline = Instant::now() + Duration::from_secs(5);
     for handle in handles {
         let remaining = deadline
             .saturating_duration_since(Instant::now())

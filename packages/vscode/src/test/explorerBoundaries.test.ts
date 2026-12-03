@@ -239,7 +239,6 @@ test('Built Explorer bundles contain no host implementation copies', { skip: !fs
 const PROCESS_STARTS: Record<string,string> = {
     'airkctl/runner.ts#spawnBounded:spawn': 'verified airkctl one-shots, and the platform verification tools run before the first airkctl execution (Windows PowerShell for Authenticode and ACLs, macOS codesign)',
     'airkctl/session.ts#launchSession:spawn': 'the one per-window `airkctl session --owner-watch` child',
-    'airkctl/workbenchOwner.ts#WorkbenchOwnerClient.constructor:spawn': 'one private `airkctl workbench open` owner, lazy from the first Preview and closed with its webview panel; it never starts an agent before explicit Send',
     'workbenchSpike/view.ts#WorkbenchSpikeHost.constructor:spawn': 'Phase 0 spike, not wired into activation',
     // Not constructed by the split composition root; they leave with the Explorer
     // management and Assistance untangling (follow-up of split Phase 6).

@@ -73,7 +73,7 @@ export function initialComposer(): ComposerState {
         askBeforeEditing: false, items: [], clients: [], selectedClient: '', sending: false };
 }
 export function initialFeedback(): import('./contracts').FeedbackState {
-    return { open: false, kind: 'feedback', title: '', fields: [], includeDiagnostics: false, busy: false };
+    return { open: false, kind: 'feedback', title: '', fields: [], includeDiagnostics: false, busy: false, submitting: false };
 }
 export function includedContextItems(state: ComposerState): ContextDraft[] {
     const preview = state.preview, request = preview?.request, receipt = object(preview?.receipt);

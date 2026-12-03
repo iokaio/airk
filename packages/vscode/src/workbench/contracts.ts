@@ -104,6 +104,7 @@ export interface FeedbackState {
     readonly confirmedDuplicateDigest?: string;
     readonly result?: WorkbenchFeedbackResult;
     readonly busy: boolean;
+    readonly submitting: boolean;
     readonly error?: string;
 }
 export interface SearchState {

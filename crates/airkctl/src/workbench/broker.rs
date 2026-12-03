@@ -4,7 +4,7 @@ use crate::contract::{
     MAX_REQUEST_FRAME_BYTES, MAX_RESPONSE_FRAME_BYTES,
     workbench_admission::WorkbenchAdmissionControl,
     workbench_owner::{
-        WorkbenchOwnerKind, WorkbenchOwnerOutcome as Outcome, WorkbenchOwnerReply,
+        WorkbenchOwnerKind, WorkbenchOwnerOutcome as Outcome, WorkbenchOwnerOutputFrame,
         WorkbenchOwnerRequest as Request, WorkbenchOwnerRequestFrame,
     },
 };
@@ -22,10 +22,10 @@ use airk_ipc::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
-    os::windows::process::CommandExt,
+    os::windows::{io::AsRawHandle, process::CommandExt},
     path::Path,
     process::{Child, Command, Stdio},
-    sync::mpsc,
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
@@ -35,6 +35,8 @@ mod tests;
 pub use terminal::TerminalWorkbenchOwner;
 
 const DEADLINE: Duration = Duration::from_secs(4);
+// Observation and reap allowance around the host's 10 s + 30 s delivery.
+const FEEDBACK_REPLY_BUDGET: Duration = Duration::from_secs(50);
 const MAX_CLICKS: usize = 64;
 const MISMATCH: &str = "workbench_packet_binding_mismatch";
 const LOST: &str = "workbench_owner_closed";
@@ -57,7 +59,7 @@ pub(crate) struct GrantedScope {
 }
 
 impl GrantedScope {
-    fn matches(&self, observation: &SelectedScopeObservation) -> bool {
+    pub(crate) fn matches(&self, observation: &SelectedScopeObservation) -> bool {
         fn same_set<T: Copy + Ord>(a: &[T], b: &[T]) -> bool {
             a.len() == b.len()
                 && a.iter().copied().collect::<BTreeSet<_>>() == b.iter().copied().collect()
@@ -79,8 +81,11 @@ pub(crate) struct Broker {
     prepared: BTreeMap<Incarnation, Preview>,
     held: BTreeMap<Key, Packet>,
     spent: BTreeSet<Key>,
+    recording_refusal: Option<wire::Code>,
     #[cfg(test)]
     fixture: Option<Fixture>,
+    #[cfg(test)]
+    next_host: Option<Host>,
 }
 
 struct Preview {
@@ -113,8 +118,40 @@ impl Broker {
         request: Request,
         current: impl Fn() -> bool,
     ) -> Outcome {
+        self.recording_refusal = None;
         let result = self.process(authority, kind, request, &current);
         result.unwrap_or_else(refused)
+    }
+
+    pub(crate) fn start_feedback(
+        &mut self,
+        epoch: u64,
+        request: Box<airk_core::workbench_owner::WorkbenchFeedbackSubmit>,
+    ) -> Result<FeedbackReply, &'static str> {
+        if self.epoch != Some(epoch) || self.owner.is_none() {
+            return Err(LOST);
+        }
+        self.host
+            .as_mut()
+            .ok_or(LOST)?
+            .start_feedback(Request::FeedbackSubmit(request))
+    }
+
+    fn launch(&mut self, kind: WorkbenchOwnerKind) -> io::Result<Host> {
+        #[cfg(test)]
+        if let Some(host) = self.next_host.take() {
+            return Ok(host);
+        }
+        Host::launch(kind)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_feedback_fixture(mut child: Child) -> io::Result<Self> {
+        let output = child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
+        Ok(Self {
+            next_host: Some(Host::attach(child, output)?),
+            ..Self::default()
+        })
     }
 
     fn process(
@@ -141,7 +178,9 @@ impl Broker {
                 protocol: 1,
                 owner_kind,
             } if owner_kind == kind && self.host.is_none() => {
-                let mut host = Host::launch(kind).map_err(|_| "workbench_owner_unverified")?;
+                let mut host = self
+                    .launch(kind)
+                    .map_err(|_| "workbench_owner_unverified")?;
                 let hello = host
                     .exchange(
                         Request::Hello {
@@ -230,7 +269,9 @@ impl Broker {
                         deadline,
                     )?;
                     if matches!(held, Outcome::WorkbenchAdmissionHeld {}) {
-                        self.authorize(authority, owner, coordinates, deadline);
+                        self.recording_refusal = self
+                            .authorize(authority, owner, coordinates, deadline)
+                            .err();
                         if !current() {
                             self.close();
                             return Err(LOST);
@@ -264,6 +305,7 @@ impl Broker {
                 }
                 self.relay(Request::Send(request), deadline)
             }
+            Request::FeedbackSubmit(_) => Err("feedback_dispatch_unavailable"),
             Request::CloseOwner {} => {
                 let reply = self.relay(Request::CloseOwner {}, deadline);
                 self.close();
@@ -279,12 +321,16 @@ impl Broker {
         owner: Incarnation,
         coordinates: Authorization,
         deadline: Instant,
-    ) {
+    ) -> Result<(), wire::Code> {
         #[cfg(test)]
         if let Some(fixture) = self.fixture.as_mut() {
             return (fixture.authorize)(authority, owner, coordinates);
         }
-        authorize(authority, owner, coordinates, deadline);
+        authorize(authority, owner, coordinates, deadline)
+    }
+
+    pub(crate) fn take_recording_refusal(&mut self) -> Option<wire::Code> {
+        self.recording_refusal.take()
     }
 
     fn revoke(&mut self, conversation: Incarnation, deadline: Instant) -> Result<(), &'static str> {
@@ -354,29 +400,33 @@ fn authorize(
     owner: Incarnation,
     authorization: Authorization,
     deadline: Instant,
-) {
+) -> Result<(), wire::Code> {
+    use wire::Code::{
+        RecordingCapacity, RecordingChallengeExpired, RecordingImageUnsupported,
+        RecordingPeerUnverified,
+    };
     let crate::install::Discovery::Verified(install) = crate::install::discover() else {
-        return;
+        return Err(RecordingImageUnsupported);
     };
-    if authority.root.is_some_and(|root| {
-        root.canonicalize().ok()
-            != Path::new(&install.record.locations.state)
-                .canonicalize()
-                .ok()
-    }) {
-        return;
+    if let Some(root) = authority.root {
+        let runtime = root.canonicalize().map_err(|_| RecordingPeerUnverified)?;
+        let installed = Path::new(&install.record.locations.state)
+            .canonicalize()
+            .map_err(|_| RecordingPeerUnverified)?;
+        if runtime != installed {
+            return Err(RecordingPeerUnverified);
+        }
     }
-    let Ok(id) = super::protocol::new_id() else {
-        return;
-    };
-    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+    let id = super::protocol::new_id().map_err(|_| RecordingCapacity)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-    else {
-        return;
-    };
-    if let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
-        let _ = runtime.block_on(async {
+        .map_err(|_| RecordingCapacity)?;
+    let remaining = deadline
+        .checked_duration_since(Instant::now())
+        .ok_or(RecordingChallengeExpired)?;
+    let reply = runtime
+        .block_on(async {
             tokio::time::timeout(
                 remaining,
                 wire::authorize(
@@ -390,7 +440,13 @@ fn authorize(
                 ),
             )
             .await
-        });
+        })
+        .map_err(|_| RecordingChallengeExpired)?
+        .map_err(|_| RecordingPeerUnverified)?;
+    match reply {
+        wire::Reply::Authorized {} => Ok(()),
+        wire::Reply::Refused { code, .. } => Err(code),
+        _ => Err(wire::Code::RecordingBindingMismatch),
     }
 }
 
@@ -401,41 +457,73 @@ pub(crate) fn refused(code: &str) -> Outcome {
     }
 }
 
+#[derive(Default)]
+struct Replies {
+    pending: BTreeMap<Incarnation, mpsc::SyncSender<Outcome>>,
+    feedback: Option<(Incarnation, Instant)>,
+    closed: bool,
+}
+
 struct Host {
-    child: Child,
-    input: mpsc::SyncSender<WorkbenchOwnerRequestFrame>,
-    output: mpsc::Receiver<WorkbenchOwnerReply>,
+    child: Option<Child>,
+    input: Option<mpsc::SyncSender<WorkbenchOwnerRequestFrame>>,
+    output: Arc<Mutex<Replies>>,
+}
+
+pub(crate) struct FeedbackReply {
+    answer: mpsc::Receiver<Outcome>,
+    until: Instant,
+}
+
+impl FeedbackReply {
+    pub(crate) fn wait(self) -> Outcome {
+        self.answer
+            .recv_timeout(self.until.saturating_duration_since(Instant::now()))
+            .unwrap_or_else(|_| {
+                Outcome::FeedbackSubmitted {
+                    result: Box::new(airk_core::workbench_owner::WorkbenchFeedbackResult {
+                        status: "feedback_outcome_unknown".into(),
+                        message: "The outcome is unknown. Check the tracker for the issue before trying again.".into(),
+                        issue_url: None,
+                    }),
+                }
+            })
+    }
 }
 
 impl Host {
     fn launch(kind: WorkbenchOwnerKind) -> io::Result<Self> {
         let mut command = Command::new(std::env::current_exe()?);
-        if kind == WorkbenchOwnerKind::VscodePanel {
-            command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-        }
+        use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+        match kind {
+            WorkbenchOwnerKind::VscodePanel => command.creation_flags(CREATE_NO_WINDOW),
+            WorkbenchOwnerKind::TerminalConsole => command.creation_flags(CREATE_NEW_PROCESS_GROUP),
+            WorkbenchOwnerKind::BrowserPage => return Err(io::ErrorKind::PermissionDenied.into()),
+        };
         let child = command
             .args(["workbench", "open"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
-        let (input, requests) = mpsc::sync_channel(1);
-        let (replies, output) = mpsc::sync_channel(1);
+        Self::from_child(child)
+    }
+
+    fn from_child(mut child: Child) -> io::Result<Self> {
+        let stdout = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
+        Self::attach(child, stdout)
+    }
+
+    fn attach(child: Child, mut stdout: impl io::Read + Send + 'static) -> io::Result<Self> {
+        let (input, requests) = mpsc::sync_channel(2);
+        let output = Arc::new(Mutex::new(Replies::default()));
         let mut host = Self {
-            child,
-            input,
-            output,
+            child: Some(child),
+            input: Some(input),
+            output: output.clone(),
         };
-        let mut stdin = host
-            .child
-            .stdin
-            .take()
-            .ok_or_else(io::Error::last_os_error)?;
-        let mut stdout = host
-            .child
-            .stdout
-            .take()
-            .ok_or_else(io::Error::last_os_error)?;
+        let child = host.child.as_mut().expect("owned host process");
+        let mut stdin = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
         std::thread::Builder::new()
             .name("workbench-broker-input".into())
             .spawn(move || {
@@ -448,44 +536,111 @@ impl Host {
         std::thread::Builder::new()
             .name("workbench-broker-output".into())
             .spawn(move || {
-                while let Ok(Some(reply)) =
+                while let Ok(Some(frame)) =
                     read_frame_limited(&mut stdout, MAX_RESPONSE_FRAME_BYTES)
                 {
-                    if replies.send(reply).is_err() {
+                    let WorkbenchOwnerOutputFrame::Reply(reply) = frame else {
+                        continue;
+                    };
+                    let Ok(mut routes) = output.lock() else {
+                        return;
+                    };
+                    let Some(sender) = routes.pending.remove(&reply.id) else {
                         break;
+                    };
+                    if routes.feedback.is_some_and(|(id, _)| id == reply.id)
+                        && matches!(
+                            reply.outcome,
+                            Outcome::FeedbackSubmitted { .. } | Outcome::Refused { .. }
+                        )
+                    {
+                        routes.feedback = None;
                     }
+                    let _ = sender.try_send(reply.outcome);
+                }
+                if let Ok(mut routes) = output.lock() {
+                    routes.closed = true;
+                    routes.pending.clear();
                 }
             })?;
         Ok(host)
     }
 
+    fn start_feedback(&self, request: Request) -> Result<FeedbackReply, &'static str> {
+        let until = Instant::now() + FEEDBACK_REPLY_BUDGET;
+        let answer = self.write(request, Some(until))?;
+        Ok(FeedbackReply { answer, until })
+    }
+
     fn exchange(&mut self, request: Request, deadline: Instant) -> anyhow::Result<Outcome> {
-        let id = super::protocol::new_id().map_err(anyhow::Error::msg)?;
-        let request = serde_json::value::to_raw_value(&request)?;
-        let remaining = deadline
-            .checked_duration_since(Instant::now())
-            .ok_or_else(|| anyhow::anyhow!("Workbench owner request expired"))?;
+        let pending = self.write(request, None).map_err(anyhow::Error::msg)?;
+        Ok(pending.recv_timeout(deadline.saturating_duration_since(Instant::now()))?)
+    }
+
+    fn write(
+        &self,
+        request: Request,
+        feedback: Option<Instant>,
+    ) -> Result<mpsc::Receiver<Outcome>, &'static str> {
+        let id = super::protocol::new_id().map_err(|_| LOST)?;
+        let request = serde_json::value::to_raw_value(&request).map_err(|_| LOST)?;
+        let mut routes = self.output.lock().map_err(|_| LOST)?;
+        if routes.closed || routes.pending.contains_key(&id) {
+            return Err(LOST);
+        }
+        if feedback.is_some() && routes.feedback.is_some() {
+            return Err("feedback_submission_in_progress");
+        }
+        let (sender, pending) = mpsc::sync_channel(1);
         self.input
+            .as_ref()
+            .ok_or(LOST)?
             .try_send(WorkbenchOwnerRequestFrame { id, request })
-            .map_err(|_| anyhow::anyhow!("Workbench owner input unavailable"))?;
-        let reply = self.output.recv_timeout(remaining)?;
-        anyhow::ensure!(reply.id == id, "Workbench owner reply identity changed");
-        Ok(reply.outcome)
+            .map_err(|_| LOST)?;
+        routes.pending.insert(id, sender);
+        if let Some(until) = feedback {
+            routes.feedback = Some((id, until));
+        }
+        Ok(pending)
     }
 }
 
 impl Drop for Host {
     fn drop(&mut self) {
-        // This child alone owns all provider Job handles.
-        if !matches!(self.child.try_wait(), Ok(Some(_))) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+        // EOF instructs the host to end its turn jobs. The host still owns
+        // any admitted feedback delivery and its durable settlement.
+        self.input.take();
+        let Some(child) = self.child.take() else {
+            return;
+        };
+        let feedback = self.output.lock().ok().and_then(|routes| routes.feedback);
+        if let Some((_, until)) = feedback {
+            // The session must not wait for delivery to settle before resolving Close.
+            // If the reaper cannot start, EOF still reaches the independent host.
+            let _ = std::thread::Builder::new()
+                .name("workbench-broker-drain".into())
+                .spawn(move || settle_host(child, until));
+        } else {
+            settle_host(child, Instant::now());
         }
     }
 }
 
+fn settle_host(mut child: Child, until: Instant) {
+    use windows_sys::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::WaitForSingleObject};
+    let millis = until.saturating_duration_since(Instant::now()).as_millis() as u32;
+    // SAFETY: the Child owns a valid process handle until it is reaped below.
+    let exited = unsafe { WaitForSingleObject(child.as_raw_handle(), millis) } == WAIT_OBJECT_0;
+    if !exited {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+}
+
 #[cfg(test)]
-type IssueAuthorization = Box<dyn FnMut(&WindowAuthority<'_>, Incarnation, Authorization) + Send>;
+type IssueAuthorization = Box<
+    dyn FnMut(&WindowAuthority<'_>, Incarnation, Authorization) -> Result<(), wire::Code> + Send,
+>;
 
 #[cfg(test)]
 struct Fixture {

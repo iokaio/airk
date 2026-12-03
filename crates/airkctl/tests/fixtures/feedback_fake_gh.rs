@@ -51,7 +51,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
         "close-then-post" => {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(36);
             while !std::path::Path::new("release-issue").exists() {
                 assert!(
                     std::time::Instant::now() < deadline,

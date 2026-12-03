@@ -12,6 +12,7 @@ use super::{
     },
     recording::{self, RecordedTurn, Recorder},
 };
+use crate::cli::feedback::OwnerSubmission;
 use crate::contract::{
     MAX_BUFFERED_EVENT_BYTES, MAX_BUFFERED_EVENTS, MAX_REQUEST_FRAME_BYTES,
     MAX_RESPONSE_FRAME_BYTES,
@@ -82,6 +83,11 @@ struct PreparedFeedback {
     review_id: Incarnation,
     review: crate::cli::feedback::form::Review,
     duplicate_warning: bool,
+}
+
+struct FeedbackDelivery {
+    request_id: Incarnation,
+    result: mpsc::Receiver<(PreparedFeedback, OwnerSubmission)>,
 }
 
 fn pending_packet_owner(_: TurnKey) -> Result<Prepared, Refusal> {
@@ -300,14 +306,13 @@ struct Host<'a> {
     preview_adapter: PreviewAdapter,
     picker: fn() -> Vec<crate::contract::workbench_owner::WorkbenchClientCapability>,
     recording: Result<Option<Recorder>, RecordingRefusal>,
-    recording_claims: BTreeMap<TurnKey, airk_ipc::workbench_recording::Claim>,
+    recording_claims:
+        BTreeMap<TurnKey, Result<airk_ipc::workbench_recording::Claim, RecordingRefusal>>,
     turns: BTreeMap<TurnKey, Turn>,
     outcomes: Vec<Value>,
     feedback: Option<PreparedFeedback>,
-    feedback_submit: fn(
-        &crate::cli::feedback::form::Review,
-        Option<&str>,
-    ) -> crate::cli::feedback::OwnerSubmission,
+    feedback_delivery: Option<FeedbackDelivery>,
+    feedback_submit: fn(&crate::cli::feedback::form::Review, Option<&str>) -> OwnerSubmission,
     browser_feedback: crate::cli::feedback::browser::BrowserFeedback,
 }
 
@@ -342,6 +347,7 @@ impl<'a> Host<'a> {
             turns: BTreeMap::new(),
             outcomes: Vec::new(),
             feedback: None,
+            feedback_delivery: None,
             feedback_submit: crate::cli::feedback::submit_owner,
             browser_feedback: Default::default(),
         })
@@ -352,7 +358,8 @@ impl<'a> Host<'a> {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        (!self.channel.accepts(OwnerKind::BrowserPage)).then_some(self.lease)
+        (!self.channel.accepts(OwnerKind::BrowserPage) && self.feedback_delivery.is_none())
+            .then_some(self.lease)
     }
 
     fn selection_owner(&self) -> Result<SelectionOwnerKind, Refusal> {
@@ -370,10 +377,13 @@ impl<'a> Host<'a> {
     }
 
     fn settled(&self) -> bool {
-        self.browser_feedback.settled() && self.turns.values().all(|turn| !turn.active())
+        self.feedback_delivery.is_none()
+            && self.browser_feedback.settled()
+            && self.turns.values().all(|turn| !turn.active())
     }
 
     fn tick(&mut self, now: Instant) {
+        self.poll_feedback(now);
         if !self.closed && self.deadline().is_some_and(|deadline| now >= deadline) {
             self.expired = true;
             self.close(now, true);
@@ -530,15 +540,13 @@ impl<'a> Host<'a> {
                 Err("feedback_owner_unverified")
             }
             Request::FeedbackPrepare(input) => self.feedback_prepare(*input, now),
-            Request::FeedbackSubmit(input) => self.feedback_submit(*input),
-            Request::FeedbackDiscard {} => {
-                if self.bound_kind == Some(OwnerKind::VscodePanel) {
-                    self.feedback = None;
-                    Ok(json!({"status":"feedback_discarded"}))
-                } else {
-                    Err("feedback_owner_unverified")
-                }
+            Request::FeedbackSubmit(input) => {
+                return self.start_feedback(frame.id, *input).err().map(refusal);
             }
+            Request::FeedbackDiscard {} => self.feedback_idle().map(|()| {
+                self.feedback = None;
+                json!({"status":"feedback_discarded"})
+            }),
             Request::FeedbackForm {} => self.feedback_form(),
             Request::CloseOwner {} => {
                 self.close(now, true);
@@ -562,10 +570,9 @@ impl<'a> Host<'a> {
         let client = if browser {
             self.browser_feedback.invalidate()?;
             "AIRK browser"
-        } else if self.bound_kind == Some(OwnerKind::VscodePanel) {
-            "VS Code"
         } else {
-            return Err("feedback_owner_unverified");
+            self.feedback_idle()?;
+            "VS Code"
         };
         self.feedback = None;
         let kind: WorkbenchFeedbackKind = draft.kind;
@@ -641,10 +648,22 @@ impl<'a> Host<'a> {
         })
     }
 
-    fn feedback_submit(&mut self, input: WorkbenchFeedbackSubmit) -> Result<Value, Refusal> {
+    fn feedback_idle(&self) -> Result<(), Refusal> {
         if self.bound_kind != Some(OwnerKind::VscodePanel) {
             return Err("feedback_owner_unverified");
         }
+        if self.feedback_delivery.is_some() {
+            return Err("feedback_submission_in_progress");
+        }
+        Ok(())
+    }
+
+    fn start_feedback(
+        &mut self,
+        request_id: Incarnation,
+        input: WorkbenchFeedbackSubmit,
+    ) -> Result<(), Refusal> {
+        self.feedback_idle()?;
         let Some(prepared) = self.feedback.as_ref() else {
             return Err("feedback_review_stale");
         };
@@ -661,20 +680,57 @@ impl<'a> Host<'a> {
         {
             return Err("feedback_review_stale");
         }
-        let mut prepared = self.feedback.take().ok_or("feedback_review_stale")?;
-        let submission =
-            (self.feedback_submit)(&prepared.review, input.duplicate_risk_digest.as_deref());
-        self.lease = Instant::now() + Duration::from_millis(OWNER_LEASE_MS);
-        if submission.status == "feedback_duplicate_risk_unconfirmed" {
-            // The lock refused before invoking gh. This exact review can
-            // acquire new authority from a displayed warning and fresh reply.
-            prepared.duplicate_warning = true;
-            self.feedback = Some(prepared);
-            return Err(submission.status);
+        let prepared = self.feedback.take().ok_or("feedback_review_stale")?;
+        let submit = self.feedback_submit;
+        let (finished, result) = mpsc::sync_channel(1);
+        thread::Builder::new()
+            .name("workbench-feedback-delivery".into())
+            .spawn(move || {
+                let submission = submit(&prepared.review, input.duplicate_risk_digest.as_deref());
+                let _ = finished.send((prepared, submission));
+            })
+            .map_err(|_| "feedback_dispatch_unavailable")?;
+        self.feedback_delivery = Some(FeedbackDelivery { request_id, result });
+        Ok(())
+    }
+
+    fn poll_feedback(&mut self, now: Instant) {
+        let Some(delivery) = &self.feedback_delivery else {
+            return;
+        };
+        let (request_id, completed) = (delivery.request_id, delivery.result.try_recv());
+        if matches!(completed, Err(mpsc::TryRecvError::Empty)) {
+            return;
         }
-        if submission.status == "feedback_review_stale" {
-            return Err(submission.status);
-        }
+        self.feedback_delivery = None;
+        self.lease = now + Duration::from_millis(OWNER_LEASE_MS);
+        let result = match completed {
+            Ok((mut prepared, submission))
+                if submission.status == "feedback_duplicate_risk_unconfirmed" =>
+            {
+                // Delivery was refused before invoking gh. A live owner can
+                // acquire fresh authority for this exact reviewed draft.
+                if !self.closed {
+                    prepared.duplicate_warning = true;
+                    self.feedback = Some(prepared);
+                }
+                Err(submission.status)
+            }
+            Ok((_, submission)) if submission.status == "feedback_review_stale" => {
+                Err(submission.status)
+            }
+            Ok((_, submission)) => Self::feedback_result(submission),
+            Err(_) => Self::feedback_result(OwnerSubmission {
+                status: "feedback_outcome_unknown",
+                message: "The outcome is unknown. Check the tracker for the issue before trying again.",
+                issue_url: None,
+            }),
+        };
+        self.outcomes
+            .push(reply(request_id, result.unwrap_or_else(refusal)));
+    }
+
+    fn feedback_result(submission: OwnerSubmission) -> Result<Value, Refusal> {
         outcome(WorkbenchOwnerOutcome::FeedbackSubmitted {
             result: Box::new(WorkbenchFeedbackResult {
                 status: submission.status.into(),
@@ -724,8 +780,10 @@ impl<'a> Host<'a> {
                 self.claims
                     .hold(*claim, self.owner_id, expires_at_ms, deadline, now, owner)?;
                 if let Some(claim) = recording_claim {
-                    self.recording_claims
-                        .insert((claim.conversation_id.into(), claim.click_id.into()), claim);
+                    self.recording_claims.insert(
+                        (claim.conversation_id.into(), claim.click_id.into()),
+                        Ok(claim),
+                    );
                 }
                 Ok(json!({"status":"workbench_admission_held"}))
             }
@@ -753,9 +811,9 @@ impl<'a> Host<'a> {
                 )?;
                 self.previews.remove(conversation_id);
                 if let (Some(recorder), Some(claim)) = (self.recorder(), recording_claim) {
-                    recorder.stage(claim);
+                    let staged = recorder.stage(claim).map(|()| claim);
                     self.recording_claims
-                        .insert((conversation_id, click_id), claim);
+                        .insert((conversation_id, click_id), staged);
                 }
                 Ok(json!({"status":"workbench_admission_held"}))
             }
@@ -823,13 +881,16 @@ impl<'a> Host<'a> {
         let mut turn = Turn::admit(self.owner_id, input, prepared, now)?;
         turn.children = children;
         turn.recorded = match &self.recording {
-            Ok(recorder) => recorder
-                .as_ref()
-                .zip(recording_claim)
-                .map(|(recorder, claim)| {
-                    recorder.register(claim, &turn.snapshot.receipt, &turn.cwd)
-                })
-                .transpose(),
+            Ok(recorder) => match recording_claim.transpose() {
+                Ok(claim) => recorder
+                    .as_ref()
+                    .zip(claim)
+                    .map(|(recorder, claim)| {
+                        recorder.register(claim, &turn.snapshot.receipt, &turn.cwd)
+                    })
+                    .transpose(),
+                Err(code) => Err(code),
+            },
             Err(refusal) => Err(*refusal),
         };
         if turn.snapshot.receipt.allow_subagents {
@@ -1966,3 +2027,8 @@ fn outside_root(path: &Path, root: &Path) -> Option<bool> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::{
+    feedback_bridge_fixture, feedback_issue_pid, fixture_process_handle, native_handles,
+    require_handles_signalled_until,
+};

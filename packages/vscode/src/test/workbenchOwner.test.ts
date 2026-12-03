@@ -3,11 +3,10 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
-import type { ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import type { SelectedScopeObservation } from '../generated/i2';
 import { WorkbenchOwnerClient, WorkbenchOwnerError } from '../airkctl/workbenchOwner';
-import { FrameReader } from '../airkctl/session';
+import { AirkctlSession, FrameReader } from '../airkctl/session';
 import { nativePreview } from '../workbench/model';
 
 const hex = (value: string) => value.repeat(32);
@@ -50,8 +49,10 @@ class FakeOwner extends EventEmitter {
         });
         this.stdin.on('end', () => { this.ended = true; });
     }
-    reply(requestId: string, outcome: unknown): void {
-        const body = Buffer.from(JSON.stringify({ id: requestId, outcome }), 'utf8');
+    reply(requestId: string, outcome: unknown): void { this.frame({ id: requestId, outcome }); }
+    event(event: unknown): void { this.frame({ event }); }
+    private frame(value: unknown): void {
+        const body = Buffer.from(JSON.stringify(value), 'utf8');
         const frame = Buffer.alloc(4 + body.length); frame.writeUInt32BE(body.length); body.copy(frame, 4);
         this.stdout.write(frame.subarray(0, 2)); this.stdout.write(frame.subarray(2));
     }
@@ -92,20 +93,46 @@ function hostHandler(request: any): unknown | undefined {
     if ('feedback_discard' in request) return { status: 'feedback_discarded' };
     return { status: 'refused', code: 'unexpected_request', retryable: false };
 }
-function factory(handler: (request: any, owner: FakeOwner) => unknown | undefined = hostHandler, requestTimeoutMs = 30) {
+function factory(handler: (request: any, owner: FakeOwner) => unknown | undefined = hostHandler,
+    timeoutMs = 1500, capabilities = ['workbench-owner-broker/1']) {
     const children: FakeOwner[] = [];
-    const client = new WorkbenchOwnerClient(() => ({ path: '/verified/airkctl', sha256: 'a'.repeat(64), version: 'fixture' }), () => '/workspace', {
-        launch: () => { const child = new FakeOwner(handler); children.push(child); return child as unknown as ChildProcess; }, requestTimeoutMs,
-    });
-    return { client, children };
+    const image = { path: '/verified/airkctl', sha256: 'a'.repeat(64), version: 'fixture' };
+    const session = new AirkctlSession({ clientVersion: 'fixture', launch: () => {
+        const child = new FakeOwner((request, owner) => {
+            if (request.hello?.protocol === 2) return {
+                status: 'hello', protocol: 2, version: image.version, i2_contract: 1, capabilities,
+                executable_sha256: image.sha256, window_id: hex('4'), service_instance: hex('5'),
+            };
+            if ('control' in request) return { status: 'control', response: { ok: true } };
+            return handler(request, owner);
+        });
+        children.push(child);
+        return child;
+    } });
+    session.bind(image);
+    const client = new WorkbenchOwnerClient(session, () => '/workspace', timeoutMs);
+    return { client, children, session };
 }
 
-test('Workbench owner opens lazily, frames requests and closes on panel teardown', async () => {
+test('Workbench owner reuses the W4 session and closes without ending the window', async () => {
     const f = factory(); assert.equal(f.children.length, 0);
+    await f.session.control({});
     const clients = await f.client.clients(); assert.equal(f.children.length, 1); assert.equal(clients[0]?.id, 'claude');
-    assert.deepEqual(Object.keys(f.children[0].requests[0]), ['hello']);
+    const child = f.children[0];
+    assert.equal(child.requests[0].hello.protocol, 2);
+    assert.deepEqual(child.requests[2].hello, { protocol: 1, owner_kind: 'vscode_panel' });
     f.client.close(); await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(Object.keys(f.children[0].requests.at(-1)!), ['close_owner']); assert.equal(f.children[0].ended, true);
+    assert.deepEqual(Object.keys(child.requests.at(-1)!), ['close_owner']);
+    assert.equal(child.ended, false);
+    assert.deepEqual(await f.session.control({}), { ok: true });
+    f.session.dispose();
+});
+
+test('an older session without the broker capability receives no Workbench frame', async () => {
+    const f = factory(hostHandler, 100, []);
+    await assert.rejects(f.client.clients(), error => error instanceof WorkbenchOwnerError && error.code === 'workbench_owner_unverified');
+    assert.equal(f.children[0].requests.length, 1);
+    f.client.close(); f.session.dispose();
 });
 
 test('prepared packets are claimed once and binding changes never reach the native Send', async () => {
@@ -126,12 +153,101 @@ test('feedback preparation and Submit use only generated owner frames', async ()
     const review = await f.client.feedbackPrepare({ kind: 'feedback', title: 'Title', fields: [], include_diagnostics: false });
     const result = await f.client.feedbackSubmit(review.review_id);
     assert.equal(result.status, 'posted');
-    assert.deepEqual(f.children[0].requests.slice(1).map(request => Object.keys(request)[0]), [
+    assert.deepEqual(f.children[0].requests.slice(2).map(request => Object.keys(request)[0]), [
         'feedback_form', 'feedback_prepare', 'feedback_submit',
     ]);
     assert.deepEqual(f.children[0].requests.at(-1), {
         feedback_submit: { review_id: review.review_id, duplicate_risk_digest: null },
     });
+});
+
+test('feedback delivery fences composer requests and an admission claim already in flight', async () => {
+    let holdClaim = false;
+    let claimId!: string, feedbackId!: string;
+    let startedClaim!: () => void, startedFeedback!: () => void;
+    const claimStarted = new Promise<void>(resolve => { startedClaim = resolve; });
+    const feedbackStarted = new Promise<void>(resolve => { startedFeedback = resolve; });
+    const f = factory((request, owner) => {
+        if (holdClaim && 'workbench_admission_claim' in request) {
+            claimId = owner.requestIds.at(-1)!;
+            startedClaim();
+            return undefined;
+        }
+        if ('feedback_submit' in request) {
+            feedbackId = owner.requestIds.at(-1)!;
+            startedFeedback();
+            return undefined;
+        }
+        return hostHandler(request);
+    }, 1_000);
+    const first = nativePreview(await f.client.prepare(draft, '9'.repeat(32)));
+    await f.client.send(first, client, false, scope);
+    const next = nativePreview(await f.client.prepare(draft, '8'.repeat(32)));
+    holdClaim = true;
+    const posting = (error: unknown) => error instanceof WorkbenchOwnerError && error.code === 'workbench_feedback_posting'
+        && error.retryable && /still posting/.test(error.message);
+    const interrupted = assert.rejects(f.client.send(next, client, false, scope), posting);
+    await claimStarted;
+
+    const delivery = f.client.feedbackSubmit('a'.repeat(32));
+    await feedbackStarted;
+    const owner = f.children[0], frames = owner.requests.length;
+    const initialSend = owner.requests.find(request => 'send' in request).send;
+    for (const request of [
+        () => f.client.clients(),
+        () => f.client.prepare(draft, '7'.repeat(32)),
+        () => f.client.send(next, client, false, scope),
+    ]) await assert.rejects(request(), posting);
+    owner.reply(claimId, { status: 'workbench_admission_held' });
+    await interrupted;
+    assert.equal(owner.requests.length, frames, 'no composer frame is queued behind feedback');
+
+    owner.reply(feedbackId, hostHandler({ feedback_submit: {} }));
+    assert.equal((await delivery).status, 'posted');
+    await f.client.stop();
+    assert.deepEqual(owner.requests.at(-1), { stop: { conversation_id: initialSend.conversation_id, click_id: initialSend.click_id } });
+    assert.equal(f.children.length, 1, 'the original owner is still usable after delivery');
+    f.client.close();
+});
+
+test('repeated Stop during feedback sends one frame and replies before delivery ends', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const f = factory(request => {
+        if ('feedback_submit' in request || 'stop' in request) return undefined;
+        if ('send' in request) {
+            const turn = snapshot(request.send.packet.packet_id);
+            return { status: 'turn', turn: { ...turn, phase: 'streaming', stop_status: 'running',
+                receipt: { ...turn.receipt, click_id: request.send.click_id, conversation_id: request.send.conversation_id } } };
+        }
+        return hostHandler(request);
+    }, 30_000);
+    t.after(() => f.client.close());
+    const preview = nativePreview(await f.client.prepare(draft, '9'.repeat(32)));
+    const running = await f.client.send(preview, client, false, scope);
+    const owner = f.children[0];
+    const delivery = f.client.feedbackSubmit('a'.repeat(32));
+    const reviewRequestId = owner.requestIds.at(-1)!;
+    const first = f.client.stop(running), repeated = f.client.stop(running);
+    const stops = Promise.all([first, repeated]);
+    const stopId = owner.requestIds.at(-1)!;
+    const expectedStop = { stop: { conversation_id: running.receipt.conversation_id, click_id: running.receipt.click_id } };
+    assert.deepEqual(owner.requests.slice(-2), [
+        { feedback_submit: { review_id: 'a'.repeat(32), duplicate_risk_digest: null } },
+        expectedStop,
+    ]);
+
+    owner.reply(stopId, { status: 'turn', turn: { ...running, phase: 'terminal', stop_status: 'stopped', terminal_kind: 'cancelled' } });
+    const [stopped, sameStop] = await stops;
+
+    t.mock.timers.tick(30_001);
+    assert.equal(owner.kills, 0);
+    owner.reply(reviewRequestId, hostHandler({ feedback_submit: {} }));
+    assert.equal((await delivery).status, 'posted');
+    assert.equal(stopped.stop_status, 'stopped');
+    assert.equal(stopped.receipt.click_id, running.receipt.click_id);
+    assert.deepEqual(sameStop, stopped);
+    assert.deepEqual(owner.requests.filter(request => 'stop' in request), [expectedStop]);
+    assert.equal(f.children.length, 1);
 });
 
 test('closing during feedback ends the native connection without queuing Discard or retaining an owner', async () => {
@@ -152,14 +268,15 @@ test('closing during feedback ends the native connection without queuing Discard
     await ended;
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(f.client.isClosed(), true);
-    assert.equal(owner.ended, true);
-    assert.equal(owner.kills, 0, 'the bounded native delivery can finish during transport shutdown');
+    assert.equal(owner.ended, false, 'panel Close preserves the W4 session');
+    assert.equal(owner.kills, 0, 'the bounded native delivery can finish after panel Close');
     assert.deepEqual(owner.requests.slice(-2), [
         { feedback_submit: { review_id: review.review_id, duplicate_risk_digest: review.review_sha256 } },
         { close_owner: {} },
     ]);
-    owner.exitCode = 0;
-    owner.emit('exit', 0, null);
+    owner.reply(owner.requestIds.at(-2)!, hostHandler({ feedback_submit: {} }));
+    assert.deepEqual(await f.session.control({}), { ok: true });
+    f.session.dispose();
     await assert.rejects(f.client.feedbackForm(), /owner is closed/);
     assert.equal(f.children.length, 1, 'the closed client cannot respawn an owner');
 });
@@ -178,14 +295,14 @@ test('owner loss between claim and send refuses without dispatching Send on the 
         return hostHandler(request);
     };
     const f = factory(handler), preview = nativePreview(await f.client.prepare(draft, '9'.repeat(32)));
-    const sending = f.client.send(preview, client, false, scope);
+    const sending = assert.rejects(f.client.send(preview, client, false, scope), /owner changed|lost owner|unavailable/);
     await new Promise(resolve => setImmediate(resolve));
     assert.ok(held && owner);
     const oldOwner = owner;
     oldOwner.reply(held!, { status: 'workbench_admission_held' });
     oldOwner.emit('exit', 1, null);
     await f.client.clients();
-    await assert.rejects(sending, /owner changed|lost owner|unavailable/);
+    await sending;
     assert.equal(f.children.flatMap(child => child.requests).filter(request => 'send' in request).length, 0);
 });
 
@@ -202,10 +319,28 @@ test('owner loss fences stale previews and Stop attempts before a respawn', asyn
 test('native refusals and bounded request failures retain their codes', async () => {
     const refused = factory(request => 'hello' in request ? hostHandler(request) : { status: 'refused', code: 'route_refused', retryable: true });
     await assert.rejects(refused.client.clients(), error => error instanceof WorkbenchOwnerError && error.code === 'route_refused' && error.retryable);
-    const noReply = factory(request => 'hello' in request ? hostHandler(request) : undefined);
+    const noReply = factory(request => 'hello' in request ? hostHandler(request) : undefined, 30);
     await assert.rejects(noReply.client.clients(), error => error instanceof WorkbenchOwnerError && error.code === 'workbench_owner_timeout');
     assert.ok(noReply.children[0].kills > 0);
     const badHello = factory(() => ({ status: 'refused', code: 'owner_unverified', retryable: false }));
     await assert.rejects(badHello.client.clients(), error => error instanceof WorkbenchOwnerError && error.code === 'owner_unverified');
-    assert.ok(badHello.children[0].kills > 0);
+    assert.equal(badHello.children[0].kills, 0);
+    assert.deepEqual(await badHello.session.control({}), { ok: true });
+    for (const f of [refused, noReply, badHello]) { f.client.close(); f.session.dispose(); }
+});
+
+test('a service restart on the same native session fences the prepared Send', async () => {
+    const f = factory((request, child) => {
+        if ('workbench_admission_claim' in request) {
+            child.event({ kind: 'resync', reason: 'service_restarted' });
+            return { status: 'workbench_admission_held' };
+        }
+        return hostHandler(request);
+    });
+    const preview = nativePreview(await f.client.prepare(draft, hex('8')));
+    await assert.rejects(f.client.send(preview, client, false, scope),
+        error => error instanceof WorkbenchOwnerError && error.code === 'workbench_owner_closed');
+    assert.equal(f.children.length, 1);
+    assert.equal(f.children[0].requests.filter(request => 'send' in request).length, 0);
+    f.client.close(); f.session.dispose();
 });

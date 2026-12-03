@@ -354,47 +354,56 @@ On Windows, the verified per-window session advertises
 The session accepts the existing `WorkbenchOwnerRequestFrame` and replies
 with `WorkbenchOwnerReply` over that same I2 pipe. Use the existing
 4-byte big-endian frame prefix. Keep request IDs unique across the session
-and Workbench requests. The session admits one Workbench exchange at a
-time. Workbench uses its own Stop and CloseOwner operations.
+and Workbench requests. The session admits one ordinary Workbench exchange
+and one feedback Submit concurrently, within the shared in-flight bound.
+The broker routes every reply to its request ID. Workbench Stop and
+CloseOwner are ordinary Workbench operations and do not wait for Submit.
 
-1. In `packages/vscode/src/airkctl/session.ts`, add a Workbench exchange
-   that uses the generated request and reply types. Bind it to the child
-   and greeting that advertised the capability. Mark the pending reply by
-   request domain because both hello replies use the same status string.
-   Keep ordinary session events on their existing decoder. Reject queued
-   and sent Workbench work when that child retires. Never replay Send or
-   a permission answer on a replacement.
-2. In the native panel owner, use that same session for
-   `scope_select`, scoped evidence reads and Workbench requests. On it
-   send the Workbench protocol 1 hello with `owner_kind=vscode_panel`.
-   Retain the host owner ID, renew its lease using `renew_owner`, and
-   call `close_owner` when the panel closes. The native session starts
-   the host and owns the two private pipes.
-3. Forward the complete native scope observation to Prepare. After
-   the human confirms the ready preview, send Prepared with the exact
-   packet ID, current scope and fresh click. Await the held reply before
-   forwarding the exact frozen Send. The native broker stages Prepared
-   and authorizes recording using its own W4 lease after the host
-   confirms the hold. Treat the refused or uncertain turn outcomes as
-   specified below. The extension receives no lease, recording challenge,
-   or private claim ID.
+The VS Code panel sends its protocol 1 Workbench hello and subsequent
+owner frames through the session that selected W4 and read scoped evidence.
+The native session starts and owns the host. The extension binds each
+exchange to the session child and greeting that advertised the capability
+and its current service epoch. It decodes the reply by pending request
+domain because both hello replies use the same status string. After child
+retirement or service replacement, queued and sent Workbench work fails
+on the old channel. A replacement never gets the old Send or permission
+answer or feedback Submit. The panel renews that owner and sends CloseOwner
+on disposal. When a service restart races an ordinary owner request, the
+broker closes the old host as soon as that exchange returns.
 
-In the terminal chat owner, keep one `airkctl::TerminalWorkbenchOwner`
-in the foreground console process. Use `open` or `select_scope` with
-the actual selected index and project IDs at their catalog revision.
-Use `read` for the W4-bound evidence and selection observation. Start
-the host by calling `request(Hello { protocol: 1, owner_kind:
-TerminalConsole })`. Use the same Prepare, confirmation, Prepared, Send,
-Read, permission and Stop sequence. Schedule `renew` while terminal
-input waits and serialize those calls with owner requests. Send
-CloseOwner and drop the owner on exit. On console loss or a failed W1
-renewal require a fresh native owner and a fresh human click. Terminal
-chat owns the foreground confirmation and rendering.
+The feedback form, preparation, delivery and discard use the existing
+typed owner replies. The session dispatches Submit on the retained host
+pipe and releases its owner and scope locks while the host performs the
+10-second sign-in check and 30-second issue-delivery operation. The
+50-second feedback observation bound includes transport and cleanup
+time. Expired observation reports an unknown outcome. On panel Close,
+session EOF or owner loss, the host drains its turn jobs and retains
+custody of any feedback delivery it already admitted. Its durable
+dispatch record precedes the GitHub CLI start and is preserved for
+duplicate-risk refusal after success or uncertainty.
+[Native feedback](../workbench/CONTRACT.md#standalone-feedback)
 
-The broker compares the native W4 digest, revision, project IDs and
-index IDs at Prepare and Prepared. Scope replacement revokes held
-authority and invalidates the previous ready preview. A recording
-authorization refusal leaves otherwise valid 1C Send available.
+The terminal Chat process retains W1 and W4 and uses the same native broker
+to start its pipe-bound host. Its scope observation is verified against
+that grant. The console renews its owner while waiting for input and
+serializes renewal with exchanges. On console loss or a failed W1 renewal
+it requires a fresh native owner and human confirmation. It sends
+CloseOwner on exit.
+
+Both paths forward the complete native scope observation to Prepare. After
+human confirmation, they send Prepared with the exact packet ID, current
+scope and fresh click. The broker stages Prepared and authorizes recording
+with its native W4 lease after the host confirms the hold. Send then
+forwards the exact frozen request. The broker compares digest, revision,
+project IDs and index IDs at Prepare and Prepared. Scope replacement
+revokes held authority and invalidates the previous ready preview.
+The lease, recording challenge and private claim ID stay in native code.
+
+A typed private I1 recording refusal leaves otherwise valid 1C Send
+available. The issuer retains the refusal code for native diagnostics.
+Terminal Chat displays that code on its error stream. The VS Code
+session adds no I2 recording outcome field. Durable recording gaps
+continue to use the existing 1D record projection.
 [Private recording handoff](../../../airk-service/src/workbench_records/BINDING_CONTRACT.md#private-host-to-service-handoff)
 
 ### Scoped trail read and I3 parity

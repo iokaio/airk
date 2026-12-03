@@ -29,9 +29,6 @@ ROOT = Path(__file__).resolve().parents[1]
 # Reviewed roster: (crate-relative path, function) -> reason. Do not derive
 # entries from the scan; add one only with a reviewed reason.
 ALLOWED = {
-    ("crates/airkctl/src/cli/workbench/chat/live/link.rs", "open"):
-        "one private Workbench owner host for an interactive terminal; "
-        "inherits the live console and drains on the verified launcher or pipe closing",
     ("crates/airkctl/src/workbench/broker.rs", "launch"):
         "one private Workbench host for a verified per-window or interactive console owner "
         "under decision 1 and the native recording handoff; each provider Job dies with its host",
@@ -67,9 +64,6 @@ LEGACY_PENDING = {
 # external (a program that is not AIRK), primitive (starts what its caller
 # built; the caller is listed separately).
 STARTS = {
-    ("crates/airkctl/src/cli/workbench/chat/live/link.rs", "open"):
-        "one-shot: private framed Workbench host owned by the same-console terminal (decision 18); "
-        "the helper never starts a vendor on entry, preparation or renewal",
     ("crates/airkctl/src/workbench/broker.rs", "launch"):
         "one-shot: native W4 owner launches exactly one pipe-bound Workbench host and reaps it",
     ("crates/airkctl/src/workbench/auth.rs", "capture"):

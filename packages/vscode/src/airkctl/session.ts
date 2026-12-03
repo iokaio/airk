@@ -16,6 +16,7 @@ import * as path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import type {
     ErrorLine, ExitClass, SessionCursor, SessionEvent, SessionMethod, SessionOutcome, WindowSelection, EventTopic,
+    WorkbenchOwnerOutcome, WorkbenchOwnerRequest,
 } from '../generated/i2';
 import { airkctlEnvironment, EXIT_CLASSES, parseErrorLine } from './runner';
 import { createAdminChunks } from './adminChunks';
@@ -152,6 +153,10 @@ export function requestFrameValid(value: unknown): boolean {
 /** Exact JSON body of one request frame; refuses what the child would refuse. */
 export function encodeRequest(id: string, request: SessionMethod): Buffer {
     if (!ID.test(id) || !requestShapeValid(request)) { throw new SessionError('session_invalid_request', false); }
+    return encodeBody(id, request);
+}
+
+function encodeBody(id: string, request: SessionMethod | WorkbenchOwnerRequest): Buffer {
     const body = Buffer.from(JSON.stringify({ id, request }), 'utf8');
     if (body.length > MAX_REQUEST_FRAME_BYTES) { throw new SessionError('session_request_oversize', false); }
     const frame = Buffer.alloc(4 + body.length); frame.writeUInt32BE(body.length); body.copy(frame, 4);
@@ -160,6 +165,14 @@ export function encodeRequest(id: string, request: SessionMethod): Buffer {
 
 const OUTCOMES = new Set(['hello', 'control', 'invoked', 'subscribed', 'unsubscribed', 'scope', 'scope_released', 'acknowledged', 'handoff', 'refused', 'failed', 'cancelled', 'admin_chunk', 'admin_closed']);
 const EVENTS = new Set(['status', 'job', 'assistance_draft', 'resync', 'closing']);
+const WORKBENCH_REPLIES: Readonly<Record<string, readonly string[]>> = {
+    hello: ['hello'], capabilities: ['capabilities'], renew_owner: ['owner_renewed'],
+    prepare_turn: ['turn_prepared'], workbench_admission_claim: ['workbench_admission_held', 'workbench_admission_revoked'],
+    send: ['turn'], read: ['turn_read'], stop: ['turn', 'child'],
+    decide_permission: ['permission_relayed'], close_owner: ['owner_closed'],
+    feedback_form: ['feedback_form'], feedback_prepare: ['feedback_prepared'],
+    feedback_submit: ['feedback_submitted'], feedback_discard: ['feedback_discarded'],
+};
 export type Frame = { kind: 'reply'; id: string; outcome: SessionOutcome } | { kind: 'event'; event: SessionEvent };
 /** Decode one reply or event frame; anything else is a protocol violation. */
 export function decodeFrame(input: unknown): Frame {
@@ -251,6 +264,16 @@ interface Exchange {
     resolve(outcome: SessionOutcome): void; reject(error: Error): void;
     owner?: SessionChild; originalId?: string; adminTarget?: string; admit?: () => boolean;
 }
+export interface WorkbenchOwnerChannel {
+    readonly hello: WorkbenchOwnerOutcome;
+    current(): boolean;
+    request(request: WorkbenchOwnerRequest, timeoutMs: number): Promise<WorkbenchOwnerOutcome>;
+}
+type WorkbenchBinding = { child: SessionChild; greeting: Greeting; epoch: number };
+type WorkbenchExchange = {
+    id: string; method: string; frame: Buffer; binding?: WorkbenchBinding; timer: unknown;
+    resolve(outcome: WorkbenchOwnerOutcome, binding: WorkbenchBinding): void; reject(error: Error): void;
+};
 /** Native events, plus `session_lost` when the child ended (not a native event). */
 export type ClientEvent = SessionEvent | { kind: 'session_lost'; code: string };
 export type EventListener = (event: ClientEvent) => void;
@@ -285,6 +308,9 @@ export class AirkctlSession {
     private greeting?: Greeting;
     private readonly adminOwners = new WeakMap<AdminIdentity, AdminOwner>();
     private currentAdmin?: AdminIdentity;
+    private workbenchEpoch = 0;
+    private readonly workbenchSent = new Map<string, WorkbenchExchange>();
+    private readonly workbenchQueue: WorkbenchExchange[] = [];
     private readonly timers: SessionTimers;
     private readonly launch: (image: SessionImage, label: string | undefined) => SessionChild;
     constructor(private readonly options: SessionOptions, private readonly gate: SessionGate = () => {}) {
@@ -409,6 +435,106 @@ export class AirkctlSession {
         });
         return owner.closing;
     }
+    async connectWorkbench(timeoutMs: number): Promise<WorkbenchOwnerChannel> {
+        const { outcome: hello, binding } = await this.exchangeWorkbench(
+            { hello: { protocol: 1, owner_kind: 'vscode_panel' } }, timeoutMs,
+        );
+        return {
+            hello,
+            current: () => this.workbenchCurrent(binding),
+            request: async (request, ms) => {
+                if ('hello' in request) throw new SessionError('workbench_protocol_mismatch', false);
+                return (await this.exchangeWorkbench(request, ms, binding)).outcome;
+            },
+        };
+    }
+    private workbenchCurrent(binding: WorkbenchBinding): boolean {
+        return !this.disposed && this.ready && this.child === binding.child
+            && this.greeting === binding.greeting && this.workbenchEpoch === binding.epoch;
+    }
+    private exchangeWorkbench(request: WorkbenchOwnerRequest, timeoutMs: number, binding?: WorkbenchBinding):
+        Promise<{ outcome: WorkbenchOwnerOutcome; binding: WorkbenchBinding }> {
+        if (this.disposed || binding && !this.workbenchCurrent(binding))
+            return Promise.reject(new SessionError('workbench_owner_closed', false));
+        if (!binding || !('close_owner' in request)) {
+            try { this.gate(); } catch (error) { return Promise.reject(error); }
+        }
+        if (this.workbenchQueue.length >= MAX_IN_FLIGHT)
+            return Promise.reject(new SessionError('workbench_admission_capacity', false));
+        const id = newId(), method = Object.keys(request)[0];
+        let frame: Buffer;
+        try { frame = encodeBody(id, request); } catch (error) { return Promise.reject(error); }
+        return new Promise((resolve, reject) => {
+            const timer = this.timers.set(() => {
+                const index = this.workbenchQueue.indexOf(entry);
+                if (index >= 0) {
+                    this.workbenchQueue.splice(index, 1);
+                    reject(new SessionError('workbench_owner_timeout', false));
+                } else if (this.workbenchSent.get(entry.id) === entry && entry.binding) {
+                    if (entry.method === 'feedback_submit') {
+                        // Keep correlation for a late receipt. Observation expiry cannot cancel delivery.
+                        reject(new SessionError('feedback_outcome_unknown', true));
+                    } else {
+                        this.lost(entry.binding.child, 'workbench_owner_timeout');
+                    }
+                }
+            }, timeoutMs);
+            const entry: WorkbenchExchange = {
+                id, frame, method, timer, ...(binding ? { binding } : {}),
+                reject, resolve: (outcome, current) => resolve({ outcome, binding: current }),
+            };
+            this.workbenchQueue.push(entry);
+            this.start(); this.pump();
+        });
+    }
+    private pumpWorkbench(child: SessionChild): void {
+        if (!this.greeting || !this.ready || this.child !== child) return;
+        while (this.workbenchQueue.length && this.sent.size + this.workbenchSent.size < MAX_IN_FLIGHT) {
+            const busy = [...this.workbenchSent.values()].map(entry => entry.method === 'feedback_submit');
+            const at = this.workbenchQueue.findIndex(entry => !busy.includes(entry.method === 'feedback_submit'));
+            if (at < 0) return;
+            const [entry] = this.workbenchQueue.splice(at, 1);
+            const binding = entry.binding ?? { child, greeting: this.greeting, epoch: this.workbenchEpoch };
+            if (!this.workbenchCurrent(binding) || !binding.greeting.windowId
+                || !binding.greeting.capabilities.includes('workbench-owner-broker/1')) {
+                this.timers.clear(entry.timer);
+                entry.reject(new SessionError('workbench_owner_unverified', false));
+                continue;
+            }
+            entry.binding = binding;
+            this.workbenchSent.set(entry.id, entry);
+            child.stdin.write(entry.frame, error => { if (error) this.lost(child, 'session_closed'); });
+            if (this.child !== child || !this.ready) return;
+        }
+    }
+    private dispatchWorkbench(child: SessionChild, value: Rec, entry: WorkbenchExchange): void {
+        const outcome = value.outcome;
+        if (!keys(value, ['id', 'outcome']) || !isRec(outcome) || typeof outcome.status !== 'string'
+            || !(outcome.status === 'refused' ? keys(outcome, ['status', 'code', 'retryable'])
+                && typeof outcome.code === 'string' && /^[a-z0-9_]{1,128}$/.test(outcome.code)
+                && typeof outcome.retryable === 'boolean'
+                : WORKBENCH_REPLIES[entry.method]?.includes(outcome.status))
+            || (outcome.status === 'hello' && (!keys(outcome, ['status', 'protocol', 'owner_id', 'lease_ms'])
+                || outcome.protocol !== 1 || typeof outcome.owner_id !== 'string' || !ID.test(outcome.owner_id)
+                || !u64(outcome.lease_ms)))) {
+            this.lost(child, 'session_invalid_response');
+            return;
+        }
+        this.workbenchSent.delete(entry.id);
+        this.timers.clear(entry.timer);
+        if (!entry.binding || !this.workbenchCurrent(entry.binding))
+            entry.reject(new SessionError('workbench_owner_closed', true));
+        else
+            entry.resolve(outcome as unknown as WorkbenchOwnerOutcome, entry.binding);
+        this.pump();
+    }
+    private failWorkbenchQueued(code: string): void {
+        for (const entry of this.workbenchQueue.splice(0)) {
+            this.timers.clear(entry.timer);
+            entry.reject(new SessionError(code, false));
+        }
+    }
+
     subscribe(topics: EventTopic[], cursor?: SessionCursor): Promise<SessionOutcome> {
         return this.window({ subscribe: { topics, ...(cursor ? { cursor } : {}) } });
     }
@@ -452,6 +578,7 @@ export class AirkctlSession {
         if (this.startTimer !== undefined) { this.timers.clear(this.startTimer); this.startTimer = undefined; }
         for (const entry of [...this.live]) { const sent = entry.state === 'sent'; this.settle(entry); entry.reject(new SessionError('session_disposed', sent)); }
         this.queue.splice(0);
+        this.failWorkbenchQueued('session_disposed');
         if (this.child) { this.retire(this.child, 'session_disposed'); }
         this.listeners.clear();
     }
@@ -490,7 +617,7 @@ export class AirkctlSession {
         child.stdin.write(encodeRequest(id, { admin_cancel: { target } }), error => { if (error) this.lost(child, 'session_closed'); });
     }
     private start(): void {
-        if (this.disposed || this.child || this.startTimer !== undefined || !this.queue.length) { return; }
+        if (this.disposed || this.child || this.startTimer !== undefined || !(this.queue.length || this.workbenchQueue.length)) { return; }
         const wait = this.notBefore - this.timers.now();
         if (wait > 0) { this.startTimer = this.timers.set(() => { this.startTimer = undefined; this.start(); this.pump(); }, wait); return; }
         const image = this.image;
@@ -517,7 +644,8 @@ export class AirkctlSession {
     private pump(): void {
         const child = this.child;
         if (!child || !this.ready || this.disposed) { return; }
-        while (this.queue.length && this.sent.size < MAX_IN_FLIGHT) {
+        this.pumpWorkbench(child);
+        while (this.queue.length && this.sent.size + this.workbenchSent.size < MAX_IN_FLIGHT) {
             const entry = this.queue.shift()!;
             if (entry.owner && entry.owner !== child || entry.admit && !entry.admit()) {
                 this.settle(entry); entry.reject(new SessionError('admin_context_changed', false)); continue;
@@ -542,12 +670,21 @@ export class AirkctlSession {
         for (const frame of frames) {
             if (child !== this.child) { return; }
             let decoded: Frame;
-            try { decoded = decodeFrame(JSON.parse(frame.toString('utf8'))); } catch { this.lost(child, 'session_invalid_response'); return; }
+            try {
+                const value: unknown = JSON.parse(frame.toString('utf8'));
+                const owner = isRec(value) && typeof value.id === 'string' ? this.workbenchSent.get(value.id) : undefined;
+                if (owner && isRec(value)) { this.dispatchWorkbench(child, value, owner); continue; }
+                decoded = decodeFrame(value);
+            } catch { this.lost(child, 'session_invalid_response'); return; }
             if (decoded.kind === 'event') { this.event(decoded.event); continue; }
             this.dispatch(child, decoded.id, decoded.outcome);
         }
     }
     private event(event: ClientEvent): void {
+        if (event.kind === 'resync' && event.reason === 'service_restarted') {
+            this.workbenchEpoch++;
+            this.failWorkbenchQueued('workbench_owner_closed');
+        }
         if (event.kind === 'resync' && event.reason === 'service_restarted' && this.currentAdmin) {
             const owner = this.adminOwners.get(this.currentAdmin);
             if (owner) { owner.closed = true; owner.ended = true; }
@@ -596,6 +733,13 @@ export class AirkctlSession {
     private detach(child: SessionChild, code: string): void {
         if (child !== this.child) { return; }
         this.child = undefined; this.ready = false; this.helloId = undefined; this.greeting = undefined;
+        this.workbenchEpoch++;
+        this.failWorkbenchQueued('workbench_owner_closed');
+        for (const owner of this.workbenchSent.values()) {
+            this.timers.clear(owner.timer);
+            owner.reject(new SessionError(code === 'workbench_owner_timeout' ? code : 'workbench_owner_closed', true));
+        }
+        this.workbenchSent.clear();
         if (this.helloTimer !== undefined) { this.timers.clear(this.helloTimer); this.helloTimer = undefined; }
         // Captured Admin work cannot cause a replacement process to start just
         // so its owner fence can subsequently refuse the queued request.
@@ -631,6 +775,10 @@ export class AirkctlSession {
         child.stdin.end();
     }
     private failQueued(error: () => Error): void {
+        for (const entry of this.workbenchQueue.splice(0)) {
+            this.timers.clear(entry.timer);
+            entry.reject(error());
+        }
         for (const entry of [...this.live]) {
             if (entry.state === 'queued') { this.settle(entry); entry.reject(error()); }
         }

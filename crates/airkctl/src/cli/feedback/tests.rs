@@ -310,7 +310,11 @@ impl FakeGh {
 }
 
 #[cfg(windows)]
-pub(crate) fn submit_owner_fixture(review: &Review, digest: Option<&str>) -> OwnerSubmission {
+pub(crate) fn submit_owner_fixture(
+    review: &Review,
+    digest: Option<&str>,
+    timeout: Duration,
+) -> OwnerSubmission {
     let root = PathBuf::from(std::env::var_os(FIXTURE_HOME).unwrap());
     let outcome = confirm_owner(review, digest).map_or_else(
         |outcome| outcome,
@@ -320,7 +324,7 @@ pub(crate) fn submit_owner_fixture(review: &Review, digest: Option<&str>) -> Own
                 Some(root.join("bin").as_os_str()),
                 &root.join("workspace"),
                 &root,
-                Duration::from_secs(3),
+                timeout,
             )
         },
     );

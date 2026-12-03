@@ -637,10 +637,21 @@ consumes the review before delivery. The editor clears confirmation as soon
 as it dispatches Submit, closes the form or prepares a new review.
 
 Closing the form clears the editor's review and discards a native review
-that has yet to be submitted. Panel and webview disposal immediately close
-the owner connection and cancel its lease renewal. The native sign-in check
-and delivery finish within their command bounds and the owner drains. The
-editor can reopen through a fresh owner, which reads the same per-user record.
+that has yet to be submitted. During submission, the editor displays the
+posting status and pauses composer Preview and Send, even if the form closes.
+Native feedback runs its bounded sign-in check and delivery on a separate
+thread. The owner continues responding to Stop and draining the turn's job
+while delivery runs. Repeated Stop clicks share the outstanding request.
+
+Panel and webview disposal close the Workbench owner and cancel its lease renewal.
+The shared I2 session may continue serving the window. Submit has an independent
+correlated reply slot, so ordinary Stop and CloseOwner requests reach the host
+while delivery is in progress. On CloseOwner or owner-channel loss the host
+immediately stops active turns and lets admitted feedback settle within its
+command bounds before exiting. While delivery is in flight,
+the owner defers lease expiry. Delivery completion restores the regular lease
+for a live owner. A reopened panel uses a fresh owner and the same per-user
+dispatch record.
 
 ## Project helper feedback
 

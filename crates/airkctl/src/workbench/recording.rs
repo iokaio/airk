@@ -75,7 +75,7 @@ impl RecordedTurn {
 }
 
 enum Command {
-    Stage(Claim, sync::SyncSender<()>),
+    Stage(Claim, sync::SyncSender<Result<(), Code>>),
     Register(
         Claim,
         Incarnation,
@@ -113,11 +113,13 @@ impl Recorder {
         Some(Self(send))
     }
 
-    pub fn stage(&self, claim: Claim) {
+    pub fn stage(&self, claim: Claim) -> Result<(), Code> {
         let (tx, rx) = sync::sync_channel(1);
-        if self.0.try_send(Command::Stage(claim, tx)).is_ok() {
-            let _ = rx.recv_timeout(LIMIT);
-        }
+        self.0
+            .try_send(Command::Stage(claim, tx))
+            .map_err(|_| Code::RecordingPeerUnverified)?;
+        rx.recv_timeout(LIMIT)
+            .map_err(|_| Code::RecordingPeerUnverified)?
     }
 
     pub fn register(
@@ -488,9 +490,15 @@ impl State {
     async fn command(&mut self, channel: &mut Channel, command: Command) -> anyhow::Result<()> {
         match command {
             Command::Stage(claim, reply) => {
-                self.exchange(channel, Request::StagePrepared { claim })
-                    .await?;
-                let _ = reply.send(());
+                let result = match self
+                    .exchange(channel, Request::StagePrepared { claim })
+                    .await?
+                {
+                    Reply::PreparedStaged {} => Ok(()),
+                    Reply::Refused { code, .. } => Err(code),
+                    _ => Err(Code::RecordingBindingMismatch),
+                };
+                let _ = reply.send(result);
             }
             Command::Register(claim, process_owner_id, admitted, reply) => {
                 let registered = self
@@ -608,6 +616,141 @@ mod tests {
         assert!(!member(&job, pid, birth));
         assert!(!job.contains_live_process(retained.as_handle()));
         Ok(())
+    }
+
+    #[test]
+    fn prepared_recording_frames_register_only_the_accepted_single_use_challenge()
+    -> anyhow::Result<()> {
+        use airk_ipc::endpoint::{Listener, connect};
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(async {
+            let value = |byte| Incarnation::from_bytes([byte; 16]);
+            let session = value(1).try_into()?;
+            let address = format!(
+                r"\\.\pipe\airk-1.4-wb-issuer-test-{}",
+                new_id().map_err(anyhow::Error::msg)?
+            );
+            let mut listener = Listener::bind(&address)?;
+            let (client, server) = tokio::try_join!(connect(&address), listener.accept())?;
+            let mut client = Channel::new(client);
+            let mut server = Channel::new(server);
+            let mut host = State {
+                notices: BTreeMap::new(),
+                jobs: BTreeMap::new(),
+            };
+            let mut claim = Claim {
+                claim_id: value(2),
+                conversation_id: value(3).try_into()?,
+                click_id: value(4).try_into()?,
+                packet_id: value(5),
+                packet_sha256: Sha256Digest::from_bytes([6; 32]),
+                read_scope_id: Sha256Digest::from_bytes([7; 32]),
+                commitment: Commitment::prepared(
+                    value(8),
+                    value(2),
+                    value(5),
+                    Sha256Digest::from_bytes([6; 32]),
+                ),
+            };
+            let (answer, staged) = sync::sync_channel(1);
+            let outcome = host.command(&mut client, Command::Stage(claim, answer));
+            let service = async {
+                let Some(Frame::Request(frame)) = server.next().await? else {
+                    anyhow::bail!("expected StagePrepared");
+                };
+                let Request::StagePrepared { claim: submitted } = frame.request else {
+                    anyhow::bail!("expected StagePrepared");
+                };
+                assert_eq!(submitted, claim);
+                server
+                    .write(&ReplyFrame::new(frame.id, Code::RecordingScopeStale.into()))
+                    .await
+            };
+            let (client_result, server_result) = tokio::join!(outcome, service);
+            client_result?;
+            server_result?;
+            assert_eq!(staged.try_recv()?, Err(Code::RecordingScopeStale));
+            assert!(host.notices.is_empty());
+
+            claim.click_id = value(9).try_into()?;
+            let (answer, staged) = sync::sync_channel(1);
+            let outcome = host.command(&mut client, Command::Stage(claim, answer));
+            let service = async {
+                let Some(Frame::Request(frame)) = server.next().await? else {
+                    anyhow::bail!("expected StagePrepared");
+                };
+                let Request::StagePrepared { claim: submitted } = frame.request else {
+                    anyhow::bail!("expected StagePrepared");
+                };
+                assert_eq!(submitted, claim);
+                let noticed = server
+                    .exchange(
+                        value(10),
+                        Request::TurnChallenge {
+                            challenge_id: value(11),
+                            claim_id: claim.claim_id,
+                            conversation_id: claim.conversation_id,
+                            click_id: claim.click_id,
+                        },
+                        LIMIT,
+                        |_| panic!("unexpected recorder push"),
+                    )
+                    .await?;
+                assert_eq!(noticed, Reply::ChallengeReceived {});
+                server
+                    .write(&ReplyFrame::new(frame.id, Reply::PreparedStaged {}))
+                    .await
+            };
+            let (client_result, server_result) = tokio::join!(outcome, service);
+            client_result?;
+            server_result?;
+            assert_eq!(staged.try_recv()?, Ok(()));
+
+            let admitted = || wire::Admitted {
+                client: Client::ClaudeCode,
+                working_directory: "fixture".into(),
+                capture_child_policy: false,
+                expected_vendor_session_id: None,
+            };
+            let outcome = host.register(&mut client, claim, value(12), admitted());
+            let service = async {
+                let Some(Frame::Request(frame)) = server.next().await? else {
+                    anyhow::bail!("expected RegisterTurn");
+                };
+                let Request::RegisterTurn {
+                    challenge_id,
+                    process_owner_id,
+                    claim: registered,
+                    ..
+                } = frame.request
+                else {
+                    anyhow::bail!("expected RegisterTurn");
+                };
+                assert_eq!(challenge_id, value(11));
+                assert_eq!(process_owner_id, value(12));
+                assert_eq!(registered, claim);
+                server
+                    .write(&ReplyFrame::new(
+                        frame.id,
+                        Reply::TurnRegistered {
+                            session_id: session,
+                            child_policy: None,
+                        },
+                    ))
+                    .await
+            };
+            let (registered, server_result) = tokio::join!(outcome, service);
+            server_result?;
+            assert_eq!(registered?.expect("authorized recording").0, session);
+            let replay = host
+                .register(&mut client, claim, value(12), admitted())
+                .await?;
+            assert!(matches!(replay, Err(Code::RecordingChallengeStale)));
+            assert_eq!(host.jobs.len(), 1);
+            Ok(())
+        })
     }
 
     #[test]
