@@ -7,7 +7,7 @@ use airk_core::{
     service::WindowScopeSelection,
     service_events::workbench_lifecycle::{WorkbenchStopStatus, WorkbenchTurnPhase},
     workbench_admission::{EditMode, History, TurnKind},
-    workbench_packet::{BlockReason, Omission, PacketReceipt, TurnDraft},
+    workbench_packet::{BlockReason, Omission, PacketReceipt, TurnDraft, TurnOutcome},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -83,6 +83,7 @@ pub struct BrowserPreviewBinding {
 pub enum BrowserPreviewOutcome {
     Ready {
         receipt: PacketReceipt,
+        attachment_utf8: String,
     },
     Blocked {
         reason: BlockReason,
@@ -91,6 +92,30 @@ pub enum BrowserPreviewOutcome {
         attachment_budget_bytes: Option<u32>,
         omissions: Vec<Omission>,
     },
+}
+
+impl From<TurnOutcome> for BrowserPreviewOutcome {
+    fn from(outcome: TurnOutcome) -> Self {
+        match outcome {
+            TurnOutcome::Ready { request, receipt } => Self::Ready {
+                attachment_utf8: request.into_attachment_text(),
+                receipt,
+            },
+            TurnOutcome::Blocked {
+                reason,
+                pin_ids,
+                required_bytes,
+                attachment_budget_bytes,
+                omissions,
+            } => Self::Blocked {
+                reason,
+                pin_ids,
+                required_bytes,
+                attachment_budget_bytes,
+                omissions,
+            },
+        }
+    }
 }
 
 #[derive(Serialize, JsonSchema)]

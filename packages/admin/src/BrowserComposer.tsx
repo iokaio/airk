@@ -55,6 +55,12 @@ function Preview(props: { value: BrowserPreview; client: ComposerClient; items: 
         : (outcome.required_bytes ?? 'Unknown') + ' bytes required of ' + (outcome.attachment_budget_bytes ?? 'unknown')}</dd>
     </dl>
     {binding.intended_write_folder && !props.client.writeRootEnforced ? <p>This client can write elsewhere.</p> : null}
+    {outcome.status === 'ready' ? <details class="wb-frozen-attachment">
+      <summary>Exact outgoing attachment</summary>
+      {outcome.attachment_utf8.length === 0 ? <p>No attachment will be sent.</p> : null}
+      <pre class="wb-compose-text" aria-label="Attachment text">{outcome.attachment_utf8}</pre>
+      <p>SHA-256 <code>{outcome.receipt.packet_sha256}</code></p>
+    </details> : null}
     <details><summary>Prompt</summary><pre class="wb-compose-text">{props.prompt}</pre></details>
     {props.instruction ? <details><summary>Outgoing instructions</summary>
       <pre class="wb-compose-text">{props.instruction.text}</pre>

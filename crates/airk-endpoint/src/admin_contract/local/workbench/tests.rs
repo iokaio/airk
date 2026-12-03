@@ -34,6 +34,99 @@ fn scoring_confirmation_has_only_a_profile_and_confirmation_on_the_project_route
 }
 
 #[test]
+fn browser_preview_bytes_match_the_frozen_request_and_its_digest() {
+    use airk_core::{
+        identity::Sha256Digest,
+        workbench_packet::{EvidenceDraft, ScreenOperation, freeze_turn},
+    };
+    use serde_json::{Value, json};
+    use sha2::{Digest, Sha256};
+
+    let id = |byte| Incarnation::from_bytes([byte; 16]);
+    let scope = Sha256Digest::from_bytes([4; 32]);
+    let row = |byte, text: &str| {
+        EvidenceDraft::screen(
+            id(byte),
+            ScreenOperation::ReviewChanges,
+            scope,
+            text.to_owned(),
+        )
+        .unwrap()
+    };
+    let mut removed = row(2, "removed draft excerpt");
+    removed.removed = true;
+    let mut draft = TurnDraft {
+        revision: id(8),
+        read_scope_id: scope,
+        destination: "fixture client".into(),
+        prompt: "Private prompt visible separately".into(),
+        history: Vec::new(),
+        skill: None,
+        context_enabled: true,
+        attachment_budget_bytes: Some(4096),
+        evidence: vec![
+            row(1, "café <img>\nsecond line"),
+            removed,
+            row(3, "password: synthetic hidden text"),
+        ],
+    };
+    let project = |draft: &TurnDraft, revision| {
+        let outcome = freeze_turn(draft, revision, id(7)).outcome;
+        let held = match &outcome {
+            TurnOutcome::Ready { request, .. } => {
+                request.validate().unwrap();
+                Some(request.clone())
+            }
+            TurnOutcome::Blocked { .. } => None,
+        };
+        let projected = serde_json::to_value(BrowserPreviewOutcome::from(outcome)).unwrap();
+        if let Some(request) = held {
+            let bytes = projected["attachment_utf8"].as_str().unwrap().as_bytes();
+            assert_eq!(bytes, request.attachment_bytes());
+            assert_eq!(projected["receipt"]["attachment_bytes"], bytes.len());
+            assert_eq!(
+                projected["receipt"]["packet_sha256"],
+                format!("{:x}", Sha256::digest(bytes)),
+            );
+            assert_eq!(projected.as_object().unwrap().len(), 3);
+        } else {
+            assert!(projected.get("attachment_utf8").is_none());
+        }
+        projected
+    };
+    let ready = project(&draft, draft.revision);
+    let visible = ready["attachment_utf8"].as_str().unwrap();
+    assert!(visible.contains("café <img>"));
+    assert!(
+        !visible.contains("removed draft excerpt") && !visible.contains("synthetic hidden text")
+    );
+    assert_eq!(ready["receipt"]["omissions"][0]["reason"], "user_removed");
+    assert_eq!(
+        ready["receipt"]["omissions"][1]["reason"],
+        "secret_redaction"
+    );
+    let blocked = project(&draft, id(9));
+    assert_eq!(blocked["reason"], "stale_preview");
+    draft.context_enabled = false;
+    let empty = project(&draft, draft.revision);
+    assert_eq!(empty["attachment_utf8"], "");
+    let cases = json!({ "ready": ready, "blocked": blocked, "empty": empty });
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/split/i3/browser_preview_cases.json");
+    if std::env::var("AIRK_WRITE_BROWSER_PREVIEW_CASES").as_deref() == Ok("1") {
+        std::fs::write(
+            &path,
+            format!("{}\n", serde_json::to_string_pretty(&cases).unwrap()),
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        cases,
+        serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap()
+    );
+}
+
+#[test]
 fn browser_confirmation_can_only_address_the_click() {
     let id = "01010101010101010101010101010101";
     let mut good = serde_json::json!({"conversation_id":id,"click_id":id});

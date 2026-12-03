@@ -5,7 +5,7 @@
   display: grid;
   gap: .6rem;
 }
-.wb-compose label, .wb-compose-text { overflow-wrap: anywhere; }
+.wb-compose label, .wb-compose-text, .wb-frozen-attachment code { overflow-wrap: anywhere; }
 .wb-compose textarea {
   width: 100%;
   padding: .5rem;

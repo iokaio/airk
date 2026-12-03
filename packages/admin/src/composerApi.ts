@@ -39,7 +39,7 @@ function capability(value: unknown): ComposerClient | undefined {
     writeRootEnforced: row.write_root_enforced === true, statusLabel: label(row.status_label) };
 }
 
-function preview(value: unknown, input: BrowserPrepareTurn, client: ComposerClient, owner: string): BrowserPreview {
+async function preview(value: unknown, input: BrowserPrepareTurn, client: ComposerClient, owner: string): Promise<BrowserPreview> {
   const response = fields(value), binding = fields(response.binding), outcome = fields(response.outcome);
   const folder = absoluteRoot(binding.working_directory);
   const intended = absoluteRoot(binding.intended_write_folder);
@@ -58,12 +58,17 @@ function preview(value: unknown, input: BrowserPrepareTurn, client: ComposerClie
   });
   if (outcome.status === 'ready') {
     const receipt = fields(outcome.receipt);
+    if (typeof outcome.attachment_utf8 !== 'string') throw invalid();
+    const bytes = new TextEncoder().encode(outcome.attachment_utf8);
     if (!id(response.click_id) || !id(receipt.packet_id) || !digest(receipt.packet_sha256)
         || receipt.draft_revision !== input.viewed_revision || receipt.destination !== client.destination
         || receipt.context_enabled !== input.draft.context_enabled || !count(receipt.attachment_bytes)
+        || bytes.length !== receipt.attachment_bytes || (!input.draft.context_enabled && bytes.length !== 0)
         || !count(receipt.attachment_budget_bytes) || receipt.attachment_bytes > receipt.attachment_budget_bytes
         || !validIds(receipt.included_item_ids) || !validOmissions(receipt.omissions)) throw invalid();
-  } else if (outcome.status !== 'blocked' || response.click_id !== null || !reasons.includes(string(outcome.reason))
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    if (Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('') !== receipt.packet_sha256) throw invalid();
+  } else if (Object.hasOwn(outcome, 'attachment_utf8') || outcome.status !== 'blocked' || response.click_id !== null || !reasons.includes(string(outcome.reason))
       || !validIds(outcome.pin_ids) || !validOmissions(outcome.omissions)
       || !(outcome.required_bytes === null || count(outcome.required_bytes))
       || !(outcome.attachment_budget_bytes === null || count(outcome.attachment_budget_bytes))) throw invalid();
@@ -118,7 +123,9 @@ export function composerApi(project: string, invoke: ComposerCall) {
       };
       const value = await operation('workbench.prepare_turn', request);
       check();
-      return preview(value, request, client, owner);
+      const observed = await preview(value, request, client, owner);
+      check();
+      return observed;
     },
     async send(address: BrowserTurnAddress): Promise<BrowserTurnConfirmation> {
       const request: BrowserConfirmTurn = { conversation_id: address.conversation_id, click_id: address.click_id };

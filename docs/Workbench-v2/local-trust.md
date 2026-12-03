@@ -144,7 +144,9 @@ relays the draft on the retained private connection using the generated
 observation and checks the bound conversation and helper generation.
 The helper's `Host::preview` invokes Core `freeze_turn`, retains the exact
 preview in host memory and returns `TurnPrepared`. The service relays the
-preview receipt and binding display to the page. Its returned click ID
+preview receipt and binding display to the page. For the current ready draft,
+decision 56 also exposes the post-redaction attachment text whose UTF-8 bytes
+the receipt binds. Decision 21 still governs saved records. The returned click ID
 addresses that exact prepared preview. The complete packet stays on
 the private hop.
 

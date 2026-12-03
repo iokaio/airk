@@ -13,6 +13,7 @@ import { describe, exporterLine, exporterText, indexes, project, query, respond,
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const cspFixture = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/headers.json', import.meta.url)));
+const previewCases = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/browser_preview_cases.json', import.meta.url)));
 const digest = bytes => 'sha256-' + createHash('sha256').update(bytes).digest('base64');
 const app = (await build({ absWorkingDir: root, entryPoints: ['src/main.tsx'], bundle: true, write: false,
   platform: 'browser', format: 'esm', jsx: 'automatic', jsxImportSource: 'preact' })).outputFiles[0].contents;
@@ -150,9 +151,10 @@ test('browser Workbench retains search through explicit indexing, opens the inde
         binding: { adapter_id: 'fixture-client', adapter_version: '1.1', destination: 'fixture client',
           working_directory: request.working_directory, intended_write_folder: request.working_directory,
           turn_kind: 'work', effective_edit_mode: 'ask_before_editing' },
-        outcome: { status: 'ready', receipt: { packet_id: 'cf'.repeat(16), packet_sha256: 'ab'.repeat(32),
+        outcome: { status: 'ready', attachment_utf8: previewCases.ready.attachment_utf8,
+          receipt: { packet_id: 'cf'.repeat(16), packet_sha256: previewCases.ready.receipt.packet_sha256,
           draft_revision: request.viewed_revision, context_enabled: true, destination: 'fixture client',
-          included_item_ids: ids, attachment_bytes: 350, attachment_budget_bytes: 4096,
+          included_item_ids: ids, attachment_bytes: previewCases.ready.receipt.attachment_bytes, attachment_budget_bytes: 4096,
           omissions: request.draft.evidence.filter(item => !ids.includes(item.id)).map(item => ({
             item_id: item.id, reason: item.removed ? 'user_removed' : 'budget', secret_rule: null,
           })),
@@ -841,7 +843,7 @@ test('browser composer starts on Send, answers a permission on click and stops i
   const source = await readFile(new URL('../../../fixtures/workbench-v2/workspace/exporter/src/csv.rs', import.meta.url), 'utf8');
   const originalExcerpt = source.split(/\r?\n/).slice(exporterLine - 1, 89).join('\n');
   const calls = [];
-  let prepared, starts = 0, streams = 0, stopped = false;
+  let prepared, starts = 0, streams = 0, stopped = false, corruptDigest = false;
   const permissionId = '10'.repeat(16);
   const permissionReply = Promise.withResolvers();
   const generation = 'a5'.repeat(16), owner = '90'.repeat(16), clickId = 'a6'.repeat(16);
@@ -878,6 +880,7 @@ test('browser composer starts on Send, answers a permission on click and stops i
       selection: { owner: 'admin', scope_identity: scopeIdentity, catalog_revision: revision } });
     if (operation === 'workbench.prepare_turn') {
       prepared = request;
+      const frozen = request.draft.context_enabled ? previewCases.ready : previewCases.empty;
       const oversized = request.draft.evidence.find(row => row.pinned && row.edit?.replace?.length > 4096);
       const omissions = request.draft.evidence.filter(row => row.removed)
         .map(row => ({ item_id: row.id, reason: 'user_removed', secret_rule: null }));
@@ -888,9 +891,10 @@ test('browser composer starts on Send, answers a permission on click and stops i
           turn_kind: 'work', effective_edit_mode: 'ask_before_editing' },
         outcome: oversized ? { status: 'blocked', reason: 'oversized_pins', required_bytes: 5000,
           attachment_budget_bytes: 4096, pin_ids: [oversized.id], omissions }
-          : { status: 'ready', receipt: { packet_id: '9a'.repeat(16), packet_sha256: 'ab'.repeat(32), omissions,
+          : { status: 'ready', attachment_utf8: frozen.attachment_utf8, receipt: { packet_id: '9a'.repeat(16),
+            packet_sha256: corruptDigest ? 'ab'.repeat(32) : frozen.receipt.packet_sha256, omissions,
             draft_revision: request.viewed_revision, context_enabled: request.draft.context_enabled,
-            destination: 'fixture client', attachment_bytes: request.draft.context_enabled ? 301 : 0,
+            destination: 'fixture client', attachment_bytes: frozen.receipt.attachment_bytes,
             attachment_budget_bytes: 4096, included_item_ids: request.draft.evidence.filter(row => !row.removed).map(row => row.id) } },
       });
     }
@@ -985,6 +989,12 @@ test('browser composer starts on Send, answers a permission on click and stops i
   await browser.observed('document.querySelector(".wb-compose-preview")?.textContent.includes("Outgoing instructions")');
   assert.match(await browser.evaluate('document.querySelector(".wb-compose-preview ul[aria-label]").textContent'),
     /Indexed source/);
+  await browser.evaluate('document.querySelector(".wb-frozen-attachment summary").click()');
+  const shown = await browser.evaluate('document.querySelector(".wb-frozen-attachment pre").textContent');
+  assert.equal(shown, previewCases.ready.attachment_utf8);
+  assert.equal(createHash('sha256').update(shown, 'utf8').digest('hex'), previewCases.ready.receipt.packet_sha256);
+  assert.equal(await browser.evaluate('document.querySelector(".wb-frozen-attachment code").textContent'), previewCases.ready.receipt.packet_sha256);
+  assert.equal(await browser.evaluate('document.querySelector(".wb-frozen-attachment img")'), null);
   assert.ok(prepared.draft.skill.text.startsWith(base));
   assert.ok(prepared.draft.skill.text.includes(skill));
   await browser.evaluate(`document.querySelector('[data-help-action="base-instruction"]').click()`);
@@ -1013,6 +1023,7 @@ test('browser composer starts on Send, answers a permission on click and stops i
   await press('Preview outgoing turn');
   await browser.observed('document.querySelector(".wb-compose-preview")?.textContent.includes("Pinned items exceed")');
   assert.equal(await browser.evaluate(button('Send') + '.disabled'), true);
+  assert.equal(await browser.evaluate('document.querySelector(".wb-frozen-attachment")'), null);
   await press('Restore original text');
   await press('Trim excerpt');
   await browser.evaluate('{const area=document.querySelector(".wb-compose-edit textarea");area.setSelectionRange(area.value.length-'
@@ -1022,11 +1033,20 @@ test('browser composer starts on Send, answers a permission on click and stops i
   await browser.evaluate('document.querySelector(".wb-compose [data-help-action=include-context]").click()');
   await press('Preview outgoing turn');
   await browser.observed('document.querySelector(".wb-compose-preview")?.textContent.includes("0 bytes of 4096")');
+  assert.equal(await browser.evaluate('document.querySelector(".wb-frozen-attachment pre").textContent'), '');
   assert.equal(prepared.draft.context_enabled, false);
   assert.deepEqual(prepared.draft.evidence, []);
   await browser.evaluate('document.querySelector(".wb-compose [data-help-action=include-context]").click()');
   await press('Preview outgoing turn');
-  await browser.observed('document.querySelector(".wb-compose-preview")?.textContent.includes("301 bytes of 4096")');
+  await browser.observed('document.querySelector(".wb-frozen-attachment pre")?.textContent.length > 0');
+  corruptDigest = true;
+  await press('Preview outgoing turn');
+  await browser.observed('document.querySelector(".wb-compose [role=alert]")?.textContent.includes("invalid composer observation")');
+  assert.equal(await browser.evaluate(button('Send') + '.disabled'), true);
+  assert.equal(await browser.evaluate('document.querySelector(".wb-frozen-attachment")'), null);
+  corruptDigest = false;
+  await press('Preview outgoing turn');
+  await browser.observed('document.querySelector(".wb-frozen-attachment pre")?.textContent.length > 0');
   assert.equal(starts, 0);
   assert.equal(prepared.draft.prompt, prompt);
   assert.equal(prepared.draft.evidence.length, 2);

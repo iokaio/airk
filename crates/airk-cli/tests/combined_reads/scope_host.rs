@@ -8,6 +8,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::{Request, client::conn::http1};
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     io::{BufRead, BufReader},
     os::windows::process::CommandExt,
@@ -134,6 +135,12 @@ impl Browser {
     ) -> Result<Value> {
         let mut draft = prepare(conversation, scope, folder);
         draft["selection"] = json!(selection);
+        draft["draft"]["context_enabled"] = json!(true);
+        draft["draft"]["evidence"] = json!([{
+            "id":id(90),
+            "origin":{"screen_context":{"operation":"review_changes","read_scope_id":scope["selection"]["scope_identity"]}},
+            "lines":null,"original_text":"café <source>","edit":"original","removed":false,"pinned":false
+        }]);
         let preview = self.ok("workbench.prepare_turn", draft).await?;
         assert_eq!(preview["outcome"]["status"], "ready", "{preview}");
         assert_eq!(
@@ -150,6 +157,18 @@ impl Browser {
             )
             .await?;
         assert_eq!(confirmed["status"], "turn", "{confirmed}");
+        let attachment = preview["outcome"]["attachment_utf8"]
+            .as_str()
+            .context("missing frozen browser attachment")?;
+        assert!(attachment.contains("café <source>"));
+        let receipt = &self.ok("workbench.turn.read", address.clone()).await?["turn"]["receipt"];
+        let digest = format!("{:x}", Sha256::digest(attachment.as_bytes()));
+        assert_eq!(
+            preview["outcome"]["receipt"]["attachment_bytes"],
+            attachment.len()
+        );
+        assert_eq!(preview["outcome"]["receipt"]["packet_sha256"], digest);
+        assert_eq!(receipt["packet_sha256"], digest);
         Ok(address)
     }
 }

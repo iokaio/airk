@@ -242,6 +242,11 @@ impl TurnRequest {
         self.context_enabled
     }
 
+    /// Extract the exact UTF-8 attachment from a frozen packet for display.
+    pub fn into_attachment_text(self) -> String {
+        self.attachment_utf8
+    }
+
     pub fn attachment_bytes(&self) -> &[u8] {
         self.attachment_utf8.as_bytes()
     }

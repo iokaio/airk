@@ -864,6 +864,9 @@
       "oneOf": [
         {
           "properties": {
+            "attachment_utf8": {
+              "type": "string"
+            },
             "receipt": {
               "$ref": "#/$defs/PacketReceipt"
             },
@@ -874,7 +877,8 @@
           },
           "required": [
             "status",
-            "receipt"
+            "receipt",
+            "attachment_utf8"
           ],
           "type": "object"
         },

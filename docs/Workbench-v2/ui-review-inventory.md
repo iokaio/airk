@@ -31,6 +31,10 @@ The isolated Windows debug I4 fixture owned the service, client and three synthe
 
 **Console finding.** On the ready, single-index project, Search printed native JSON. The active pane reported 208 lines at 120 columns and 225 at 80. The correctly entered query `settlement` had one native hit in `api/relationship.ts`. Both entry points then refused `/excerpt 1`. The passage selector materializes the combined ranking and therefore cannot reuse the displayed singleton response. This blocks the path from a result to an evidence attachment for this input. [Search owner][cs] · [80-column response](design/ui-review/console-explicit-80-excerpt.txt)
 
+### Workbench web correction
+
+Decision 56 gives the current ready preview an expandable attachment with its exact UTF-8 text, byte count, budget and SHA-256. The browser checks the receipt against the supplied bytes before enabling Send. A blocked preview clears the attachment. An empty ready preview says that no attachment will be sent. Decision 21 continues to govern saved records. [Browser composer][ac] · [Generated ready, empty and blocked cases](../../fixtures/split/i3/browser_preview_cases.json)
+
 ## Retirement candidates
 
 The following entries have a surviving owner for some or all of their functions. The retirement table predates several packet integrations. Preserve its remaining per-row proof obligations, including rows 61, 94, 114, 166 and 244. Reviewers need a caller trace and the requested clean compile, Clippy and full VS Code suite before removing a contribution. [Retirement table](retirement.md) · [Management parity](management-parity.md) · [Integration ledger](ledger.md)

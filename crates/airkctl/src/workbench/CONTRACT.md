@@ -589,7 +589,8 @@ The claim carries neither a process credential nor its transfer deadline.
   fence. The host admits Admin scope on that branch and Window scope on
   the existing editor branch. Only the editor can use `Transfer` and
   `RenewOwner`. The page gets a preview receipt, binding display and click
-  ID. Confirmation returns status, and the complete packet and claim stay
+  ID, plus the exact frozen attachment text for a ready preview under
+  decision 56. Confirmation returns status, and the complete packet and claim stay
   on the native connection. [Local browser trust](../../../../docs/Workbench-v2/local-trust.md)
 
   After native registration the verified helper opens a separate private

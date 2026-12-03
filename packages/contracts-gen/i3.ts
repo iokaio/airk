@@ -202,6 +202,7 @@ export type BrowserPreviewBinding = {
 };
 
 export type BrowserPreviewOutcome = {
+    attachment_utf8: string;
     receipt: PacketReceipt;
     status: "ready";
 } | {

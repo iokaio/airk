@@ -971,22 +971,7 @@ impl Helper {
         } else {
             None
         };
-        let outcome = match result.outcome {
-            TurnOutcome::Ready { receipt, .. } => BrowserPreviewOutcome::Ready { receipt },
-            TurnOutcome::Blocked {
-                reason,
-                pin_ids,
-                required_bytes,
-                attachment_budget_bytes,
-                omissions,
-            } => BrowserPreviewOutcome::Blocked {
-                reason,
-                pin_ids,
-                required_bytes,
-                attachment_budget_bytes,
-                omissions,
-            },
-        };
+        let outcome = BrowserPreviewOutcome::from(result.outcome);
         let binding = BrowserPreviewBinding {
             adapter_id: binding.adapter_id,
             adapter_version: binding.adapter_version,

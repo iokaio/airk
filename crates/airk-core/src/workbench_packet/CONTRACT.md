@@ -16,7 +16,9 @@ revision the person approved, preparation refuses with stale_preview.
 After capture a refresh may update the next composer view. It cannot
 change the captured request, its preview or its attachment bytes. The
 native host shows the frozen result and verified configured destination
-before dispatch. On first use it also shows the resolved executable,
+before dispatch. Under decision 56 the browser's current ready preview may
+display the exact post-redaction UTF-8 attachment covered by its receipt.
+The native caller obtains it directly from the frozen request. On first use it also shows the resolved executable,
 working folder and billing mode, using unknown when billing is unavailable.
 If the display differs from what the person approved,
 the owner needs a fresh confirmation. A prepared result alone grants no

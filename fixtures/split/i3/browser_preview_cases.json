@@ -1,0 +1,53 @@
+{
+  "blocked": {
+    "attachment_budget_bytes": null,
+    "omissions": [],
+    "pin_ids": [],
+    "reason": "stale_preview",
+    "required_bytes": null,
+    "status": "blocked"
+  },
+  "empty": {
+    "attachment_utf8": "",
+    "receipt": {
+      "attachment_budget_bytes": 4096,
+      "attachment_bytes": 0,
+      "context_enabled": false,
+      "destination": "fixture client",
+      "draft_revision": "08080808080808080808080808080808",
+      "included_item_ids": [],
+      "omissions": [],
+      "packet_id": "07070707070707070707070707070707",
+      "packet_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "status": "ready"
+  },
+  "ready": {
+    "attachment_utf8": "{\"schema\":\"airk.workbench.attachment/1\",\"items\":[{\"origin\":{\"screen_context\":{\"operation\":\"review_changes\",\"read_scope_id\":\"0404040404040404040404040404040404040404040404040404040404040404\"}},\"lines\":null,\"state\":\"original\",\"text\":\"café <img>\\nsecond line\"}]}",
+    "receipt": {
+      "attachment_budget_bytes": 4096,
+      "attachment_bytes": 260,
+      "context_enabled": true,
+      "destination": "fixture client",
+      "draft_revision": "08080808080808080808080808080808",
+      "included_item_ids": [
+        "01010101010101010101010101010101"
+      ],
+      "omissions": [
+        {
+          "item_id": "02020202020202020202020202020202",
+          "reason": "user_removed",
+          "secret_rule": null
+        },
+        {
+          "item_id": "03030303030303030303030303030303",
+          "reason": "secret_redaction",
+          "secret_rule": "credential_key"
+        }
+      ],
+      "packet_id": "07070707070707070707070707070707",
+      "packet_sha256": "a7972d3d611e83d364f0972b2f9848a3c5cf4fc8f88b161dc017445cd65df3a5"
+    },
+    "status": "ready"
+  }
+}

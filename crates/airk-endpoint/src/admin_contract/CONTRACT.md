@@ -66,7 +66,11 @@ remains unavailable until its record provider is admitted.
   preview. The page obtains the checked selection observation with
   `workbench.scope` and submits `BrowserPrepareTurn` to
   `workbench.prepare_turn`. Return `BrowserPreview` with its prepared
-  display and click ID. Confirm a Send with `BrowserConfirmTurn` at the
+  display and click ID. Under decision 56, the ready outcome includes the
+  exact post-redaction `attachment_utf8` taken from the frozen request.
+  The receipt binds its UTF-8 length and SHA-256. Only the current ready
+  draft exposes these bytes. Blocked outcomes and saved-record projections
+  retain their existing contracts. Confirm a Send with `BrowserConfirmTurn` at the
   scoped `workbench.admission.claim` operation. Return
   `BrowserTurnConfirmation`. Claim-by-preview and Send travel in order
   on the native helper connection. The private packet stays there.
