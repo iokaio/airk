@@ -1,5 +1,28 @@
 {
   "expected": [
+    {"kind":"browser_action","id":"permission-level","topic":"workbench-client-and-permission","section":"choose-the-level-for-this-turn"},
+    {"kind":"browser_operation","id":"workbench.skills.change","topic":"workbench-manage-agents","section":"manage-airk-skills-for-an-agent"},
+    {"kind":"browser_operation","id":"workbench.skills.list","topic":"workbench-manage-agents","section":"manage-airk-skills-for-an-agent"},
+    {"kind":"browser_operation","id":"workbench.permission.review","topic":"workbench-client-and-permission","section":"choose-the-level-for-this-turn"},
+    {"kind":"browser_operation","id":"workbench.permission.update","topic":"workbench-client-and-permission","section":"choose-the-level-for-this-turn"},
+    {"kind":"cli_command","id":"settings permission","topic":"workbench-client-and-permission","section":"choose-the-level-for-this-turn"},
+    {"kind":"cli_command","id":"agents skills","topic":"workbench-manage-agents","section":"manage-airk-skills-for-an-agent"},
+    {"kind":"host_request","id":"change_skill","topic":"workbench-manage-agents","section":"manage-airk-skills-for-an-agent"},
+    {"kind":"host_request","id":"review_skills","topic":"workbench-manage-agents","section":"manage-airk-skills-for-an-agent"},
+    {"kind":"host_request","id":"review_permission","topic":"workbench-client-and-permission","section":"choose-the-level-for-this-turn"},
+    {"kind":"host_request","id":"update_permission","topic":"workbench-client-and-permission","section":"choose-the-level-for-this-turn"},
+    {"kind":"management_action","id":"agent-level","topic":"workbench-client-and-permission","section":"choose-the-level-for-this-turn"},
+    {"kind":"management_action","id":"agent-level-change","topic":"workbench-client-and-permission","section":"choose-the-level-for-this-turn"},
+    {"kind":"management_action","id":"agent-skills","topic":"workbench-manage-agents","section":"manage-airk-skills-for-an-agent"},
+    {"kind":"management_action","id":"agent-skill-change","topic":"workbench-manage-agents","section":"manage-airk-skills-for-an-agent"},
+    {"kind":"vscode_action","id":"composer.acknowledge","topic":"workbench-client-and-permission","section":"choose-the-level-for-this-turn"},
+    {"kind":"vscode_action","id":"composer.clearLevel","topic":"workbench-client-and-permission","section":"choose-the-level-for-this-turn"},
+    {"kind":"vscode_action","id":"composer.level","topic":"workbench-client-and-permission","section":"choose-the-level-for-this-turn"},
+    {"kind":"vscode_action","id":"composer.revoke","topic":"workbench-client-and-permission","section":"choose-the-level-for-this-turn"},
+    {"kind":"vscode_action","id":"composer.saveLevel","topic":"workbench-client-and-permission","section":"choose-the-level-for-this-turn"},
+    {"kind":"vscode_action","id":"composer.answer","topic":"workbench-client-and-permission","section":"check-the-selected-client-s-capability"},
+    {"kind":"vscode_action","id":"composer.permissions","topic":"workbench-client-and-permission","section":"check-the-selected-client-s-capability"},
+    {"kind":"vscode_action","id":"composer.manageProfiles","topic":"workbench-manage-agents","section":"manage-airk-skills-for-an-agent"},
     {"kind":"browser_screen","id":"search","topic":"workbench-search","section":"search-and-open-a-source"},
     {"kind":"browser_screen","id":"compose","topic":"workbench-conversation","section":"authorize-one-turn"},
     {"kind":"browser_screen","id":"records","topic":"workbench-read-record","section":"check-record-access-and-provenance"},
@@ -356,7 +379,6 @@
     {"kind":"browser_trust","id":"Decision 25 HTTP token","owner":"local trust","reason":"Persistent token and launch proof are a separate release dependency"},
     {"kind":"legacy_help","id":"Active Explorer and hook administration","owner":"shared interface and hooks","reason":"Keep controls with live callers and migrate remaining legacy topics with their owning surfaces"},
     {"kind":"help_chat","id":"enforced read-only and no children","owner":"agent host","reason":"The Claude Help chat path is implemented with read-only policy and children disabled. The 20 installed attempted-edit trials and real Claude journeys are pending. Other adapters refuse Help chat."},
-    {"kind":"skill_turn_preview","id":"Editor release picker","owner":"shared interface","reason":"Browser and terminal support release instruction selection; the editor currently accepts explicit visible skill text"},
     {"kind":"cli_family","id":"remaining Decision 18 equivalents","owner":"CLI","reason":"The current Workbench parser paths are checked. Remaining operator equivalents await delivery."}
   ]
 }

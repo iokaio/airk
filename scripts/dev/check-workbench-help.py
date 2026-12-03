@@ -87,7 +87,8 @@ def production_roster(root, native):
     project_api, = source_matches(root, browser_contract, r'target.strip_prefix\("(/admin/api/v1/spaces/)"\)')
     event_routes = [f"{project_api}{{project}}/{project_events}"]
     event_routes += source_matches(root, browser_contract, r'^        "([^"]+)" => \{\n            return Some\(LocalRoute::Events')
-    browser_ops = source_matches(root, browser_workbench, r'^        "(workbench\.[^"]+)" (?:if|=>)')
+    browser_arms = source_matches(root, browser_workbench, r'^        ((?:"workbench\.[^"]+"(?: \| )?)+) (?:if|=>)')
+    browser_ops = [operation for arm in browser_arms for operation in re.findall(r'"([^"]+)"', arm)]
     browser_ops += source_matches(root, browser_workbench, r'^pub const (?:PERMISSION_DECISION|RECIPE)_OPERATION: &str = "([^"]+)";')
     browser_ops += source_matches(root, browser_contract, r'^pub const (?:RECORD_DETAILS|SCORING_STATUS)_OPERATION: &str = "([^"]+)";')
     browser_ops += source_matches(root, "crates/airk-https/src/admin_plane/local.rs",
@@ -117,7 +118,7 @@ def production_roster(root, native):
         "result", "scoring", "search", "settings", "trail", "workbench",
     }
     cli = [path for path in parser if path.split(" ", 1)[0] in workbench_cli_roots
-           or path in {"service", "service status"}]
+           or path in {"service", "service status", "agents skills"}]
     return {
         "vscode_command": commands, "vscode_screen": view, "vscode_action": actions,
         "management_command": management_commands, "management_screen": management_screens,
