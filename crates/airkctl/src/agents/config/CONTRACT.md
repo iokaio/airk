@@ -283,3 +283,42 @@ Reconnect) rewrites the entry to the URL-only form.
 | Compatibility row | Owner | Test |
 |---|---|---|
 | Recognise an `https://127.0.0.1:<port>/mcp` entry as a legacy AIRK entry, classify it `https_endpoint_mismatch` and let `repair` rewrite it to the current `http://` endpoint | `recognize`, `classify`, `edit` | `agents::config::tests` (config cases "an https entry from an HTTPS build …"), `airk-cli` `tools` `airkctl_agents_connect_list_repair_remove_on_a_live_service` |
+
+## Personal activity skill ownership and rollback
+
+The invoking-user client owns these writes under decision 55. The service
+can relay a project browser request to its registered helper. The helper
+accepts only a supported agent, a shipped activity ID, an operation and the
+revision it showed. It resolves the documented personal home again. Explicit
+native restore is also available. The MCP configuration editor continues to
+own its separate recovery format.
+
+Inventory enumerates release activities, their local Help topic and reader
+agents, physical target, release, status and reviewed revision. The revision
+binds the path, nearest existing directory identity, current ownership
+receipt, published bytes and release template. A skill ID selects one
+`SKILL.md`. Pre-existing directories, user edits, file aliases, redirections
+and unexpected directory entries refuse mutation.
+
+Private AIRK state holds `agent-skill-receipts-v1/<target-sha256>/`.
+A writer locks `writer.lock` and re-observes the revision. Immutable sequential
+`receipt-NNNN.json` files have schema `airk.agent-skill-receipt/1`, sequence,
+absolute target, native directory ID, random transaction ID, nullable previous
+and installed images, and nullable retained removal name. Each image records
+its native file ID, SHA-256, release and exact UTF-8 bytes. AIRK flushes and
+publishes the receipt before changing the live entry. The next read verifies
+the actual directory and image. A matching name or digest alone grants no
+ownership.
+
+Fresh installs publish a complete private directory without replacing an
+entry. Updates use the native retained exchange and validate both resulting
+images. Removal moves only the verified stub to its unique retained name.
+Restore publishes the recorded previous bytes under the same checks. Where
+publication cannot establish the resulting identities, the operation reports
+the uncertainty and preserves the transaction. Rollback never recursively
+deletes a profile directory. User instructions, other agents' configuration
+and other vendors' skills are outside this operation.
+
+After an exchange, subsequent review also verifies the retained predecessor. If a concurrent edit displaced a different object, the writer moves the candidate aside, verifies its identity, and returns the user's object only to an empty live name. A second conflicting write prevents replacement and leaves the objects in the named transaction for inspection. A stale revision or unavailable action is refused before creating profile or receipt entries. The physical-home journal serializes changes from all consuming agents.
+
+Every skill mutation refusal carries the Rust-owned `SkillFailure` with a stable code, diagnostic detail, an uncertainty flag and an array of recovery locations. A stale revision, unmanaged or modified directory, and an unsafe file each have a distinct code. If publication fails after the durable receipt, preserve the live path, transaction or retained entry and receipt directory and return all three locations with `uncertain=true`. CLI and console JSON put the four fields in `ErrorLine.native`. The native helper and browser return `{skill_error: SkillFailure}`. Editor Management retains the complete native error and command result. A refusal is an operation result and leaves helper availability intact.

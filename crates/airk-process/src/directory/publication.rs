@@ -21,6 +21,44 @@ pub fn publish_new_at(parent: &File, parent_path: &Path, from: &OsStr, to: &OsSt
     publish_at(parent, parent_path, from, to, false)
 }
 
+/// Both names belong to the supplied no-follow directory handles. Never replace
+/// the destination, including when it appears after the caller's observation.
+pub(super) fn publish_between(
+    source: &super::OpenedDirectory,
+    from: &OsStr,
+    destination: &super::OpenedDirectory,
+    to: &OsStr,
+) -> Result<()> {
+    component(from)?;
+    component(to)?;
+    #[cfg(windows)]
+    {
+        ensure!(
+            super::OpenedDirectory::open(&source.path)?.identity()? == source.identity()?
+                && super::OpenedDirectory::open(&destination.path)?.identity()?
+                    == destination.identity()?,
+            "publication directory identity changed"
+        );
+        rename(
+            None,
+            &source.path.join(from),
+            None,
+            &destination.path.join(to),
+            false,
+        )
+    }
+    #[cfg(unix)]
+    {
+        rename(
+            Some(source.as_file()),
+            Path::new(from),
+            Some(destination.as_file()),
+            Path::new(to),
+            false,
+        )
+    }
+}
+
 pub(super) fn publish_at(
     parent: &File,
     parent_path: &Path,

@@ -215,6 +215,16 @@ impl OpenedDirectory {
         }
     }
 
+    /// Move an entry to a different pinned directory only when the destination is absent.
+    pub fn publish_new_to(
+        &self,
+        from: &OsStr,
+        destination: &Self,
+        to: &OsStr,
+    ) -> anyhow::Result<()> {
+        publication::publish_between(self, from, destination, to)
+    }
+
     /// Publish one staged regular entry within this exact parent object.
     pub fn publish_file(&self, from: &OsStr, to: &OsStr, replace: bool) -> anyhow::Result<()> {
         publication::publish_at(self.as_file(), &self.path, from, to, replace)
