@@ -29,6 +29,19 @@ pub(super) struct Scope {
 }
 
 impl Scope {
+    #[cfg(test)]
+    pub(super) fn fixture(root: PathBuf, renew_at: Instant) -> Self {
+        Self {
+            root,
+            instance: Incarnation::from_bytes([1; 16]),
+            window: Incarnation::from_bytes([2; 16]),
+            lease: WindowLease::from_bytes([3; 32]),
+            grant: None,
+            observation_arguments: Map::new(),
+            renew_at,
+        }
+    }
+
     pub fn open(
         root: PathBuf,
         project: QueryProjectId,

@@ -4,7 +4,7 @@
 pub(crate) mod form;
 mod gh;
 #[cfg(test)]
-mod tests;
+pub(in crate::cli) mod tests;
 
 use super::{Context, Output, fail, json_line};
 use crate::contract::{ErrorLine, ExitClass};
@@ -13,6 +13,7 @@ use form::{
 };
 use gh::Outcome;
 use std::{
+    ffi::OsStr,
     io::{self, IsTerminal, Read},
     path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -41,7 +42,15 @@ pub(super) fn interactive_required(cx: &mut Context) -> u8 {
 }
 
 pub(super) fn run(cx: &mut Context) -> u8 {
-    if !foreground_console() {
+    run_in_console(cx, foreground_console, submit)
+}
+
+fn run_in_console(
+    cx: &mut Context,
+    is_foreground: impl Fn() -> bool,
+    submit: impl FnOnce(Confirmed<'_>) -> Outcome,
+) -> u8 {
+    if !is_foreground() {
         return interactive_required(cx);
     }
     let Some(tracker) = Tracker::release() else {
@@ -52,7 +61,7 @@ pub(super) fn run(cx: &mut Context) -> u8 {
         );
     };
 
-    let result = collect_and_submit(cx, tracker);
+    let result = collect_and_submit(cx, tracker, is_foreground, submit);
     match result {
         Ok(code) => code,
         Err(_) => refuse(
@@ -63,7 +72,12 @@ pub(super) fn run(cx: &mut Context) -> u8 {
     }
 }
 
-fn collect_and_submit(cx: &mut Context, tracker: Tracker) -> io::Result<u8> {
+fn collect_and_submit(
+    cx: &mut Context,
+    tracker: Tracker,
+    is_foreground: impl Fn() -> bool,
+    submit: impl FnOnce(Confirmed<'_>) -> Outcome,
+) -> io::Result<u8> {
     loop {
         let Some(draft) = collect(cx)? else {
             return Ok(ExitClass::Success.code());
@@ -114,7 +128,7 @@ fn collect_and_submit(cx: &mut Context, tracker: Tracker) -> io::Result<u8> {
         if answer == "edit" {
             continue;
         }
-        if !foreground_console() {
+        if !is_foreground() {
             return Ok(interactive_required(cx));
         }
         let Some(confirmed) = confirm(&review, true, code, &answer) else {
@@ -206,15 +220,29 @@ fn submit(confirmed: Confirmed<'_>) -> Outcome {
     let Ok(workspace) = std::env::current_dir() else {
         return Outcome::Refused;
     };
-    let Some(_guard) = submit_lock(&directory) else {
+    submit_in(
+        confirmed,
+        std::env::var_os("PATH").as_deref(),
+        &workspace,
+        &directory,
+    )
+}
+
+fn submit_in(
+    confirmed: Confirmed<'_>,
+    path: Option<&OsStr>,
+    workspace: &Path,
+    directory: &Path,
+) -> Outcome {
+    let Some(_guard) = submit_lock(directory) else {
         return Outcome::Refused;
     };
-    match std::env::var_os("PATH") {
+    match path {
         Some(path) => gh::deliver(
             confirmed,
-            &path,
-            &workspace,
-            &directory,
+            path,
+            workspace,
+            directory,
             Duration::from_secs(30),
         ),
         None => Outcome::Missing,

@@ -5,8 +5,8 @@ mod link;
 mod scope;
 
 use super::{
-    Context, ErrorLine, ExitClass, Incarnation, Selection, TurnDraft, TurnOutcome, fail, id,
-    read_line, usage,
+    Context, ErrorLine, ExitClass, Incarnation, Selection, TurnDraft, TurnOutcome, fail, feedback,
+    id, read_line, usage,
 };
 use crate::{
     contract::workbench_owner::{
@@ -39,7 +39,7 @@ use std::{
 use super::super::super::{Output, VERSION, json_line, window_control};
 
 const TICK: Duration = Duration::from_millis(125);
-const COMMANDS: &str = "/preview  /draft <text>  /context on|off  /send  /stop\n/permission <id> <choice>  /search <query>  /help [topic]  /exit";
+const COMMANDS: &str = "/preview  /draft <text>  /context on|off  /send  /stop\n/permission <id> <choice>  /search <query>  /help [topic]  /feedback  /exit";
 
 struct Review {
     packet: Box<TurnRequest>,
@@ -157,10 +157,7 @@ impl Chat {
         console_write(writeln!(cx.io.stderr, "Workbench chat\n{COMMANDS}"))?;
         self.prompt(cx, &permit)?;
         loop {
-            self.owner
-                .renew()
-                .map_err(|error| unknown_if_active(error, self.active.is_some()))?;
-            self.scope.renew()?;
+            self.renew()?;
             self.read_active(cx)
                 .map_err(|error| unknown_if_active(error, self.active.is_some()))?;
             match input.recv_timeout(TICK) {
@@ -175,7 +172,7 @@ impl Chat {
                     if line == "/exit" {
                         return Ok(());
                     }
-                    if let Err(error) = self.line(cx, line) {
+                    if let Err(error) = self.line(cx, line, feedback::run) {
                         let lost = matches!(
                             error.code.as_str(),
                             "workbench_terminal_owner_lost"
@@ -194,6 +191,13 @@ impl Chat {
         }
     }
 
+    fn renew(&mut self) -> Result<(), ErrorLine> {
+        self.owner
+            .renew()
+            .map_err(|error| unknown_if_active(error, self.active.is_some()))?;
+        self.scope.renew()
+    }
+
     fn prompt(&self, cx: &mut Context, permit: &SyncSender<()>) -> Result<(), ErrorLine> {
         if self.confirmation.is_none() {
             console_write(write!(cx.io.stderr, "workbench> "))?;
@@ -204,7 +208,12 @@ impl Chat {
             .map_err(|_| owner_error("workbench_terminal_input", "Console input closed."))
     }
 
-    fn line(&mut self, cx: &mut Context, line: String) -> Result<(), ErrorLine> {
+    fn line(
+        &mut self,
+        cx: &mut Context,
+        line: String,
+        feedback_form: impl FnOnce(&mut Context) -> u8,
+    ) -> Result<(), ErrorLine> {
         if let Some(confirmed) = consume_confirmation(&mut self.confirmation, &line) {
             if confirmed {
                 return self.send(cx);
@@ -230,6 +239,12 @@ impl Chat {
             )),
             "/stop" => self.stop(cx),
             "/permission" => self.permission(cx, arg),
+            "/feedback" if arg.is_empty() => with_feedback_renewal(
+                || self.renew(),
+                || {
+                    feedback_form(cx);
+                },
+            ),
             "/search" if !arg.is_empty() => self.read_tool(cx, "airk_search", "query", arg),
             "/help" if !arg.is_empty() => self.read_tool(cx, "airk_help", "topic", arg),
             "/help" => console_write(writeln!(cx.io.stderr, "{COMMANDS}")),
@@ -509,6 +524,31 @@ fn challenge_text(challenge: &Incarnation) -> String {
     challenge.to_string()[..8].to_owned()
 }
 
+// Keep both leases alive while the feedback form owns the console. Chat
+// output resumes from the turn's existing event cursor after the form closes.
+fn with_feedback_renewal(
+    mut renew: impl FnMut() -> Result<(), ErrorLine> + Send,
+    form: impl FnOnce(),
+) -> Result<(), ErrorLine> {
+    thread::scope(|scope| {
+        let (done, closed) = sync_channel::<()>(0);
+        let renewals = thread::Builder::new()
+            .name("workbench-feedback-renewal".into())
+            .spawn_scoped(scope, move || {
+                while closed.recv_timeout(TICK) == Err(RecvTimeoutError::Timeout) {
+                    renew()?;
+                }
+                Ok(())
+            })
+            .map_err(|_| owner_error("workbench_terminal_input", "Could not open feedback."))?;
+        form();
+        drop(done);
+        renewals
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
 type ConsoleLines = Receiver<io::Result<Option<String>>>;
 
 fn console_lines() -> Result<(SyncSender<()>, ConsoleLines), ErrorLine> {
@@ -518,9 +558,9 @@ fn console_lines() -> Result<(SyncSender<()>, ConsoleLines), ErrorLine> {
         .name("workbench-terminal-input".into())
         .spawn(move || {
             let stdin = io::stdin();
-            let mut console = stdin.lock();
             for () in requests {
-                let result = read_line(&mut console);
+                // A modal feedback form can borrow stdin between chat reads.
+                let result = read_line(&mut stdin.lock());
                 let finished = !matches!(result, Ok(Some(_)));
                 if lines.send(result).is_err() || finished {
                     break;
@@ -704,27 +744,4 @@ fn unknown_if_active(error: ErrorLine, active: bool) -> ErrorLine {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn terminal_send_requires_a_fresh_confirmation_on_its_own_line() {
-        let issued = Incarnation::from_bytes([7; 16]);
-        let mut pending = Some(issued);
-        assert_eq!(consume_confirmation(&mut pending, "/send"), Some(false));
-        assert_eq!(consume_confirmation(&mut pending, "SEND 07070707"), None);
-
-        let mut pending = Some(issued);
-        assert_eq!(
-            consume_confirmation(&mut pending, "SEND 07070707"),
-            Some(true)
-        );
-        assert_eq!(consume_confirmation(&mut pending, "SEND 07070707"), None);
-
-        let mut changed = Some(Incarnation::from_bytes([8; 16]));
-        assert_eq!(
-            consume_confirmation(&mut changed, "SEND 07070707"),
-            Some(false)
-        );
-    }
-}
+mod tests;

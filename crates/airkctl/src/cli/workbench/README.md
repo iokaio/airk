@@ -26,6 +26,8 @@ Use `airkctl workbench chat --project <project-id> --index <index-id>` from a Wi
 
 Type a prompt to prepare a native preview. The console displays the exact destination, the adapter, working folder, edit mode, prompt and attachment byte counts. Control characters are escaped in the human display. `--json` also emits the complete native preview and streamed results as NDJSON. A new draft replaces the previous preview. `/send` displays a fresh confirmation code for the shown preview. Only a matching separate confirmation can request the one-use claim and send. Press Enter to cancel. `/stop` requests Stop for the active turn and `/permission` answers one offered permission. An owner loss during Send reports an unknown outcome and never retries it automatically.
 
+Use `/feedback` to review and submit a public issue through the same interactive form as `airkctl feedback`. The chat keeps its draft and any active turn while the form is open.
+
 The native claim stays on the private channel. A redirected input can still prepare a local preview with the one-shot `workbench preview` command. A local preview file grants no Send authority. The one-shot `send` refuses without a live interactive confirmation. Live recording and record discovery use their separately owned service routes.
 
 | Role fixture | Coverage of the CLI regression | Remaining owner work |

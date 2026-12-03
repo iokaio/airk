@@ -20,7 +20,7 @@ use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
 const ROUND_TRIP: Duration = Duration::from_secs(5);
 
 pub(super) struct Owner {
-    _child: Child,
+    _child: Option<Child>,
     requests: Option<SyncSender<WorkbenchOwnerRequestFrame>>,
     replies: Receiver<WorkbenchOwnerOutputFrame>,
     pub owner_id: Incarnation,
@@ -28,6 +28,18 @@ pub(super) struct Owner {
 }
 
 impl Owner {
+    #[cfg(test)]
+    pub(super) fn fixture(owner_id: Incarnation, renew_at: Instant) -> Self {
+        let (_, replies) = sync_channel(1);
+        Self {
+            _child: None,
+            requests: None,
+            replies,
+            owner_id,
+            renew_at,
+        }
+    }
+
     pub fn open() -> Result<Self, ErrorLine> {
         let executable = std::env::current_exe().map_err(|_| owner_lost())?;
         let mut child = Command::new(executable)
@@ -66,7 +78,7 @@ impl Owner {
             })
             .map_err(|_| owner_lost())?;
         let mut owner = Self {
-            _child: child,
+            _child: Some(child),
             requests: Some(requests),
             replies,
             owner_id: Incarnation::from_bytes([0; 16]),

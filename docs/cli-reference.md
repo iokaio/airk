@@ -6920,7 +6920,9 @@ Options:
 ## airkctl workbench chat
 
 ```text
-Keep an interactive Workbench composer open in the terminal
+Keep an interactive Workbench composer open in the terminal.
+
+Use /help in chat to list commands. Use /feedback to review and submit a public bug report, feature request or feedback.
 
 Usage: airkctl workbench chat [OPTIONS]
 
@@ -6978,7 +6980,7 @@ Options:
           [possible values: automatic, ask-before-editing, read-only]
 
   -h, --help
-          Print help
+          Print help (see a summary with '-h')
 ```
 
 ## airkctl workbench clients

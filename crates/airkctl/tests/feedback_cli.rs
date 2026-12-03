@@ -12,3 +12,22 @@ fn feedback_cli_refuses_redirected_invocation() {
     let stdout = String::from_utf8(result.stdout).unwrap();
     assert!(format!("{stderr}{stdout}").contains("feedback_interactive_required"));
 }
+
+#[test]
+fn feedback_chat_requires_a_terminal() {
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_airkctl"))
+        .args(["workbench", "chat", "--json"])
+        .env_remove("PATH")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    let error: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(error["code"], "usage");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("chat requires a terminal")
+    );
+}

@@ -465,6 +465,12 @@ release tracker. Before delivery, it requires live, separate confirmation
 against that review and approval of any displayed redactions. Terminal input
 supplies the confirmation. Redirection and session invocation refuse.
 
+The terminal composer's `/feedback` command runs the same foreground flow.
+Chat keeps its draft and reviewed turn. While the form owns the console, the
+live chat renews the terminal owner and selected scope leases so the active
+agent can continue. Chat resumes reading events from its prior cursor when
+the form closes.
+
 The client alone resolves and starts GitHub CLI after confirmation. The
 runner uses the user's normal profile, removes credential and target overrides,
 uses an explicit tracker argument and supplies the verified body over stdin.

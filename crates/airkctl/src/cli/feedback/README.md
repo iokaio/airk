@@ -12,4 +12,4 @@ The host owners add their respective private confirmation adapters. The standalo
 
 ## Fixture
 
-The fixture executable in `tests/fixtures/feedback_fake_gh.rs` records synthetic argv and stdin under a disposable working folder and simulates GitHub CLI results without a network client. The scoped Nextest filter is `test(feedback_)`.
+The fixture executable in `tests/fixtures/feedback_fake_gh.rs` records synthetic argv and stdin under a disposable working folder and simulates GitHub CLI results without a network client. The live-chat case exercises the slash command and form against that executable with a fixture console and an active turn snapshot. The scoped Nextest filter is `test(feedback_)`.

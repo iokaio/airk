@@ -129,6 +129,9 @@ pub(crate) enum Command {
         action: RecordsCommand,
     },
     /// Keep an interactive Workbench composer open in the terminal.
+    ///
+    /// Use /help in chat to list commands. Use /feedback to review and submit
+    /// a public bug report, feature request or feedback.
     Chat {
         /// Use a line-based prompt and output without terminal control sequences.
         #[arg(long)]

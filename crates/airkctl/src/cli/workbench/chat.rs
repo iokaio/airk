@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Terminal composer with local previews and a Windows live owner.
+use super::super::feedback;
 use super::{Context, Selection, dispatch, fail, unavailable, usage};
 use crate::{
     contract::{ErrorLine, ExitClass},
@@ -19,7 +20,8 @@ use std::{
 mod live;
 
 const INPUT_LIMIT: usize = MAX_TURN_REQUEST_JSON_BYTES;
-const COMMANDS: &str = "/search <query>  /help [topic]  /preview  /context on|off  /send  /exit";
+const COMMANDS: &str =
+    "/search <query>  /help [topic]  /preview  /context on|off  /send  /feedback  /exit";
 
 pub(super) fn owner_unavailable(cx: &mut Context) -> u8 {
     unavailable(
@@ -209,6 +211,10 @@ pub(super) fn run(
             "/exit" => return ExitClass::Success.code(),
             "/send" | "/stop" | "/permission" | "/subagents" => {
                 owner_unavailable(cx);
+                continue;
+            }
+            "/feedback" if arg.is_empty() => {
+                feedback::run(cx);
                 continue;
             }
             "/help" if arg.is_empty() => {
