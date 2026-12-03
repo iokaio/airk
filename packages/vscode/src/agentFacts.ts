@@ -290,6 +290,13 @@ export function sessionsView(outcome: AgentCommandOutcome): AgentFactView {
     if (!Array.isArray(result.sessions)) {
         return { ...base, headline: 'Unexpected reply', facts: [], sections: [], cuts: ['The command printed no sessions list; only the complete outcome is shown.'], error: { code: 'unexpected_reply', message: 'Expected {"sessions": […]}.' } };
     }
+    if (result.schema === 'airk.workbench.trail-sessions/1') {
+        const entries = rows<unknown>(result.sessions, cuts, 'sessions').flatMap((id): AgentFactRow[] =>
+            typeof id === 'string' && /^[0-9a-f]{32}$/.test(id) ? [{ title: id, tags: [], lines: [] }] : []);
+        if (result.scan_limited === true) cuts.push('The service reached the trail scan limit. The full response includes continuation when available.');
+        return { ...base, schema: result.schema, headline: plural(entries.length, 'retained trail session'),
+            facts: [], sections: [{ title: 'Sessions', rows: entries, empty: 'No visible retained trail sessions.' }], cuts };
+    }
     const entries = rows<Value>(result.sessions, cuts, 'sessions').map((entry): AgentFactRow => {
         const session = obj(entry), key = obj(session.key), client = text(key.client, 64) ?? 'unknown client', agent = text(key.agent, 256);
         const supplied = names(session.supplied), time = eventTime(session.last_event);

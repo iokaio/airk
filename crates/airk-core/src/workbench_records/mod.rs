@@ -5,6 +5,7 @@ pub mod reads;
 mod record;
 mod strict_json;
 mod trail;
+pub mod trail_management;
 pub mod transfer;
 
 pub use record::*;

@@ -87,6 +87,21 @@ pub struct ProjectedEvent {
     pub withheld_text: bool,
 }
 
+/// Visibility shared by the retained session roster and each exact trail read.
+pub fn trail_event_visible(
+    row: &TrailEvent,
+    index: IndexId,
+    roots: &[SourceRootId],
+    now_ms: u64,
+) -> bool {
+    !row.retention.expired_at(now_ms)
+        && row.index_id == index
+        && row
+            .event
+            .locator()
+            .is_none_or(|locator| locator_in_scope(locator, index, roots))
+}
+
 /// Scope checks precede release. Preserve accepted metadata and redact
 /// free text without pretending the projected row is the stored byte image.
 pub fn project_event(
@@ -94,13 +109,8 @@ pub fn project_event(
     disclosure: &TrailDisclosure<'_>,
     now_ms: u64,
 ) -> Option<ProjectedEvent> {
-    if row.retention.expired_at(now_ms)
-        || row.index_id != disclosure.index
-        || row.session_id != disclosure.session
-        || row
-            .event
-            .locator()
-            .is_some_and(|locator| !locator_in_scope(locator, disclosure.index, disclosure.roots))
+    if row.session_id != disclosure.session
+        || !trail_event_visible(row, disclosure.index, disclosure.roots, now_ms)
     {
         return None;
     }

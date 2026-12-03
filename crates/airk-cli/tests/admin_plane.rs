@@ -454,14 +454,437 @@ fn bookmark_port(url: &str) -> u16 {
 }
 
 fn admin_bearer(service: &common::Service) -> Result<String> {
+    admin_bearer_from(
+        &service.control,
+        service.request(ControlMethod::HttpEndpoint),
+    )
+}
+
+fn admin_bearer_from(control: &Path, response: ControlResponse) -> Result<String> {
     let ControlResponse::HttpEndpoint {
         endpoint: Some(endpoint),
-    } = service.request(ControlMethod::HttpEndpoint)
+    } = response
     else {
         anyhow::bail!("fixture HTTP endpoint unavailable");
     };
-    let token = airk_ipc::http_access::load(&service.control, &endpoint)?;
+    let token = airk_ipc::http_access::load(control, &endpoint)?;
     Ok(format!("Bearer {token}"))
+}
+
+/// Run the actual owner pipe, authenticated I3 HTTP and private editor Admin
+/// operations against a foreground service with fixture-only installation discovery.
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+#[test]
+fn management_agent_settings_preserve_full_reads_and_owner_revision() -> Result<()> {
+    let airkctl = std::env::var_os("AIRK_TEST_I4_AIRKCTL")
+        .context("set AIRK_TEST_I4_AIRKCTL to the locally built companion")?;
+    let parent = std::env::temp_dir().canonicalize()?;
+    let fixture = common::i4_fixture::I4Fixture::prepare(&parent, Path::new(&airkctl))?;
+    let trail = seed_management_trail(&fixture)?;
+    let service = fixture.start()?;
+    compare_agent_management_transports(&service.installation().control, &trail, |method| {
+        service.request(method)
+    })?;
+    service.shutdown()
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+struct ManagementTrail {
+    selection: Value,
+    index: airk_core::index_catalog::IndexId,
+    sessions: [airk_core::workbench_records::WorkbenchId; 2],
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+fn seed_management_trail(fixture: &common::i4_fixture::I4Fixture) -> Result<ManagementTrail> {
+    use airk_core::{
+        catalog_setup::SetupSource, identity::Incarnation, index_catalog::QueryProjectId,
+        workbench_records::TrailEvent,
+    };
+    use airk_service::workbench_records::{RecordScope, WriteResult};
+
+    let source = fixture.root.join("trail-source");
+    airk_cli::local_ipc::prepare_root(&source)?;
+    let registration =
+        airk_host::service_registration::prepare(&source, &fixture.root.join("data"), "trail")?;
+    let mut registry = airk_host::catalog_test_fixture::authority_one(
+        &fixture.control,
+        Incarnation::from_bytes([0x62; 16]),
+    )?;
+    let seed = 0x63;
+    airk_host::catalog_test_fixture::reviewed_index(
+        &mut registry,
+        &registration,
+        vec![SetupSource {
+            canonical_path: registration.root.clone(),
+            aliases: Vec::new(),
+            owner: true,
+        }],
+        seed,
+    )?;
+    let index = registry
+        .catalog_index_for_binding(registration.binding)?
+        .context("fixture index unavailable")?
+        .id;
+    let clock = registry
+        .catalog_state()?
+        .context("fixture catalog unavailable")?;
+    let project = QueryProjectId::from_identity(Incarnation::from_bytes([seed; 16]));
+    let selection = json!({
+        "namespace": clock.namespace, "expected_catalog_revision": clock.revision,
+        "index_ids": [index], "project_ids": [project]
+    });
+    drop(registry);
+
+    let saved =
+        include_str!("../../airk-core/tests/fixtures/workbench_records/trail-event-v1.jsonl");
+    let mut event = TrailEvent::decode(
+        saved
+            .lines()
+            .next()
+            .context("launch trail fixture")?
+            .as_bytes(),
+    )?
+    .draft();
+    event.index_id = index;
+    let repo = airk_service::workbench_records::bind(&fixture.control)?;
+    let scope = RecordScope::new(index, []);
+    let first = event.session_id;
+    assert!(matches!(
+        repo.append(&scope, event.clone())?,
+        WriteResult::Accepted(_)
+    ));
+    event.id = Incarnation::from_bytes([0x64; 16]).try_into()?;
+    event.session_id = Incarnation::from_bytes([0x65; 16]).try_into()?;
+    let second = event.session_id;
+    assert!(matches!(
+        repo.append(&scope, event)?,
+        WriteResult::Accepted(_)
+    ));
+    Ok(ManagementTrail {
+        selection,
+        index,
+        sessions: [first, second],
+    })
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+fn compare_agent_management_transports(
+    control: &Path,
+    trail: &ManagementTrail,
+    request: impl Fn(ControlMethod) -> Result<ControlResponse>,
+) -> Result<()> {
+    let (code, url, stderr) = admin_url(control);
+    assert_eq!(code, 0, "{stderr}");
+    let port = bookmark_port(&url);
+    let host = format!("127.0.0.1:{port}");
+    let origin = format!("http://{host}");
+    let bearer = admin_bearer_from(control, request(ControlMethod::HttpEndpoint)?)?;
+    let http_call = |path: &str, input: &Value| {
+        exchange(
+            port,
+            http_request(
+                "POST",
+                path,
+                &[
+                    ("Host", &host),
+                    ("Origin", &origin),
+                    ("Authorization", &bearer),
+                    ("Sec-Fetch-Site", "same-origin"),
+                    ("X-AIRK-Request", "1"),
+                    ("Content-Type", "application/json"),
+                ],
+                &input.to_string(),
+            ),
+        )
+    };
+    let http = |operation: &str, input: &Value| {
+        http_call(&format!("/admin/api/v1/call/{operation}"), input)
+    };
+    let deadline = || -> Result<u64> {
+        airk_process::monotonic::now_ns()?
+            .checked_add(30_000_000_000)
+            .context("Admin deadline")
+    };
+    let ControlResponse::AdminNativeOpened { session, .. } =
+        request(ControlMethod::AdminNativeOpen {
+            deadline_ns: deadline()?,
+        })?
+    else {
+        anyhow::bail!("private editor Admin slot unavailable");
+    };
+    let cli = |args: &[&str], input: Vec<u8>| {
+        common::ctl::Ctl::new()
+            .without_installation()
+            .args(["--output", "json", "--service-runtime-dir"])
+            .arg(control)
+            .arg("agents")
+            .args(args)
+            .input(input)
+            .output()
+    };
+    let cli_result = |args: &[&str], input: Vec<u8>| -> Result<Value> {
+        let output = cli(args, input)?;
+        ensure!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
+    let compare_read = |call_id, section: &str| -> Result<Value> {
+        let read = ControlMethod::AgentSettings {
+            section: section.into(),
+        };
+        let read_body = json!({"agent_settings": {"section": section}});
+        assert_eq!(serde_json::to_value(&read)?, read_body);
+        let native = serde_json::to_value(request(read)?)?;
+        let http = http("agents.settings", &read_body)?;
+        assert_eq!(http.status, 200, "{}", http.json());
+        let admin = http.json();
+        assert_eq!(admin["result"], native);
+        let editor = native_admin_call_with(
+            &request,
+            &session,
+            call_id,
+            "agents.settings",
+            read_body.to_string(),
+            deadline()?,
+        )?;
+        assert_eq!(editor, admin);
+        assert_eq!(
+            cli_result(&["settings", "--section", section], Vec::new())?,
+            native["document"]
+        );
+        Ok(native["document"].clone())
+    };
+    let endpoint = ControlMethod::AgentEndpoint {};
+    let endpoint_body = json!({"agent_endpoint": {}});
+    assert_eq!(serde_json::to_value(&endpoint)?, endpoint_body);
+    let native_endpoint = serde_json::to_value(request(endpoint)?)?;
+    let browser_endpoint = http("agents.endpoint", &endpoint_body)?;
+    assert_eq!(browser_endpoint.status, 200);
+    let browser_endpoint = browser_endpoint.json();
+    assert_eq!(browser_endpoint["result"], native_endpoint);
+    assert_eq!(
+        native_admin_call_with(
+            &request,
+            &session,
+            0xe6,
+            "agents.endpoint",
+            endpoint_body.to_string(),
+            deadline()?,
+        )?,
+        browser_endpoint
+    );
+    // The standalone CLI prints the descriptor itself, with the full manual
+    // entries beside its fields rather than in the Admin envelope.
+    let mut cli_endpoint = native_endpoint["endpoint"].clone();
+    cli_endpoint["manual"] = native_endpoint["manual"].clone();
+    assert_eq!(cli_result(&["endpoint"], Vec::new())?, cli_endpoint);
+
+    let help_args = json!({"question": "How do I connect an agent and configure its hooks?",
+        "max_bytes": 32768});
+    let help_body = json!({"tools_call": {"tool":"help", "arguments":help_args,
+        "selection":"unselected", "response_mode":"terse", "usage_client":"unknown"}});
+    let compare_help = |call_id| -> Result<Value> {
+        let native = serde_json::to_value(request(serde_json::from_value(help_body.clone())?)?)?;
+        let response = http("search.call", &help_body)?;
+        assert_eq!(response.status, 200, "{}", response.json());
+        let admin = response.json();
+        assert_eq!(admin["result"], native);
+        assert_eq!(
+            native_admin_call_with(
+                &request,
+                &session,
+                call_id,
+                "search.call",
+                help_body.to_string(),
+                deadline()?
+            )?,
+            admin
+        );
+        let output = common::ctl::Ctl::new()
+            .without_installation()
+            .args(["--output", "json", "--service-runtime-dir"])
+            .arg(control)
+            .args(["tools", "call", "help", "--args"])
+            .arg(help_args.to_string())
+            .output()?;
+        ensure!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout)?,
+            native["result"]
+        );
+        Ok(serde_json::from_str(
+            native["result"]["content"][0]["text"]
+                .as_str()
+                .context("Help text result")?,
+        )?)
+    };
+    let help_before = compare_help(0xe7)?;
+    assert!(
+        help_before["documents"]
+            .as_array()
+            .context("Help documents")?
+            .len()
+            > 1
+    );
+    let before = compare_read(0xe1, "")?;
+    assert_eq!(
+        compare_read(0xe5, "[profile:qa]")?["section"],
+        "[profile:qa]"
+    );
+    let mutation = json!({"expected_revision": before["revision"], "section": "",
+        "changes": [{"key": "hooks.timeoutSeconds.postToolUse", "value": 17},
+            {"key": "help.documents", "value": 1}, {"key":"find.defaultLimit", "value": 5}]});
+    let apply_body = json!({"agent_settings_apply": {"request": mutation}});
+    let raw = http("agents.settings_apply", &apply_body)?;
+    assert_eq!(raw.status, 409);
+    let refused = raw.json();
+    assert_eq!(refused["error"]["code"], "settings_owner_required");
+    assert_eq!(
+        refused["error"]["native"],
+        json!({"status":"failure", "code":"settings_owner_required",
+            "hint":"Use the AIRK CLI or VS Code to change these settings."})
+    );
+    assert_eq!(compare_read(0xe2, "")?, before);
+
+    let bytes = serde_json::to_vec(&mutation)?;
+    let applied = cli_result(&["settings-apply"], bytes.clone())?;
+    assert_ne!(applied["digest"], before["digest"]);
+    assert_ne!(applied["revision"], before["revision"]);
+    let entry = |document: &Value, key: &str| -> Result<Value> {
+        document["entries"]
+            .as_array()
+            .context("settings entries")?
+            .iter()
+            .find(|entry| entry["key"] == key)
+            .cloned()
+            .context("requested setting is absent")
+    };
+    let mut expected = entry(&before, "hooks.timeoutSeconds.postToolUse")?;
+    expected["value"] = json!(17);
+    expected["stored"] = json!(true);
+    assert_eq!(
+        entry(&applied, "hooks.timeoutSeconds.postToolUse")?,
+        expected
+    );
+    assert_eq!(compare_read(0xe3, "")?, applied);
+    assert_eq!(entry(&applied, "find.defaultLimit")?["value"], 5);
+    assert_eq!(entry(&applied, "help.documents")?["value"], 1);
+    let help_after = compare_help(0xe8)?;
+    assert_eq!(
+        help_after["documents"],
+        json!([help_before["documents"][0]])
+    );
+
+    let path = control.join(airk_core::agent_assist::settings::SETTINGS_FILE);
+    let saved = std::fs::read(&path)?;
+    let stale = cli(&["settings-apply"], bytes)?;
+    assert!(!stale.status.success());
+    assert!(stale.stdout.is_empty());
+    let line: airkctl::contract::ErrorLine = serde_json::from_slice(&stale.stderr)?;
+    assert_eq!(line.code, "settings_revision_changed");
+    assert_eq!(std::fs::read(&path)?, saved);
+    assert_eq!(compare_read(0xe4, "")?, applied);
+
+    let project = trail.selection["project_ids"][0]
+        .as_str()
+        .context("project fixture")?;
+    let browser_list = |arguments: &Value| {
+        http_call(
+            &format!("/admin/api/v1/spaces/{project}/call/search.call"),
+            &json!({
+                "selection": trail.selection,
+                "method": {"tools_call": {"tool":"workbench_trail_sessions", "arguments":arguments,
+                    "selection":"admin","response_mode":"full","usage_client":"unknown"}}
+            }),
+        )
+    };
+    compare_activity_management_transports(trail, &request, &cli_result, &browser_list)
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+fn compare_activity_management_transports(
+    trail: &ManagementTrail,
+    request: &impl Fn(ControlMethod) -> Result<ControlResponse>,
+    cli: &impl Fn(&[&str], Vec<u8>) -> Result<Value>,
+    browser: &impl Fn(&Value) -> Result<Reply>,
+) -> Result<()> {
+    use airk_core::workbench_records::{
+        trail_management::{TRAIL_SESSIONS_SCHEMA, TrailSessionsQuery},
+        transfer::owner::{NativeScope, Request},
+    };
+    let index = trail.index.to_string();
+    let work = |request| ControlMethod::WorkbenchRecordsOwner { request };
+    let scope = NativeScope {
+        index_id: trail.index,
+        roots: Vec::new(),
+    };
+    let list = |sessions: &[airk_core::workbench_records::WorkbenchId]| -> Result<()> {
+        let query = TrailSessionsQuery::default();
+        let expected = json!({"schema":TRAIL_SESSIONS_SCHEMA,"index_id":trail.index,
+            "sessions":sessions,"next_after":null,"scan_limited":false});
+        let ControlResponse::WorkbenchRecords { result } = request(work(Request::TrailSessions {
+            scope: scope.clone(),
+            query,
+        }))?
+        else {
+            anyhow::bail!("owner roster unavailable");
+        };
+        assert_eq!(result, expected);
+        assert_eq!(cli(&["sessions", "--index", &index], Vec::new())?, expected);
+        let response = browser(&serde_json::to_value(query)?)?;
+        assert_eq!(response.status, 200, "{}", response.json());
+        let body = response.json();
+        let tool = body
+            .pointer("/result/result")
+            .context("browser roster result")?;
+        let text = tool["content"][0]["text"].as_str().context("text mirror")?;
+        assert_eq!(serde_json::from_str::<Value>(text)?, expected);
+        assert_eq!(
+            *tool,
+            json!({"structuredContent": expected, "isError":false,
+            "content":[{"type":"text","text":text}]})
+        );
+        Ok(())
+    };
+    list(&trail.sessions)?;
+    let [session_id, other] = trail.sessions;
+    let session_arg = session_id.to_string();
+    let args = [
+        "sessions",
+        "--index",
+        &index,
+        "--clear",
+        "--session",
+        &session_arg,
+    ];
+    let preview = cli(&args, Vec::new())?;
+    assert_eq!(preview["status"], "previewed");
+    assert_eq!(preview["class"], "activity");
+    assert_eq!(preview["index_id"], json!(trail.index));
+    assert_eq!(preview["plan"]["session_id"], json!(session_id));
+    assert_eq!(preview["plan"]["event_count"], 1);
+    assert_eq!(preview["plan"]["last_sequence"], 1);
+    let review = preview["review"].as_str().context("review identifier")?;
+    assert!(matches!(
+        request(work(Request::ApplyTrailRemoval { scope: scope.clone(), session_id: other, review: review.parse()? }))?,
+        ControlResponse::Failure { code } if code == "workbench_trail_removal_preview_changed"
+    ));
+    list(&trail.sessions)?;
+    let args: Vec<_> = args.into_iter().chain(["--review", review]).collect();
+    assert_eq!(
+        cli(&args, Vec::new())?,
+        json!({"status":"applied","class":"activity",
+        "index_id":trail.index,"review":review,"session_id":session_id,"removed":1})
+    );
+    list(&[other])
 }
 
 #[test]
@@ -1099,14 +1522,32 @@ fn native_admin_call(
     body: String,
     deadline_ns: u64,
 ) -> Result<Value> {
+    native_admin_call_with(
+        &|method| Ok(service.request(method)),
+        session,
+        identity,
+        operation,
+        body,
+        deadline_ns,
+    )
+}
+
+fn native_admin_call_with(
+    request: &impl Fn(ControlMethod) -> Result<ControlResponse>,
+    session: &airk_core::native_admin::NativeAdminSessionSecret,
+    identity: u8,
+    operation: &str,
+    body: String,
+    deadline_ns: u64,
+) -> Result<Value> {
     let request_id = airk_core::identity::Incarnation::from_bytes([identity; 16]);
-    let mut response = service.request(ControlMethod::AdminNativeCall {
+    let mut response = request(ControlMethod::AdminNativeCall {
         session: session.clone(),
         request_id,
         operation: operation.into(),
         body: serde_json::value::RawValue::from_string(body)?,
         deadline_ns,
-    });
+    })?;
     let mut assembly = airk_core::native_admin::NativeAdminAssembly::default();
     loop {
         let ControlResponse::AdminNativeChunk { chunk } = response else {
@@ -1120,11 +1561,11 @@ fn native_admin_call(
             ensure!(assembly.complete(), "private Admin response incomplete");
             return Ok(result);
         }
-        response = service.request(ControlMethod::AdminNativeRead {
+        response = request(ControlMethod::AdminNativeRead {
             session: session.clone(),
             request_id,
             offset: next,
-        });
+        })?;
     }
 }
 

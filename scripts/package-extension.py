@@ -49,6 +49,7 @@ MODULES = ("extension.js", "extensionUpdateLoader.js", "uninstallHook.js", "serv
            "airkctl/index.js", "airkctl/install.js", "airkctl/runner.js", "airkctl/session.js", "airkctl/adminChunks.js", "airkctl/workbenchOwner.js",
            "airkctl/signingIdentity.js", "airkctl/states.js", "airkctl/tools.js", "airkctl/verify.js",
            "airkctl/version.js", "airkctl/agents/index.js", "airkctl/agents/jsonc.js",
+           "airkctl/agents/management.js", "airkctl/agents/managementHost.js", "airkctl/agents/managementWebview.js",
            "airkctl/bootstrap/controller.js", "airkctl/bootstrap/release.js", "airkctl/bootstrap/system.js", "airkctl/bootstrap/provenance.js",
            "airkctl/agents/recognizer.js", "airkctl/agents/toml.js", "airkctl/features/adminOpener.js",
            "airkctl/features/explorerHost.js", "airkctl/features/liveStatus.js", "airkctl/features/windowAgents.js",

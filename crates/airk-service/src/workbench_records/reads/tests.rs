@@ -146,6 +146,53 @@ fn workbench_trail_distinguishes_empty_current_off_and_unsupported() -> Result<(
 }
 
 #[test]
+fn workbench_trail_roster_matches_owner_and_browser_scope() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let control = temp.path().join("control");
+    airk_ipc::endpoint::prepare_root(&control)?;
+    let owner = Owner::new()?;
+    let mut scope = admitted_scope();
+    let record_scope = RecordScope::new(scope.index, scope.roots.iter().copied());
+    let repo = bind(&control)?;
+    let mut rows = ROWS.lines();
+    let visible = TrailEvent::decode(rows.next().context("launch fixture")?.as_bytes())?.draft();
+    let mut scoped =
+        TrailEvent::decode(rows.nth(2).context("located fixture")?.as_bytes())?.draft();
+    assert!(scoped.event.locator().is_some());
+    scoped.session_id = Incarnation::from_bytes([9; 16]).try_into()?;
+    repo.append(&record_scope, visible.clone())?;
+    repo.append(&record_scope, scoped.clone())?;
+
+    let context =
+        ReadAttemptContext::for_standalone_tools_call(TRAIL_SESSIONS_TOOL, Default::default());
+    let browser = |scope: &Scope, caller| {
+        owner.read(
+            &control,
+            scope,
+            caller,
+            TRAIL_SESSIONS_TOOL,
+            Map::new(),
+            &context,
+        )
+    };
+    let full = browser(&scope, Caller::Browser)?;
+    let native =
+        owner.trail_sessions(&control, &scope, TrailSessionsQuery::default(), &|| Ok(()))?;
+    assert_eq!(full, serde_json::to_value(native)?);
+    let mut expected = [visible.session_id, scoped.session_id];
+    expected.sort_unstable();
+    assert_eq!(full["sessions"], json!(expected));
+    assert_eq!(full["next_after"], Value::Null);
+    assert_eq!(full["scan_limited"], false);
+
+    scope.roots.clear();
+    let narrowed = browser(&scope, Caller::Browser)?;
+    assert_eq!(narrowed["sessions"], json!([visible.session_id]));
+    assert!(browser(&scope, Caller::Loopback).is_err());
+    Ok(())
+}
+
+#[test]
 fn workbench_unindexed_trail_honors_bounds_and_refuses_cursors() -> Result<()> {
     let args = |value: Value| value.as_object().unwrap().clone();
     let page = not_indexed(args(json!({"max_bytes":4096})))?;

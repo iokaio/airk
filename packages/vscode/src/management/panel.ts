@@ -10,6 +10,7 @@ import {
     parseManagementMessage, reviewedScoringStatus, type ScoringChange, type ManagementExportFormat,
     type ManagementMessage, type ManagementScreen, type ManagementState, type NativeObservation,
 } from './contracts';
+import { agentManagementConfirmation, isAgentManagementMessage } from '../airkctl/agents/management';
 import { ManagementNative } from './native';
 import { chooseWorkbenchExport } from '../workbench/export';
 import { managementHtml } from './webview';
@@ -97,6 +98,7 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
                     return;
                 }
             }
+            if (message.operation === 'agents.settings_apply' && screen !== 'agents') return;
             await this.append(this.native.call(screen, message.operation, message.body)); return;
         }
         if (message.type === 'workspace') {
@@ -112,12 +114,13 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
             } finally { this.workspaceApplying = false; }
             return;
         }
-        if (message.type === 'agent-connect') await this.append(this.native.connectAgent(message.client, message.project));
-        if (message.type === 'agent-repair') {
-            const answer = await vscode.window.showWarningMessage('Repair AIRK agent entries in the open workspace? The complete native edit receipt will be retained.', { modal: true }, 'Repair reviewed entries');
-            if (answer === 'Repair reviewed entries') await this.append(this.native.repairAgents());
+        if (isAgentManagementMessage(message)) {
+            if (this.state.screen !== 'agents') return;
+            const review = agentManagementConfirmation(message);
+            if (review && await vscode.window.showWarningMessage(review, { modal: true }, 'Run reviewed action') !== 'Run reviewed action') return;
+            if (!this.disposed && this.state.screen === 'agents') await this.append(this.native.agent(message));
+            return;
         }
-        if (message.type === 'agent-disconnect') await this.append(this.native.disconnectAgents());
         if (message.type === 'record-settings') {
             const answer = await vscode.window.showWarningMessage(`Apply the reviewed ${message.recordClass} record policy at revision ${message.expectedRevision}? A stale revision will be refused.`, { modal: true }, 'Apply exact revision');
             if (answer === 'Apply exact revision') await this.append(this.native.applyRecordSettings(message.recordClass, message.expectedRevision, message.capture, message.retention));

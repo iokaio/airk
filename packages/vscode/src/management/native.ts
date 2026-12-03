@@ -2,7 +2,8 @@
 import * as vscode from 'vscode';
 import type { Airkctl } from '../airkctl';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
-import { agentEntries, connectAgent, listAgents, removeAgentEntries, repairAgents } from '../airkctl/agents/index';
+import { AgentManagementHost } from '../airkctl/agents/managementHost';
+import type { AgentManagementMessage } from './contracts';
 import { AirkctlToolSession } from '../airkctl/tools';
 import { AdminUiHost } from '../adminUiHost';
 import { WindowScopeError, type SearchScopeChoices } from '../airkctl/features/windowScope';
@@ -36,7 +37,12 @@ export class ManagementNative implements vscode.Disposable {
     private readonly admin: AdminUiHost;
     private readonly epoch = 1;
     private serial = 0;
-    constructor(private readonly deps: ManagementNativeDependencies) { this.admin = new AdminUiHost(deps.airkctl.session); }
+    private readonly agents: AgentManagementHost;
+    constructor(private readonly deps: ManagementNativeDependencies) {
+        this.admin = new AdminUiHost(deps.airkctl.session);
+        this.agents = new AgentManagementHost(deps.airkctl, () => this.folders(), () => this.readiness(),
+            (...args) => this.observation('agents', ...args));
+    }
 
     readiness(): ManagementReadiness {
         return {
@@ -152,8 +158,8 @@ export class ManagementNative implements vscode.Disposable {
             () => this.adminCall(screen, 'service.login_startup_status', { login_startup: { action: 'status' } }));
         if (screen === 'agents') calls.push(
             () => this.adminCall(screen, 'agents.endpoint', { agent_endpoint: {} }),
-            () => this.command(screen, 'agents.list', ['agents', 'list', ...folders.flatMap(folder => ['--project', folder])]),
             () => this.adminCall(screen, 'agents.settings', { agent_settings: { section: '' } }));
+        if (screen === 'agents' && folders.length) calls.push(() => this.agents.list(folders));
         if (screen === 'records') calls.push(() => this.command(screen, 'workbench.records.settings', ['workbench', 'records', 'settings', 'show']));
         if (screen === 'scoring') calls.push(() => this.scoringStatus());
         if (screen === 'help') {
@@ -170,7 +176,12 @@ export class ManagementNative implements vscode.Disposable {
         return { observations: await Promise.all(calls.map(call => call())), workspaceChoices: [], workspaceFolders: folders };
     }
 
-    call(screen: ManagementScreen, operation: Operation, body: unknown): Promise<NativeObservation> { return this.adminCall(screen, operation, body); }
+    async call(screen: ManagementScreen, operation: Operation, body: unknown): Promise<NativeObservation> {
+        if (screen === 'agents' && operation === 'agents.settings_apply') {
+            return this.agents.applySettings(body);
+        }
+        return this.adminCall(screen, operation, body);
+    }
 
     scoringStatus(): Promise<NativeObservation> {
         return this.command('scoring', 'workbench.scoring_status', ['workbench', 'scoring', 'status'], {});
@@ -203,36 +214,7 @@ export class ManagementNative implements vscode.Disposable {
         }
     }
 
-    async connectAgent(client: 'claude' | 'codex' | 'vscode', project: string): Promise<NativeObservation> {
-        if (!this.folders().includes(project)) throw new Error('Choose an open workspace folder before connecting an agent.');
-        try { return this.observation('agents', 'agents.connect', { client, project }, await connectAgent(this.deps.airkctl, client, project), null, true); }
-        catch (error) { return this.observation('agents', 'agents.connect', { client, project }, null, null, false, error instanceof Error ? error.message : String(error)); }
-    }
-
-    async repairAgents(): Promise<NativeObservation> {
-        try { return this.observation('agents', 'agents.repair', { projects: this.folders() }, await repairAgents(this.deps.airkctl, this.folders()), null, true); }
-        catch (error) { return this.observation('agents', 'agents.repair', { projects: this.folders() }, null, null, false, error instanceof Error ? error.message : String(error)); }
-    }
-    async disconnectAgents(): Promise<NativeObservation> {
-        const folders = this.folders();
-        const input = { projects: folders };
-        try {
-            const report = await listAgents(this.deps.airkctl, folders, false), entries = agentEntries(report);
-            if (!entries.length) return this.observation('agents', 'agents.remove', input, { report, selected: [], no_entries: true }, null, true);
-            const items = entries.map((entry, index) => ({ label: `${entry.agent} · ${entry.serverKey}`, description: entry.file,
-                detail: `${entry.scope} · ${entry.transport} · ${entry.status ?? 'status unavailable'}`, index }));
-            const selected = await vscode.window.showQuickPick(items, { title: 'Disconnect AIRK agent entries', placeHolder: 'Select exact entries to remove; nothing is removed until confirmation.', canPickMany: true });
-            if (!selected?.length) return this.observation('agents', 'agents.remove', input, { report, selected: [], cancelled: true }, null, true);
-            const chosen = selected.map(item => entries[item.index]);
-            const answer = await vscode.window.showWarningMessage(`Remove ${chosen.length} selected AIRK agent entr${chosen.length === 1 ? 'y' : 'ies'}? The original native list and edit receipt will be retained.`, { modal: true }, 'Remove exact entries');
-            if (answer !== 'Remove exact entries') return this.observation('agents', 'agents.remove', { ...input, selected: chosen }, { report, cancelled: true }, null, true);
-            const action = await removeAgentEntries(this.deps.airkctl, folders, chosen);
-            return this.observation('agents', 'agents.remove', { ...input, selected: chosen }, { report, action }, null, true);
-        } catch (error) {
-            return this.observation('agents', 'agents.remove', input, null, null, false, error instanceof Error ? error.message : String(error));
-        }
-    }
-
+    agent(message: AgentManagementMessage): Promise<NativeObservation> { return this.agents.agent(message); }
 
     applyRecordSettings(recordClass: string, expectedRevision: string, capture?: string, retention?: string): Promise<NativeObservation> {
         const cliClass = CLI_CLASSES[recordClass];

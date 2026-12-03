@@ -16,6 +16,24 @@ and coverage remain unknown when there is no separate observation of them.
 A durable roster for sessions that never produced events would need its own
 reviewed format under decision 11.
 
+## Retained trail sessions
+
+The management roster uses the same event expiry and source-locator admission
+as an exact trail query. It lists canonical Workbench session IDs for one
+admitted index, in ID order, after the optional exclusive `after` ID. A session
+requires at least one visible retained event. Empty live sessions and vendor
+session IDs are outside this roster. The page includes the exact index, visible
+sessions, optional `next_after`, and `scan_limited`. A bounded scan can return
+no visible continuation. It reports that limit even when no session qualified.
+A continuation names a visible session and grants no read authority. Each
+page takes a current snapshot.
+
+The verified owner CLI and editor call the Workbench records owner. The
+authenticated browser uses the project-selected read `workbench_trail_sessions`.
+The browser inherits the whole-root membership and original deadline checks
+used by `trail_query`. The roster is outside the advertised MCP tool catalog
+and loopback callers cannot use it.
+
 ## trail_query
 
 Unknown fields, unknown tags and duplicate keys refuse. These arguments

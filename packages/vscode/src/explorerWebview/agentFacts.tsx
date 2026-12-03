@@ -69,7 +69,7 @@ export function AgentFilePanel(props: ScreenProps & { facts: AgentFactsRun }) {
     );
 }
 
-/** Management › Agents: the client sessions AIRK is tracking and what each was given. Reading only; clearing stays `airkctl agents sessions --clear`. */
+/** Management › Agents retains the scoped, read-only session list. */
 export function TrackedSessions(props: ScreenProps) {
     const sessions = useAsync<AgentFactView>();
     const ready = readable(props);
@@ -79,7 +79,7 @@ export function TrackedSessions(props: ScreenProps) {
         <article class="card tracked-sessions">
             <div class="section-head"><h2>Tracked sessions</h2>
                 <button type="button" class="ghost" disabled={sessions.busy || !ready} onClick={() => { void read(); }}>Refresh sessions</button></div>
-            <p class="muted">The agent sessions AIRK's hooks are tracking, and what each was given (the map, tests, related code). This is read only; to clear them, run <code>airkctl agents sessions --clear</code>.</p>
+            <p class="muted">This list shows retained Workbench trail sessions. To review a removal, use AIRK Management (v2) or run <code>airkctl agents sessions --index &lt;index&gt; --clear --session &lt;session&gt;</code>.</p>
             {sessions.busy && <p role="status">Reading sessions…</p>}
             {sessions.error && <Notice noticeKey={noticeKey('tracked-sessions-error', sessions.error)} role="alert"><p>{sessions.error}</p></Notice>}
             {sessions.value && <AgentFacts view={sessions.value} />}

@@ -6,6 +6,14 @@ Owner: `airk-core/src/agent_assist.rs` (shapes and the compiled catalog) and
 Phases 1 and 2. Recorded 28 November 2026 as the contract decisions those
 phases require before their transports.
 
+Workbench v2 retires the legacy service hook session file and clear operation.
+Hook output stays empty and qualified receipts belong to the Workbench trail.
+`airkctl agents sessions --index <id>` lists retained Workbench trail sessions.
+Add `--clear --session <id>` for a removal preview and use the returned review
+with `--review <id>` to apply that exact Activity removal. Historical decisions
+below describe the former hook session store. Existing legacy files are left
+alone. [Current trail read and disclosure](../workbench_records/READ_CONTRACT.md)
+
 ## Decision A1: the test-run catalog, `airk.test-catalog/1`
 
 - One data file, `test_catalog.json`, compiled into the product with

@@ -3536,6 +3536,7 @@ fn airkctl_agent_connections_match_airk() -> anyhow::Result<()> {
 
 /// Current URL-only configuration on the real service, including all three
 /// native manual entries, retained repair/remove and refused legacy sources.
+#[cfg(any(not(windows), all(debug_assertions, feature = "test-i4-fixture")))]
 #[test]
 fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Result<()> {
     use airk_core::agent_manual::{ManualClient, ManualScope};
@@ -3586,9 +3587,27 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
     for key in hook_homes {
         anyhow::ensure!(std::env::var(key).as_deref() == Ok(HOOK_HOME));
     }
-    let source = tempfile::tempdir()?;
-    let data = tempfile::tempdir()?;
+    #[cfg(windows)]
+    let service = {
+        let companion = std::env::var_os("AIRK_TEST_I4_AIRKCTL").ok_or_else(|| {
+            anyhow::anyhow!("set AIRK_TEST_I4_AIRKCTL to the locally built companion")
+        })?;
+        let parent = std::env::temp_dir().canonicalize()?;
+        let fixture = common::i4_fixture::I4Fixture::prepare(&parent, Path::new(&companion))?;
+        drop(airk_host::catalog_test_fixture::authority_one(
+            &fixture.control,
+            airk_core::identity::Incarnation::from_bytes([0x61; 16]),
+        )?);
+        fixture.start()?
+    };
+    #[cfg(windows)]
+    let control = &service.installation().control;
+    #[cfg(not(windows))]
+    let (source, data) = (tempfile::tempdir()?, tempfile::tempdir()?);
+    #[cfg(not(windows))]
     let service = common::Service::reviewed(source.path(), data.path(), "ctl-agentcfg");
+    #[cfg(not(windows))]
+    let control = &service.control;
     let inputs = tempfile::tempdir()?;
     let project = inputs.path().canonicalize()?.join("private");
     airk_cli::local_ipc::prepare_root(&project)?;
@@ -3666,7 +3685,7 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
     let ctl = |arguments: &[&str]| -> std::io::Result<Output> {
         common::ctl::Ctl::new()
             .args(["--output", "json", "--service-runtime-dir"])
-            .arg(&service.control)
+            .arg(control)
             .arg("agents")
             .args(arguments)
             .output()
@@ -3919,6 +3938,131 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
     assert_eq!(typed.file, manual["file"].as_str().unwrap());
     assert_eq!(fs::read(&unsafe_file)?, original);
     assert!(!unsafe_project.join(".airk").exists());
+
+    #[cfg(windows)]
+    {
+        compare_isolated_hook_round_trip(&service, &project)?;
+        service.shutdown()?;
+    }
+    #[cfg(not(windows))]
+    service.shutdown_reviewed()?;
+    Ok(())
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+fn compare_isolated_hook_round_trip(
+    service: &common::i4_fixture::I4Service,
+    project: &Path,
+) -> anyhow::Result<()> {
+    use airk_core::service::{ControlMethod, ControlResponse};
+    use std::os::windows::process::CommandExt;
+
+    let installation = service.installation();
+    let control = &installation.control;
+    // Keep the vendor profile under the disposable Git/npm fixture so the
+    // actual retained-edit owner can protect its whole-file recovery copies.
+    let vendor_home = project.join("vendor-config");
+    airk_cli::local_ipc::prepare_root(&vendor_home)?;
+    let config = vendor_home.join("settings.json");
+    fs::write(&config, br#"{"keep":"isolated-profile"}"#)?;
+    let hook = |action: &str| -> anyhow::Result<Value> {
+        let output = std::process::Command::new(&installation.airkctl)
+            .creation_flags(0x08000000)
+            .env("CLAUDE_CONFIG_DIR", &vendor_home)
+            .args(["--output", "json", "--service-runtime-dir"])
+            .arg(control)
+            .args([
+                "agents",
+                "hooks",
+                action,
+                "--client",
+                "claude",
+                "--development",
+            ])
+            .output()?;
+        Ok(success(output))
+    };
+    let before = hook("status")?;
+    assert!(
+        before["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|event| event["installed"] == false)
+    );
+    let command = before["command"].clone();
+    assert_eq!(
+        hook("install")?,
+        json!({"schema": 1, "client": "claude", "file": config, "command": command,
+            "action": "install", "changed": true})
+    );
+    let installed = hook("status")?;
+    assert!(
+        installed["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|event| event["current"] == true)
+    );
+
+    let ControlResponse::AgentSettings { document } =
+        service.request(ControlMethod::AgentSettings {
+            section: String::new(),
+        })?
+    else {
+        anyhow::bail!("fixture hook settings unavailable");
+    };
+    let applied = common::ctl::Ctl::new()
+        .without_installation()
+        .args(["--output", "json", "--service-runtime-dir"])
+        .arg(control)
+        .args(["agents", "settings-apply"])
+        .input(serde_json::to_vec(&json!({
+            "expected_revision": document.revision,
+            "section": "",
+            "changes": [{"key": "hooks.timeoutSeconds.postToolUse", "value": 17}]
+        }))?)
+        .output()?;
+    assert_ne!(
+        success(applied)["digest"],
+        serde_json::to_value(document.digest)?
+    );
+    assert_eq!(
+        hook("repair")?,
+        json!({"schema": 1, "client": "claude", "file": config, "command": command,
+            "action": "repair", "changed": true})
+    );
+    assert_eq!(hook("status")?, installed);
+    let value: Value = serde_json::from_slice(&fs::read(&config)?)?;
+    assert_eq!(value["keep"], "isolated-profile");
+    assert_eq!(value["hooks"]["PostToolUse"][0]["hooks"][0]["timeout"], 17);
+    assert_eq!(
+        value["hooks"]["PostToolUseFailure"][0]["hooks"][0]["timeout"],
+        17
+    );
+
+    let output = common::ctl::Ctl::new()
+        .without_installation()
+        .arg("--service-runtime-dir")
+        .arg(control)
+        .args(["hook", "claude-code"])
+        .input(serde_json::to_vec(&json!({
+            "session_id": "unbound-vendor-hook",
+            "cwd": project,
+            "hook_event_name": "SessionStart"
+        }))?)
+        .output()?;
+    assert!(output.status.success() && output.stdout.is_empty() && output.stderr.is_empty());
+    assert!(!control.join("agent-sessions.json").try_exists()?);
+    assert!(!control.join("workbench-records").try_exists()?);
+
+    assert_eq!(
+        hook("remove")?,
+        json!({"schema": 1, "client": "claude", "file": config, "action": "remove", "changed": true})
+    );
+    assert_eq!(hook("status")?, before);
+    let value: Value = serde_json::from_slice(&fs::read(&config)?)?;
+    assert_eq!(value["keep"], "isolated-profile");
     Ok(())
 }
 

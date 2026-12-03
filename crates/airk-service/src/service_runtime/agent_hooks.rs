@@ -74,8 +74,8 @@ use airk_core::agent_assist::{
     hook::{HookEvent, HookEventKind, HookReason, HookReply, Observation, SettingsStamp, ToolKind},
     locate::{self, IndexRoot},
     session::{
-        PersistedSessions, Policy, PromptFinish, PromptUpdate, SessionKey, SessionSummary,
-        Sessions, TaskBoundary, TaskInstall, TaskKind, TaskPayload, TutorialRequest,
+        Policy, PromptFinish, PromptUpdate, SessionKey, Sessions, TaskBoundary, TaskInstall,
+        TaskKind, TaskPayload, TutorialRequest,
     },
     settings::{self, AssistSettings},
 };
@@ -83,11 +83,8 @@ use covering::covering_after_tool;
 use serde_json::{Map, Value, json};
 use std::{path::Path, sync::Arc};
 
-/// The supplied-facts list survives a restart in this owner-private file of the control root.
-pub(super) const STATE_FILE: &str = "agent-sessions.json";
 /// The user's silent folders, written by `airkctl agents silence`.
 pub(super) const SILENT_FILE: &str = "agent-silent-folders.json";
-const MAX_STATE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SILENT_BYTES: usize = 256 * 1024;
 
 // Decisions 9 and 10 cut off automatic context in the service as well as in
@@ -100,9 +97,6 @@ pub(super) struct Hooks {
     sessions: Sessions,
     /// From the settings in force at the latest event (`sessions.*`, `hooks.budget.*`).
     policy: Policy,
-    /// `sessions.stateFileBytes`; the compiled bound until the first event.
-    state_bytes: usize,
-    loaded: bool,
     /// `hooks.prefetch`: reads started at a before-tool event, by session, tool and arguments.
     prefetched: std::collections::BTreeMap<
         String,
@@ -120,50 +114,6 @@ fn seconds() -> u64 {
 
 fn case_insensitive() -> bool {
     cfg!(windows) || cfg!(target_os = "macos")
-}
-
-impl Hooks {
-    /// The supplied-facts list from the state file, once a service lifetime; a damaged file starts empty.
-    fn load(&mut self, control: &Path) {
-        if self.loaded {
-            return;
-        }
-        self.loaded = true;
-        if let Ok(Some(bytes)) =
-            airk_ipc::private_record::read_private(control, STATE_FILE, self.state_limit())
-            && let Ok(state) = serde_json::from_slice::<PersistedSessions>(&bytes)
-            && let Ok(sessions) = Sessions::restore(&self.policy, state, seconds())
-        {
-            self.sessions.install_restored(sessions);
-        }
-    }
-
-    fn state_limit(&self) -> usize {
-        if self.state_bytes == 0 {
-            MAX_STATE_BYTES
-        } else {
-            self.state_bytes.max(MAX_STATE_BYTES)
-        }
-    }
-
-    fn save(&self, control: &Path) {
-        let limit = if self.state_bytes == 0 {
-            MAX_STATE_BYTES
-        } else {
-            self.state_bytes
-        };
-        if let Ok(bytes) = serde_json::to_vec(&self.sessions.persisted())
-            && bytes.len() <= limit
-        {
-            let _ = airk_ipc::private_record::write_private(
-                control,
-                STATE_FILE,
-                &bytes,
-                self.state_limit(),
-                true,
-            );
-        }
-    }
 }
 
 /// The agent assistance settings file in the control folder, read and written
@@ -437,7 +387,17 @@ fn append_private_trace(control: &Path, name: &str, older: &str, line: &str) {
     }
 }
 
-/// Whether each event kind is answered (`hooks.events.*`).
+/// Sample the policy for a qualified Workbench receipt immediately before it is recorded.
+#[cfg(windows)]
+pub(super) fn recording_hook_allowed(control: &Path, event: &HookEvent) -> bool {
+    let Some(store) = settings::store() else {
+        return false;
+    };
+    let resolved = store.resolve(event.profile.as_deref(), Some(&event.cwd));
+    event_enabled(&resolved.settings, &event.event) && !in_silenced_folder(control, &event.cwd)
+}
+
+/// Whether each event kind is enabled (`hooks.events.*`).
 fn event_enabled(s: &AssistSettings, event: &HookEventKind) -> bool {
     match event {
         HookEventKind::SessionStart { .. } => s.hooks_session_start,
@@ -576,16 +536,14 @@ pub(super) async fn prompt_context(
     .unwrap_or_default()
 }
 
-pub(super) fn command_receipts_enabled() -> bool {
-    if !LEGACY_HOOK_CONTEXT {
-        return false;
-    }
-    let settings = settings::resolve(None, None).settings;
-    settings.fact_command_receipts || settings.failure_link != "off"
+#[cfg(windows)]
+pub(super) fn recording_receipts_enabled(state: &State) -> bool {
+    state.recording.get().is_some()
 }
 
-pub(super) fn failure_link_enabled() -> bool {
-    LEGACY_HOOK_CONTEXT && settings::resolve(None, None).settings.failure_link != "off"
+#[cfg(not(windows))]
+pub(super) fn recording_receipts_enabled(_: &State) -> bool {
+    false
 }
 
 async fn answer(
@@ -604,7 +562,8 @@ async fn answer(
     let now = seconds();
     let profile = event.profile.as_deref();
     let is_prompt = matches!(&event.event, HookEventKind::UserPromptSubmit { .. });
-    let link_enabled = failure_link_enabled();
+    let link_enabled =
+        LEGACY_HOOK_CONTEXT && settings::resolve(None, None).settings.failure_link != "off";
     if let Ok(mut hooks) = state.agent_hooks.lock() {
         failure.epoch = hooks.failure_link.intake(&key, &event, link_enabled);
     }
@@ -643,7 +602,6 @@ async fn answer(
     // resolved for the previous turn cannot pass its ticket (decision A16).
     let prompt_permit = if is_prompt && let Ok(mut hooks) = state.agent_hooks.lock() {
         // A lazy state load must not replace the generation captured during intake.
-        hooks.load(&control);
         let policy = hooks.policy.clone();
         hooks
             .sessions
@@ -744,8 +702,6 @@ async fn answer(
             .lock()
             .map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
         hooks.policy = policy.clone();
-        hooks.state_bytes = settings::usize_of(s.session_state_bytes);
-        hooks.load(&control);
         if !s.fact_command_receipts {
             hooks.receipts.clear(None);
         }
@@ -755,7 +711,6 @@ async fn answer(
                 hooks
                     .prefetched
                     .retain(|k, _| !k.starts_with(&format!("{key:?}|")));
-                hooks.save(&control);
                 return plain(HookReply::nothing(HookReason::Ended));
             }
             HookEventKind::PreCompact => {
@@ -763,7 +718,6 @@ async fn answer(
                 // `hooks.repeat.factsAfterCompact`: earlier facts may be given once more.
                 if s.repeat_facts_after_compact {
                     hooks.sessions.compacting(&key);
-                    hooks.save(&control);
                 }
                 return plain(HookReply::nothing(HookReason::Observed));
             }
@@ -1185,7 +1139,6 @@ async fn answer(
     let s = resolved.settings.clone();
     let cx = Context {
         state,
-        control: &control,
         key: &key,
         now,
         s: &s,
@@ -1391,7 +1344,6 @@ fn clear_receipts_at_ticket(
 /// What one answer needs after the folder is located.
 struct Context<'a> {
     state: &'a Arc<State>,
-    control: &'a Path,
     key: &'a SessionKey,
     now: u64,
     s: &'a AssistSettings,
@@ -2383,39 +2335,6 @@ fn find_schema<'a>(value: &'a Value, schema: &str) -> Option<&'a Value> {
         Value::Array(items) => items.iter().find_map(|v| find_schema(v, schema)),
         _ => None,
     }
-}
-
-/// `airkctl agents sessions`: list, or clear one session or all.
-pub(super) fn sessions(
-    state: &Arc<State>,
-    clear: Option<Option<(String, String)>>,
-) -> anyhow::Result<(Vec<SessionSummary>, usize)> {
-    let mut hooks = state
-        .agent_hooks
-        .lock()
-        .map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
-    hooks.load(&state.control_root);
-    let policy = hooks.policy.clone();
-    hooks.sessions.prune(&policy, seconds());
-    let cleared = match clear {
-        None => 0,
-        Some(None) => {
-            hooks.receipts.clear(None);
-            hooks.failure_link.clear(None);
-            hooks.sessions.clear(None)
-        }
-        Some(Some((client, session))) => {
-            let client = airk_core::agent_assist::hook::HookClient::parse(&client)
-                .ok_or_else(|| anyhow::anyhow!("unknown hook client"))?;
-            hooks.receipts.clear(Some((client, &session)));
-            hooks.failure_link.clear(Some((client, &session)));
-            hooks.sessions.clear(Some((&client, &session)))
-        }
-    };
-    if cleared > 0 {
-        hooks.save(&state.control_root);
-    }
-    Ok((hooks.sessions.summaries(), cleared))
 }
 
 #[cfg(test)]

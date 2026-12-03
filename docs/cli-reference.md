@@ -447,7 +447,7 @@ Agent configuration: endpoint, manual, list, connect, repair and remove; agents 
 Usage: airkctl agents [OPTIONS] <COMMAND>
 
 Commands:
-  settings           Read the canonical global agent settings and revision
+  settings           Read the canonical agent settings and revision
   settings-apply     Apply revision-checked agent settings from a JSON request on standard input
   record-disclosure  Read or change the Workbench loopback saved-record policy from the owner CLI
   endpoint           Read the local HTTPS endpoint agents use (URL and TLS issuer); no token is needed (U110)
@@ -456,7 +456,7 @@ Commands:
   connect            Write the AIRK entry for Claude Code, Codex or VS Code: the live loopback endpoint URL, the X-AIRK-Response-Mode header and, with --scope, the X-AIRK-Scope header; no credential (U110)
   repair             Rewrite AIRK entries that name another endpoint or still carry legacy credential fields (Authorization, headersHelper, http_headers_helper, bearer_token_env_var) to the URL-only form (U110)
   hooks              AIRK's hooks in a client's user-level configuration: install (also done by connect), repair (rewrite existing entries to the installed airkctl and current limits; the installer runs it), remove or status. Without --client, install is Claude Code's and the others run for Claude Code, Codex and Copilot
-  sessions           The client sessions AIRK is tracking and what each was given; --clear clears one or all
+  sessions           List retained Workbench trail sessions or preview and apply one Activity removal
   silence            Folders where AIRK's hooks add nothing: list them, add one, or --remove one
   remove             Remove AIRK entries, optionally selecting exact list rows or a connection
 
@@ -874,9 +874,9 @@ Options:
 ## airkctl agents sessions
 
 ```text
-The client sessions AIRK is tracking and what each was given; --clear clears one or all
+List retained Workbench trail sessions or preview and apply one Activity removal
 
-Usage: airkctl agents sessions [OPTIONS]
+Usage: airkctl agents sessions [OPTIONS] --index <INDEX>
 
 Options:
       --output <OUTPUT>
@@ -888,31 +888,37 @@ Options:
       --runtime-dir <RUNTIME_DIR>
 
 
-      --clear
-
+      --index <INDEX>
+          The exact admitted index
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
 
-      --client <CLIENT>
-          With --clear and --session: the client of the session to clear (claude-code)
+      --after <AFTER>
+          Continue after the last visible session returned by the previous list
 
       --service-project <SERVICE_PROJECT>
           A registered project binding
+
+      --clear
+          Preview removal of the selected session, or apply a reviewed preview
 
       --root <ROOT>
           The project folder (default: the current folder)
 
           [default: .]
 
-      --session <SESSION>
-
-
       --data-dir <DATA_DIR>
           The project's data folder (default: the installation's data location)
 
+      --session <SESSION>
+
+
       --collection <COLLECTION>
           [default: default]
+
+      --review <REVIEW>
+          Apply the exact removal preview issued by this service
 
   -h, --help
           Print help
@@ -921,7 +927,7 @@ Options:
 ## airkctl agents settings
 
 ```text
-Read the canonical global agent settings and revision
+Read the canonical agent settings and revision
 
 Usage: airkctl agents settings [OPTIONS]
 
@@ -934,6 +940,11 @@ Options:
 
       --runtime-dir <RUNTIME_DIR>
 
+
+      --section <SECTION>
+          Read a named profile or repository section instead of the global view
+
+          [default: ""]
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
@@ -5173,6 +5184,9 @@ List saved client requests and their outcomes
 Usage: airkctl service requests list [OPTIONS]
 
 Options:
+      --full
+          Return the complete native journal observation, including capacity
+
       --output <OUTPUT>
           Result and error format: json writes one JSON document or error line
 

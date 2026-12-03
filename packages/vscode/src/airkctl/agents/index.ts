@@ -33,12 +33,18 @@ const projectArgs = (projects: readonly string[]) => projects.flatMap(project =>
 /** What the `agents` wrappers need of the facade: the window session's JSON command runner. */
 export interface AgentsRunner { readonly session: { json(argv: readonly string[]): Promise<unknown> } }
 /** `agents list` for the window's folders: the complete native report. */
+export function listArgv(projects: readonly string[], includeUser = true): string[] {
+    return ['agents', 'list', ...projectArgs(projects), ...(includeUser ? [] : ['--no-user'])];
+}
 export function listAgents(airkctl: AgentsRunner, projects: readonly string[], includeUser = true): Promise<unknown> {
-    return airkctl.session.json(['agents', 'list', ...projectArgs(projects), ...(includeUser ? [] : ['--no-user'])]);
+    return airkctl.session.json(listArgv(projects, includeUser));
 }
 /** `agents repair`: rewrites stale entries; `replacement` replaces unknown connections. */
+export function repairArgv(projects: readonly string[], replacement?: string): string[] {
+    return ['agents', 'repair', ...projectArgs(projects), '--no-user', ...(replacement ? ['--connection-id', replacement] : [])];
+}
 export function repairAgents(airkctl: AgentsRunner, projects: readonly string[], replacement?: string): Promise<unknown> {
-    return airkctl.session.json(['agents', 'repair', ...projectArgs(projects), '--no-user', ...(replacement ? ['--connection-id', replacement] : [])]);
+    return airkctl.session.json(repairArgv(projects, replacement));
 }
 
 export const ENTRY_REMOVE_CAPABILITY = 'agents-entry-remove/1';
@@ -53,9 +59,12 @@ export function requireEntryRemoval(airkctl: EntryRemovalRunner): void {
 /** Forward complete reviewed native rows; an empty selection never means remove all. */
 export function removeAgentEntries(airkctl: EntryRemovalRunner, projects: readonly string[], entries: readonly Entry[]): Promise<unknown> {
     requireEntryRemoval(airkctl);
+    return airkctl.session.json(removeArgv(projects, entries));
+}
+
+export function removeArgv(projects: readonly string[], entries: readonly Entry[]): string[] {
     if (!entries.length) { throw new Error('No reviewed agent entries were selected for removal.'); }
-    return airkctl.session.json(['agents', 'remove', ...projectArgs(projects), '--no-user',
-        ...entries.flatMap(entry => ['--entry', JSON.stringify(entry)])]);
+    return ['agents', 'remove', ...projectArgs(projects), '--no-user', ...entries.flatMap(entry => ['--entry', JSON.stringify(entry)])];
 }
 
 /** Retain native rows unchanged; Rust owns exact input validation. */

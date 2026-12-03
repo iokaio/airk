@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { agentControlsScript } from '../airkctl/agents/managementWebview';
 import { MANAGEMENT_OPERATIONS, MANAGEMENT_SCREENS } from './contracts';
 import { serviceControls } from './serviceWebview';
 
@@ -117,6 +118,8 @@ function addScoringControls(root) {
     root.append(card);
 }
 ${serviceControls}
+
+${agentControlsScript}
 function addScreenControls(root) {
     const actions = text('div', '', 'actions');
     actions.append(button('Refresh', refresh), button('Copy complete JSON', () => vscode.postMessage({ type: 'copy', selected: [] }), true),
@@ -149,15 +152,7 @@ function addScreenControls(root) {
             if (state.workspaceRevision) vscode.postMessage({ type: 'workspace', indexIds, projectIds, reviewed: state.workspaceRevision });
         })); root.append(card);
     }
-    if (state.screen === 'agents') {
-        const card = text('section', '', 'card'), client = document.createElement('select'), folder = document.createElement('select');
-        for (const value of ['claude', 'codex', 'vscode']) { const option = document.createElement('option'); option.value = value; option.textContent = value === 'vscode' ? 'VS Code / Copilot' : value; client.append(option); }
-        for (const value of state.workspaceFolders) { const option = document.createElement('option'); option.value = value; option.textContent = value; folder.append(option); }
-        card.append(text('h2', 'Agent actions'), field('Client', client), field('Project', folder),
-            button('Connect selected agent', () => vscode.postMessage({ type: 'agent-connect', client: client.value, project: folder.value })),
-            button('Review and repair stale entries', () => vscode.postMessage({ type: 'agent-repair' }), true),
-            button('Disconnect selected entries', () => vscode.postMessage({ type: 'agent-disconnect' }), true)); root.append(card);
-    }
+    if (state.screen === 'agents') addAgentControls(root);
     if (state.screen === 'records') {
         const card = text('section', '', 'card'), record = document.createElement('select'), revision = document.createElement('input'), capture = document.createElement('select'), retention = document.createElement('select');
         for (const value of ['activity', 'conversation', 'brief', 'decision', 'selectedEvidence', 'changeReport', 'reviewNote']) { const option = document.createElement('option'); option.value = value; option.textContent = value; record.append(option); }

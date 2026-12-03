@@ -675,7 +675,7 @@ async fn connection(
                         actual: &state.executable_sha256,
                     },
                     cfg!(windows),
-                    agent_hooks::command_receipts_enabled(),
+                    agent_hooks::recording_receipts_enabled(&state),
                 ) {
                     Ok(qualified) => {
                         #[cfg(windows)]
@@ -687,9 +687,7 @@ async fn connection(
                         if qualified.is_none() {
                             event.command_result = None;
                         }
-                        if !agent_hooks::failure_link_enabled() {
-                            event.failure_link = None;
-                        }
+                        event.failure_link = None;
                         ControlResponse::AgentHook {
                             reply: agent_hooks::event(&state, event).await,
                         }
@@ -705,15 +703,10 @@ async fn connection(
                     } else {
                         ReceiptFence::Ordinary
                     };
-                    if qualify_legacy_receipt(
-                        event,
-                        fence,
-                        cfg!(windows),
-                        agent_hooks::command_receipts_enabled(),
-                    )
-                    .ok()
-                    .flatten()
-                    .is_none()
+                    if qualify_legacy_receipt(event, fence, cfg!(windows), false)
+                        .ok()
+                        .flatten()
+                        .is_none()
                     {
                         event.command_result = None;
                     }
@@ -1478,7 +1471,7 @@ fn canonical_control(
             }
             ControlMethod::AgentHookCapabilities {} => ControlResponse::AgentHookCapabilities {
                 instance: state.instance,
-                command_result: agent_hooks::command_receipts_enabled(),
+                command_result: agent_hooks::recording_receipts_enabled(&state),
             },
             ControlMethod::AgentHookPromptContext {
                 cwd,
@@ -1496,31 +1489,9 @@ fn canonical_control(
             ControlMethod::AgentHookReceipt { .. } => ControlResponse::Failure {
                 code: "console_method_not_reviewed".into(),
             },
-            ControlMethod::AgentSessions {
-                clear,
-                client,
-                session,
-            } => {
-                let which = match (clear, client, session) {
-                    (false, _, _) => None,
-                    (true, Some(client), Some(session)) => Some(Some((client, session))),
-                    (true, None, None) => Some(None),
-                    _ => {
-                        return Ok((
-                            ControlResponse::Failure {
-                                code: "agent_sessions_invalid".into(),
-                            },
-                            false,
-                        ));
-                    }
-                };
-                match agent_hooks::sessions(&state, which) {
-                    Ok((sessions, cleared)) => ControlResponse::AgentSessions { sessions, cleared },
-                    Err(_) => ControlResponse::Failure {
-                        code: "agent_sessions_unavailable".into(),
-                    },
-                }
-            }
+            ControlMethod::AgentSessions { .. } => ControlResponse::Failure {
+                code: "workbench_trail_scope_required".into(),
+            },
             ControlMethod::WorkbenchScoring { request } => {
                 workbench_scoring::response(request, effect_check.is_none())
             }

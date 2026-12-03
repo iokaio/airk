@@ -10,6 +10,8 @@ hardware availability and ordinary retrieval. Model actions require the
 current native offer and configuration revision, plus IDE confirmation. An
 import directory comes from the native folder picker.
 
+The agent command, request validation and webview controls live in `src/airkctl/agents`. The Agents screen uses the verified native session for workspace MCP entries, manual configuration, and hook operations. The explicit Workbench client check reports adapter and sign-in status separately from MCP connection results. Policy edits send the complete revision-checked request to the same verified owner command as `airkctl agents settings-apply`. Browser Admin exposes policy reads and directs edits to the CLI or editor.
+
 Run the extension compile and test suite from the repository root:
 
 ```text

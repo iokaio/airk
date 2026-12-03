@@ -297,7 +297,8 @@ function ReadOnlySettings(props: { view: SettingsView; owner: SettingsWorkspace 
   const document = view.document;
   return <>
     <Panel title="Policy settings">
-      <p>Change this in the CLI or VS Code.</p>
+      <p>Change this in the CLI or VS Code. Open <strong>AIRK: Connect and Repair Agents (v2)</strong> or use{' '}
+        <code>airkctl agents settings</code> and <code>airkctl agents settings-apply</code> with the reviewed revision.</p>
       <button type="button" class="secondary" disabled={view.reading} onClick={() => void owner.read()}>Refresh policy</button>
       {view.reading ? <p role="status">Reading policy…</p> : null}
       {view.readProblem ? <p role="alert">{view.readProblem}</p> : null}
@@ -306,6 +307,12 @@ function ReadOnlySettings(props: { view: SettingsView; owner: SettingsWorkspace 
         <option value="">Global</option>
         {document.sections.map(section => <option key={section.name} value={section.name}>{section.name}</option>)}
       </select></label> : null}
+      {document ? <dl class="summary">
+        <dt>File</dt><dd><code>{document.path}</code></dd>
+        <dt>Revision</dt><dd><code>{document.revision}</code></dd>
+        <dt>Effective digest</dt><dd><code>{document.digest}</code></dd>
+      </dl> : null}
+      <Complete state={view.readState} label="Complete read result (JSON)" />
     </Panel>
     {document ? groupsOf(document.entries).map(group => <Panel key={group.group} title={group.group}>
       <dl>{group.entries.map(entry => <div class="au-setting" key={entry.key}>

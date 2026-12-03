@@ -194,15 +194,16 @@ function ConnectCard(): JSX.Element {
       </p>
       <h3>From VS Code</h3>
       <p>
-        Open the AIRK Explorer, go to Management → Agents, pick Claude Code, Codex or VS Code / GitHub Copilot, and
-        choose <strong>Connect</strong>.
+        Run <strong>AIRK: Connect and Repair Agents (v2)</strong> in VS Code. Choose an agent and workspace folder to read manual setup,
+        connect, repair or disconnect entries. The Workbench client check reports adapter readiness and sign-in separately.
       </p>
       <h3>From a terminal</h3>
       <Cmd text="airkctl agents connect --client claude --project <project folder>" />
       <p class="muted">
         Use <code>--client codex</code> or <code>--client vscode</code> for the other agents, and{' '}
         <code>--user</code> to write the user-level file instead of the project's. See every entry AIRK manages with{' '}
-        <code>airkctl agents list</code>.
+        <code>airkctl agents list</code>. Use <code>airkctl agents repair</code> to review repair results and
+        <code>airkctl agents manual</code> for the exact entry to merge.
       </p>
       <h3>Which indexes an agent reads</h3>
       <p>

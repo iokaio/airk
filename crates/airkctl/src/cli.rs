@@ -319,10 +319,13 @@ struct AdminPage {
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
 enum AgentsCommand {
-    /// Read the canonical global agent settings and revision.
+    /// Read the canonical agent settings and revision.
     Settings {
         #[arg(long)]
         runtime_dir: Option<PathBuf>,
+        /// Read a named profile or repository section instead of the global view.
+        #[arg(long, default_value = "")]
+        section: String,
     },
     /// Apply revision-checked agent settings from a JSON request on standard input.
     SettingsApply {
@@ -436,17 +439,24 @@ enum AgentsCommand {
         #[arg(long)]
         development: bool,
     },
-    /// The client sessions AIRK is tracking and what each was given; --clear clears one or all.
+    /// List retained Workbench trail sessions or preview and apply one Activity removal.
     Sessions {
         #[arg(long)]
         runtime_dir: Option<PathBuf>,
+        /// The exact admitted index.
         #[arg(long)]
-        clear: bool,
-        /// With --clear and --session: the client of the session to clear (claude-code).
+        index: airk_core::index_catalog::IndexId,
+        /// Continue after the last visible session returned by the previous list.
+        #[arg(long, conflicts_with = "clear")]
+        after: Option<airk_core::workbench_records::WorkbenchId>,
+        /// Preview removal of the selected session, or apply a reviewed preview.
         #[arg(long, requires = "session")]
-        client: Option<String>,
-        #[arg(long, requires = "client")]
-        session: Option<String>,
+        clear: bool,
+        #[arg(long, requires = "clear")]
+        session: Option<airk_core::workbench_records::WorkbenchId>,
+        /// Apply the exact removal preview issued by this service.
+        #[arg(long, requires = "clear")]
+        review: Option<airk_core::identity::Incarnation>,
     },
     /// Folders where AIRK's hooks add nothing: list them, add one, or --remove one.
     Silence {
@@ -1937,7 +1947,7 @@ fn explorer_command(cx: &mut Context, selection: Selection, action: ExplorerComm
 impl AgentsCommand {
     fn runtime_dir(&self) -> Option<PathBuf> {
         match self {
-            AgentsCommand::Settings { runtime_dir }
+            AgentsCommand::Settings { runtime_dir, .. }
             | AgentsCommand::SettingsApply { runtime_dir }
             | AgentsCommand::RecordDisclosure { runtime_dir, .. }
             | AgentsCommand::Endpoint { runtime_dir }
@@ -2080,10 +2090,10 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
         };
     let result = match &action {
         AgentsCommand::Endpoint { .. } => crate::agents::endpoint(&control, VERSION),
-        AgentsCommand::Settings { .. } => agent_settings(
+        AgentsCommand::Settings { section, .. } => agent_settings(
             &control,
             ControlMethod::AgentSettings {
-                section: String::new(),
+                section: section.clone(),
             },
         ),
         AgentsCommand::SettingsApply { .. } => {
@@ -2211,23 +2221,38 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
             ),
         },
         AgentsCommand::Sessions {
-            clear,
-            client,
+            index,
+            after,
             session,
+            review,
             ..
         } => {
+            use airk_core::workbench_records::{
+                trail_management::TrailSessionsQuery,
+                transfer::owner::{NativeScope, Request},
+            };
+            let scope = NativeScope {
+                index_id: *index,
+                roots: Vec::new(),
+            };
+            let request = match (*session, *review) {
+                (Some(session_id), Some(review)) => Request::ApplyTrailRemoval {
+                    scope,
+                    session_id,
+                    review,
+                },
+                (Some(session_id), None) => Request::PreviewTrailRemoval { scope, session_id },
+                (None, _) => Request::TrailSessions {
+                    scope,
+                    query: TrailSessionsQuery { after: *after },
+                },
+            };
             match crate::service::request(
                 &control,
-                ControlMethod::AgentSessions {
-                    clear: *clear,
-                    client: client.clone(),
-                    session: session.clone(),
-                },
+                ControlMethod::WorkbenchRecordsOwner { request },
                 VERSION,
             ) {
-                Ok(airk_core::service::ControlResponse::AgentSessions { sessions, cleared }) => {
-                    Ok(serde_json::json!({"schema": 1, "sessions": sessions, "cleared": cleared}))
-                }
+                Ok(ControlResponse::WorkbenchRecords { result }) => Ok(result),
                 Ok(other) => Err(crate::service::refusal(&other)),
                 Err(line) => Err(line),
             }

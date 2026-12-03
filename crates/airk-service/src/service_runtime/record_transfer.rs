@@ -7,13 +7,15 @@ mod locator;
 pub(super) use browser::{BROWSER_DETAIL, BROWSER_PREVIEW, browser_read};
 
 use super::{State, open_reads};
-use crate::workbench_records::{Lookup, RecordScope, WriteResult, bind};
+use crate::workbench_records::{Lookup, RecordScope, WriteResult, bind, reads::Scope};
 use airk_core::{
     agent_scope::CatalogListing,
     identity::{Incarnation, framed_digest},
+    index_catalog::CatalogRevision,
     service::{ControlResponse, MAX_TOOLS_CALL_RESPONSE_BYTES},
     workbench_records::{
         MAX_RECORD_BYTES, RecordBody, RecordClass, RecordDraft, require_unique_json_keys,
+        trail_management::{TrailRemovalPlan, TrailRemovalRefusal},
         transfer::{
             Bundle, MAX_BYTES, Refusal,
             owner::{ExportSource, NativeScope, Request},
@@ -42,11 +44,22 @@ pub(super) struct Reviews(Mutex<VecDeque<Review>>);
 struct Review {
     id: Incarnation,
     at: Instant,
-    binding: ReviewBinding,
+    binding: ReviewTarget,
+}
+
+#[derive(Clone)]
+enum ReviewTarget {
+    Import(ReviewBinding),
+    Trail {
+        scope: NativeScope,
+        namespace: Incarnation,
+        revision: CatalogRevision,
+        plan: TrailRemovalPlan,
+    },
 }
 
 impl Reviews {
-    fn issue(&self, binding: ReviewBinding) -> Result<Incarnation> {
+    fn issue(&self, binding: ReviewTarget) -> Result<Incarnation> {
         let id = super::new_instance_id()?;
         let mut saved = self
             .0
@@ -63,7 +76,7 @@ impl Reviews {
         Ok(id)
     }
 
-    fn get(&self, id: Incarnation) -> Result<ReviewBinding> {
+    fn get(&self, id: Incarnation) -> Result<ReviewTarget> {
         let saved = self
             .0
             .lock()
@@ -89,16 +102,20 @@ pub(super) async fn respond(state: Arc<State>, request: Request) -> ControlRespo
     match run_with_resolution(state, listing, request).await {
         Ok(result) => ControlResponse::WorkbenchRecords { result },
         Err(error) => ControlResponse::Failure {
-            code: error.downcast_ref::<Refusal>().map_or_else(
-                || {
-                    if error.to_string() == "identity_conflict" {
-                        "identity_conflict".into()
-                    } else {
-                        "workbench_records_request_failed".into()
-                    }
-                },
-                ToString::to_string,
-            ),
+            code: if let Some(refusal) = error.downcast_ref::<TrailRemovalRefusal>() {
+                refusal.code().into()
+            } else {
+                error.downcast_ref::<Refusal>().map_or_else(
+                    || {
+                        if error.to_string() == "identity_conflict" {
+                            "identity_conflict".into()
+                        } else {
+                            "workbench_records_request_failed".into()
+                        }
+                    },
+                    ToString::to_string,
+                )
+            },
         },
     }
 }
@@ -171,13 +188,17 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
             classes.sort_by_key(|class| class.code());
             let binding = ReviewBinding::new(&bundle, classes, destination)?;
             let plan = repo.preview_import(&bundle, &binding, destination)?;
-            let review = state.record_transfer_reviews.issue(binding.clone())?;
+            let review = state
+                .record_transfer_reviews
+                .issue(ReviewTarget::Import(binding.clone()))?;
             json!({"status":"previewed","review":review,"manifest_sha256":binding.manifest_sha256,
                 "classes":binding.classes,"plan":plan})
         }
         Request::ApplyImport { input, review } => {
             let bundle = read_bundle(&input)?;
-            let binding = state.record_transfer_reviews.get(review)?;
+            let ReviewTarget::Import(binding) = state.record_transfer_reviews.get(review)? else {
+                return Err(Refusal::PreviewChanged.into());
+            };
             let applied = repo.apply_import(&bundle, &binding, destination)?;
             json!({"status":"applied","manifest_sha256":bundle.digest(),"result":applied})
         }
@@ -254,6 +275,81 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
                 WriteResult::Accepted(receipt) => json!({"status":"saved","id":receipt.id,
                     "saved_at_ms":receipt.saved_at_ms,"retention":receipt.retention}),
             }
+        }
+        Request::TrailSessions { scope, query } => {
+            let listing = listing.context("Workbench catalog unavailable")?;
+            let (_, definition, roots) = admit_scope(listing, scope)?;
+            let scope = Scope {
+                instance: state.instance,
+                identity: destination,
+                index: definition.id,
+                roots: roots.into_iter().map(|(id, _)| id).collect(),
+                current: None,
+                list_project: None,
+            };
+            serde_json::to_value(state.workbench_reads.trail_sessions(
+                &state.control_root,
+                &scope,
+                query,
+                &live,
+            )?)?
+        }
+        Request::PreviewTrailRemoval {
+            mut scope,
+            session_id,
+        } => {
+            let listing = listing.context("Workbench catalog unavailable")?;
+            scope.roots.sort_unstable();
+            let (admitted, definition, _) = admit_scope(listing, scope.clone())
+                .map_err(|_| TrailRemovalRefusal::OutsideScope)?;
+            let plan = repo.preview_trail_removal(&admitted, session_id)?;
+            let review = state.record_transfer_reviews.issue(ReviewTarget::Trail {
+                scope,
+                namespace: listing.namespace,
+                revision: listing.revision.context("Workbench catalog unavailable")?,
+                plan: plan.clone(),
+            })?;
+            json!({"status":"previewed","class":"activity","index_id":definition.id,"review":review,"plan":plan})
+        }
+        Request::ApplyTrailRemoval {
+            mut scope,
+            session_id,
+            review,
+        } => {
+            let listing = listing.context("Workbench catalog unavailable")?;
+            scope.roots.sort_unstable();
+            let reviewed = state
+                .record_transfer_reviews
+                .get(review)
+                .map_err(|_| TrailRemovalRefusal::PreviewChanged)?;
+            let ReviewTarget::Trail {
+                scope: selected,
+                namespace,
+                revision,
+                plan,
+            } = reviewed
+            else {
+                return Err(TrailRemovalRefusal::PreviewChanged.into());
+            };
+            ensure!(
+                scope == selected
+                    && session_id == plan.session_id
+                    && listing.namespace == namespace
+                    && listing.revision == Some(revision),
+                TrailRemovalRefusal::PreviewChanged,
+            );
+            let (admitted, definition, _) =
+                admit_scope(listing, scope).map_err(|_| TrailRemovalRefusal::OutsideScope)?;
+            let gate = gate.ok_or(TrailRemovalRefusal::OutsideScope)?;
+            let ticket = ticket.ok_or(TrailRemovalRefusal::OutsideScope)?;
+            let removed = repo.apply_trail_removal(&admitted, &plan, |publish| {
+                gate.with_issue(ticket, publish)
+                    .map_err(|_| TrailRemovalRefusal::PreviewChanged)?
+            })?;
+            return Ok(
+                json!({"status":"applied","class":"activity","index_id":definition.id,
+                "review":review,"session_id":plan.session_id,"removed":removed}),
+            );
         }
         Request::ReopenReport { scope, id } => {
             let (scope, _, _) =

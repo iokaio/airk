@@ -5,6 +5,7 @@ mod database;
 mod read;
 mod report;
 mod rows;
+mod trail_management;
 pub mod transfer;
 
 pub use database::UnsupportedStoreVersion;

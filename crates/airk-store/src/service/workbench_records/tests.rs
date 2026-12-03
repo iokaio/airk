@@ -580,6 +580,69 @@ fn refuses_unknown_store_and_row_versions() {
 }
 
 #[test]
+fn workbench_trail_removal_refuses_changed_review_and_only_clears_the_selected_session()
+-> Result<()> {
+    use airk_core::workbench_records::trail_management::TrailRemovalRefusal;
+
+    let (_temp, control) = installation();
+    let repo = bind_fixture(&control);
+    let scope = scope();
+    let mut first = launch();
+    first.id = id(80);
+    first.session_id = id(81);
+    accepted(repo.append(&scope, first.clone())?);
+
+    let mut other = first.clone();
+    other.id = id(82);
+    other.session_id = id(83);
+    accepted(repo.append(&scope, other.clone())?);
+    let first_plan = repo.preview_trail_removal(&scope, first.session_id)?;
+    assert_eq!((first_plan.event_count, first_plan.last_sequence), (1, 1));
+
+    let mut late = first.clone();
+    late.id = id(84);
+    accepted(repo.append(&scope, late)?);
+    assert_eq!(
+        repo.apply_trail_removal(&scope, &first_plan, |publish| publish())
+            .unwrap_err()
+            .downcast_ref::<TrailRemovalRefusal>(),
+        Some(&TrailRemovalRefusal::PreviewChanged),
+    );
+    let plan = repo.preview_trail_removal(&scope, first.session_id)?;
+    assert_eq!((plan.event_count, plan.last_sequence), (2, 2));
+    assert!(
+        repo.apply_trail_removal(&scope, &plan, |_| Err(
+            TrailRemovalRefusal::OutsideScope.into()
+        ))
+        .is_err()
+    );
+    assert_eq!(repo.preview_trail_removal(&scope, first.session_id)?, plan);
+    assert_eq!(
+        repo.apply_trail_removal(&scope, &plan, |publish| publish())?,
+        2
+    );
+    assert_eq!(
+        repo.apply_trail_removal(&scope, &plan, |publish| publish())
+            .unwrap_err()
+            .downcast_ref::<TrailRemovalRefusal>(),
+        Some(&TrailRemovalRefusal::PreviewChanged),
+    );
+    repo.read_snapshot(|snapshot| {
+        assert_eq!(snapshot.sequence_head(&scope, first.session_id)?, Some(2));
+        let mut sessions = Vec::new();
+        assert!(!snapshot.scan_sessions(&scope, None, |event| {
+            sessions.push(event.session_id);
+            Ok(())
+        })?);
+        assert_eq!(sessions, [other.session_id]);
+        Ok(())
+    })?;
+    first.id = id(85);
+    assert_eq!(accepted(repo.append(&scope, first)?).sequence, 3);
+    Ok(())
+}
+
+#[test]
 fn workbench_snapshot_keeps_range_order_and_samples_expiry_per_page() {
     let (_temp, control) = installation();
     let mut repo = bind_fixture(&control);

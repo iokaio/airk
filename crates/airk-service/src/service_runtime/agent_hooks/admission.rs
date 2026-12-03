@@ -129,7 +129,7 @@ fn apply_after_read(
     }
     let admission = match fact {
         AfterReadFact::Persistent(fact) | AfterReadFact::Reproduction(fact, _) => {
-            let result = hooks.sessions.admit(
+            hooks.sessions.admit(
                 &policy,
                 cx.key,
                 ticket,
@@ -138,11 +138,7 @@ fn apply_after_read(
                 max_prompt_bytes,
                 cx.now,
                 deliver,
-            );
-            if result == Admission::Admitted && deliver {
-                hooks.save(cx.control);
-            }
-            result
+            )
         }
         AfterReadFact::Receipt(token) => {
             let Hooks {

@@ -11,7 +11,7 @@ use airk_core::{
     identity::{Incarnation, Sha256Digest},
     index_catalog::{IndexId, SourceRootId},
     service::ControlResponse,
-    workbench_records::{WorkbenchId, reads::*},
+    workbench_records::{WorkbenchId, reads::*, trail_management::*},
 };
 use airk_mcp::read_attempt::ReadAttemptContext;
 use anyhow::{Result, anyhow, bail};
@@ -21,7 +21,7 @@ use std::{collections::BTreeSet, path::Path, sync::Mutex};
 pub(crate) fn is_read(tool: &str) -> bool {
     matches!(
         airk_core::tool_names::operation(tool),
-        TRAIL_QUERY_TOOL | READ_WORK_TOOL
+        TRAIL_QUERY_TOOL | READ_WORK_TOOL | TRAIL_SESSIONS_TOOL
     )
 }
 
@@ -95,6 +95,16 @@ impl Owner {
         })
     }
 
+    pub fn trail_sessions(
+        &self,
+        control: &Path,
+        scope: &Scope,
+        query: TrailSessionsQuery,
+        live: &impl Fn() -> Result<()>,
+    ) -> Result<TrailSessionsPage> {
+        bind(control)?.read_snapshot(|snapshot| trail::sessions(&snapshot, scope, query, live))
+    }
+
     pub fn policy(&self, full_text: Option<bool>) -> Result<ControlResponse> {
         let mut policy = self
             .disclosure
@@ -139,6 +149,13 @@ impl Owner {
             bail!("Browser detail requires a single saved record");
         }
         let result = match operation {
+            TRAIL_SESSIONS_TOOL => {
+                if !matches!(caller, Caller::Browser | Caller::Owner) {
+                    bail!("workbench_trail_sessions_owner_required");
+                }
+                let query = serde_json::from_value(Value::Object(args))?;
+                serde_json::to_value(self.trail_sessions(control, scope, query, &live)?)?
+            }
             TRAIL_QUERY_TOOL => {
                 let query = serde_json::from_value(Value::Object(args))?;
                 serde_json::to_value(repo.read_snapshot(|snapshot| {

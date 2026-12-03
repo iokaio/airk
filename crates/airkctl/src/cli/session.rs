@@ -71,6 +71,7 @@ const REFUSED_COMMANDS: &[(&str, &str)] = &[
     ("agents", "credential"),
     ("agents", "record-disclosure"),
     ("agents", "settings-apply"),
+    ("agents", "sessions"),
     ("admin", "url"),
     ("admin", "open"),
     ("service", "uninstall"),

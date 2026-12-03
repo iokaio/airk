@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: Apache-2.0
+import * as vscode from 'vscode';
+import type { Airkctl } from '..';
+import type { AgentManagementMessage, ManagementReadiness, NativeObservation } from '../../management/contracts';
+import type { ErrorLine } from '../../generated/i2';
+import { agentActionErrors, agentEntries, connectArgv, listArgv, removeArgv, repairArgv, requireEntryRemoval } from './index';
+import { runAgentCommand, settingsApplyInput } from './management';
+
+type Observation = (operation: string, input: unknown, output: unknown, status: number | null, ok: boolean,
+    error?: string, nativeError?: ErrorLine) => NativeObservation;
+
+/** The agent screen's trusted native command and reviewed-selection owner. */
+export class AgentManagementHost {
+    private trailGeneration = 0;
+    private trailPreview?: { index: string; session: string; review: string; count: number };
+
+    constructor(private readonly airkctl: Airkctl, private readonly folders: () => string[],
+        private readonly readiness: () => ManagementReadiness, private readonly observation: Observation) {}
+
+    list(folders: readonly string[]): Promise<NativeObservation> {
+        return this.agentCommand('agents.list', listArgv(folders, false));
+    }
+
+    applySettings(body: unknown): Promise<NativeObservation> {
+        return this.agentCommand('agents.settings_apply', ['agents', 'settings-apply'], settingsApplyInput(body));
+    }
+
+    private async agentCommand(operation: string, argv: readonly string[], stdin?: string, reviewedList?: NativeObservation): Promise<NativeObservation> {
+        const input = { argv: [...argv, '--output', 'json'], ...(stdin === undefined ? {} : { stdin }),
+            ...(reviewedList === undefined ? {} : { reviewedList: reviewedList.input }) };
+        const history = reviewedList === undefined ? {} : { reviewedList: reviewedList.output };
+        let result: unknown;
+        try {
+            result = await runAgentCommand(this.airkctl, argv, stdin);
+            const output = reviewedList === undefined ? result : { ...history, result };
+            const errors = operation === 'agents.repair' || operation === 'agents.remove' ? agentActionErrors(result) : [];
+            return this.observation(operation, input, output, null, errors.length === 0, errors.join('\n'));
+        } catch (error) {
+            const commandError = error as { code?: string; result?: { error?: ErrorLine }; message?: string };
+            const output = { ...history, code: commandError.code, result: commandError.result ?? result };
+            return this.observation(operation, input, output, null, false, commandError.message ?? String(error), commandError.result?.error);
+        }
+    }
+
+    async agent(message: AgentManagementMessage): Promise<NativeObservation> {
+        const ready = this.readiness();
+        if (!ready.trusted || !ready.nativeEnabled || ready.service !== 'ready') throw new Error('AIRK agent management is unavailable.');
+        const folders = this.folders();
+        if ('project' in message && message.project !== undefined && !folders.includes(message.project))
+            throw new Error('Choose an open workspace folder.');
+        switch (message.type) {
+            case 'agent-connect':
+                return this.agentCommand('agents.connect', connectArgv(message.client, message.project));
+            case 'agent-manual':
+                return this.agentCommand('agents.manual', ['agents', 'manual', '--client', message.client, '--project', message.project]);
+            case 'agent-repair':
+                if (!folders.length) throw new Error('Open a workspace folder to repair its agent entries.');
+                return this.agentCommand('agents.repair', repairArgv(folders));
+            case 'agent-disconnect':
+                if (!folders.length) throw new Error('Open a workspace folder to disconnect its agent entries.');
+                return this.disconnectAgents(folders);
+            case 'agent-hooks':
+                return this.agentCommand('agents.hooks', ['agents', 'hooks', message.action, '--client', message.client]);
+            case 'agent-sessions':
+                return this.trailSessions(message);
+            case 'agent-silence':
+                return this.agentCommand('agents.silence', ['agents', 'silence', ...(message.project ? [message.project] : []),
+                    ...(message.action === 'remove' ? ['--remove'] : [])]);
+            case 'agent-clients':
+                return this.agentCommand('workbench.clients', ['workbench', 'clients']);
+        }
+    }
+
+    private async trailSessions(message: Extract<AgentManagementMessage, { type: 'agent-sessions' }>): Promise<NativeObservation> {
+        const generation = ++this.trailGeneration;
+        const argv = ['agents', 'sessions', '--index', message.index];
+        if (message.after) argv.push('--after', message.after);
+        if (message.session) argv.push('--clear', '--session', message.session);
+        if (message.review) {
+            const preview = this.trailPreview;
+            if (!preview || preview.index !== message.index || preview.session !== message.session || preview.review !== message.review)
+                throw new Error('Review the current native removal preview first.');
+            const approved = await vscode.window.showWarningMessage(
+                'Remove ' + preview.count + ' Activity events from session ' + preview.session + ' in index ' + preview.index + '?',
+                { modal: true }, 'Remove reviewed Activity');
+            if (approved !== 'Remove reviewed Activity') return this.observation('agents.sessions.cancelled',
+                { index: message.index, session: message.session, review: message.review }, null, null, true);
+            const ready = this.readiness();
+            if (this.trailGeneration !== generation || this.trailPreview !== preview
+                || !ready.trusted || !ready.nativeEnabled || ready.service !== 'ready')
+                throw new Error('AIRK permissions or the reviewed selection changed.');
+            this.trailPreview = undefined;
+            argv.push('--review', message.review);
+            return this.agentCommand('agents.sessions.apply', argv);
+        }
+        this.trailPreview = undefined;
+        const observation = await this.agentCommand(message.session ? 'agents.sessions.preview' : 'agents.sessions', argv);
+        if (observation.ok && message.session && generation === this.trailGeneration) {
+            const preview = observation.output as { review?: unknown; index_id?: unknown;
+                plan?: { session_id?: unknown; event_count?: unknown } } | null;
+            if (preview?.index_id !== message.index || preview.plan?.session_id !== message.session
+                || typeof preview.review !== 'string' || !/^[0-9a-f]{32}$/.test(preview.review)
+                || typeof preview.plan.event_count !== 'number' || !Number.isSafeInteger(preview.plan.event_count)
+                || preview.plan.event_count <= 0) throw new Error('AIRK returned a different removal preview.');
+            this.trailPreview = { index: message.index, session: message.session, review: preview.review,
+                count: preview.plan.event_count };
+        }
+        return observation;
+    }
+
+    private async disconnectAgents(folders: readonly string[]): Promise<NativeObservation> {
+        requireEntryRemoval(this.airkctl);
+        const listed = await this.agentCommand('agents.list', listArgv(folders, false));
+        if (!listed.ok) return listed;
+        const entries = agentEntries(listed.output);
+        if (!entries.length) return listed;
+        const items = entries.map(entry => ({ label: entry.agent + ' · ' + entry.serverKey, description: entry.file,
+            detail: [entry.scope, entry.transport, entry.status ?? 'status unavailable'].join(' · '), entry }));
+        const selected = await vscode.window.showQuickPick(items, { title: 'Disconnect AIRK agent entries',
+            placeHolder: 'Select exact entries to remove', canPickMany: true });
+        if (!selected?.length) return listed;
+        const answer = await vscode.window.showWarningMessage('Remove ' + selected.length + ' selected AIRK agent entries?',
+            { modal: true }, 'Remove exact entries');
+        if (answer !== 'Remove exact entries') return listed;
+        const ready = this.readiness();
+        if (!ready.trusted || !ready.nativeEnabled || ready.service !== 'ready'
+            || folders.some(folder => !this.folders().includes(folder)))
+            throw new Error('The workspace changed during agent entry review.');
+        return this.agentCommand('agents.remove', removeArgv(folders, selected.map(item => item.entry)), undefined, listed);
+    }
+}

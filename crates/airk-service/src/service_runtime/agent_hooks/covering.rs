@@ -794,7 +794,6 @@ pub(super) async fn covering_after_tool(
         cx.now,
     );
     hooks.sessions.add_bytes(cx.key, addition.text.len());
-    hooks.save(cx.control);
     Ok(HookReply::added(addition.text))
 }
 

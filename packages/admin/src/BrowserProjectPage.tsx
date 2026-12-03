@@ -10,6 +10,7 @@ import { ProjectRecords } from './ProjectRecords';
 import type { KnownSpace } from './recordBrowser';
 import { WorkbenchSearchScreen } from './WorkbenchSearchScreen';
 import { AgentSettings } from './settings';
+import { AgentTrailSessions } from './AgentTrailSessions';
 import { BundledHelp } from './bundledHelp';
 import { IndexLibrary } from './indexLibrary';
 import { PageVisible } from './pageVisibility';
@@ -103,7 +104,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
 
   const space = route.space;
   const project = observation?.state !== 'not_found' ? observation : undefined;
-  const manage = (view: 'overview' | 'agent-settings' | 'help') => browserPath({ space, area: 'manage', view });
+  const manage = (view: 'overview' | 'agents' | 'agent-settings' | 'help') => browserPath({ space, area: 'manage', view });
   const search = browserPath({ space, area: 'workbench', view: 'search' });
   const records = browserPath({ space, area: 'workbench', view: 'records' });
   const chat = browserPath({ space, area: 'workbench', view: 'compose' });
@@ -122,6 +123,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
         <a href={search} aria-current={showSearch ? 'page' : undefined}>Search</a>
         <a href={records} aria-current={showRecords ? 'page' : undefined}>Records</a>
         <a href={chat} aria-current={route.view === 'compose' ? 'page' : undefined}>Agent chat</a>
+        <a href={manage('agents')} aria-current={route.view === 'agents' ? 'page' : undefined}>Agent sessions</a>
         <a href={manage('agent-settings')} aria-current={route.view === 'agent-settings' ? 'page' : undefined}>Policy settings</a>
         <a href={manage('help')} aria-current={route.view === 'help' ? 'page' : undefined}>Help and feedback</a>
       </nav>
@@ -169,11 +171,12 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
             visible={showCompose && !setup} items={context} onContext={item =>
               setContext(previous => previous.map(row => row.key === item.key ? item : row))} />
         </div> : null}
+        {route.view === 'agents' && !setup ? <AgentTrailSessions project={project} /> : null}
         {route.view === 'agent-settings' && !setup ? <AgentSettings readOnly /> : null}
         {route.view === 'help' ? <BrowserFeedback key={space} project={space} /> : null}
         {route.view === 'help' ? <BundledHelp params={help.params} seq={help.seq}
           onNavigate={params => setHelp(previous => ({ params, seq: previous.seq + 1 }))} /> : null}
-        {route.area === 'manage' && !['overview', 'search', 'agent-settings', 'help'].includes(route.view) ? <p>
+        {route.area === 'manage' && !['overview', 'search', 'agents', 'agent-settings', 'help'].includes(route.view) ? <p>
           <a href={browserPath({ space: 'service', area: 'manage', view: route.view })}>Open the installation-wide {route.view.replaceAll('-', ' ')} page</a>
         </p> : null}
       </> : null}

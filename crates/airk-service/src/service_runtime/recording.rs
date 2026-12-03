@@ -649,7 +649,12 @@ impl Recording {
                 remaining,
             )
             .await;
-        if member && peer.is_live() && Instant::now() < deadline {
+        if member
+            && peer.is_live()
+            && let Some(state) = self.state.upgrade()
+            && super::agent_hooks::recording_hook_allowed(&state.control_root, event)
+            && Instant::now() < deadline
+        {
             let _ =
                 self.registry
                     .append_hook_receipt(handle, &participant, receipt, unix_ms(), None);

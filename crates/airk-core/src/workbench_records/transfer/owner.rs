@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit operations on the owner-authenticated Workbench records channel.
 
-use super::{Key, RecordClass};
+use super::{Key, RecordClass, WorkbenchId};
+use crate::workbench_records::trail_management::TrailSessionsQuery;
 use crate::{
     identity::{Incarnation, Sha256Digest},
     index_catalog::{IndexId, SourceRootId},
@@ -33,6 +34,19 @@ pub enum Request {
     RemoveImport {
         key: Key,
     },
+    TrailSessions {
+        scope: NativeScope,
+        query: TrailSessionsQuery,
+    },
+    PreviewTrailRemoval {
+        scope: NativeScope,
+        session_id: WorkbenchId,
+    },
+    ApplyTrailRemoval {
+        scope: NativeScope,
+        session_id: WorkbenchId,
+        review: Incarnation,
+    },
     SaveReport {
         scope: NativeScope,
         id: super::WorkbenchId,
@@ -56,7 +70,7 @@ pub enum ExportSource {
     },
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NativeScope {
     pub index_id: IndexId,
@@ -85,7 +99,10 @@ impl Request {
                 ..
             }
             | Self::SaveReport { scope, .. }
-            | Self::ReopenReport { scope, .. } => Some(scope),
+            | Self::ReopenReport { scope, .. }
+            | Self::TrailSessions { scope, .. }
+            | Self::PreviewTrailRemoval { scope, .. }
+            | Self::ApplyTrailRemoval { scope, .. } => Some(scope),
             Self::ReopenImport { mapping, .. } => mapping.as_ref().map(|mapping| &mapping.scope),
             _ => None,
         }

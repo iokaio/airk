@@ -99,6 +99,13 @@ class VsixContracts(unittest.TestCase):
                 self.assertIsNone(package.LOADER_NAME.fullmatch(name))
         self.assertIsNone(package.resolve_import("workbenchContracts.js", "./generated/other"))
 
+    def test_agent_management_modules_are_in_the_update_inventory(self):
+        for name in ("management.js", "managementHost.js", "managementWebview.js"):
+            path = f"out/airkctl/agents/{name}"
+            with self.subTest(path=path):
+                self.assertIn(path, package.update_inventory_paths())
+                self.assertIsNotNone(package.LOADER_NAME.fullmatch(path))
+
     def test_vsix_manifest_includes_only_the_exact_native_budget_generated_module(self):
         source = json.loads((package.EXTENSION / "package.json").read_text(encoding="utf-8"))
         result = package.runtime_package(source)

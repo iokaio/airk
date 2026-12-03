@@ -92,6 +92,17 @@ within the same snapshot, with typed expired or missing outcomes for
 individual references. Actual source revalidation and cross-transport
 admission belong at the later read surface.
 
+## Reviewed Activity removal
+
+Only the reviewed index and session's trail rows participate. The plan
+validates each stored row and exact locator, binds the authoritative sequence
+head and compact ordered row digests, and refuses sessions beyond the
+4,096-event review limit. An apply checks the same snapshot in an immediate
+transaction, rechecks catalog admission before effects and commit, and
+removes those rows together. It keeps the sequence head, other sessions and
+other record classes. Cleared evidence references may resolve to missing.
+An absent database or invalid review cannot initialize or change the store.
+
 ## Policy and disclosure
 
 An absent class-policy row uses the enabled class default and days_90

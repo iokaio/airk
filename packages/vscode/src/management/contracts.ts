@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { parseAgentManagementMessage } from '../airkctl/agents/management';
+import type { Client } from '../airkctl/agents';
 import type { ErrorLine } from '../generated/i2';
 import type { WorkbenchScoringStatus } from '../generated/i3';
 import type { Operation } from '../adminUiContract';
@@ -96,15 +98,21 @@ export type ScoringAction = (typeof SCORING_ACTIONS)[number];
 export type ScoringChange = Extract<ManagementMessage, { type: 'scoring-setting' | 'scoring-acquisition' }>;
 
 export type ManagementExportFormat = 'json' | 'markdown';
+
+export type AgentManagementMessage =
+    | { readonly type: 'agent-connect' | 'agent-manual'; readonly client: Client; readonly project: string }
+    | { readonly type: 'agent-repair' | 'agent-disconnect' | 'agent-clients' }
+    | { readonly type: 'agent-hooks'; readonly client: 'claude' | 'codex' | 'copilot'; readonly action: 'status' | 'install' | 'repair' | 'remove' }
+    | { readonly type: 'agent-sessions'; readonly index: string; readonly after?: string; readonly session?: string; readonly review?: string }
+    | { readonly type: 'agent-silence'; readonly action: 'list' | 'add' | 'remove'; readonly project?: string };
+
 export type ManagementMessage =
+    | AgentManagementMessage
     | { readonly type: 'ready' }
     | { readonly type: 'screen'; readonly screen: ManagementScreen }
     | { readonly type: 'refresh' }
     | { readonly type: 'native'; readonly operation: Operation; readonly body: unknown }
     | { readonly type: 'workspace'; readonly indexIds: readonly string[]; readonly projectIds: readonly string[]; readonly reviewed: ReviewedWorkspace }
-    | { readonly type: 'agent-connect'; readonly client: 'claude' | 'codex' | 'vscode'; readonly project: string }
-    | { readonly type: 'agent-repair' }
-    | { readonly type: 'agent-disconnect' }
     | { readonly type: 'record-settings'; readonly recordClass: string; readonly expectedRevision: string; readonly capture?: string; readonly retention?: string }
     | { readonly type: 'record-disclosure'; readonly enabled: boolean }
     | { readonly type: 'scoring-setting'; readonly setting: ScoringSetting; readonly expectedRevision: string; readonly enabled: boolean }
@@ -123,9 +131,11 @@ const rec = (value: unknown): Record<string, unknown> | undefined => value !== n
 const jsonBytes = (value: unknown): number => { try { return Buffer.byteLength(JSON.stringify(value) ?? '', 'utf8'); } catch { return MAX_MANAGEMENT_MESSAGE_BYTES + 1; } };
 export function parseManagementMessage(value: unknown): ManagementMessage | undefined {
     const row = rec(value);
-    if (!row || !Object.keys(row).every(key => ['type', 'screen', 'operation', 'body', 'indexIds', 'projectIds', 'client', 'project',
+    if (!row) return undefined;
+    if (typeof row.type === 'string' && row.type.startsWith('agent-')) return parseAgentManagementMessage(row);
+    if (!Object.keys(row).every(key => ['type', 'screen', 'operation', 'body', 'indexIds', 'projectIds', 'client', 'project',
         'recordClass', 'expectedRevision', 'capture', 'retention', 'enabled', 'topic', 'selected', 'setting', 'action', 'profileSha256', 'format', 'reviewed'].includes(key))) return undefined;
-    if (row.type === 'ready' || row.type === 'refresh' || row.type === 'agent-repair' || row.type === 'agent-disconnect' || row.type === 'service-command' || row.type === 'open-guides' || row.type === 'feedback') return Object.keys(row).length === 1 ? { type: row.type } : undefined;
+    if (row.type === 'ready' || row.type === 'refresh' || row.type === 'service-command' || row.type === 'open-guides' || row.type === 'feedback') return Object.keys(row).length === 1 ? { type: row.type } : undefined;
     if (row.type === 'screen') { const screen = screenOf(row.screen); return screen && Object.keys(row).length === 2 ? { type: 'screen', screen } : undefined; }
     if (row.type === 'native') {
         const operation = typeof row.operation === 'string' ? row.operation : '';
@@ -141,8 +151,6 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
         return { type: 'workspace', indexIds: row.indexIds as string[], projectIds: row.projectIds as string[],
             reviewed: { namespace: reviewed.namespace, revision: reviewed.revision } };
     }
-    if (row.type === 'agent-connect') return (row.client === 'claude' || row.client === 'codex' || row.client === 'vscode')
-        && typeof row.project === 'string' && row.project.length > 0 && row.project.length <= 4096 ? { type: 'agent-connect', client: row.client, project: row.project } : undefined;
     if (row.type === 'record-settings') {
         if (typeof row.recordClass !== 'string' || !/^(activity|conversation|brief|decision|selectedEvidence|changeReport|reviewNote)$/.test(row.recordClass)
             || typeof row.expectedRevision !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(row.expectedRevision)) return undefined;

@@ -427,31 +427,24 @@ fn session_and_edit_hooks_stay_silent_in_indexed_and_unindexed_folders() -> Resu
             paths: vec![format!("{outside}/a.cs")],
         },
     )))?);
-    let ControlResponse::AgentSessions { sessions, cleared } =
-        service.request(ControlMethod::AgentSessions {
-            clear: false,
-            client: None,
-            session: None,
-        })
-    else {
-        anyhow::bail!("not a sessions reply");
-    };
-    assert_eq!(cleared, 0);
-    assert!(sessions.iter().all(|s| s.key.session != "session-1"));
+    let retired = service.request(ControlMethod::AgentSessions {
+        clear: false,
+        client: None,
+        session: None,
+    });
+    assert!(matches!(retired, ControlResponse::Failure { code }
+        if code == "workbench_trail_scope_required"));
 
     assert_unbound_hook(reply(
         service.request(event(&cwd, HookEventKind::SessionEnd)),
     )?);
-    let ControlResponse::AgentSessions { sessions, .. } =
-        service.request(ControlMethod::AgentSessions {
-            clear: false,
-            client: None,
-            session: None,
-        })
-    else {
-        anyhow::bail!("not a sessions reply");
-    };
-    assert!(sessions.iter().all(|s| s.key.session != "session-1"));
+    let retired = service.request(ControlMethod::AgentSessions {
+        clear: true,
+        client: None,
+        session: None,
+    });
+    assert!(matches!(retired, ControlResponse::Failure { code }
+        if code == "workbench_trail_scope_required"));
 
     // Apply and restore legacy settings through the service while hooks stay silent.
     use airk_core::agent_assist::settings::{SettingChange, SettingsApply, SettingsDocument};
@@ -1698,17 +1691,13 @@ fn command_receipt_hooks_stay_silent_and_keep_native_admission_fences() -> Resul
 
     let assert_no_receipts = || -> Result<()> {
         assert_no_hook_state(&service.control)?;
-        let ControlResponse::AgentSessions { sessions, cleared } =
-            service.request(ControlMethod::AgentSessions {
-                clear: false,
-                client: None,
-                session: None,
-            })
-        else {
-            anyhow::bail!("missing legacy sessions response");
-        };
-        assert!(sessions.is_empty(), "unexpected legacy hook sessions");
-        assert_eq!(cleared, 0);
+        let retired = service.request(ControlMethod::AgentSessions {
+            clear: false,
+            client: None,
+            session: None,
+        });
+        assert!(matches!(retired, ControlResponse::Failure { code }
+            if code == "workbench_trail_scope_required"));
         Ok(())
     };
     assert_no_receipts()?;

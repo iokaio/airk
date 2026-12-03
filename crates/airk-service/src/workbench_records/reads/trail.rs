@@ -3,7 +3,7 @@
 
 use super::{Caller, Scope, cursor::Codec};
 use airk_core::workbench_records::{
-    Action, Capture, Observation, Status, WitnessKind, WorkbenchId, reads::*,
+    Action, Capture, Observation, Status, WitnessKind, WorkbenchId, reads::*, trail_management::*,
 };
 use airk_store::service::workbench_records::{ReadSnapshot, RecordScope, TRAIL_SCAN_LIMIT};
 use anyhow::Result;
@@ -177,6 +177,36 @@ pub(super) fn query(
         page.next_cursor = continuation(codec, &binding, processed, fence)?;
         enrich(&mut page, omitted, false);
     }
+}
+
+pub(super) fn sessions(
+    snapshot: &ReadSnapshot<'_>,
+    scope: &Scope,
+    query: TrailSessionsQuery,
+    live: &impl Fn() -> Result<()>,
+) -> Result<TrailSessionsPage> {
+    let roots: Vec<_> = scope.roots.iter().copied().collect();
+    let admitted = RecordScope::new(scope.index, roots.iter().copied());
+    let mut sessions = Vec::new();
+    let scan_limited = snapshot.scan_sessions(&admitted, query.after, |row| {
+        live()?;
+        if sessions.last() != Some(&row.session_id)
+            && trail_event_visible(&row, scope.index, &roots, snapshot.now_ms)
+        {
+            sessions.push(row.session_id);
+        }
+        Ok(())
+    })?;
+    // A continuation only names a session whose identity was already visible.
+    // A page blocked entirely by unavailable events discloses the scan limit.
+    let next_after = scan_limited.then(|| sessions.last().copied()).flatten();
+    Ok(TrailSessionsPage {
+        schema: TRAIL_SESSIONS_SCHEMA,
+        index_id: scope.index,
+        sessions,
+        next_after,
+        scan_limited,
+    })
 }
 
 pub(super) fn empty_page(

@@ -73,6 +73,9 @@ and refuses an existing destination.
 | `apply_import` | `input`, `review` from preview |
 | `reopen_import` | Portable `key`, optional `mapping` |
 | `remove_import` | Portable `key` |
+| `trail_sessions` | Native `scope`, bounded roster `query` |
+| `preview_trail_removal` | Native `scope`, exact `session_id` |
+| `apply_trail_removal` | Same native `scope` and `session_id`, original `review` |
 | `save_report` | Native `scope`, `id`, `input` with only the report body |
 | `reopen_report` | Native `scope`, `id` |
 
@@ -88,6 +91,15 @@ The preview token binds selection and manifest to this service instance.
 It expires after 30 minutes or eviction from the 64 most recent previews.
 Reopen a preview after a restart. Retry an accepted apply with the same
 review token or a new preview. Current expiry and capture are reapplied.
+
+Activity removal previews identify one index, one exact Workbench session and
+the exact retained event count and digest. The service review binds the
+canonical root selection, catalog namespace and revision, and expires with
+the normal instance-local review window. An append, prior removal, changed
+scope, missing review or changed catalog refuses an apply. The Store checks
+the exact snapshot in an immediate transaction and keeps the sequence head.
+New appends retain normal Activity recording policy. The browser directs
+removal to the verified CLI or editor owner.
 
 The browser adapter takes a whole-index Admin selection. It accepts
 `workbench_records_preview` with `class` and `scope_identity` through

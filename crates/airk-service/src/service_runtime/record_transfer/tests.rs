@@ -31,8 +31,10 @@ fn transfer_native_admission_preserves_private_archive_and_review_scope() -> Res
     let classes = vec![RecordClass::ChangeReport];
     let review = ReviewBinding::new(&decoded, classes.clone(), source_binding)?;
     let reviews = Reviews::default();
-    let review_id = reviews.issue(review)?;
-    let kept = reviews.get(review_id)?;
+    let review_id = reviews.issue(ReviewTarget::Import(review))?;
+    let ReviewTarget::Import(kept) = reviews.get(review_id)? else {
+        anyhow::bail!("import review changed kind");
+    };
     assert!(sink.apply_import(&decoded, &kept, sink_binding).is_err());
     assert!(!peer.join("workbench-records").exists());
     source.apply_import(&decoded, &kept, source_binding)?;

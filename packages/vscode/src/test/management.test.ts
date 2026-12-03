@@ -10,6 +10,7 @@ import {
     resultSignals, retryObservation, type ManagementState, type NativeObservation,
 } from '../management/contracts';
 import { managementHtml } from '../management/webview';
+import { settingsApplyInput } from '../airkctl/agents/management';
 
 const observation = (id: string, operation: string): NativeObservation => ({
     id, screen: 'jobs', operation, input: { query: id }, output: { jobs: [{ id }], continuation: { after: id }, coverage: 'complete' },
@@ -78,6 +79,30 @@ test('scoring write binding uses the newest successful exact owner status only',
     assert.deepEqual(reviewedScoringStatus([current]), status);
     assert.equal(reviewedScoringStatus([current, { ...current, ok: false }]), undefined);
     assert.equal(reviewedScoringStatus([{ ...current, output: { ...status, offer: 'forged' } }]), undefined);
+});
+
+test('agent management keeps explicit probing and exact settings requests on their owner routes', () => {
+    const request = {
+        expected_revision: '0123456789abcdef', section: '[profile:qa]',
+        changes: [{ key: 'trace.label', value: 'Q&A' }],
+    };
+    const body = { agent_settings_apply: { request } };
+    assert.deepEqual(parseManagementMessage({ type: 'native', operation: 'agents.settings_apply', body }),
+        { type: 'native', operation: 'agents.settings_apply', body });
+    assert.equal(settingsApplyInput(body), JSON.stringify(request));
+    assert.throws(() => settingsApplyInput({ agent_settings_apply: { request, another: {} } }));
+    assert.throws(() => settingsApplyInput({ agent_settings_apply: { request: { ...request, expected_revision: '' } } }));
+    assert.deepEqual(parseManagementMessage({ type: 'agent-clients' }), { type: 'agent-clients' });
+    const index = 'idx_' + '1'.repeat(32), session = '2'.repeat(32), review = '3'.repeat(32);
+    assert.equal(parseManagementMessage({ type: 'agent-sessions', clear: true }), undefined);
+    assert.equal(parseManagementMessage({ type: 'agent-sessions', index, review }), undefined);
+    assert.deepEqual(parseManagementMessage({ type: 'agent-sessions', index, session, review }),
+        { type: 'agent-sessions', index, after: undefined, session, review });
+    assert.equal(parseManagementMessage({ type: 'agent-connect', client: 'codex', project: 'C:\\repo', checkSignIn: true }), undefined);
+    assert.deepEqual(parseManagementMessage({ type: 'agent-hooks', client: 'copilot', action: 'repair' }),
+        { type: 'agent-hooks', client: 'copilot', action: 'repair' });
+    assert.equal(parseManagementMessage({ type: 'agent-hooks', client: 'vscode', action: 'repair' }), undefined);
+    assert.equal(parseManagementMessage({ type: 'agent-silence', action: 'remove' }), undefined);
 });
 
 test('result signals disclose coverage continuation and truncation without dropping raw data', () => {

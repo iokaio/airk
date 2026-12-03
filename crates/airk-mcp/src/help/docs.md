@@ -612,7 +612,7 @@ Claude Code, Codex and Copilot have recording-only hook registrations. The regis
 title: How do I inspect recorded session evidence?
 words: sessions, trail query, session status, observer, run activity
 
-Use the Workbench trail for the current session's accepted observations. Read its capture level, witnesses and gaps. Existing `agents sessions` commands manage the legacy session summary where that operation is installed. Clearing a legacy summary does not create or resend facts.
+Use the Workbench trail for the current session's accepted observations. Read its capture level, witnesses and gaps. List retained sessions for an index with `airkctl agents sessions --index INDEX_ID`. Preview removal of one session's Activity with `--clear --session SESSION_ID`. Review the affected session, event count and snapshot before repeating the command with `--review REVIEW_ID` from the preview. A changed trail or scope requires a fresh preview. Removing the Activity records does not create or resend facts.
 
 ## sessions-no-repeat
 title: Why does the agent not get the same fact twice?
