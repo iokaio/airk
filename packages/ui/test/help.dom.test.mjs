@@ -22,7 +22,14 @@ for (const host of ['browser', 'editor']) {
       const source = browserHost ? 'packages/admin/src' : 'packages/vscode/src/explorerWebview';
       const contents = browserHost
         ? `import {h,render} from 'preact'; import {BundledHelp} from './bundledHelp'; render(h(BundledHelp,{}),document.body);`
-        : `import {h,render} from 'preact'; import {HelpScreen} from './help'; render(h(HelpScreen,{route:{view:'help'},state:{trusted:false,nativeExecutionEnabled:false,connection:'disconnected'},go(){}}),document.body);`;
+        : `import {h,render} from 'preact';
+          import {useEffect} from 'preact/hooks';
+          import {HelpScreen} from './help';
+          function EditorHelpFixture() {
+            useEffect(() => { queueMicrotask(() => { window.helpMountEffectsFlushed = true; }); }, []);
+            return h(HelpScreen,{route:{view:'help'},state:{trusted:false,nativeExecutionEnabled:false,connection:'disconnected'},go(){}});
+          }
+          render(h(EditorHelpFixture),document.body);`;
       const isolated = contents.replace('render(h(', `const host=document.createElement('main');document.body.append(host);window.unmountHelp=()=>render(null,host);render(h(`).replace(',document.body);', ',host);');
       const bundle = await build({ stdin: { contents: isolated, resolveDir: `${root}/${source}`, sourcefile: 'help-dom.tsx' },
         bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic', jsxImportSource: 'preact',
@@ -37,12 +44,21 @@ for (const host of ['browser', 'editor']) {
       await browser.evaluate('window.unmountHelp?.();document.body.replaceChildren();window.unexpectedNativeCalls=0;');
       const css = await readFile(new URL(browserHost ? '../../admin/src/app.css' : '../../vscode/src/explorerWebview/styles.css', import.meta.url), 'utf8');
       await browser.evaluate(`document.head.replaceChildren();{const style=document.createElement('style');style.textContent=${JSON.stringify(css)};document.head.append(style);}`);
-      await browser.evaluate(bundle.outputFiles[0].text);
-      await browser.observed(`document.querySelector('input[type="search"],input[aria-label="Search help"]')`);
       const phrase = 'source freshness';
+      const enterPhrase = `{const input=document.querySelector('input[type="search"],input[aria-label="Search help"]');input.value=${JSON.stringify(phrase)};input.dispatchEvent(new Event('input',{bubbles:true}));}`;
+      if (browserHost) {
+        await browser.evaluate(bundle.outputFiles[0].text);
+      } else {
+        // Enter the query in the mount task, before the first passive effects run.
+        await browser.evaluate(`window.helpMountEffectsFlushed = false;\n${bundle.outputFiles[0].text}\n${enterPhrase}`);
+        await browser.observed('window.helpMountEffectsFlushed === true');
+        assert.equal(await browser.evaluate(`document.querySelector('input[aria-label="Search help"]').value`),
+          phrase, 'editor Help retains the first query after the mount effects flush');
+      }
+      await browser.observed(`document.querySelector('input[type="search"],input[aria-label="Search help"]')`);
       const expected = manifest.topics.filter(topic => topic.body.toLowerCase().includes(phrase));
       assert.ok(expected.length, 'independent literal task phrase exists in emitted content');
-      await browser.evaluate(`{const input=document.querySelector('input[type="search"],input[aria-label="Search help"]');input.value=${JSON.stringify(phrase)};input.dispatchEvent(new Event('input',{bubbles:true}));}`);
+      await browser.evaluate(enterPhrase);
       await browser.observed(`document.body.textContent.includes('matching')`);
       const title = expected[0].title;
       await browser.evaluate(`{const button=[...document.querySelectorAll('button')].find(button=>button.textContent.trim()===${JSON.stringify(title)});if(!button)throw Error('Full-text topic absent');button.click();}`);

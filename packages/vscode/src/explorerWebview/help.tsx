@@ -64,7 +64,7 @@ export function HelpScreen(props: ScreenProps) {
     const referenceEpoch = useRef(0);
     const closeReference = () => { referenceEpoch.current++; setShowEngine(false); setEngine({ busy: false }); };
     useEffect(() => () => { referenceEpoch.current++; }, []);
-    useEffect(() => {
+    useLayoutEffect(() => {
         const topic = props.route.focus ? catalog.topics.find(entry => entry.id.replaceAll('.', '-') === props.route.focus) : catalog.topics.find(entry => entry.route === 'help');
         if (topic) { setSelected(topic); setQuery(''); setArea(''); closeReference(); }
     }, [props.route.focus]);
