@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { AgentEvidence, AgentLocation, AgentCoverage, AgentCoverageReason } from '../generated/i2';
+import type {
+    AgentEvidence, AgentLocation, AgentCoverage, AgentCoverageReason, HistoryEntry,
+    QualifiedOrigin, SelectedScopeObservation, TurnRequest, WorkbenchAdmissionBinding, WorkbenchTurnSnapshot, WorkbenchEditMode,
+} from '../generated/i2';
 
 export const WORKBENCH2_VIEW_TYPE = 'airk.workbench2';
 export const MAX_QUERY_BYTES = 4096;
@@ -7,6 +10,7 @@ export interface IndexedRoot { readonly id: string; readonly name: string; reado
 export interface MissingRoot { readonly root: string; readonly name: string }
 export interface SearchLocation {
     readonly id: string;
+    readonly generation: number;
     readonly indexId: string;
     readonly indexName: string;
     readonly root: string;
@@ -18,9 +22,76 @@ export interface SearchLocation {
     readonly text: string;
     readonly sourceState: AgentLocation['source_state'];
     readonly coverage: AgentCoverage;
+    readonly origin: QualifiedOrigin;
+    readonly truncated: boolean;
 }
 export interface CoverageRow { readonly indexId: string; readonly name: string; readonly coverage: AgentCoverage; readonly reasons: readonly AgentCoverageReason[] }
+export interface ContextDraft {
+    readonly id: string;
+    readonly nativeId: string;
+    readonly resultGeneration: number;
+    readonly resultIndexId: string;
+    readonly resultPublication: string;
+    readonly label: string;
+    readonly origin: QualifiedOrigin;
+    readonly lines: { readonly first: number; readonly last: number } | null;
+    readonly originalText: string;
+    readonly text: string;
+    readonly edit: 'original' | 'trimmed' | 'edited';
+    readonly trimStart?: number;
+    readonly trimEnd?: number;
+    readonly removed: boolean;
+    readonly pinned: boolean;
+    readonly truncated: boolean;
+    readonly revision: string;
+}
+export interface ComposerClient {
+    readonly id: string;
+    readonly label: string;
+    readonly version: string;
+    readonly executable: string;
+    readonly workingDirectory: string;
+    readonly destination: string;
+    readonly billingMode: string;
+    readonly editModes: readonly WorkbenchEditMode[];
+    readonly supportsResume: boolean;
+    readonly capabilitiesVerified: boolean;
+    readonly permissionRelay: boolean;
+    readonly unavailableReason?: string;
+}
+export interface DraftHistory extends HistoryEntry { readonly kept: boolean }
+export interface PreviewProjection {
+    readonly request?: TurnRequest;
+    readonly receipt: unknown;
+    readonly binding?: WorkbenchAdmissionBinding;
+    readonly draftRevision?: number;
+    readonly clientId?: string;
+    readonly askBeforeEditing?: boolean;
+    readonly draftDigest?: string;
+    readonly scope?: SelectedScopeObservation;
+    readonly blocked?: { readonly reason: string; readonly pinIds: readonly string[]; readonly requiredBytes?: number; readonly budget?: number };
+}
+export interface ComposerState {
+    readonly revision: number;
+    readonly prompt: string;
+    readonly skillName: string;
+    readonly skillText: string;
+    readonly history: readonly DraftHistory[];
+    readonly contextEnabled: boolean;
+    readonly attachmentBudgetBytes: number;
+    readonly askBeforeEditing: boolean;
+    readonly items: readonly ContextDraft[];
+    readonly clients: readonly ComposerClient[];
+    readonly selectedClient: string;
+    readonly preview?: PreviewProjection;
+    readonly consumedPacketId?: string;
+    readonly previewError?: string;
+    readonly sending: boolean;
+    readonly submission?: { readonly preview: PreviewProjection; readonly client: ComposerClient; readonly askBeforeEditing: boolean };
+    readonly turn?: WorkbenchTurnSnapshot;
+}
 export interface SearchState {
+    readonly generation: number;
     readonly query: string;
     readonly busy: boolean;
     readonly initialized: boolean;
@@ -32,6 +103,8 @@ export interface SearchState {
     readonly roots: readonly IndexedRoot[];
     readonly context: readonly string[];
     readonly pinned: readonly string[];
+    readonly composer: ComposerState;
+    readonly scope?: SelectedScopeObservation;
 }
 export type WebviewMessage =
     | { readonly type: 'ready' }
@@ -39,7 +112,20 @@ export type WebviewMessage =
     | { readonly type: 'open'; readonly id: string }
     | { readonly type: 'context'; readonly id: string }
     | { readonly type: 'pin'; readonly id: string }
-    | { readonly type: 'index'; readonly root: string };
+    | { readonly type: 'index'; readonly root: string }
+    | { readonly type: 'composer.prompt'; readonly text: string }
+    | { readonly type: 'composer.skill'; readonly name: string; readonly text: string }
+    | { readonly type: 'composer.context'; readonly enabled: boolean }
+    | { readonly type: 'composer.budget'; readonly bytes: number }
+    | { readonly type: 'composer.client'; readonly id: string }
+    | { readonly type: 'composer.ask'; readonly enabled: boolean }
+    | { readonly type: 'composer.history'; readonly index: number; readonly kept: boolean }
+    | { readonly type: 'composer.item'; readonly id: string; readonly action: 'remove' | 'restore' | 'trim' | 'edit' | 'pin'; readonly text?: string; readonly start?: number; readonly end?: number }
+    | { readonly type: 'composer.preview' }
+    | { readonly type: 'composer.propose' }
+    | { readonly type: 'composer.useDraft' }
+    | { readonly type: 'composer.send' }
+    | { readonly type: 'composer.stop' };
 export type HostMessage = { readonly type: 'state'; readonly state: SearchState };
 
 export function utf8(value: string): number { return new TextEncoder().encode(value).length; }
@@ -62,6 +148,20 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
         case 'open': case 'context': case 'pin': return typeof row.id === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(row.id) && keys.length === 2 ? { type: row.type, id: row.id } as WebviewMessage : undefined;
         case 'index': return typeof row.root === 'string' && row.root.length > 0 && row.root.length <= 4096
             && !/[\u0000-\u001f\u007f]/.test(row.root) && keys.length === 2 ? { type: 'index', root: row.root } : undefined;
+        case 'composer.prompt': return typeof row.text === 'string' && utf8(row.text) <= 8192 && keys.length === 2 ? { type: row.type, text: row.text } : undefined;
+        case 'composer.skill': return typeof row.name === 'string' && typeof row.text === 'string' && utf8(row.name) <= 128 && utf8(row.text) <= 4096 && keys.length === 3 ? { type: row.type, name: row.name, text: row.text } : undefined;
+        case 'composer.context': case 'composer.ask': return typeof row.enabled === 'boolean' && keys.length === 2 ? { type: row.type, enabled: row.enabled } as WebviewMessage : undefined;
+        case 'composer.budget': return Number.isSafeInteger(row.bytes) && Number(row.bytes) >= 4096 && Number(row.bytes) <= 32768 && keys.length === 2 ? { type: row.type, bytes: Number(row.bytes) } : undefined;
+        case 'composer.client': return typeof row.id === 'string' && row.id.length <= 128 && keys.length === 2 ? { type: row.type, id: row.id } : undefined;
+        case 'composer.history': return Number.isSafeInteger(row.index) && Number(row.index) >= 0 && typeof row.kept === 'boolean' && keys.length === 3 ? { type: row.type, index: Number(row.index), kept: row.kept } : undefined;
+        case 'composer.item': {
+            if (typeof row.id !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(row.id) || !['remove', 'restore', 'trim', 'edit', 'pin'].includes(String(row.action))) return undefined;
+            if (row.text !== undefined && (typeof row.text !== 'string' || utf8(row.text) > 65536)) return undefined;
+            if (row.start !== undefined && (!Number.isSafeInteger(row.start) || Number(row.start) < 0) || row.end !== undefined && (!Number.isSafeInteger(row.end) || Number(row.end) < 0)) return undefined;
+            return { type: row.type, id: row.id, action: row.action, ...(typeof row.text === 'string' ? { text: row.text } : {}), ...(row.start !== undefined ? { start: Number(row.start) } : {}), ...(row.end !== undefined ? { end: Number(row.end) } : {}) } as WebviewMessage;
+        }
+        case 'composer.preview': case 'composer.propose': case 'composer.useDraft': case 'composer.send': case 'composer.stop':
+            return keys.length === 1 ? { type: row.type } as WebviewMessage : undefined;
         default: return undefined;
     }
 }

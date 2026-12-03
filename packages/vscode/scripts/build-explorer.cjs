@@ -168,9 +168,9 @@ function withoutTopLevelRules(css, drop) {
             else if (css[close] === '}' && --depth === 0) break;
         }
         const prelude = css.slice(at, open);
-        const selector = prelude.replace(/\/\*[\s\S]*?\*\//g, '').trim();
+        const selector = prelude.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^(?:\s*@import\s+[^;]+;)+\s*/, '').trim();
         if (!drop.some(pattern => pattern.test(selector))) output += css.slice(at, close + 1);
-        else output += prelude.slice(0, prelude.length - prelude.trimStart().length);
+        else output += prelude.slice(0, Math.max(0, prelude.lastIndexOf(selector)));
         at = close + 1;
     }
     return output;
@@ -186,8 +186,16 @@ function embeddedAdminCss(source) {
 function sharedAdminStylePlugin() {
     return { name: 'airk-shared-admin-style', setup(build) {
         build.onResolve({ filter: /^airk-shared-admin-css$/ }, () => ({ path: 'scoped', namespace: 'airk-shared-admin-css' }));
-        build.onLoad({ filter: /.*/, namespace: 'airk-shared-admin-css' }, () => ({
-            contents: embeddedAdminCss(fs.readFileSync(path.resolve(root, '../admin/src/app.css'), 'utf8')), loader: 'css' }));
+        build.onLoad({ filter: /.*/, namespace: 'airk-shared-admin-css' }, () => {
+            const admin = path.resolve(root, '../admin/src');
+            const imported = "@import './workbenchSearch.css';";
+            const source = fs.readFileSync(path.join(admin, 'app.css'), 'utf8');
+            if (!source.startsWith(`/* SPDX-License-Identifier: Apache-2.0 */\n${imported}`)) {
+                throw new Error('Admin CSS import differs from the embedded Explorer owner');
+            }
+            const inlined = source.replace(imported, fs.readFileSync(path.join(admin, 'workbenchSearch.css'), 'utf8'));
+            return { contents: embeddedAdminCss(inlined), loader: 'css' };
+        });
     } };
 }
 

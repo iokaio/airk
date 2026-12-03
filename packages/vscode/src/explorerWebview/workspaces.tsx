@@ -136,7 +136,8 @@ export function WorkspaceView(props: ScreenProps) {
                 {key === 'manage/agents' && props.state.adminManagement.available && <><AgentsScreen {...props} /><TrackedSessions {...props} /></>}
                 <SharedManagement state={props.state} page={sharedPage} target={target} active={!!sharedPage} onUseScope={props.openScope} onPageChange={page => {
                     // The Admin's Agent settings view is part of its Agents destination; settings are edited in Admin, not here.
-                    props.go(MANAGEMENT_ROUTES[page === 'agent-settings' ? 'agents' : page]);
+                    const destination = page === 'agent-settings' ? 'agents' : page;
+                    if (Object.hasOwn(MANAGEMENT_ROUTES, destination)) props.go(MANAGEMENT_ROUTES[destination as keyof typeof MANAGEMENT_ROUTES]);
                 }} />
             </section> : sharedPage ? <p id="management-tasks" role="status">These controls require a compatible local AIRK Service, a trusted workspace, and enabled native execution.</p> : null}
             {retained&&RetainedScreen?<section hidden={hub} data-retained-evidence-view={routeKey(retained.route)}><RetainedScreen key={`${routeKey(retained.route)}:${retained.state.selectedProject}:${retained.state.selectionEpoch}:${retained.navigation?.route===routeKey(retained.route)?retained.navigation.serial:''}`} {...retained}/></section>:null}

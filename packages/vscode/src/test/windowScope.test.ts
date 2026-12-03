@@ -481,6 +481,19 @@ test('assistance generation retirement releases pending subscribe and fences old
 });
 
 
+test('native selected-scope observations require arrays and are cleared with the grant',async()=>{
+    const s=session(()=>7),scope=new WindowScope(s.fake,ready,memento(),base);
+    await scope.readSearchScope(); await scope.applySearchScope({project_ids:[prj(1)],index_ids:[]});
+    const selection=s.selects.at(-1),observation={identity:'ab'.repeat(32),index_ids:[...selection.index_ids],project_ids:[...selection.project_ids],
+        member_availability:'report',selection:{catalog_revision:selection.expected_catalog_revision,owner:'window',scope_identity:'cd'.repeat(32)}};
+    scope.observeSelectedScope(observation); assert.deepEqual(scope.selectedScopeObservation(),observation);
+    scope.observeSelectedScope({...observation,identity:'ef'.repeat(32),index_ids:{not:'an array'},project_ids:{not:'an array'}} as any);
+    assert.deepEqual(scope.selectedScopeObservation(),observation,'malformed membership fields cannot replace or forge the observation');
+    scope.lost(); assert.equal(scope.selectedScopeObservation(),undefined,'lost grants clear the retained observation');
+    await scope.restore(); scope.observeSelectedScope(observation); assert.deepEqual(scope.selectedScopeObservation(),observation);
+    await scope.clearSearchScope(); assert.equal(scope.selectedScopeObservation(),undefined,'clear releases the observation with the grant');
+});
+
 test('window retry scope exposes a copied public epoch and disappears when the grant is lost',async()=>{
     const s=session(()=>7),scope=new WindowScope(s.fake,ready,memento(),base);
     await scope.readSearchScope();await scope.applySearchScope({project_ids:[prj(1)],index_ids:[]});

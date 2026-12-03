@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as path from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import type { AirkctlSession } from '../airkctl/session';
+import { WorkbenchOwnerClient } from '../airkctl/workbenchOwner';
 import { AirkctlToolSession } from '../airkctl/tools';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
-import { initialState, projectSearch, toggle, withQuery } from './model';
-import { indexedRelativePath, parseWebviewMessage, type IndexedRoot, type MissingRoot, type SearchState, type WebviewMessage } from './contracts';
+import { originArgs } from '../explorerSearch';
+import { draftFor, editItem, includedContextItems, initialComposer, nativePreview, previewBytes, receiptAttachmentBytes, initialState, projectSearch, withQuery, type WorkbenchNativePort } from './model';
+import { indexedRelativePath, parseWebviewMessage, type ComposerState, type ContextDraft, type IndexedRoot, type MissingRoot, type SearchState, type WebviewMessage } from './contracts';
 import { freshNonce, workbenchHtml } from './webview';
 
 const MAX_SELECTION = 32;
@@ -24,6 +27,7 @@ export interface WorkbenchSearchDependencies {
     readonly host: AirkctlExplorerHost;
     readonly output: Pick<vscode.OutputChannel, 'appendLine'>;
     readonly openIndexing?: (root: string) => Thenable<unknown> | Promise<unknown>;
+    readonly native?: WorkbenchNativePort;
 }
 
 export class WorkbenchSearchPanel implements vscode.Disposable {
@@ -32,9 +36,14 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private disposed = false;
     private generation = 0;
     private activeTransport?: AirkctlToolSession;
+    private selectedSets = new Map<string, readonly string[]>();
+    private previewGeneration = 0;
+    private native?: WorkbenchNativePort;
     private readonly listeners: vscode.Disposable[] = [];
 
-    constructor(private readonly context: vscode.ExtensionContext, private readonly deps: WorkbenchSearchDependencies) {}
+    constructor(private readonly context: vscode.ExtensionContext, private readonly deps: WorkbenchSearchDependencies) {
+        if (deps.native) this.native = deps.native;
+    }
 
     snapshot(): SearchState { return structuredClone(this.state); }
 
@@ -55,7 +64,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         panel.webview.html = workbenchHtml(freshNonce());
         this.panel = panel;
         this.listeners.push(panel.webview.onDidReceiveMessage(raw => { const message = parseWebviewMessage(raw); if (!message) { this.error('The Workbench request is invalid or exceeds its byte limit.'); return; } void this.receive(message).catch(error => this.error(error instanceof Error ? error.message : String(error))); }),
-            panel.onDidDispose(() => { if (this.panel === panel) { this.panel = undefined; this.generation++; this.cancelRead(); for (const listener of this.listeners.splice(0)) listener.dispose(); } }));
+            panel.onDidDispose(() => { if (this.panel === panel) { this.panel = undefined; this.generation++; this.cancelRead(); this.closeNative(); for (const listener of this.listeners.splice(0)) listener.dispose(); } }));
     }
 
     async search(queryInput: string): Promise<void> {
@@ -63,7 +72,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (!query) { this.error('Enter a search query.'); return; }
         this.cancelRead();
         const generation = ++this.generation;
-        this.state = withQuery(this.state, query, true); this.send();
+        this.cancelPreview();
+        this.state = { ...withQuery(this.state, query, true), generation, composer: { ...this.state.composer, revision: this.state.composer.revision + 1, preview: undefined, previewError: undefined } }; this.send();
         let transport: AirkctlToolSession | undefined;
         try {
             const { indexes, sets, missing } = await this.workspaceIndexes();
@@ -71,11 +81,18 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (!indexes.length) {
                 this.state = { ...this.state, busy: false, initialized: true, error: missing.length ? 'No indexed folders are available yet. Index a listed workspace folder, then retry; the query is retained.' : 'No AIRK index belongs to the active workspace.', results: [], coverage: [], partial: true, missing, roots: [] }; this.send(); return;
             }
-            transport = new AirkctlToolSession(this.deps.session, { open: { indexes: indexes.map(index => index.id), sets } });
+            transport = new AirkctlToolSession(this.deps.session, { window: true }, {
+                windowReadScope: () => this.deps.host.windowScope.retryScope(),
+                windowReadFailed: code => this.deps.host.windowScope.refused(code),
+            });
             this.activeTransport = transport;
-            const response = await transport.request('tools/call', { name: 'airk_find_code', arguments: { query, limit: 32, max_bytes: 65536, detail: true, response_mode: 'full' } }, 90_000);
+            const response = await transport.request('tools/call', { name: 'airk_find_code', arguments: {
+                query, limit: 32, max_bytes: 65536, detail: true, response_mode: 'full', ...this.combinedScopeArguments(),
+            } }, 90_000);
             if (generation !== this.generation || this.disposed) return;
-            this.state = projectSearch(toolBody(response), indexes, missing, this.state); this.send();
+            const payload = toolBody(response);
+            this.deps.host.windowScope.observeSelectedScope?.(payload.selection);
+            this.state = projectSearch(payload, indexes, missing, this.state); this.send();
         } catch (error) {
             if (generation !== this.generation || this.disposed) return;
             this.error(error instanceof Error ? error.message : String(error));
@@ -111,6 +128,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const unique = [...new Map(missing.map(row => [path.resolve(row.root), row])).values()];
         const sets = [...new Set(indexes.flatMap(index => choices?.indexSets?.[index.id] ?? []))].slice(0, MAX_SELECTION);
         if (indexes.length && !sets.length) throw new Error('The indexed workspace roots are not in a readable index set. Choose an index set in AIRK Indexing.');
+        this.selectedSets = new Map(indexes.map(index => [index.id, choices?.indexSets?.[index.id] ?? []]));
         return { indexes, sets, missing: unique };
     }
 
@@ -139,20 +157,233 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (message.type === 'ready') { this.send(); return; }
         if (message.type === 'search') { await this.search(message.query); return; }
         if (message.type === 'open') { await this.openResult(message.id); return; }
-        if (message.type === 'context' || message.type === 'pin') { this.state = toggle(this.state, message.type === 'context' ? 'context' : 'pinned', message.id); this.send(); return; }
+        if (message.type === 'context' || message.type === 'pin') { await this.contextResult(message.id, message.type === 'pin'); return; }
         if (message.type === 'index') {
             const missing = this.state.missing.find(item => item.root === message.root);
             if (!missing) throw new Error('Choose Index this folder from the current missing-index list.');
             await (this.deps.openIndexing ? this.deps.openIndexing(missing.root) : vscode.commands.executeCommand('airk.explorer.open', 'indexing/library'));
             this.state = withQuery(this.state, this.state.query); this.send();
+            return;
         }
+        if (message.type === 'composer.prompt') {
+            this.composer({ prompt: message.text }); return;
+        }
+        if (message.type === 'composer.skill') {
+            this.composer({ skillName: message.name, skillText: message.text }); return;
+        }
+        if (message.type === 'composer.context') {
+            this.composer({ contextEnabled: message.enabled }); return;
+        }
+        if (message.type === 'composer.budget') {
+            this.composer({ attachmentBudgetBytes: message.bytes }); return;
+        }
+        if (message.type === 'composer.client') {
+            if (this.state.composer.clients.some(client => client.id === message.id)) this.composer({ selectedClient: message.id }); return;
+        }
+        if (message.type === 'composer.ask') {
+            this.composer({ askBeforeEditing: message.enabled }); return;
+        }
+        if (message.type === 'composer.history') {
+            if (message.index >= this.state.composer.history.length) throw new Error('The selected history item is no longer current.');
+            this.composer({ history: this.state.composer.history.map((item, index) => index === message.index ? { ...item, kept: message.kept } : item) }); return;
+        }
+        if (message.type === 'composer.item') {
+            const items = editItem(this.state.composer, message.id, message.action, { text: message.text, start: message.start, end: message.end }).items;
+            this.state = { ...this.state, context: items.filter(item => !item.removed).map(item => item.id), pinned: items.filter(item => item.pinned).map(item => item.id) };
+            this.composer({ items }); return;
+        }
+        if (message.type === 'composer.preview') { await this.preparePreview(); return; }
+        if (message.type === 'composer.propose') {
+            if (!includedContextItems(this.state.composer).length) { this.composer({ previewError: 'Preview and include context before proposing options.' }); return; }
+            const query = this.state.query || 'the selected evidence';
+            this.composer({ prompt: `Propose options for ${query}. Use only the selected context.` }); return;
+        }
+        if (message.type === 'composer.useDraft') {
+            const labels = includedContextItems(this.state.composer).map(item => `${item.origin.source_relative_path}:${item.lines?.first ?? 1}`);
+            if (!labels.length) { this.composer({ previewError: 'Preview and include context before using it in a draft.' }); return; }
+            this.composer({ prompt: `Use the selected evidence in a draft for: ${labels.join(', ')}` }); return;
+        }
+        if (message.type === 'composer.send') { await this.sendTurn(); return; }
+        if (message.type === 'composer.stop') { await this.stopTurn(); return; }
+    }
+
+    private composer(change: Partial<ComposerState>): void {
+        this.cancelPreview();
+        this.state = { ...this.state, composer: { ...this.state.composer, ...change, revision: this.state.composer.revision + 1, preview: undefined, previewError: undefined } };
+        this.send();
+    }
+    private async contextResult(id: string, pin: boolean): Promise<void> {
+        const result = this.state.results.find(item => item.id === id);
+        if (!result) throw new Error('The selected result is no longer current.');
+        let item = this.state.composer.items.find(value => value.id === id);
+        if (!item) {
+            const observed = await this.readContextText(result);
+            item = { id, nativeId: randomBytes(16).toString('hex'), resultGeneration: result.generation, resultIndexId: result.indexId, resultPublication: result.origin.publication.token, label: result.name, origin: result.origin,
+                lines: { first: result.startLine, last: result.endLine }, originalText: observed.text,
+                text: observed.text, edit: 'original', removed: false, pinned: pin, truncated: observed.truncated || result.truncated, revision: result.origin.publication.token };
+        } else {
+            item = pin ? { ...item, pinned: !item.pinned, removed: false } : { ...item, removed: !item.removed };
+        }
+        const currentResult = this.state.results.find(value => value.id === id);
+        if (!currentResult || currentResult.generation !== result.generation || currentResult.origin.publication.token !== result.origin.publication.token) throw new Error('The originating selection changed. Add the current result again.');
+        const items = [...this.state.composer.items.filter(value => value.id !== id), item];
+        const context = items.filter(value => !value.removed).map(value => value.id);
+        const pinned = items.filter(value => value.pinned).map(value => value.id);
+        this.composer({ items, preview: undefined, previewError: undefined });
+        this.state = { ...this.state, context, pinned };
+        this.send();
+    }
+    private async readContextText(result: SearchState['results'][number]): Promise<{ text: string; truncated: boolean }> {
+        const generation = result.generation, sets = this.selectedSets.get(result.indexId) ?? [];
+        if (generation !== this.state.generation || !sets.length) throw new Error('The originating selection is no longer current.');
+        const transport = new AirkctlToolSession(this.deps.session, { open: { indexes: [result.indexId], sets: [] } });
+        try {
+            const response = await transport.request('tools/call', { name: 'airk_read_file', arguments: {
+                path: result.relative, start_line: result.startLine, end_line: result.endLine, max_bytes: 8192,
+                ...originArgs(result.origin), response_mode: 'full',
+            } }, 30_000);
+            if (generation !== this.state.generation || !this.state.results.some(item => item.id === result.id && item.origin.publication.token === result.origin.publication.token)) throw new Error('A newer search replaced this result.');
+            const payload = toolBody(response);
+            const members = Array.isArray(payload.members) ? payload.members.map(record) : [];
+            if (members.length && (members.length !== 1 || members[0].index_id !== result.indexId)) throw new Error('AIRK returned crossed combined member identities for this exact source read.');
+            const memberResult = members.length ? record(members[0].result) : payload;
+            const structured = record(memberResult.structuredContent);
+            const nested = Object.keys(structured).length ? structured : memberResult;
+            const hit = Array.isArray(nested.hits) ? nested.hits[0] : undefined;
+            if (!hit || typeof hit !== 'object' || typeof (hit as Record<string, unknown>).text !== 'string') throw new Error('AIRK returned no exact source excerpt for this result.');
+            const row = hit as Record<string, unknown>;
+            const citation = record(row.citation);
+            if (citation.path !== undefined && citation.path !== result.relative) throw new Error('AIRK returned a different source for this citation.');
+            if (citation.publication !== undefined && citation.publication !== result.origin.publication.token) throw new Error('AIRK returned a different indexed revision for this citation.');
+            return { text: String(row.text), truncated: row.truncated === true };
+        } finally { transport.close(); }
+    }
+    private async preparePreview(): Promise<void> {
+        const captured = ++this.previewGeneration;
+        this.state = { ...this.state, composer: { ...this.state.composer, preview: undefined, previewError: undefined } };
+        this.send();
+        try {
+            this.workingDirectory();
+            let composer = this.state.composer;
+            if (!composer.clients.length) {
+                const clients = await this.nativePort().clients();
+                composer = { ...composer, clients: [...clients], selectedClient: clients.some(client => client.id === composer.selectedClient) ? composer.selectedClient : clients.find(client => client.capabilitiesVerified)?.id ?? clients[0]?.id ?? '' };
+                if (captured !== this.previewGeneration) return;
+                this.state = { ...this.state, composer };
+                this.send();
+            }
+            const revision = composer.revision, scope = this.selectedScope();
+            if (!scope) throw new Error('The native selected-scope observation is unavailable. Search the current scope again before Preview.');
+            const draft = draftFor(composer, scope);
+            const result = nativePreview(await this.nativePort().prepare(draft, revision));
+            if (captured !== this.previewGeneration || revision !== this.state.composer.revision || this.state.composer.selectedClient !== composer.selectedClient
+                || this.state.composer.askBeforeEditing !== composer.askBeforeEditing) return;
+            if (result.request) {
+                const actual = previewBytes(result), disclosed = receiptAttachmentBytes(result);
+                if (disclosed !== actual) throw new Error(`Native preview receipt reports ${disclosed ?? 'unknown'} attachment bytes, not ${actual}.`);
+            }
+            const bound = { ...result, scope: structuredClone(scope), draftRevision: revision, clientId: composer.selectedClient,
+                askBeforeEditing: composer.askBeforeEditing, draftDigest: this.digestDraft(composer, scope) };
+            if (captured !== this.previewGeneration || revision !== this.state.composer.revision) return;
+            this.state = { ...this.state, composer: { ...this.state.composer, preview: bound, consumedPacketId: undefined, previewError: undefined } };
+            this.send();
+        } catch (error) {
+            if (captured !== this.previewGeneration || this.disposed) return;
+            this.state = { ...this.state, composer: { ...this.state.composer, preview: undefined, previewError: error instanceof Error ? error.message : String(error) } };
+            this.send();
+        }
+    }
+    private async sendTurn(): Promise<void> {
+        if (this.state.composer.sending) throw new Error('A Send is already claiming the current preview.');
+        this.workingDirectory();
+        const preview = this.state.composer.preview, client = this.state.composer.clients.find(item => item.id === this.state.composer.selectedClient);
+        if (!preview?.request || preview.blocked) throw new Error(preview?.blocked ? `Send is blocked: ${preview.blocked.reason}.` : 'Preview and freeze the native packet before Send.');
+        if (!client) throw new Error('Choose a verified client before Send.');
+        if (!client.capabilitiesVerified) throw new Error('The selected client capabilities are not verified.');
+        const editMode = this.state.composer.askBeforeEditing ? 'ask_before_editing' : 'automatic';
+        if (!client.editModes.includes(editMode) || editMode === 'ask_before_editing' && !client.permissionRelay) throw new Error(`The selected client does not support ${this.state.composer.askBeforeEditing ? 'Ask before editing with a verified permission relay' : 'automatic edit mode'}.`);
+        if (previewBytes(preview) !== receiptAttachmentBytes(preview)
+            || createHash('sha256').update(preview.request.attachment_utf8, 'utf8').digest('hex') !== preview.request.packet_sha256) throw new Error('The native preview bytes or digest and receipt differ. Send is refused.');
+        const scope = this.selectedScope();
+        if (!scope || !preview.scope || JSON.stringify(scope) !== JSON.stringify(preview.scope)) throw new Error('The native Workbench scope changed after preview. Search and Preview again before Send.');
+        if (preview.draftRevision !== this.state.composer.revision || preview.clientId !== client.id || preview.askBeforeEditing !== this.state.composer.askBeforeEditing
+            || preview.draftDigest !== this.digestDraft(this.state.composer, scope)) throw new Error('The approved preview is stale. Preview again before Send.');
+        this.validatePreview(preview, client, editMode, scope);
+        if (this.state.composer.consumedPacketId === preview.request.packet_id) throw new Error('That preview was already consumed. Preview again before Send.');
+        const submission = { preview, client, askBeforeEditing: this.state.composer.askBeforeEditing };
+        this.state = { ...this.state, composer: { ...this.state.composer, sending: true, submission,
+            preview: undefined, consumedPacketId: preview.request.packet_id, previewError: undefined } };
+        this.send();
+        try {
+            const turn = await this.nativePort().send(submission.preview, submission.client, submission.askBeforeEditing, scope);
+            if (this.state.composer.submission !== submission) throw new Error('The active Send attempt changed before its receipt.');
+            const receipt = turn.receipt;
+            const binding = preview.binding;
+            if (receipt.adapter_id !== (binding?.adapter_id ?? client.id) || receipt.adapter_version !== (binding?.adapter_version ?? client.version) || receipt.executable !== (binding?.executable ?? client.executable)
+                || receipt.destination !== (binding?.destination ?? client.destination) || receipt.effective_edit_mode !== editMode
+                || receipt.intended_write_folder !== (binding?.intended_write_folder ?? client.workingDirectory) || receipt.packet_id !== preview.request.packet_id
+                || receipt.packet_sha256 !== preview.request.packet_sha256 || receipt.read_scope_id !== preview.request.read_scope_id)
+                throw new Error('The Workbench admission receipt differs from the approved packet/client binding.');
+            this.state = { ...this.state, composer: { ...this.state.composer, sending: false, turn } }; this.send();
+        } catch (error) {
+            this.state = { ...this.state, composer: { ...this.state.composer, sending: false, previewError: error instanceof Error ? error.message : String(error), submission } }; this.send();
+        }
+    }
+    private async stopTurn(): Promise<void> {
+        const turn = this.state.composer.turn;
+        if (!turn && !this.state.composer.submission) throw new Error('There is no active turn to stop or reconcile.');
+        const stopped = await this.nativePort().stop(turn);
+        this.state = { ...this.state, composer: { ...this.state.composer, turn: stopped, sending: false } }; this.send();
     }
     private error(message: string): void {
         this.state = { ...this.state, busy: false, initialized: true, error: message }; this.send();
     }
     private send(): void { void this.panel?.webview.postMessage({ type: 'state', state: this.state }); }
     private cancelRead(): void { this.activeTransport?.close(); this.activeTransport = undefined; }
-    dispose(): void { if (this.disposed) return; this.disposed = true; this.generation++; this.cancelRead(); for (const listener of this.listeners.splice(0)) listener.dispose(); this.panel?.dispose(); this.panel = undefined; }
+    private cancelPreview(): void { this.previewGeneration++; }
+    private digestDraft(composer: ComposerState, scope: import('../generated/i2').SelectedScopeObservation): string {
+        const bytes = new TextEncoder().encode(JSON.stringify(draftFor(composer, scope)));
+        return createHash('sha256').update(bytes).digest('hex');
+    }
+    private validatePreview(preview: NonNullable<ComposerState['preview']>, client: import('./contracts').ComposerClient, editMode: 'automatic' | 'ask_before_editing' | 'read_only', scope: import('../generated/i2').SelectedScopeObservation): void {
+        const request = preview.request!, receipt = record(preview.receipt);
+        const composer = this.state.composer, draft = draftFor(composer, scope);
+        if (request.destination !== client.destination || request.prompt !== draft.prompt
+            || request.attachment_budget_bytes !== draft.attachmentBudgetBytes || request.context_enabled !== draft.contextEnabled
+            || receipt.destination !== request.destination || receipt.packet_id !== request.packet_id || receipt.packet_sha256 !== request.packet_sha256
+            || receipt.attachment_bytes !== previewBytes(preview)) throw new Error('The native preview bindings or receipt differ from the approved draft. Send is refused.');
+        if (receipt.context_enabled !== request.context_enabled || receipt.attachment_budget_bytes !== request.attachment_budget_bytes) throw new Error('The native receipt context capture differs from the approved preview.');
+        if (preview.binding && (preview.binding.adapter_id !== client.id || preview.binding.adapter_version !== client.version
+            || preview.binding.destination !== client.destination || preview.binding.executable !== client.executable
+            || preview.binding.effective_edit_mode !== editMode || preview.binding.turn_kind !== 'work'
+            || JSON.stringify(preview.binding.history) !== JSON.stringify({ kind: 'fresh' }))) throw new Error('The native preview binding differs from the selected client, scope or mode.');
+        const history = draft.history.filter(item => item.kept).map(({ role, text }) => ({ role, text }));
+        if (JSON.stringify(request.history) !== JSON.stringify(history)) throw new Error('The native history differs from the approved preview.');
+        if (draft.skill ? request.skill?.name !== draft.skill.name || request.skill?.text !== draft.skill.text : request.skill !== null) throw new Error('The native skill differs from the approved preview.');
+        if (editMode === 'ask_before_editing' && !client.editModes.includes('ask_before_editing')) throw new Error('Ask before editing requires a verified permission relay.');
+    }
+    private combinedScopeArguments(): { project_ids: string[]; index_ids: string[]; member_availability: 'report' } {
+        const retry = record(this.deps.host.windowScope.retryScope()), selection = record(retry.window_scope_selection);
+        if (!Array.isArray(selection.project_ids) || !selection.project_ids.every(value => typeof value === 'string')
+            || !Array.isArray(selection.index_ids) || !selection.index_ids.every(value => typeof value === 'string'))
+            throw new Error('The live WindowScope selection is unavailable. Choose a search scope before searching.');
+        return { project_ids: [...selection.project_ids], index_ids: [...selection.index_ids], member_availability: 'report' };
+    }
+    private workingDirectory(): string {
+        const folder = (vscode.workspace.workspaceFolders ?? []).find(item => item.uri.scheme === 'file');
+        if (!folder) throw new Error('Open a local workspace folder before Preview or Send.');
+        return folder.uri.fsPath;
+    }
+    private nativePort(): WorkbenchNativePort {
+        if (this.native) return this.native;
+        const image = () => this.deps.session.verifiedImage();
+        return this.native = new WorkbenchOwnerClient(image, () => this.workingDirectory());
+    }
+    private selectedScope(): import('../generated/i2').SelectedScopeObservation | undefined {
+        return this.deps.host.windowScope.selectedScopeObservation();
+    }
+    private closeNative(): void { this.native?.close?.(); this.native = this.deps.native; }
+    dispose(): void { if (this.disposed) return; this.disposed = true; this.generation++; this.cancelRead(); this.closeNative(); for (const listener of this.listeners.splice(0)) listener.dispose(); this.panel?.dispose(); this.panel = undefined; }
 }
 
 const WORKBENCH2_VIEW_TYPE_CONST = 'airk.workbench2';

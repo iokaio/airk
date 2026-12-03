@@ -38,6 +38,10 @@ export function isCatalogId(prefix: CatalogPrefix, value: string): boolean {
   return value.startsWith(prefix) && HEX32.test(value.slice(prefix.length));
 }
 
+export function projectId(value: unknown): value is string {
+  return typeof value === 'string' && isCatalogId('prj_', value);
+}
+
 /** A fresh `prj_` id; the CLI allocates CreateProject ids on the client too. */
 export function newProjectId(): string {
   const bytes = new Uint8Array(16);

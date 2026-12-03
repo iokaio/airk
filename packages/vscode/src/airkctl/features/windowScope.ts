@@ -23,7 +23,7 @@
 //! cleared is never overridden. Picking indexes alone reads them through every
 //! index set that holds them.
 import { createHash } from 'node:crypto';
-import type { SessionOutcome, WindowSelection } from '../../generated/i2';
+import type { SelectedScopeObservation, SessionOutcome, WindowSelection } from '../../generated/i2';
 import { catalogHex, catalogId, catalogItems, catalogObject, catalogRevision, type CatalogObject } from '../../indexingCatalog';
 import type { LaunchSpec } from '../../model';
 import type { ReadRouteView, SearchScopeSummary } from '../../explorerContracts';
@@ -177,6 +177,7 @@ export class WindowScope {
     private stale = false;
     private reads = 0;
     private restoring?: Promise<void>;
+    private observedSelection?: SelectedScopeObservation;
     private route?: ReadRouteView;
     private resolving?: { binding: string; work: Promise<void> };
     /** The latest automatic resolution; an older one never grants (U103). */
@@ -230,6 +231,23 @@ export class WindowScope {
     }
     /** Identity of the granted scope (changes reset evidence); undefined without one. */
     identity(): string | undefined { return this.active ? JSON.stringify([this.current!.scopeIdentity, this.current!.selection]) : undefined; }
+    /** Exact native combined-read observation captured from a current scoped result. */
+    selectedScopeObservation(): SelectedScopeObservation | undefined {
+        const current = this.active && !this.stale ? this.current : undefined;
+        return current ? structuredClone(this.observedSelection) : undefined;
+    }
+    /** Admit only a native result for the exact current W4 selection; no TS reconstruction is allowed. */
+    observeSelectedScope(value: unknown): void {
+        if (!this.active || !value || typeof value !== 'object' || Array.isArray(value)) return;
+        const observed = value as SelectedScopeObservation, current = this.current!;
+        if (!Array.isArray(observed.index_ids) || !Array.isArray(observed.project_ids)
+            || observed.selection?.owner !== 'window' || observed.selection.scope_identity !== current.scopeIdentity
+            || observed.selection.catalog_revision !== current.catalogRevision
+            || JSON.stringify([...observed.index_ids].sort()) !== JSON.stringify([...current.selection.index_ids].sort())
+            || JSON.stringify([...observed.project_ids].sort()) !== JSON.stringify([...current.selection.project_ids].sort())
+            || observed.member_availability !== 'report' || typeof observed.identity !== 'string' || !/^[0-9a-f]{64}$/.test(observed.identity)) return;
+        this.observedSelection = structuredClone(observed);
+    }
     /** Public immutable epoch for retry validation; never the service's lease or nonce. */
     retryScope():unknown {
         const current=this.active&&!this.stale?this.current:undefined;
@@ -413,7 +431,7 @@ export class WindowScope {
             if (outcome.status === 'refused') { throw new WindowScopeError(outcome.code, refusalMessage(outcome.code)); }
             if (outcome.status !== 'scope_released') { throw new WindowScopeError('session_invalid_response', 'The AIRK session answered the release unexpectedly.'); }
         }
-        this.current = undefined; this.stale = false;
+        this.current = undefined; this.observedSelection = undefined; this.stale = false;
         if (user) {
             await this.store.update(WINDOW_SCOPE_KEY, undefined);
             await this.store.update(WINDOW_SCOPE_CLEARED_KEY, true);
@@ -640,7 +658,7 @@ export class WindowScope {
         this.defaultTicket++;
         const observed = !!this.current || this.stale || !!this.resolving;
         this.resolving = undefined; this.routeBinding = undefined;
-        this.current = undefined; this.stale = false;
+        this.current = undefined; this.observedSelection = undefined; this.stale = false;
         if (observed) { this.route = { state: 'checking' }; this.changed(); }
     }
 
@@ -683,6 +701,7 @@ export class WindowScope {
             label: options.label, explicit: options.chosenIndexIds.length > 0,
             chosenIndexIds: [...options.chosenIndexIds], chosenProjectIds: [...options.chosenProjectIds], ...(options.auto ? { auto: options.auto } : {}),
             agent: { index_ids: [...options.agent.index_ids], project_ids: [...options.agent.project_ids] } };
+        this.observedSelection = undefined;
         this.stale = false;
         // An automatic scope is derived again from the catalog; only the user's choice is remembered.
         if (options.remember && !options.auto) {

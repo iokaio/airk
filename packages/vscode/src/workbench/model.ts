@@ -1,8 +1,97 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { AgentEvidence } from '../generated/i2';
-import { generatedEvidence, indexedRelativePath, type IndexedRoot, type MissingRoot, type SearchLocation, type SearchState } from './contracts';
+import type { AgentEvidence, SelectedScopeObservation, TurnRequest, WorkbenchTurnSnapshot } from '../generated/i2';
+import { generatedEvidence, indexedRelativePath, type ComposerClient, type ComposerState, type ContextDraft, type DraftHistory, type IndexedRoot, type MissingRoot, type PreviewProjection, type SearchLocation, type SearchState } from './contracts';
 
 const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+const stringValue = (value: unknown): string | undefined => typeof value === 'string' ? value : undefined;
+const nonnegative = (value: unknown): number | undefined => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+const stringList = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+
+/** Production requests cross this owner port. Packet bytes and receipts remain native values. */
+export interface WorkbenchNativePort {
+    clients(): Promise<readonly ComposerClient[]>;
+    prepare(draft: ComposerDraft, previewedRevision: unknown): Promise<unknown>;
+    send(preview: PreviewProjection, client: ComposerClient, askBeforeEditing: boolean, scope: SelectedScopeObservation): Promise<WorkbenchTurnSnapshot>;
+    stop(turn?: WorkbenchTurnSnapshot): Promise<WorkbenchTurnSnapshot>;
+    close?(): void;
+}
+export interface ComposerDraft {
+    readonly prompt: string;
+    readonly skill: { readonly name: string; readonly text: string } | null;
+    readonly history: readonly DraftHistory[];
+    readonly contextEnabled: boolean;
+    readonly attachmentBudgetBytes: number;
+    readonly items: readonly ContextDraft[];
+    readonly client: ComposerClient | undefined;
+    readonly askBeforeEditing: boolean;
+    readonly scope: SelectedScopeObservation;
+}
+function turnRequest(value: unknown): TurnRequest | undefined {
+    const request = object(value);
+    if (request.schema !== 'airk.workbench.turn-request/1' || !stringValue(request.packet_id) || !stringValue(request.read_scope_id)
+        || stringValue(request.destination) === undefined || stringValue(request.prompt) === undefined || !Array.isArray(request.history) || request.skill !== null && !Object.keys(object(request.skill)).length
+        || typeof request.context_enabled !== 'boolean' || nonnegative(request.attachment_budget_bytes) === undefined
+        || typeof request.attachment_utf8 !== 'string' || !stringValue(request.packet_sha256)) return undefined;
+    return request as unknown as TurnRequest;
+}
+/** Validate only the UI-facing native envelope; the exact TurnRequest remains the generated I2 owner type. */
+export function nativePreview(value: unknown): PreviewProjection {
+    const envelope = object(value);
+    const result = envelope.result === undefined ? envelope : object(envelope.result), outcome = object(result.outcome);
+    const binding = envelope.binding === undefined ? undefined : object(envelope.binding);
+    if (envelope.binding !== undefined && !Object.keys(binding!).length) throw new Error('Native Workbench preparation returned an invalid admission binding.');
+    if (outcome.status === 'ready') {
+        const request = turnRequest(outcome.request), receipt = object(outcome.receipt);
+        if (!request) throw new Error(`Native Workbench preparation returned an invalid frozen request: ${JSON.stringify(outcome.request)}`);
+        if (!Object.keys(receipt).length) throw new Error('Native Workbench preparation omitted its receipt.');
+        return { request, receipt, ...(binding ? { binding: binding as unknown as import('../generated/i2').WorkbenchAdmissionBinding } : {}) };
+    }
+    const reason = stringValue(outcome.reason);
+    if (outcome.status === 'blocked' && reason) {
+        const required = nonnegative(outcome.required_bytes), budget = nonnegative(outcome.attachment_budget_bytes);
+        return { receipt: outcome, blocked: { reason, pinIds: stringList(outcome.pin_ids), ...(required !== undefined ? { requiredBytes: required } : {}), ...(budget !== undefined ? { budget } : {}) } };
+    }
+    throw new Error('Native Workbench preparation returned an invalid or unknown outcome.');
+}
+export function previewBytes(preview: PreviewProjection): number { return preview.request ? new TextEncoder().encode(preview.request.attachment_utf8).length : 0; }
+export function receiptAttachmentBytes(preview: PreviewProjection): number | undefined { return nonnegative(object(preview.receipt).attachment_bytes); }
+export function draftFor(state: ComposerState, scope: SelectedScopeObservation, clients = state.clients): ComposerDraft {
+    return { prompt: state.prompt, skill: state.skillName || state.skillText ? { name: state.skillName, text: state.skillText } : null,
+        history: state.history, contextEnabled: state.contextEnabled, attachmentBudgetBytes: state.attachmentBudgetBytes,
+        items: state.items, client: clients.find(client => client.id === state.selectedClient), askBeforeEditing: state.askBeforeEditing, scope };
+}
+export function initialComposer(): ComposerState {
+    return { revision: 0, prompt: '', skillName: '', skillText: '', history: [], contextEnabled: true, attachmentBudgetBytes: 4096,
+        askBeforeEditing: false, items: [], clients: [], selectedClient: '', sending: false };
+}
+export function includedContextItems(state: ComposerState): ContextDraft[] {
+    const preview = state.preview, request = preview?.request, receipt = object(preview?.receipt);
+    if (!state.contextEnabled || !request || preview?.blocked || !Array.isArray(receipt.included_item_ids)) return [];
+    const included = new Set(receipt.included_item_ids.filter((id): id is string => typeof id === 'string'));
+    return state.items.filter(item => !item.removed && included.has(item.nativeId));
+}
+function utf8Trim(text: string, start: number, end: number): string | undefined {
+    const bytes = new TextEncoder().encode(text);
+    if (start < 0 || end <= start || end > bytes.length) return undefined;
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(start, end)); }
+    catch { return undefined; }
+}
+export function editItem(state: ComposerState, id: string, action: 'remove' | 'restore' | 'trim' | 'edit' | 'pin', input: { text?: string; start?: number; end?: number } = {}): ComposerState {
+    const items = state.items.map(item => {
+        if (item.id !== id) return item;
+        switch (action) {
+            case 'remove': return { ...item, removed: true };
+            case 'restore': return { ...item, removed: false };
+            case 'pin': return { ...item, pinned: !item.pinned };
+            case 'edit': return typeof input.text === 'string' ? { ...item, text: input.text, edit: 'edited' as const } : item;
+            case 'trim': {
+                const text = typeof input.start === 'number' && typeof input.end === 'number' ? utf8Trim(item.originalText, input.start, input.end) : undefined;
+                return text !== undefined ? { ...item, text, edit: 'trimmed' as const, trimStart: input.start, trimEnd: input.end } : item;
+            }
+        }
+    });
+    return { ...state, items, preview: undefined, previewError: undefined };
+}
 export function resolvePointer(value: unknown, pointer: string): unknown {
     if (!pointer.startsWith('/')) return undefined;
     let current: unknown = value;
@@ -16,12 +105,20 @@ export function resolvePointer(value: unknown, pointer: string): unknown {
 }
 const text = (value: unknown, fallback: string, maximum = 4096): string => typeof value === 'string' && value ? value.slice(0, maximum) : fallback;
 const line = (value: unknown, fallback: number): number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : fallback;
-const id = (index: string, member: number, location: number): string => `${index.slice(-12)}-${member}-${location}`;
+const id = (generation: number, index: string, member: number, location: number): string => `${generation}-${index.slice(-12)}-${member}-${location}`;
+const publicationMembers = (payload: Record<string, unknown>): Record<string, unknown>[] => {
+    const vector = object(payload.publication_vector);
+    return Array.isArray(vector.members) ? vector.members.map(object) : [];
+};
 
 export function projectSearch(payload: Record<string, unknown>, indexes: readonly IndexedRoot[], missing: readonly MissingRoot[], prior?: SearchState): SearchState {
     const evidence = generatedEvidence(payload.agent_evidence), byId = new Map(indexes.map(index => [index.id, index]));
+    const generation = prior?.generation ?? 0;
+    const scopeValue = object(payload.selection);
+    const scope = scopeValue.selection && scopeValue.identity && Array.isArray(scopeValue.index_ids) && Array.isArray(scopeValue.project_ids)
+        ? scopeValue as unknown as SelectedScopeObservation : undefined;
     if (!evidence) {
-        return { query: prior?.query ?? '', busy: false, initialized: true, error: 'AIRK returned no versioned combined agent evidence.', results: [], coverage: [], partial: true, missing, roots: indexes, context: prior?.context ?? [], pinned: prior?.pinned ?? [] };
+        return { generation, query: prior?.query ?? '', busy: false, initialized: true, error: 'AIRK returned no versioned combined agent evidence.', results: [], coverage: [], partial: true, missing, roots: indexes, context: prior?.context ?? [], pinned: prior?.pinned ?? [], composer: prior?.composer ?? initialComposer(), ...(scope ? { scope } : {}) };
     }
     const coverage = evidence.members.map(member => ({ indexId: member.index_id, name: byId.get(member.index_id)?.name ?? member.index_id, coverage: member.coverage, reasons: member.reasons }));
     const results: SearchLocation[] = [];
@@ -32,20 +129,26 @@ export function projectSearch(payload: Record<string, unknown>, indexes: readonl
             const native = object(resolvePointer(payload, location.result_pointer));
             const relative = indexedRelativePath(native.path);
             if (!relative) continue;
+            const publication = object(publicationMembers(payload)[location.origin.publication_ref.member]?.publication);
+            if (!publication.collection || typeof publication.collection !== 'string') continue;
             const indexed = location.indexed_range;
             const name = text(native.name, relative);
             const start = line(native.line, indexed.start), end = line(object(native.range).end, indexed.end);
-            results.push({ id: id(member.index_id, memberIndex, locationIndex), indexId: member.index_id, indexName: index.name, root: index.root, relative,
-                startLine: start, endLine: end, name, role: text(native.role, 'evidence', 128), text: text(native.why, text(native.signature, ''), 1024), sourceState: location.source_state, coverage: member.coverage });
+            results.push({ id: id(generation, member.index_id, memberIndex, locationIndex), generation, indexId: member.index_id, indexName: index.name, root: index.root, relative,
+                startLine: start, endLine: end, name, role: text(native.role, 'evidence', 128), text: text(native.why, text(native.signature, ''), 1024), sourceState: location.source_state, coverage: member.coverage,
+                truncated: native.truncated === true,
+                origin: { index_id: member.index_id, source_root_id: location.origin.source_root_id, project_ids: [...location.origin.project_ids], source_relative_path: relative,
+                    publication: publication as SearchLocation['origin']['publication'] } });
         }
     }
     const query = text(object(object(payload.request)).query, prior?.query ?? '');
-    return { query, busy: false, initialized: true, results, coverage, partial: payload.partial === true
+    return { generation, query, busy: false, initialized: true, results, coverage, partial: payload.partial === true
         || evidence.continuation.state !== 'complete' || coverage.some(row => row.coverage !== 'complete'), missing, roots: indexes,
-        context: prior?.context.filter(item => results.some(result => result.id === item)) ?? [], pinned: prior?.pinned.filter(item => results.some(result => result.id === item)) ?? [] };
+        context: prior?.context.filter(item => results.some(result => result.id === item)) ?? [], pinned: prior?.pinned.filter(item => results.some(result => result.id === item)) ?? [],
+        composer: prior?.composer ?? initialComposer(), ...(scope ? { scope } : {}) };
 }
 export function initialState(): SearchState {
-    return { query: '', busy: false, initialized: false, results: [], coverage: [], partial: false, missing: [], roots: [], context: [], pinned: [] };
+    return { generation: 0, query: '', busy: false, initialized: false, results: [], coverage: [], partial: false, missing: [], roots: [], context: [], pinned: [], composer: initialComposer() };
 }
 export function withQuery(state: SearchState, query: string, busy = false): SearchState { return { ...state, query, busy, error: undefined }; }
 export function toggle(state: SearchState, target: 'context' | 'pinned', id: string): SearchState {

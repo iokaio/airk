@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Browser bookmarks use only catalog and durable record identities.
+import { projectId } from './operations';
+
 export const MANAGE_VIEWS = [
   'overview', 'index-library', 'activity', 'agents', 'agent-settings',
   'storage', 'recovery', 'service', 'logs', 'usage', 'search', 'help',
@@ -11,8 +13,7 @@ export type BrowserRoute =
   | { space: string; area: 'workbench'; view: 'compose' | 'records'; record?: string };
 
 export const PICKER = '/admin/spaces/service/manage/index-library';
-export const projectId = (value: unknown): value is string =>
-  typeof value === 'string' && /^prj_[0-9a-f]{32}$/.test(value);
+export { projectId };
 export const recordId = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{32}$/.test(value) && value !== '0'.repeat(32);
 

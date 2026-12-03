@@ -44,7 +44,7 @@ MODULES = ("extension.js", "extensionUpdateLoader.js", "uninstallHook.js", "serv
            "privateDirectory.js", "mcpStdioSession.js", "nativeMessageLimits.js", "sourceVerification.js", "publications.js",
            "agentConfig.js", "agentConfigHealth.js", "agentMigration.js", "agentReconnect.js", "agentToml.js",
            "unifiedAgentConfig.js",
-           "airkctl/index.js", "airkctl/install.js", "airkctl/runner.js", "airkctl/session.js", "airkctl/adminChunks.js",
+           "airkctl/index.js", "airkctl/install.js", "airkctl/runner.js", "airkctl/session.js", "airkctl/adminChunks.js", "airkctl/workbenchOwner.js",
            "airkctl/signingIdentity.js", "airkctl/states.js", "airkctl/tools.js", "airkctl/verify.js",
            "airkctl/version.js", "airkctl/agents/index.js", "airkctl/agents/jsonc.js",
            "airkctl/bootstrap/controller.js", "airkctl/bootstrap/release.js", "airkctl/bootstrap/system.js", "airkctl/bootstrap/provenance.js",

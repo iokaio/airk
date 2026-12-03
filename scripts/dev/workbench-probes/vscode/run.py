@@ -116,9 +116,26 @@ def editor_test(root, editor, run, airkctl, control, indexes, report, environmen
         'publisher': 'local-test', 'version': '0.0.1', 'engines': {'vscode': '^1.140.0'},
         'main': './extension.js'}), encoding='utf-8')
     (driver / 'extension.js').write_text('exports.activate=()=>{};\n', encoding='utf-8')
+    (driver / 'fake-client.cjs').write_text(
+        "const crypto=require('node:crypto');let chunks=[];"
+        "process.stdin.on('data',chunk=>chunks.push(chunk));"
+        "process.stdin.on('end',()=>{const bytes=Buffer.concat(chunks);"
+        "process.stdout.write(JSON.stringify({bytes:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex')}));});\n",
+        encoding='utf-8')
     result_file = run / 'editor-result.json'
+    native_claim = json.loads((ROOT / 'fixtures/split/i2/workbench_lifecycle/native-admission-claim.json')
+                              .read_text(encoding='utf-8'))['transfers'][0]['claim']
+    packet = native_claim['packet']
+    native_result = {'schema': 'airk.workbench.turn-result/1', 'outcome': {'status': 'ready', 'request': packet,
+        'receipt': {'packet_id': packet['packet_id'], 'draft_revision': '00000000000000000000000000000058',
+                    'destination': packet['destination'], 'packet_sha256': packet['packet_sha256'],
+                    'attachment_bytes': len(packet['attachment_utf8'].encode('utf-8')),
+                    'attachment_budget_bytes': packet['attachment_budget_bytes'],
+                    'context_enabled': packet['context_enabled'],
+                    'included_item_ids': ['00000000000000000000000000000001'], 'omissions': []}}}
     request = {'airkctl': str(airkctl.resolve()), 'airkctl_sha256': sha256(airkctl), 'control': str(control.resolve()),
-               'indexes': indexes, 'report': str(result_file.resolve())}
+               'indexes': indexes, 'native_result': native_result, 'binding': native_claim['binding'],
+               'fake_client': str((driver / 'fake-client.cjs').resolve()), 'report': str(result_file.resolve())}
     request_file = run / 'request.json'
     request_file.write_text(json.dumps(request, indent=2) + '\n', encoding='utf-8')
     test = f'''const fs=require('node:fs/promises'),crypto=require('node:crypto'),path=require('node:path');
@@ -132,8 +149,20 @@ exports.run=async()=>{{
  const session=new AirkctlSession({{clientVersion:'1.8.213',label:'Workbench VS Code integrated probe',launch:(image,label)=>spawn(image.path,['--service-runtime-dir',request.control,'session','--owner-watch',...(label?['--label',label]:[])],{{cwd:path.dirname(image.path),env:process.env,windowsHide:true,stdio:'pipe'}})}});
  session.bind({{path:request.airkctl,sha256:actual,version:'1.8.213'}});
  const vscodeHost={{windowScope:{{loadChoices:async()=>{{}},readIndexSets:async()=>{{}},searchScopeChoices:()=>({{indexes:request.indexes.map(row=>({{id:row.id,name:row.name,tombstone:false,backing:{{root:row.root}}}})),indexSets:Object.fromEntries(request.indexes.map(row=>[row.id,row.projects]))}})}}}};
- const panel=new WorkbenchSearchPanel({{extensionUri:require('vscode').Uri.file({json.dumps(str(root / 'packages/vscode'))})}},{{session,host:vscodeHost,output:{{appendLine:()=>{{}}}}}});
- try{{await panel.open('settlement date');const state=panel.snapshot();await fs.writeFile(request.report,JSON.stringify(state,null,2)+'\\n');}}
+ const client={{id:request.binding.adapter_id,label:'Claude Code fake',version:request.binding.adapter_version,executable:request.binding.executable,workingDirectory:request.binding.working_directory,destination:request.binding.destination,billingMode:'unknown',editModes:['automatic','ask_before_editing','read_only'],supportsResume:false,capabilitiesVerified:true,permissionRelay:true}};
+ let starts=0;
+ const native={{clients:async()=>[client],prepare:async draft=>{{
+  const source=draft.items[0];if(draft.prompt!=='Use the selected evidence.'||!source||source.origin.index_id!==request.indexes[0].id||draft.client?.id!==client.id)
+    throw Error('fixture seam draft differs from the independent expected draft');
+  return request.native_result;
+ }},send:async(preview)=>{{
+  starts++;const child=spawn(process.execPath,[request.fake_client],{{env:{{...process.env,ELECTRON_RUN_AS_NODE:'1'}},stdio:['pipe','pipe','pipe']}});
+  child.stdin.end(preview.request.attachment_utf8);let stdout='';child.stdout.on('data',bytes=>stdout+=bytes);const code=await new Promise((resolve,reject)=>{{child.once('error',reject);child.once('exit',resolve);}});
+  if(code!==0)throw Error('fake client exit '+code);const observed=JSON.parse(stdout);if(observed.sha256!==preview.request.packet_sha256||observed.bytes!==Buffer.byteLength(preview.request.attachment_utf8))throw Error('fake client received changed bytes');
+  return {{receipt:{{adapter_id:client.id,adapter_version:client.version,allow_subagents:false,child_limit:0,click_id:'30000000000000000000000000000001',conversation_id:'20000000000000000000000000000001',destination:client.destination,effective_edit_mode:'automatic',executable:client.executable,history:{{kind:'fresh'}},intended_write_folder:client.workingDirectory,owner_id:'10000000000000000000000000000001',packet_id:preview.request.packet_id,packet_sha256:preview.request.packet_sha256,process_owner_id:'40000000000000000000000000000001',read_scope_id:preview.request.read_scope_id,turn_kind:'work'}},phase:'terminal',stop_status:'stopped',terminal_kind:'completed',uncertain_reason:null,vendor_session_id:'fake-session',vendor_turn_id:'fake-turn'}};
+ }},stop:async turn=>turn}};
+ const panel=new WorkbenchSearchPanel({{extensionUri:require('vscode').Uri.file({json.dumps(str(root / 'packages/vscode'))})}},{{session,host:vscodeHost,output:{{appendLine:()=>{{}}}},native}});
+ try{{await panel.open('settlement date');const source=panel.snapshot().results[0];await panel.contextResult(source.id,false);await panel.receive({{type:'composer.prompt',text:'Use the selected evidence.'}});await panel.receive({{type:'composer.preview'}});const preview=panel.snapshot().composer.preview;if(starts!==0||!preview?.request)throw Error('non-Send action crossed the agent fence');const draftHash=crypto.createHash('sha256').update(JSON.stringify({{prompt:panel.snapshot().composer.prompt,source:source.origin}})).digest('hex');await panel.receive({{type:'composer.send'}});const state=panel.snapshot();state.fixture_seam_only=true;state.fake_client_starts=starts;state.preview_receipt_bytes=preview.receipt.attachment_bytes;state.preview_attachment_bytes=Buffer.byteLength(preview.request.attachment_utf8);state.expected_draft_sha256=draftHash;state.expected_packet_sha256=preview.request.packet_sha256;await fs.writeFile(request.report,JSON.stringify(state,null,2)+'\\n');}}
  finally{{panel.dispose();session.dispose();}}
 }};'''
     (driver / 'test.js').write_text(test, encoding='utf-8')
@@ -214,7 +243,14 @@ def main():
             raise AssertionError(f'Unindexed Payments fixture was not shown: {missing}')
         if len(state['coverage']) != 2 or any(row['coverage'] != 'complete' for row in state['coverage']):
             raise AssertionError(f'Indexed-root coverage differed: {state["coverage"]}')
-        receipt = {'schema': 'airk.workbench-vscode-probe/1', 'status': 'passed', 'base': 'db180065204f6288a4b5f4a8b389650c06880739',
+        if state.get('fake_client_starts') != 1:
+            raise AssertionError(f'Only Send should start the fake client: {state.get("fake_client_starts")}')
+        if state.get('preview_attachment_bytes') != state.get('preview_receipt_bytes'):
+            raise AssertionError('Native preview bytes differ from the preparation receipt')
+        if state.get('composer', {}).get('turn', {}).get('terminal_kind') != 'completed':
+            raise AssertionError('Fake-client Send did not produce a terminal turn')
+        receipt = {'schema': 'airk.workbench-vscode-probe/1', 'status': 'passed', 'scope': 'fixture_seam_only',
+                   'base': 'cb55b951e517273d2075b733ebafc42ded3acc3f',
                    'elapsed_ms': round((time.monotonic() - started) * 1000), 'health': health,
                    'service_pid': child.pid, 'indexes': indexes, 'observations': observations,
                    'fixture_hashes': {str(path): sha256(path) for source in sources.values() for path in source.rglob('*') if path.is_file()},

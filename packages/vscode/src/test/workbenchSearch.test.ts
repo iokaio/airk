@@ -3,17 +3,27 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import Module from 'node:module';
+import { Script } from 'node:vm';
 import test from 'node:test';
 
 const wire = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../fixtures/wire/workbench_scope_evidence_cases.json'), 'utf8'));
 const fixture = wire.cases[0];
+const packets = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../crates/airk-core/tests/fixtures/workbench_packet/cases-v1.json'), 'utf8'));
+async function until(predicate: () => boolean, message: string): Promise<void> {
+    const deadline = Date.now() + 2000;
+    while (!predicate()) {
+        if (Date.now() >= deadline) throw new Error(message);
+        await new Promise(resolve => setImmediate(resolve));
+    }
+}
 const indexIds = fixture.expected.agent_evidence.members.map((member: any) => member.index_id);
+const selectedScope = { identity: 'ab'.repeat(32), index_ids: [...indexIds], member_availability: 'report', project_ids: [], selection: { catalog_revision: 1, owner: 'window', scope_identity: 'cd'.repeat(32) } };
 const roots = indexIds.map((id: string, at: number) => ({ id, name: at === 0 ? 'Exporter' : 'Importer', root: at === 0 ? path.resolve('/workspace/exporter') : path.resolve('/workspace/importer') }));
 function combinedPayload() {
     const expected = fixture.expected;
     return {
         schema: 'airk.combined-read/1', partial: false, truncated: false, agent_evidence: expected.agent_evidence,
-        operation: 'find_code', request: { query: 'settlement date', limit: 2 },
+        operation: 'find_code', request: { query: 'settlement date', limit: 2 }, selection: structuredClone(selectedScope),
         members: fixture.input.native_member_results.map((result: unknown) => ({ result })),
         publications: expected.publications, publication_vector: { members: expected.publications.map((publication: unknown) => publication) },
     };
@@ -54,10 +64,20 @@ function vscodeFixture() {
     };
     const session = { closed: false, invoke: async (argv: string[], options: { signal?: AbortSignal } = {}) => {
         invocations.push([...argv]); if (options.signal) signals.push(options.signal);
+        if (argv[2] === 'airk_read_file') {
+            const args = JSON.parse(argv[argv.indexOf('--args') + 1]);
+            const member = { schema: 'airk.read-file/1', hits: [{ text: 'original cited line' }] };
+            return { exitCode: 0, class: 'success', stdout: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({
+                schema: 'airk.combined-read/1', members: [{ index_id: args.index_ids[0], outcome: 'complete', result: {
+                    content: [{ type: 'text', text: JSON.stringify(member) }], structuredContent: member, isError: false,
+                } }], ranking: [],
+            }) }] }), stderr: '' };
+        }
         return { exitCode: 0, class: 'success', stdout: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(combinedPayload()) }] }), stderr: '' };
     } };
     const choices = { indexes: roots.map((root: { id: string; name: string; root: string }) => ({ id: root.id, name: root.name, tombstone: false, backing: { root: root.root } })) };
-    const host = { windowScope: { loadChoices: async () => {}, readIndexSets: async () => {}, searchScopeChoices: () => ({ ...choices, indexSets: Object.fromEntries(roots.map((root: { id: string }) => [root.id, ['prj_' + root.id.slice(-32)]])) }) } };
+    let observedScope: any = structuredClone(selectedScope);
+    const host = { windowScope: { loadChoices: async () => {}, readIndexSets: async () => {}, refused: () => {}, retryScope: () => ({ window_scope_selection: { index_ids: [...indexIds], project_ids: [...selectedScope.project_ids] }, scope_identity: selectedScope.selection.scope_identity }), observeSelectedScope: (value: unknown) => { if (value) observedScope = structuredClone(value); }, selectedScopeObservation: () => structuredClone(observedScope), searchScopeChoices: () => ({ ...choices, indexSets: Object.fromEntries(roots.map((root: { id: string }) => [root.id, ['prj_' + root.id.slice(-32)]])) }) } };
     const context = { extensionUri: uri('/extension'), subscriptions: [] };
     return { stub, commands, posted, panels, invocations, signals, session, host, context, send: (value: unknown) => receive?.(value) };
 }
@@ -71,7 +91,9 @@ test('Workbench 2 commands open the editor panel and carry the selected query th
     await f.commands.get('airk.workbench2.searchSelection')!();
     assert.equal(f.panels.length, 1, 'the editor panel is a singleton'); assert.equal(f.invocations.length, 1);
     assert.deepEqual(f.invocations[0].slice(0, 4), ['tools', 'call', 'airk_find_code', '--args']);
-    assert.ok(f.invocations[0].includes('--index')); assert.ok(!JSON.stringify(f.invocations).match(/workbench open|agent|claude|codex|copilot/i), 'search starts no agent process');
+    const searchArgs = JSON.parse(f.invocations[0][f.invocations[0].indexOf('--args') + 1]);
+    assert.deepEqual(searchArgs.index_ids, selectedScope.index_ids); assert.deepEqual(searchArgs.project_ids, selectedScope.project_ids); assert.equal(searchArgs.member_availability, 'report');
+    assert.ok(!f.invocations[0].includes('--index') && !f.invocations[0].includes('--set'), 'search uses the exact WindowScope grant'); assert.ok(!JSON.stringify(f.invocations).match(/workbench open|agent|claude|codex|copilot/i), 'search starts no agent process');
     const state = f.posted.filter(value => value?.type === 'state').at(-1).state;
     assert.equal(state.query, 'settlement date'); assert.deepEqual(state.results.map((row: any) => row.relative), ['src/probe.rs', 'src/probe.rs']);
     assert.ok(state.missing.some((row: any) => row.name === 'payments'), 'unindexed fixture child remains explicit');
@@ -107,7 +129,9 @@ test('opening a result keeps the dirty editor and the webview uses strict access
     assert.equal(opened.opened.fsPath, target, 'the already-open dirty editor identity is retained');
     assert.match(output.at(-1) ?? '', /unsaved editor content retained/);
     const html = workbenchHtml('fixture-nonce'); assert.match(html, /script-src 'nonce-fixture-nonce'/); assert.match(html, /connect-src 'none'/); assert.match(html, /forced-colors:active/);
-    assert.match(html, /focus-visible/); assert.match(html, /button\[data-action\].*\.focus\(\)/s); assert.match(html, /@media\(max-width:620px\)/);
+    const script = /<script nonce="fixture-nonce">([\s\S]*?)<\/script>/.exec(html)?.[1]; assert.ok(script); new Script(script);
+    assert.match(html, /focus-visible/); assert.match(html, /data-focus-key="item-toggle-/); assert.match(html, /focusKey.*data-focus-key/s); assert.match(html, /@media\(max-width:620px\)/);
+    assert.match(html, /<label for="prompt"/); assert.match(html, /aria-label="Outgoing context:/);
     panel.dispose();
 });
 
@@ -136,6 +160,24 @@ test('a whole indexed workspace is not reported as missing and dot metadata fold
     const scope = await panel.workspaceIndexes();
     assert.equal(scope.missing.length, 0);
     panel.dispose();
+});
+
+test('single-origin reads stay one member for singleton and multi-member Project sets', async () => {
+    for (const memberCount of [1, 3]) {
+        const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+        const first = roots[0];
+        f.host.windowScope.searchScopeChoices = () => ({ indexes: roots.map((root: { id: string; name: string; root: string }) => ({ id: root.id, name: root.name, tombstone: false, backing: { root: root.root } })),
+            indexSets: { [first.id]: ['prj_' + first.id.slice(-32)], ...(memberCount === 3 ? { [roots[1].id]: ['prj_' + first.id.slice(-32)] } : {}) } });
+        const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} } });
+        await panel.open('settlement date'); const result = panel.snapshot().results.find((row: { indexId: string }) => row.indexId === first.id)!;
+        await panel.contextResult(result.id, false);
+        const read = f.invocations.find(argv => argv[2] === 'airk_read_file')!;
+        const args = JSON.parse(read[read.indexOf('--args') + 1]);
+        assert.deepEqual(args.index_ids, [first.id], `${memberCount}-member set kept one exact origin`);
+        assert.equal(read.filter(value => value === '--set').length, 0, 'a shared set is not sent for a follow-up');
+        assert.equal(args.origin_publication, result.origin.publication.token);
+        panel.dispose();
+    }
 });
 
 test('superseding and disposing searches abort admitted helper reads', async () => {
@@ -170,4 +212,275 @@ test('combined 1A partial and missing coverage remains visible from the fixture'
     assert.equal(state.partial, true); assert.deepEqual(state.coverage.map(row => row.coverage), ['complete', 'complete', 'unavailable']); assert.equal(state.missing[0].name, 'payments');
     const incomplete = model.projectSearch({ ...combinedPayload(), agent_evidence: { ...fixture.expected.agent_evidence, continuation: { state: 'unavailable', reason: 'incomplete_member_coverage' } } }, roots, []);
     assert.equal(incomplete.partial, true, 'non-complete continuation is partial even when member coverage is complete');
+});
+
+function frozenPreview(caseIndex = 0, itemId = panelId(88), draft?: any) {
+    const vector = packets.cases[caseIndex], expected = vector.expected;
+    const request = {
+        schema: 'airk.workbench.turn-request/1', packet_id: panelId(90), read_scope_id: panelHash('51'), destination: draft?.client?.destination ?? 'Verified fixture route',
+        prompt: draft?.prompt ?? vector.prompt ?? 'fixture prompt', history: draft ? draft.history.filter((item: any) => item.kept).map(({ role, text }: any) => ({ role, text })) : expected.history ?? [], skill: draft?.skill ?? expected.skill ?? null,
+        context_enabled: vector.context_enabled !== false, attachment_budget_bytes: expected.budget ?? 4096,
+        attachment_utf8: expected.attachment ?? '', packet_sha256: expected.sha256,
+    };
+    return expected.reason ? { schema: 'airk.workbench.turn-result/1', outcome: {
+        status: 'blocked', reason: expected.reason, pin_ids: (expected.pin_ids ?? []).map(panelId), required_bytes: expected.required_bytes,
+        attachment_budget_bytes: expected.budget, omissions: (expected.omissions ?? []).map((row: any) => ({ item_id: panelId(itemId + row.id), reason: row.reason, secret_rule: row.rule })),
+    } } : { schema: 'airk.workbench.turn-result/1', outcome: { status: 'ready', request,
+        receipt: { packet_id: request.packet_id, draft_revision: panelId(89), destination: request.destination, packet_sha256: request.packet_sha256,
+            attachment_bytes: new TextEncoder().encode(request.attachment_utf8).length, attachment_budget_bytes: request.attachment_budget_bytes,
+            context_enabled: request.context_enabled, included_item_ids: (expected.included ?? []).map(panelId), omissions: (expected.omissions ?? []).map((row: any) => ({ item_id: panelId(row.id), reason: row.reason, secret_rule: row.rule })) } } };
+}
+const panelId = (value: number | string) => typeof value === 'string' ? value : Number(value).toString(16).padStart(32, '0');
+const panelHash = (value: string) => value.repeat(64 / value.length);
+
+test('composer preview and Send use only native frozen bytes; non-Send actions start zero agents', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const client = { id: 'claude', label: 'Claude Code', version: 'fixture-1', executable: 'C:/fixture/fake-claude.exe', workingDirectory: '/workspace',
+        destination: 'fixture-provider', billingMode: 'subscription', editModes: ['automatic', 'ask_before_editing', 'read_only'], supportsResume: true, capabilitiesVerified: true, permissionRelay: true };
+    let starts = 0, prepared: any;
+    const native = { clients: async () => [client], prepare: async (draft: any) => { prepared = structuredClone(draft); return frozenPreview(0, panelId(88), draft); },
+        send: async (preview: any) => { starts++; return { receipt: { adapter_id: 'claude', adapter_version: 'fixture-1', allow_subagents: false, child_limit: 0, click_id: panelId(91),
+            conversation_id: panelId(92), destination: client.destination, effective_edit_mode: 'automatic', executable: client.executable, history: { kind: 'fresh' },
+            intended_write_folder: '/workspace', owner_id: panelId(93), packet_id: preview.request.packet_id, packet_sha256: preview.request.packet_sha256, process_owner_id: panelId(94),
+            read_scope_id: preview.request.read_scope_id, turn_kind: 'work' }, phase: 'terminal', stop_status: 'stopped', terminal_kind: 'completed', uncertain_reason: null, vendor_session_id: 'fixture', vendor_turn_id: 'turn' }; },
+        stop: async (turn: any) => turn };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, native });
+    await panel.open('settlement date');
+    f.send({ type: 'composer.prompt', text: 'Discuss the evidence.' });
+    f.send({ type: 'composer.ask', enabled: false });
+    f.send({ type: 'composer.propose' });
+    f.send({ type: 'composer.useDraft' });
+    f.send({ type: 'composer.context', enabled: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(starts, 0, 'composer, client, propose, use and mode actions start no agent');
+    f.send({ type: 'composer.preview' }); await new Promise(resolve => setImmediate(resolve));
+    const preview = panel.snapshot().composer.preview!;
+    assert.equal(preview.request?.attachment_utf8, packets.cases[0].expected.attachment);
+    assert.equal(new TextEncoder().encode(preview.request!.attachment_utf8).length, (preview.receipt as any).attachment_bytes);
+    assert.equal(prepared.prompt.length > 0, true); assert.equal(starts, 0, 'native preparation is not agent Send');
+    f.send({ type: 'composer.send' }); await new Promise(resolve => setImmediate(resolve));
+    assert.equal(starts, 1, `only Send starts the fake client once: ${panel.snapshot().error ?? panel.snapshot().composer.previewError}`);
+    assert.equal(panel.snapshot().composer.turn?.terminal_kind, 'completed');
+    panel.dispose();
+});
+
+test('removed evidence contributes zero bytes and an oversized explicit pin blocks Send', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    let starts = 0, draft: any;
+    const native = { clients: async () => [{ id: 'claude', label: 'Claude', version: '1', executable: '/fixture/claude', workingDirectory: '/workspace', destination: 'fixture', billingMode: 'unknown',
+        editModes: ['automatic'], supportsResume: false, capabilitiesVerified: true, permissionRelay: false }],
+        prepare: async (value: any) => { draft = structuredClone(value); return frozenPreview(value.items.some((item: any) => item.pinned && !item.removed) ? 6 : 5, panelId(88), value); },
+        send: async () => { starts++; throw new Error('must be blocked'); }, stop: async (turn: any) => turn };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, native });
+    await panel.open('settlement date'); const first = panel.snapshot().results[0];
+    f.send({ type: 'context', id: first.id }); await until(() => panel.snapshot().composer.items.length === 1, 'context read did not complete');
+    const read = f.invocations.find(argv => argv[2] === 'airk_read_file');
+    assert.equal(read?.filter(value => value === '--index').length, 1);
+    assert.equal(read?.filter(value => value === '--set').length, 0, 'the shared set does not union the originating read');
+    const args = JSON.parse(read![read!.indexOf('--args') + 1]);
+    assert.deepEqual(args.index_ids, [first.indexId]);
+    assert.deepEqual(args.project_ids, first.origin.project_ids);
+    assert.equal(args.origin_publication, first.origin.publication.token);
+    f.send({ type: 'composer.item', id: first.id, action: 'remove' }); f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.preview || !!panel.snapshot().composer.previewError, 'removed preview did not complete');
+    assert.equal(panel.snapshot().composer.previewError, undefined);
+    assert.equal(draft.items[0].removed, true); assert.equal(panel.snapshot().composer.preview?.request?.attachment_utf8, ''); assert.equal(starts, 0);
+    f.send({ type: 'composer.item', id: first.id, action: 'restore' }); f.send({ type: 'composer.item', id: first.id, action: 'pin' }); f.send({ type: 'composer.preview' });
+    await until(() => !!panel.snapshot().composer.preview?.blocked, 'oversized pin preview did not complete');
+    assert.equal(panel.snapshot().composer.preview?.blocked?.reason, 'oversized_pins');
+    f.send({ type: 'composer.send' }); await until(() => !!panel.snapshot().error, 'blocked Send did not report refusal');
+    assert.match(panel.snapshot().error ?? '', /Send is blocked: oversized_pins/);
+    assert.equal(starts, 0);
+    panel.dispose();
+});
+
+
+test('completed, refused, crossed and failed Sends consume the preview before native dispatch', async () => {
+    for (const mode of ['completed', 'refused', 'crossed', 'failed'] as const) {
+        const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+        const client = { id: 'claude', label: 'Claude', version: '1', executable: '/fixture/claude', workingDirectory: '/workspace', destination: 'fixture', billingMode: 'unknown',
+            editModes: ['automatic'], supportsResume: false, capabilitiesVerified: true, permissionRelay: false };
+        let sends = 0;
+        const native = { clients: async () => [client], prepare: async (draft: any) => frozenPreview(0, panelId(88), draft), send: async (preview: any) => {
+            sends++;
+            if (mode === 'refused') throw new Error('workbench_send_refused');
+            if (mode === 'failed') throw new Error('native Send failed');
+            const received = mode === 'crossed' ? 'f'.repeat(32) : preview.request.packet_id;
+            return { receipt: { adapter_id: client.id, adapter_version: client.version, allow_subagents: false, child_limit: 0, click_id: panelId(91),
+                conversation_id: panelId(92), destination: client.destination, effective_edit_mode: 'automatic', executable: client.executable, history: { kind: 'fresh' },
+                intended_write_folder: client.workingDirectory, owner_id: panelId(93), packet_id: received, packet_sha256: preview.request.packet_sha256,
+                process_owner_id: panelId(94), read_scope_id: preview.request.read_scope_id, turn_kind: 'work' }, phase: 'admitted', stop_status: 'not_started',
+                terminal_kind: null, uncertain_reason: null, vendor_session_id: null, vendor_turn_id: null };
+        }, stop: async (turn: any) => turn };
+        const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, native });
+        await panel.open('settlement date'); f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.preview?.request, 'preview did not settle');
+        await panel.sendTurn();
+        assert.equal(sends, 1); assert.equal(panel.snapshot().composer.preview, undefined, `${mode} preview is consumed`);
+        assert.equal(panel.snapshot().composer.consumedPacketId, panelId(90)); assert.ok(panel.snapshot().composer.submission);
+        await assert.rejects(panel.sendTurn(), /Preview and freeze|already consumed/);
+        assert.equal(sends, 1, `${mode} Send cannot replay without a fresh preview`);
+        panel.dispose();
+    }
+});
+
+test('panel disposal closes its owner without consuming or launching anything else', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub); let closes = 0;
+    const native = { clients: async () => [], prepare: async () => ({ outcome: { status: 'blocked' } }),
+        send: async () => { throw new Error('not reached'); }, stop: async (turn: any) => turn, close: () => { closes++; } };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, native });
+    await panel.open(); assert.equal(closes, 0); panel.dispose(); assert.equal(closes, 1);
+});
+
+test('Preview and Send refuse a window without a local workspace folder', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, native: {
+        clients: async () => [], prepare: async () => { throw new Error('not reached'); }, send: async () => { throw new Error('not reached'); }, stop: async (turn: any) => turn,
+    } });
+    await panel.open(); f.stub.workspace.workspaceFolders = [];
+    f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.previewError, 'missing-workspace Preview did not settle');
+    assert.match(panel.snapshot().composer.previewError ?? '', /workspace folder/);
+    await assert.rejects(panel.sendTurn(), /workspace folder/);
+    panel.dispose();
+});
+
+test('same-length packet mismatch and Ask without relay are refused before Send', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const client = { id: 'claude', label: 'Claude', version: '1', executable: '/fixture/claude', workingDirectory: '/workspace', destination: 'fixture', billingMode: 'unknown',
+        editModes: ['automatic'], supportsResume: false, capabilitiesVerified: true, permissionRelay: false };
+    let starts = 0, mismatch = false;
+    const native = { clients: async () => [client], prepare: async (draft: any) => {
+        const frozen = frozenPreview(0, panelId(88), draft) as any;
+        if (mismatch) {
+            const bytes = Buffer.from(frozen.outcome.request.attachment_utf8);
+            if (bytes.length) bytes[bytes.length - 1] ^= 1;
+            frozen.outcome.request.attachment_utf8 = bytes.toString('utf8');
+        }
+        return frozen;
+    }, send: async () => { starts++; throw new Error('unexpected'); }, stop: async (turn: any) => turn };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, native });
+    await panel.open('settlement date'); await new Promise(resolve => setImmediate(resolve));
+    f.send({ type: 'composer.prompt', text: 'Preview this evidence.' }); f.send({ type: 'composer.preview' }); await new Promise(resolve => setImmediate(resolve));
+    mismatch = true; f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.preview?.request, 'mismatched preview did not settle');
+    f.send({ type: 'composer.send' }); await new Promise(resolve => setImmediate(resolve));
+    assert.match(panel.snapshot().composer.previewError ?? panel.snapshot().error ?? '', /digest|bytes/); assert.equal(starts, 0);
+    mismatch = false; f.send({ type: 'composer.preview' }); await new Promise(resolve => setImmediate(resolve));
+    f.send({ type: 'composer.ask', enabled: true }); f.send({ type: 'composer.preview' }); await new Promise(resolve => setImmediate(resolve));
+    f.send({ type: 'composer.send' }); await new Promise(resolve => setImmediate(resolve));
+    assert.match(panel.snapshot().composer.previewError ?? panel.snapshot().error ?? '', /Ask before editing|automatic edit mode/); assert.equal(starts, 0);
+    panel.dispose();
+});
+
+test('Ask before editing requires an actual ask-mode admission receipt', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const client = { id: 'claude', label: 'Claude', version: '1', executable: '/fixture/claude', workingDirectory: '/workspace', destination: 'fixture', billingMode: 'unknown',
+        editModes: ['automatic', 'ask_before_editing'], supportsResume: false, capabilitiesVerified: true, permissionRelay: true };
+    let starts = 0;
+    const native = { clients: async () => [client], prepare: async (draft: any) => frozenPreview(0, panelId(88), draft),
+        send: async (preview: any) => { starts++; return { receipt: { adapter_id: client.id, adapter_version: client.version, allow_subagents: false, child_limit: 0, click_id: panelId(91),
+            conversation_id: panelId(92), destination: client.destination, effective_edit_mode: 'automatic', executable: client.executable, history: { kind: 'fresh' },
+            intended_write_folder: client.workingDirectory, owner_id: panelId(93), packet_id: preview.request.packet_id, packet_sha256: preview.request.packet_sha256,
+            process_owner_id: panelId(94), read_scope_id: preview.request.read_scope_id, turn_kind: 'work' }, phase: 'admitted', stop_status: 'not_started',
+            terminal_kind: null, uncertain_reason: null, vendor_session_id: null, vendor_turn_id: null }; }, stop: async (turn: any) => turn };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, native });
+    await panel.open('settlement date'); f.send({ type: 'composer.ask', enabled: true }); f.send({ type: 'composer.prompt', text: 'Ask permission.' });
+    f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.preview?.request, 'Ask preview did not settle');
+    f.send({ type: 'composer.send' }); await until(() => !!panel.snapshot().composer.previewError, 'Ask admission mismatch was not refused');
+    assert.match(panel.snapshot().composer.previewError ?? '', /effective edit mode|admission receipt differs/);
+    assert.equal(starts, 1, 'the fake adapter was invoked, but its unrelated automatic receipt is refused');
+    assert.equal(panel.snapshot().composer.submission?.preview.request?.packet_id, panelId(90), 'crossed attempt remains available for reconciliation/Stop');
+    panel.dispose();
+});
+
+test('two Send callbacks cannot both cross the same-preview handoff', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const client = { id: 'claude', label: 'Claude', version: '1', executable: '/fixture/claude', workingDirectory: '/workspace', destination: 'fixture', billingMode: 'unknown',
+        editModes: ['automatic'], supportsResume: false, capabilitiesVerified: true, permissionRelay: false };
+    let starts = 0, release: (() => void) | undefined;
+    const native = { clients: async () => [client], prepare: async (draft: any) => frozenPreview(0, panelId(88), draft),
+        send: async (preview: any) => {
+            starts++; await new Promise<void>(resolve => { release = resolve; });
+            return { receipt: { adapter_id: client.id, adapter_version: client.version, allow_subagents: false, child_limit: 0, click_id: panelId(91),
+                conversation_id: panelId(92), destination: client.destination, effective_edit_mode: 'automatic', executable: client.executable, history: { kind: 'fresh' },
+                intended_write_folder: client.workingDirectory, owner_id: panelId(93), packet_id: preview.request.packet_id, packet_sha256: preview.request.packet_sha256,
+                process_owner_id: panelId(94), read_scope_id: preview.request.read_scope_id, turn_kind: 'work' }, phase: 'admitted', stop_status: 'not_started',
+                terminal_kind: null, uncertain_reason: null, vendor_session_id: null, vendor_turn_id: null };
+        }, stop: async (turn: any) => turn };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, native });
+    await panel.open('settlement date');
+    f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.preview?.request, 'preview did not settle');
+    const first = panel.sendTurn(); await until(() => starts === 1, 'first Send did not cross the port');
+    await assert.rejects(panel.sendTurn(), /already claiming/);
+    assert.equal(starts, 1); release!(); await first;
+    assert.equal(panel.snapshot().composer.turn?.receipt.packet_id, panel.snapshot().composer.submission?.preview.request?.packet_id);
+    panel.dispose();
+});
+
+test('a late preview cannot restore stale bytes after draft, client or mode changes', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    let release: ((value: unknown) => void) | undefined;
+    const clients = [{ id: 'a', label: 'Client A', version: '1', executable: '/fixture/a', workingDirectory: '/workspace', destination: 'fixture-a', billingMode: 'unknown',
+        editModes: ['automatic', 'ask_before_editing'], supportsResume: false, capabilitiesVerified: true, permissionRelay: true },
+        { id: 'b', label: 'Client B', version: '1', executable: '/fixture/b', workingDirectory: '/workspace', destination: 'fixture-b', billingMode: 'unknown',
+        editModes: ['automatic'], supportsResume: false, capabilitiesVerified: true, permissionRelay: false }];
+    const native = { clients: async () => clients, prepare: async (draft: any) => new Promise(resolve => { release = resolve; }),
+        send: async () => { throw new Error('not reached'); }, stop: async (turn: any) => turn };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, native });
+    await panel.open('settlement date'); f.send({ type: 'composer.prompt', text: 'old draft' }); f.send({ type: 'composer.preview' });
+    await until(() => !!release, 'preview was not started');
+    f.send({ type: 'composer.prompt', text: 'new draft' });
+    f.send({ type: 'composer.client', id: 'b' });
+    f.send({ type: 'composer.ask', enabled: true });
+    release!(frozenPreview(0));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(panel.snapshot().composer.preview, undefined, 'the stale completion is ignored');
+    assert.equal(panel.snapshot().composer.prompt, 'new draft');
+    panel.dispose();
+});
+
+test('Use in draft and Propose Options expose no context-off or natively omitted paths', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const client = { id: 'claude', label: 'Claude', version: '1', executable: '/fixture/claude', workingDirectory: '/workspace', destination: 'fixture', billingMode: 'unknown',
+        editModes: ['automatic'], supportsResume: false, capabilitiesVerified: true, permissionRelay: false };
+    let omit = false;
+    const native = { clients: async () => [client], prepare: async (draft: any) => {
+        const value = frozenPreview(0, panelId(88), draft) as any;
+        if (value.outcome.status === 'ready') value.outcome.receipt.included_item_ids = omit ? [] : draft.items.filter((item: any) => !item.removed).map((item: any) => item.nativeId);
+        return value;
+    }, send: async () => { throw new Error('not reached'); }, stop: async (turn: any) => turn };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} }, native });
+    await panel.open('settlement date'); const result = panel.snapshot().results[0];
+    f.send({ type: 'context', id: result.id }); await until(() => panel.snapshot().composer.items.length === 1, 'context read did not complete');
+    f.send({ type: 'composer.context', enabled: false }); f.send({ type: 'composer.useDraft' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(panel.snapshot().composer.prompt, '');
+    assert.ok(!panel.snapshot().composer.items.some((item: { removed: boolean }) => !item.removed) || !panel.snapshot().composer.contextEnabled);
+    assert.ok(!panel.snapshot().composer.prompt.includes(result.relative));
+    f.send({ type: 'composer.context', enabled: true }); omit = true; f.send({ type: 'composer.preview' });
+    await until(() => !!panel.snapshot().composer.preview?.request, 'native omission preview did not complete');
+    f.send({ type: 'composer.useDraft' }); await new Promise(resolve => setImmediate(resolve));
+    assert.equal(panel.snapshot().composer.prompt, '');
+    assert.ok(!panel.snapshot().composer.prompt.includes(result.relative));
+    f.send({ type: 'composer.propose' }); await new Promise(resolve => setImmediate(resolve));
+    assert.equal(panel.snapshot().composer.prompt, '');
+    panel.dispose();
+});
+
+test('a late context read cannot attach an excerpt to a newer search result', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    let release: (() => void) | undefined;
+    f.session.invoke = async (argv: string[], options: { signal?: AbortSignal } = {}) => {
+        f.invocations.push([...argv]);
+        if (argv[2] === 'airk_read_file') {
+            await new Promise<void>(resolve => { release = resolve; });
+            return { exitCode: 0, class: 'success', stdout: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ hits: [{ text: 'old excerpt' }] }) }] }), stderr: '' };
+        }
+        return { exitCode: 0, class: 'success', stdout: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(combinedPayload()) }] }), stderr: '' };
+    };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} } });
+    await panel.open('settlement date'); const first = panel.snapshot().results[0];
+    const pending = panel.contextResult(first.id, false);
+    await until(() => !!release, 'context read was not started');
+    await panel.search('settlement date again');
+    release!(); await assert.rejects(pending, /newer search replaced|originating selection/);
+    assert.equal(panel.snapshot().composer.items.length, 0, 'late excerpt cannot populate the new search');
+    panel.dispose();
 });

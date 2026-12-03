@@ -3,9 +3,8 @@
 import { endsSession, parseEnvelope } from './envelope';
 import type { ApiResult } from '../../ui/src/apiPort';
 import { isNativeUiSession, nativeLifetimeOf } from '../../ui/src/nativeSessionLifetime';
-import type { Operation } from './operations';
+import { projectId, type Operation } from './operations';
 import { currentSession, dropSession, type Session } from './session';
-import { projectId } from './browserRoutes';
 import type { ComposerOperation } from './composerApi';
 import { createPreparedMutations, preparationAdmissionRefused, preparationOf, preparationScope, preparedUnresolved, preparesMutation } from './preparedMutations';
 export { bindPreparationScope, preparationAdmissionRefused, preparationOf, recoverPreparedResult } from './preparedMutations';

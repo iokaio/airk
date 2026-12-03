@@ -293,6 +293,8 @@ export class AirkctlSession {
     }
     get launches(): number { return this.spawned; }
     get closed(): boolean { return this.disposed; }
+    /** The verified image currently bound to this window session; callers cannot substitute another binary. */
+    verifiedImage(): SessionImage | undefined { return this.image ? { ...this.image } : undefined; }
     /** The last `hello` answer: capabilities, service instance and window. */
     get hello(): Greeting | undefined { return this.greeting; }
 
