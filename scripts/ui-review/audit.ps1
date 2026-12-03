@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: Apache-2.0
+# Windows PowerShell 5.1 provides the Windows.Media.Ocr runtime used here.
+param([Parameter(Mandatory = $true)][string]$CaptureDirectory)
+$ErrorActionPreference = 'Stop'
+$batch = (Resolve-Path -LiteralPath $CaptureDirectory).Path
+$images = @(Get-ChildItem -LiteralPath $batch -File -Filter '*.png')
+$frames = @(Get-ChildItem -LiteralPath $batch -File -Filter 'console-*.txt')
+if ($images.Count -ne 8 -or $frames.Count -ne 20) { throw 'Expected eight images and twenty console frames' }
+
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]
+$null = [Windows.Storage.Streams.IRandomAccessStream,Windows.Storage.Streams,ContentType=WindowsRuntime]
+$null = [Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
+$null = [Windows.Graphics.Imaging.SoftwareBitmap,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
+$null = [Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]
+$null = [Windows.Media.Ocr.OcrResult,Windows.Foundation,ContentType=WindowsRuntime]
+$asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.IsGenericMethodDefinition -and $_.GetGenericArguments().Count -eq 1 -and
+    $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq ('IAsyncOperation' + [char]96 + '1')
+} | Select-Object -First 1
+function Read-Operation($Operation, [type]$ResultType) {
+    $task = $asTask.MakeGenericMethod($ResultType).Invoke($null, @($Operation))
+    return $task.GetAwaiter().GetResult()
+}
+$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+if (!$engine) { throw 'Windows OCR language unavailable' }
+$account = [Security.Principal.WindowsIdentity]::GetCurrent().Name.Split('\')[-1]
+$patterns = [ordered]@{
+    account = [regex]::Escape($account)
+    host = '\b' + [regex]::Escape([Environment]::MachineName) + '\b|\blocalhost\b|\b[\w-]+\.(?:local|lan|internal)\b'
+    path = '(?i)(?<![a-z])[a-z]\s*:\s*[\\/]|\\\\[?.\w-]+\\|/(?:Users|home|private|var|tmp|mnt)/'
+    email = '\b[\w.%+-]+@[\w.-]+\.[a-z]{2,}\b'
+    secret = '(?i)\bbearer\s+[a-z0-9._~+/-]{8,}|[?#&](?:token|entry|access_token|grant)=[^&\s]+|\b(?:gh[pousr]_|github_pat_|sk-(?:proj-)?)[a-z0-9_-]{12,}'
+}
+function Test-Display([string]$Name, [string]$Text) {
+    if ([string]::IsNullOrWhiteSpace($Text)) { throw "No visible text recovered from $Name" }
+    foreach ($rule in $patterns.GetEnumerator()) {
+        if ($Text -match $rule.Value) { throw "Public capture failed $($rule.Key) check in $Name" }
+    }
+}
+foreach ($image in $images) {
+    $file = Read-Operation ([Windows.Storage.StorageFile]::GetFileFromPathAsync($image.FullName)) ([Windows.Storage.StorageFile])
+    $stream = Read-Operation ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+    try {
+        $decoder = Read-Operation ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+        $bitmap = Read-Operation ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+        try {
+            $ocr = Read-Operation ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+            Test-Display $image.Name $ocr.Text
+            $display = Join-Path (Join-Path $batch 'raw') ($image.BaseName + '-public-display.txt')
+            Test-Display $image.Name ([IO.File]::ReadAllText($display))
+            Write-Output "$($image.Name) checked by OCR and rendered text"
+        } finally { $bitmap.Dispose() }
+    } finally { $stream.Dispose() }
+}
+foreach ($frame in $frames) {
+    Test-Display $frame.Name ([IO.File]::ReadAllText($frame.FullName))
+    Write-Output "$($frame.Name) checked from visible cells"
+}

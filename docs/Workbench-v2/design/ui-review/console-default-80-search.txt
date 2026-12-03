@@ -1,0 +1,35 @@
+AIRK WORKBENCH  /  Evidence
+[1–31 of 225]  Fictional Project 2 · claude · 0 pending permission(s)
+Local scoring is off.
+{
+  "collection": "combined2",
+  "discovery_readiness": {
+    "committed_artifacts": 8,
+    "epoch": "e86f2b0047ce1109ed4c484c560402f8",
+    "failure": null,
+    "processed_artifacts": 8,
+    "state": "ready",
+    "total_artifacts": 8,
+    "version": 1
+  },
+  "execution": {
+    "incomplete": false,
+    "requested_mode": "default",
+    "served_mode": "lexical",
+    "version": 1
+  },
+  "freshness": {
+    "completed_watermark": null,
+    "error": "scoped_freshness_unavailable",
+    "last_success_unix_ms": null,
+    "live_source_verified": false,
+    "observed_unix_ms": 1796334085470,
+    "requested_watermark": null,
+    "running_watermark": null,
+    "state": "unavailable"
+  },
+  "generation": 2,
+  "hits": [
+    {
+>
+F1 Actions  F2 Run  F5 Preview  F6 Send  F8 Stop  F10 Exit  PgUp/PgDn

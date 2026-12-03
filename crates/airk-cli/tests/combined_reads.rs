@@ -26,6 +26,8 @@ mod combined_reads {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod management_impact;
     mod management_runtime;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    mod ui_review;
 
     // The confined Windows I4 fixture is a separately integrated dependency.
     #[allow(unexpected_cfgs)]

@@ -1,0 +1,35 @@
+AIRK WORKBENCH  /  Projects
+Select a project
+Type a project number and press F2. F10 exits.
+1  Fictional Project 0  (prj_14141414141414141414141414141414)
+
+2  Fictional Project 1  (prj_15151515151515151515151515151515)
+
+3  Fictional Project 2  (prj_16161616161616161616161616161616)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+>
+F1 Actions  F2 Run  F5 Preview  F6 Send  F8 Stop  F10 Exit  PgUp/PgDn
