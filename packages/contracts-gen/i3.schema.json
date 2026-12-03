@@ -3858,7 +3858,9 @@
     "WorkbenchScoringAvailability": {
       "enum": [
         "unavailable",
-        "unverified"
+        "unverified",
+        "qualified",
+        "qualified_with_noted_gap"
       ],
       "type": "string"
     },

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Catalog and provider probe for the Windows staging candidate.
 
-use airk_core::workbench_scoring::{Backend, Catalog, raw_digest};
+use airk_core::workbench_scoring::{
+    Availability, Backend, Catalog, Disposition, Profile, raw_digest,
+};
 use anyhow::{Result, ensure};
 use ort::execution_providers::{CUDAExecutionProvider, ExecutionProvider, WebGPUExecutionProvider};
 
@@ -33,6 +35,47 @@ pub fn verify_runtime() -> Result<serde_json::Value> {
         "linked ORT runtime does not contain both Windows scoring providers"
     );
     Ok(serde_json::json!({ "catalog_sha256": raw_digest(CATALOG) }))
+}
+
+pub(crate) fn available_profiles() -> Result<Vec<(Profile, Availability)>> {
+    use crate::scoring_qualification::{VerifiedQualification, verify_current_windows};
+    use std::sync::OnceLock;
+
+    static QUALIFICATION: OnceLock<Option<VerifiedQualification>> = OnceLock::new();
+    use crate::scoring_qualification::producer::resident::{catalog_for_offers, memory::Adapter};
+
+    let verified = QUALIFICATION.get_or_init(|| verify_current_windows(CATALOG).ok());
+    let mut profiles = Vec::new();
+    for profile in catalog_for_offers(CATALOG)?.profiles {
+        let linked = match profile.runtime.backend {
+            Backend::Cuda => CUDAExecutionProvider::default().is_available()?,
+            Backend::D3d12 => WebGPUExecutionProvider::default().is_available()?,
+            _ => false,
+        };
+        if linked && Adapter::open(&profile.fit).is_ok() {
+            let qualification = verified.as_ref().and_then(|proof| {
+                let offered = proof.offer_for(&profile.fit).ok()??;
+                let digest = profile.digest().ok()?;
+                if offered != &profile {
+                    return None;
+                }
+                proof
+                    .proof()
+                    .ok()?
+                    .rows
+                    .iter()
+                    .find(|row| row.profile_sha256 == digest)
+                    .map(|row| row.disposition)
+            });
+            let availability = match qualification {
+                Some(Disposition::Qualified) => Availability::Qualified,
+                Some(Disposition::QualifiedWithNotedGap) => Availability::QualifiedWithNotedGap,
+                None => Availability::Unverified,
+            };
+            profiles.push((profile, availability));
+        }
+    }
+    Ok(profiles)
 }
 
 /// One-shot staging qualification in the exact service executable.

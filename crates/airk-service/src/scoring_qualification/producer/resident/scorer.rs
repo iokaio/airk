@@ -1,0 +1,552 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Run the exact Qwen graph in the service's Windows process.
+
+use super::memory::{Adapter, Snapshot};
+use crate::scoring_qualification::image::HeldFile;
+use airk_core::{
+    arbiter::{Asset, AssetRole},
+    identity::Sha256Digest,
+    workbench_scoring::{AdapterFit, Backend, FilePin, Limits},
+};
+use airk_process::directory::OpenedDirectory;
+use airk_retrieval::arbiter::compiler::{Candidate, Compiler};
+use anyhow::{Context, Result, ensure};
+use ort::{
+    execution_providers::{
+        ArbitrarilyConfigurableExecutionProvider, ArenaExtendStrategy, CUDAExecutionProvider,
+        WebGPUExecutionProvider,
+    },
+    logging::LogLevel,
+    session::{RunOptions, Session, builder::GraphOptimizationLevel},
+    value::Tensor,
+};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::mpsc::{self, RecvTimeoutError},
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+pub(super) const WIDTH: usize = 1024;
+
+pub(super) struct AssetSet {
+    root: PathBuf,
+    directory: OpenedDirectory,
+    held: Vec<(PathBuf, HeldFile)>,
+    compiler: Compiler,
+    pub(super) tokenizer_sha256: Sha256Digest,
+    disk_bytes: u64,
+}
+
+impl AssetSet {
+    pub(super) fn admit(
+        path: &Path,
+        roster: &[Asset],
+        development_compiler: Option<&[u8]>,
+    ) -> Result<Self> {
+        ensure!(
+            (4..=128).contains(&roster.len()),
+            "invalid scoring asset roster"
+        );
+        let directory = OpenedDirectory::open(path)?;
+        let mut held = Vec::new();
+        let mut compiler = development_compiler.map(<[u8]>::to_vec);
+        let mut tokenizer = None;
+        let mut graph = false;
+        let mut disk_bytes = 0_u64;
+        for asset in roster {
+            let relative = PathBuf::from(&asset.name);
+            ensure!(
+                relative.components().count() == 1 && (1..=16_u64 << 30).contains(&asset.bytes),
+                "invalid native asset path or byte limit"
+            );
+            let mut file = HeldFile::open(&directory, &relative, false)?;
+            file.authenticate(
+                &FilePin {
+                    bytes: asset.bytes,
+                    sha256: asset.sha256,
+                },
+                false,
+            )?;
+            disk_bytes = disk_bytes
+                .checked_add(asset.bytes)
+                .context("native scoring asset budget overflow")?;
+            match asset.role {
+                AssetRole::Tokenizer => {
+                    ensure!(
+                        tokenizer.is_none() && asset.name == "tokenizer.json",
+                        "unexpected tokenizer asset"
+                    );
+                    tokenizer = Some(file.bytes(64 << 20)?);
+                }
+                AssetRole::Compiler => {
+                    ensure!(
+                        compiler.is_none(),
+                        "unexpected second scoring compiler asset"
+                    );
+                    compiler = Some(file.bytes(64 << 10)?);
+                }
+                AssetRole::Model => {
+                    ensure!(
+                        !graph && asset.name == "model.onnx",
+                        "invalid resident Qwen graph name"
+                    );
+                    graph = true;
+                }
+                AssetRole::Notice | AssetRole::ExternalWeights => {}
+                _ => anyhow::bail!("asset role is outside the authenticated scoring export"),
+            }
+            held.push((relative, file));
+        }
+        ensure!(graph, "resident Qwen graph unavailable");
+        let tokenizer = tokenizer.context("reviewed Qwen tokenizer is absent")?;
+        let compiler = Compiler::from_verified(
+            &compiler.context("compiled Qwen policy is absent")?,
+            &tokenizer,
+        )?;
+        let admitted = Self {
+            root: path.to_owned(),
+            directory,
+            held,
+            compiler,
+            tokenizer_sha256: airk_core::workbench_scoring::raw_digest(&tokenizer),
+            disk_bytes,
+        };
+        admitted.recheck()?;
+        Ok(admitted)
+    }
+
+    fn recheck(&self) -> Result<()> {
+        let directory = OpenedDirectory::open(&self.root)?;
+        ensure!(
+            directory.identity()? == self.directory.identity()?,
+            "scoring assets root changed"
+        );
+        for (path, file) in &self.held {
+            file.recheck(&directory, path, false)?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct Prepared {
+    width: usize,
+    ids: Vec<i64>,
+    mask: Vec<i64>,
+    positions: Vec<i64>,
+    pub(super) tensor_sha256: Vec<Sha256Digest>,
+    pub(super) prompt_sha256: Vec<Sha256Digest>,
+}
+
+impl Prepared {
+    fn rows(&self) -> usize {
+        self.tensor_sha256.len()
+    }
+}
+
+impl AssetSet {
+    pub(super) fn compile(
+        &self,
+        query: &str,
+        passages: &[Candidate],
+        limits: &Limits,
+    ) -> Result<Prepared> {
+        ensure!(
+            !passages.is_empty()
+                && passages.len() <= usize::from(limits.max_candidates)
+                && passages.len() * WIDTH <= usize::from(limits.max_total_tokens)
+                && WIDTH == usize::from(limits.max_pair_tokens),
+            "native scoring workload exceeds its reviewed tensor fit"
+        );
+        let mut prepared = Prepared {
+            width: WIDTH,
+            ids: Vec::with_capacity(passages.len() * WIDTH),
+            mask: Vec::with_capacity(passages.len() * WIDTH),
+            positions: Vec::with_capacity(passages.len() * WIDTH),
+            tensor_sha256: Vec::with_capacity(passages.len()),
+            prompt_sha256: Vec::with_capacity(passages.len()),
+        };
+        for passage in passages {
+            let row = self
+                .compiler
+                .compile("", query, std::slice::from_ref(passage))?;
+            ensure!(
+                row.input_ids.len() == WIDTH
+                    && row.attention_mask.len() == WIDTH
+                    && row.position_ids.len() == WIDTH
+                    && row.attention_mask.last() == Some(&1)
+                    && row.candidate_positions == [2152, 9693],
+                "native compiler differs from the Qwen prompt and readout ABI"
+            );
+            let mut digest = Sha256::new();
+            for word in row
+                .input_ids
+                .iter()
+                .chain(&row.attention_mask)
+                .chain(&row.position_ids)
+            {
+                digest.update(word.to_le_bytes());
+            }
+            prepared
+                .tensor_sha256
+                .push(Sha256Digest::from_bytes(digest.finalize().into()));
+            prepared
+                .prompt_sha256
+                .push(airk_core::workbench_scoring::raw_digest(
+                    row.prompt.as_bytes(),
+                ));
+            prepared.ids.extend(row.input_ids);
+            prepared.mask.extend(row.attention_mask);
+            prepared.positions.extend(row.position_ids);
+        }
+        Ok(prepared)
+    }
+}
+
+struct Monitor {
+    stop: mpsc::Sender<()>,
+    thread: Option<JoinHandle<Result<Vec<Snapshot>>>>,
+}
+
+impl Monitor {
+    fn start(fit: AdapterFit) -> Result<Self> {
+        let (stop, watch) = mpsc::channel();
+        let (announce, ready) = mpsc::sync_channel(1);
+        let thread = thread::Builder::new()
+            .name("scoring-memory-observer".into())
+            .spawn(move || {
+                let adapter = Adapter::open(&fit)?;
+                let first = adapter.snapshot()?;
+                let mut samples = vec![first];
+                announce
+                    .send(())
+                    .context("scoring memory observation consumer exited")?;
+                loop {
+                    match watch.recv_timeout(Duration::from_millis(20)) {
+                        Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
+                        Err(RecvTimeoutError::Timeout) => {
+                            ensure!(
+                                samples.len() < 270_000,
+                                "scoring memory observation deadline exceeded"
+                            );
+                            samples.push(adapter.snapshot()?);
+                        }
+                    }
+                }
+                samples.push(adapter.snapshot()?);
+                Ok(samples)
+            })?;
+        let monitor = Self {
+            stop,
+            thread: Some(thread),
+        };
+        ready
+            .recv_timeout(Duration::from_secs(5))
+            .context("Windows memory sampling did not start")?;
+        Ok(monitor)
+    }
+
+    fn finish(mut self) -> Result<Vec<Snapshot>> {
+        let _ = self.stop.send(());
+        self.thread
+            .take()
+            .context("scoring sampler already settled")?
+            .join()
+            .map_err(|_| anyhow::anyhow!("scoring memory sampler panicked"))?
+    }
+}
+
+impl Drop for Monitor {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(super) struct Resources {
+    pub(super) before: Snapshot,
+    pub(super) after: Snapshot,
+    pub(super) peak_device_bytes: u64,
+    pub(super) peak_shared_bytes: u64,
+    pub(super) peak_host_bytes: u64,
+    pub(super) minimum_shared_headroom_bytes: u64,
+    pub(super) peak_disk_bytes: u64,
+    pub(super) cold_p95_ms: u32,
+    pub(super) cold_samples_ms: Vec<u32>,
+    pub(super) warm_samples_ms: Vec<u32>,
+    pub(super) warm_p95_ms: u32,
+    pub(super) sample_count: usize,
+    pub(super) profiled_kernel_events: usize,
+    pub(super) cancelled_native_call: bool,
+    pub(super) release_observed: bool,
+}
+
+pub(super) struct ArmRun {
+    pub(super) logits: Vec<Vec<[f32; 2]>>,
+    pub(super) tensors: Vec<Vec<Sha256Digest>>,
+    pub(super) prompts: Vec<Vec<Sha256Digest>>,
+    pub(super) resources: Resources,
+}
+
+fn rounded_ms(duration: Duration) -> u32 {
+    u32::try_from(duration.as_millis().max(1)).unwrap_or(u32::MAX)
+}
+
+fn score(session: &mut Session, case: &Prepared, options: &RunOptions) -> Result<Vec<[f32; 2]>> {
+    let shape = [case.rows(), case.width];
+    let result = session.run_with_options(
+        ort::inputs![
+            "input_ids" => Tensor::from_array((shape, case.ids.clone()))?,
+            "attention_mask" => Tensor::from_array((shape, case.mask.clone()))?,
+            "position_ids" => Tensor::from_array((shape, case.positions.clone()))?,
+        ],
+        options,
+    )?;
+    let (dimensions, values) = result
+        .get("scores")
+        .context("native Qwen readout missing")?
+        .try_extract_tensor::<f32>()?;
+    ensure!(
+        dimensions[..] == [case.rows() as i64, 2]
+            && values.len() == case.rows() * 2
+            && values.iter().all(|value| value.is_finite()),
+        "native Qwen readout shape or finiteness differs"
+    );
+    Ok(values.as_chunks::<2>().0.to_vec())
+}
+
+fn assignments(profile: &Path, expected: &str) -> Result<usize> {
+    let mut file = File::open(profile)?;
+    ensure!(
+        file.metadata()?.len() <= 64 << 20,
+        "native scoring trace exceeds its bound"
+    );
+    let mut trace = Vec::new();
+    (&mut file).take((64 << 20) + 1).read_to_end(&mut trace)?;
+    ensure!(
+        trace.len() <= 64 << 20,
+        "native scoring trace grew during observation"
+    );
+    let events: Vec<serde_json::Value> = serde_json::from_slice(&trace)?;
+    let mut count = 0;
+    for row in &events {
+        if row["cat"] != "Node" {
+            continue;
+        }
+        let Some(provider) = row["args"]["provider"].as_str() else {
+            continue;
+        };
+        let op = row["args"]["op_name"].as_str().unwrap_or_default();
+        if matches!(op, "MemcpyFromHost" | "MemcpyToHost") {
+            continue;
+        }
+        ensure!(
+            provider == expected,
+            "unexpected provider assignment: {op} uses {provider}"
+        );
+        count += 1;
+    }
+    ensure!(
+        count > 0,
+        "native scorer recorded no GPU operator assignments"
+    );
+    Ok(count)
+}
+
+pub(super) enum Selection {
+    Fitted(Backend),
+    #[cfg(all(test, feature = "workbench-scoring-smoke"))]
+    ForceD3d12OnA6000,
+}
+
+pub(super) fn run(
+    selection: Selection,
+    fit: &AdapterFit,
+    limits: &Limits,
+    assets: &AssetSet,
+    cases: &[Prepared],
+    maximum: &Prepared,
+    scratch: &Path,
+) -> Result<ArmRun> {
+    let adapter = Adapter::open(fit)?;
+    let (backend, d3d12_index) = match selection {
+        Selection::Fitted(backend) => (backend, adapter.ordinal),
+        #[cfg(all(test, feature = "workbench-scoring-smoke"))]
+        Selection::ForceD3d12OnA6000 => (Backend::D3d12, 0),
+    };
+    let before = adapter.snapshot()?;
+    limits
+        .memory_fit(
+            fit.memory_class(),
+            before.available_device,
+            before.available_host,
+            Some(before.available_shared),
+        )
+        .map_err(|reason| anyhow::anyhow!("native scoring fit refused: {reason:?}"))?;
+    assets.recheck()?;
+    ensure!(
+        maximum.rows() == usize::from(limits.max_candidates) && !cases.is_empty(),
+        "resource suite lacks the maximum batch or quality cases"
+    );
+
+    let (provider, name, trace) = match backend {
+        Backend::Cuda => (
+            CUDAExecutionProvider::default()
+                .with_device_id(0)
+                .with_memory_limit(limits.max_peak_device_bytes as usize)
+                .with_arena_extend_strategy(ArenaExtendStrategy::SameAsRequested)
+                .build(),
+            "CUDAExecutionProvider",
+            "cuda",
+        ),
+        Backend::D3d12 => (
+            WebGPUExecutionProvider::default()
+                .with_arbitrary_config("dawnBackendType", "D3D12")
+                .with_arbitrary_config("powerPreference", "high-performance")
+                .with_arbitrary_config("enableInt64", "1")
+                .with_arbitrary_config("deviceId", d3d12_index.to_string())
+                .build(),
+            "WebGpuExecutionProvider",
+            "d3d12",
+        ),
+        _ => anyhow::bail!("provider is not supported by the native Windows scorer"),
+    };
+    ort::environment::get_environment()?.set_log_level(LogLevel::Info);
+    let monitor = Monitor::start(fit.clone())?;
+    let load = |profiled| -> Result<(Session, u32)> {
+        let cold = Instant::now();
+        let mut builder = Session::builder()?
+            .with_optimization_level(GraphOptimizationLevel::Disable)?
+            .with_memory_pattern(backend != Backend::Cuda)?
+            .with_config_entry("session.disable_cpu_ep_fallback", "1")?
+            .with_execution_providers([provider.clone().error_on_failure()])?;
+        if profiled {
+            builder = builder.with_profiling(scratch.join(format!("scorer-{trace}")))?;
+        }
+        let mut session = builder.commit_from_file(assets.root.join("model.onnx"))?;
+        score(&mut session, maximum, &RunOptions::new()?)?;
+        Ok((session, rounded_ms(cold.elapsed())))
+    };
+    let mut cold = Vec::new();
+    for _ in 0..4 {
+        let (session, first_batch_ms) = load(false)?;
+        cold.push(first_batch_ms);
+        drop(session);
+    }
+    let (mut session, first_batch_ms) = load(true)?;
+    cold.push(first_batch_ms);
+    let cold_p95_ms = cold
+        .iter()
+        .copied()
+        .max()
+        .context("no cold scoring observations")?;
+    let options = RunOptions::new()?;
+    // The first full batch proves placement. End profiling before measuring
+    // warm execution on the same resident session.
+    let trace = PathBuf::from(session.end_profiling()?);
+    ensure!(
+        trace.parent() == Some(scratch),
+        "scoring trace is outside the held scratch directory"
+    );
+    let mut warm = Vec::new();
+    for _ in 0..20 {
+        let start = Instant::now();
+        score(&mut session, maximum, &options)?;
+        warm.push(rounded_ms(start.elapsed()));
+    }
+    warm.sort_unstable();
+    let warm_p95_ms = warm[18];
+    let mut logits = Vec::new();
+    let mut tensors = Vec::new();
+    let mut prompts = Vec::new();
+    for case in cases {
+        logits.push(score(&mut session, case, &options)?);
+        tensors.push(case.tensor_sha256.clone());
+        prompts.push(case.prompt_sha256.clone());
+    }
+
+    // A real run option is terminated, and ORT must refuse the next call
+    // using it. This deliberately records pre-dispatch cancellation only.
+    let cancellation = RunOptions::new()?;
+    cancellation.terminate()?;
+    let cancelled_native_call = score(&mut session, maximum, &cancellation).is_err();
+
+    drop(session);
+    let assigned = assignments(&trace, name)?;
+    let after = adapter.snapshot()?;
+    let samples = monitor.finish()?;
+    let peak_device_bytes = samples
+        .iter()
+        .map(|sample| sample.used_device.saturating_sub(before.used_device))
+        .max()
+        .unwrap_or(0);
+    let peak_shared_bytes = samples
+        .iter()
+        .map(|sample| sample.used_shared.saturating_sub(before.used_shared))
+        .max()
+        .unwrap_or(0);
+    let peak_host_bytes = samples
+        .iter()
+        .map(|sample| {
+            sample
+                .host_commit
+                .saturating_sub(before.host_commit)
+                .max(before.available_host.saturating_sub(sample.available_host))
+        })
+        .max()
+        .unwrap_or(0);
+    let minimum_shared_headroom_bytes = samples
+        .iter()
+        .map(|sample| sample.available_host.min(sample.available_shared))
+        .min()
+        .unwrap_or(0);
+    let peak_disk_bytes = assets
+        .disk_bytes
+        .checked_add(std::fs::metadata(&trace)?.len())
+        .context("qualification disk accounting overflow")?;
+    let released_dedicated =
+        after.used_device.saturating_sub(before.used_device) < peak_device_bytes;
+    let released_shared = after.used_shared.saturating_sub(before.used_shared) < peak_shared_bytes;
+    ensure!(
+        if fit.unified {
+            released_shared
+        } else {
+            peak_device_bytes > 0
+        },
+        "no native allocation was observed on the admitted adapter"
+    );
+    assets.recheck()?;
+    Ok(ArmRun {
+        logits,
+        tensors,
+        prompts,
+        resources: Resources {
+            before,
+            after,
+            peak_device_bytes,
+            peak_shared_bytes,
+            peak_host_bytes,
+            minimum_shared_headroom_bytes,
+            peak_disk_bytes,
+            cold_p95_ms,
+            cold_samples_ms: cold,
+            warm_samples_ms: warm,
+            warm_p95_ms,
+            sample_count: samples.len(),
+            profiled_kernel_events: assigned,
+            cancelled_native_call,
+            release_observed: if fit.unified {
+                released_shared
+            } else {
+                released_dedicated
+            },
+        },
+    })
+}

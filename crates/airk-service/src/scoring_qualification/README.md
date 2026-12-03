@@ -80,7 +80,7 @@ EVIDENCE contains the native qualification inputs and independently reviewed rel
 | admission.json | `airk.workbench.scoring-admission/1` with `schema`, `release_tag`, `source_commit`, `source_tree`, `target` and `files`. The files object has exactly seven keys. They are signing.json, runtime/airk-build.json, runtime/airk-install.json, catalog.json, windows-evidence.json, export-cuda.json and export-d3d12.json. Each value has `bytes` and lowercase raw `sha256`. |
 | catalog.json | The package-target `airk.workbench.scoring-catalog/1` for the exact signed candidate, including all offered rows. |
 | windows-evidence.json | The reviewed same-attempt `airk.workbench.windows-scoring-evidence/1`. The Rust schema is in [producer/evidence.rs](producer/evidence.rs). It binds the exact final image lengths and hashes, signing, build and catalog digests, frozen suite and reference pins, independently reviewed compact evidence, and a row per catalog profile in the same order. |
-| export-cuda.json and export-d3d12.json | The unmodified W8 and W4 exporter receipts for the frozen INT-54 graph closures. The producer checks their checkpoint sources, frozen graph outputs, source implementations and matching catalog asset pins. The profile exporter digest is the raw SHA-256 of the compact typed exporter roster in receipt order with fields file, bytes and sha256. Each frozen exported file matches a complete logical asset. The validated catalog provides the ordered part pins, and every part source must belong to the exact AIRK release tag. |
+| export-cuda.json and export-d3d12.json | The unmodified W8 and W4 exporter receipts for the frozen INT-54 graph closures. The producer checks their checkpoint sources, frozen graph outputs, source implementations and matching catalog asset pins. The profile exporter digest is the raw SHA-256 of the compact typed exporter roster in receipt order with fields file, bytes and sha256. Each frozen exported file matches a complete logical asset. The validated catalog provides the ordered part pins, and every part source must belong to the immutable AIRK Hugging Face repository first, followed by the exact AIRK GitHub release tag. |
 
 The lock uses airk.workbench.scoring-release-lock/1 and requires
 release_qualification=true. The Rust ReleaseLock declaration owns the schema.
@@ -139,13 +139,36 @@ pinned review inputs. The copied catalog must match the catalog bytes
 compiled into the current image.
 
 The input codec in producer/quality.rs defines the bounded case and reference
-records. It requires exactly identified Search and Screen context cases for
-ServiceWire, askthefiles and munarium. The FP16 ranking must cover exactly the
-frozen original candidates, and ordinary and reference context selections
-must preserve required passages within the frozen byte budget.
+records. It reads frozen-suite.json, publisher-fp16-reference.json and
+frozen-tolerances.json from the independently pinned input directory. Provide
+each profile's complete logical asset roster, including model.onnx, under
+assets/<profile_sha256>/ in that same directory. The service holds those
+files and verifies them against the compiled catalog before loading.
+The suite covers Search and Screen context cases for ServiceWire, askthefiles
+and munarium, with at least one case at each profile's maximum candidate
+count. The FP16 ranking must cover the exact frozen candidates. Ordinary
+and reference context selections must preserve required passages within the
+frozen byte budget.
 
-The current implementation stops after admission, case and provider checks
-with scoring_native_suite_unavailable. The native inference observations,
-max-input resource run, foreground/control and cancellation observations
-must come from the resident scorer and service owners. The command leaves
-windows-evidence.json absent until the complete suite can be measured.
+The command runs the exact graph in the held service process. It records
+prompt and tensor hashes, no/yes logits, provider assignment, cold latency,
+warm p95 latency and sampled dedicated, shared and host memory. The quality
+receipt contains per-case results and both WebGPU reference comparisons.
+Each comparison uses the pinned policy. A shortfall against the W8 or FP16
+reference can produce a noted gap. Each scoring use must still preserve
+required passages and avoid aggregate regression against ordinary retrieval.
+The installed foreground/control and in-flight cancellation observations
+remain required for a final windows-evidence.json.
+
+For local development, the ignored
+measure_dual_provider_qwen_in_resident_test_image unit test requires both
+workbench-scoring-windows and workbench-scoring-smoke and the sealed
+dual-provider runtime. Pass the verified retained export directories in
+AIRK_WB_DUAL_EXPORT_CUDA and AIRK_WB_DUAL_EXPORT_D3D12 and an empty owned
+directory in AIRK_WB_DUAL_SCRATCH. For a separate diagnostic against an
+already sealed single-provider archive, set AIRK_WB_DEVELOPMENT_ARM to cuda
+or d3d12. Leave it unset for the dual-provider run. Set
+AIRK_WB_DEVELOPMENT_MODE to smoke for a separate two-candidate diagnostic.
+The default still exercises the full eight-candidate maximum, and the
+receipt records which workload ran. The forced D3D12 route and private
+receipts cannot supply release qualification.

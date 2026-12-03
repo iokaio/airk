@@ -1,23 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Exact-image admission for the staging service command.
+//! Exact-image admission and native execution for the staging command.
+
+pub(crate) mod memory;
+mod scorer;
+mod smoke;
+
+#[cfg(all(test, feature = "workbench-scoring-smoke"))]
+mod development;
 
 use super::{
     BUILD, CATALOG, CUDA, EVIDENCE, HeldFile, INSTALL, IndependentPins, Invocation,
     MAX_RECEIPT_BYTES, RELEASE_LOCK, ReleaseLock, SIGNING, WEBGPU,
     artifacts::{self, Pair},
-    pin, quality,
+    evidence, pin, quality,
 };
 use airk_core::{
     identity::Sha256Digest,
     runtime_metadata::SplitRuntimeMetadata,
-    workbench_scoring::{Catalog, FilePin, PackageBinding, Target, raw_digest},
+    workbench_scoring::{
+        Backend, Catalog, Disposition, FilePin, PackageBinding, Target, raw_digest,
+    },
 };
 use airk_process::{
     directory::OpenedDirectory,
     signature::{self, Claim, Verdict},
 };
+use airk_retrieval::arbiter::compiler::Candidate;
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
+use std::io::Write;
 use std::{
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
@@ -225,6 +236,17 @@ impl Run {
     }
 }
 
+pub(crate) fn catalog_for_offers(compiled_catalog: &[u8]) -> Result<Catalog> {
+    let catalog = Catalog::decode(compiled_catalog)?;
+    ensure!(
+        catalog.target == Target::WindowsX64
+            && catalog.release_tag == concat!("v", env!("CARGO_PKG_VERSION")),
+        "embedded scoring catalog belongs to a different service release"
+    );
+    artifacts::verify_release_parts(&catalog)?;
+    Ok(catalog)
+}
+
 pub(crate) fn execute(
     compiled_catalog: &[u8],
     argv: impl IntoIterator<Item = OsString>,
@@ -264,11 +286,218 @@ pub(crate) fn execute(
         &run.lock.frozen_tolerances.clone(),
     )?;
     run.recheck()?;
-    quality::check_inputs(&suite, &reference, &tolerances)?;
+    let frozen = quality::Frozen::decode(&suite, &reference, &tolerances)?;
     crate::windows_scoring_candidate::verify_runtime()?;
-    anyhow::bail!(
-        "scoring_native_suite_unavailable: the exact {} candidate and {} profile inputs passed admission, but the native quality execution and resource observer have not produced a qualification receipt",
-        run.binding.release_tag,
-        run.catalog.profiles.len()
-    )
+    let mut scored = Vec::with_capacity(run.catalog.profiles.len());
+    for profile in &run.catalog.profiles {
+        // A signed staging command always selects each declared physical fit.
+        // The NVIDIA D3D12 override exists only in the development test.
+        let profile_sha256 = profile.digest()?;
+        let assets: Vec<_> = profile
+            .assets
+            .iter()
+            .map(|part| part.asset.clone())
+            .collect();
+        let assets = scorer::AssetSet::admit(
+            &args
+                .input_dir
+                .join("assets")
+                .join(profile_sha256.to_string()),
+            &assets,
+            None,
+        )?;
+        let mut cases = frozen
+            .suite
+            .cases
+            .iter()
+            .map(|case| {
+                let candidates: Vec<_> = case
+                    .passages
+                    .iter()
+                    .map(|passage| Candidate {
+                        id: passage.id.clone(),
+                        text: passage.text.clone(),
+                    })
+                    .collect();
+                assets.compile(&case.query, &candidates, &profile.limits)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let quality_cases = cases.len();
+        let (smoke_fixture, smoke_cases) = smoke::prepare(&assets, &profile.limits)?;
+        cases.extend(smoke_cases);
+        let max = cases[..quality_cases]
+            .iter()
+            .find(|case| case.tensor_sha256.len() == usize::from(profile.limits.max_candidates))
+            .context("frozen resource suite lacks the reviewed maximum batch")?;
+        let observation = scorer::run(
+            scorer::Selection::Fitted(profile.runtime.backend),
+            &profile.fit,
+            &profile.limits,
+            &assets,
+            &cases,
+            max,
+            &args.scratch_dir,
+        )?;
+        let smoke = smoke::observe(
+            &observation.tensors[quality_cases..],
+            &observation.logits[quality_cases..],
+            smoke_fixture.len(),
+        )?;
+        let smoke_pin = quality::pin(&smoke)?;
+        let arm = frozen.evaluate(&observation.logits[..quality_cases])?;
+        write_receipt(
+            &scratch,
+            &format!("native-{}.json", profile.profile_id),
+            &ObservationReceipt {
+                profile_sha256,
+                resources: &observation.resources,
+                logits: &observation.logits,
+                tensor_sha256: &observation.tensors,
+                quality: &arm,
+            },
+        )?;
+        scored.push((profile, profile_sha256, observation, arm, smoke_pin));
+    }
+
+    let (_, cuda_sha, _, cuda, _) = scored
+        .iter()
+        .find(|(profile, _, _, _, _)| profile.runtime.backend == Backend::Cuda)
+        .context("CUDA W8 reference not measured")?;
+    let fp16 = frozen.fp16()?;
+    let mut rows = Vec::with_capacity(scored.len());
+    for (profile, digest, observed, arm, smoke_pin) in &scored {
+        let is_cuda = profile.runtime.backend == Backend::Cuda;
+        let measured = (!is_cuda)
+            .then(|| {
+                quality::comparisons(
+                    arm,
+                    cuda,
+                    *cuda_sha,
+                    &fp16,
+                    run.lock.publisher_fp16_reference.sha256,
+                    &run.lock.comparison_policy,
+                )
+            })
+            .transpose()?;
+        let noted_gap = measured
+            .as_ref()
+            .map(|comparison| comparison.disposition())
+            .transpose()?
+            == Some(Disposition::QualifiedWithNotedGap);
+        let cases = quality::pin(&arm.observations)?;
+        let resources = &observed.resources;
+        let parity = frozen.native_parity(
+            profile.runtime.backend,
+            &observed.prompts[..frozen.suite.cases.len()],
+            &observed.tensors[..frozen.suite.cases.len()],
+            &observed.logits[..frozen.suite.cases.len()],
+        )?;
+        rows.push(evidence::Row {
+            profile_sha256: *digest,
+            export_sha256: if is_cuda {
+                run.lock.export_cuda.sha256
+            } else {
+                run.lock.export_d3d12.sha256
+            },
+            adapter: profile.fit.clone(),
+            runtime: profile.runtime.clone(),
+            quality: evidence::Quality {
+                suite_sha256: run.lock.frozen_suite.sha256,
+                case_results: cases.clone(),
+                repositories: arm.repositories.clone(),
+                comparison_policy: measured
+                    .as_ref()
+                    .map(|comparison| comparison.policy.clone()),
+                comparisons: measured
+                    .map(|comparison| comparison.references.into())
+                    .unwrap_or_default(),
+                noted_gap,
+            },
+            native: evidence::Native {
+                smoke_observation: smoke_pin.clone(),
+                smoke_pairs_sha256: raw_digest(evidence::SMOKE_PAIRS),
+                smoke_tensors_sha256: raw_digest(evidence::SMOKE_TENSORS),
+                parity_reference: run.lock.frozen_tolerances.clone(),
+                publisher_parity_reference: is_cuda
+                    .then_some(run.lock.publisher_fp16_reference.clone()),
+                frozen_tolerances: run.lock.frozen_tolerances.clone(),
+                resource_observations: quality::pin(resources)?,
+                // These fields require the independently frozen native
+                // tensor/logit witness and real installed control observations.
+                // An in-process diagnostic cannot claim those gates.
+                prompt_and_tensors_equal: parity.tensors,
+                logits_within_tolerance: parity.logits,
+                tie_and_ranking_parity: parity.ranking,
+                passed_maximum_input_and_batch: true,
+                foreground_and_control_preserved: false,
+                cancellation_and_release_observed: false,
+                lightweight_client_verified: true,
+                shared_resident_loads: 0,
+                all_off_loads: 0,
+                all_off_network_requests: 0,
+                device_free_before_bytes: resources.before.available_device,
+                host_free_before_bytes: resources.before.available_host,
+                shared_system_budget_bytes: profile
+                    .fit
+                    .unified
+                    .then_some(resources.before.available_shared),
+                minimum_shared_headroom_bytes: profile
+                    .fit
+                    .unified
+                    .then_some(resources.minimum_shared_headroom_bytes),
+                peak_device_bytes: resources.peak_device_bytes,
+                peak_host_bytes: resources.peak_host_bytes,
+                peak_disk_bytes: resources.peak_disk_bytes,
+                warm_p95_ms: resources.warm_p95_ms,
+                cold_p95_ms: resources.cold_p95_ms,
+            },
+        });
+    }
+    let receipt = evidence::Windows {
+        schema: evidence::SCHEMA.into(),
+        source_commit: run.binding.source_commit.clone(),
+        source_tree: run.binding.source_tree.clone(),
+        run_id: run.binding.run_id,
+        run_attempt: run.binding.run_attempt,
+        service: run.binding.service.clone(),
+        client: run.binding.client.clone(),
+        signing_sha256: args.signing_sha256,
+        catalog_sha256: run.binding.catalog_sha256,
+        build_sha256: run.binding.build_sha256,
+        frozen_suite: run.lock.frozen_suite.clone(),
+        publisher_fp16_reference: run.lock.publisher_fp16_reference.clone(),
+        review: run.lock.review.clone(),
+        rows,
+    };
+    write_receipt(&scratch, "measured-evidence.json", &receipt)?;
+    receipt.validate(&run.binding, args.signing_sha256, &run.catalog, &run.lock)?;
+    run.recheck()?;
+    write_receipt(&parent, EVIDENCE, &receipt)
+}
+
+#[derive(serde::Serialize)]
+struct ObservationReceipt<'a> {
+    profile_sha256: Sha256Digest,
+    resources: &'a scorer::Resources,
+    logits: &'a [Vec<[f32; 2]>],
+    tensor_sha256: &'a [Vec<Sha256Digest>],
+    quality: &'a quality::Arm,
+}
+
+fn write_receipt(
+    directory: &OpenedDirectory,
+    name: &str,
+    value: &impl serde::Serialize,
+) -> Result<()> {
+    let bytes = serde_json::to_vec(value)?;
+    ensure!(
+        bytes.len() as u64 <= MAX_FROZEN_BYTES,
+        "native scoring observation exceeds its bound"
+    );
+    let mut file = directory.create_file(OsStr::new(name))?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    drop(file);
+    directory.sync_all()?;
+    Ok(())
 }

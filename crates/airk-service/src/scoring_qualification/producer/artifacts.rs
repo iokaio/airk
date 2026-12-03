@@ -532,12 +532,13 @@ pub(super) fn verify_release_parts(catalog: &Catalog) -> Result<()> {
         .flat_map(|profile| &profile.assets)
         .flat_map(|asset| &asset.parts)
     {
+        ensure!(
+            primary_part(&part.url)
+                && matches!(part.backup_urls.as_slice(), [backup] if release_part(backup, &release)),
+            "scoring part requires the reviewed Hugging Face primary and matching release backup"
+        );
         let pin = (part.bytes, part.sha256);
         for url in std::iter::once(&part.url).chain(&part.backup_urls) {
-            ensure!(
-                release_part(url, &release),
-                "scoring part is outside the reviewed AIRK release"
-            );
             ensure!(
                 seen_urls
                     .insert(url.as_str(), pin)
@@ -547,6 +548,14 @@ pub(super) fn verify_release_parts(catalog: &Catalog) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn primary_part(url: &str) -> bool {
+    url.starts_with("https://huggingface.co/iokaio/airk-arbiter-models/resolve/")
+        && matches!(
+            airk_core::arbiter::download_origin(url),
+            Ok(airk_core::arbiter::DownloadOrigin::HuggingFace)
+        )
 }
 
 fn release_part(url: &str, release: &str) -> bool {
@@ -567,6 +576,12 @@ mod tests {
 
     #[test]
     fn only_current_official_release_part_urls_are_admitted() {
+        assert!(primary_part(
+            "https://huggingface.co/iokaio/airk-arbiter-models/resolve/22e683669bc0f0bd69640a1354a6d0aebcfeede5/weights-01.bin",
+        ));
+        assert!(!primary_part(
+            "https://huggingface.co/iokaio/airk-arbiter-models/resolve/main/weights-01.bin",
+        ));
         let release = "https://github.com/iokaio/airk/releases/download/v1.8.213/";
         assert!(release_part(
             "https://github.com/iokaio/airk/releases/download/v1.8.213/weights-01.bin",

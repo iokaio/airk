@@ -66,10 +66,11 @@ Bind the served tokenizer to the exact publisher JSON and the native
 1 GiB per part and up to 16 parts per logical asset. Source checkpoint shards
 are export inputs. The offered bytes are the independently pinned native
 graph, ordered external weight data, compiler and tokenizer assets, and
-required notices. Approve the exact native part roster at the release tag.
-Use AIRK's Hugging Face account at a pinned revision for the primary parts
-and the same AIRK GitHub Release for the backup parts under decision 35.
-Each logical file and its ordered
+required notices. Approve the exact native part roster at the release tag. Decision 35 uses
+the AIRK Hugging Face model repository iokaio/airk-arbiter-models at an
+immutable commit as the primary source, with the matching AIRK GitHub
+Release as the backup. A source change is visible in scoring status.
+Refuse an integrity mismatch from either source. Each logical file and its ordered
 parts bind their byte lengths and SHA-256 values. Every declared backup supplies
 the same complete logical asset with equal ordered part pins. A source pin, an
 estimated packed size or a structurally valid URL grants no downloadable
@@ -336,6 +337,25 @@ route. The same scoped native path owns ordering and selection across
 surfaces. Client fallback on unsupported capability is the ordinary operation.
 [Decisions 20 and 21](decisions.md)
 
+## Unverified scoring and release integrity
+
+Decisions 35 and 36 separate model integrity from qualification. Windows
+ships with CUDA scoring available on eligible discrete NVIDIA adapters
+before the staging proof. macOS, Radeon WebGPU and Windows shared-memory
+GPU routes can also run while unverified. Use the same Search and Screen
+context settings and defaults for every route. Show the unverified label
+in capability and status and across the browser, VS Code and CLI.
+
+The service admits identical model pins and resource bounds in either
+state. A reviewed release lock or an authenticated Windows qualification
+proof binds the pinned part roster. Only the two approved origins may
+supply those bytes. Reject any digest mismatch. Disabled settings keep the
+ordinary retrieval contract. Missing model bytes, a memory fit refusal or
+a runtime error yields ordinary retrieval with its typed reason.
+Qualification evidence upgrades the label only after the exact route has
+passed. Do not require a staging proof for the Windows manual-test
+installer. macOS qualification and Radeon testing follow the full release.
+
 ## Service package and editor bootstrap
 
 ### Detached qualification and offline verification
@@ -474,27 +494,30 @@ Reject extra, duplicate, missing or cross-target rows. An otherwise complete
 CUDA proof cannot authorize WebGPU and a valid WebGPU row cannot rescue a
 missing CUDA row in the same advertised package. Shared model parts are
 included once only when names, bytes and SHA-256 pins agree across all rows.
-The package and signed release record must reproduce the catalog's
-`unverified` Radeon disposition exactly. The unverified entry authorizes
-neither a download inventory nor an offered profile or qualification row.
+The package and release record must report the actual qualification
+disposition for each offered route. Under decision 36, an unverified row
+can advertise the same download inventory as a qualified row when the
+embedded release lock authenticates its complete model roster and fit.
+Only native evidence authorizes a qualified label.
 
 Apply the gate before distributable output in the direct native packager,
 standalone installers, portable/container lanes with an offer, and signed
 release assembly and readback. Independently compare what the service projects
 with what package manifests and release metadata advertise. Refuse a claimed
-offer for absent, wrong-schema, stale, incomplete or failing proof, unsupported
-target, unauthorized provenance, or mismatched tag, image, source/build,
-catalog, profile, task, policy or file/part pin. The same refusal applies when
+qualification for absent, wrong-schema, stale, incomplete or failing proof,
+mismatched tag, image, source/build, catalog, profile, policy or evidence.
+Refuse any offer with an unsupported target or unapproved provenance,
+profile, task, policy or file/part pin. The same refusal applies when
 outer metadata has been resealed. A genuine qualification for an older
 release or different image cannot be reused, even with identical weights and
 scoring policy. Require the current tag, exact service/client bytes, source,
 approved producer lineage and native profile. An edited legacy selected-slot
 count or renamed Focus/Context profile cannot satisfy the new gate. Validate
 schema, model/task/readout identity and evidence closure before interpreting
-an offer. Base-only output requires an explicit absence in the native
-projection and a packaging policy that permits it, with no
-model-download parts or offer in its inventory. A failed claimed offer is an
-error. Deliver scoring weights only as separate authenticated optional assets.
+a qualification. Base-only output requires an explicit absence in the
+native projection and a packaging policy that permits it, with no model
+download parts or offer in its inventory. Deliver scoring weights only as
+separate authenticated optional assets.
 Keep model bytes out of the native installer and VSIX. [Native packager](../../scripts/package-native.py) ·
 [Release assembler](../../scripts/github-release.py) ·
 [Published readback](../../scripts/verify-published-release.py)
@@ -593,8 +616,7 @@ plan](help-plan.md#release-packaging-and-static-help) · [Bootstrap trust contra
    complete `qualified-with-noted-gap` offer and check measured-gap agreement
    across capability, status, the release record, release notes and Help.
    Refuse an offer with a missing comparison or a mismatched gap claim.
-   Verify that an unverified Radeon entry stays visible without an offer, and refuse an
-   attempted promotion or asset listing based on that entry alone. Check each
+   Verify that an unverified Radeon entry has the same offer and scoring behavior as a qualified entry with the same approved assets and fit, and that its label still reports unverified. Check each
    offering installation route offline with the valid bundle and refuse altered images, same-path
    replacements, missing or invalid bundle material, wrong signed subject,
    foreign signer and unsupported running-image identity. For every supported
@@ -624,9 +646,9 @@ plan](help-plan.md#release-packaging-and-static-help) · [Bootstrap trust contra
    | --- | --- |
    | Windows x64 CUDA | This Windows x64 workstation with the NVIDIA RTX A6000. Observe the live CUDA driver, adapter and headroom before launch. Use a private test installation and the exact signed candidate. |
    | Linux x64 CUDA | An authorized native Linux x64 machine with an NVIDIA CUDA-capable GPU such as an RTX A6000 or another intended fit with adequate device/host headroom. Use its own Linux driver/runtime and exact candidate. WSL or a VM without the intended native GPU/driver evidence supplies no Linux release qualification. |
-   | macOS arm64 WebGPU/Metal | The 8 GiB Apple Silicon Mac Neo over the existing SSH route. Verify the SSH UID against the logged-in human before each batch, budget its physical storage and unified memory, retain receipts outside target, and clean that target after the batch. If the Neo cannot fit, record that outcome and obtain an authorized higher-memory Apple Silicon host for the row actually offered. |
-   | macOS x86_64 WebGPU/Metal | An authorized physical Intel Mac with the specific Metal GPU class/driver it will cover. Run the x86_64 signed service natively and test the actual GPU. |
-   | Windows x64 WebGPU/D3D12 | An authorized Windows x64 host with the intended Intel GPU, such as Intel Arc A770, with the required FP16 and memory fit. Radeon is deferred to the V620 run below. |
+   | macOS arm64 WebGPU/Metal | After the full release, use the 8 GiB Apple Silicon Mac Neo over the existing SSH route. Verify the SSH UID against the logged-in human before each batch, budget its physical storage and unified memory, retain receipts outside target, and clean that target after the batch. If the Neo cannot fit, record that outcome and obtain an authorized higher-memory Apple Silicon host for the row actually offered. |
+   | macOS x86_64 WebGPU/Metal | After the full release, use an authorized physical Intel Mac with the specific Metal GPU class/driver it will cover. Run the x86_64 signed service natively and test the actual GPU. |
+   | Windows x64 WebGPU/D3D12 | This RTX A6000 workstation runs the frozen W4 quality and CUDA comparison and exercises D3D12 via forced selection compiled into the test harness only. An authorized Windows host with the exact supported Intel or shared-memory fit is needed to qualify that fit. Radeon is deferred until after the full release. |
    | Linux x64 WebGPU/Vulkan | An authorized native Linux x64 host with the intended Intel hardware and Vulkan driver stack. Separate native boots on the same physical host are acceptable with independent driver/backend and image receipts. Radeon is deferred to the V620 run below. |
    | Other WebGPU scenarios | A native host with the actual intended GPU class, backend, OS/architecture, driver, shader features and memory configuration. Qualify discrete and shared-memory rows independently wherever both are advertised. |
 
@@ -645,20 +667,20 @@ plan](help-plan.md#release-packaging-and-static-help) · [Bootstrap trust contra
 
 Radeon support uses only the native WebGPU profile, with an explicit
 `unverified` disposition until native evidence qualifies an exact row. On
-matching hardware, capability and status show **Radeon WebGPU — unverified**
-and explain that plain search and ordinary context are in use. The signed
-release record repeats that disposition for the relevant package targets.
-An unverified row supplies no scoring offer, downloadable profile or model
-load authorization. The service can identify the backend without loading
-weights. Qualified entries carry proof. Unverified entries are diagnostic
-metadata and live outside the offered profile roster.
+matching hardware, capability and status show **Radeon WebGPU — unverified**.
+The release record repeats that disposition for the relevant package targets.
+An unverified row uses the same scoring offer, defaults, settings and artifact
+checks as a qualified row. Status separately reports whether ordinary
+retrieval is in use because scoring is off or an actual failure occurred.
+The service identifies the backend without loading weights. Qualified entries
+carry proof.
 
-Run the rehearsed Radeon harness last, after every other target is verified.
+Run the rehearsed Radeon harness after the full release, following the other native qualification batches.
 Use one hourly rented Azure NGads V620-series VM at a time with the AMD
 Radeon PRO V620. Use separate Windows D3D12 and Linux Vulkan batches for any
 Radeon rows to be promoted. A passing V620 guest qualifies the exact guest
 GPU partition, backend, driver, OS and fit covered by its evidence. Other
-Radeon classes remain unverified until independently covered.
+Radeon classes keep the unverified label until independently covered.
 [Azure V620 sizes](https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/gpu-accelerated/ngadsv620-series) ·
 [Windows AMD driver guidance](https://learn.microsoft.com/en-us/azure/virtual-machines/windows/n-series-amd-driver-setup) ·
 [Linux AMD driver guidance](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/azure-n-series-amd-gpu-driver-linux-installation-guide)

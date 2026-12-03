@@ -128,5 +128,44 @@ fn verify(
     Ok(verified)
 }
 
+#[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+pub(crate) fn verify_current_windows(catalog: &[u8]) -> Result<VerifiedQualification> {
+    use airk_core::{runtime_metadata::SplitRuntimeMetadata, workbench_scoring::raw_digest};
+    use anyhow::Context;
+
+    let image = std::env::current_exe()?;
+    let runtime = image.parent().context("resident runtime package path")?;
+    let root = OpenedDirectory::open(runtime)?;
+    let metadata_bytes =
+        HeldFile::open(&root, Path::new("airk-runtime.json"), false)?.bytes(65_536)?;
+    let metadata = SplitRuntimeMetadata::decode(&metadata_bytes)?;
+    metadata.validate_target(env!("CARGO_PKG_VERSION"), "windows", "x86_64")?;
+    let service = Path::new(metadata.service_relative_path()?);
+    let client = Path::new(metadata.cli_relative_path()?);
+
+    // Before signature verification only use the proof to discover its
+    // proposed invocation. The trusted bundle checks issuer, workflow and
+    // invocation, and exact held image hashes and the embedded catalog are
+    // independently checked by verify_installed.
+    let proof = HeldFile::open(&root, Path::new(PROOF), false)?.bytes(bundle::MAX_PROOF_BYTES)?;
+    let proposed = Qualification::decode(&proof)?.binding;
+    let build_bytes = HeldFile::open(&root, Path::new("airk-build.json"), false)?.bytes(65_536)?;
+    ensure!(
+        proposed.release_tag == concat!("v", env!("CARGO_PKG_VERSION"))
+            && proposed.catalog_sha256 == raw_digest(catalog)
+            && proposed.build_sha256 == raw_digest(&build_bytes)
+            && proposed.service.sha256 == metadata.airk_sha256
+            && proposed.client.sha256 == metadata.airkctl_sha256,
+        "qualification does not match the installed release metadata"
+    );
+    verify_installed(Package {
+        runtime,
+        service,
+        client,
+        catalog,
+        binding: &proposed,
+    })
+}
+
 #[cfg(test)]
 mod tests;

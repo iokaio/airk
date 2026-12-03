@@ -70,6 +70,8 @@ impl Request {
 pub enum Availability {
     Unavailable,
     Unverified,
+    Qualified,
+    QualifiedWithNotedGap,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

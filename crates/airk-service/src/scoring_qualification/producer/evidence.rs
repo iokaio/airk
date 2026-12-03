@@ -10,101 +10,101 @@ use airk_core::{
     },
 };
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-const SCHEMA: &str = "airk.workbench.windows-scoring-evidence/1";
+pub(super) const SCHEMA: &str = "airk.workbench.windows-scoring-evidence/1";
 const REPOSITORIES: [&str; 3] = ["ServiceWire", "askthefiles", "munarium"];
 const PPM: u32 = 1_000_000;
-const SMOKE_PAIRS: &[u8] =
+pub(super) const SMOKE_PAIRS: &[u8] =
     include_bytes!("../../../../../scripts/workbench-scoring/smoke-pairs.json");
-const SMOKE_TENSORS: &[u8] =
+pub(super) const SMOKE_TENSORS: &[u8] =
     include_bytes!("../../../../../scripts/workbench-scoring/smoke-tensors.json");
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Windows {
-    schema: String,
-    source_commit: String,
-    source_tree: String,
-    run_id: u64,
-    run_attempt: u32,
+    pub(super) schema: String,
+    pub(super) source_commit: String,
+    pub(super) source_tree: String,
+    pub(super) run_id: u64,
+    pub(super) run_attempt: u32,
     pub(super) service: FilePin,
     pub(super) client: FilePin,
-    signing_sha256: Sha256Digest,
-    catalog_sha256: Sha256Digest,
-    build_sha256: Sha256Digest,
-    frozen_suite: FilePin,
-    publisher_fp16_reference: FilePin,
-    review: FilePin,
-    rows: Vec<Row>,
+    pub(super) signing_sha256: Sha256Digest,
+    pub(super) catalog_sha256: Sha256Digest,
+    pub(super) build_sha256: Sha256Digest,
+    pub(super) frozen_suite: FilePin,
+    pub(super) publisher_fp16_reference: FilePin,
+    pub(super) review: FilePin,
+    pub(super) rows: Vec<Row>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Row {
-    profile_sha256: Sha256Digest,
-    export_sha256: Sha256Digest,
-    adapter: AdapterFit,
-    runtime: Runtime,
-    quality: Quality,
-    native: Native,
+pub(super) struct Row {
+    pub(super) profile_sha256: Sha256Digest,
+    pub(super) export_sha256: Sha256Digest,
+    pub(super) adapter: AdapterFit,
+    pub(super) runtime: Runtime,
+    pub(super) quality: Quality,
+    pub(super) native: Native,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Quality {
-    suite_sha256: Sha256Digest,
-    case_results: FilePin,
-    repositories: Vec<Repository>,
-    comparisons: Vec<Comparison>,
-    comparison_policy: Option<ComparisonPolicy>,
-    noted_gap: bool,
+pub(super) struct Quality {
+    pub(super) suite_sha256: Sha256Digest,
+    pub(super) case_results: FilePin,
+    pub(super) repositories: Vec<Repository>,
+    pub(super) comparisons: Vec<Comparison>,
+    pub(super) comparison_policy: Option<ComparisonPolicy>,
+    pub(super) noted_gap: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Repository {
-    name: String,
-    search_cases: u32,
-    screen_context_cases: u32,
-    ordinary_search_ndcg_at_8_ppm: u32,
-    scored_search_ndcg_at_8_ppm: u32,
-    ordinary_first_useful_rank_milli: u32,
-    scored_first_useful_rank_milli: u32,
-    ordinary_screen_context_ppm: u32,
-    scored_screen_context_ppm: u32,
-    critical_passages_lost: u32,
+pub(super) struct Repository {
+    pub(super) name: String,
+    pub(super) search_cases: u32,
+    pub(super) screen_context_cases: u32,
+    pub(super) ordinary_search_ndcg_at_8_ppm: u32,
+    pub(super) scored_search_ndcg_at_8_ppm: u32,
+    pub(super) ordinary_first_useful_rank_milli: u32,
+    pub(super) scored_first_useful_rank_milli: u32,
+    pub(super) ordinary_screen_context_ppm: u32,
+    pub(super) scored_screen_context_ppm: u32,
+    pub(super) critical_passages_lost: u32,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Native {
-    smoke_observation: FilePin,
-    smoke_pairs_sha256: Sha256Digest,
-    smoke_tensors_sha256: Sha256Digest,
-    parity_reference: FilePin,
-    publisher_parity_reference: Option<FilePin>,
-    frozen_tolerances: FilePin,
-    resource_observations: FilePin,
-    prompt_and_tensors_equal: bool,
-    logits_within_tolerance: bool,
-    tie_and_ranking_parity: bool,
-    passed_maximum_input_and_batch: bool,
-    foreground_and_control_preserved: bool,
-    cancellation_and_release_observed: bool,
-    lightweight_client_verified: bool,
-    shared_resident_loads: u32,
-    all_off_loads: u32,
-    all_off_network_requests: u32,
-    device_free_before_bytes: u64,
-    host_free_before_bytes: u64,
-    shared_system_budget_bytes: Option<u64>,
-    minimum_shared_headroom_bytes: Option<u64>,
-    peak_device_bytes: u64,
-    peak_host_bytes: u64,
-    peak_disk_bytes: u64,
-    warm_p95_ms: u32,
-    cold_p95_ms: u32,
+pub(super) struct Native {
+    pub(super) smoke_observation: FilePin,
+    pub(super) smoke_pairs_sha256: Sha256Digest,
+    pub(super) smoke_tensors_sha256: Sha256Digest,
+    pub(super) parity_reference: FilePin,
+    pub(super) publisher_parity_reference: Option<FilePin>,
+    pub(super) frozen_tolerances: FilePin,
+    pub(super) resource_observations: FilePin,
+    pub(super) prompt_and_tensors_equal: bool,
+    pub(super) logits_within_tolerance: bool,
+    pub(super) tie_and_ranking_parity: bool,
+    pub(super) passed_maximum_input_and_batch: bool,
+    pub(super) foreground_and_control_preserved: bool,
+    pub(super) cancellation_and_release_observed: bool,
+    pub(super) lightweight_client_verified: bool,
+    pub(super) shared_resident_loads: u32,
+    pub(super) all_off_loads: u32,
+    pub(super) all_off_network_requests: u32,
+    pub(super) device_free_before_bytes: u64,
+    pub(super) host_free_before_bytes: u64,
+    pub(super) shared_system_budget_bytes: Option<u64>,
+    pub(super) minimum_shared_headroom_bytes: Option<u64>,
+    pub(super) peak_device_bytes: u64,
+    pub(super) peak_host_bytes: u64,
+    pub(super) peak_disk_bytes: u64,
+    pub(super) warm_p95_ms: u32,
+    pub(super) cold_p95_ms: u32,
 }
 
 impl Windows {

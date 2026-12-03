@@ -20,7 +20,8 @@ struct Route {
     vendor: Vendor,
     backend: Backend,
     availability: Availability,
-    verified_offer: Option<Sha256Digest>,
+    shared: bool,
+    offer: Option<Sha256Digest>,
 }
 
 impl Route {
@@ -33,7 +34,8 @@ impl Route {
             } else {
                 Availability::Unavailable
             },
-            verified_offer: None,
+            offer: None,
+            shared: false,
         }
     }
 }
@@ -41,13 +43,49 @@ impl Route {
 fn selected_offer(target: Target, detected: &[Vendor], routes: &[Route]) -> Option<Sha256Digest> {
     routes
         .iter()
-        .filter(|row| detected.contains(&row.vendor) && row.backend == backend(target, row.vendor))
+        .filter(|row| {
+            let selected_backend = if target == Target::WindowsX64 && row.shared {
+                Backend::D3d12
+            } else {
+                backend(target, row.vendor)
+            };
+            detected.contains(&row.vendor) && row.backend == selected_backend
+        })
         .filter_map(|row| {
-            row.verified_offer
+            row.offer
                 .map(|offer| (row.backend != Backend::Cuda, row.vendor, offer))
         })
         .min()
         .map(|(_, _, offer)| offer)
+}
+
+fn routes(target: Option<Target>, detected: &[Vendor]) -> Vec<Route> {
+    let mut routes: Vec<Route> = Vec::new();
+    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+    if let Ok(profiles) = crate::windows_scoring_candidate::available_profiles() {
+        routes.extend(profiles.into_iter().filter_map(|(profile, availability)| {
+            Some(Route {
+                vendor: profile.fit.vendor,
+                backend: profile.runtime.backend,
+                availability,
+                shared: profile.fit.unified,
+                offer: Some(profile.digest().ok()?),
+            })
+        }));
+    }
+    if let Some(target) = target {
+        for &vendor in detected {
+            if routes.iter().any(|route| route.vendor == vendor) {
+                continue;
+            }
+            routes.push(Route::pending(
+                vendor,
+                backend(target, vendor),
+                vendor == Vendor::Radeon,
+            ));
+        }
+    }
+    routes
 }
 
 fn enabled(settings: &SettingsDocument, key: &str) -> bool {
@@ -108,17 +146,7 @@ pub(super) fn response(request: Request, owner_channel: bool) -> ControlResponse
     let settings = store.document("");
     let target = Target::HOST;
     let detected = probe::vendors();
-    let routes: Vec<_> = target
-        .into_iter()
-        .flat_map(|target| {
-            detected.iter().copied().map(move |vendor| {
-                Route::pending(vendor, backend(target, vendor), vendor == Vendor::Radeon)
-            })
-        })
-        .collect();
-
-    // The embedded candidate currently has no authenticated qualification rows.
-    // Observed PCI identity only supports diagnostics.
+    let routes = routes(target, &detected);
     let offer = target.and_then(|target| selected_offer(target, &detected, &routes));
     if let Some((revision, digest)) = binding {
         if revision != settings.revision {
@@ -145,7 +173,7 @@ pub(super) fn response(request: Request, owner_channel: bool) -> ControlResponse
                 })
                 .collect(),
             offer,
-            ordinary_retrieval: offer.is_none(),
+            ordinary_retrieval: true,
         },
     }
 }
@@ -165,7 +193,7 @@ fn force_profile(
         && routes.iter().any(|row| {
             row.vendor == vendor
                 && row.backend == wanted_backend
-                && row.verified_offer == Some(wanted_profile)
+                && row.offer == Some(wanted_profile)
         }))
     .then_some(wanted_profile)
 }
@@ -182,11 +210,11 @@ mod tests {
         let webgpu = Sha256Digest::from_bytes([2; 32]);
         let routes = [
             Route {
-                verified_offer: Some(webgpu),
+                offer: Some(webgpu),
                 ..Route::pending(Vendor::Nvidia, Backend::D3d12, false)
             },
             Route {
-                verified_offer: Some(cuda),
+                offer: Some(cuda),
                 ..Route::pending(Vendor::Nvidia, Backend::Cuda, false)
             },
         ];
@@ -217,6 +245,54 @@ mod tests {
         assert_eq!(
             Route::pending(Vendor::Radeon, Backend::D3d12, true).availability,
             Availability::Unverified
+        );
+    }
+
+    #[test]
+    fn windows_shared_gpu_accepts_a_webgpu_offer_without_changes_to_selection_policy() {
+        let target = Target::WindowsX64;
+        let digest = Sha256Digest::from_bytes([4; 32]);
+        let offer = Route {
+            vendor: Vendor::Nvidia,
+            backend: Backend::D3d12,
+            availability: Availability::Unverified,
+            shared: true,
+            offer: Some(digest),
+        };
+        for availability in [Availability::Unverified, Availability::Qualified] {
+            assert_eq!(
+                selected_offer(
+                    target,
+                    &[Vendor::Nvidia],
+                    &[Route {
+                        availability,
+                        ..offer
+                    }]
+                ),
+                Some(digest)
+            );
+        }
+        assert_eq!(
+            selected_offer(
+                target,
+                &[Vendor::Nvidia],
+                &[Route {
+                    shared: false,
+                    ..offer
+                }]
+            ),
+            None
+        );
+        assert_eq!(
+            selected_offer(
+                target,
+                &[Vendor::Nvidia],
+                &[Route {
+                    offer: None,
+                    ..offer
+                }]
+            ),
+            None
         );
     }
 

@@ -1060,7 +1060,7 @@ export type WorkbenchPermissionResolution = "answered" | "expired" | "unresolved
 
 export type WorkbenchReplayStart = "retained" | "current";
 
-export type WorkbenchScoringAvailability = "unavailable" | "unverified";
+export type WorkbenchScoringAvailability = "unavailable" | "unverified" | "qualified" | "qualified_with_noted_gap";
 
 export type WorkbenchScoringBackend = "cuda" | "d3d12" | "vulkan" | "metal";
 

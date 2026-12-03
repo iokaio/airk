@@ -196,7 +196,7 @@ fn score_frozen_pairs_in_service() -> Result<()> {
         "Scoring smoke requires an NVIDIA display device"
     );
     let routes = [Route {
-        verified_offer: Some(receipt_digest),
+        offer: Some(receipt_digest),
         ..Route::pending(Vendor::Nvidia, backend, false)
     }];
     let enrolled = match backend {

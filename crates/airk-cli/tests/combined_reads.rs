@@ -412,7 +412,10 @@ impl Drop for AgentParitySession {
 
 #[tokio::test]
 async fn bearer_scoring_status_matches_the_owner_channel() -> Result<()> {
-    use airk_core::workbench_scoring::Request;
+    use airk_core::{
+        agent_assist::settings::{SettingChange, SettingsApply},
+        workbench_scoring::{CONTEXT_KEY, Request, SEARCH_KEY, Status},
+    };
     use bytes::Bytes;
     use http_body_util::{BodyExt, Full};
     use hyper::client::conn::http1;
@@ -470,6 +473,62 @@ async fn bearer_scoring_status_matches_the_owner_channel() -> Result<()> {
             assert_eq!(value["operation"], "workbench.scoring_status");
             assert_eq!(value["result"], serde_json::to_value(&native)?);
         }
+    }
+    let mut revision = scoring.configuration_revision.clone();
+    for (key, value, expected) in [
+        (SEARCH_KEY, true, (true, false)),
+        (CONTEXT_KEY, true, (true, true)),
+        (SEARCH_KEY, false, (false, true)),
+        (CONTEXT_KEY, false, (false, false)),
+    ] {
+        let applied = airk_cli::service_runtime::request(
+            &fixture.control,
+            ControlMethod::AgentSettingsApplyOwner {
+                request: SettingsApply {
+                    expected_revision: revision,
+                    section: String::new(),
+                    changes: vec![SettingChange {
+                        key: key.into(),
+                        value: Some(json!(value)),
+                    }],
+                    restore_all: false,
+                    remove_section: false,
+                },
+            },
+        )
+        .await?;
+        let ControlResponse::AgentSettings { document } = applied else {
+            anyhow::bail!(
+                "scoring owner settings did not apply: {}",
+                serde_json::to_string(&applied)?
+            );
+        };
+        revision = document.revision;
+        let (code, stdout, stderr) =
+            airkctl_full(&fixture, &["workbench", "scoring", "status"]).await?;
+        ensure!(code == 0, "{stderr}");
+        let cli: Status = serde_json::from_str(&stdout)?;
+        assert_eq!((cli.search_enabled, cli.screen_context_enabled), expected);
+        assert_eq!(cli.configuration_revision, revision);
+        assert!(cli.ordinary_retrieval);
+        assert!(cli.offer.is_none());
+        let request = hyper::Request::post("/admin/api/v1/call/workbench.scoring_status")
+            .header("host", &host)
+            .header("origin", &origin)
+            .header("authorization", &bearer)
+            .header("x-airk-request", "1")
+            .header("content-type", "application/json")
+            .body(Full::new(Bytes::from_static(b"{}")))?;
+        let response = client.send_request(request).await?;
+        assert_eq!(response.status(), 200);
+        assert!(!response.headers().contains_key("set-cookie"));
+        let value: Value =
+            serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+        assert_eq!(value["operation"], "workbench.scoring_status");
+        assert_eq!(
+            value["result"],
+            serde_json::to_value(&ControlResponse::WorkbenchScoring { scoring: cli })?
+        );
     }
     drop(client);
     connection.await??;

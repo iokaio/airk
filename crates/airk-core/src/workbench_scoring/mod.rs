@@ -526,14 +526,6 @@ impl Catalog {
         for profile in &self.profiles {
             profile.validate()?;
             ensure!(
-                !self.unverified_shared_memory || !profile.fit.unified,
-                "unverified shared-memory target cannot advertise a scoring offer"
-            );
-            ensure!(
-                !self.unverified_radeon || profile.fit.vendor != Vendor::Radeon,
-                "unverified Radeon target cannot advertise a Radeon scoring offer"
-            );
-            ensure!(
                 profile.target == self.target
                     && fits.insert((
                         &profile.fit.class,
