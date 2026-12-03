@@ -11,6 +11,8 @@ use std::{
 };
 
 mod setup_directory;
+#[cfg(windows)]
+pub use setup_directory::purge_opened_directory_contents;
 pub(crate) use setup_directory::{SetupDirectory, SetupFileMode, file_identity};
 #[cfg(all(windows, test))]
 pub(crate) use setup_directory::{native_file_identity, nt_result};

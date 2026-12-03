@@ -356,6 +356,9 @@ at the same path is never adopted as the original root.
   explicit reset consent, registered source separation and native ownership
   of the selected index storage. External or unproved index storage and
   incomplete legacy trust retirement block the purge and preserve its state.
+  Windows purges through the pinned root and through handles opened relative
+  to their parent. It removes any reparse point as a leaf and flushes the
+  original root through its handle.
 
 ## Remaining qualification and preserved recovery limits
 

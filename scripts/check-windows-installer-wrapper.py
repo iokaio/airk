@@ -188,6 +188,15 @@ def fixture_path(root, candidate):
 
 SILENT_FLAGS = ("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+JOB_OBJECT_UILIMIT_HANDLES = 0x01
+JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS = 0x08
+JOB_OBJECT_UILIMIT_GLOBALATOMS = 0x20
+JOB_OBJECT_UILIMIT_DESKTOP = 0x40
+JOB_OBJECT_UILIMIT_EXITWINDOWS = 0x80
+JOB_OBJECT_UI_RESTRICTIONS = (
+    JOB_OBJECT_UILIMIT_HANDLES | JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS |
+    JOB_OBJECT_UILIMIT_GLOBALATOMS | JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_EXITWINDOWS
+)
 PATH_ARGUMENTS = frozenset({"DIR", "DATA", "CACHE", "LOG", "AIRKOPERATION", "AIRKRECOVERYIMAGE"})
 FLAG_ARGUMENTS = frozenset({"/ACKNOWLEDGE-RESET", "/SKIPPATHALIASCHECK"})
 
@@ -289,6 +298,7 @@ def run_on_desktop(command, desktop, cwd, timeout, environment=None):
     startup = Startup(size=ctypes.sizeof(Startup), desktop=desktop, flags=1, show=0)
     limits = JobLimits()
     limits.basic.flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    ui_restrictions = w.DWORD(JOB_OBJECT_UI_RESTRICTIONS)
     job = k.CreateJobObjectW(None, None)
     if not job:
         raise ctypes.WinError(ctypes.get_last_error())
@@ -302,6 +312,10 @@ def run_on_desktop(command, desktop, cwd, timeout, environment=None):
         if not k.SetInformationJobObject(job, 7, ctypes.byref(connection), ctypes.sizeof(connection)):
             raise ctypes.WinError(ctypes.get_last_error())
         if not k.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        # JobObjectBasicUIRestrictions. Refuse to start even the probe if it
+        # cannot be bound to all five restrictions.
+        if not k.SetInformationJobObject(job, 4, ctypes.byref(ui_restrictions), ctypes.sizeof(ui_restrictions)):
             raise ctypes.WinError(ctypes.get_last_error())
         if not k.CreateProcessW(args[0], command_line, None, None, False,
                                 subprocess.CREATE_NO_WINDOW | 0x400 | 4, environment_block, str(cwd),

@@ -63,6 +63,14 @@ continue refusing success. Local provenance never satisfies hosted publication
 admission. Compiler identity and installed-product qualification retain their
 separate requirements; reuse grants neither.
 
+## Windows fixture launcher
+
+`scripts/check-windows-installer-wrapper.py` confines its compiled installer
+fixtures to disposable scenario roots. It starts setup and uninstall with
+silent switches on a private desktop and attaches the suspended process to a
+kill-on-close job before it can run. The job restricts USER handles, system
+parameters, global atoms, desktop changes and ExitWindows.
+
 ## Windows compiler admission
 
 Local and hosted packaging use the explicit compiler path produced by the

@@ -190,6 +190,16 @@ using System.Web.Script.Serialization;
 
 class VisibleFixture {
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll")]
+    static extern bool QueryInformationJobObject(IntPtr job, int informationClass, out uint flags,
+                                                  uint size, out uint returned);
+
+    static uint JobUiRestrictions() {
+        uint flags, returned;
+        if (!QueryInformationJobObject(IntPtr.Zero, 4, out flags, sizeof(uint), out returned))
+            throw new Exception("cannot observe fixture job UI restrictions");
+        return flags;
+    }
     [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(uint id);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     static extern bool GetUserObjectInformationW(IntPtr handle, int index, StringBuilder name,
@@ -268,6 +278,7 @@ class VisibleFixture {
                 var evidence = new {
                     desktop, childDesktop = File.ReadAllText(childDesktop),
                     visible = IsWindowVisible(window), switches = args,
+                    uiRestrictions = JobUiRestrictions(),
                     pid = child.Id, started = child.StartTime.ToFileTimeUtc().ToString(),
                     stopName,
                 };
@@ -414,6 +425,7 @@ if child.stdout.readline().strip() != b"ready":
             self.assertEqual(evidence["desktop"], desktop.read_text(encoding="utf-8"))
             self.assertEqual(evidence["childDesktop"], evidence["desktop"])
             self.assertTrue(evidence["visible"])
+            self.assertEqual(evidence["uiRestrictions"], 0xE9, "fixture job UI restrictions differ")
             self.assertEqual(evidence["switches"][:3], ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
             self.assertEqual(
                 control("--observe", str(evidence["pid"]), evidence["started"]).returncode,
@@ -437,6 +449,15 @@ if child.stdout.readline().strip() != b"ready":
             image = self.compile_visible_fixture(root)
             with mock.patch.object(self.harness, "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE", 0):
                 with self.assertRaisesRegex(AssertionError, "fixture grandchild survived job close"):
+                    self.assert_job_closes_visible_fixture(root, image)
+
+    @unittest.skipUnless(sys.platform == "win32", "requires a Windows desktop and job")
+    def test_launcher_control_detects_missing_job_ui_restrictions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            image = self.compile_visible_fixture(root)
+            with mock.patch.object(self.harness, "JOB_OBJECT_UI_RESTRICTIONS", 0):
+                with self.assertRaisesRegex(AssertionError, "fixture job UI restrictions differ"):
                     self.assert_job_closes_visible_fixture(root, image)
 
     @unittest.skipUnless(sys.platform == "win32", "requires a Windows desktop")

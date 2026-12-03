@@ -497,39 +497,18 @@ pub(crate) fn purge_held(
             other.display()
         );
     }
+    // Preserve the transaction's pinned root for interruption recovery and
+    // settlement. The state root also keeps its setup receipts.
     #[cfg(unix)]
-    let removed = rooted_purge::purge(held.as_file(), keep)?;
+    {
+        let removed = rooted_purge::purge(held.as_file(), keep)?;
+        held.sync_all()?;
+        Ok(removed)
+    }
     #[cfg(windows)]
-    let removed = {
-        let current = airk_process::directory::OpenedDirectory::open(location)?;
-        ensure!(
-            current.identity()? == held.identity()?,
-            "purge_refused: root identity changed"
-        );
-        let mut removed = 0;
-        for entry in std::fs::read_dir(location)? {
-            let entry = entry?;
-            if keep
-                .iter()
-                .any(|name| entry.file_name() == std::ffi::OsStr::new(name))
-            {
-                continue;
-            }
-            let metadata = std::fs::symlink_metadata(entry.path())?;
-            if metadata.is_dir() && !metadata.file_type().is_symlink() {
-                std::fs::remove_dir_all(entry.path())?;
-            } else {
-                std::fs::remove_file(entry.path())?;
-            }
-            removed += 1;
-        }
-        removed
-    };
-    // The transaction binds these root objects before any destructive effect.
-    // Purge their contents while preserving the observed root identity for
-    // interruption recovery and settlement; state additionally keeps setup/.
-    held.sync_all()?;
-    Ok(removed)
+    {
+        airk_store::purge_opened_directory_contents(held.as_file(), keep)
+    }
 }
 
 #[cfg(unix)]

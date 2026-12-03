@@ -48,6 +48,7 @@ The module is private to the crate. Items are `pub(crate)` unless noted.
 | `canonical_location(path)` | `pub`; also re-exported as `service::data_scope::canonical_location` for airk-kernel. Absolute, no `..`, at most 4,096 bytes; canonicalizes the existing prefix and appends the missing suffix. |
 | `exists(path)` | `symlink_metadata` presence; a dangling link counts as present. |
 | `SetupDirectory`, `SetupFileMode`, `SetupEntries`, `file_identity` | The descriptor-anchored handle. `SetupDirectory::file` is `pub(crate)` because setup storage passes the retained object on. |
+| `purge_opened_directory_contents(root, keep)` | Windows-only crate export for setup's authorized purge. Enumerates and removes children relative to the retained root, leaves exact direct names in `keep`, deletes reparse points as leaves and flushes the same root. |
 
 Test-only: on Windows, `native_file_identity`, `nt_result` and
 `SetupDirectory::publish_with_hook` are `pub(crate)` so the setup storage

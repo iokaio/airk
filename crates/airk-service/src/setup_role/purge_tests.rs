@@ -44,6 +44,60 @@ fn purge_refuses_an_ancestor_of_a_protected_root_without_deleting_contents() -> 
     Ok(())
 }
 
+#[cfg(windows)]
+#[test]
+fn pinned_purge_removes_a_replaced_descendant_junction_and_preserves_its_target() -> Result<()> {
+    use std::os::windows::{fs::MetadataExt, process::CommandExt};
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+    let owner = tempfile::tempdir()?;
+    let root = owner.path().canonicalize()?;
+    let selected = root.join("data");
+    let nested = selected.join("index");
+    let relative = Path::new("data").join("index").join("records");
+    let replaced = root.join(&relative);
+    let source = root.join("source");
+    let moved = root.join("moved-records");
+    std::fs::create_dir_all(&replaced)?;
+    std::fs::create_dir(&source)?;
+    std::fs::write(source.join("document"), b"read-only source fixture")?;
+    std::fs::write(replaced.join("original"), b"original records")?;
+    std::fs::write(nested.join("snapshot"), b"owned index")?;
+
+    let held = OpenedDirectory::open(&selected)?;
+    let identity = held.identity()?;
+    std::fs::rename(&replaced, &moved)?;
+    let junction = std::process::Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(owner.path().join(relative))
+        .arg(owner.path().join("source"))
+        .creation_flags(0x0800_0000)
+        .output()?;
+    assert!(
+        junction.status.success(),
+        "junction creation failed: {}",
+        String::from_utf8_lossy(&junction.stderr)
+    );
+    assert_ne!(
+        std::fs::symlink_metadata(&replaced)?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT,
+        0
+    );
+    assert_eq!(
+        std::fs::read(replaced.join("document"))?,
+        b"read-only source fixture"
+    );
+
+    assert_eq!(effects::purge_held(&held, &selected, &[], &[])?, 1);
+    assert_eq!(OpenedDirectory::open(&selected)?.identity()?, identity);
+    assert!(std::fs::read_dir(&selected)?.next().is_none());
+    assert_eq!(std::fs::read(moved.join("original"))?, b"original records");
+    assert_eq!(
+        std::fs::read(source.join("document"))?,
+        b"read-only source fixture"
+    );
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn pinned_purge_does_not_follow_root_rebinding_or_descendant_symlinks() -> Result<()> {

@@ -36,6 +36,8 @@ pub mod scheduler;
 pub mod service;
 mod sqlite;
 mod store_fs;
+#[cfg(windows)]
+pub use store_fs::purge_opened_directory_contents;
 pub mod usage;
 pub mod vector_cache;
 pub mod vector_policy;

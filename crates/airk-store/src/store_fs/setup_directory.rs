@@ -23,6 +23,8 @@ use std::{
 
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub use windows::purge_opened_directory_contents;
 #[cfg(all(windows, test))]
 pub(crate) use windows::{native_file_identity, nt_result};
 

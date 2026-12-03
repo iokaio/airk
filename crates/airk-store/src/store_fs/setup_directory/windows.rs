@@ -84,6 +84,48 @@ fn child_name(name: &OsStr) -> Result<Vec<u16>> {
     );
     Ok(name)
 }
+/// Delete the direct entries of an already owned, pinned directory, except
+/// for exact names in `keep`. Reparse points are removed as leaf entries.
+/// The caller must authorize the tree before calling this function.
+pub fn purge_opened_directory_contents(root: &File, keep: &[&str]) -> Result<usize> {
+    let root = SetupDirectory::from_file(root.try_clone()?)?;
+    let kept = |entry: &OsStr| keep.iter().any(|name| entry == OsStr::new(name));
+    let mut removed = 0;
+    for entry in root.entries()? {
+        let name = entry?;
+        if !kept(&name) {
+            root.purge_child(&name)?;
+            removed += 1;
+        }
+    }
+    for entry in root.entries()? {
+        ensure!(
+            kept(&entry?),
+            "native setup purge directory changed during deletion"
+        );
+    }
+    root.sync()?;
+    Ok(removed)
+}
+
+fn mark_for_deletion(file: &File) -> Result<()> {
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    // SAFETY: live exact opened handle and bounded disposition structure.
+    // Windows refuses deletion when a directory still contains children.
+    ensure!(
+        unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle().cast(),
+                FileDispositionInfo,
+                (&disposition as *const FILE_DISPOSITION_INFO).cast(),
+                size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )
+        } != 0,
+        std::io::Error::last_os_error()
+    );
+    Ok(())
+}
+
 impl SetupDirectory {
     pub(crate) fn open_canonical(path: &Path) -> Result<Self> {
         ensure!(
@@ -114,6 +156,26 @@ impl SetupDirectory {
         Ok((volume, id))
     }
     fn relative(&self, name: &OsStr, access: u32, disposition: u32, options: u32) -> Result<File> {
+        let file = self.relative_entry(
+            name,
+            access,
+            disposition,
+            options,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            OBJ_CASE_INSENSITIVE,
+        )?;
+        plain(&file)?;
+        Ok(file)
+    }
+    fn relative_entry(
+        &self,
+        name: &OsStr,
+        access: u32,
+        disposition: u32,
+        options: u32,
+        share: u32,
+        object_flags: u32,
+    ) -> Result<File> {
         let mut encoded = child_name(name)?;
         let length = u16::try_from(encoded.len() * 2)?;
         let name = UNICODE_STRING {
@@ -125,7 +187,7 @@ impl SetupDirectory {
             Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
             RootDirectory: self.file.as_raw_handle().cast(),
             ObjectName: &name,
-            Attributes: OBJ_CASE_INSENSITIVE,
+            Attributes: object_flags,
             SecurityDescriptor: std::ptr::null(),
             SecurityQualityOfService: std::ptr::null(),
         };
@@ -141,7 +203,7 @@ impl SetupDirectory {
                 &mut status_block,
                 std::ptr::null(),
                 FILE_ATTRIBUTE_NORMAL,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                share,
                 disposition,
                 options | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT,
                 std::ptr::null(),
@@ -155,8 +217,31 @@ impl SetupDirectory {
         // SAFETY: successful NtCreateFile returned one uniquely owned handle.
         let file = unsafe { File::from_raw_handle(handle.cast()) };
         nt_result(status, "NtCreateFile relative child")?;
-        plain(&file)?;
         Ok(file)
+    }
+    fn purge_child(&self, name: &OsStr) -> Result<()> {
+        // Use the enumerated name's exact case. Deny concurrent write and
+        // delete access so the opened entry cannot be redirected or moved.
+        let child = self.relative_entry(
+            name,
+            DELETE | FILE_READ_ATTRIBUTES,
+            FILE_OPEN,
+            0,
+            FILE_SHARE_READ,
+            0,
+        )?;
+        let attributes = child.metadata()?.file_attributes();
+        if attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)
+            == FILE_ATTRIBUTE_DIRECTORY
+        {
+            let child = Self::from_file(child)?;
+            for entry in child.entries()? {
+                child.purge_child(&entry?)?;
+            }
+            mark_for_deletion(&child.file)
+        } else {
+            mark_for_deletion(&child)
+        }
     }
     pub(crate) fn open_dir(&self, name: &OsStr) -> Result<Self> {
         Self::from_file(self.relative(
@@ -243,19 +328,7 @@ impl SetupDirectory {
             actual.0 == expected.0 && actual.1 == expected.1,
             "setup quota reservation identity changed"
         );
-        let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
-        // SAFETY: live exact opened file and bounded disposition structure.
-        ensure!(
-            unsafe {
-                SetFileInformationByHandle(
-                    file.as_raw_handle().cast(),
-                    FileDispositionInfo,
-                    (&disposition as *const FILE_DISPOSITION_INFO).cast(),
-                    size_of::<FILE_DISPOSITION_INFO>() as u32,
-                )
-            } != 0,
-            std::io::Error::last_os_error()
-        );
+        mark_for_deletion(&file)?;
         drop(file);
         self.sync()
     }
@@ -275,20 +348,7 @@ impl SetupDirectory {
             current.entries()?.next().transpose()?.is_none(),
             "setup deletion directory is not empty"
         );
-        let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
-        // SAFETY: retained exact directory handle and bounded native structure;
-        // Windows refuses deletion if a child appears before the operation.
-        ensure!(
-            unsafe {
-                SetFileInformationByHandle(
-                    current.file.as_raw_handle().cast(),
-                    FileDispositionInfo,
-                    (&disposition as *const FILE_DISPOSITION_INFO).cast(),
-                    size_of::<FILE_DISPOSITION_INFO>() as u32,
-                )
-            } != 0,
-            std::io::Error::last_os_error()
-        );
+        mark_for_deletion(&current.file)?;
         drop(current);
         self.sync()
     }
