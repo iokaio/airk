@@ -21,7 +21,7 @@ export class ScopedReviewOperations {
         call(project:string, request:ProjectDispositionRequest): Promise<ProjectDispositionOutcome>;
     }) {}
 
-    clear(): void { this.generation++; this.witness=undefined; this.summary=undefined; this.binding=undefined; this.saving=undefined; }
+    clear(): void { this.generation++; this.witness=undefined; this.summary=undefined; this.binding=undefined; }
 
     private context(message: ReviewMessage): ReviewContext {
         const context = this.port.current(message.project);
@@ -83,6 +83,9 @@ export class ScopedReviewOperations {
     }
 
     async perform(message:ReviewMessage): Promise<ProjectDispositionOutcome> {
+        if (this.saving && (message.intent.action==='save' || message.intent.action==='accept_case')) {
+            throw Error('Another review save is awaiting confirmation.');
+        }
         const original=this.context(message);
         const key=JSON.stringify([message.scope,message.project,original.selection]);
         if (this.binding!==key) { this.clear(); this.binding=key; }
@@ -97,7 +100,6 @@ export class ScopedReviewOperations {
         let saving:symbol|undefined;
         try {
             if (action.action==='save' || action.action==='accept_case') {
-                if (this.saving) throw Error('Another review save is awaiting confirmation.');
                 this.saving=saving=Symbol();
                 const member=original.project.members.find(row=>row.id===message.index)!;
                 const title=action.action==='save'?'Save this review in '+member.name+'?':'Accept this witnessed case in '+member.name+'?';
@@ -114,7 +116,7 @@ export class ScopedReviewOperations {
             if (reply.status==='case_accepted' && reply.case_id!==this.witness?.receipt.case_id) throw Error('The service returned a different case receipt.');
             if (action.action==='read_case_run') {
                 this.witness=reply.status==='case_run_detail' ? {run:reply.run_id,index:message.index,receipt:reply.receipt} : undefined;
-            } else if (action.action==='qualify_case' && this.witness?.run===action.run_id) {
+            } else if (action.action==='qualify_case' && this.witness?.run===action.run_id && this.witness.index===message.index) {
                 this.witness.qualified=reply.status==='case_qualified' && reply.case_id===this.witness.receipt.case_id ? JSON.stringify(action.case) : undefined;
             } else if (action.action==='reopen' || action.action==='reopen_case') {
                 this.summary=reply.status==='found' ? {id:reply.id,index:message.index,case:false,

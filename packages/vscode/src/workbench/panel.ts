@@ -71,6 +71,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     });
     private readonly reviews = new ScopedReviewOperations({
         current: projectId => {
+            if (this.disposed || !this.panel?.visible) return;
             const selection=this.deps.host.windowScope.managementSelection?.();
             const project=this.tree.reviewProjects().find(row=>row.id===projectId);
             if (!vscode.workspace.isTrusted || !this.deps.host.trusted() || !selection || !project) return;

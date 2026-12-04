@@ -61,6 +61,23 @@ test('a declined confirmation, replaced scope, removed citation or changed revie
     assert.equal(f.writes.length,0);
 });
 
+test('a second project cannot open a save dialog while the first confirmation is pending',async()=>{
+    const f=fixture(), first=f.context(), other='prj_'+hex('9');
+    let resolveDialog!:(confirmed:boolean)=>void;
+    let dialogs=0;
+    f.controls.confirm=async()=>{dialogs++;return new Promise<boolean>(resolve=>{resolveDialog=resolve;});};
+    const pending=f.port.perform(msg(save));
+    const selection={...first.selection,project_ids:[other]};
+    f.replace({...first,selection,project:{...first.project,id:other}});
+    await assert.rejects(f.port.perform({...msg(save),project:other}),/awaiting confirmation/);
+    f.port.clear();
+    await assert.rejects(f.port.perform({...msg(save),project:other}),/awaiting confirmation/);
+    assert.equal(dialogs,1);
+    resolveDialog(true);
+    await assert.rejects(pending,/changed/);
+    assert.equal(f.writes.length,0);
+});
+
 test('a saved note reveals details only after reopen, and a stale native reply cannot reopen it',async()=>{
     const f=fixture(), detail=msg({action:'read_detail',record});
     await assert.rejects(f.port.perform(detail),/Reopen/);

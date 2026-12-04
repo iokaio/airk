@@ -98,6 +98,11 @@ class VsixContracts(unittest.TestCase):
         self.assertIsNotNone(package.LOADER_NAME.fullmatch("out/workbench/releaseInstructions.js"))
         self.assertIn("out/workbench/export.js", package.update_inventory_paths())
         self.assertIsNotNone(package.LOADER_NAME.fullmatch("out/workbench/export.js"))
+        for importer, name in (("contracts", "reviewIntents"), ("panel", "reviewOperations")):
+            target = "workbench/" + name + ".js"
+            self.assertEqual(package.resolve_import("workbench/" + importer + ".js", "./" + name), target)
+            self.assertIn("out/" + target, package.update_inventory_paths())
+            self.assertIsNotNone(package.LOADER_NAME.fullmatch("out/" + target))
         self.assertIsNone(package.LOADER_NAME.fullmatch("out/workbench/extra.js"))
         for name in ("out/management/catalog.js", "out/management/index.js", "out/management/panel.js", "out/management/contracts.js",
                      "out/management/native.js", "out/management/helpPanel.js", "out/management/webview.js",
@@ -276,15 +281,9 @@ class VsixContracts(unittest.TestCase):
                 (root / "README.md").write_text("AIRK packaging fixture", encoding="utf-8")
                 (root / "LICENSE").write_text("Fixture legal file", encoding="utf-8")
                 for name in ("out/fixture.js", "out/airkctl/agents/fixture.js", "out/fixture.css", "images/fixture.png",
-                             "images/fixture.svg", "NOTICE", "THIRD_PARTY_NOTICES.md", "out/help-manifest.json", "out/generated/arbiterBudget.js",
-                             "out/workbench/index.js", "out/workbench/export.js", "out/workbench/panel.js", "out/workbench/contracts.js",
-                             "out/workbench/model.js", "out/workbench/webview.js", "out/workbench/releaseInstructions.js",
-                             "out/workbench/evidencePanel.js", "out/workbench/evidenceReads.js",
-                             "out/workbench/evidenceWebview.js", "out/workbench/searchProjection.js",
-                             "out/management/impact/impact.js",
-                             "out/management/catalog.js", "out/management/index.js", "out/management/panel.js", "out/management/contracts.js",
-                             "out/management/native.js", "out/management/helpPanel.js", "out/management/webview.js",
-                             "out/management/serviceWebview.js", "out/management/serviceRequestPage.js"):
+                             "images/fixture.svg", "NOTICE", "THIRD_PARTY_NOTICES.md",
+                             *(name for name in package.runtime_package(manifest)["files"]
+                               if name.startswith("out/") and "*" not in name)):
                     file = root / name
                     file.parent.mkdir(parents=True, exist_ok=True)
                     file.write_bytes(b"public packaging fixture")
@@ -703,6 +702,37 @@ class VsixContracts(unittest.TestCase):
             contracts, capabilities = package.extension_requirements(Path(directory))
             self.assertEqual(contracts, [1])
             self.assertIn("session/2", capabilities)
+
+    @unittest.skipUnless(shutil.which("node") and (package.EXTENSION / "out" / "extension.js").is_file(),
+                         "Node and the compiled extension are required")
+    def test_compiled_runtime_graph_is_accepted_by_vsce_and_the_real_update_loader(self):
+        # stage_extension follows literal imports in every compiled host module and checks the sealed inventory.
+        # Reachability alone must never grant a new module permission to ship or load.
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory).resolve(strict=True)
+            source = json.loads((package.EXTENSION / "package.json").read_text(encoding="utf-8"))
+            package.stage_extension(stage, source)
+            files = json.loads((stage / "airk-update.json").read_text(encoding="utf-8"))["files"]
+            for name in files:
+                self.assertIsNotNone(package.LOADER_NAME.fullmatch(name), name)
+            manifest = json.loads((stage / "package.json").read_text(encoding="utf-8"))
+            shipped = {p.relative_to(stage).as_posix() for pattern in manifest["files"]
+                       for p in stage.glob(pattern) if p.is_file()}
+            self.assertEqual(set(files) - shipped - {"package.json"}, set(), "VSCE excludes an inventoried module or asset")
+            # VS Code supplies this external module. The loader itself reads and verifies the real stage bytes.
+            probe = """
+                const Module = require('node:module');
+                const load = Module._load;
+                Module._load = function (id, ...args) {
+                    return id === 'vscode' ? {} : load.call(this, id, ...args);
+                };
+                const loader = require(process.argv[1]);
+                Module._load = load;
+                loader.readUpdatePayload(process.argv[2]).then(p => console.log(JSON.stringify([...p.files.keys()])));
+            """
+            accepted = subprocess.check_output(["node", "-e", probe, str(stage / "out/extensionUpdateLoader.js"),
+                                                str(stage)], text=True)
+            self.assertEqual(set(json.loads(accepted)), set(files))
 
     def test_bundles_are_self_contained_and_carry_the_preact_notice(self):
         banner = "/*! AIRK Explorer webview. Includes Preact 10.0.0 (MIT).\nPermission is hereby granted\n*/\n"
