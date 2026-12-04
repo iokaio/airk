@@ -147,6 +147,39 @@ impl SearchBinding {
         Ok(())
     }
 
+    pub(super) fn unverified_catalog(page: &Value) -> Option<Self> {
+        let scope: SelectedScopeObservation =
+            serde_json::from_value(page["selection"].clone()).ok()?;
+        let observed = page["observed_unix_ms"].as_u64()?;
+        let publications = PublicationVector {
+            authority: serde_json::from_value(page["scope_identity"].clone()).ok()?,
+            observed_from_unix_ms: observed,
+            observed_to_unix_ms: observed,
+            members: scope
+                .index_ids
+                .iter()
+                .map(|id| airk_core::combined_reads::MemberPublication::unobserved(*id, None))
+                .collect(),
+        };
+        publications.validate().ok()?;
+        let names = page["items"]
+            .as_array()?
+            .iter()
+            .filter_map(|item| {
+                Some((
+                    item["index_id"].as_str()?.to_owned(),
+                    item["name"].as_str()?.to_owned(),
+                ))
+            })
+            .collect();
+        Some(Self {
+            scope,
+            publications,
+            names,
+            unavailable: Default::default(),
+        })
+    }
+
     pub fn authority(&self) -> airk_core::identity::Sha256Digest {
         self.publications.authority
     }

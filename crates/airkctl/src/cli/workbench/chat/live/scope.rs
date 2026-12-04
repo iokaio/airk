@@ -380,7 +380,19 @@ impl Scope {
         };
         let body = super::super::super::native_body(&result);
         if result["isError"] == true {
-            let code = body.pointer("/error/code").and_then(Value::as_str);
+            let error = &body["error"];
+            let code = error["code"].as_str();
+            if code == Some("combined_status_timeout")
+                && error["stage"] == "observation"
+                && error["fresh_brokerage_required"] == true
+            {
+                // This read did not confirm a selection. Admit again with the window
+                // lease and catalog owner before retaining any local result.
+                let grant = self.grant.as_ref().ok_or_else(return_changed)?;
+                let page = self.grant_page(grant, None, None)?;
+                return super::search::SearchBinding::unverified_catalog(&page)
+                    .ok_or_else(scope_unavailable);
+            }
             if matches!(
                 code,
                 Some(

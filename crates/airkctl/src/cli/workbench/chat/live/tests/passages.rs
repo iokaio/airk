@@ -33,7 +33,7 @@ fn scope_listing(change: Change, arguments: &serde_json::Map<String, Value>) -> 
     assert_eq!(arguments["project_id"], PROJECT);
     assert_eq!(arguments["include_watch"], true);
     json!({"schema":"airk.query-scope/1","view":"indexes","scope_identity":"ad".repeat(32),
-        "selection":selection,"items":[{"index_id":INDEX,"membership":{"membership":{
+        "observed_unix_ms":7,"selection":selection,"items":[{"index_id":INDEX,"name":"Contracts","membership":{"membership":{
             "index_id":INDEX,"project_id":PROJECT,"revision":1,"scope":[{"source_root_id":root,"kind":"subtree","path":"api"}]}}}],"cursor":null})
 }
 
@@ -137,7 +137,9 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
                         if window_id == Incarnation::from_bytes([2;16])));
                     if tool == "airk_query_scope" {
                         let state = *live.lock().unwrap();
-                        let result = if command == "/revoked" && matches!(state, Change::Scope) {
+                        let result = if matches!(command, "/revoked" | "/outer-revoked")
+                            && matches!(state, Change::Scope)
+                        {
                             json!({"isError":true,"structuredContent":{"error":{"code":"scoped_read_unavailable"}}})
                         } else {
                             json!({"isError":false,"structuredContent":scope_listing(state, &arguments)})
@@ -153,6 +155,19 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
                         assert_eq!(arguments["query"], "settlement");
                     } else {
                         assert_eq!(tool, "airk_status");
+                    }
+                    if command.starts_with("/outer-")
+                        && tool == "airk_status"
+                        && !matches!(*live.lock().unwrap(), Change::None)
+                    {
+                        // Native refusal retained from board 09 at 80 columns.
+                        let result = json!({"isError":true,"structuredContent":{"error":{
+                            "code":"combined_status_timeout","fresh_brokerage_required":true,"query_replay_safe":false,
+                            "query_submitted":null,"retryable":true,"stage":if command=="/outer-prepare" {"prepare"} else {"observation"}
+                        },"member_observations":{"state":"unknown","members":null,"selection_confirmed":false}}});
+                        write_message(&mut stream, &ControlResponse::ToolResult { result }, wait)
+                            .await?;
+                        continue;
                     }
                     if command == "/timeout"
                         && tool == "airk_status"
@@ -312,6 +327,37 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
                     .contains("Contracts · could not verify")
             );
         }
+        if command.starts_with("/outer-") {
+            let current = chat.scope.search_binding();
+            if command != "/outer-timeout" {
+                let Err(error) = current else {
+                    panic!("Expected refusal after outer timeout")
+                };
+                let code = match command {
+                    "/outer-revoked" => "scoped_read_unavailable",
+                    "/outer-narrowed" => "workbench_scope_changed",
+                    "/outer-prepare" => "combined_status_timeout",
+                    _ => unreachable!(),
+                };
+                assert_eq!(error.code, code);
+                assert!(chat.draft.evidence.is_empty());
+                return;
+            }
+            let current = current.unwrap();
+            chat.search
+                .binding
+                .as_ref()
+                .unwrap()
+                .verify_scope(&current)
+                .unwrap();
+            assert_eq!(current.published(), (0, 1));
+            chat.observe_read_status(Some(&current));
+            assert!(
+                chat.search
+                    .coverage_with(&chat.unverified)
+                    .contains("Contracts · could not verify")
+            );
+        }
         if command == "/timeout" {
             chat.active = None;
             let Err(deadline) = chat.scope.search_binding() else {
@@ -324,7 +370,9 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
             chat.scope.live_read_grant().unwrap();
             chat.observe_read_status(None);
         }
-        if matches!(change, Change::None) || matches!(command, "/retain" | "/timeout") {
+        if matches!(change, Change::None)
+            || matches!(command, "/retain" | "/timeout" | "/outer-timeout")
+        {
             chat.line(&mut cx, "/excerpt 1".into(), |_| unreachable!())
                 .unwrap();
             chat.line(&mut cx, "/evidence add 1".into(), |_| unreachable!())
@@ -446,6 +494,14 @@ async fn retained_passages_keep_their_provenance_but_continuations_cannot_substi
     exercise(Change::Unobserved, "/retain").await?;
     exercise(Change::Unobserved, "/timeout").await?;
     exercise(Change::Publication, "/more").await
+}
+
+#[tokio::test]
+async fn observation_timeout_readmits_only_the_original_live_catalog_grant() -> anyhow::Result<()> {
+    exercise(Change::Unobserved, "/outer-timeout").await?;
+    exercise(Change::Scope, "/outer-revoked").await?;
+    exercise(Change::Scope, "/outer-narrowed").await?;
+    exercise(Change::Unobserved, "/outer-prepare").await
 }
 
 #[tokio::test]
