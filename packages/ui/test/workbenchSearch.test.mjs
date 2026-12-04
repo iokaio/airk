@@ -8,7 +8,7 @@ import { exporterLine, importerLine, indexes, packet, project, query, settlement
 
 const { build } = createRequire(new URL('../../admin/package.json', import.meta.url))('esbuild');
 const directory = fileURLToPath(new URL('../src/workbench/', import.meta.url));
-const output = await build({ stdin: {contents:"export * from './search'; export {selectionCoverage} from './roleReview';",resolveDir:directory},
+const output = await build({ stdin: {contents:"export * from './search'; export {selectionCoverage,roleReviewComponents} from './roleReview';",resolveDir:directory},
   bundle: true, platform: 'node', format: 'esm', write: false });
 const owner = await import('data:text/javascript;base64,' + Buffer.from(output.outputFiles[0].contents).toString('base64'));
 const roots = indexes.map(index => ({ ...index,
@@ -126,6 +126,23 @@ test('document passage names use headings and native locators before file names'
   assert.equal(owner.passageTitle(hit,[requirement]),'Block 14');
   assert.equal(owner.passageTitle({...hit,label:'Lines 14–14'},[requirement]),'export.docx');
   assert.equal(owner.passageTitle({...hit,outlineName:'Payments'},[]),'Payments');
+});
+
+test('the readable packet shows a short revision and retains the complete tooltip, exact attachment and digest', () => {
+  const revision = 'airk-r1:'+'ab'.repeat(16)+':2:22c7'+'cd'.repeat(30);
+  const raw = JSON.stringify({schema:'airk.workbench.attachment/1',items:[{
+    origin:{index_id:'index',source_root_id:'root',source_relative_path:'writer.rs',publication:{token:revision}},
+    lines:{first:4,last:5},text:'A retained excerpt.',
+  }]});
+  const digest = '19'.repeat(32);
+  const {Packet} = owner.roleReviewComponents((tag,props,...children)=>({tag,props,children}));
+  const card = Packet('Review',raw,digest,Buffer.byteLength(raw),4096,1,()=>'Exporter',()=>{});
+  const code = card.children.find(row=>row?.children?.[0]?.tag==='code').children[0];
+  assert.deepEqual(code.children.slice(0,2),['Exporter · writer.rs:4–5',' · ']);
+  assert.equal(code.children[2].props.title,revision);
+  assert.deepEqual(code.children[2].children,['r-22c7']);
+  assert.equal(card.children.find(row=>row?.tag==='details').children[1].children[0],raw);
+  assert.equal(card.children.find(row=>row?.props?.class==='wk-packet-digest').children[1].children[0],digest);
 });
 
 test('missing indexes can only select validated children of the confirmed workspace', () => {

@@ -47,19 +47,20 @@ export function frozenAttachmentRows(attachment: string, rootName = (_index: str
   try {
     const decoded = fields(JSON.parse(attachment));
     if (decoded.schema !== 'airk.workbench.attachment/1' || !Array.isArray(decoded.items)) return;
-    const rows: {title: string; source: string; text: string}[] = [];
+    const rows: {title: string; source: string; text: string; revision?: string}[] = [];
     for (const entry of decoded.items) {
       const {origin: raw, lines: span, text} = fields(entry);
       const origin = fields(raw), screen = fields(origin.screen_context), lines = fields(span);
       if (typeof text !== 'string') return;
       const path = string(origin.source_relative_path);
       const location = span ? ':' + String(lines.first) + '–' + String(lines.last) : '';
+      const revision = string(fields(origin.publication).token);
       const source = origin.screen_context
         ? [string(screen.operation), string(screen.read_scope_id)]
-        : [rootName(string(origin.index_id), string(origin.source_root_id)), path + location, string(fields(origin.publication).token)];
+        : [rootName(string(origin.index_id), string(origin.source_root_id)), path + location];
       const title = origin.screen_context ? string(screen.operation).replaceAll('_', ' ') : path.split('/').at(-1);
-      if (!title || !source.every(Boolean)) return;
-      rows.push({title, source: source.join(' · '), text});
+      if (!title || !source.every(Boolean) || (!origin.screen_context && !revision)) return;
+      rows.push({title, source: source.join(' · '), text, revision: origin.screen_context ? undefined : revision});
     }
     return rows;
   } catch { return; }
@@ -87,8 +88,11 @@ export function roleReviewComponents<N>(h: View<N>) {
   }
   function Packet(title: string, attachment: string, digest: string, bytes: number, budget: number, included: number,
       rootName: (index: string, root: string)=>string, edit: () => void): N {
-    const readable = (frozenAttachmentRows(attachment, rootName) ?? []).map(row =>
-      h('div',null,h('code',null,row.source),h('pre',{class:'wk-packet-text'},row.text)));
+    const readable = (frozenAttachmentRows(attachment, rootName) ?? []).map(row => {
+      const prefix = row.revision?.match(/:([0-9a-f]{4})[0-9a-f]{60}$/)?.[1];
+      const label = row.revision ? h('span',{title:row.revision,tabIndex:0},prefix ? 'r-'+prefix : row.revision) : null;
+      return h('div',null,h('code',null,row.source,label ? ' · ' : null,label),h('pre',{class:'wk-packet-text'},row.text));
+    });
     return h('section',{class:'wk-card wk-task wk-packet','aria-label':'Exact evidence attachment'},
       h('div',{class:'wk-eyebrow'},'Next turn'),h('h2',null,title),
       h('div',{class:'wk-packet-meta'},h('h3',null,'Exact evidence attachment'),h('span',{class:'wk-badge'},bytes.toLocaleString()+' of '+budget.toLocaleString()+' bytes · UTF-8')),
