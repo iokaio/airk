@@ -1,4 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+import { randomBytes } from 'node:crypto';
+import { basename, isAbsolute } from 'node:path';
+import { combinedRows, scoredSearch } from '../explorerSearch';
+import { displayPath } from '../explorerSource';
+import { materializeNativeMetadata } from '../nativeMetadata';
+import { indexedRelativePath, type TreeState, type SearchLocation } from './contracts';
 import { ToolCallError, type AirkctlToolSession, type ToolTransport } from '../airkctl/tools';
 import type { EvidenceMessage, SearchState } from './contracts';
 import {
@@ -93,5 +99,227 @@ export async function readEditorEvidence(
     } catch (error) {
         if (!(error instanceof ToolCallError) || !error.result) throw error;
         return { observation: { request, response: error.result }, payload: {} };
+    }
+}
+
+// The host retains selectors, cursors and publication-bound file handles. The webview
+// can only request an operation on a handle from the current revision.
+type TreeNode = import('../../../ui/src/workbench/projectTreeTypes').ProjectTreeNode;
+type Binding = { scope_identity: string; window_scope_selection: import('../generated/i2').WindowSelection };
+type Branch = {
+    node: TreeNode; project: string; index?: string; root?: string; path?: string; prefix?: string; citation?: SearchLocation;
+    cursor?: string; publication?: string; transport?: AirkctlToolSession;
+};
+const object = (v: unknown): EvidenceInput => v && typeof v === 'object' && !Array.isArray(v) ? v as EvidenceInput : {};
+const records = (v: unknown): EvidenceInput[] => Array.isArray(v) ? v.map(object) : [];
+const treeId = () => randomBytes(16).toString('hex');
+
+export class WindowProjectTree {
+    private entries = new Map<string, Branch>();
+    private binding?: string;
+    private projects: TreeNode[] = [];
+    private overview?: string;
+    private readonly sourcePages = new Map<string, EvidenceInput[]>();
+    constructor(private readonly deps: {
+        scope(): Binding | undefined;
+        names(): { projects: EvidenceInput[]; indexes: EvidenceInput[]; revision?: number } | undefined;
+        transport(selection: Binding['window_scope_selection']): AirkctlToolSession;
+        changed(): void;
+    }) {}
+
+    clear() {
+        this.binding = undefined;
+        this.overview = undefined;
+        for (const branch of this.entries.values()) branch.transport?.close();
+        this.entries.clear();
+        this.sourcePages.clear();
+        this.projects = [];
+    }
+
+    snapshot(): TreeState | undefined {
+        const binding = this.deps.scope();
+        if (!binding) { this.clear(); return undefined; }
+        const key = JSON.stringify(binding);
+        if (key !== this.binding) {
+            this.clear();
+            this.binding = key;
+            const choices = this.deps.names();
+            const selected = binding.window_scope_selection;
+            for (const project of selected.project_ids) {
+                const row = choices?.revision === selected.expected_catalog_revision && choices.projects.find(p=>p.id===project);
+                const node: TreeNode = {kind:'project', id:treeId(), label: row && typeof row.name==='string' ? row.name : project};
+                this.entries.set(node.id,{node,project});
+                this.projects.push(node);
+            }
+        }
+        return {binding:key,label:this.projects.map(p=>p.label).join(', ') || 'Select a project',nodes:this.projects};
+    }
+
+    /** Load the visible rail labels. Additional index pages and every file page are user-expanded. */
+    async prepareOverview() {
+        const state = this.snapshot();
+        if (!state || this.overview === state.binding) return;
+        this.overview = state.binding;
+        let indexes = 0;
+        for (const project of state.nodes.slice(0,8)) {
+            if (this.binding !== state.binding) return;
+            await this.expand(project.id,false);
+            for (const index of project.children ?? []) {
+                if (this.binding !== state.binding || ++indexes > 8) return;
+                await this.expand(index.id,false);
+            }
+        }
+    }
+
+    private branch(id: string) {
+        if (!this.binding || JSON.stringify(this.deps.scope()) !== this.binding) throw Error('The project tree scope changed. Refresh the tree.');
+        const branch = this.entries.get(id);
+        if (!branch) throw Error('This project tree item is no longer current.');
+        return branch;
+    }
+
+    file(id: string, generation: number): SearchLocation | undefined {
+        if (!this.entries.has(id)) return undefined;
+        const file = this.branch(id).citation;
+        return file && {...file,generation};
+    }
+
+    async expand(id: string, more: boolean) {
+        const branch = this.branch(id), node = branch.node, scope = this.deps.scope()!;
+        if (node.kind==='file' || branch.transport || more && !branch.cursor || !more && node.children && !node.problem) return;
+        const transport = this.deps.transport(scope.window_scope_selection);
+        branch.transport = transport;
+        node.loading = true;
+        delete node.problem;
+        this.deps.changed();
+        try {
+            const selection = {project_ids:[branch.project],index_ids:branch.index ? [branch.index] : scope.window_scope_selection.index_ids,member_availability:'report'};
+            const {payload} = await readEditorEvidence(transport,node.kind==='root'
+                ? {tool:'airk_list_files',arguments:{prefix:branch.prefix ?? '',limit:32,max_bytes:32768,...(more ? {cursor:branch.cursor} : {})}}
+                : {tool:'airk_query_scope',arguments:{view:node.kind==='project'?'indexes':'sources',project_id:branch.project,
+                    ...(branch.index ? {index_id:branch.index} : {}),limit:32,max_bytes:32768,...(more ? {cursor:branch.cursor} : {})}},selection);
+            if (this.branch(id)!==branch) return;
+            const stamp = object(object(payload.selection).selection);
+            if (stamp.owner!=='window' || stamp.scope_identity!==scope.scope_identity || stamp.catalog_revision!==scope.window_scope_selection.expected_catalog_revision)
+                throw Error('The service returned a different window scope or catalog revision.');
+            const next: Branch[] = [];
+            if (node.kind==='root') {
+                if (!branch.index || !branch.path || payload.schema !== 'airk.combined-read/1') throw Error('The service omitted the file listing.');
+                const files=materializeNativeMetadata(payload);
+                scoredSearch(undefined,files,{owner:'window',identity:scope.scope_identity,revision:scope.window_scope_selection.expected_catalog_revision,
+                    indexes:[branch.index],projects:[branch.project]});
+                const revisions = records(object(payload.publication_vector).members);
+                const publication = revisions.length === 1 && revisions[0].index_id === branch.index
+                    ? object(revisions[0].publication).token : undefined;
+                if (typeof publication !== 'string' || more && publication !== branch.publication) throw Error('The publication changed. Refresh the tree.');
+                branch.publication=publication;
+                const rows=combinedRows(files);
+                if (!rows) throw Error('The service omitted qualified file origins.');
+                for (const {row,origin} of rows) {
+                    if (origin.source_root_id!==branch.root) continue;
+                    const relative=indexedRelativePath(row.path ?? object(row.citation).path);
+                    const source=indexedRelativePath(origin.source_relative_path);
+                    if (!source || !relative || origin.publication.token!==publication || !origin.project_ids.includes(branch.project)) throw Error('The service returned a different file origin.');
+                    const id=treeId(), canonical=origin as unknown as SearchLocation['origin'];
+                    const citation: SearchLocation = {id,generation:0,root:branch.path,indexId:branch.index,indexName:node.label,
+                        relative,name:source,role:'file',text:'',startLine:1,endLine:1,coverage:payload.partial?'partial':'complete',
+                        sourceState:'indexed_only',truncated:false,origin:canonical};
+                    next.push({node:{kind:'file',id,label:source,status:'indexed'},project:branch.project,index:branch.index,root:branch.root,
+                        path:branch.path,prefix:relative,citation});
+                }
+            } else {
+                if (payload.schema!=='airk.query-scope/1' || payload.view!==(node.kind==='project'?'indexes':'sources') || !Array.isArray(payload.items)) throw Error(String(payload.reason ?? 'The scoped source catalog is unavailable.'));
+                for (const row of records(payload.items)) {
+                    const index=String(row.index_id);
+                    if (!scope.window_scope_selection.index_ids.includes(index)) throw Error('An index is outside the selected scope.');
+                    if (node.kind==='project') {
+                        const membership=object(object(row.membership).membership);
+                        if (membership.project_id!==branch.project || membership.index_id!==index) throw Error('The index is outside the selected project.');
+                        next.push({node:{id:treeId(),kind:'index',label:String(row.name ?? index)},project:branch.project,index});
+                    }
+                    else {
+                        const path=typeof row.original_root==='string' ? displayPath(row.original_root) : '';
+                        if (row.project_id!==branch.project || index!==branch.index || typeof row.source_root_id!=='string' || !isAbsolute(path))
+                            throw Error('The service returned a different source root.');
+                        const aliases=Array.isArray(row.aliases)?row.aliases:[];
+                        if (aliases.some(alias=>typeof alias!=='string' || !/^[a-z0-9_-]{1,32}$/.test(alias))) throw Error('The service returned an invalid source alias.');
+                        next.push({node:{id:treeId(),kind:'root',label:basename(path),path},project:branch.project,index,root:row.source_root_id,path,
+                            prefix:typeof aliases[0]==='string'?'@'+aliases[0]+'/':''});
+                    }
+                }
+            }
+            if (next.length>32 || this.entries.size+next.length>512) throw Error('Tree display limit reached. Narrow the workspace scope or refresh the tree.');
+            for (const item of next) this.entries.set(item.node.id,item);
+            node.children=[...(node.children ?? []),...next.map(item=>item.node)];
+            branch.cursor=continuationOf(payload);
+            node.more=!!branch.cursor;
+            const members=records(payload.members);
+            const pages=[payload,...members.flatMap(member=>[member,object(object(member.result).structuredContent ?? member.result)])];
+            node.partial=members.some(member=>member.is_error===true || member.outcome!=='complete') || pages.some(page=>
+                page.partial===true || page.truncated===true || !!page.cutoff || page.cursor!=null || object(page.page).cursor!=null || !!page.continuation_unavailable);
+            if (node.kind==='index') node.path=node.children.length===1 && !node.partial ? node.children[0].path : undefined;
+            node.status=branch.cursor?'Truncated · more available':node.partial?'Partial · continuation unavailable':node.kind==='root'?'Indexed files':node.children.length+' '+(node.kind==='project'?'indexes':'roots');
+        } catch (error) {
+            if (this.entries.get(id)===branch) node.problem=error instanceof Error ? error.message : String(error);
+        } finally {
+            transport.close();
+            if (this.entries.get(id)===branch) {branch.transport=undefined;node.loading=false;this.deps.changed();}
+        }
+    }
+
+    /** Search and tree discovery use the same scoped source identities at the current catalog revision. */
+    async passageIndexes(transport: ToolTransport, indexes: readonly string[], projectsByIndex: ReadonlyMap<string, Set<string>>,
+        current: () => boolean): Promise<import('./searchProjection').PassageIndex[]> {
+        const bound = this.deps.scope(), choices = this.deps.names(), key = JSON.stringify(bound);
+        if (!bound || !current() || choices?.revision !== bound.window_scope_selection.expected_catalog_revision) {
+            throw Error('Refresh the workspace scope before searching.');
+        }
+        const result: import('./searchProjection').PassageIndex[] = [];
+        let pages = 0;
+        for (const id of indexes) {
+            const index = choices?.indexes.find(row=>row.id===id);
+            const backing = object(index?.backing);
+            if (!bound.window_scope_selection.index_ids.includes(id) || typeof backing.root!=='string' || typeof backing.collection!=='string') {
+                throw Error('The selected index backing is unavailable.');
+            }
+            const sources: EvidenceInput[] = [];
+            for (const project of projectsByIndex.get(id) ?? []) {
+                if (!bound.window_scope_selection.project_ids.includes(project)) throw Error('The source is outside the current project.');
+                const cacheKey=JSON.stringify([key,id,project]);
+                let rows=this.sourcePages.get(cacheKey);
+                if (!rows) {
+                    rows=[];
+                    const cursors=new Set<string>();
+                    let cursor: string | undefined;
+                    do {
+                        if (!current() || JSON.stringify(this.deps.scope())!==key) throw Error('The workspace changed during source discovery.');
+                        if (++pages>64) throw Error('Source discovery reached its page limit. Narrow the selected indexes and search again.');
+                        const {payload}=await readEditorEvidence(transport,{tool:'airk_query_scope',arguments:{
+                            view:'sources',project_id:project,index_id:id,limit:32,max_bytes:32768,...(cursor && {cursor})}}, {});
+                        const stamp=object(object(payload.selection).selection);
+                        if (payload.schema!=='airk.query-scope/1' || payload.view!=='sources' || !current() || JSON.stringify(this.deps.scope())!==key || stamp.owner!=='window' || stamp.scope_identity!==bound.scope_identity ||
+                            stamp.catalog_revision!==bound.window_scope_selection.expected_catalog_revision || !Array.isArray(payload.items)) {
+                            throw Error('The source catalog no longer matches the selected window.');
+                        }
+                        for (const item of payload.items.map(object)) {
+                            if (item.project_id!==project || item.index_id!==id) throw Error('The service returned a different source membership.');
+                            rows.push(item);
+                        }
+                        cursor=continuationOf(payload);
+                        if (payload.truncated && !cursor || cursor && cursors.has(cursor)) throw Error('Source discovery was truncated. Refresh the tree or narrow the search.');
+                        if(cursor)cursors.add(cursor);
+                    } while(cursor);
+                    if(this.sourcePages.size<128) this.sourcePages.set(cacheKey,rows);
+                }
+                sources.push(...rows);
+            }
+            result.push({id,name:typeof index?.name==='string'?index.name:id,root:displayPath(backing.root),collection:backing.collection,sources});
+        }
+        return result;
+    }
+
+    selection(id: string) {
+        const branch=this.branch(id);
+        return {project:branch.project,index:branch.index,root:branch.root,path:branch.path,file:branch.citation?.relative,publication:branch.citation?.origin.publication.token};
     }
 }

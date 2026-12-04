@@ -74,6 +74,19 @@ test('shared guided management bundles complete pure evidence workflows while re
     for(const output of result.outputFiles??[])for(const marker of HOST_MARKERS)assert.ok(!output.text.includes(marker),marker);
 });
 
+test('all editor bundle inputs and inline assets refuse host dependencies', () => {
+    const build = require(path.join(path.dirname(source),'scripts','build-explorer.cjs'));
+    for (const allowed of Object.values(build.EDITOR_INPUTS)) {
+        for (const input of ['src/workbench/panel.ts','src/airkctl/session.ts','src/serviceExtension.ts']) {
+            assert.throws(()=>build.checkInputs('editor',{inputs:{[input]:{}}},allowed), /outside the allowlist/);
+        }
+    }
+    for (const text of ['</ScRiPt>', '</style ', 'require ("vscode")', ...HOST_MARKERS]) {
+        assert.throws(()=>build.checkedEditorAsset(text,false), /closing tag, host code or runtime import/);
+    }
+    assert.throws(()=>build.checkedEditorAsset('document.title;',true),/Preact license/);
+});
+
 test('Explorer contract modules depend only on other contract modules', () => {
     for (const name of CONTRACTS) {
         const file = path.join(source, name + '.ts');

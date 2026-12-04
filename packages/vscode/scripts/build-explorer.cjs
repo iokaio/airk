@@ -202,6 +202,22 @@ function sharedAdminStylePlugin() {
     } };
 }
 
+const EDITOR_INPUTS = {
+    instructions: ['../ui/src/workbench/instructions.ts', '../ui/src/helpMarkdown.ts', '../ui/generated/help-manifest.json'],
+    projection: ['src/workbenchWebview/searchProjection.ts', '../ui/src/workbench/search.ts'],
+    browser: ['src/workbenchWebview/editorShell.tsx', '../ui/src/workbench/shell.ts', '../ui/src/workbench/shell.css',
+        '../ui/src/workbench/search.ts', '../ui/src/workbench/roleSurface.ts', '../ui/src/workbench/roleReview.ts',
+        '../ui/src/workbench/composeDraft.ts', '../ui/src/workbench/projectTree.ts', /^node_modules\/preact\//],
+    host: ['src/workbench/webview.ts'],
+};
+const EDITOR_HOST_MARKERS = ['class ServiceClient','class NativeControlTransport','class NativeSession','class IntentJournal',
+    'class PrivateIntentStore','function probeMcp','class ServiceConsoleController','class RuntimeHost'];
+function checkedEditorAsset(text, script) {
+    if (/<\/(?:script|style)/i.test(text) || /\brequire\s*\(/.test(text) || EDITOR_HOST_MARKERS.some(marker => text.includes(marker)))
+        throw Error('Editor inline asset contains a closing tag, host code or runtime import.');
+    if (script && !text.startsWith(preactBanner())) throw Error('Editor script is missing the pinned Preact license.');
+    return text;
+}
 function checkInputs(name, metafile, allowed) {
     for (const input of Object.keys(metafile.inputs)) {
         const normalized = input.replaceAll('\\', '/');
@@ -240,8 +256,23 @@ async function build() {
     const common = { absWorkingDir: root, bundle: true, metafile: true, sourcemap: false, legalComments: 'none', logLevel: 'warning', charset: 'utf8',
         supported: JAVASCRIPT_SUPPORTED,
         plugins: [helpPlugin(shared)] };
-    await esbuild.build({ ...common, entryPoints: ['../ui/src/workbench/instructions.ts'], outfile: 'out/workbench/releaseInstructions.js',
+    const instructions = await esbuild.build({ ...common, entryPoints: ['../ui/src/workbench/instructions.ts'], outfile: 'out/workbench/releaseInstructions.js',
         format: 'cjs', platform: 'node', target: 'node20', banner: { js: '/* SPDX-License-Identifier: Apache-2.0 */' } });
+    checkInputs('Release instructions', instructions.metafile, EDITOR_INPUTS.instructions);
+    const projection = await esbuild.build({ ...common, entryPoints: ['src/workbenchWebview/searchProjection.ts'], outfile: 'out/workbench/searchProjection.js',
+        format: 'cjs', platform: 'node', target: 'node20', banner: { js: '/* SPDX-License-Identifier: Apache-2.0 */' } });
+    checkInputs('Editor search projection', projection.metafile, EDITOR_INPUTS.projection);
+    const editor = await esbuild.build({ ...common, entryPoints: ['src/workbenchWebview/editorShell.tsx'],
+        alias: { preact: path.join(root, 'node_modules/preact') }, write: false, outdir: 'out',
+        format: 'iife', globalName: 'EditorWorkbench', platform: 'browser', target: 'es2022', jsx: 'automatic', jsxImportSource: 'preact',
+        banner: { js: preactBanner() } });
+    checkInputs('Editor browser', editor.metafile, EDITOR_INPUTS.browser);
+    const asset = extension => checkedEditorAsset(editor.outputFiles.find(file => file.path.endsWith(extension)).text, extension === '.js');
+    const editorHost = await esbuild.build({ ...common, entryPoints: ['src/workbench/webview.ts'], outfile: 'out/workbench/webview.js',
+        platform: 'node', format: 'cjs', target: 'node20', external: ['./releaseInstructions', './evidenceWebview'],
+        define: { EDITOR_SCRIPT: JSON.stringify(asset('.js')), EDITOR_STYLE: JSON.stringify(asset('.css')) },
+        banner: { js: '/* SPDX-License-Identifier: Apache-2.0 */' } });
+    checkInputs('Editor host HTML', editorHost.metafile, EDITOR_INPUTS.host);
     const pilot = await esbuild.build({ ...common, entryPoints: ['../ui/src/nativePilot.ts'], outfile: 'out/uiPilotRuntime.js',
         format: 'cjs', platform: 'node', target: 'node20',
         banner: { js: `/* SPDX-License-Identifier: Apache-2.0 */\n/* AIRK UI pilot runtime source-sha256: ${pilotRuntimeSourceSeal()} */` } });
@@ -294,7 +325,7 @@ async function build() {
 }
 
 module.exports = { helpCatalog, engineTopics, engineGuides, nativeHelpContent, sharedHelpManifest, pilotRuntimeSourceSeal, sharedAdminStylePlugin, embeddedAdminCss, JAVASCRIPT_SUPPORTED,
-    checkInputs, CONTRACTS, SHARED_MANAGEMENT_INPUTS };
+    checkInputs, checkedEditorAsset, EDITOR_INPUTS, CONTRACTS, SHARED_MANAGEMENT_INPUTS };
 if (require.main === module) {
     build().catch(error => { console.error(error instanceof Error ? error.message : error); process.exitCode = 1; });
 }

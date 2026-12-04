@@ -10,6 +10,7 @@ import { AirkctlToolSession } from '../airkctl/tools';
 import { normalizeSelection } from './evidenceReads';
 
 export interface WorkbenchVscodeRegistration extends vscode.Disposable {
+    open(query?: string): Promise<void>;
     openFeedback(): Promise<void>;
     addScreenEvidence(origin: import('../generated/i2').ScreenContextOrigin, text: string, label: string): Promise<void>;
 }
@@ -99,6 +100,7 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
         vscode.commands.registerCommand('airk.workbench2.searchSelection', searchSelection),
         vscode.commands.registerCommand('airk.feedback', () => panel.openFeedback()));
     return Object.assign(disposable, {
+        open: (query?: string) => panel.open(query),
         openFeedback: () => panel.openFeedback(),
         addScreenEvidence: panel.addScreenEvidence.bind(panel),
     });

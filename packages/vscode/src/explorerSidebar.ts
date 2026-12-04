@@ -46,7 +46,7 @@ export function sidebarContent(state: ExplorerViewState | undefined, folders: nu
 <p class="note">Readiness is the published index. Counts come from AIRK; missing values stay unobserved.</p>
 <form id="search" role="search"><label for="query">Search indexed evidence</label><input id="query" name="query" maxlength="4096" placeholder="Words that must all appear" required>
 <button type="submit">Search</button></form>
-<button type="button" class="primary" data-action="open">Open AIRK Explorer</button>
+<button type="button" class="primary" data-action="open">Open AIRK Workbench</button>
 ${state.suggestions?.open ? `<p role="status"><a href="command:airk.explorer.showSuggestions">${state.suggestions.open} agent suggestion${state.suggestions.open === 1 ? '' : 's'} waiting for review</a></p>` : ''}
 ${state.notice ? `<p class="note" role="alert">${esc(state.notice.message)}</p>` : ''}
 <p><a href="command:airk.setupAgent">Connect a coding agent</a> · <a href="command:airk.collections">Management</a></p>`;
@@ -63,7 +63,7 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px}dt{color:var(--vscod
 form{display:flex;flex-direction:column;gap:6px;margin:12px 0}input{padding:6px;color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border,transparent)}
 button{font:inherit;padding:6px 10px;color:var(--vscode-button-foreground);background:var(--vscode-button-background);border:0;cursor:pointer}
 button.primary{width:100%}button:focus-visible,input:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:2px}</style>
-</head><body><main id="content">${opening ? '<p role="status">Opening AIRK Explorer…</p>' : sidebarContent(state, folders)}</main>
+</head><body><main id="content">${opening ? '<p role="status">Opening AIRK Workbench…</p>' : sidebarContent(state, folders)}</main>
 <script nonce="${nonce}">const vscode=acquireVsCodeApi();
 document.addEventListener('click',event=>{const button=event.target.closest('button[data-action="open"]');if(button)vscode.postMessage({type:'sidebar',action:'open'});});
 document.addEventListener('submit',event=>{event.preventDefault();const input=document.getElementById('query');if(input&&input.value.trim())vscode.postMessage({type:'sidebar',action:'search',query:input.value});});
@@ -121,7 +121,7 @@ export class ExplorerSidebar implements vscode.WebviewViewProvider, vscode.Dispo
         this.fallback = false;
         this.failure = undefined;
         this.options.fallback?.(false);
-        void view.webview.postMessage({ type: 'render', html: '<p role="status">Opening AIRK Explorer…</p>' });
+        void view.webview.postMessage({ type: 'render', html: '<p role="status">Opening AIRK Workbench…</p>' });
         this.opening = (async () => {
             try { await this.options.open(); }
             catch (error) {
@@ -135,7 +135,7 @@ export class ExplorerSidebar implements vscode.WebviewViewProvider, vscode.Dispo
             }
             // Never close a different sidebar if this view lost visibility while opening.
             if (this.view === view && view.visible) {
-                void view.webview.postMessage({ type: 'render', html: '<p role="status">AIRK Explorer is open in the editor.</p><button data-action="open">Open AIRK Explorer</button>' });
+                void view.webview.postMessage({ type: 'render', html: '<p role="status">AIRK Workbench is open in the editor.</p><button data-action="open">Open AIRK Workbench</button>' });
                 try { await this.options.hide(); } catch { /* Explorer is still available; do not replace it with the old panel. */ }
             }
         })().finally(() => { this.opening = undefined; this.openingView = undefined; });
@@ -144,7 +144,7 @@ export class ExplorerSidebar implements vscode.WebviewViewProvider, vscode.Dispo
 
     private renderFallback(): void {
         if (this.view && this.fallback) {
-            void this.view.webview.postMessage({ type: 'render', html: `<p class="note" role="alert">AIRK Explorer could not open. ${esc(this.failure ?? '')}</p><button data-action="open">Retry AIRK Explorer</button>${sidebarContent(this.state, this.options.folders())}` });
+            void this.view.webview.postMessage({ type: 'render', html: `<p class="note" role="alert">AIRK Workbench could not open. ${esc(this.failure ?? '')}</p><button data-action="open">Retry AIRK Workbench</button>${sidebarContent(this.state, this.options.folders())}` });
         }
     }
 

@@ -57,7 +57,7 @@
     "out/workbench/evidencePanel.js",
     "out/workbench/evidenceReads.js",
     "out/workbench/evidenceWebview.js",
-    "out/workbench/export.js",
+    "out/workbench/searchProjection.js",
     "out/management/catalog.js",
     "out/management/index.js",
     "out/management/panel.js",
@@ -126,7 +126,7 @@
       "airk": [
         {
           "id": "airk.dashboard",
-          "name": "AIRK Explorer",
+          "name": "AIRK Workbench",
           "type": "webview"
         },
         {
@@ -165,25 +165,25 @@
           {
             "id": "airk.indexStep",
             "title": "Create an index",
-            "description": "Manage indexes, storage and watching in AIRK Explorer.\n[Open AIRK Explorer](command:airk.explorer.open)",
+            "description": "Open Indexes in the Workbench to manage sources and watching.\n[Open Workbench](command:airk.workbench2.open)",
             "media": {
               "image": "images/index-to-context.png",
               "altText": "Saved files become a published index before an agent retrieves evidence."
             },
             "completionEvents": [
-              "onCommand:airk.explorer.open"
+              "onCommand:airk.workbench2.open"
             ]
           },
           {
             "id": "airk.searchStep",
             "title": "Search from VS Code",
-            "description": "[Open AIRK Explorer](command:airk.explorer.open) or [Open Workbench](command:airk.workbench.focus) to search and inspect cited evidence.",
+            "description": "[Open Workbench](command:airk.workbench2.open) to search and inspect cited evidence.",
             "media": {
               "image": "images/local-evidence.png",
               "altText": "An agent retrieves bounded evidence from a published local collection."
             },
             "completionEvents": [
-              "onCommand:airk.explorer.open"
+              "onCommand:airk.workbench2.open"
             ]
           },
           {
@@ -272,7 +272,7 @@
       ],
       "view/title": [
         {
-          "command": "airk.explorer.open",
+          "command": "airk.workbench2.open",
           "when": "view == airk.dashboard",
           "group": "navigation"
         }
@@ -536,7 +536,7 @@
   "scripts": {
     "vscode:uninstall": "node ./out/uninstallHook.js",
     "compile": "node scripts/build-metadata-codec.cjs && tsc -p . && node scripts/build-bootstrap.cjs && tsc -p tsconfig.webview.json && tsc -p tsconfig.assistance.json && node scripts/build-explorer.cjs",
-    "test": "npm run compile && node --test out/test/*.test.js",
+    "test": "npm run compile && node --test out/test/*.test.js src/test/*.test.mjs",
     "test:status": "npm run compile && node --test out/test/airkctlDiscovery.test.js out/test/airkctlSession.test.js out/test/airkctlAgents.test.js"
   },
   "devDependencies": {

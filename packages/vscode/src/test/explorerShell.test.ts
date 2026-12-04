@@ -750,7 +750,7 @@ function sidebarView() {
         send: (value: unknown) => receive(value), dispose: () => disposed() };
 }
 
-test('activity entry opens Explorer once per reveal, even without a service or trusted snapshot', async () => {
+test('activity entry opens Workbench once per reveal, even without a service or trusted snapshot', async () => {
     const fixture = sidebarView(); let opens = 0, hides = 0, released = 0;
     let finish!: () => void;
     const sidebar = new ExplorerSidebar({ commandUris: [], folders: () => 1,
@@ -760,7 +760,7 @@ test('activity entry opens Explorer once per reveal, even without a service or t
     sidebar.resolveWebviewView(fixture.view as any);
     fixture.visible(true); await flush();
     assert.equal(opens, 1, 'visibility during resolution cannot open a second panel');
-    assert.match(fixture.view.webview.html, /Opening AIRK Explorer/);
+    assert.match(fixture.view.webview.html, /Opening AIRK Workbench/);
     assert.doesNotMatch(fixture.view.webview.html, /Get started with AIRK/);
     finish(); await flush(); assert.equal(hides, 1);
     fixture.visible(true); assert.equal(opens, 2, 'a subsequent activity click reveals Explorer again');
@@ -778,7 +778,7 @@ test('activity entry shows the old panel only on an opening failure and can retr
     sidebar.resolveWebviewView(fixture.view as any); await flush();
     const html = fixture.view.webview.posted.at(-1).html;
     assert.match(html, /Get started with AIRK/); assert.match(html, /&lt;missing bundle&gt;/);
-    assert.match(html, /Retry AIRK Explorer/); assert.equal(hides, 0);
+    assert.match(html, /Retry AIRK Workbench/); assert.equal(hides, 0);
     fail = false; fixture.send({ type: 'sidebar', action: 'open' }); await flush();
     assert.equal(hides, 1); assert.doesNotMatch(fixture.view.webview.posted.at(-1).html, /Get started with AIRK/);
     fixture.dispose(); sidebar.dispose();

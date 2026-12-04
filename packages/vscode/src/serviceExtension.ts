@@ -124,7 +124,7 @@ class SplitExtension implements vscode.Disposable {
             log: line => this.output.appendLine(line),
         });
         this.host = new AirkctlExplorerHost(context, this.airkctl, this.output, this.status, this.admin);
-        this.status.command = 'airk.explorer.open';
+        this.status.command = 'airk.workbench2.open';
         this.status.show();
         this.subscriptions.push(this.output, this.status, this.definitions, this.host,
             this.airkctl.onDidChangeState(state => this.stateChanged(state)));
@@ -377,10 +377,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         commandUris: ['airk.explorer.open', 'airk.openAdmin', 'airk.serviceStart', 'airk.downloadService', 'airk.checkAgain', 'airk.setupAgent', 'airk.explorer.showSuggestions'],
         folders: () => (vscode.workspace.workspaceFolders ?? []).filter(folder => ['file', 'vscode-remote'].includes(folder.uri.scheme)).length,
         attach: async listener => (await extension.explorerController()).onSnapshot(listener),
-        open: () => explorerOpen(),
+        open: () => workbenchVscode.open(),
         hide: async () => { await vscode.commands.executeCommand('workbench.action.closeSidebar'); },
         fallback: unavailable => { void vscode.commands.executeCommand('setContext', 'airk.explorerUnavailable', unavailable); },
-        search: query => { void extension.explorerController().then(explorer => explorer.search(query), error => extension.output.appendLine(String(error))); },
+        search: query => { void workbenchVscode.open(query).catch(error => extension.output.appendLine(String(error))); },
     });
     context.subscriptions.push(sidebar, vscode.window.registerWebviewViewProvider('airk.dashboard', sidebar));
     const safe = (action: (...args: unknown[]) => unknown) => async (...args: unknown[]) => {

@@ -73,6 +73,18 @@ def universal_candidate(directory, version=SPLIT, preview=False, commit=COMMIT, 
 
 
 class VsixContracts(unittest.TestCase):
+    def test_vsix_manifest_includes_every_sealed_runtime_module(self):
+        manifest = json.loads((package.EXTENSION / "package.json").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory)
+            modules = {"out/" + name for name in package.MODULES}
+            for name in modules:
+                (stage / name).parent.mkdir(parents=True, exist_ok=True)
+                (stage / name).touch()
+            matched = {file.relative_to(stage).as_posix() for pattern in package.runtime_package(manifest)["files"]
+                       for file in stage.glob(pattern) if file.is_file()}
+            self.assertEqual(modules - matched, set(), "VSCE must ship every module in the verified runtime closure")
+
     def test_native_budget_constants_have_one_exact_reviewed_module_and_loader_path(self):
         self.assertIn("generated/arbiterBudget.js", package.MODULES)
         self.assertIn("out/generated/arbiterBudget.js", package.update_inventory_paths())
@@ -268,7 +280,7 @@ class VsixContracts(unittest.TestCase):
                              "out/workbench/index.js", "out/workbench/export.js", "out/workbench/panel.js", "out/workbench/contracts.js",
                              "out/workbench/model.js", "out/workbench/webview.js", "out/workbench/releaseInstructions.js",
                              "out/workbench/evidencePanel.js", "out/workbench/evidenceReads.js",
-                             "out/workbench/evidenceWebview.js", "out/workbench/export.js",
+                             "out/workbench/evidenceWebview.js", "out/workbench/searchProjection.js",
                              "out/management/impact/impact.js",
                              "out/management/catalog.js", "out/management/index.js", "out/management/panel.js", "out/management/contracts.js",
                              "out/management/native.js", "out/management/helpPanel.js", "out/management/webview.js",

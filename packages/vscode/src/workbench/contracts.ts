@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {
     PermissionReview, PermissionLevel, WorkbenchOwnerEvent,
-    AgentEvidence, AgentLocation, AgentCoverage, AgentCoverageReason, HistoryEntry,
+    AgentEvidence, AgentLocation, AgentCoverage, HistoryEntry,
     EvidenceOrigin, QualifiedOrigin, SelectedScopeObservation, TurnRequest, WorkbenchAdmissionBinding, WorkbenchFeedbackForm,
     WorkbenchFeedbackKind, WorkbenchFeedbackResult, WorkbenchFeedbackReview, WorkbenchTurnSnapshot, WorkbenchEditMode,
 } from '../generated/i2';
@@ -16,6 +16,7 @@ export interface SearchLocation {
     readonly id: string;
     readonly generation: number;
     readonly resultPointer?: string;
+    readonly locator?: string;
     readonly indexId: string;
     readonly indexName: string;
     readonly contentHash?: string;
@@ -31,7 +32,7 @@ export interface SearchLocation {
     readonly origin: QualifiedOrigin;
     readonly truncated: boolean;
 }
-export interface CoverageRow { readonly indexId: string; readonly name: string; readonly coverage: AgentCoverage; readonly reasons: readonly AgentCoverageReason[] }
+export interface CoverageRow { readonly indexId: string; readonly name: string; readonly coverage: AgentCoverage; readonly reasons: readonly string[] }
 export interface ContextDraft {
     readonly id: string;
     readonly nativeId: string;
@@ -63,6 +64,7 @@ export interface ComposerClient {
     readonly supportsResume: boolean;
     readonly capabilitiesVerified: boolean;
     readonly permissionRelay: boolean;
+    readonly writeRootEnforced?: boolean;
     readonly unavailableReason?: string;
 }
 export interface DraftHistory extends HistoryEntry { readonly kept: boolean }
@@ -116,7 +118,17 @@ export interface FeedbackState {
     readonly submitting: boolean;
     readonly error?: string;
 }
+export interface TreeState {
+    readonly label: string;
+    readonly binding: string;
+    readonly nodes: import('../../../ui/src/workbench/projectTreeTypes').ProjectTreeNode[];
+    readonly problem?: string;
+}
 export interface SearchState {
+    readonly tree?: TreeState;
+    readonly titleReads?: readonly EvidenceObservation[];
+    readonly outlineNotes?: readonly string[];
+    readonly searchLimitNote?: string;
     readonly generation: number;
     readonly query: string;
     readonly busy: boolean;
@@ -153,13 +165,17 @@ export type EvidenceMessage =
     | { readonly type: 'evidence.export'; readonly target: 'evidence' | 'source' };
 export type WebviewMessage =
     | EvidenceMessage
+    | { readonly type: 'management.open'; readonly screen: ManagementDestination }
+    | { readonly type: 'tree.refresh' | 'tree.overview' }
+    | { readonly type: 'tree.expand'; readonly id: string; readonly more: boolean }
+    | { readonly type: 'tree.search'; readonly id: string; readonly query: string }
     | { readonly type: 'impact.open' }
     | { readonly type: 'ready' }
     | { readonly type: 'help' }
     | { readonly type: 'export' }
-    | { readonly type: 'search'; readonly query: string }
+    | { readonly type: 'search'; readonly query: string; readonly kind?: 'passages' }
     | { readonly type: 'scoring.review' }
-    | { readonly type: 'open'; readonly id: string }
+    | { readonly type: 'open'; readonly id: string; readonly target?: 'source' }
     | { readonly type: 'context'; readonly id: string }
     | { readonly type: 'pin'; readonly id: string }
     | { readonly type: 'index'; readonly root: string }
@@ -200,10 +216,22 @@ export function indexedRelativePath(value: unknown): string | undefined {
         || /[\u0000-\u001f\u007f]/.test(value) || value.split('/').some(part => !part || part === '.' || part === '..')) return undefined;
     return value;
 }
+const destinations = ['indexes', 'agents', 'service', 'jobs', 'workspace', 'help', 'scoring', 'records', 'impact'] as const;
+type ManagementDestination = typeof destinations[number];
 export function parseWebviewMessage(value: unknown): WebviewMessage | undefined {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
     const row = value as Record<string, unknown>, keys = Object.keys(row);
     switch (row.type) {
+        case 'management.open':
+            return keys.length === 2 && destinations.includes(row.screen as ManagementDestination)
+                ? { type: row.type, screen: row.screen as ManagementDestination } : undefined;
+        case 'tree.overview': case 'tree.refresh': return keys.length === 1 ? { type: row.type } : undefined;
+        case 'tree.expand': case 'tree.search': {
+            if (keys.length !== 3 || typeof row.id !== 'string' || !/^[a-f0-9]{32}$/.test(row.id)) return undefined;
+            if (row.type === 'tree.expand') return typeof row.more === 'boolean' ? { type: row.type, id: row.id, more: row.more } : undefined;
+            const query = searchQuery(row.query);
+            return query ? { type: row.type, id: row.id, query } : undefined;
+        }
         case 'scoring.review': return keys.length === 1 ? { type: row.type } : undefined;
         case 'ready': case 'help': case 'export': return keys.length === 1 ? { type: row.type } : undefined;
         case 'evidence.read': {
@@ -220,8 +248,17 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
             return keys.length === 1 ? { type: row.type } : undefined;
         case 'evidence.export':
             return keys.length === 2 && (row.target === 'evidence' || row.target === 'source') ? { type: row.type, target: row.target } : undefined;
-        case 'search': { const query = searchQuery(row.query); return query !== undefined && keys.length === 2 ? { type: 'search', query } : undefined; }
-        case 'open': case 'context': case 'pin': return typeof row.id === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(row.id) && keys.length === 2 ? { type: row.type, id: row.id } as WebviewMessage : undefined;
+        case 'search': {
+            const query = searchQuery(row.query);
+            if (!query) return undefined;
+            if (keys.length === 2) return {type:'search', query};
+            return keys.length === 3 && row.kind === 'passages' ? {type:'search', query, kind:'passages'} : undefined;
+        }
+        case 'open':
+            if (row.target === 'source' && keys.length === 3 && typeof row.id === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(row.id))
+                return {type:'open', id:row.id, target:'source'};
+            return typeof row.id === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(row.id) && keys.length === 2 ? {type:'open', id:row.id} : undefined;
+        case 'context': case 'pin': return typeof row.id === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(row.id) && keys.length === 2 ? { type: row.type, id: row.id } as WebviewMessage : undefined;
         case 'index': return typeof row.root === 'string' && row.root.length > 0 && row.root.length <= 4096
             && !/[\u0000-\u001f\u007f]/.test(row.root) && keys.length === 2 ? { type: 'index', root: row.root } : undefined;
         case 'composer.prompt': return typeof row.text === 'string' && utf8(row.text) <= 8192 && keys.length === 2 ? { type: row.type, text: row.text } : undefined;
@@ -237,6 +274,8 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
         case 'composer.history': return Number.isSafeInteger(row.index) && Number(row.index) >= 0 && typeof row.kept === 'boolean' && keys.length === 3 ? { type: row.type, index: Number(row.index), kept: row.kept } : undefined;
         case 'composer.item': {
             if (typeof row.id !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(row.id) || !['remove', 'restore', 'trim', 'edit', 'pin'].includes(String(row.action))) return undefined;
+            const allowed = row.action==='trim' ? ['type','id','action','start','end'] : row.action==='edit' ? ['type','id','action','text'] : ['type','id','action'];
+            if (keys.some(key=>!allowed.includes(key))) return undefined;
             if (row.text !== undefined && (typeof row.text !== 'string' || utf8(row.text) > 65536)) return undefined;
             if (row.start !== undefined && (!Number.isSafeInteger(row.start) || Number(row.start) < 0) || row.end !== undefined && (!Number.isSafeInteger(row.end) || Number(row.end) < 0)) return undefined;
             return { type: row.type, id: row.id, action: row.action, ...(typeof row.text === 'string' ? { text: row.text } : {}), ...(row.start !== undefined ? { start: Number(row.start) } : {}), ...(row.end !== undefined ? { end: Number(row.end) } : {}) } as WebviewMessage;

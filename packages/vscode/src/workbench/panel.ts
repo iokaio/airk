@@ -7,10 +7,11 @@ import type { WorkbenchExportPage } from '../generated/i3';
 import { WorkbenchOwnerClient, WorkbenchOwnerError } from '../airkctl/workbenchOwner';
 import { AirkctlToolSession } from '../airkctl/tools';
 import { citationRead, defaultCodeSearch, type EvidenceRequest } from './evidenceReads';
-import { readEditorEvidence, WorkbenchEvidenceController } from './evidencePanel';
+import { readEditorEvidence, WindowProjectTree, WorkbenchEvidenceController } from './evidencePanel';
 import { IMPACT_COMMAND } from '../management/impact/impact';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
-import { originArgs, scoredSearch, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
+import { projectEditorPassages } from './searchProjection';
+import { combinedRows, originArgs, scoredSearch, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
 import { nativeSavedSourceState } from '../sourceVerification';
 import { materializeNativeMetadata } from '../nativeMetadata';
@@ -51,6 +52,19 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         current: () => this.state.evidence,
         changed: evidence => { this.state = { ...this.state, evidence }; this.send(); },
     });
+    private readonly tree = new WindowProjectTree({
+        scope: () => {
+            const owner = this.deps.host.windowScope, selection = owner.managementSelection?.(), summary = owner.searchScopeSummary();
+            if (!vscode.workspace.isTrusted || !selection || !summary.active || summary.outOfDate || !summary.scopeIdentity ||
+                selection.expected_catalog_revision !== summary.catalogRevision) return undefined;
+            return {scope_identity:summary.scopeIdentity,window_scope_selection:selection};
+        },
+        names: () => this.deps.host.windowScope.searchScopeChoices(),
+        transport: selection => new AirkctlToolSession(this.deps.session,{window:true,requireWindowScope:selection},{
+            windowReadScope:()=>this.deps.host.windowScope.retryScope(), windowReadFailed:code=>this.deps.host.windowScope.refused(code),
+        }),
+        changed: () => this.send(),
+    });
     private disposed = false;
     private generation = 0;
     private activeTransport?: AirkctlToolSession;
@@ -58,7 +72,6 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private scoringObservation = 0;
     private permissionTimer?: ReturnType<typeof setTimeout>;
 
-    private selectedSets = new Map<string, readonly string[]>();
     private previewGeneration = 0;
     private feedbackGeneration = 0;
     private native?: WorkbenchNativePort;
@@ -127,6 +140,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const current = JSON.stringify(this.deps.host.windowScope.retryScope());
             if (current === scope) return;
             scope = current;
+            this.tree.clear(); this.feedbackGeneration++; this.closeNative();
             this.generation++;
             clearTimeout(this.scoringTimer);
             this.cancelRead(); this.cancelPreview(); this.evidenceTools.cancel();
@@ -137,10 +151,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.listeners.push(panel.webview.onDidReceiveMessage(raw => { const message = parseWebviewMessage(raw); if (!message) { this.error('The Workbench request is invalid or exceeds its byte limit.'); return; } void this.receive(message).catch(error => this.error(error instanceof Error ? error.message : String(error))); }),
             panel.onDidDispose(() => {
                 if (this.panel === panel) {
-                    this.panel = undefined; this.generation++; this.feedbackGeneration++; clearTimeout(this.scoringTimer); this.cancelRead(); this.evidenceTools.cancel(); this.closeNative();
-                    this.state = { ...this.state, feedback: { ...this.state.feedback, open: false, form: undefined,
-                        review: undefined, consumedReviewId: undefined, duplicateWarningReviewId: undefined,
-                        confirmedDuplicateDigest: undefined, result: undefined, busy: false, submitting: false, error: undefined } };
+                    this.tree.clear(); this.panel = undefined; this.generation++; this.feedbackGeneration++; clearTimeout(this.scoringTimer); this.cancelRead(); this.evidenceTools.cancel(); this.closeNative();
+                    this.state = { ...initialState(), generation: this.generation, query: this.state.query };
                     for (const listener of this.listeners.splice(0)) listener.dispose();
                 }
             }));
@@ -153,7 +165,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const generation = ++this.generation;
 
         this.cancelPreview();
-        this.state = { ...withQuery(this.state, query, true), generation, scoring: undefined, codeScoring: undefined, scoredCodeIds: undefined, searchRead: undefined, sourceOpen: undefined, composer: { ...this.state.composer, revision: this.state.composer.revision + 1, preview: undefined, previewError: undefined } }; this.send();
+        this.state = { ...withQuery(this.state, query, true), generation, results: [], coverage: [], partial: false, initialized: false, scoring: undefined, codeScoring: undefined, scoredCodeIds: undefined, searchRead: undefined, titleReads: undefined, outlineNotes: undefined, searchLimitNote: undefined, sourceOpen: undefined, composer: { ...this.state.composer, revision: this.state.composer.revision + 1, preview: undefined, previewError: undefined } }; this.send();
         let transport: AirkctlToolSession | undefined;
         try {
             const { indexes, missing } = await this.workspaceIndexes();
@@ -185,6 +197,82 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             transport?.close();
             if (this.activeTransport === transport) this.activeTransport = undefined;
         }
+    }
+
+    private async searchNode(handle: string | undefined, query: string): Promise<void> {
+        const node = handle ? this.tree.selection(handle) : undefined, owner = this.deps.host.windowScope;
+        const selection = owner.managementSelection(), summary = windowSearchScope(owner.searchScopeSummary());
+        if (!selection || !summary || !vscode.workspace.isTrusted) throw Error('Select a current workspace scope.');
+        this.cancelRead();
+        const generation = ++this.generation, binding = JSON.stringify(owner.retryScope());
+        this.cancelPreview();
+        this.state = {...this.state, generation, query, busy:true, results:[], coverage:[], error:undefined, sourceOpen:undefined,
+            searchRead:undefined, titleReads:undefined, outlineNotes:undefined, searchLimitNote:undefined,
+            codeScoring:undefined, scoredCodeIds:undefined,
+            composer:{...this.state.composer, revision:this.state.composer.revision+1, preview:undefined, previewError:undefined}};
+        this.send();
+        const transport = new AirkctlToolSession(this.deps.session,{window:true,requireWindowScope:selection},{
+            windowReadScope:()=>owner.retryScope(),windowReadFailed:code=>owner.refused(code),
+        });
+        this.activeTransport=transport;
+        try {
+            await owner.loadChoices();
+            if (generation!==this.generation || binding!==JSON.stringify(owner.retryScope()) || !vscode.workspace.isTrusted) return;
+            if (handle) this.tree.selection(handle);
+            const projects = node ? [node.project] : selection.project_ids;
+            const scope = {project_ids:projects,...(node?.index ? {index_ids:[node.index]} :
+                !node ? {index_ids:selection.index_ids} : {}),member_availability:'report'};
+            const args = {
+                query, limit: 32, max_bytes: 65536,
+                ...(node?.root && {source_root_id: node.root}),
+                ...(node?.file && {exact_path: node.file, origin_publication: node.publication}),
+            };
+            const observed = await readEditorEvidence(transport,{tool:'airk_search',arguments:args},scope);
+            if (generation!==this.generation || binding!==JSON.stringify(owner.retryScope())) return;
+            if (handle) this.tree.selection(handle);
+            const payload=toolBody(observed.observation.response), selected=record(payload.selection);
+            const indexes=selected.index_ids;
+            if (!Array.isArray(indexes) || !indexes.length || !indexes.every(i=>typeof i==='string' && summary.indexes.includes(i))
+                || node?.index && (indexes.length!==1 || indexes[0]!==node.index)) throw Error('The search returned different indexes.');
+            const verified = materializeNativeMetadata(payload);
+            const scoring = scoredSearch(record(record(observed.observation.response)._meta)[SEARCH_SCORING_META],
+                verified,{...summary,indexes:[...indexes],projects});
+            const byIndex = new Map<string,Set<string>>();
+            for (const {row,origin} of combinedRows(verified) ?? []) {
+                if (node && (!origin.project_ids.includes(node.project) || node.root && node.root!==origin.source_root_id ||
+                    node.file && node.file!==record(row.citation).path || node.publication && node.publication!==origin.publication.token))
+                    throw Error('The search returned a passage outside the selected node or publication.');
+                const held = byIndex.get(origin.index_id) ?? new Set<string>();
+                for (const project of origin.project_ids) held.add(project);
+                byIndex.set(origin.index_id,held);
+            }
+            const current = () => vscode.workspace.isTrusted && !this.disposed && generation===this.generation
+                && binding===JSON.stringify(owner.retryScope());
+            const catalog=await this.tree.passageIndexes(transport,[...indexes],byIndex,current);
+            if(!current()) return;
+            const titleReads: import('./evidenceReads').EvidenceObservation[] = [];
+            const projected=await projectEditorPassages(payload,catalog,query,generation,async (indexId,projectIds,path,revision)=>{
+                const read=await readEditorEvidence(transport,{tool:'airk_outline',arguments:{
+                    path,origin_publication:revision,compact:false,limit:100,max_bytes:16384}},
+                    {project_ids:[...projectIds],index_ids:[indexId],member_availability:'report'});
+                titleReads.push(read.observation);
+                return read.payload;
+            },()=>{if(!current()) throw Error('The workspace changed during source discovery.');});
+            if(!current()) return;
+            const results=projected.results.map(row=>{
+                const retained=this.state.composer.items.find(item=>!('screen_context' in item.origin)
+                    && item.origin.index_id===row.indexId && item.origin.source_root_id===row.origin.source_root_id
+                    && item.origin.source_relative_path===row.origin.source_relative_path && item.revision===row.origin.publication.token
+                    && item.lines?.first===row.startLine && item.lines.last===row.endLine);
+                return retained ? {...row,id:retained.id} : row;
+            });
+            owner.observeSelectedScope?.(payload.selection);
+            this.state={...this.state,...projected,titleReads,results,busy:false,initialized:true,codeScoring:scoring,
+                roots:catalog.map(({id,name,root})=>({id,name,root})), scope:owner.selectedScopeObservation(), searchRead:observed.observation};
+            this.send();
+        } catch(error) {
+            if(generation===this.generation) this.error(error instanceof Error ? error.message : String(error));
+        } finally {transport.close(); if(this.activeTransport===transport)this.activeTransport=undefined;}
     }
 
     private async refreshScoring(generation: number): Promise<void> {
@@ -240,24 +328,24 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const unique = [...new Map(missing.map(row => [path.resolve(row.root), row])).values()];
         const sets = [...new Set(indexes.flatMap(index => choices?.indexSets?.[index.id] ?? []))].slice(0, MAX_SELECTION);
         if (indexes.length && !sets.length) throw new Error('The indexed workspace roots are not in a readable index set. Choose an index set in AIRK Indexing.');
-        this.selectedSets = new Map(indexes.map(index => [index.id, choices?.indexSets?.[index.id] ?? []]));
         return { indexes, sets, missing: unique };
     }
 
-    async openResult(id: string): Promise<void> {
-        const result = this.state.results.find(item => item.id === id);
+    private location(id: string) {
+        return this.state.results.find(row=>row.id===id) ?? this.tree.file(id,this.generation);
+    }
+
+    async openResult(id: string, inspect = false): Promise<void> {
+        const result = this.location(id);
         if (!result) throw new Error('The selected Workbench result is no longer current. Search again.');
         const relative = indexedRelativePath(result.relative);
         if (!relative) throw new Error('The cited Workbench path is not a canonical indexed-relative path.');
-        const sourceRoot = path.resolve(result.root), target = path.resolve(sourceRoot, ...relative.split('/'));
+        const sourceRoot = path.resolve(result.root), target = path.resolve(sourceRoot, ...(indexedRelativePath(result.origin.source_relative_path) ?? relative).split('/'));
         if (!inside(target, sourceRoot)) throw new Error('The cited Workbench path escapes its indexed source root.');
         const folder = (vscode.workspace.workspaceFolders ?? []).find(item => inside(result.root, item.uri.fsPath) || inside(item.uri.fsPath, result.root));
-        if (!folder) throw new Error('The indexed source is not open in this workspace window.');
-        const workspaceRoot = path.resolve(folder.uri.fsPath);
-        if (!inside(target, workspaceRoot)) throw new Error('The cited Workbench path escapes its workspace folder.');
+        if (!inspect && !folder) throw new Error('The indexed source is not open in this workspace window.');
+        if (!inspect && folder && !inside(target, path.resolve(folder.uri.fsPath))) throw new Error('The cited Workbench path escapes its workspace folder.');
         const observed = await this.readCitedSource(result);
-        this.state = { ...this.state, sourceOpen: { citation: result, observation: observed.observation, dirty: false } };
-        this.send();
         const payload = toolBody(observed.observation.response);
         const members = Array.isArray(payload.members) ? payload.members.map(record) : [];
         if (members.length !== 1 || members[0].index_id !== result.indexId || members[0].outcome !== 'complete') {
@@ -284,6 +372,11 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             source: { root: read.original_root, relative_path: sourceRelative },
             source_verification: member.source_verification,
         }, hash, result.origin.publication.token);
+        const selected = { ...result, contentHash: hash, text: typeof hit.text === 'string' ? hit.text : result.text,
+            sourceState: savedState === 'matches_index' ? 'current' as const : result.sourceState };
+        this.state = { ...this.state, sourceOpen: { citation: selected, observation: observed.observation, dirty: false } };
+        this.send();
+        if (inspect) return;
         if (savedState !== 'matches_index') {
             const reason = savedState === 'changed_since_index' ? 'The saved source changed after indexing.'
                 : savedState === 'missing' ? 'The saved source is missing.'
@@ -292,7 +385,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         }
         const cited = path.resolve(original, ...sourceRelative.split('/'));
         const parent = (vscode.workspace.workspaceFolders ?? []).find(item =>
-            item.uri.scheme === folder.uri.scheme && inside(cited, path.resolve(item.uri.fsPath)));
+            item.uri.scheme === folder?.uri.scheme && inside(cited, path.resolve(item.uri.fsPath)));
         if (!inside(cited, original) || !parent) throw new Error('The verified source is outside this workspace.');
         const uri = vscode.Uri.joinPath(parent.uri, path.relative(path.resolve(parent.uri.fsPath), cited));
         const dirty = vscode.workspace.textDocuments.some(document => document.uri.toString() === uri.toString() && document.isDirty);
@@ -307,6 +400,14 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
 
     private async receive(message: WebviewMessage): Promise<void> {
+        if (message.type === 'tree.overview') { await this.tree.prepareOverview(); return; }
+        if (message.type === 'tree.refresh') { this.tree.clear(); this.send(); await this.tree.prepareOverview(); return; }
+        if (message.type === 'tree.expand') { await this.tree.expand(message.id,message.more); return; }
+        if (message.type === 'tree.search') { await this.searchNode(message.id,message.query); return; }
+        if (message.type === 'management.open') {
+            await vscode.commands.executeCommand('airk.management2.' + message.screen);
+            return;
+        }
         if (message.type === 'ready') { this.send(); return; }
         if (message.type === 'export' || message.type === 'evidence.export') {
             const snapshot = () => message.type === 'export' ? this.state.searchRead
@@ -324,7 +425,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             return;
         }
         if (message.type === 'help') {
-            await vscode.commands.executeCommand('airk.explorer.open', 'help?focus=workbench-open-help');
+            await vscode.commands.executeCommand('airk.management2.help');
             return;
         }
         if (message.type === 'impact.open') {
@@ -340,18 +441,22 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             await this.refreshScoring(generation);
             return;
         }
-        if (message.type === 'search') { await this.search(message.query); return; }
+        if (message.type === 'search') {
+            if (message.kind === 'passages') await this.searchNode(undefined, message.query);
+            else await this.search(message.query);
+            return;
+        }
         if (message.type === 'evidence.read' || message.type === 'evidence.check' || message.type === 'evidence.next') {
             await this.evidenceTools.run(message);
             return;
         }
 
-        if (message.type === 'open') { await this.openResult(message.id); return; }
+        if (message.type === 'open') { await this.openResult(message.id, message.target === 'source'); return; }
         if (message.type === 'context' || message.type === 'pin') { await this.contextResult(message.id, message.type === 'pin'); return; }
         if (message.type === 'index') {
             const missing = this.state.missing.find(item => item.root === message.root);
             if (!missing) throw new Error('Choose Index this folder from the current missing-index list.');
-            await (this.deps.openIndexing ? this.deps.openIndexing(missing.root) : vscode.commands.executeCommand('airk.explorer.open', 'indexing/library'));
+            await (this.deps.openIndexing ? this.deps.openIndexing(missing.root) : vscode.commands.executeCommand('airk.management2.indexes'));
             this.state = withQuery(this.state, this.state.query); this.send();
             return;
         }
@@ -454,7 +559,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.send();
     }
     private async contextResult(id: string, pin: boolean): Promise<void> {
-        const result = this.state.results.find(item => item.id === id);
+        const result = this.location(id);
         if (!result) throw new Error('The selected result is no longer current.');
         let item = this.state.composer.items.find(value => value.id === id);
         if (!item) {
@@ -465,7 +570,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         } else {
             item = pin ? { ...item, pinned: !item.pinned, removed: false } : { ...item, removed: !item.removed };
         }
-        const currentResult = this.state.results.find(value => value.id === id);
+        const currentResult = this.location(id);
         if (!currentResult || currentResult.generation !== result.generation || currentResult.origin.publication.token !== result.origin.publication.token) throw new Error('The originating selection changed. Add the current result again.');
         const items = [...this.state.composer.items.filter(value => value.id !== id), item];
         const context = items.filter(value => !value.removed).map(value => value.id);
@@ -476,8 +581,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
     private async readCitedSource(result: SearchState['results'][number]) {
         const panel = this.panel, generation = this.generation;
-        if (this.disposed || !panel || result.generation !== generation
-            || !this.selectedSets.get(result.indexId)?.length) throw new Error('The originating selection is no longer current.');
+        if (!vscode.workspace.isTrusted || this.disposed || !panel || result.generation !== generation
+            || !this.location(result.id)) throw new Error('The originating selection is no longer current.');
         const scope = this.combinedScopeArguments();
         const projects = result.origin.project_ids;
         if (!scope.index_ids.includes(result.indexId) || !projects.length
@@ -491,9 +596,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const binding = JSON.stringify(this.deps.host.windowScope.retryScope());
         try {
             const response = await readEditorEvidence(transport, input, { ...scope, index_ids: [result.indexId], project_ids: projects }, 30_000);
-            if (this.disposed || panel !== this.panel || generation !== this.generation
+            if (!vscode.workspace.isTrusted || this.disposed || panel !== this.panel || generation !== this.generation
                 || binding !== JSON.stringify(this.deps.host.windowScope.retryScope())
-                || !this.state.results.some(item => item.id === result.id && item.origin.publication.token === result.origin.publication.token)) {
+                || this.location(result.id)?.origin.publication.token !== result.origin.publication.token) {
                 throw new Error('A newer search replaced this result, or its workspace scope changed.');
             }
             return response;
@@ -750,7 +855,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.state = { ...this.state, busy: false, initialized: true, error: message }; this.send();
     }
     private send(): void {
-        void this.panel?.webview.postMessage({ type: 'state', state: { ...this.state, exportReady: !!this.state.searchRead && !!this.deps.exportEvidence } });
+        void this.panel?.webview.postMessage({ type: 'state', state: { ...this.state, tree:this.tree.snapshot(), exportReady: !!this.state.searchRead && !!this.deps.exportEvidence } });
     }
     private cancelRead(): void { this.activeTransport?.close(); this.activeTransport = undefined; }
     private cancelPreview(): void { this.previewGeneration++; }
@@ -801,7 +906,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         native?.close?.();
         this.native = this.deps.native;
     }
-    dispose(): void { if (this.disposed) return; this.disposed = true; this.generation++; this.feedbackGeneration++; this.cancelRead(); this.evidenceTools.cancel(); this.closeNative(); for (const listener of this.listeners.splice(0)) listener.dispose(); this.panel?.dispose(); this.panel = undefined; }
+    dispose(): void { if (this.disposed) return; this.disposed = true; this.tree.clear(); this.generation++; this.feedbackGeneration++; this.cancelRead(); this.evidenceTools.cancel(); this.closeNative(); for (const listener of this.listeners.splice(0)) listener.dispose(); this.panel?.dispose(); this.panel = undefined; }
 }
 
 const WORKBENCH2_VIEW_TYPE_CONST = 'airk.workbench2';

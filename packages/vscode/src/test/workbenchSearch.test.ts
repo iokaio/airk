@@ -36,6 +36,28 @@ function combinedPayload() {
     };
 }
 
+test('source discovery binds the nested native WindowScope and caches only its catalog revision', async () => {
+    const { WindowProjectTree } = require('../workbench/evidencePanel') as typeof import('../workbench/evidencePanel');
+    const index = indexIds[0], project = originProject;
+    let revision = 1, reportedRevision = 1, calls = 0;
+    const scope = () => ({ scope_identity:selectedScope.selection.scope_identity, window_scope_selection:{
+        namespace:'fixture',index_ids:[index],project_ids:[project],expected_catalog_revision:revision} });
+    const tree = new WindowProjectTree({scope, names:()=>({revision, projects:[],indexes:[{id:index,backing:{root:roots[0].root,collection:'fixture'}}]}),
+        transport:()=>{throw Error('unexpected tree expansion');}, changed:()=>{}});
+    const transport = {closed:false, async request() {
+        calls++;
+        return {content:[],structuredContent:{schema:'airk.query-scope/1',view:'sources',items:[{index_id:index,project_id:project}],
+            selection:{...selectedScope,selection:{...selectedScope.selection,catalog_revision:reportedRevision}}}};
+    }, close() {}};
+    const read = () => tree.passageIndexes(transport,[index],new Map([[index,new Set([project])]]),()=>true);
+    assert.equal((await read())[0].sources.length,1);
+    await read(); assert.equal(calls,1);
+    revision++;
+    await assert.rejects(read(),/no longer matches/);
+    reportedRevision=revision;
+    await read(); assert.equal(calls,3);
+});
+
 class Disposable { constructor(private readonly action: () => void = () => {}) {} dispose() { this.action(); } }
 class Emitter<T> { readonly listeners = new Set<(value: T) => void>(); event = (listener: (value: T) => void) => { this.listeners.add(listener); return new Disposable(() => this.listeners.delete(listener)); }; fire(value: T) { for (const listener of [...this.listeners]) listener(value); } }
 function loadWithVscode(stub: any) {
@@ -67,7 +89,7 @@ function vscodeFixture(savedSourceState: 'matched' | 'mismatch' = 'matched') {
         window: { activeTextEditor: { selection: {}, document: { getText: () => 'settlement date' } },
             createWebviewPanel: () => { const value = panel(); panels.push(value); return value; },
             showTextDocument: async (target: any, options: any) => { posted.push({ opened: target, options }); return { document: { uri: target } }; } },
-        workspace: { workspaceFolders: [{ uri: uri(workspaceRoot), name: 'workspace' }], fs: { readDirectory: async () => [['contracts', 2], ['exporter', 2], ['importer', 2], ['payments', 2]] }, textDocuments: [{ uri: uri('/workspace/exporter/src/csv.rs'), isDirty: true }] },
+        workspace: { isTrusted: true, workspaceFolders: [{ uri: uri(workspaceRoot), name: 'workspace' }], fs: { readDirectory: async () => [['contracts', 2], ['exporter', 2], ['importer', 2], ['payments', 2]] }, textDocuments: [{ uri: uri('/workspace/exporter/src/csv.rs'), isDirty: true }] },
         commands: { registerCommand: (name: string, action: (...args: any[]) => any) => { commands.set(name, action); return new Disposable(); },
             executeCommand: async (name: string, ...args: any[]) => { posted.push({ command: name, args }); } },
     };
@@ -110,6 +132,56 @@ function vscodeFixture(savedSourceState: 'matched' | 'mismatch' = 'matched') {
     return { stub, commands, posted, panels, invocations, signals, session, host, context, send: (value: unknown) => receive?.(value),
         disposePanel: () => disposePanel?.() };
 }
+
+test('tree search sends exact native node filters and refuses foreign hits before follow-up reads', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const project=originProject,index=indexIds[0],root='src_'+'3'.repeat(32),other='src_'+'4'.repeat(32);
+    const grant={namespace:'neutral',project_ids:[project],index_ids:[index],expected_catalog_revision:1};
+    const selection={...selectedScope,index_ids:[index],project_ids:[project]};
+    Object.assign(f.host.windowScope,{managementSelection:()=>grant,
+        retryScope:()=>({scope_identity:selection.selection.scope_identity,window_scope_selection:grant}),
+        searchScopeChoices:()=>({revision:1,projects:[{id:project,name:'Project'}],indexes:[{id:index,name:'Index',backing:{root:roots[0].root,collection:'neutral'}}]})});
+    let widenedFile=false;
+    f.session.invoke=async argv=>{
+        f.invocations.push([...argv]);
+        const args=JSON.parse(argv[argv.indexOf('--args')+1]),tool=argv[2];
+        const file=tool==='airk_list_files'?'a.ts':widenedFile?'a.tsx':'a.ts';
+        const source=tool==='airk_search' && !widenedFile?other:root;
+        const location={index_id:index,source_root_id:source,source_relative_path:file,project_ids:[project],publication:{token:'revision'}};
+        const scope={selection:selection.selection,members:[{index_id:index,source_root_ids:[root,other],memberships:[{project_id:project}]}]};
+        const body=tool==='airk_query_scope'?{schema:'airk.query-scope/1',view:args.view,selection,items:args.view==='indexes'?
+            [{index_id:index,membership:{membership:{index_id:index,project_id:project}}}]:
+            [{index_id:index,project_id:project,source_root_id:root,original_root:roots[0].root,aliases:[]}]}:
+            {schema:'airk.combined-read/1',selection,publication_vector:{members:[{index_id:index,publication:{token:'revision'}}]},
+                members:[{index_id:index,outcome:'complete',result:{scope_observation:scope,hits:[{path:file,citation:{path:file}}]}}],
+                ranking:[{index_id:index,origin:location,result_pointer:'/members/0/result/hits/0'}]};
+        return {exitCode:0,class:'success',stdout:JSON.stringify({content:[{type:'text',text:JSON.stringify(body)}],structuredContent:body}),stderr:''};
+    };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context,{session:f.session,host:f.host,output:{appendLine(){}}});
+    try {
+        await panel.open();
+        const tree=()=>f.posted.filter(item=>item.type==='state').at(-1)?.state.tree?.nodes[0];
+        f.send({type:'tree.overview'});
+        await until(()=>!!tree()?.children?.[0]?.children?.[0],'expected a scoped source node');
+        const source=()=>tree().children[0].children[0];
+        f.send({type:'tree.expand',id:source().id,more:false});
+        await until(()=>!!source().children?.length,'expected the listed source file');
+        for(const file of [false,true]){
+            widenedFile=file;
+            const before=f.invocations.length;
+            f.send({type:'tree.search',id:file?source().children[0].id:source().id,query:file?'file query':'root query'});
+            await until(()=>f.invocations.length>before && !panel.snapshot().busy,'node search did not settle');
+            const calls=f.invocations.slice(before);
+            assert.deepEqual(calls.map(call=>call[2]),['airk_search']);
+            const args=JSON.parse(calls[0][calls[0].indexOf('--args')+1]);
+            assert.deepEqual(args.index_ids,[index]); assert.deepEqual(args.project_ids,[project]);
+            assert.equal(args.source_root_id,root); assert.equal(args.exact_path,file?'a.ts':undefined);
+            assert.equal(args.origin_publication,file?'revision':undefined);
+            assert.match(panel.snapshot().error,/outside the selected node/);
+            assert.deepEqual(panel.snapshot().results,[]);
+        }
+    } finally {panel.dispose();}
+});
 
 test('Workbench 2 commands open the editor panel and carry the selected query through one read only', async () => {
     const f = vscodeFixture(), { api } = loadWithVscode(f.stub);
@@ -303,7 +375,7 @@ test('opening a result keeps the dirty editor and the webview uses strict access
     assert.match(output.at(-1) ?? '', /unsaved editor content retained/);
     const html = workbenchHtml('fixture-nonce'); assert.match(html, /script-src 'nonce-fixture-nonce'/); assert.match(html, /connect-src 'none'/); assert.match(html, /forced-colors:active/);
     const script = /<script nonce="fixture-nonce">([\s\S]*?)<\/script>/.exec(html)?.[1]; assert.ok(script); new Script(script);
-    assert.match(html, /focus-visible/); assert.match(html, /data-focus-key="item-toggle-/); assert.match(html, /focusKey.*data-focus-key/s); assert.match(html, /@media\(max-width:620px\)/);
+    assert.match(html, /focus-visible/); assert.match(html, /data-focus-key="item-toggle-/); assert.match(html, /focusKey.*data-focus-key/s); assert.match(html, /\.wk-shell/);
     assert.match(html, /<label for="prompt"/); assert.match(html, /aria-label="Outgoing context:/);
     panel.dispose();
 });
@@ -935,6 +1007,18 @@ test('Use in draft and Propose Options expose no context-off or natively omitted
     panel.dispose();
 });
 
+test('loss of workspace trust refuses a cited read before native I/O', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine() {} } });
+    await panel.open('settlement date');
+    const result = panel.snapshot().results[0], calls = f.invocations.length;
+    f.stub.workspace.isTrusted = false;
+    await assert.rejects(panel.contextResult(result.id, false), /selection is no longer current/);
+    assert.equal(f.invocations.length, calls);
+    assert.deepEqual(panel.snapshot().context, []);
+    panel.dispose();
+});
+
 test('a late context read cannot attach an excerpt to a newer search result', async () => {
     const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
     let release: (() => void) | undefined;
@@ -966,8 +1050,7 @@ test('Workbench Help opens the frozen guide with an empty editor workspace', asy
         await f.commands.get('airk.workbench2.open')!();
         assert.match(f.panels[0].webview.html, /id="help"/);
         f.send({ type: 'help' });
-        assert.ok(f.posted.some(message => message.command === 'airk.explorer.open'
-            && message.args[0] === `help?focus=${guide.topic}`));
+        assert.ok(f.posted.some(message => message.command === 'airk.management2.help' && message.args.length === 0));
         assert.deepEqual(f.invocations, []);
     } finally {
         owner.dispose();

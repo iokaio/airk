@@ -351,5 +351,5 @@ function capability(value: WorkbenchClientCapability, workingDirectory: string):
         permission: value.permission ?? undefined, vendorVersion: value.vendor_version ?? undefined,
         executable: value.executable ?? 'Unknown', workingDirectory, destination: value.destination, billingMode: value.billing,
         editModes: value.edit_modes, supportsResume: value.adapter_id === 'claude', capabilitiesVerified: value.available,
-        permissionRelay: value.edit_modes.includes('ask_before_editing'), ...(value.available ? {} : { unavailableReason: value.status_label ?? 'Client unavailable' }) };
+        permissionRelay: value.edit_modes.includes('ask_before_editing'), writeRootEnforced: value.write_root_enforced, ...(value.available ? {} : { unavailableReason: value.status_label ?? 'Client unavailable' }) };
 }
