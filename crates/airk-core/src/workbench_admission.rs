@@ -12,13 +12,19 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_CLAIM_TTL_MS: u64 = 5_000;
 pub const PUBLICATION_UNVERIFIED: &str = "workbench_publication_unverified";
-pub const PUBLICATION_CHANGED: &str = "workbench_publication_changed";
 pub const WORKBENCH_SCOPE_CHANGED: &str = "workbench_scope_changed";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkbenchSnapshotWarning {
     pub index_id: IndexId,
+    pub status: SnapshotStatus,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchEvidenceWarning {
+    pub item_id: Incarnation,
     pub status: SnapshotStatus,
 }
 
@@ -172,10 +178,23 @@ impl WorkbenchPublicationBinding {
             .collect())
     }
 
-    pub fn contains_origin(&self, origin: &QualifiedOrigin) -> bool {
-        self.publication_vector.members.iter().any(|member| {
-            member.index_id == origin.index_id && member.current() == Some(&origin.publication)
-        })
+    pub fn origin_status(&self, origin: &QualifiedOrigin) -> SnapshotStatus {
+        use crate::combined_reads::PublicationObservation;
+
+        match self
+            .publication_vector
+            .members
+            .iter()
+            .find(|member| member.index_id == origin.index_id)
+        {
+            Some(member) if member.current() == Some(&origin.publication) => {
+                SnapshotStatus::Current
+            }
+            Some(member) if member.state != PublicationObservation::Unobserved => {
+                SnapshotStatus::Changed
+            }
+            _ => SnapshotStatus::CouldNotVerify,
+        }
     }
 }
 

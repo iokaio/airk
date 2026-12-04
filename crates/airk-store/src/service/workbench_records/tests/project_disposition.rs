@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use airk_core::workbench_records::SnapshotStatus;
 
 fn evidence_set() -> Vec<RecordDraft> {
     (0..3u8)
@@ -19,7 +20,7 @@ fn evidence_set() -> Vec<RecordDraft> {
 fn check<'a>(
     evidence: &'a [RecordDraft],
     missing: Option<(IndexId, CitationUnavailable)>,
-) -> impl Fn(&SourceLocator) -> std::result::Result<(), CitationUnavailable> + 'a {
+) -> impl Fn(&SourceLocator) -> std::result::Result<SnapshotStatus, CitationUnavailable> + 'a {
     move |locator| {
         if let Some((index, reason)) = missing
             && index == locator.index_id
@@ -31,7 +32,9 @@ fn check<'a>(
             .find(|item| item.index_id == locator.index_id)
             .map(|row| &row.body)
         {
-            Some(RecordBody::SelectedEvidence { source, .. }) if source == locator => Ok(()),
+            Some(RecordBody::SelectedEvidence { source, .. }) if source == locator => {
+                Ok(SnapshotStatus::Current)
+            }
             _ => Err(CitationUnavailable::OutOfScope),
         }
     }
@@ -255,7 +258,7 @@ fn mixed_note_download_refuses_with_typed_reason_after_snapshot_check() {
     );
 }
 
-fn disabled_recording_retry(reason: CitationUnavailable) {
+fn disabled_recording_retry(out_of_scope: bool) {
     let (_temp, control) = installation();
     let repo = bind_fixture(&control);
     let owner = scope();
@@ -288,24 +291,22 @@ fn disabled_recording_retry(reason: CitationUnavailable) {
     let RecordBody::SelectedEvidence { source, .. } = &mut replacement.body else {
         unreachable!()
     };
-    match reason {
-        CitationUnavailable::OutOfScope => {
-            assert_ne!(replacement.index_id, owner.index);
-            replacement.index_id = owner.index;
-            source.index_id = owner.index;
-        }
-        CitationUnavailable::StalePublication => {
-            source.publication.generation += 1;
-            source.publication.revision = airk_core::identity::Sha256Digest::from_bytes([0x59; 32]);
-        }
-        _ => unreachable!(),
+    if out_of_scope {
+        assert_ne!(replacement.index_id, owner.index);
+        replacement.index_id = owner.index;
+        source.index_id = owner.index;
+    } else {
+        source.publication.generation += 1;
+        source.publication.revision = airk_core::identity::Sha256Digest::from_bytes([0x59; 32]);
     }
     let live = source.clone();
     let check_now = |locator: &SourceLocator| {
         if *locator == live {
-            Ok(())
+            Ok(SnapshotStatus::Current)
+        } else if out_of_scope {
+            Err(CitationUnavailable::OutOfScope)
         } else {
-            Err(reason)
+            Ok(SnapshotStatus::Changed)
         }
     };
     let current = DispositionScope::Project {
@@ -313,10 +314,10 @@ fn disabled_recording_retry(reason: CitationUnavailable) {
         check: &check_now,
     };
     let same = repo.save_disposition(current, note.clone(), vec![original]);
-    if reason == CitationUnavailable::OutOfScope {
+    if out_of_scope {
         assert_eq!(
             same.unwrap_err().downcast_ref::<CitationUnavailable>(),
-            Some(&reason)
+            Some(&CitationUnavailable::OutOfScope)
         );
     } else {
         accepted(same.unwrap());
@@ -337,12 +338,12 @@ fn disabled_recording_retry(reason: CitationUnavailable) {
 
 #[test]
 fn disabled_evidence_retry_refuses_a_replacement_for_an_out_of_scope_retained_citation() {
-    disabled_recording_retry(CitationUnavailable::OutOfScope);
+    disabled_recording_retry(true);
 }
 
 #[test]
 fn disabled_evidence_retry_refuses_a_replacement_for_a_stale_retained_citation() {
-    disabled_recording_retry(CitationUnavailable::StalePublication);
+    disabled_recording_retry(false);
 }
 
 #[test]

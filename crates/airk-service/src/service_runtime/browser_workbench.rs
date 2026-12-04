@@ -1089,7 +1089,10 @@ impl Helper {
             .with_live_selection(scope.ticket, &scope.reference, || ())
             .map_err(|_| SHIFTED)?;
         let WorkbenchOwnerOutcome::TurnPrepared {
-            result, binding, ..
+            result,
+            binding,
+            evidence_warnings,
+            ..
         } = sent
         else {
             return Err(refused(&sent));
@@ -1127,6 +1130,7 @@ impl Helper {
             click_id,
             binding,
             outcome,
+            evidence_warnings,
         })
         .map_err(|_| NO_HELPER)
     }

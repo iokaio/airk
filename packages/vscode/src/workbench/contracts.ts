@@ -80,10 +80,12 @@ export interface PreviewProjection {
     readonly clientId?: string;
     readonly askBeforeEditing?: boolean;
     readonly draftDigest?: string;
+    readonly evidenceWarnings?: readonly import('../generated/i2').WorkbenchEvidenceWarning[];
     readonly snapshotWarnings?: readonly import('../generated/i2').WorkbenchSnapshotWarning[];
     readonly blocked?: { readonly reason: string; readonly pinIds: readonly string[]; readonly requiredBytes?: number; readonly budget?: number };
 }
 export interface ComposerState {
+    readonly admissionWarnings?: readonly import('../generated/i2').WorkbenchSnapshotWarning[];
     readonly permission?: PermissionReview;
     readonly pendingPermissions?: readonly PendingPermission[];
     readonly revision: number;

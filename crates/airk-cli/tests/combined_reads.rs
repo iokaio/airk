@@ -4526,7 +4526,10 @@ async fn fixture_job(f: &Fixture, index: usize, kind: airk_core::service::JobKin
     Ok(())
 }
 
-#[cfg(feature = "local-inference")]
+#[cfg(any(
+    feature = "local-inference",
+    all(windows, debug_assertions, feature = "test-i4-fixture"),
+))]
 async fn fixture_pause(f: &Fixture, index: usize, paused: bool) -> Result<()> {
     let response = airk_cli::service_runtime::request(
         &f.control,

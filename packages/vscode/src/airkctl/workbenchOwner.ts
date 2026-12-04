@@ -186,7 +186,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
                 packet: structuredClone(packet), previewBinding: structuredClone(previewBinding), binding: structuredClone(result.binding),
                 adapterId: draft.client.id, editMode, claimed: false });
         }
-        return { result: result.result, binding: result.binding, preview_binding: result.preview_binding, billing: result.billing };
+        return { result: result.result, binding: result.binding, preview_binding: result.preview_binding, evidence_warnings: result.evidence_warnings, billing: result.billing };
     }
 
     async send(preview: PreviewProjection, client: ComposerClient, askBeforeEditing: boolean): Promise<WorkbenchTurnSnapshot> {

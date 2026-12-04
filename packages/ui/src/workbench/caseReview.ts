@@ -3,7 +3,7 @@ import type { CaseRefusal, CaseSelection, CaseWitness, SourceLocator } from '../
 
 export const caseReason: Record<CaseRefusal, string> = {
   out_of_scope: 'The run or an input is outside this project scope.',
-  stale: 'The indexed publication has changed.',
+  stale: 'The case selection no longer matches the live grant or the witnessed publication.',
   custody_unavailable: 'The native producer could not verify the run.',
   no_witnessed_run: 'No witnessed run is available at this address.',
   build_mismatch: 'The tested executable differs from the selected build.',
@@ -28,7 +28,7 @@ export async function reviewedCase(project:string, witness:CaseWitness, locator:
       literal_sha256:Array.from(digest, value=>value.toString(16).padStart(2,'0')).join('')};
   }));
   return {project_id:project, build:{...witness.build,artifact_sha256:inputs.build},
-    fixture:{...locator,content_sha256:inputs.fixture},format:'manuscript_docx',assertions};
+    fixture:{...locator,publication:witness.fixture.publication,content_sha256:inputs.fixture},format:'manuscript_docx',assertions};
 }
 
 type Element<N> = (tag:string, props:Record<string,unknown>|null, ...children:(N|string|null)[])=>N;

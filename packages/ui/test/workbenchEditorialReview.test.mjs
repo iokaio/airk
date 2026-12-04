@@ -47,9 +47,12 @@ test('turn activity shows only its bound click and keeps the witness separate fr
   const page={...turn.recording_address,disclosed_capture:'outline',status:'found',recording:'on',gaps:[],
     events:[wrap(row),wrap({...row,id:'foreign-event',turn_id:'another-click'})]};
   assert.deepEqual(turnActivityPage(turn,page).rows,[{id:'event-a',witness:'Typed receipt',summary:'cargo · 6 passed, 0 failed, 0 ignored',gaps:[]}]);
+  const retained = {...page, events:[{...wrap(row), snapshot_status:'changed'}]};
+  assert.deepEqual(turnActivityPage(turn,retained).rows,[{id:'event-a',witness:'Typed receipt',
+    summary:'cargo · 6 passed, 0 failed, 0 ignored',gaps:['May be out of date']}]);
   const narrowed = { ...page, write_folder_outside_project: true, events: [page.events[1]],
     unavailable: [{ sequence: 3, turn_id: 'click-a', reason: 'out_of_scope' },
-      { sequence: 5, turn_id: 'another-click', reason: 'stale_publication' }] };
+      { sequence: 5, turn_id: 'another-click', reason: 'missing' }] };
   assert.deepEqual(turnActivityPage(turn, narrowed), { rows: [], notices: [
     'Write folder is outside the indexed project', 'Activity 3 unavailable · out of scope',
   ] });

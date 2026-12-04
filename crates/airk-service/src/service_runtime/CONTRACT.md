@@ -280,13 +280,14 @@ the native host to hold admission. It uses the canonical combined file
 listing with one result per index so the observation remains scoped to
 admitted paths. The grant nonce stays fixed across observations because it
 contributes to publication authority. The native host compares both
-bindings when it holds the claim. After recording authorization and queue
-admission, the helper relay observes the same grant again immediately before
-writing the frozen packet to the agent host. A verified publication change revokes
-the claim with `workbench_publication_changed`. A failed observation revokes it
-with retryable `workbench_publication_unverified`. Both outcomes precede agent dispatch. Later
-publications belong to the next preview. Dropping a grant dispatches each
-worker revocation through the native catalog control owner.
+bindings when it holds the claim. Under decision 69, a changed or unobserved
+publication returns the affected indexes and their snapshot statuses. The
+person can send the reviewed packet or refresh the preview. A refreshed
+preview retains included evidence and reports status against its recorded
+publication. The relay checks the live scope while writing. Scope or
+authority changes and mismatched packets still refuse. The handoff sends
+exactly the frozen attachment. Dropping a grant dispatches each worker
+revocation through the native catalog control owner.
 [Native Workbench admission](../../../airkctl/src/contract/CONTRACT.md#workbench-lifecycle)
 
 ## Corpus status and diagnostics (Workbench decision 38)

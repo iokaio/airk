@@ -194,7 +194,7 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
                 error.code,
                 match change {
                     Change::Scope => "workbench_scope_changed",
-                    Change::Publication => "workbench_publication_changed",
+                    Change::Publication => "workbench_search_revision_changed",
                     Change::None | Change::Unobserved | Change::Unpublished => unreachable!(),
                 }
             );
@@ -278,6 +278,7 @@ fn confirmed_send(chat: &mut Chat, cx: &mut Context, head: &Mutex<Change>, chang
                     permission_revision: input.permission_revision,
                 }),
                 preview_binding: input.preview_binding,
+                evidence_warnings: Vec::new(),
                 billing: WorkbenchBilling::Unknown,
             }
         }

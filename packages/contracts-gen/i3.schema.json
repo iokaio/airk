@@ -903,6 +903,12 @@
             }
           ]
         },
+        "evidence_warnings": {
+          "items": {
+            "$ref": "#/$defs/WorkbenchEvidenceWarning"
+          },
+          "type": "array"
+        },
         "outcome": {
           "$ref": "#/$defs/BrowserPreviewOutcome"
         },
@@ -913,7 +919,8 @@
       "required": [
         "owner_generation",
         "binding",
-        "outcome"
+        "outcome",
+        "evidence_warnings"
       ],
       "type": "object"
     },
@@ -1396,8 +1403,6 @@
     "CitationRefusal": {
       "enum": [
         "out_of_scope",
-        "publication_unavailable",
-        "stale_publication",
         "invalid_snapshot",
         "missing",
         "expired"
@@ -5074,6 +5079,22 @@
         }
       ]
     },
+    "WorkbenchEvidenceWarning": {
+      "additionalProperties": false,
+      "properties": {
+        "item_id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "status": {
+          "$ref": "#/$defs/SnapshotStatus"
+        }
+      },
+      "required": [
+        "item_id",
+        "status"
+      ],
+      "type": "object"
+    },
     "WorkbenchExportFormat": {
       "enum": [
         "json",
@@ -6110,6 +6131,12 @@
               "type": "null"
             }
           ]
+        },
+        "snapshot_warnings": {
+          "items": {
+            "$ref": "#/$defs/WorkbenchSnapshotWarning"
+          },
+          "type": "array"
         },
         "stop_status": {
           "$ref": "#/$defs/WorkbenchStopStatus"

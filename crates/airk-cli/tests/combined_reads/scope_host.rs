@@ -447,8 +447,48 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
     let before_claim = browser
         .preview_turn(&wide, &browser_scope, &first_folder, id(42))
         .await?;
-    let editor_late = editor_preview(&mut editor, &scope, &first_folder, id(39))?;
     let editor_early = editor_preview(&mut editor, &scope, &first_folder, id(43))?;
+
+    let member = before["publication_vector"]["members"]
+        .as_array()
+        .context("members")?
+        .iter()
+        .find(|member| member["index_id"] == json!(indexes[1]))
+        .context("fixture member")?;
+    let selected_text = "Retained café excerpt from policy.md.";
+    let evidence = json!({
+        "id":id(91),
+        "origin":{
+            "index_id":indexes[1],
+            "project_ids":[project],
+            "source_root_id":airk_core::index_catalog::SourceRootId::from_identity(id(52)),
+            "source_relative_path":"api/policy.md",
+            "publication":member["publication"],
+        },
+        "lines":null,"original_text":selected_text,"edit":"original","removed":false,"pinned":false
+    });
+    let draft_with_evidence = |conversation, observation: &Value| {
+        let mut input = prepare(conversation, observation, &first_folder);
+        input["draft"]["context_enabled"] = json!(true);
+        input["draft"]["attachment_budget_bytes"] = json!(4096);
+        input["draft"]["evidence"] = json!([evidence]);
+        input
+    };
+    let mut browser_refresh = draft_with_evidence(id(45), &browser_scope);
+    browser_refresh["selection"] = json!(wide);
+    let mut editor_refresh = draft_with_evidence(id(46), &scope);
+    editor_refresh["captured_scope"] = scope.clone();
+    let old_browser = browser
+        .ok("workbench.prepare_turn", browser_refresh.clone())
+        .await?;
+    let old_editor = editor.call(json!({"prepare_turn":editor_refresh}))?;
+    assert_eq!(old_browser["outcome"]["status"], "ready", "{old_browser}");
+    assert_eq!(
+        old_editor["result"]["outcome"]["status"], "ready",
+        "{old_editor}"
+    );
+    assert!(old_browser.get("evidence_warnings").is_none());
+    assert!(old_editor.get("evidence_warnings").is_none());
 
     let path = second_folder.join("policy.md");
     let original = std::fs::read(&path)?;
@@ -466,10 +506,6 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
     ensure!(
         matches!(response, airk_core::service::ControlResponse::Registered { project } if !project.paused),
         "fixture index was not resumed"
-    );
-    assert_eq!(
-        editor.call(editor_claim(&editor_late, &scope, id(39), id(40)))?["status"],
-        "workbench_admission_held"
     );
     std::fs::write(claim_barrier.join("armed"), b"wait for the held claim")?;
     let wait_and_publish = async {
@@ -522,6 +558,28 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
         } else {
             assert_eq!(previous, current);
         }
+    }
+
+    let refreshed_browser = browser
+        .ok("workbench.prepare_turn", browser_refresh)
+        .await?;
+    let refreshed_editor = editor.call(json!({"prepare_turn":editor_refresh}))?;
+    let expected_warning = json!([{"item_id":id(91),"status":"changed"}]);
+    for actual in [&refreshed_browser, &refreshed_editor] {
+        assert_eq!(actual["evidence_warnings"], expected_warning, "{actual}");
+    }
+    for (initial, refreshed) in [
+        (&old_browser["outcome"], &refreshed_browser["outcome"]),
+        (
+            &old_editor["result"]["outcome"]["request"],
+            &refreshed_editor["result"]["outcome"]["request"],
+        ),
+    ] {
+        let original = initial["attachment_utf8"]
+            .as_str()
+            .context("original evidence bytes")?;
+        assert!(original.contains(selected_text), "{original}");
+        assert_eq!(refreshed["attachment_utf8"], original);
     }
 
     let change = json!([{"index_id":indexes[1],"status":"changed"}]);
@@ -581,16 +639,6 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
     assert_eq!(
         sent["turn"]["receipt"]["packet_sha256"],
         early_packet["packet_sha256"]
-    );
-    let late = editor.call(editor_send(
-        &editor_late["result"]["outcome"]["request"],
-        id(39),
-        id(40),
-    ))?;
-    assert_eq!(late["status"], "turn", "{late}");
-    assert_eq!(
-        late["turn"]["receipt"]["packet_id"],
-        editor_late["result"]["outcome"]["request"]["packet_id"]
     );
     editor.call(json!({"close_owner":{}}))?;
     f.assert_sources_unchanged()

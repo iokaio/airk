@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { EvidenceDraft, EvidenceEdit, QualifiedOrigin, ScreenOperation } from '../../../contracts-gen/i3';
+import type { DispositionEvidence, EvidenceDraft, EvidenceEdit, QualifiedOrigin, ScreenOperation, WindowScopeSelection } from '../../../contracts-gen/i3';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -48,6 +48,24 @@ export function evidenceText(evidence: EvidenceDraft): string {
   if (edit === 'original') return evidence.original_text;
   if ('replace' in edit) return edit.replace;
   return decoder.decode(encoder.encode(evidence.original_text).subarray(edit.trim.start, edit.trim.end));
+}
+
+/** Keep the selected text and recorded source identity for each saved citation. */
+export function dispositionEvidence(items: readonly ContextItem[], selection: WindowScopeSelection): DispositionEvidence[] {
+  const result: DispositionEvidence[] = [];
+  for (const { evidence, sourceHash } of items) {
+    if (evidence.removed) continue;
+    const { origin } = evidence;
+    if (!('index_id' in origin)) throw Error('A saved citation requires an indexed source. Remove the screen item or select its source.');
+    if (!selection.index_ids.includes(origin.index_id) || !origin.project_ids.some(id => selection.project_ids.includes(id))) {
+      throw Error('A selected passage belongs to a different scope. Select it again in this project.');
+    }
+    result.push({ id: evidence.id, excerpt: evidenceText(evidence), locator: {
+      index_id: origin.index_id, source_root_id: origin.source_root_id, source_relative_path: origin.source_relative_path,
+      publication: origin.publication.token, lines: evidence.lines, content_sha256: sourceHash ?? null,
+    } });
+  }
+  return result;
 }
 
 export function evidenceState(evidence: EvidenceDraft): string {

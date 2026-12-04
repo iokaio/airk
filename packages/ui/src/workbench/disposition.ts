@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Disposition, DispositionEvidence, ProjectDispositionOutcome, ProjectDispositionRequest, WindowScopeSelection } from '../../../contracts-gen/i3';
-import { evidenceText, type ContextItem } from './composeDraft';
+import type { Disposition, ProjectDispositionOutcome, ProjectDispositionRequest } from '../../../contracts-gen/i3';
 
 export const dispositionLabels: Record<Disposition, string> = {
   request_owner_approval: 'Save recommendation',
@@ -8,24 +7,6 @@ export const dispositionLabels: Record<Disposition, string> = {
   hold_sign_off: 'Save hold decision',
   accept_wording: 'Accept wording',
 };
-
-/** Keep the native publication and source-relative identity of each selected passage. */
-export function dispositionEvidence(items: readonly ContextItem[], selection: WindowScopeSelection): DispositionEvidence[] {
-  const result: DispositionEvidence[] = [];
-  for (const { evidence, sourceHash } of items) {
-    if (evidence.removed) continue;
-    const { origin } = evidence;
-    if (!('index_id' in origin)) throw Error('A saved citation requires an indexed source. Remove the screen item or select its source.');
-    if (!selection.index_ids.includes(origin.index_id) || !origin.project_ids.some(id => selection.project_ids.includes(id))) {
-      throw Error('A selected passage belongs to a different scope. Select it again in this project.');
-    }
-    result.push({ id: evidence.id, excerpt: evidenceText(evidence), locator: {
-      index_id: origin.index_id, source_root_id: origin.source_root_id, source_relative_path: origin.source_relative_path,
-      publication: origin.publication.token, lines: evidence.lines, content_sha256: sourceHash ?? null,
-    } });
-  }
-  return result;
-}
 
 export function dispositionMessage(code: string): string {
   switch (code) {
@@ -39,11 +20,13 @@ export function dispositionMessage(code: string): string {
   }
 }
 
-export function snapshotWarningText(warnings: readonly { status: string }[]): string {
-  const changed = warnings.filter(warning => warning.status === 'changed').length;
-  const unverified = warnings.length - changed;
-  return [changed ? `${changed} ${changed === 1 ? 'source' : 'sources'} changed since this preview.` : '',
-    unverified ? `Could not verify ${unverified} ${unverified === 1 ? 'source' : 'sources'}.` : ''].filter(Boolean).join(' ');
+export function snapshotWarningText(warnings: readonly { index_id: string; status: string }[],
+    sourceName: (index: string) => string | undefined): string {
+  const sources = (status: string) => warnings.filter(warning => warning.status === status)
+    .map(warning => sourceName(warning.index_id) ?? warning.index_id);
+  const changed = sources('changed'), unverified = sources('could_not_verify');
+  return [changed.length ? `${changed.length} ${changed.length === 1 ? 'source' : 'sources'} changed since this preview. ${changed.join(', ')}.` : '',
+    unverified.length ? `Could not verify ${unverified.join(', ')}.` : ''].filter(Boolean).join(' ');
 }
 
 export function snapshotNotice(status: string | undefined | null): string | undefined {

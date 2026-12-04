@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Disposition, ProjectDispositionOutcome, ProjectDispositionRequest } from '../../../contracts-gen/i3';
-import type { ContextItem } from './composeDraft';
-import { dispositionEvidence, dispositionLabels, dispositionMessage, recordId, snapshotNotice } from './disposition';
+import { dispositionEvidence, type ContextItem } from './composeDraft';
+import { dispositionLabels, dispositionMessage, recordId, snapshotNotice } from './disposition';
 import { saveProjectReview, type ReviewHost } from './reviewHost';
 type Summary = Extract<ProjectDispositionOutcome, {
     status: 'found';

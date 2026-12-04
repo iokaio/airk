@@ -70,6 +70,8 @@ pub struct BrowserPreview {
     pub click_id: Option<Incarnation>,
     pub binding: BrowserPreviewBinding,
     pub outcome: BrowserPreviewOutcome,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub evidence_warnings: Vec<airk_core::workbench_admission::WorkbenchEvidenceWarning>,
 }
 
 #[derive(Serialize, JsonSchema)]

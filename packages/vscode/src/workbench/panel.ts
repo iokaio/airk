@@ -833,7 +833,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const generation = this.previewGeneration;
         const submission = { preview, client, askBeforeEditing: this.state.composer.askBeforeEditing };
         this.state = { ...this.state, composer: { ...this.state.composer, sending: true, submission,
-            preview: undefined, consumedPacketId: preview.request.packet_id, previewError: undefined } };
+            preview: undefined, consumedPacketId: preview.request.packet_id, previewError: undefined, admissionWarnings: undefined } };
         this.send();
         try {
             const turn = await this.nativePort().send(submission.preview, submission.client, submission.askBeforeEditing);
@@ -845,7 +845,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 || receipt.intended_write_folder !== (binding ? binding.intended_write_folder : client.workingDirectory) || receipt.packet_id !== preview.request.packet_id
                 || receipt.packet_sha256 !== preview.request.packet_sha256 || receipt.read_scope_id !== preview.request.read_scope_id)
                 throw new Error('The Workbench admission receipt differs from the approved packet/client binding.');
-            this.state = { ...this.state, composer: { ...this.state.composer, sending: false, turn, transcript:undefined, pendingPermissions: [] } }; this.send();
+            this.state = { ...this.state, composer: { ...this.state.composer, sending: false, turn, admissionWarnings: turn.snapshot_warnings, transcript:undefined, pendingPermissions: [] } }; this.send();
             if (this.panel && this.nativePort().pendingPermissions) void this.refreshPermissions().catch(error => this.error(error instanceof Error ? error.message : String(error)));
         } catch (error) {
             if (error instanceof WorkbenchSnapshotWarningError) {

@@ -17,7 +17,7 @@ import type { WorkbenchTab } from '../../ui/src/workbench/shell';
 import { composerApi, type ComposerClient } from './composerApi';
 import { appendEvent, emptyTranscript, streamTurn, WorkbenchStreamGap } from './composeEvents';
 import { composerIndexes, projectSelection } from './projectSpace';
-import { snapshotWarningText } from '../../ui/src/workbench/disposition';
+import { snapshotNotice, snapshotWarningText } from '../../ui/src/workbench/disposition';
 
 const MODE_LABELS: Record<EditMode, string> = {
   full_access: 'Full access',
@@ -84,8 +84,10 @@ function Preview(props: { history: HistoryDraft[]; value: BrowserPreview; client
     {included.length ? <><h3>Included context</h3><ul aria-label="Included context">{included.map(id => {
       const item = items.get(id);
       const origin = item?.evidence.origin;
+      const notice = snapshotNotice(props.value.evidence_warnings?.find(warning => warning.item_id === id)?.status);
       return <li key={id}>
         <strong>{item?.title ?? 'Context item'}</strong>
+        {notice && <span class="wk-badge wk-pending">{notice}</span>}
         {origin ? 'screen_context' in origin ? <>
           {' · From this screen · '}<code>{origin.screen_context.operation}</code>
           {' · Scope '}<code>{origin.screen_context.read_scope_id}</code>
@@ -547,7 +549,7 @@ export function BrowserComposer(props: {
     actions: <>
     {keptHistory.length > 0 && <p class="wk-history-count">Curated history · {keptHistory.length} messages · {historyBytes.toLocaleString()} bytes</p>}
     {historyBytes > 16_384 && <p role="alert">Curated history exceeds 16,384 bytes. Exclude messages before preparing this turn.</p>}
-    {snapshotWarnings.length > 0 && <p role="status">{snapshotWarningText(snapshotWarnings)}</p>}
+    {snapshotWarnings.length > 0 && <p role="status">{snapshotWarningText(snapshotWarnings, id => indexes.find(index => index.id === id)?.name)}</p>}
     <div class="wb-actions wk-send-row">
       <button type="button" disabled={busy || inFlight} onClick={()=>{setPrompt(previous=>previous?previous+'\n\nCompare the available options and cite the evidence for each.':'Compare the available options and cite the evidence for each.');invalidate();}}>Propose Options</button>
       <button type="button" class="secondary" disabled={!ready || busy || checkingClients || inFlight} data-help-action="prepare-turn" onClick={prepare}>{snapshotWarnings.length ? 'Refresh preview' : 'Preview outgoing turn'}</button>

@@ -80,21 +80,25 @@ async fn compare(f: &Fixture) -> Result<()> {
     .await?;
     assert_eq!(browser["status"], "saved", "{browser}");
     assert_eq!(browser["evidence"].as_array().unwrap().len(), 3);
-    let raw = Ctl::new()
-        .without_installation()
-        .arg("--service-runtime-dir")
-        .arg(&f.control)
-        .args(["records", "owner", "--output", "json"])
-        .input(
-            json!({"action":"project_disposition","project":project,"request":input}).to_string(),
-        )
-        .output()?;
-    ensure!(
-        raw.status.success(),
-        "CLI: {}",
-        String::from_utf8_lossy(&raw.stderr)
-    );
-    assert_eq!(serde_json::from_slice::<Value>(&raw.stdout)?, browser);
+    let cli = |draft: &Value| -> Result<Value> {
+        let raw = Ctl::new()
+            .without_installation()
+            .arg("--service-runtime-dir")
+            .arg(&f.control)
+            .args(["records", "owner", "--output", "json"])
+            .input(
+                json!({"action":"project_disposition","project":project,"request":draft})
+                    .to_string(),
+            )
+            .output()?;
+        ensure!(
+            raw.status.success(),
+            "CLI: {}",
+            String::from_utf8_lossy(&raw.stderr)
+        );
+        Ok(serde_json::from_slice(&raw.stdout)?)
+    };
+    assert_eq!(cli(&input)?, browser);
     let mut editor = AgentParitySession::spawn(
         &f.control,
         true,
@@ -175,22 +179,31 @@ async fn compare(f: &Fixture) -> Result<()> {
             .contains("workbench_disposition_out_of_scope"),
         "{outcome:#}"
     );
+    fixture_pause(f, 1, false).await?;
     let path = Path::new(&f.registrations[1].root).join("api/policy.md");
     let bytes = std::fs::read(&path)?;
     let mut changed = bytes.clone();
     changed.extend_from_slice(b"\nNew revision after selection.\n");
     std::fs::write(&path, changed)?;
-    let published =
-        super::management_evidence::publish_job(f, 1, airk_core::service::JobKind::Index, [92; 16])
-            .await;
-    std::fs::write(path, bytes)?;
-    published?;
+    super::management_evidence::publish_job(f, 1, airk_core::service::JobKind::Index, [92; 16])
+        .await?;
+    fixture_pause(f, 1, true).await?;
+    let current = published_evidence(f, indices).await?;
+    assert_ne!(
+        current[1]["locator"]["publication"],
+        evidence[1]["locator"]["publication"]
+    );
 
     let mut snapshot = input.clone();
     snapshot["id"] = json!(Incarnation::from_bytes([76; 16]));
     let mut saved_evidence = evidence.clone();
     for (ordinal, citation) in saved_evidence.iter_mut().enumerate() {
-        citation["id"] = json!(Incarnation::from_bytes([80 + ordinal as u8; 16]));
+        citation["id"] = json!(Incarnation::from_bytes([100 + ordinal as u8; 16]));
+        assert!(
+            evidence
+                .iter()
+                .all(|original| original["id"] != citation["id"])
+        );
     }
     let excerpt = "Retained café excerpt.\n";
     saved_evidence[1]["excerpt"] = json!(excerpt);
@@ -202,9 +215,19 @@ async fn compare(f: &Fixture) -> Result<()> {
         "workbench.record.disposition",
         snapshot.clone(),
     )
-    .await?;
+    .await
+    .context("save the recorded evidence after publishing its replacement")?;
     assert_eq!(saved["status"], "saved");
     assert_eq!(saved["evidence"][1]["locator"], evidence[1]["locator"]);
+    assert_eq!(cli(&snapshot)?, saved);
+    assert_eq!(
+        editor.call(json!({"scope_select":{"selection":snapshot["selection"]}}))?["status"],
+        "scope"
+    );
+    assert_eq!(
+        editor.call(json!({"project_disposition":{"project":project,"request":snapshot}}))?["result"],
+        saved
+    );
     snapshot["request"] = json!({"action":"reopen"});
     let summary = surface_closure::browser(
         f,
@@ -214,19 +237,31 @@ async fn compare(f: &Fixture) -> Result<()> {
         snapshot.clone(),
     )
     .await?;
-    assert_eq!(summary["citations"][1]["snapshot_status"], "changed");
+    let cited = summary["citations"]
+        .as_array()
+        .context("citations")?
+        .iter()
+        .find(|cite| cite["id"] == saved_evidence[1]["id"])
+        .context("saved member citation")?;
+    assert_eq!(cited["snapshot_status"], "changed", "{cited}");
     snapshot["request"] = json!({"action":"read_detail","record_id":saved_evidence[1]["id"]});
     let opened = surface_closure::browser(
         f,
         &endpoint,
         project,
         "workbench.record.disposition",
-        snapshot,
+        snapshot.clone(),
     )
     .await?;
     assert_eq!(opened["excerpt"], excerpt);
     assert_eq!(opened["snapshot_status"], "changed");
     assert_eq!(opened["locator"], evidence[1]["locator"]);
+    assert_eq!(cli(&snapshot)?, opened);
+    assert_eq!(
+        editor.call(json!({"project_disposition":{"project":project,"request":snapshot}}))?["result"],
+        opened
+    );
+    std::fs::write(path, bytes)?;
     Ok(())
 }
 

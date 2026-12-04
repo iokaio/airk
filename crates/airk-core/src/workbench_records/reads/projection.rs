@@ -85,6 +85,8 @@ pub struct ProjectedEvent {
     pub row: TrailEvent,
     pub disclosed_capture: Capture,
     pub withheld_text: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot_status: Option<super::super::SnapshotStatus>,
 }
 
 /// Visibility shared by the retained session roster and each exact trail read.
@@ -115,7 +117,7 @@ pub fn project_event(
     })
 }
 
-/// The caller verifies each located event against the live evidence index and publication.
+/// The caller verifies each located event against the live evidence index and scope.
 pub fn project_event_with_source(
     row: &TrailEvent,
     disclosure: &TrailDisclosure<'_>,
@@ -162,6 +164,7 @@ pub fn project_event_with_source(
         row: projected,
         disclosed_capture: capture,
         withheld_text,
+        snapshot_status: None,
     })
 }
 

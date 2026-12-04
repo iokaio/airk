@@ -110,7 +110,7 @@ impl SearchBinding {
                 );
             }
             return Err(super::owner_error(
-                "workbench_publication_changed",
+                "workbench_search_revision_changed",
                 &message,
             ));
         }
@@ -183,23 +183,9 @@ impl SearchBinding {
         out
     }
 
-    pub fn verify_included(
-        &self,
-        evidence: &[airk_core::workbench_packet::EvidenceDraft],
-        included: &[airk_core::identity::Incarnation],
-    ) -> Result<(), super::ErrorLine> {
-        use airk_core::workbench_packet::EvidenceOrigin;
-        for item in evidence.iter().filter(|item| included.contains(&item.id)) {
-            if let EvidenceOrigin::Source(source) = &item.origin
-                && !self.includes(source)
-            {
-                return Err(super::owner_error(
-                    "workbench_publication_changed",
-                    "A selected passage no longer matches the current scope and publication. Select it again.",
-                ));
-            }
-        }
-        Ok(())
+    pub fn index_name(&self, index: airk_core::index_catalog::IndexId) -> String {
+        let id = index.to_string();
+        self.names.get(&id).cloned().unwrap_or(id)
     }
 
     fn includes(&self, origin: &QualifiedOrigin) -> bool {

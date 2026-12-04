@@ -2260,6 +2260,38 @@ fn permission_revision_changed_after_preview_refuses_send_and_legacy_draft_canno
 }
 
 #[test]
+fn refresh_keeps_retained_evidence_and_shows_which_citation_changed() {
+    let root = tempfile::tempdir().unwrap();
+    let mut host = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();
+    host.preview_adapter = PreviewAdapter {
+        binding: fixture_preview_binding,
+        launch: |_| panic!("refresh must not dispatch"),
+    };
+    hello(&mut host, "vscode_panel");
+    let mut draft = composed_draft(root.path());
+    let initial = request(&mut host, 9, draft.clone()).unwrap();
+    assert!(initial.get("evidence_warnings").is_none());
+    let member = &mut draft["prepare_turn"]["preview_binding"]["publication_vector"]["members"][0];
+    member["state"] = json!("unpublished");
+    member.as_object_mut().unwrap().remove("publication");
+    let result = request(&mut host, 10, draft).unwrap();
+    assert_eq!(result["status"], "turn_prepared", "{result}");
+    let original = initial
+        .pointer("/result/outcome/request/attachment_utf8")
+        .unwrap();
+    assert!(original.as_str().unwrap().contains("Résumé 🔎"));
+    assert_eq!(
+        result.pointer("/result/outcome/request/attachment_utf8"),
+        Some(original)
+    );
+    assert_eq!(
+        result["evidence_warnings"],
+        json!([{"item_id":identity(88),"status":"changed"}])
+    );
+    assert!(host.turns.is_empty());
+}
+
+#[test]
 fn preview_claim_and_send_keeps_the_exact_cli_attachment() {
     assert_preview_and_send(OwnerKind::VscodePanel, "vscode_panel", "window");
 }

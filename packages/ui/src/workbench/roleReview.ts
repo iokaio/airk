@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { snapshotNotice } from './disposition';
 import type { ContextItem } from './composeDraft';
 import { fields, string, type SearchCitation, type SearchCoverage } from './search';
 import { evidenceText } from './composeDraft';
@@ -88,11 +89,14 @@ export function roleReviewComponents<N>(h: View<N>) {
         h('span',{class:'wk-context-excerpt'},item.evidence.edit==='original' && item.excerpt ? item.excerpt : evidenceText(item.evidence)))));
   }
   function Packet(title: string, attachment: string, digest: string, bytes: number, budget: number, included: number,
-      rootName: (index: string, root: string)=>string, edit: () => void): N {
-    const readable = (frozenAttachmentRows(attachment, rootName) ?? []).map(row => {
+      rootName: (index: string, root: string)=>string, edit: () => void,
+      snapshotStatus?: (position: number)=>string | undefined): N {
+    const readable = (frozenAttachmentRows(attachment, rootName) ?? []).map((row, position) => {
+      const notice = snapshotNotice(snapshotStatus?.(position));
       const prefix = row.revision?.match(/:([0-9a-f]{4})[0-9a-f]{60}$/)?.[1];
       const label = row.revision ? h('span',{title:row.revision,tabIndex:0},prefix ? 'r-'+prefix : row.revision) : null;
-      return h('div',null,h('code',null,row.source,label ? ' · ' : null,label),h('pre',{class:'wk-packet-text'},row.text));
+      return h('div',null,h('code',null,row.source,label ? ' · ' : null,label),
+        notice ? h('span',{class:'wk-badge wk-pending'},notice) : null,h('pre',{class:'wk-packet-text'},row.text));
     });
     return h('section',{class:'wk-card wk-task wk-packet','aria-label':'Exact evidence attachment'},
       h('div',{class:'wk-eyebrow'},'Next turn'),h('h2',null,title),

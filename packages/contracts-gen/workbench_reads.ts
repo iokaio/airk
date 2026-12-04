@@ -49,7 +49,7 @@ export type CaseOutput = {
     locator: string;
 };
 
-export type CitationRefusal = "out_of_scope" | "publication_unavailable" | "stale_publication" | "missing" | "expired";
+export type CitationRefusal = "out_of_scope" | "invalid_snapshot" | "missing" | "expired";
 
 export type CitationRelation = "reference" | "correction";
 
@@ -141,6 +141,7 @@ export type Output = {
 export type ProjectedEvent = {
     disclosed_capture: Capture;
     row: TrailEvent;
+    snapshot_status?: SnapshotStatus | null;
     withheld_text: boolean;
 };
 
@@ -359,6 +360,8 @@ export type SavedWorkText = {
 export type SessionSelector = CurrentSession | WorkbenchId;
 
 export type Sha256Digest = string;
+
+export type SnapshotStatus = "current" | "changed" | "could_not_verify";
 
 export type SourceLocator = {
     content_sha256: Sha256Digest | null;

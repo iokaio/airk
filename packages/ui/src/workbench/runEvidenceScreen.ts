@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { ContextItem } from './composeDraft';
-import { dispositionEvidence, dispositionMessage } from './disposition';
+import { dispositionEvidence, type ContextItem } from './composeDraft';
+import { dispositionMessage } from './disposition';
 import { indexedSourceLabel } from './roleReview';
 import { emptyRunDraft, runLabels, worksheetPassages, type RunDraft, type RunFlow, type TurnReport } from './runReview';
 import { saveProjectReview, type ReviewHost, type SaveAttempt } from './reviewHost';

@@ -15,10 +15,10 @@ const witness={build:{source_root_id:'root',artifact_sha256:sha('prior build'),r
   fixture:{...source,publication:'previous'},output:{locator:'private/output.docx'}};
 const inputs={present:'Lumière',absent:'Cut',build:sha('selected executable'),fixture:sha('selected fixture')};
 
-test('independently reviewed inputs carry the entire build, current publication and literal byte identities',async()=>{
+test('independently reviewed inputs carry the build, witnessed publication and literal byte identities',async()=>{
   const selection=await reviewedCase('project',witness,source,inputs);
   assert.deepEqual(selection,{project_id:'project',build:{...witness.build,artifact_sha256:inputs.build},
-    fixture:{...source,content_sha256:inputs.fixture},format:'manuscript_docx',assertions:[
+    fixture:{...source,publication:'previous',content_sha256:inputs.fixture},format:'manuscript_docx',assertions:[
       {expect:'present',literal_sha256:sha('Lumière')},{expect:'absent',literal_sha256:sha('Cut')}]});
   for(const invalid of [{present:'a'.repeat(129)},{present:'A\nB'},{absent:'Lumière'},{build:'abc'}]){
     await assert.rejects(reviewedCase('project',witness,source,{...inputs,...invalid}));

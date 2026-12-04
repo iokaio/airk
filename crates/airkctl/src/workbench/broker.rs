@@ -419,18 +419,32 @@ impl Broker {
                     self.revoke(key.0, deadline)?;
                     return Err(MISMATCH);
                 }
-                if !authority
-                    .publications(&expected.binding.scope)
-                    .is_ok_and(|fresh| expected.binding.snapshot_warnings(&fresh).is_ok())
+                let observed = authority.publications(&expected.binding.scope);
+                let warnings = match observed
+                    .or_else(|code| {
+                        if code == PUBLICATION_UNVERIFIED {
+                            Ok(expected.binding.unobserved())
+                        } else {
+                            Err(code)
+                        }
+                    })
+                    .and_then(|fresh| expected.binding.snapshot_warnings(&fresh))
                 {
-                    self.revoke(key.0, Instant::now() + DEADLINE)?;
-                    return Err(WORKBENCH_SCOPE_CHANGED);
-                }
+                    Ok(warnings) => warnings,
+                    Err(code) => {
+                        self.revoke(key.0, Instant::now() + DEADLINE)?;
+                        return Err(code);
+                    }
+                };
                 if !current() {
                     self.close();
                     return Err(LOST);
                 }
-                self.relay(Request::Send(request), Instant::now() + DEADLINE)
+                let mut outcome = self.relay(Request::Send(request), Instant::now() + DEADLINE)?;
+                if let Outcome::Turn { turn } = &mut outcome {
+                    turn.snapshot_warnings = warnings;
+                }
+                Ok(outcome)
             }
             Request::FeedbackSubmit(_) => Err("feedback_dispatch_unavailable"),
             Request::CloseOwner {} => {

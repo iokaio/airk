@@ -122,8 +122,8 @@ fn frozen(grant: &GrantedScope) -> Box<TurnRequest> {
 
 #[test]
 fn prepared_is_staged_then_authorized_with_the_native_window_before_send() {
-    check_recording_attempt(WorkbenchOwnerKind::VscodePanel, None);
-    check_recording_attempt(WorkbenchOwnerKind::TerminalConsole, None);
+    check_recording_attempt(WorkbenchOwnerKind::VscodePanel, None, false);
+    check_recording_attempt(WorkbenchOwnerKind::TerminalConsole, None, false);
 }
 
 #[test]
@@ -131,10 +131,12 @@ fn recording_scope_refusal_is_typed_and_does_not_cancel_or_replay_send() {
     check_recording_attempt(
         WorkbenchOwnerKind::VscodePanel,
         Some(wire::Code::RecordingScopeStale),
+        false,
     );
     check_recording_attempt(
         WorkbenchOwnerKind::TerminalConsole,
         Some(wire::Code::RecordingScopeStale),
+        false,
     );
 }
 
@@ -165,7 +167,16 @@ fn unverified_editor_fixture_refuses_recording_before_discovery() {
     );
 }
 
-fn check_recording_attempt(owner: WorkbenchOwnerKind, expected_refusal: Option<wire::Code>) {
+#[test]
+fn a_failed_observation_after_claim_admits_the_frozen_packet_with_a_warning() {
+    check_recording_attempt(WorkbenchOwnerKind::VscodePanel, None, true);
+}
+
+fn check_recording_attempt(
+    owner: WorkbenchOwnerKind,
+    expected_refusal: Option<wire::Code>,
+    unobserved_after_claim: bool,
+) {
     let (grant, scope) = scope();
     let packet = frozen(&grant);
     let coords = Packet::from(packet.as_ref());
@@ -177,10 +188,18 @@ fn check_recording_attempt(owner: WorkbenchOwnerKind, expected_refusal: Option<w
             "members":[{"index_id":scope.index_ids[0],"state":"unpublished"}]
         }
     }});
+    let observation = std::cell::Cell::new(0);
     let request = |method| {
         assert!(
             matches!(method, ControlMethod::ToolsCall { tool, .. } if tool == "airk_list_files")
         );
+        let count = observation.get() + 1;
+        observation.set(count);
+        if unobserved_after_claim && count == 2 {
+            return Ok(ControlResponse::ToolCallFailed {
+                message: "fixture read deadline".into(),
+            });
+        }
         Ok(ControlResponse::ToolResult {
             result: result.clone(),
         })
@@ -212,6 +231,7 @@ fn check_recording_attempt(owner: WorkbenchOwnerKind, expected_refusal: Option<w
     broker.fixture = Some(Fixture {
         exchange: Box::new({
             let order = order.clone();
+            let serialized_packet = serde_json::to_string(&packet).unwrap();
             move |request| match request {
                 Request::WorkbenchAdmissionClaim(control) => {
                     assert!(
@@ -222,8 +242,22 @@ fn check_recording_attempt(owner: WorkbenchOwnerKind, expected_refusal: Option<w
                 }
                 Request::Send(send) => {
                     assert_eq!(send.click_id, id(13));
+                    assert_eq!(send.packet.get(), serialized_packet);
                     order.lock().unwrap().push("send");
-                    Ok(refused("fixture_vendor_unavailable"))
+                    if !unobserved_after_claim {
+                        return Ok(refused("fixture_vendor_unavailable"));
+                    }
+                    let turn = serde_json::from_value(serde_json::json!({
+                        "receipt":{"owner_id":id(10),"conversation_id":id(11),"click_id":id(13),
+                            "packet_id":coords.id,"packet_sha256":coords.sha256,"read_scope_id":coords.scope,
+                            "adapter_id":"claude","adapter_version":"fixture","executable":"fixture",
+                            "process_owner_id":id(14),"allow_subagents":false,"child_limit":0,
+                            "destination":"fixture","effective_edit_mode":"read_only","intended_write_folder":null,
+                            "history":{"kind":"fresh"},"turn_kind":"read_only"},
+                        "phase":"admitted","vendor_session_id":null,"vendor_turn_id":null,
+                        "terminal_kind":null,"uncertain_reason":null,"stop_status":"not_started"
+                    })).unwrap();
+                    Ok(Outcome::Turn { turn })
                 }
                 _ => panic!("unexpected host request"),
             }
@@ -277,9 +311,20 @@ fn check_recording_attempt(owner: WorkbenchOwnerKind, expected_refusal: Option<w
             allow_subagents: false,
         }))
     };
-    assert!(
-        matches!(broker.request(&authority, owner, send(), || true), Outcome::Refused { code, .. } if code == "fixture_vendor_unavailable")
-    );
+    let sent = broker.request(&authority, owner, send(), || true);
+    if unobserved_after_claim {
+        let Outcome::Turn { turn } = sent else {
+            panic!("expected dispatch of the frozen packet")
+        };
+        assert_eq!(
+            serde_json::to_value(turn.snapshot_warnings).unwrap(),
+            serde_json::json!([{"index_id":scope.index_ids[0],"status":"could_not_verify"}])
+        );
+    } else {
+        assert!(
+            matches!(sent, Outcome::Refused { code, .. } if code == "fixture_vendor_unavailable")
+        );
+    }
     assert!(
         matches!(broker.request(&authority, owner, send(), || true), Outcome::Refused { code, .. } if code == MISMATCH)
     );

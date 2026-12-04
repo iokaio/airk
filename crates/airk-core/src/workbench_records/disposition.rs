@@ -174,27 +174,15 @@ pub enum SnapshotStatus {
 #[serde(rename_all = "snake_case")]
 pub enum CitationRefusal {
     OutOfScope,
-    PublicationUnavailable,
-    StalePublication,
     InvalidSnapshot,
     Missing,
     Expired,
 }
 
 impl CitationRefusal {
-    pub const fn snapshot_status(self) -> Option<SnapshotStatus> {
-        match self {
-            Self::PublicationUnavailable => Some(SnapshotStatus::CouldNotVerify),
-            Self::StalePublication => Some(SnapshotStatus::Changed),
-            _ => None,
-        }
-    }
-
     pub const fn code(self) -> &'static str {
         match self {
             Self::OutOfScope => "workbench_disposition_out_of_scope",
-            Self::PublicationUnavailable => "workbench_disposition_publication_unavailable",
-            Self::StalePublication => "workbench_disposition_stale_publication",
             Self::InvalidSnapshot => "workbench_disposition_snapshot_mismatch",
             Self::Missing => "workbench_disposition_citation_missing",
             Self::Expired => "workbench_disposition_citation_expired",

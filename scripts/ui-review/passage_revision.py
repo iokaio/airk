@@ -111,6 +111,14 @@ def exercise(client, control, source, rendezvous):
         )
         assert sent["receipt"]["packet_sha256"] == second["packet_sha256"]
         assert wire.read_bytes() == second["attachment_utf8"].encode("utf-8")
+        run("/preview", "May be out of date")
+        refreshed_preview = await_receipt(
+            lambda rows: next((row for row in reversed(rows)
+                               if row.get("status") == "turn_prepared" and row.get("evidence_warnings")), None),
+            "Refreshing the retained evidence did not report its snapshot status",
+        )
+        assert [row["status"] for row in refreshed_preview["evidence_warnings"]] == ["changed"]
+        assert refreshed_preview["result"]["outcome"]["request"]["attachment_utf8"] == second["attachment_utf8"]
         run("/excerpt 1", "Search again")
         run("/evidence add 1", "Search before selecting a passage")
         # A fresh canonical search can reuse only the retained query after invalidation.
@@ -122,7 +130,7 @@ def exercise(client, control, source, rendezvous):
         run("/more", "Search before selecting a passage")
         rows = [json.loads(line) for line in lane_path.read_text(encoding="utf-8").splitlines() if line]
         failures = [row["code"] for row in rows if "code" in row and row.get("status") != "recording_gap"]
-        expected = ["workbench_publication_changed", "workbench_search_unavailable",
+        expected = ["workbench_search_revision_changed", "workbench_search_unavailable",
                     "scoped_read_unavailable", "workbench_search_unavailable"]
         if failures != expected:
             raise ValueError("Unexpected refusal codes " + repr(failures))

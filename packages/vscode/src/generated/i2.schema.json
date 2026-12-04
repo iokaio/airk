@@ -591,8 +591,6 @@
     "CitationRefusal": {
       "enum": [
         "out_of_scope",
-        "publication_unavailable",
-        "stale_publication",
         "invalid_snapshot",
         "missing",
         "expired"
@@ -4962,6 +4960,22 @@
       ],
       "type": "string"
     },
+    "WorkbenchEvidenceWarning": {
+      "additionalProperties": false,
+      "properties": {
+        "item_id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "status": {
+          "$ref": "#/$defs/SnapshotStatus"
+        }
+      },
+      "required": [
+        "item_id",
+        "status"
+      ],
+      "type": "object"
+    },
     "WorkbenchFeedbackDraft": {
       "additionalProperties": false,
       "properties": {
@@ -5541,6 +5555,12 @@
             },
             "binding": {
               "$ref": "#/$defs/WorkbenchAdmissionBinding"
+            },
+            "evidence_warnings": {
+              "items": {
+                "$ref": "#/$defs/WorkbenchEvidenceWarning"
+              },
+              "type": "array"
             },
             "preview_binding": {
               "anyOf": [
@@ -6937,6 +6957,12 @@
               "type": "null"
             }
           ]
+        },
+        "snapshot_warnings": {
+          "items": {
+            "$ref": "#/$defs/WorkbenchSnapshotWarning"
+          },
+          "type": "array"
         },
         "stop_status": {
           "$ref": "#/$defs/WorkbenchStopStatus"

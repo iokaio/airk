@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { frozenAttachmentRows } from './roleReview';
+import { snapshotNotice } from './disposition';
 import type { BrowserPreview, BrowserTurnAddress, WorkbenchTurnSnapshot } from '../../../contracts-gen/i3';
 import type { TrailEvent, TrailPage, WitnessKind } from '../../../contracts-gen/workbench_reads';
 
@@ -72,13 +73,15 @@ export function turnActivityPage(turn:WorkbenchTurnSnapshot,page:TrailPage): {ro
   }
   if(page.recording==='off' || page.status==='recording_off') return {rows:[],notices:['Activity recording is off.']};
   const rows:ActivityRow[]=[];
-  for(const {row,disclosed_capture} of page.events){
+  for(const {row,disclosed_capture,snapshot_status} of page.events){
     if(!row || disclosed_capture!=='outline' || row.index_id!==address.index_id || row.session_id!==address.session_id) throw Error('Recording unavailable in the current scope.');
     if(row.turn_id!==turn.receipt.click_id)continue;
     const summary=describe(row), witness=witnessNames[row.witness.kind];
     if(!summary || !witness)throw Error('The trail returned an unrecognized activity.');
-    rows.push({id:row.id,witness,summary,...(row.publication ? {revision:row.publication} : {}),
-      gaps:row.gaps.filter(gap=>gap.kind!=='revision_unavailable').map(gap=>gap.kind.replaceAll('_',' '))});
+    const gaps = row.gaps.filter(gap=>gap.kind!=='revision_unavailable').map(gap=>gap.kind.replaceAll('_',' '));
+    const snapshot = snapshotNotice(snapshot_status);
+    if (snapshot) gaps.push(snapshot);
+    rows.push({id:row.id,witness,summary,...(row.publication ? {revision:row.publication} : {}),gaps});
   }
   const notices=page.gaps.filter(gap=>gap.kind!=='revision_unavailable').map(gap=>gap.kind.replaceAll('_',' '));
   if (rows.length && rows.every(row => !row.revision)) notices.unshift('Revision unavailable for this turn');

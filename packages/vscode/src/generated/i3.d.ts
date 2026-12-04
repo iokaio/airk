@@ -208,6 +208,7 @@ export type BrowserPrepareTurn = {
 export type BrowserPreview = {
     binding: BrowserPreviewBinding;
     click_id?: Incarnation | null;
+    evidence_warnings: Array<WorkbenchEvidenceWarning>;
     outcome: BrowserPreviewOutcome;
     owner_generation: Incarnation;
 };
@@ -324,7 +325,7 @@ export type CaseWitness = {
     project_id: string;
 };
 
-export type CitationRefusal = "out_of_scope" | "publication_unavailable" | "stale_publication" | "invalid_snapshot" | "missing" | "expired";
+export type CitationRefusal = "out_of_scope" | "invalid_snapshot" | "missing" | "expired";
 
 /**
  * How a destructive row's typed text is checked (U98). The service reads
@@ -1329,6 +1330,11 @@ export type WorkbenchEventStreamRequest = {
 
 export type WorkbenchEventSubscription = WorkbenchEventResume | WorkbenchEventStart;
 
+export type WorkbenchEvidenceWarning = {
+    item_id: Incarnation;
+    status: SnapshotStatus;
+};
+
 export type WorkbenchExportFormat = "json" | "markdown";
 
 export type WorkbenchExportKind = "evidence" | "records" | "catalog";
@@ -1576,6 +1582,7 @@ export type WorkbenchTurnSnapshot = {
     phase: WorkbenchTurnPhase;
     receipt: WorkbenchTurnReceipt;
     recording_address?: WorkbenchRecordingAddress | null;
+    snapshot_warnings?: Array<WorkbenchSnapshotWarning>;
     stop_status: WorkbenchStopStatus;
     terminal_kind: WorkbenchTerminalKind | null;
     uncertain_reason: WorkbenchUncertainReason | null;

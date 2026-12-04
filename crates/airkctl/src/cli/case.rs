@@ -5,10 +5,12 @@ use airk_core::{
     index_catalog::{IndexId, QueryProjectId},
     service::{ControlMethod, ControlResponse, WindowScopeSelection},
     workbench_records::{
-        CaseRefusal, DispositionAction, ProjectDispositionRequest, WorkbenchId, transfer::owner,
+        CaseRefusal, DispositionAction, DispositionCitation, ProjectDispositionOutcome,
+        ProjectDispositionRequest, SnapshotStatus, WorkbenchId, transfer::owner,
     },
 };
 use clap::Subcommand;
+use serde::Deserialize;
 use serde_json::json;
 
 #[derive(Debug, Subcommand)]
@@ -97,6 +99,13 @@ fn show(cx: &mut Context, selection: &Selection, run_id: WorkbenchId) -> u8 {
         Ok(ControlResponse::WorkbenchRecords { result }) => match cx.output {
             Output::Json => json_line(cx, &result),
             Output::Text => {
+                for notice in snapshot_notices(&result) {
+                    let _ = writeln!(
+                        cx.io.stderr,
+                        "{}",
+                        super::workbench::record_text::safe(&notice, false)
+                    );
+                }
                 let _ = writeln!(
                     cx.io.stdout,
                     "{}",
@@ -107,6 +116,57 @@ fn show(cx: &mut Context, selection: &Selection, run_id: WorkbenchId) -> u8 {
         },
         Ok(other) => fail(cx, &crate::service::refusal(&other)),
         Err(error) => fail(cx, &error),
+    }
+}
+
+pub(super) fn snapshot_notice(status: SnapshotStatus) -> Option<&'static str> {
+    match status {
+        SnapshotStatus::Current => None,
+        SnapshotStatus::Changed => Some("May be out of date"),
+        SnapshotStatus::CouldNotVerify => Some("May be out of date · Could not verify"),
+    }
+}
+
+pub(super) fn snapshot_notices(value: &serde_json::Value) -> Vec<String> {
+    use ProjectDispositionOutcome::*;
+    match ProjectDispositionOutcome::deserialize(value) {
+        Ok(Found { citations, .. }) => citations
+            .into_iter()
+            .filter_map(|citation| {
+                let DispositionCitation::Available {
+                    locator,
+                    snapshot_status,
+                    ..
+                } = citation
+                else {
+                    return None;
+                };
+                Some(format!(
+                    "{} · {}",
+                    locator.source_relative_path,
+                    snapshot_notice(snapshot_status)?
+                ))
+            })
+            .collect(),
+        Ok(EvidenceDetail {
+            locator,
+            snapshot_status,
+            ..
+        }) => snapshot_notice(snapshot_status)
+            .map(|notice| format!("{} · {notice}", locator.source_relative_path))
+            .into_iter()
+            .collect(),
+        Ok(
+            CaseQualified { fixture_status, .. }
+            | CaseAccepted { fixture_status, .. }
+            | CaseFound { fixture_status, .. }
+            | CaseRunDetail { fixture_status, .. },
+        ) => fixture_status
+            .and_then(snapshot_notice)
+            .map(|notice| format!("Witnessed fixture · {notice}"))
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
     }
 }
 

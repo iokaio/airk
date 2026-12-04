@@ -9,11 +9,12 @@ import { ScopedReviewOperations, type ReviewContext } from '../workbench/reviewO
 const hex=(n:string)=>n.repeat(32), scope='a'.repeat(64), project='prj_'+hex('1'), index='idx_'+hex('2'), root='src_'+hex('3');
 const source=hex('4'), record=hex('5'), run=hex('6'), digest='b'.repeat(64);
 const locator={index_id:index,source_root_id:root,source_relative_path:'notes.md',publication:'test-revision',content_sha256:null,lines:{first:2,last:5}};
+const excerpt='Captured café passage.\n';
 const save:ReviewIntent={action:'save',disposition:'accept_wording',author:'Editor',text:'Approved wording',items:[source]};
 const msg=(intent:ReviewIntent,id=record):ReviewMessage=>({type:'review.call',project,index,scope,id,ticket:hex('7'),intent});
 function fixture() {
     const selection={namespace:hex('8'),expected_catalog_revision:9,index_ids:[index],project_ids:[project]};
-    const item={nativeId:source,removed:false,revision:'test-revision',lines:locator.lines,
+    const item={nativeId:source,removed:false,revision:'test-revision',lines:locator.lines,text:excerpt,sourceHash:digest,
         origin:{...locator,project_ids:[project],publication:{token:'test-revision'}}} as unknown as ContextDraft;
     let context:ReviewContext|undefined={selection,items:[item],project:{id:project,name:'Project',namespace:selection.namespace,revision:9,binding:scope,
         members:[{id:index,name:'Manuscript',roots:[{id:root,path:'workspace',missing:false}]}]}};
@@ -41,7 +42,7 @@ test('save reconstructs native citations and grant, retains the retry ID, and sh
     for(let i=0;i<2;i++) await f.port.perform(msg(save));
     assert.equal(f.writes.length,2);
     assert.deepEqual(f.writes[0],{selection:f.selection,index_id:index,id:record,request:{
-        action:'save',author:'Editor',text:'Approved wording',disposition:'accept_wording',evidence:[{id:source,locator}]}});
+        action:'save',author:'Editor',text:'Approved wording',disposition:'accept_wording',evidence:[{id:source,locator:{...locator,content_sha256:digest},excerpt}]}});
     assert.deepEqual(f.writes[1],f.writes[0]);
     assert.match(notices[0],/Manuscript[\s\S]*Disposition · accept wording[\s\S]*Author · Editor[\s\S]*Approved wording[\s\S]*notes\.md/);
 });
@@ -90,12 +91,12 @@ test('a saved note reveals details only after reopen, and a stale native reply c
     await assert.rejects(f.port.perform(detail),/changed/);
 });
 
-test('case acceptance requires the exact witnessed run, current indexed fixture, checked input digests and native receipt',async()=>{
+test('case acceptance binds the exact witnessed run and fixture publication to the checked inputs',async()=>{
     const f=fixture();
     const inputs={source,build:digest,fixture:digest,present:digest,absent:'c'.repeat(64)};
     const accept=msg({action:'accept_case',run,inputs,author:'Local QA',text:'Accepted'});
     await assert.rejects(f.port.perform(accept),/Inspect/);
-    const witness={project_id:project,fixture:locator,build:{artifact_sha256:digest,relative_path:'export',source_root_id:root,declared_revision:null},
+    const witness={project_id:project,fixture:{...locator,publication:'witnessed-revision'},build:{artifact_sha256:digest,relative_path:'export',source_root_id:root,declared_revision:null},
         case_id:digest} as unknown as CaseWitness;
     f.controls.call=async()=>({status:'case_run_detail',run_id:run,receipt:witness,availability:{}} as ProjectDispositionOutcome);
     await f.port.perform(msg({action:'read_case_run',run},run));
@@ -105,7 +106,9 @@ test('case acceptance requires the exact witnessed run, current indexed fixture,
     await assert.rejects(f.port.perform(msg({action:'accept_case',run,inputs:{...inputs,build:'d'.repeat(64)},author:'Local QA',text:'Changed'})),/exact case/);
     f.controls.call=async()=>({status:'recording_off'});
     assert.equal((await f.port.perform(accept)).status,'recording_off');
-    assert.equal(f.writes.at(-1)?.request.action,'accept_case');
+    const accepted=f.writes.at(-1)?.request;
+    assert.ok(accepted?.action === 'accept_case');
+    assert.equal(accepted.case.fixture.publication,'witnessed-revision');
     f.port.clear();
     await assert.rejects(f.port.perform(accept),/Inspect/);
 });

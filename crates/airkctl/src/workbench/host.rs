@@ -1105,11 +1105,12 @@ impl<'a> Host<'a> {
             false,
         )?;
         let preview_binding = input.preview_binding.clone();
-        let result = self.previews.prepare(input, &binding, owner)?;
+        let (result, evidence_warnings) = self.previews.prepare(input, &binding, owner)?;
         outcome(WorkbenchOwnerOutcome::TurnPrepared {
             result: Box::new(result),
             binding: Box::new(binding),
             preview_binding,
+            evidence_warnings,
             billing: WorkbenchBilling::Unknown,
         })
     }

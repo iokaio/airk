@@ -114,9 +114,10 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     : c.permission?.acknowledgement_required ? 'Acknowledgement required' : client ? 'Auto' : 'No agent selected';
   const access = { folder:client?.workingDirectory ?? '', enforced:!!client?.writeRootEnforced, readOnly:c.helpChat };
   const items = c.items.map(asItem);
+  const indexName = (id: string) => state.roots.find(root => root.id === id)?.name;
   const rootName = (item: ContextItem) => {
     const origin = item.evidence.origin;
-    return 'screen_context' in origin ? 'From this screen' : state.roots.find(root => root.id === origin.index_id)?.name ?? origin.index_id;
+    return 'screen_context' in origin ? 'From this screen' : indexName(origin.index_id) ?? origin.index_id;
   };
   function go(next: Destination) {
     if (next==='Change reports') {openReview({page:'run',flow:'patch'});return;}
@@ -161,10 +162,11 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     : role==='QA' ? <><div class="wk-run-links"><button data-run-open="worksheet" onClick={()=>openReview({page:'run',flow:'worksheet'})}>Reopen earlier worksheet</button>
       <button data-run-open="hold" onClick={()=>openReview({page:'run',flow:'hold'})}>Review retest activity</button></div>
       <button class="wk-review-launch" data-case-action="launch" onClick={()=>openReview({page:'case'})}>Review a witnessed case →</button></> : null;
+  const previewIds = (c.preview?.receipt as {included_item_ids?:string[]})?.included_item_ids ?? [];
   const task = packet ? Packet(packet.prompt,packet.attachment_utf8,packet.packet_sha256,new TextEncoder().encode(packet.attachment_utf8).length,
-    packet.attachment_budget_bytes,Array.isArray((c.preview?.receipt as {included_item_ids?:unknown[]})?.included_item_ids)
-      ? (c.preview!.receipt as {included_item_ids:unknown[]}).included_item_ids.length : 0,
-    (index,root)=>state.roots.find(row=>row.id===index)?.name ?? root,()=>{showPreview(false);setTab('Context');})
+    packet.attachment_budget_bytes,previewIds.length,
+    (index,root)=>indexName(index) ?? root,()=>{showPreview(false);setTab('Context');},
+    position=>c.preview?.evidenceWarnings?.find(warning=>warning.item_id===previewIds[position])?.status)
     : selection ? <>{Selection({observation:selection,project:state.tree?.label ?? 'Project',busy:state.busy,
       search:()=>search(state.query,true),open:id=>send({type:'open',id,target:'source'}),
       setup:index=>send({type:'index.setup',indexId:index})})}
@@ -283,7 +285,9 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
       if(e.key==='Enter') search(e.currentTarget.value,true);
     }}/>,notice:<><Controls ids="notice feedback" />
       {c.previewError && <p role="alert">{c.previewError}</p>}
-      {!!c.preview?.snapshotWarnings?.length && <p role="status">{snapshotWarningText(c.preview.snapshotWarnings)}</p>}
+      {!!c.preview?.snapshotWarnings?.length && <p role="status">{snapshotWarningText(c.preview.snapshotWarnings, indexName)}</p>}
+      {live && !!c.admissionWarnings?.length && <p role="status">{snapshotWarningText(c.admissionWarnings, indexName)}</p>}
+      {!!c.turn?.snapshot_warnings?.length && <p role="status">{snapshotWarningText(c.turn.snapshot_warnings, indexName)}</p>}
       {c.preview?.blocked && <div role="alert">Send blocked · {c.preview.blocked.reason.replaceAll('_',' ')}
         {c.preview.blocked.requiredBytes!==undefined && <p>{c.preview.blocked.requiredBytes} bytes required · {c.preview.blocked.budget??'unknown'} byte budget</p>}
         {!!c.preview.blocked.pinIds.length && <p>Pinned items · {c.preview.blocked.pinIds.join(', ')}</p>}

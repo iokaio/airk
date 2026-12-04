@@ -8,7 +8,8 @@ use super::{
 use crate::contract::{
     workbench_admission::{
         AdmissionClaimSchema, WORKBENCH_SCOPE_CHANGED, WorkbenchAdmissionBinding,
-        WorkbenchAdmissionClaim, WorkbenchPublicationBinding, WorkbenchSnapshotWarning,
+        WorkbenchAdmissionClaim, WorkbenchEvidenceWarning, WorkbenchPublicationBinding,
+        WorkbenchSnapshotWarning,
     },
     workbench_owner::WorkbenchPrepareTurn,
 };
@@ -16,7 +17,8 @@ use airk_core::{
     combined_reads::QualifiedOrigin,
     identity::Incarnation,
     scoped_reads::SelectionOwnerKind,
-    workbench_packet::{TurnOutcome, TurnRequest, TurnResult, freeze_turn},
+    workbench_packet::{EvidenceOrigin, TurnOutcome, TurnRequest, TurnResult, freeze_turn},
+    workbench_records::SnapshotStatus,
 };
 use std::{collections::BTreeMap, path::Path};
 
@@ -73,7 +75,7 @@ impl Previews {
         input: WorkbenchPrepareTurn,
         binding: &WorkbenchAdmissionBinding,
         selection_owner: SelectionOwnerKind,
-    ) -> Result<TurnResult, Refusal> {
+    ) -> Result<(TurnResult, Vec<WorkbenchEvidenceWarning>), Refusal> {
         if input.conversation_id.as_bytes() == &[0; 16]
             || input.captured_scope.selection.owner != selection_owner
             || input.draft.read_scope_id != input.captured_scope.selection.scope_identity
@@ -86,7 +88,8 @@ impl Previews {
             return Err(WORKBENCH_SCOPE_CHANGED);
         }
         let result = freeze_turn(&input.draft, input.viewed_revision, new_id()?);
-        if let TurnOutcome::Ready { request, .. } = &result.outcome {
+        let mut evidence_warnings = Vec::new();
+        if let TurnOutcome::Ready { request, receipt } = &result.outcome {
             if self.0.len() >= MAX_PREVIEWS {
                 return Err("workbench_admission_capacity");
             }
@@ -99,7 +102,6 @@ impl Previews {
                             .project_ids
                             .iter()
                             .all(|id| scope.project_ids.contains(id))
-                        || !selection.contains_origin(origin)
                     {
                         return false;
                     }
@@ -109,6 +111,24 @@ impl Previews {
                     true
                 })
                 .map_err(|_| BINDING_MISMATCH)?;
+            evidence_warnings = input
+                .draft
+                .evidence
+                .iter()
+                .filter_map(|item| {
+                    let EvidenceOrigin::Source(origin) = &item.origin else {
+                        return None;
+                    };
+                    if !receipt.included_item_ids.contains(&item.id) {
+                        return None;
+                    }
+                    let status = selection.origin_status(origin);
+                    (status != SnapshotStatus::Current).then_some(WorkbenchEvidenceWarning {
+                        item_id: item.id,
+                        status,
+                    })
+                })
+                .collect();
             self.0.insert(
                 input.conversation_id,
                 Ready {
@@ -119,7 +139,7 @@ impl Previews {
                 },
             );
         }
-        Ok(result)
+        Ok((result, evidence_warnings))
     }
 
     pub fn claim(

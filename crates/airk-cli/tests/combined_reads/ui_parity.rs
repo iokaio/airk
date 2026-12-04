@@ -85,6 +85,7 @@ fn validate_editor_snapshot(fixture: &Fixture, member: usize, mut command: Comma
             );
             poll.tick().await;
         }
+        fixture_pause(fixture, member, false).await?;
         let path = Path::new(&fixture.registrations[member].root).join("src/csv.rs");
         let original = fs::read(&path)?;
         let mut changed = original.clone();

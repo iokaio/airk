@@ -104,6 +104,8 @@ pub enum WorkbenchPermissionResolution {
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkbenchTurnSnapshot {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snapshot_warnings: Vec<crate::workbench_admission::WorkbenchSnapshotWarning>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recording_address: Option<WorkbenchRecordingAddress>,
     pub receipt: WorkbenchTurnReceipt,

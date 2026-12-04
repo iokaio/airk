@@ -152,7 +152,7 @@ export type CaseWitness = {
     project_id: string;
 };
 
-export type CitationRefusal = "out_of_scope" | "publication_unavailable" | "stale_publication" | "invalid_snapshot" | "missing" | "expired";
+export type CitationRefusal = "out_of_scope" | "invalid_snapshot" | "missing" | "expired";
 
 /**
  * The §6.4 classes, plus `unreadable` for a present file that could not be
@@ -1193,6 +1193,11 @@ export type WorkbenchClientCapability = {
 
 export type WorkbenchEditMode = "full_access" | "automatic" | "ask_before_editing" | "read_only";
 
+export type WorkbenchEvidenceWarning = {
+    item_id: Incarnation;
+    status: SnapshotStatus;
+};
+
 export type WorkbenchFeedbackDraft = {
     fields: Array<string>;
     include_diagnostics: boolean;
@@ -1321,6 +1326,7 @@ export type WorkbenchOwnerOutcome = {
 } | {
     billing: WorkbenchBilling;
     binding: WorkbenchAdmissionBinding;
+    evidence_warnings?: Array<WorkbenchEvidenceWarning>;
     preview_binding?: WorkbenchPublicationBinding | null;
     result: TurnResult;
     status: "turn_prepared";
@@ -1630,6 +1636,7 @@ export type WorkbenchTurnSnapshot = {
     phase: WorkbenchTurnPhase;
     receipt: WorkbenchTurnReceipt;
     recording_address?: WorkbenchRecordingAddress | null;
+    snapshot_warnings?: Array<WorkbenchSnapshotWarning>;
     stop_status: WorkbenchStopStatus;
     terminal_kind: WorkbenchTerminalKind | null;
     uncertain_reason: WorkbenchUncertainReason | null;

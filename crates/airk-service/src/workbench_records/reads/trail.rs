@@ -3,7 +3,8 @@
 
 use super::{Caller, Scope, cursor::Codec};
 use airk_core::workbench_records::{
-    Action, Capture, Observation, Status, WitnessKind, WorkbenchId, reads::*, trail_management::*,
+    Action, Capture, Observation, SnapshotStatus, Status, WitnessKind, WorkbenchId, reads::*,
+    trail_management::*,
 };
 use airk_store::service::workbench_records::{ReadSnapshot, RecordScope, TRAIL_SCAN_LIMIT};
 use anyhow::Result;
@@ -126,13 +127,12 @@ pub(super) fn query(
             DispositionPublication::locate(&member.backing, member.roots.iter(), source)?;
         let publication = publications
             .entry(source.index_id)
-            .or_insert_with(|| {
-                DispositionPublication::open(&member.backing)
-                    .map_err(|_| CitationRefusal::PublicationUnavailable)
-            })
+            .or_insert_with(|| DispositionPublication::open(&member.backing).ok());
+        publication
             .as_ref()
-            .map_err(|reason| *reason)?;
-        publication.check(&path, root, source)
+            .map_or(Ok(SnapshotStatus::CouldNotVerify), |publication| {
+                publication.check(&path, root, source)
+            })
     };
     let mut seen = 0;
     let mut processed = after;
@@ -151,12 +151,12 @@ pub(super) fn query(
         // a withheld path, observation kind or time against that filter.
         let source = row.event.locator();
         let project_row = row.has_foreign_evidence() || !scope.trail_members.is_empty();
-        let failure = if project_row {
-            source.and_then(|source| check_source(source).err())
+        let status = if project_row {
+            source.map(&mut check_source).transpose()
         } else {
-            None
+            Ok(None)
         };
-        if failure.is_none() && !query.matches(&row) {
+        if status.is_ok() && !query.matches(&row) {
             processed = row.sequence;
             return Ok(true);
         }
@@ -166,7 +166,7 @@ pub(super) fn query(
             return Ok(false);
         }
         disclosure.test_labels_safe = row.witness.kind == WitnessKind::TypedReceipt;
-        if let Some(reason) = failure {
+        if let Err(reason) = status {
             page.unavailable.push(UnavailableTrailRow {
                 sequence: row.sequence,
                 turn_id: row.turn_id,
@@ -175,16 +175,17 @@ pub(super) fn query(
         } else {
             let projected = if project_row {
                 project_event_with_source(&row, &disclosure, snapshot.now_ms, |candidate| {
-                    source == Some(candidate) && failure.is_none()
+                    source == Some(candidate)
                 })
             } else {
                 project_event(&row, &disclosure, snapshot.now_ms)
             };
-            let Some(event) = projected else {
+            let Some(mut event) = projected else {
                 omitted += 1;
                 processed = row.sequence;
                 return Ok(true);
             };
+            event.snapshot_status = status?;
             page.events.push(event);
         }
         page.next_cursor = continuation(codec, &binding, row.sequence, fence)?;

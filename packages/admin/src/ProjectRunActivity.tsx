@@ -9,6 +9,7 @@ import { browserResult, projectSelection } from './projectSpace';
 import type { KnownSpace } from './recordBrowser';
 import { searchBody } from './SearchScreen';
 import { trailEventLabel, trailReadStatus } from '../../ui/src/workbench/runActivity';
+import { snapshotNotice } from '../../ui/src/workbench/disposition';
 
 export function ProjectRunActivity({ project }: { project: KnownSpace }): JSX.Element {
   const members = project.members.filter(member => member.roots.length);
@@ -76,8 +77,10 @@ export function ProjectRunActivity({ project }: { project: KnownSpace }): JSX.El
       {page.unavailable?.length ? <ul aria-label="Unavailable activity">{page.unavailable.map(item=><li key={item.sequence}>Activity {item.sequence} unavailable · {item.reason.replaceAll('_',' ')}</li>)}</ul> : null}
       {page.gaps.length ? <ul aria-label="Recording gaps">{page.gaps.map(gap =>
         <li key={gap.kind}>{gap.kind.replaceAll('_', ' ')} · {gap.count ?? 'count unknown'}</li>)}</ul> : null}
-      {page.events.length ? <ol aria-label="Trail observations">{page.events.map(({ row }) =>
-        <li key={row.id}>{trailEventLabel(row)}</li>)}</ol> : null}
+      {page.events.length ? <ol aria-label="Trail observations">{page.events.map(({ row, snapshot_status }) => {
+        const notice = snapshotNotice(snapshot_status);
+        return <li key={row.id}>{trailEventLabel(row)} {notice && <span class="wk-badge wk-pending">{notice}</span>}</li>;
+      })}</ol> : null}
       {page.next_cursor ? <button type="button" disabled={pending} onClick={() => void read(page.next_cursor ?? undefined)}>Read next trail page</button> : null}
     </> : null}
     {observation ? <details>

@@ -7,7 +7,9 @@ use crate::{
     service::collection::{Collection, ExistingSelection},
 };
 use airk_core::{
-    identity::RevisionToken, service::ProjectRegistration, workbench_records::SourceLocator,
+    identity::RevisionToken,
+    service::ProjectRegistration,
+    workbench_records::{SnapshotStatus, SourceLocator},
 };
 use anyhow::{Context, Result};
 use std::{path::Path, sync::Arc};
@@ -98,15 +100,14 @@ impl DispositionPublication {
         virtual_path: &str,
         root: &str,
         source: &SourceLocator,
-    ) -> Result<(), CitationUnavailable> {
+    ) -> Result<SnapshotStatus, CitationUnavailable> {
         if source.publication != self.token {
-            return Err(CitationUnavailable::StalePublication);
+            return Ok(SnapshotStatus::Changed);
         }
-        let file = self
-            .read
-            .file_metadata(&self.selection.store, virtual_path)
-            .map_err(|_| CitationUnavailable::PublicationUnavailable)?
-            .ok_or(CitationUnavailable::Missing)?;
+        let Ok(file) = self.read.file_metadata(&self.selection.store, virtual_path) else {
+            return Ok(SnapshotStatus::CouldNotVerify);
+        };
+        let file = file.ok_or(CitationUnavailable::Missing)?;
         if file.state.root != root || file.state.path != source.source_relative_path {
             return Err(CitationUnavailable::OutOfScope);
         }
@@ -121,6 +122,6 @@ impl DispositionPublication {
         {
             return Err(CitationUnavailable::InvalidSnapshot);
         }
-        Ok(())
+        Ok(SnapshotStatus::Current)
     }
 }

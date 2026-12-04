@@ -2,7 +2,7 @@
 //! Workbench lifecycle protocol carried only by the private native owner.
 use super::workbench_admission::{
     EditMode, History, TurnKind, WorkbenchAdmissionBinding, WorkbenchAdmissionControl,
-    WorkbenchPublicationBinding,
+    WorkbenchEvidenceWarning, WorkbenchPublicationBinding,
 };
 use crate::{
     agent_assist::settings::workbench_permissions::{
@@ -328,6 +328,8 @@ pub enum WorkbenchOwnerOutcome {
         binding: Box<WorkbenchAdmissionBinding>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         preview_binding: Option<Box<WorkbenchPublicationBinding>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        evidence_warnings: Vec<WorkbenchEvidenceWarning>,
         billing: WorkbenchBilling,
     },
     WorkbenchAdmissionHeld {},

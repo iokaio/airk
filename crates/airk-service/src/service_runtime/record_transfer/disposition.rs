@@ -2,6 +2,7 @@
 //! One project-admitted record operation for the private owner and browser.
 use super::{State, open_reads};
 use crate::workbench_records::{Lookup, RecordRepository, RecordScope, WriteResult, bind};
+use airk_core::workbench_records::SnapshotStatus;
 use airk_core::{
     agent_scope::CatalogListing,
     combined_reads::ResolvedSelection,
@@ -158,9 +159,9 @@ async fn project_disposition_inner(
 }
 
 struct CheckedCitations {
-    entries: Vec<(SourceLocator, Result<(), CitationRefusal>)>,
+    entries: Vec<(SourceLocator, Result<SnapshotStatus, CitationRefusal>)>,
     // A replaced slot or publication cannot overtake the SQLite record transaction.
-    _publications: BTreeMap<IndexId, Result<DispositionPublication, CitationRefusal>>,
+    _publications: BTreeMap<IndexId, Option<DispositionPublication>>,
 }
 
 impl CheckedCitations {
@@ -197,13 +198,12 @@ impl CheckedCitations {
                     DispositionPublication::locate(&index.backing, roots, &source)?;
                 let publication = publications
                     .entry(index.id)
-                    .or_insert_with(|| {
-                        DispositionPublication::open(&index.backing)
-                            .map_err(|_| CitationRefusal::PublicationUnavailable)
-                    })
+                    .or_insert_with(|| DispositionPublication::open(&index.backing).ok());
+                publication
                     .as_ref()
-                    .map_err(|r| *r)?;
-                publication.check(&virtual_path, root, &source)
+                    .map_or(Ok(SnapshotStatus::CouldNotVerify), |publication| {
+                        publication.check(&virtual_path, root, &source)
+                    })
             })();
             entries.push((source, state));
         }
@@ -213,7 +213,7 @@ impl CheckedCitations {
         }
     }
 
-    fn check(&self, source: &SourceLocator) -> Result<(), CitationRefusal> {
+    fn check(&self, source: &SourceLocator) -> Result<SnapshotStatus, CitationRefusal> {
         self.entries
             .iter()
             .find(|(seen, _)| seen == source)

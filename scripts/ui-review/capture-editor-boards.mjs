@@ -331,6 +331,9 @@ async function run(id) {
       assert.equal(await read(seen(frozen, 'republished')), false, 'warning alone dispatches nothing');
       await click(one('#send'));
       await until(seen(frozen, 'republished'));
+      await prepare('refreshed');
+      await until(one('.wk-packet')+'?.innerText.includes("May be out of date")');
+      assert.equal(await digest(), frozen);
       await writeFile(path.join(snapshot,'verified'), JSON.stringify({first,frozen}));
     } else if(id==='06'){
       await click(byText('[aria-label="Local omission record"] button','Restore removed item'));

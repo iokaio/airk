@@ -3,7 +3,7 @@ import { publicationNotice } from './searchProjection';
 import type {
     AgentCli, PermissionChange, PermissionLevel, PermissionReview,
     AgentEvidence, SelectedScopeObservation, TurnRequest, WorkbenchFeedbackDraft, WorkbenchFeedbackForm,
-    WorkbenchFeedbackResult, WorkbenchFeedbackReview, WorkbenchPublicationBinding, WorkbenchTurnSnapshot,
+    WorkbenchEvidenceWarning, WorkbenchFeedbackResult, WorkbenchFeedbackReview, WorkbenchPublicationBinding, WorkbenchTurnSnapshot,
 } from '../generated/i2';
 import { generatedEvidence, indexedRelativePath, type ComposerClient, type ComposerState, type ContextDraft, type DraftHistory, type IndexedRoot, type MissingRoot, type PreviewProjection, type SearchLocation, type SearchState } from './contracts';
 
@@ -67,7 +67,8 @@ export function nativePreview(value: unknown): PreviewProjection {
             || !publication.members.every((member, index) => object(member).index_id === indexes[index])) {
             throw new Error('Native Workbench preparation omitted the complete publication binding.');
         }
-        return { request, receipt, previewBinding: previewBinding as unknown as WorkbenchPublicationBinding,
+        const evidenceWarnings = Array.isArray(envelope.evidence_warnings) ? envelope.evidence_warnings as WorkbenchEvidenceWarning[] : undefined;
+        return { request, receipt, evidenceWarnings, previewBinding: previewBinding as unknown as WorkbenchPublicationBinding,
             ...(binding ? { binding: binding as unknown as import('../generated/i2').WorkbenchAdmissionBinding } : {}) };
     }
     const reason = stringValue(outcome.reason);

@@ -42,8 +42,12 @@ the approved 1B request, the captured and current 1A publication bindings,
 and the exact qualified origins from the native reads. The host compares both
 bindings during prepared admission. A scope or authority change refuses with
 `workbench_scope_changed`. Under decision 69, an index whose publication
-changed or could not be checked produces a typed snapshot warning. The person
-can send the same preview or refresh it. Compare the whole
+changed or could not be checked produces a typed snapshot warning naming the
+affected index. The person can send the same preview or refresh it. A preview
+of retained evidence gives each included citation its own snapshot warning
+when it differs from the observed publication or cannot be verified. A final
+I2 observation after the claim reports a transient publication failure with
+the admitted turn and keeps the exact packet. Compare the whole
 submitted request to the approved preview and validate its canonical attachment,
 digest, scope, origins, destination and working folder before reserving the turn. Standalone
 open requires a verified owner handoff to supply that context.

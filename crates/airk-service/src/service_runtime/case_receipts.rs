@@ -144,13 +144,16 @@ pub(super) fn checked_inputs(
             .ok_or(CaseRefusal::OutOfScope)?;
         format!("@{alias}/{}", case.fixture.source_relative_path)
     };
-    publication
+    let status = publication
         .check(&virtual_path, &fixture_root.canonical_path, &case.fixture)
         .map_err(|reason| match reason {
             CitationUnavailable::OutOfScope => CaseRefusal::OutOfScope,
             CitationUnavailable::Missing => CaseRefusal::FixtureChanged,
             _ => CaseRefusal::Stale,
         })?;
+    if status != SnapshotStatus::Current {
+        return Err(CaseRefusal::Stale);
+    }
     Ok(CheckedInputs {
         build_path,
         fixture_path,
@@ -271,11 +274,9 @@ impl Qualification<'_> {
             return Ok(SnapshotStatus::CouldNotVerify);
         };
         match publication.check(&virtual_path, root, &case.fixture) {
-            Ok(()) => Ok(SnapshotStatus::Current),
+            Ok(status) => Ok(status),
             Err(CitationUnavailable::OutOfScope) => Err(CaseRefusal::OutOfScope),
-            Err(reason) => Ok(reason
-                .snapshot_status()
-                .unwrap_or(SnapshotStatus::CouldNotVerify)),
+            Err(_) => Ok(SnapshotStatus::CouldNotVerify),
         }
     }
 }

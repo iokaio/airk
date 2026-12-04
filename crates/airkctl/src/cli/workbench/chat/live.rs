@@ -16,7 +16,7 @@ use super::{
     fail, id,
 };
 use crate::{
-    cli::{Io, feedback},
+    cli::{Io, case, feedback},
     contract::workbench_owner::{
         WorkbenchBilling, WorkbenchOwnerOutcome as Outcome, WorkbenchOwnerRequest as Request,
         WorkbenchPrepareTurn, WorkbenchSendTurn,
@@ -34,9 +34,15 @@ use airk_core::{
     },
     workbench_admission::{
         EditMode, History, TurnKind, WorkbenchAdmissionBinding, WorkbenchAdmissionControl,
+        WorkbenchSnapshotWarning,
     },
-    workbench_packet::{EvidenceDraft, EvidenceEdit, TurnRequest, TurnResult, VisibleSkill},
-    workbench_records::reads::{READ_WORK_TOOL, TRAIL_QUERY_TOOL, WorkList, WorkListView},
+    workbench_packet::{
+        EvidenceDraft, EvidenceEdit, EvidenceOrigin, TurnRequest, TurnResult, VisibleSkill,
+    },
+    workbench_records::{
+        SnapshotStatus,
+        reads::{READ_WORK_TOOL, TRAIL_QUERY_TOOL, WorkList, WorkListView},
+    },
     workbench_scoring::{Request as ScoringRequest, ScoringUse, Status as ScoringStatus},
 };
 use link::Owner;
@@ -1105,7 +1111,12 @@ impl Chat {
             .scope
             .request(ControlMethod::WorkbenchRecordsOwner { request })?
         {
-            ControlResponse::WorkbenchRecords { result } => show_value(cx, &result),
+            ControlResponse::WorkbenchRecords { result } => {
+                for notice in case::snapshot_notices(&result) {
+                    console_write(writeln!(cx.io.stderr, "{}", safe(&notice, false)))?;
+                }
+                show_value(cx, &result)
+            }
             other => Err(crate::service::refusal(&other)),
         }
     }
@@ -1191,13 +1202,17 @@ impl Chat {
             result,
             binding,
             billing,
+            evidence_warnings,
             ..
         } = self.exchange(request)?
         else {
             return Err(owner_lost());
         };
-        if let TurnOutcome::Ready { receipt, .. } = &result.outcome {
-            read_binding.verify_included(&self.draft.evidence, &receipt.included_item_ids)?;
+        if cx.output == Output::Json {
+            check_output(json_line(
+                cx,
+                &serde_json::json!({"status":"turn_prepared","result":result,"binding":binding,"billing":billing,"evidence_warnings":evidence_warnings}),
+            ))?;
         }
         render_preview(
             cx,
@@ -1211,6 +1226,22 @@ impl Chat {
                 Some(binding.effective_edit_mode),
             ),
         )?;
+        for warning in evidence_warnings {
+            if let Some(item) = self
+                .draft
+                .evidence
+                .iter()
+                .find(|item| item.id == warning.item_id)
+                && let EvidenceOrigin::Source(source) = &item.origin
+                && let Some(notice) = case::snapshot_notice(warning.status)
+            {
+                console_write(writeln!(
+                    cx.io.stderr,
+                    "{} · {notice}",
+                    safe(&source.source_relative_path, false)
+                ))?;
+            }
+        }
         match result.outcome {
             TurnOutcome::Ready { request, receipt }
                 if request.prompt() == self.draft.prompt
@@ -1275,11 +1306,11 @@ impl Chat {
         match self.exchange(claim)? {
             Outcome::WorkbenchAdmissionHeld {} => {}
             Outcome::SnapshotWarning { sources } => {
-                self.review = Some(Review {
-                    send_anyway: true,
-                    ..review
-                });
                 if cx.output == Output::Json {
+                    self.review = Some(Review {
+                        send_anyway: true,
+                        ..review
+                    });
                     return check_output(json_line(
                         cx,
                         &serde_json::json!({
@@ -1287,27 +1318,12 @@ impl Chat {
                         }),
                     ));
                 }
-                let changed = sources
-                    .iter()
-                    .filter(|source| {
-                        source.status == airk_core::workbench_records::SnapshotStatus::Changed
-                    })
-                    .count();
-                if changed != 0 {
-                    console_write(writeln!(
-                        cx.io.stderr,
-                        "{changed} sources changed since this preview."
-                    ))?;
-                }
-                for source in sources.iter().filter(|source| {
-                    source.status == airk_core::workbench_records::SnapshotStatus::CouldNotVerify
-                }) {
-                    console_write(writeln!(
-                        cx.io.stderr,
-                        "Could not verify {}.",
-                        source.index_id
-                    ))?;
-                }
+                let warning = send_warning(&sources, &review.read_binding);
+                self.review = Some(Review {
+                    send_anyway: true,
+                    ..review
+                });
+                console_write(writeln!(cx.io.stderr, "{warning}"))?;
                 return console_write(writeln!(
                     cx.io.stderr,
                     "/send to send anyway, or /preview to refresh preview."
@@ -1340,6 +1356,10 @@ impl Chat {
             recorded: turn.recording_address.is_some() && recording_gap.is_none(),
         });
         self.check_turn(&turn)?;
+        if cx.output != Output::Json && !turn.snapshot_warnings.is_empty() {
+            let warning = send_warning(&turn.snapshot_warnings, &review.read_binding);
+            console_write(writeln!(cx.io.stderr, "{warning}"))?;
+        }
         if let Some(code) = recording_gap {
             if cx.output == Output::Json {
                 check_output(json_line(
@@ -1798,6 +1818,35 @@ fn agent_name(id: &str) -> &str {
     }
 }
 
+fn send_warning(sources: &[WorkbenchSnapshotWarning], binding: &search::SearchBinding) -> String {
+    let names = |status| {
+        sources
+            .iter()
+            .filter(|source| source.status == status)
+            .map(|source| safe(&binding.index_name(source.index_id), false).into_owned())
+            .collect::<Vec<_>>()
+    };
+    let changed = names(SnapshotStatus::Changed);
+    let unverified = names(SnapshotStatus::CouldNotVerify);
+    let mut lines = Vec::new();
+    if !changed.is_empty() {
+        let noun = if changed.len() == 1 {
+            "source"
+        } else {
+            "sources"
+        };
+        lines.push(format!(
+            "{} {noun} changed since this preview. {}",
+            changed.len(),
+            changed.join(", ")
+        ));
+    }
+    if !unverified.is_empty() {
+        lines.push(format!("Could not verify {}.", unverified.join(", ")));
+    }
+    lines.join("\n")
+}
+
 fn render_preview(
     cx: &mut Context,
     result: &TurnResult,
@@ -1807,12 +1856,6 @@ fn render_preview(
     allow_subagents: bool,
     boundary: &str,
 ) -> Result<(), ErrorLine> {
-    if cx.output == Output::Json {
-        check_output(json_line(
-            cx,
-            &serde_json::json!({"status":"turn_prepared","result":result,"binding":binding,"billing":billing}),
-        ))?;
-    }
     let (request, receipt) = match &result.outcome {
         TurnOutcome::Ready { request, receipt } => (request, receipt),
         TurnOutcome::Blocked { reason, .. } => {

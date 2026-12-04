@@ -325,7 +325,10 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       {packet?.outcome.status==='ready' && <>{workbench.Packet(packetView!.prompt,packet.outcome.attachment_utf8,packet.outcome.receipt.packet_sha256,
         packet.outcome.receipt.attachment_bytes,packet.outcome.receipt.attachment_budget_bytes,packet.outcome.receipt.included_item_ids.length,
         (index,root)=>project.members.find(member=>member.id===index && member.roots.some(row=>row.id===root))?.name ?? root,
-        ()=>{setPacket(undefined);setEditSelection(n=>n+1);})}
+        ()=>{setPacket(undefined);setEditSelection(n=>n+1);}, position => {
+          const outcome = packet.outcome;
+          if (outcome.status === 'ready') return packet.evidence_warnings?.find(warning => warning.item_id === outcome.receipt.included_item_ids[position])?.status;
+        })}
         <section class="wk-card wk-source" aria-label="Local omission record"><div class="wk-eyebrow">Local omission record</div>
           {packet.outcome.receipt.omissions.length===0 ? <p>No evidence was omitted.</p> : packet.outcome.receipt.omissions.map((omission,i)=>{
             const item=props.items.find(row=>row.evidence.id===omission.item_id);

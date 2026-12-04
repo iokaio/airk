@@ -50,7 +50,7 @@ export class ScopedReviewOperations {
         const {locator}=this.citation(context,inputs.source);
         if (locator.index_id!==message.index) throw Error('Select a fixture from the recording index.');
         return {project_id:message.project, format:'manuscript_docx', build:{...witness.receipt.build,artifact_sha256:inputs.build},
-            fixture:{...locator,lines:null,content_sha256:inputs.fixture}, assertions:[
+            fixture:{...locator,publication:witness.receipt.fixture.publication,lines:null,content_sha256:inputs.fixture}, assertions:[
                 {expect:'present',literal_sha256:inputs.present},{expect:'absent',literal_sha256:inputs.absent},
             ]};
     }

@@ -24,7 +24,7 @@ use std::borrow::Cow;
 
 mod chat;
 mod export;
-mod record_text;
+pub(super) mod record_text;
 pub(super) mod settings;
 #[cfg(test)]
 mod tests;
@@ -484,7 +484,16 @@ fn record_owner(cx: &mut Context, selection: &Selection) -> u8 {
     ) {
         Ok(ControlResponse::WorkbenchRecords { result }) => match cx.output {
             Output::Json => json_line(cx, &result),
-            Output::Text => print_json(cx, &result),
+            Output::Text => {
+                for notice in super::case::snapshot_notices(&result) {
+                    let write = writeln!(cx.io.stderr, "{}", record_text::safe(&notice, false));
+                    let status = super::written(cx, write);
+                    if status != ExitClass::Success.code() {
+                        return status;
+                    }
+                }
+                print_json(cx, &result)
+            }
         },
         Ok(other) => fail(cx, &crate::service::refusal(&other)),
         Err(error) => fail(cx, &error),
