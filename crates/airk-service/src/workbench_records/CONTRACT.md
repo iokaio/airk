@@ -160,6 +160,15 @@ The service pins each cited index's selected slot and publication in index-ID or
 
 Reopen checks each reference against the current project. Unavailable entries retain an opaque record ID and a typed reason. Summary omits saved text. Reading details takes one explicitly selected record ID. Single-index portable export counts each mixed-index note as an anonymous `outside_scope` omission. Single-record download checks the reviewed snapshot and returns `multi_index_export_unavailable` for such a note.
 
+### Decision 69 refusal inventory
+
+| Check | Classification and required outcome |
+| --- | --- |
+| Current publication unavailable or different, or source missing from the current publication | Freshness. Save the selected evidence as recorded. Report changed or could not verify on reopen and retain the saved text in the admitted detail. |
+| Saved row missing, expired or recording disabled | Retention or policy. Keep the typed outcome. |
+| Changed selection or grant, outside-scope index, root or locator, or decision 21 disclosure failure | Authority or privacy. Refuse an inadmissible write and withhold the inadmissible citation on reopen. |
+| Transfer digest, reviewed removal or cursor bound to an earlier observation | Integrity. Preserve the existing refusal. |
+
 ## Catalog and records lock order
 
 The catalog permit precedes SQLite wherever their lifetimes overlap. The private recorder holds the exact live selection through append and commit. The direct owner takes the issue permit around the full session scan. Its row visitor performs no further catalog check. For reviewed trail removal, the repository asks for admission before opening the database. The service holds that permit through rechecking the plan, deleting the reviewed rows and committing. The same order applies to a saved change report and to the policy and expiry check before publishing a native export.

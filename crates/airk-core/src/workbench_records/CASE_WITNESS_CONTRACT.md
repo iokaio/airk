@@ -134,6 +134,14 @@ and its expected envelope digest cover the v2 writer and reader independently
 of the running producer. The [Store contract](../../../airk-store/src/service/workbench_records/CONTRACT.md#case-witness-receipts)
 defines output custody and retention.
 
+## Decision 69 refusal inventory
+
+| Check | Classification and required outcome |
+| --- | --- |
+| Live fixture content, availability or publication changed since a valid run | Freshness. Qualify the witnessed receipt and report changed or could not verify. |
+| Changed selection, grant or custody and outside-scope build or fixture path | Authority. Retain the refusal. |
+| Producer input identity or digest mismatch, requested case differs from the witnessed case, output hash mismatch or failed assertion | Integrity. Retain the refusal. |
+
 ## Qualification, acceptance and reopen
 
 The resident record owner runs the same qualification for preview and save

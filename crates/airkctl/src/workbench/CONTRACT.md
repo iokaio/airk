@@ -94,6 +94,16 @@ introduces no persisted format and provides no cross-restart replay guarantee
 until that owner is available. A replacement host has no dispatch authority
 for a click minted by the prior owner.
 
+### Decision 69 refusal inventory
+
+| Check | Classification and required outcome |
+| --- | --- |
+| Changed, unpublished or unobserved member after Preview in the native admission, browser helper or I2 broker | Freshness. Return the affected index identities and status for the choice to Send anyway or Refresh preview. Keep the same frozen request for Send anyway. |
+| Console or editor rechecks of a retained citation against the latest publication | Freshness. Show the recorded revision and classify the current observation. |
+| Changed selection, expired grant, mismatched project or folder, or invalid preview binding | Authority or integrity. Refuse before releasing frozen bytes. |
+| Substituted packet, malformed locator, privacy screen, process owner or replay failure | Integrity or privacy. Preserve the refusal. |
+| New search, live content read or continuation against a moved or unobserved publication | Read integrity. Require the live read's existing provenance and scope. |
+
 ## Turn and approval
 
 | State | Evidence |
