@@ -233,6 +233,11 @@ class ServiceClientTests(unittest.TestCase):
                              ("https", "catalog", "managed_install"))
             self.assertEqual(compatibility["evidence"], {"kind": "current_schema_4_pair_contract"})
             self.assertEqual(CLIENTS.paired_images(runtime), (runtime / "airksvc.exe", runtime / "airk.exe"))
+            descriptor = runtime / "airk-runtime.json"
+            descriptor.write_text(json.dumps({**metadata, "schema": 3}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Unsupported fixture executable topology"):
+                CLIENTS.classify_runtime(runtime)
+            descriptor.write_text(json.dumps(metadata), encoding="utf-8")
             self.assertEqual(CLIENTS.split_cli(runtime / "airksvc.exe"), runtime / "airk.exe")
             self.assertEqual(CLIENTS.split_cli(runtime / "airksvc.exe", runtime / "airk.exe"), runtime / "airk.exe")
             with self.assertRaisesRegex(ValueError, "--binary"):

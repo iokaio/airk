@@ -909,13 +909,15 @@ def classify_runtime(runtime):
     metadata = json.loads(metadata_bytes)
     if not isinstance(metadata, dict):
         raise ValueError("Fixture runtime metadata must be an object")
+    builder = runtime_builder()
+    pair_schema = builder.split_receipts().PAIR_METADATA
+    topologies = {1: "paired", 2: "single_image", pair_schema: "split_pair"}
     schema = metadata.get("schema")
-    if type(schema) is not int or schema not in (1, 2, runtime_builder().split_receipts().PAIR_METADATA):
+    if type(schema) is not int or schema not in topologies:
         raise ValueError("Unsupported fixture executable topology")
-    if schema == runtime_builder().split_receipts().PAIR_METADATA:
+    if schema == pair_schema:
         # split_receipts owns the exact pair metadata contract; the pair gate
         # owns which versions are split products. Neither approves state.
-        builder = runtime_builder()
         try:
             builder.split_receipts().validate_pair_metadata(metadata)
             split = builder.split_pair_version(metadata["version"])
@@ -935,7 +937,6 @@ def classify_runtime(runtime):
         # The builder owns executable topology. This classification does not
         # approve persisted state, an upgrade or the payload's authenticity;
         # native stage/activation still validates those independent contracts.
-        builder = runtime_builder()
         main_digest = metadata.get("airk_sha256")
         if (set(metadata) != {"schema", "version", "os", "arch", "airk_sha256"}
                 or not builder.single_image_version(version)
@@ -970,7 +971,7 @@ def classify_runtime(runtime):
     if authority not in ("legacy", "catalog") or schema >= 2 and authority != "catalog":
         raise ValueError("Unsupported fixture authority/topology combination")
     catalog = authority == "catalog"
-    return {"topology": {1: "paired", 2: "single_image", 3: "split_pair"}[schema],
+    return {"topology": topologies[schema],
             "transport": "https" if schema >= 2 else "stdio", "authority": authority,
             "setup_owner": "reviewed_catalog_setup" if catalog else "raw_registration",
             "input_owner": input_owner, "original_scope": "catalog_session" if catalog else "service_project",
