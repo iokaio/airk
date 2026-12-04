@@ -35,6 +35,7 @@ test('the developer guide, code leads and workbook cell follow the Workbench rol
   assert.equal(bounded.partial, true);
   assert.deepEqual(bounded.coverage[2].reasons, ['more document results']);
   const [cell] = document.citations;
+  assert.equal(cell.title, 'Payouts');
   assert.equal(cell.label, 'Payouts!D18');
   assert.equal(cell.relative, 'Payments.xlsx');
   assert.equal(cell.revision, indexes[2].publication.token);

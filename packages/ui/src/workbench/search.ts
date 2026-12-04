@@ -270,8 +270,10 @@ export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]):
         invalid = true;
         continue;
       }
+      const sheet = string(fields(fields(native.location).WorksheetRow).sheet);
+      const title = sheet && !control.test(sheet) ? sheet : string(fact.name) || string(array(fields(fact.document).heading_path).at(-1));
       citations.push(citationKey({ ...path, indexId: index.id, indexName: index.name, revision, range: lines,
-        title: string(fact.name) || string(array(fields(fact.document).heading_path).at(-1)) || path.relative.split('/').at(-1)!, label: sourceLabel(fact, lines), kind: string(fact.kind) || 'Document',
+        title: title || path.relative.split('/').at(-1)!, label: sourceLabel(fact, lines), kind: string(fact.kind) || 'Document',
         sourceState: 'document', hash, text: array(fields(fields(fact.document).table).cells).map(cell=>string(fields(cell).value)).filter(Boolean).join(' · ') || string(fact.name) }));
     }
     const error = string(fields(nativeBody.error).code), cutoff = string(member.cutoff);

@@ -395,10 +395,9 @@ export function BrowserComposer(props: {
         onChange={event => { const mode = client?.modes.find(value => value === event.currentTarget.value); if (mode) { setEdit(mode); invalidate(); } }}>
         {client?.modes.filter(mode => mode !== 'full_access').map(mode => <option key={mode} value={mode}>{MODE_LABELS[mode]}</option>)}
       </select></label>;
-  const permissionPanel = useRef<HTMLDetailsElement>(null);
   const permissionLabel = permission?.effective ? MODE_LABELS[permission.effective] : MODE_LABELS[effectiveEdit];
   const boundaryInfo = <div class="wk-boundaries">
-    {client && <details ref={permissionPanel} class="wk-permissions" open={!!permission?.acknowledgement_required && !helpChat}>
+    {client && <details class="wk-permissions" open={!!permission?.acknowledgement_required && !helpChat}>
       <summary>{helpChat ? 'Read only' : permissionLabel}{!helpChat && permission?.acknowledgement_required ? ' · Risk acknowledgement required' : ''}</summary>{permissionControls}
     </details>}
     {readOnly ? <div><strong>Read-only turn</strong></div> : <div><span>{client?.writeRootEnforced ? 'Writes to' : 'Intended write folder'}</span> ✎ <strong title={folder}>{folder ? sourceName(folder) : 'Choose a folder'}</strong> {folder && client && workbench.badge(client.writeRootEnforced?'writable':'intended','wk-write')}</div>}
@@ -504,8 +503,8 @@ export function BrowserComposer(props: {
     </details>
     <div class="wk-composer-scope"><span>{readOnly ? 'Read-only turn' : <>✎ {client?.writeRootEnforced?'Edits go to':'Intended folder'} · <strong title={folder}>{folder?sourceName(folder):'Choose a folder'}</strong></>}</span>
       <label title="Sub-agents are off for browser turns"><input type="checkbox" disabled/> Allow sub-agents</label></div>
-    {client && <button type="button" class="wk-link" onClick={()=>{if(permissionPanel.current){permissionPanel.current.open=true;permissionPanel.current.querySelector('summary')?.focus();}}}>
-      {helpChat ? 'Read only' : permissionLabel}{!helpChat && permission?.acknowledgement_required && ' · Risk acknowledgement required'}</button>}
+    {client && <p class="wk-write-note">Effective permission · {helpChat ? 'Read only' : permissionLabel}
+      {!helpChat && permission?.acknowledgement_required && ' · Risk acknowledgement required'}</p>}
     {boundary && <p class="wk-write-note">{boundary}</p>}
     {keptHistory.length > 0 && <p class="wk-history-count">Curated history · {keptHistory.length} messages · {historyBytes.toLocaleString()} bytes</p>}
     {historyBytes > 16_384 && <p role="alert">Curated history exceeds 16,384 bytes. Exclude messages before preparing this turn.</p>}
