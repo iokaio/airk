@@ -49,8 +49,13 @@ class RawHttpClientContracts(unittest.TestCase):
 
     def test_catalog_parity_requires_every_supported_read_and_complete_schema(self):
         # U110: the local agent session lists scopes; there is no bound project.
-        names = {tool.removeprefix("airk_") for tool in CAMPAIGN.clients.TOOLS} | {
-            "list_scopes", "list_templates", "get_template", "validate_draft", "proposal_status", "get_handoff"}
+        names = {
+            "capabilities", "changes", "code_facts", "diagnostics", "document_facts", "file_info",
+            "find_definition", "find_identifier_occurrences", "gather_context", "get_handoff",
+            "get_template", "help", "imports", "index_status", "list_indexed_files", "list_scopes",
+            "list_templates", "outline_file", "parse", "proposal_status", "query_scope", "read_around",
+            "read_indexed_range", "relationships", "search_passages", "validate_draft",
+        }
         self.assertNotIn("projects", CAMPAIGN.READ_NAMES)
         mcp = {name: {"name": name, "inputSchema": {"type": "object"}, "future_field": True} for name in names}
         catalog = {"schema": "airk.local-api/1", "contract_version": 1, "tools": list(mcp.values())}

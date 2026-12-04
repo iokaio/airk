@@ -6,6 +6,7 @@ import importlib.util
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -187,11 +188,15 @@ class CensusTests(unittest.TestCase):
             value[name] = previous
 
     def test_output_traversal_and_outside_private_root_refused(self):
-        private = ROOT / 'artifacts/v190/final-plan'
-        output = private / 'never-created-census-test-output'
-        self.assertEqual(M.fresh_output(output, private / 'plan.json', ROOT), output)
-        for output in [private / '../outside/run', ROOT / 'artifacts/outside/run']:
-            with self.assertRaises(ValueError): M.fresh_output(output, output.parent / 'plan.json', ROOT)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            private = root / 'artifacts/v190/final-plan'
+            private.mkdir(parents=True)
+            output = private / 'fresh-census-output'
+            self.assertEqual(M.fresh_output(output, private / 'plan.json', root), output)
+            for output in [private / '../outside/run', root / 'artifacts/outside/run']:
+                with self.assertRaises(ValueError):
+                    M.fresh_output(output, output.parent / 'plan.json', root)
 
     def test_interruption_after_complete_never_passes(self):
         receipt = {'complete': True, 'failure': None, 'owned': {'exit_code': 0}}

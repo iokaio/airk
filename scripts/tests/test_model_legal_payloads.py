@@ -77,7 +77,7 @@ class AuthenticatedLegalPayloads(unittest.TestCase):
         self.assertIn('* text=auto eol=lf',lines)
         whitespace_rules = {
             line for line in lines if line.strip() and not line.lstrip().startswith('#')
-            and any(token.lstrip('-!').split('=',1)[0] == 'whitespace'
+            and any(token.startswith('whitespace=') and '-blank-at-eof' in token.partition('=')[2].split(',')
                     for token in line.split()[1:])
         }
         self.assertEqual(whitespace_rules, {

@@ -654,11 +654,9 @@ class SemanticLoadContracts(unittest.TestCase):
             (root / "airk-runtime.json").write_text('{"schema":2}')
             native_policy = json.loads((Path(__file__).resolve().parents[2] / 'fixtures/models/model-policy.json').read_bytes())
             profile = native_policy['catalog']['profiles'][0]
-            smoke = {"schema":1,"source":"embedded","engine":profile['runtime'].rsplit('/',1)[0],"dimensions":profile['manifest']['dimensions'],
+            smoke = {"schema":1,"source":"embedded","engine":"onnxruntime-cpu/1.30.0","dimensions":profile['manifest']['dimensions'],
                      "repeat_equal":True,"profile":profile['id'],"pipeline_digest":self.pipeline,"legacy_identity":"ef"*32}
             (root / "airk-build.json").write_text(json.dumps({"embedded_model_smoke":smoke}))
-            self.assertEqual(SERVICE.semantic_pipeline(root),self.pipeline)
-            (root / 'airk-runtime.json').write_text('{"schema":3}')
             self.assertEqual(SERVICE.semantic_pipeline(root),self.pipeline)
             for key, value in (("source","ambient"),("engine","historical-unapproved-engine"),("profile","foreign"),("pipeline_digest","invalid"),("repeat_equal",False)):
                 (root / "airk-build.json").write_text(json.dumps({"embedded_model_smoke":{**smoke,key:value}}))
@@ -667,6 +665,9 @@ class SemanticLoadContracts(unittest.TestCase):
             (root / "airk-runtime.json").write_text('{"schema":1}')
             with self.assertRaises(AssertionError):
                 SERVICE.semantic_pipeline(root)
+            (root / "airk-runtime.json").write_text('{"schema":4}')
+            (root / "airk-build.json").write_text(json.dumps({"embedded_model_smoke":smoke}))
+            self.assertEqual(SERVICE.semantic_pipeline(root), self.pipeline)
 
     def test_setup_submits_each_model_and_vector_owner_job_once_and_waits_its_exact_receipt(self):
         fixture = SimpleNamespace(projects={"first":{"binding":"a"},"second":{"binding":"b"}})

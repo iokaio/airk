@@ -3,11 +3,14 @@
 
 import hashlib
 import io
+import importlib.util
 from pathlib import Path
 import runpy
 import unittest
 from unittest.mock import Mock
 
+if importlib.util.find_spec('pyarrow') is None:
+    raise unittest.SkipTest('PyArrow is required for in-memory ContextBench parquet fixtures')
 import pyarrow as pa
 import pyarrow.parquet as pq
 

@@ -3,11 +3,14 @@
 
 import hashlib
 import io
+import importlib.util
 from pathlib import Path
 import runpy
 import unittest
 from unittest.mock import Mock, patch
 
+if importlib.util.find_spec('pyarrow') is None:
+    raise unittest.SkipTest('PyArrow is required for repository label schema controls')
 import pyarrow as pa
 import pyarrow.parquet as pq
 

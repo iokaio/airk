@@ -154,21 +154,21 @@ class ServiceClientTests(unittest.TestCase):
                     self.assertFalse(fixture.managed_started)
 
     def split_pair(self, root, version="1.8.24"):
-        """A fictional schema-3 Windows-layout pair; its images are never executed."""
+        """A fictional schema-4 Windows-layout pair; its images are never executed."""
         runtime = root / "runtime"
         (runtime / "notices").mkdir(parents=True)
-        files = {"airk.exe": b"fictional airk service image", "airk.exe": b"fictional airk image",
+        files = {"airksvc.exe": b"fictional airksvc service image", "airk.exe": b"fictional airk image",
                  "LICENSE": b"Original fixture license", "notices/fixture.txt": b"Original fixture notice"}
         for name, value in files.items():
             (runtime / name).write_bytes(value)
         digest = lambda path: CLIENTS.hashlib.sha256(path.read_bytes()).hexdigest()
-        metadata = {"schema": 3, "version": version, "os": "windows", "arch": "x86_64",
-                    "airk_sha256": digest(runtime / "airk.exe"), "airkctl_sha256": digest(runtime / "airk.exe"),
+        metadata = {"schema": 4, "version": version, "os": "windows", "arch": "x86_64",
+                    "airk_sha256": digest(runtime / "airksvc.exe"), "airkctl_sha256": digest(runtime / "airk.exe"),
                     "i1_protocol": 1, "i2_contract": 1, "admin_inventory_sha256": "e" * 64}
         (runtime / "airk-runtime.json").write_text(json.dumps(metadata), encoding="utf-8")
         (runtime / "airk-build.json").write_text(json.dumps({"runtime": metadata}), encoding="utf-8")
         inventory = {name: digest(runtime / name) for name in [*files, "airk-runtime.json", "airk-build.json"]}
-        (runtime / "airk-install.json").write_text(json.dumps({"schema": 1, "version": version, "os": "windows",
+        (runtime / "airk-install.json").write_text(json.dumps({"schema": 2, "version": version, "os": "windows",
                                                                "arch": "x86_64", "files": inventory}), encoding="utf-8")
         return runtime, metadata
 
@@ -231,14 +231,14 @@ class ServiceClientTests(unittest.TestCase):
             self.assertEqual(compatibility["topology"], "split_pair")
             self.assertEqual((compatibility["transport"], compatibility["authority"], compatibility["startup"]),
                              ("https", "catalog", "managed_install"))
-            self.assertEqual(compatibility["evidence"], {"kind": "current_schema_3_pair_contract"})
-            self.assertEqual(CLIENTS.paired_images(runtime), (runtime / "airk.exe", runtime / "airk.exe"))
-            self.assertEqual(CLIENTS.split_cli(runtime / "airk.exe"), runtime / "airk.exe")
-            self.assertEqual(CLIENTS.split_cli(runtime / "airk.exe", runtime / "airk.exe"), runtime / "airk.exe")
+            self.assertEqual(compatibility["evidence"], {"kind": "current_schema_4_pair_contract"})
+            self.assertEqual(CLIENTS.paired_images(runtime), (runtime / "airksvc.exe", runtime / "airk.exe"))
+            self.assertEqual(CLIENTS.split_cli(runtime / "airksvc.exe"), runtime / "airk.exe")
+            self.assertEqual(CLIENTS.split_cli(runtime / "airksvc.exe", runtime / "airk.exe"), runtime / "airk.exe")
             with self.assertRaisesRegex(ValueError, "--binary"):
                 CLIENTS.split_cli(runtime / "airk.exe")
             with self.assertRaisesRegex(ValueError, "--airkctl"):
-                CLIENTS.split_cli(runtime / "airk.exe", runtime / "LICENSE")
+                CLIENTS.split_cli(runtime / "airksvc.exe", runtime / "LICENSE")
             # A pre-split payload has no separate CLI and accepts none.
             single = Path(temporary) / "single"
             single.mkdir()
@@ -266,12 +266,13 @@ class ServiceClientTests(unittest.TestCase):
                                        "airk_sha256": metadata["airk_sha256"]})
             manifest = json.loads((payload / "airk-install.json").read_text(encoding="utf-8"))
             self.assertEqual(set(manifest), {"schema", "version", "os", "arch", "files"})
-            self.assertEqual(sorted(manifest["files"]), ["LICENSE", "airk-runtime.json", "airk.exe", "airk.exe",
+            self.assertEqual(sorted(manifest["files"]), ["LICENSE", "airk-runtime.json", "airk.exe", "airksvc.exe",
                                                          "notices/fixture-provenance.json", "notices/fixture.txt"])
             self.assertFalse((payload / "airk-build.json").exists())
             for name, expected in manifest["files"].items():
                 self.assertEqual(CLIENTS.file_sha256(payload / name), expected, name)
-            self.assertEqual((payload / "airk.exe").read_bytes(), (runtime / "airk.exe").read_bytes())
+            for image in ("airksvc.exe", "airk.exe"):
+                self.assertEqual((payload / image).read_bytes(), (runtime / image).read_bytes())
             # A changed pair file is refused before anything is staged.
             (runtime / "LICENSE").write_bytes(b"changed")
             with self.assertRaisesRegex(ValueError, "sealed inventory"):
@@ -330,12 +331,12 @@ class ServiceClientTests(unittest.TestCase):
                     value = {}
                 else:
                     self.assertEqual(args[:2], ("runtime", "inspect"))
-                    value = {"control_dir": str(fixture.control), "executable": str(installed / "airk.exe")}
+                    value = {"control_dir": str(fixture.control), "executable": str(installed / "airksvc.exe")}
                 return subprocess.CompletedProcess(args, 0, json.dumps(value), "")
             try:
                 with patch.object(fixture, "service_run", side_effect=native), patch.object(fixture, "rpc", return_value={
                     "status":"health","observation":{"runtime_sha256":identity,
-                        "executable_sha256":CLIENTS.file_sha256(runtime / "airk.exe")}}), \
+                        "executable_sha256":CLIENTS.file_sha256(runtime / "airksvc.exe")}}), \
                      patch.object(CLIENTS.subprocess, "Popen") as spawned:
                     fixture.start()
                 spawned.assert_not_called()
@@ -419,13 +420,13 @@ class ServiceClientTests(unittest.TestCase):
             owner = root / "owner"
             owner.mkdir()
             with self.assertRaisesRegex(ValueError, "--airkctl"):
-                CLIENTS.Fixture(runtime, owner, cli=runtime / "airk.exe")
+                CLIENTS.Fixture(runtime, owner, cli=runtime / "airksvc.exe")
             self.assertFalse((owner / "service.stderr").exists())
             fixture = CLIENTS.Fixture(runtime, owner, cli=runtime / "airk.exe")
             try:
-                self.assertEqual((fixture.binary, fixture.cli), (runtime / "airk.exe", runtime / "airk.exe"))
+                self.assertEqual((fixture.binary, fixture.cli), (runtime / "airksvc.exe", runtime / "airk.exe"))
                 self.assertTrue(fixture.single_image and fixture.managed_installation)
-                service, cli = str(runtime / "airk.exe"), str(runtime / "airk.exe")
+                service, cli = str(runtime / "airksvc.exe"), str(runtime / "airk.exe")
                 self.assertEqual(fixture.user_command("search", "x"), [cli, "search", "x"])
                 self.assertEqual(fixture.service_command("runtime", "inspect"),
                                  [service, "__airk_role", "setup-interim", "runtime", "inspect"])
@@ -447,7 +448,7 @@ class ServiceClientTests(unittest.TestCase):
                             value = {}
                         elif operation == ["runtime", "inspect"]:
                             value = {"control_dir": str(fixture.control),
-                                     "executable": str(fixture.install / "runtimes" / state["identity"] / "airk.exe")}
+                                     "executable": str(fixture.install / "runtimes" / state["identity"] / "airksvc.exe")}
                         else:
                             self.assertEqual(operation, ["runtime", "activate"])
                             value = {}
@@ -457,14 +458,14 @@ class ServiceClientTests(unittest.TestCase):
                         self.assertEqual(json.loads(kwargs["input"]), "health")
                         value = {"status": "health", "observation": {
                             "instance": "a" * 32, "runtime_sha256": state["identity"],
-                            "executable_sha256": CLIENTS.file_sha256(runtime / "airk.exe")}}
+                            "executable_sha256": CLIENTS.file_sha256(runtime / "airksvc.exe")}}
                     return subprocess.CompletedProcess(command, 0, json.dumps(value), "")
                 with patch.object(CLIENTS.subprocess, "run", side_effect=native), \
                      patch.object(CLIENTS.subprocess, "Popen") as process:
                     fixture.start()
                 process.assert_not_called()
                 self.assertEqual([call[0] for call in calls], [service, service, service, cli])
-                self.assertEqual(fixture.binary, fixture.install / "runtimes" / state["identity"] / "airk.exe")
+                self.assertEqual(fixture.binary, fixture.install / "runtimes" / state["identity"] / "airksvc.exe")
                 self.assertEqual(fixture.cli, runtime / "airk.exe")
             finally:
                 fixture.log.close()

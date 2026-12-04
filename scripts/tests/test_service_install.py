@@ -119,7 +119,11 @@ class ServiceInstallCheckTests(unittest.TestCase):
             with self.subTest(os=operating_system), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 payload, installed = root / "source", root / "installed"
-                main, cli = smoke.runtime_builder().split_images(operating_system)
+                main, cli = {
+                    "windows": ("airksvc.exe", "airk.exe"),
+                    "linux": ("airksvc", "airk"),
+                    "macos": ("AIRK.app/Contents/MacOS/airksvc", "AIRK.app/Contents/MacOS/airk"),
+                }[operating_system]
                 for name in (main, cli):
                     image = payload / name
                     image.parent.mkdir(parents=True, exist_ok=True)
@@ -165,8 +169,11 @@ class ServiceInstallCheckTests(unittest.TestCase):
                 (control / "http-1").mkdir(mode=0o700)
                 native_transport = smoke.load_fixture("test_install_native_setup", "http_fixture.py")
                 (source / "sentinel.txt").write_bytes(b"Original source proof\n")
-                main = install / "airk"; main.write_bytes(b"fictional image")
+                main = install / ("airksvc" if split else "airk")
+                main.write_bytes(b"fictional service image")
                 cli = install / "airk" if split else None
+                if cli is not None:
+                    cli.write_bytes(b"fictional CLI image")
                 images = []
                 selected = {"namespace":"a" * 32, "expected_catalog_revision":4, "index_id":"idx_original"}
                 project = {"binding":"b" * 64,"root":str(source),"data_root":str(root / "data"),"collection":"fixture"}

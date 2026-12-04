@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Controls for the Compact FP32 dense projections at the stock FP16 attention boundaries."""
+import importlib.util
 from pathlib import Path
 import runpy
 import unittest
 
+if importlib.util.find_spec('onnx') is None:
+    raise unittest.SkipTest('ONNX is required for projection graph controls')
 import onnx
 
 OWNER = runpy.run_path(str(Path(__file__).resolve().parents[1] / "arbiter-fp16-execution" / "stage_compact_full_projection.py"))

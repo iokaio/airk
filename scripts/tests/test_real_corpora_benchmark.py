@@ -754,10 +754,10 @@ for line in sys.stdin:
             fixture = Path(__file__).parents[2] / 'fixtures/split/receipts/build_receipt_2.json'
             build = json.loads(fixture.read_bytes())['base']
             pair = build['runtime']
-            pair.update(version='1.8.207', os='windows', arch='x86_64')
+            pair.update(schema=4, version='1.8.207', os='windows', arch='x86_64')
             build['profile'] = 'release'
             build['static_ort']['target'] = 'x86_64-pc-windows-msvc'
-            for name, key in (('airk.exe','airk_sha256'), ('airk.exe','airkctl_sha256')):
+            for name, key in (('airksvc.exe','airk_sha256'), ('airk.exe','airkctl_sha256')):
                 image = root / name
                 image.write_bytes(('independent inert fixture ' + name).encode())
                 pair[key] = BENCH.digest(image)
@@ -766,7 +766,8 @@ for line in sys.stdin:
                 (root / 'airk-runtime.json').write_text(json.dumps(pair))
                 (root / 'airk-build.json').write_text(json.dumps(build))
                 files = {path.name: BENCH.digest(path) for path in root.iterdir() if path.name != 'airk-install.json'}
-                (root / 'airk-install.json').write_text(json.dumps({'schema': 1, 'version': pair['version'], 'files': files}))
+                (root / 'airk-install.json').write_text(json.dumps({'schema': 2, 'version': pair['version'], 'os': 'windows',
+                                                                  'arch': 'x86_64', 'files': files}))
                 return BENCH.digest(root / 'airk-install.json')
             def version(command, **_):
                 return subprocess.CompletedProcess(command, 0,

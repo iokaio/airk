@@ -84,10 +84,10 @@ class CliGolden(unittest.TestCase):
         _, first = self.capture(cases, "first.json")
         _, second = self.capture(cases, "second.json")
         self.assertEqual(GOLDEN.compare(first, second), [])
-        changed = self.cases(python_case("hello", "print('airk says hi')"))
+        changed = self.cases(python_case("hello", "print('airksvc says hi')"))
         _, third = self.capture(changed, "third.json")
         self.assertTrue(GOLDEN.compare(first, third))
-        self.assertEqual(GOLDEN.compare(first, third, [("airk says", "airk says")]), [])
+        self.assertEqual(GOLDEN.compare(first, third, [("airk says", "airksvc says")]), [])
 
     def test_compare_reports_missing_and_unexpected_cases(self):
         _, first = self.capture(self.cases(python_case("a", "print(1)")), "a.json")

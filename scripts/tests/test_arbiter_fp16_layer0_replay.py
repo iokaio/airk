@@ -6,6 +6,8 @@ import importlib.util
 from pathlib import Path
 import unittest
 
+if importlib.util.find_spec('torch') is None:
+    raise unittest.SkipTest('PyTorch is required for CPU layer-zero replay controls')
 import torch
 
 

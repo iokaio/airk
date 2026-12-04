@@ -237,7 +237,7 @@ class ContainerCheckTests(unittest.TestCase):
             if mutation == "missing": tools.pop()
             if mutation == "duplicate": tools[-1] = tools[0]
             if mutation == "retired": tools.append({"name": "airk_history"})
-            if mutation == "inputs": next(t for t in tools if t["name"] == "symbols")["inputSchema"]["new_input"] = True
+            if mutation == "inputs": next(t for t in tools if t["name"] == "query_scope")["inputSchema"]["new_input"] = True
             replies = [{"id":1,"result":{"serverInfo":{"name":"airk"}}},{"id":2,"result":{"tools":tools}}]
             for i,(name,args) in enumerate(smoke.evidence_requests(scope),3):
                 value = native_body(scope,name,args)
@@ -297,7 +297,7 @@ class ContainerCheckTests(unittest.TestCase):
             elif args[0] == "exec" and args[2] in ("mkdir", "test"):
                 pass
             elif args[0] == "exec" and args[2:] == ("cat", "/usr/lib/airk/airk-runtime.json"):
-                output = json.dumps({"schema": 3 if split else 2 if modern else 1})
+                output = json.dumps({"schema": 4 if split else 2 if modern else 1})
             elif args[0] == "exec" and args[2:] == ("cat", "/data/state/control/http-1/endpoint.json"):
                 self.assertTrue(split)
                 output = json.dumps({"schema":1, "url":"http://127.0.0.1:57421/mcp",
@@ -309,11 +309,11 @@ class ContainerCheckTests(unittest.TestCase):
                 path, expected = args[-2:]
                 self.assertEqual(hashlib.sha256(json.dumps(selection_inputs[path],separators=(",",":")).encode()).hexdigest(), expected)
                 del selection_inputs[path]
-            elif args[0] == "exec" and args[2] in ("airk", "airk"):
+            elif args[0] == "exec" and args[2] in ("airk", "/usr/lib/airk/airksvc"):
                 command = args[3:]
                 if command[:2] == ("__airk_role", "setup-interim"):
                     self.assertTrue(split)
-                    self.assertEqual(args[2], "airk")
+                    self.assertEqual(args[2], "/usr/lib/airk/airksvc")
                     command = command[2:]
                 if command == ("runtime", "location"):
                     output = json.dumps({"install_dir":"/data/install","user_paths":{"state":"/data/state"}})
@@ -333,7 +333,7 @@ class ContainerCheckTests(unittest.TestCase):
                 elif command[:2] == ("runtime", "inspect"):
                     output = json.dumps({"launcher":"/data/install/airk-launcher","managed_policy":{"lifecycle":"external"},"approval":{"version":"1.8.12"}})
                 elif command == ("--version",) and modern:
-                    output = args[2] + " 1.8.12\n"
+                    output = Path(args[2]).name + " 1.8.12\n"
                 elif "--service-project" in command:
                     binding = command[command.index("--service-project")+1]
                     self.assertIn(binding, [scope["registration"]["binding"] for scope in native.scopes.values()])

@@ -16,12 +16,12 @@ SPEC.loader.exec_module(MODULE)
 
 
 class TrainedModelInputs(unittest.TestCase):
-    def test_trained_catalog_has_new_identities_and_no_false_upstream_asset_urls(self):
+    def test_current_fp16_catalog_pins_exact_assets_without_unverified_download_urls(self):
         profiles = MODULE.CATALOG["profiles"]
-        self.assertEqual([p["id"] for p in profiles], ["minilm-l6-v2-u8-v3", "minilm-l6-v2-s8-v3"])
+        self.assertEqual([p["id"] for p in profiles], ["minilm-l6-v2-fp16-v1"])
         self.assertEqual([p["manifest"]["model_sha256"] for p in profiles], [
-            "b941bf19f1f1283680f449fa6a7336bb5600bdcd5f84d10ddc5cd72218a0fd21",
-            "4278337fd0ff3c68bfb6291042cad8ab363e1d9fbc43dcb499fe91c871902474"])
+            "f3c3a4eed373650ba1e2f4d3d53437f1ecf92d4c50e5994e07e163751923ee4a"])
+        self.assertEqual([p["precision"] for p in profiles], ["float16"])
         for profile in profiles:
             self.assertTrue(all(asset["url"] is None for asset in profile["assets"]))
             self.assertIsNone(profile.get("quantization"))

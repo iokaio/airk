@@ -200,8 +200,12 @@ class ResearchNoticeContracts(unittest.TestCase):
             self.assertIn("C-UDA",text)
             self.assertIn("CC BY-SA 4.0",text)
             self.assertIn("no raw",text.lower())
-        self.assertIn("no training admission is asserted",arbiter)
-        self.assertIn("no new trained weights are asserted",arbiter)
+        cosqa = next(row for row in arbiter.splitlines() if row.startswith("| CoSQA / CoCLR |"))
+        contextbench = next(row for row in arbiter.splitlines() if row.startswith("| ContextBench |"))
+        techqa = next(row for row in arbiter.splitlines() if row.startswith("| TechQA |"))
+        self.assertIn("no trained-model or promotion pass is asserted", cosqa)
+        self.assertIn("no native admission, gradient update or neural scoring is asserted", contextbench)
+        self.assertIn("no native admission, training or neural scoring", techqa)
 
 
     def test_techqa_original_dataset_terms_and_provenance_are_not_wrapper_metadata(self):

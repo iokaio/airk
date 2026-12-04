@@ -184,7 +184,8 @@ class HelpSiteTests(unittest.TestCase):
                 'href': f"/help/topics/{fixture['topic']}.html",
                 'rows': parser.search_rows,
             }), encoding='utf-8')
-            self.run_search_observer(root / 'search.js', inputs)
+            with self.subTest(check='browser observer'):
+                self.run_search_observer(root / 'search.js', inputs)
         topic['body'] = topic['body'].replace(fixture['heading'], 'Different section')
         with self.assertRaisesRegex(ValueError, 'Published Workbench citation source differs'):
             HELP.manifest_bytes(json.dumps(release).encode(), release['productVersion'])
@@ -194,7 +195,10 @@ class HelpSiteTests(unittest.TestCase):
         pinned = root / 'artifacts/tools/node-v24.15.0-win-x64/node.exe'
         node = str(pinned) if pinned.is_file() else shutil.which('node')
         if node is None:
-            self.skipTest('Node unavailable')
+            self.skipTest('Node 24.15.0 is required for the Help browser observer')
+        version = subprocess.run([node, '--version'], capture_output=True, text=True, check=True, timeout=10)
+        if version.stdout.strip() != 'v24.15.0':
+            self.skipTest(f'Help browser observer requires Node 24.15.0, found {version.stdout.strip()}')
         observer = Path(__file__).with_name('help-site-browser.cjs')
         result = subprocess.run([node, str(observer), str(source), *map(str, arguments)],
                                 capture_output=True, text=True, timeout=15)
