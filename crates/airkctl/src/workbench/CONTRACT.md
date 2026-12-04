@@ -38,10 +38,13 @@ packet identity, intended write folder, the canonical 1A
 characters), resolved executable, adapter version, destination and effective edit mode
 in the receipt. Pin the turn kind and history mode, including the approved
 vendor session ID on resume. Revalidate that binding before vendor dispatch. The admission owner supplies
-the approved 1B request, captured and current 1A observations, and the exact
-qualified origins from the native reads. Compare the whole submitted request
-to the approved preview and validate its canonical attachment, digest, scope,
-origins, destination and working folder before reserving the turn. Standalone
+the approved 1B request, the captured and current 1A publication bindings,
+and the exact qualified origins from the native reads. The host compares both
+bindings during prepared admission, including the scope observation and the
+publication vector for every selected index. A difference invalidates the
+preview and refuses with `workbench_publication_changed`. Compare the whole
+submitted request to the approved preview and validate its canonical attachment,
+digest, scope, origins, destination and working folder before reserving the turn. Standalone
 open requires a verified owner handoff to supply that context.
 Fresh vendor history is the default. A resume requires the exact adapter
 and vendor session binding, eligible history, and a visible choice before Send.

@@ -1105,6 +1105,7 @@ impl Chat {
             draft: self.draft.clone(),
             viewed_revision: self.draft.revision,
             captured_scope: captured_scope.clone(),
+            preview_binding: None,
             adapter_id: self.adapter.clone(),
             working_directory: self.working_directory.clone(),
             history: History::Fresh,
@@ -1119,6 +1120,7 @@ impl Chat {
             result,
             binding,
             billing,
+            ..
         } = self.exchange(request)?
         else {
             return Err(owner_lost());
@@ -1192,6 +1194,8 @@ impl Chat {
                 click_id: click,
                 packet_id: packet,
                 current_scope: Box::new(current.scope),
+                preview_binding: None,
+                current_binding: None,
             }));
         if !matches!(self.exchange(claim)?, Outcome::WorkbenchAdmissionHeld {}) {
             return Err(owner_lost());

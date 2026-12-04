@@ -1104,10 +1104,12 @@ impl<'a> Host<'a> {
             input.permission_revision.as_deref(),
             false,
         )?;
+        let preview_binding = input.preview_binding.clone();
         let result = self.previews.prepare(input, &binding, owner)?;
         outcome(WorkbenchOwnerOutcome::TurnPrepared {
             result: Box::new(result),
             binding: Box::new(binding),
+            preview_binding,
             billing: WorkbenchBilling::Unknown,
         })
     }
@@ -1146,14 +1148,27 @@ impl<'a> Host<'a> {
                 click_id,
                 packet_id,
                 current_scope,
+                preview_binding,
+                current_binding,
             } => {
+                let current_binding = current_binding
+                    .as_deref()
+                    .filter(|binding| binding.scope == *current_scope);
                 let claim = self.previews.claim(
                     self.owner_id,
                     conversation_id,
                     click_id,
                     packet_id,
-                    *current_scope,
-                )?;
+                    preview_binding.as_deref(),
+                    current_binding,
+                );
+                if matches!(
+                    claim,
+                    Err(airk_core::workbench_admission::PUBLICATION_CHANGED)
+                ) {
+                    self.previews.remove(conversation_id);
+                }
+                let claim = claim?;
                 let recording_claim = self.recorder().and_then(|_| recording::prepared(&claim));
                 self.claims.hold(
                     claim,

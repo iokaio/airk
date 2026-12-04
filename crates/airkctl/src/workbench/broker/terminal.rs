@@ -166,6 +166,7 @@ impl TerminalWorkbenchOwner {
             generation: self.generation,
             scope: self.scope.as_ref(),
             root: Some(&self.root),
+            request: None,
         };
         self.broker.request(
             &authority,

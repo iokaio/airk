@@ -352,6 +352,11 @@ export type ManualScope = "project" | "user";
 
 export type MemberAvailability = "report" | "require";
 
+export type MemberPublication = {
+    index_id: IndexId;
+    publication?: RevisionEnvelope | null;
+};
+
 export type NativeAdminChunk = {
     data: Array<number>;
     done: boolean;
@@ -493,6 +498,16 @@ export type ProjectDispositionRequest = {
 
 export type PublicationMemberRef = {
     member: number;
+};
+
+/**
+ * An interval of independent member observations, never an atomic global head.
+ */
+export type PublicationVector = {
+    authority: Sha256Digest;
+    members: Array<MemberPublication>;
+    observed_from_unix_ms: number;
+    observed_to_unix_ms: number;
 };
 
 export type QualifiedOrigin = {
@@ -1031,8 +1046,10 @@ export type WorkbenchAdmissionControl = {
     prepared: {
         click_id: Incarnation;
         conversation_id: Incarnation;
+        current_binding?: WorkbenchPublicationBinding | null;
         current_scope: SelectedScopeObservation;
         packet_id: Incarnation;
+        preview_binding?: WorkbenchPublicationBinding | null;
     };
 } | {
     scope_changed: {
@@ -1291,6 +1308,7 @@ export type WorkbenchOwnerOutcome = {
 } | {
     billing: WorkbenchBilling;
     binding: WorkbenchAdmissionBinding;
+    preview_binding?: WorkbenchPublicationBinding | null;
     result: TurnResult;
     status: "turn_prepared";
 } | {
@@ -1450,9 +1468,18 @@ export type WorkbenchPrepareTurn = {
     edit_mode: EditMode;
     history: History;
     permission_revision?: string | null;
+    preview_binding?: WorkbenchPublicationBinding | null;
     turn_kind: TurnKind;
     viewed_revision: Incarnation;
     working_directory: string;
+};
+
+/**
+ * The whole selection and member publications observed for a Workbench preview.
+ */
+export type WorkbenchPublicationBinding = {
+    publication_vector: PublicationVector;
+    scope: SelectedScopeObservation;
 };
 
 export type WorkbenchRecordingAddress = {

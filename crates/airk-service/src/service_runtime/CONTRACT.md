@@ -271,6 +271,19 @@ Tests: `connection_setup_contract_tests::begin_side_catalog_admission_pending_is
 catalog-control `catalog_admission::tests::begin_side_transients_are_typed_and_delivery_still_refuses`
 and `worker_start_during_a_census_fence_is_admission_pending`.
 
+## Browser Workbench Send admission
+
+The browser helper relay retains the ready packet and its complete
+publication binding under the project grant used for Preview. Confirm
+observes every selected member again through that live grant before asking
+the native host to hold admission. It uses the canonical combined file
+listing with one result per index so the observation remains scoped to
+admitted paths. The grant nonce stays fixed across observations because it
+contributes to publication authority. The native host compares both
+bindings before the relay sends the original packet. A missing or changed
+publication refuses with `workbench_publication_changed`.
+[Native Workbench admission](../../../airkctl/src/contract/CONTRACT.md#workbench-lifecycle)
+
 ## Corpus status and diagnostics (Workbench decision 38)
 
 For Status and Diagnostics, the admitted project and index selection must

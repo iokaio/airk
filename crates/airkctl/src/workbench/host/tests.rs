@@ -1749,6 +1749,14 @@ pub(super) fn fixture_permission(
     Ok(policy.review(query.draft, &supported))
 }
 
+fn publication_binding(scope: &Value, origin: &QualifiedOrigin) -> Value {
+    json!({"scope":scope,"publication_vector":{
+        "authority":Sha256Digest::from_bytes([0x61; 32]),
+        "observed_from_unix_ms":100,"observed_to_unix_ms":110,
+        "members":[{"index_id":origin.index_id,"publication":origin.publication}]
+    }})
+}
+
 fn composed_draft(root: &Path) -> Value {
     let (scope, origin, _) = snapshot("fixture prompt", FIXTURE_ROUTE);
     json!({"prepare_turn":{
@@ -1762,16 +1770,21 @@ fn composed_draft(root: &Path) -> Value {
             }],
         },
         "viewed_revision":identity(89),"captured_scope":scope,"adapter_id":"claude",
+        "preview_binding":publication_binding(&json!(scope), &origin),
         "working_directory":root,"history":{"kind":"fresh"},"turn_kind":"work",
         "edit_mode":"ask_before_editing",
     }})
 }
 
 fn prepared_claim(preview: &Value, scope: &Value) -> Value {
+    let mut current = preview["preview_binding"].clone();
+    current["scope"] = scope.clone();
+    current["publication_vector"]["observed_from_unix_ms"] = json!(200);
+    current["publication_vector"]["observed_to_unix_ms"] = json!(210);
     json!({"workbench_admission_claim":{"prepared":{
         "conversation_id":identity(1),"click_id":identity(2),
         "packet_id":preview["result"]["outcome"]["request"]["packet_id"],
-        "current_scope":scope,
+        "current_scope":scope,"preview_binding":preview["preview_binding"],"current_binding":current,
     }}})
 }
 
@@ -2038,7 +2051,10 @@ fn scope_owner_subprocess() -> anyhow::Result<()> {
             .unwrap_or_else(|| scratch.path().to_owned()),
     );
     host.permission_reader = if std::env::var_os("AIRK_TEST_UI_PARITY_PERMISSIONS").is_some() {
-        let root = graphical_root.as_ref().ok_or_else(|| anyhow::anyhow!("a graphical fixture needs its isolated service"))?.canonicalize()?;
+        let root = graphical_root
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("a graphical fixture needs its isolated service"))?
+            .canonicalize()?;
         anyhow::ensure!(
             root.starts_with(std::env::temp_dir().canonicalize()?) && root.ends_with("i4/state"),
             "graphical permission reader requires the disposable I4 service"
@@ -2100,7 +2116,9 @@ fn scope_owner_subprocess() -> anyhow::Result<()> {
         if std::env::var_os("AIRK_TEST_UI_EDITOR_RECORDING").is_some() {
             use crate::workbench::broker::recording_fixture::PinnedFixture;
             use anyhow::{Context, ensure};
-            let root = graphical_root.as_deref().context("missing editor fixture state")?;
+            let root = graphical_root
+                .as_deref()
+                .context("missing editor fixture state")?;
             let fixture = PinnedFixture::admit(root)?;
             let peer = matched_pipe_peer(
                 pipe_server(&std::io::stdin()),
@@ -2117,7 +2135,9 @@ fn scope_owner_subprocess() -> anyhow::Result<()> {
                 .map(Some)
                 .ok_or(RecordingRefusal::RecordingPeerUnverified);
             ensure!(
-                serve(std::io::stdin(), std::io::stderr(), &mut host, || !owner.exited()) == 0,
+                serve(std::io::stdin(), std::io::stderr(), &mut host, || !owner
+                    .exited())
+                    == 0,
                 "installed editor recording owner failed"
             );
             return Ok(());
@@ -2351,6 +2371,8 @@ fn assert_preview_and_send(kind: OwnerKind, wire_kind: &str, selection_owner: &s
     hello(&mut host, wire_kind);
     let mut draft = composed_draft(root.path());
     draft["prepare_turn"]["captured_scope"]["selection"]["owner"] = json!(selection_owner);
+    draft["prepare_turn"]["preview_binding"]["scope"] =
+        draft["prepare_turn"]["captured_scope"].clone();
     let scope = &draft["prepare_turn"]["captured_scope"];
     let preview = request(&mut host, 9, draft.clone()).unwrap();
     assert_eq!(preview["status"], "turn_prepared");
@@ -2447,7 +2469,7 @@ fn blocked_prepare_and_scope_change_discard_old_previews_without_a_launch() {
     changed_scope["selection"]["catalog_revision"] = json!(2);
     assert_eq!(
         request(&mut host, 10, prepared_claim(&first, &changed_scope)).unwrap()["code"],
-        BINDING_MISMATCH
+        "workbench_publication_changed"
     );
     let mut stale = draft.clone();
     stale["prepare_turn"]["viewed_revision"] = json!(identity(92));
@@ -2483,6 +2505,49 @@ fn blocked_prepare_and_scope_change_discard_old_previews_without_a_launch() {
         BINDING_MISMATCH
     );
     assert!(host.turns.is_empty() && replacement.turns.is_empty());
+}
+
+#[test]
+fn native_admission_refuses_a_changed_member_without_dispatch() {
+    use airk_core::{evidence::RevisionEnvelope, identity::RevisionToken};
+
+    let root = tempfile::tempdir().unwrap();
+    let mut host = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();
+    host.permission_reader = fixture_permission;
+    host.preview_adapter = PreviewAdapter {
+        binding: fixture_preview_binding,
+        launch: |_| panic!("publication-only change invoked the launcher"),
+    };
+    hello(&mut host, "vscode_panel");
+
+    let draft = composed_draft(root.path());
+    let scope = &draft["prepare_turn"]["captured_scope"];
+    let preview = request(&mut host, 9, draft.clone()).unwrap();
+    assert_eq!(preview["result"]["outcome"]["status"], "ready");
+    let (_, origin, _) = snapshot("fixture prompt", FIXTURE_ROUTE);
+    let original = origin.publication;
+    let published = RevisionEnvelope::new(
+        original.collection.clone(),
+        RevisionToken {
+            incarnation: original.incarnation,
+            generation: original.generation + 1,
+            revision: Sha256Digest::from_bytes([0x82; 32]),
+        },
+    );
+    let mut claim = prepared_claim(&preview, scope);
+    claim["workbench_admission_claim"]["prepared"]["current_binding"]["publication_vector"]["members"]
+        [0]["publication"] = json!(published);
+    assert_eq!(
+        request(&mut host, 10, claim).unwrap()["code"],
+        "workbench_publication_changed"
+    );
+    let mut send = start_body(2);
+    send["send"]["packet"] = preview["result"]["outcome"]["request"].clone();
+    assert_eq!(
+        request(&mut host, 11, send).unwrap()["code"],
+        BINDING_MISMATCH
+    );
+    assert!(host.turns.is_empty());
 }
 
 #[test]
@@ -2611,6 +2676,7 @@ fn prepared_full_without_acknowledgement_refuses_browser_editor_and_console_befo
             let mut draft = composed_draft(root.path());
             let body = &mut draft["prepare_turn"];
             body["captured_scope"]["selection"]["owner"] = json!(selection);
+            body["preview_binding"]["scope"] = body["captured_scope"].clone();
             body["edit_mode"] = json!("full_access");
             body["permission_revision"] = json!(store.document("").revision);
             if resume {

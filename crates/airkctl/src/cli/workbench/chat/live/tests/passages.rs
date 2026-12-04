@@ -270,6 +270,7 @@ fn confirmed_send(chat: &mut Chat, cx: &mut Context, head: &Mutex<Change>, chang
                     effective_edit_mode: input.edit_mode,
                     permission_revision: input.permission_revision,
                 }),
+                preview_binding: input.preview_binding,
                 billing: WorkbenchBilling::Unknown,
             }
         }

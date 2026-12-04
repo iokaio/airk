@@ -100,7 +100,7 @@ impl Session {
                     Request::ProjectDisposition { project, request } => {
                         shared.project_disposition(&snapshot, service.as_deref(), project, request)
                     }
-                    request => shared.workbench(&snapshot, request),
+                    request => shared.workbench(&snapshot, service.as_deref(), request),
                 };
                 let _ = sender.send(Event::WorkbenchFinished(Box::new(WorkbenchOwnerReply {
                     id,
@@ -208,9 +208,12 @@ impl Shared {
     fn workbench(
         &self,
         snapshot: &Snapshot,
+        service: Option<&dyn super::Service>,
         request: Request,
     ) -> crate::contract::workbench_owner::WorkbenchOwnerOutcome {
-        let (Some(window), Some(instance)) = (&snapshot.window, snapshot.instance) else {
+        let (Some(window), Some(instance), Some(service)) =
+            (&snapshot.window, snapshot.instance, service)
+        else {
             return refused("workbench_owner_unverified");
         };
         let Ok(_mutation) = self.scope_mutation.try_lock() else {
@@ -239,6 +242,7 @@ impl Shared {
             generation: snapshot.scope_generation,
             scope: scope.as_ref(),
             root: self.explicit_root.as_deref(),
+            request: Some(&|method| service.request(method, instance)),
         };
         let outcome = broker.request(
             &authority,

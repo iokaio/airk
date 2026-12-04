@@ -130,7 +130,7 @@ impl Browser {
         .await?
     }
 
-    async fn start_turn(
+    async fn preview_turn(
         &self,
         selection: &WindowScopeSelection,
         scope: &Value,
@@ -151,6 +151,19 @@ impl Browser {
             preview["binding"]["intended_write_folder"],
             json!(folder.canonicalize()?)
         );
+        Ok(preview)
+    }
+
+    async fn start_turn(
+        &self,
+        selection: &WindowScopeSelection,
+        scope: &Value,
+        folder: &Path,
+        conversation: Incarnation,
+    ) -> Result<Value> {
+        let preview = self
+            .preview_turn(selection, scope, folder, conversation)
+            .await?;
         let address = json!({
             "owner_generation":preview["owner_generation"], "conversation_id":conversation, "click_id":preview["click_id"]
         });
@@ -195,6 +208,37 @@ fn editor_scope(
     Ok(scope)
 }
 
+fn editor_preview(
+    session: &mut AgentParitySession,
+    scope: &Value,
+    folder: &Path,
+    conversation: Incarnation,
+) -> Result<Value> {
+    let mut draft = prepare(conversation, scope, folder);
+    draft["captured_scope"] = scope.clone();
+    let preview = session.call(json!({"prepare_turn":draft}))?;
+    assert_eq!(preview["status"], "turn_prepared", "{preview}");
+    assert_eq!(preview["result"]["outcome"]["status"], "ready", "{preview}");
+    assert_eq!(
+        preview["binding"]["intended_write_folder"],
+        json!(folder.canonicalize()?)
+    );
+    Ok(preview)
+}
+
+fn editor_claim(
+    preview: &Value,
+    scope: &Value,
+    conversation: Incarnation,
+    click: Incarnation,
+) -> Value {
+    json!({"workbench_admission_claim":{"prepared":{
+        "conversation_id":conversation,"click_id":click,"current_scope":scope,
+        "packet_id":preview["result"]["outcome"]["request"]["packet_id"],
+        "preview_binding":preview["preview_binding"],
+    }}})
+}
+
 fn editor_start(
     session: &mut AgentParitySession,
     scope: &Value,
@@ -202,25 +246,20 @@ fn editor_start(
     conversation: Incarnation,
     click: Incarnation,
 ) -> Result<()> {
-    let mut draft = prepare(conversation, scope, folder);
-    draft["captured_scope"] = scope.clone();
-    let preview = session.call(json!({"prepare_turn":draft}))?;
+    let preview = editor_preview(session, scope, folder, conversation)?;
     let packet = &preview["result"]["outcome"]["request"];
-    assert_eq!(preview["status"], "turn_prepared", "{preview}");
-    assert_eq!(preview["result"]["outcome"]["status"], "ready", "{preview}");
-    assert_eq!(
-        preview["binding"]["intended_write_folder"],
-        json!(folder.canonicalize()?)
-    );
-    let claim = session.call(json!({"workbench_admission_claim":{"prepared":{
-        "conversation_id":conversation,"click_id":click,"packet_id":packet["packet_id"],"current_scope":scope
-    }}}))?;
+    let claim = session.call(editor_claim(&preview, scope, conversation, click))?;
     assert_eq!(claim["status"], "workbench_admission_held", "{claim}");
     let sent = session.call(json!({"send":{
         "conversation_id":conversation,"click_id":click,"packet":packet,"adapter_id":"claude",
         "history":{"kind":"fresh"},"turn_kind":"work","edit_mode":"ask_before_editing","allow_subagents":false
     }}))?;
     assert_eq!(sent["status"], "turn", "{sent}");
+    assert_eq!(sent["turn"]["receipt"]["packet_id"], packet["packet_id"]);
+    assert_eq!(
+        sent["turn"]["receipt"]["packet_sha256"],
+        packet["packet_sha256"]
+    );
     Ok(())
 }
 
@@ -385,6 +424,83 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
     );
     editor.call(json!({"stop":first_address}))?;
     editor.call(json!({"stop":{"conversation_id":id(36),"click_id":id(37)}}))?;
+    let scope = editor_scope(&mut editor, &wide)?;
+    let arguments = json!({"index_ids":wide.index_ids,"project_ids":wide.project_ids,
+        "limit_per_index":2,"max_bytes":8192,"verification":"off","member_availability":"report"});
+    let before = workbench_session(&mut editor, "airk_list_files", &arguments)?;
+    let browser_preview = browser
+        .preview_turn(&wide, &browser_scope, &first_folder, id(38))
+        .await?;
+    let editor_preview = editor_preview(&mut editor, &scope, &first_folder, id(39))?;
+
+    let path = second_folder.join("policy.md");
+    let original = std::fs::read(&path)?;
+    let mut changed = original.clone();
+    changed.extend_from_slice(b"\nNew member publication for the Send fence.\n");
+    let project_binding = f.registrations[2].binding;
+    let response = airk_cli::service_runtime::request(
+        &f.control,
+        airk_core::service::ControlMethod::Pause {
+            project: project_binding,
+            paused: false,
+        },
+    )
+    .await?;
+    ensure!(
+        matches!(response, airk_core::service::ControlResponse::Registered { project } if !project.paused),
+        "fixture index was not resumed"
+    );
+    std::fs::write(&path, changed)?;
+    let published = super::management_evidence::publish_job(
+        &f,
+        2,
+        airk_core::service::JobKind::Index,
+        [83; 16],
+    )
+    .await;
+    std::fs::write(&path, original)?;
+    published?;
+
+    let after = workbench_session(&mut editor, "airk_list_files", &arguments)?;
+    assert_eq!(after["selection"], before["selection"]);
+    let before_members = before["publication_vector"]["members"]
+        .as_array()
+        .context("missing preview members")?;
+    let after_members = after["publication_vector"]["members"]
+        .as_array()
+        .context("missing refreshed members")?;
+    assert_eq!(before_members.len(), 2);
+    assert_eq!(after_members.len(), 2);
+    for (previous, current) in before_members.iter().zip(after_members) {
+        assert_eq!(previous["index_id"], current["index_id"]);
+        if current["index_id"] == json!(indexes[1]) {
+            assert_ne!(
+                previous["publication"]["token"],
+                current["publication"]["token"]
+            );
+        } else {
+            assert_eq!(previous, current);
+        }
+    }
+
+    let click = &browser_preview["click_id"];
+    let (status, refused) = browser
+        .call(
+            "workbench.admission.claim",
+            json!({"conversation_id":id(38),"click_id":click}),
+        )
+        .await?;
+    assert!(status >= 400, "{refused}");
+    assert_eq!(refused["error"]["code"], "workbench_publication_changed");
+    let (_, missing) = browser.call("workbench.turn.read", json!({
+        "owner_generation":browser_preview["owner_generation"],"conversation_id":id(38),"click_id":click,
+    })).await?;
+    assert_eq!(missing["error"]["code"], "workbench_turn_not_found");
+
+    let refused = editor.call(editor_claim(&editor_preview, &scope, id(39), id(40)))?;
+    assert_eq!(refused["code"], "workbench_publication_changed");
+    let unknown = editor.call(json!({"read":{"conversation_id":id(39),"click_id":id(40)}}))?;
+    assert_eq!(unknown["code"], "workbench_turn_not_found");
     editor.call(json!({"close_owner":{}}))?;
     f.assert_sources_unchanged()
 }
@@ -691,8 +807,9 @@ fn installed_editor_records_the_live_window_and_refuses_foreign_peers() -> Resul
             loop {
                 let trail = workbench_session(&mut editor, "trail_query", &query)?;
                 let page = &trail["result"];
-                let rows = page["events"].as_array()
-                    .with_context(|| format!("recorded editor result missing its events: {trail}"))?;
+                let rows = page["events"].as_array().with_context(|| {
+                    format!("recorded editor result missing its events: {trail}")
+                })?;
                 let kinds: Vec<_> = rows
                     .iter()
                     .map(|row| {

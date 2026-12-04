@@ -2,6 +2,7 @@
 //! Workbench lifecycle protocol carried only by the private native owner.
 use super::workbench_admission::{
     EditMode, History, TurnKind, WorkbenchAdmissionBinding, WorkbenchAdmissionControl,
+    WorkbenchPublicationBinding,
 };
 use crate::{
     agent_assist::settings::workbench_permissions::{
@@ -106,6 +107,8 @@ pub struct WorkbenchPrepareTurn {
     pub draft: TurnDraft,
     pub viewed_revision: Incarnation,
     pub captured_scope: SelectedScopeObservation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_binding: Option<Box<WorkbenchPublicationBinding>>,
     pub adapter_id: String,
     pub working_directory: String,
     pub history: History,
@@ -323,6 +326,8 @@ pub enum WorkbenchOwnerOutcome {
     TurnPrepared {
         result: Box<TurnResult>,
         binding: Box<WorkbenchAdmissionBinding>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview_binding: Option<Box<WorkbenchPublicationBinding>>,
         billing: WorkbenchBilling,
     },
     WorkbenchAdmissionHeld {},

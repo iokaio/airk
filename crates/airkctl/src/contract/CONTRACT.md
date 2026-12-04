@@ -215,8 +215,8 @@ a JSON null when no value is known.
 | `hello {protocol,owner_kind}` | First frame only. Version 1 binds `vscode_panel` or `terminal_console` to the verified I2 launcher and returns `hello {protocol,owner_id,lease_ms}`. `terminal_console` requires the live console proof below. The native stdio channel refuses `browser_page`. `lease_ms` is 30,000. |
 | `renew_owner {}` | `owner_renewed {lease_ms}` for the original live panel or terminal owner before expiry. Browser page renewal uses the versioned I3 page route. Invalid native or per-view binding, expiry and explicit closure have separate refusals below. |
 | `capabilities {}` | `capabilities {clients}`. Read the native client picker roster with current route availability, edit modes and billing disclosure. This read starts no adapter. |
-| `prepare_turn {conversation_id,draft,viewed_revision,captured_scope,adapter_id,working_directory,history,turn_kind,edit_mode}` | `turn_prepared {result,binding,billing}`. Run Core preparation for the native captured scope and resolve the approved adapter binding. This operation starts no adapter and grants no Send authority. |
-| `workbench_admission_claim {prepared:{conversation_id,click_id,packet_id,current_scope}}` | `workbench_admission_held {}`. Confirm the exact retained ready preview and the current selection on this owner channel. The host uses the same one-use admission ledger as native transfer. |
+| `prepare_turn {conversation_id,draft,viewed_revision,captured_scope,adapter_id,working_directory,history,turn_kind,edit_mode}` | `turn_prepared {result,binding,preview_binding,billing}`. Bind Core preparation to a native observation of the entire selection and resolve the approved adapter binding. The issuing native relay supplies `preview_binding` on the private host request. This operation starts no adapter and grants no Send authority. |
+| `workbench_admission_claim {prepared:{conversation_id,click_id,packet_id,current_scope,preview_binding,current_binding}}` | `workbench_admission_held {}`. Confirm the exact retained ready preview against a fresh observation of the entire selection. The issuing native relay supplies `current_binding` on the private host request. The host uses the same one-use admission ledger as native transfer. |
 | `workbench_admission_claim {transfer:{claim,expires_at_ms}}` | The authenticated native launcher supplies `airk.workbench.admission-claim/1` for this owner. Reply `workbench_admission_held {}`. This private method is outside `SessionMethod`. |
 | `workbench_admission_claim {scope_changed:{owner_generation,conversation_id}}` | The native issuer revokes pending claims for the conversation. Reply `workbench_admission_revoked {}`. |
 | `send {conversation_id,click_id,packet,adapter_id,history,turn_kind,edit_mode,allow_subagents}` | `turn {turn}`. `packet` is the complete frozen 1B request. `history` is `{kind:"fresh"}` or `{kind:"resume",vendor_session_id}`. `turn_kind` is `work` or `read_only`. `edit_mode` is `automatic`, `ask_before_editing`, or `read_only`. Propose Options and Help use `read_only` with child admission off. |
@@ -324,7 +324,11 @@ the chosen adapter and mode, canonicalizes its configured executable and
 requested working directory, and requires the draft destination to match
 that configured route. It assigns a fresh packet ID and calls Core
 `freeze_turn`. Its reply carries the complete Core `TurnResult`, the
-native `WorkbenchAdmissionBinding` and `billing`. The binding provides
+native `WorkbenchAdmissionBinding`, `preview_binding` and `billing`.
+The publication binding includes the complete selected-scope observation and
+publication vector, including every selected index and its member publication.
+The native owner verifies every included source origin against that vector.
+The route binding provides
 the resolved executable, working directory, intended write folder and the
 route shown before confirmation. Read-only has an explicit null intended
 write folder. Core's blocked outcome has no packet. Prepare neither
@@ -346,15 +350,21 @@ claiming or sending under the new selection. The existing
 
 After the person confirms the displayed binding and preview, send
 `workbench_admission_claim.prepared` with its `packet_id`, the new human
-`click_id` and the current window scope. The host requires the exact
-ready preview for that conversation and the exact captured scope. It
-constructs the private 1C claim from the retained packet and binding,
-reserves that click for this owner and consumes the preview on success.
-The resulting claim is covered by the same admission guard, including
-the earlier of five seconds and the owner lease, one-use consumption
-and no replacement-host replay. An absent or superseded preview, or
-changed scope, yields `workbench_packet_binding_mismatch`. Direct native
-claim transfer continues to use the existing 1C protocol.
+`click_id` and the retained `preview_binding`. The native window broker
+reads the current vector through the live W4 grant. The browser service
+reads through the admitted project selection. The private host requires the
+exact retained preview binding and compares it with the fresh observation.
+Scope, authority, index IDs and every member publication must match.
+Observation interval timestamps may advance. A missing or changed binding
+refuses with `workbench_publication_changed` before staging a claim. The
+native window broker can supply its retained preview for clients that omit
+the additive echo field. An absent or superseded packet ID yields
+`workbench_packet_binding_mismatch`.
+
+On success the host builds the private 1C claim from the retained packet and
+route, reserves the click and consumes the preview. The claim expires at the
+earlier of five seconds and the owner lease and can be consumed once by the
+original host. Direct native claim transfer uses the existing 1C protocol.
 
 Use the exact `TurnResult.outcome.request` from the ready preview in
 `send` with the disclosed adapter, history, turn kind and edit mode.

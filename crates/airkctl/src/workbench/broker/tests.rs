@@ -90,6 +90,7 @@ fn unverified_editor_fixture_refuses_recording_before_discovery() {
         generation: 2,
         scope: Some(&grant),
         root: None,
+        request: None,
     };
     let coordinates =
         prepared_authorization((id(1), id(2)), Packet::from(frozen(&grant).as_ref())).unwrap();
@@ -108,6 +109,21 @@ fn check_recording_attempt(owner: WorkbenchOwnerKind, expected_refusal: Option<w
     let packet = frozen(&grant);
     let coords = Packet::from(packet.as_ref());
     let lease = WindowLease::from_bytes([12; 32]);
+    let result = serde_json::json!({"structuredContent":{
+        "selection":scope,"partial":false,"error":null,
+        "publication_vector":{
+            "authority":scope.identity,"observed_from_unix_ms":10,"observed_to_unix_ms":20,
+            "members":[{"index_id":scope.index_ids[0],"publication":null}]
+        }
+    }});
+    let request = |method| {
+        assert!(
+            matches!(method, ControlMethod::ToolsCall { tool, .. } if tool == "airk_list_files")
+        );
+        Ok(ControlResponse::ToolResult {
+            result: result.clone(),
+        })
+    };
     let authority = WindowAuthority {
         instance: id(8),
         window_id: id(9),
@@ -116,6 +132,7 @@ fn check_recording_attempt(owner: WorkbenchOwnerKind, expected_refusal: Option<w
         generation: 2,
         scope: Some(&grant),
         root: None,
+        request: Some(&request),
     };
     let order = Arc::new(Mutex::new(Vec::new()));
     let mut broker = Broker {
@@ -128,7 +145,7 @@ fn check_recording_attempt(owner: WorkbenchOwnerKind, expected_refusal: Option<w
         id(11),
         Preview {
             packet: coords,
-            scope: scope.clone(),
+            binding: WorkbenchPublicationBinding::from_read(&result).unwrap(),
         },
     );
     broker.fixture = Some(Fixture {
@@ -176,6 +193,8 @@ fn check_recording_attempt(owner: WorkbenchOwnerKind, expected_refusal: Option<w
             click_id: id(13),
             packet_id: coords.id,
             current_scope: Box::new(scope.clone()),
+            preview_binding: None,
+            current_binding: None,
         }))
     };
     assert!(matches!(

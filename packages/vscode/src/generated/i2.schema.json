@@ -1395,6 +1395,28 @@
       ],
       "type": "string"
     },
+    "MemberPublication": {
+      "additionalProperties": false,
+      "properties": {
+        "index_id": {
+          "$ref": "#/$defs/IndexId"
+        },
+        "publication": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RevisionEnvelope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "index_id"
+      ],
+      "type": "object"
+    },
     "NativeAdminChunk": {
       "additionalProperties": false,
       "properties": {
@@ -2070,6 +2092,38 @@
       },
       "required": [
         "member"
+      ],
+      "type": "object"
+    },
+    "PublicationVector": {
+      "additionalProperties": false,
+      "description": "An interval of independent member observations, never an atomic global head.",
+      "properties": {
+        "authority": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "members": {
+          "items": {
+            "$ref": "#/$defs/MemberPublication"
+          },
+          "type": "array"
+        },
+        "observed_from_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "observed_to_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "authority",
+        "observed_from_unix_ms",
+        "observed_to_unix_ms",
+        "members"
       ],
       "type": "object"
     },
@@ -4183,11 +4237,31 @@
                 "conversation_id": {
                   "$ref": "#/$defs/Incarnation"
                 },
+                "current_binding": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/WorkbenchPublicationBinding"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "current_scope": {
                   "$ref": "#/$defs/SelectedScopeObservation"
                 },
                 "packet_id": {
                   "$ref": "#/$defs/Incarnation"
+                },
+                "preview_binding": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/WorkbenchPublicationBinding"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -5389,6 +5463,16 @@
             "binding": {
               "$ref": "#/$defs/WorkbenchAdmissionBinding"
             },
+            "preview_binding": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WorkbenchPublicationBinding"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "result": {
               "$ref": "#/$defs/TurnResult"
             },
@@ -6200,6 +6284,16 @@
             "null"
           ]
         },
+        "preview_binding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkbenchPublicationBinding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "turn_kind": {
           "$ref": "#/$defs/TurnKind"
         },
@@ -6220,6 +6314,23 @@
         "history",
         "turn_kind",
         "edit_mode"
+      ],
+      "type": "object"
+    },
+    "WorkbenchPublicationBinding": {
+      "additionalProperties": false,
+      "description": "The whole selection and member publications observed for a Workbench preview.",
+      "properties": {
+        "publication_vector": {
+          "$ref": "#/$defs/PublicationVector"
+        },
+        "scope": {
+          "$ref": "#/$defs/SelectedScopeObservation"
+        }
+      },
+      "required": [
+        "scope",
+        "publication_vector"
       ],
       "type": "object"
     },

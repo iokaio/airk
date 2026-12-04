@@ -4,12 +4,15 @@ use super::{State, local_ipc, new_instance_id, open_reads, scope_grant};
 use airk_catalog_control::catalog_admission::{IssueTicket, NativeCatalogAdmission};
 use airk_core::{
     agent_scope::CatalogListing,
-    combined_reads::{QualifiedOrigin, ResolvedSelection, SelectedScopeObservation},
+    combined_reads::{QualifiedOrigin, ResolvedSelection},
     identity::Incarnation,
     index_catalog::{PathScope, QueryProjectId},
     scoped_reads::{SelectionOwnerKind, SelectionScopeRef},
     service::{ControlResponse, WindowScopeSelection},
-    workbench_admission::{WorkbenchAdmissionBinding, WorkbenchAdmissionControl},
+    workbench_admission::{
+        PUBLICATION_CHANGED, WorkbenchAdmissionBinding, WorkbenchAdmissionControl,
+        WorkbenchPublicationBinding,
+    },
     workbench_owner::{
         WorkbenchOwnerKind, WorkbenchOwnerOutcome, WorkbenchOwnerOutputFrame,
         WorkbenchOwnerRequest, WorkbenchOwnerRequestFrame, WorkbenchPrepareTurn, WorkbenchSendTurn,
@@ -187,7 +190,8 @@ struct Conversations {
 struct Pending {
     click: Incarnation,
     selection: WindowScopeSelection,
-    scope: SelectedScopeObservation,
+    scope: Arc<Scope>,
+    publication: WorkbenchPublicationBinding,
     packet: TurnRequest,
     binding: WorkbenchAdmissionBinding,
 }
@@ -780,6 +784,39 @@ pub(super) async fn observe(
     }))
 }
 
+async fn publication_binding(
+    state: &Arc<State>,
+    scope: &Scope,
+    selection: &WindowScopeSelection,
+) -> Result<WorkbenchPublicationBinding, Rejected> {
+    use super::tools_call::{self, SelectionGrant};
+
+    let observation = scope
+        .resolved
+        .observation()
+        .map_err(|_| PUBLICATION_CHANGED)?;
+    let tool = "airk_list_files";
+    let result = tools_call::selection_read(
+        state,
+        &SelectionGrant {
+            selection: selection.clone(),
+            scope_identity: scope.reference.scope_identity,
+            selection_ref: scope.reference,
+        },
+        tool.into(),
+        WorkbenchPublicationBinding::observation_arguments(&observation),
+        airk_core::service::ToolResponseMode::Full,
+        airk_core::usage::ClientFamily::Workbench,
+        tools_call::read_context(tool, None).map_err(|_| PUBLICATION_CHANGED)?,
+        crate::workbench_records::reads::Caller::Owner,
+    )
+    .await
+    .map_err(|_| PUBLICATION_CHANGED)?;
+    WorkbenchPublicationBinding::from_read(&result)
+        .filter(|binding| binding.scope == observation)
+        .ok_or(PUBLICATION_CHANGED)
+}
+
 fn origin_allowed(scope: &ResolvedSelection, origin: &QualifiedOrigin) -> bool {
     scope.member(origin.index_id).is_some_and(|member| {
         !origin.project_ids.is_empty()
@@ -874,7 +911,7 @@ impl Helper {
 
     async fn call(
         &self,
-        state: &State,
+        state: &Arc<State>,
         project: QueryProjectId,
         call: BrowserWorkbenchCall,
     ) -> Result<Value, Rejected> {
@@ -955,7 +992,7 @@ impl Helper {
 
     async fn prepare(
         &self,
-        state: &State,
+        state: &Arc<State>,
         project: QueryProjectId,
         input: BrowserPrepareTurn,
     ) -> Result<Value, Rejected> {
@@ -985,7 +1022,7 @@ impl Helper {
         }
         let working_directory =
             admitted_folder(state, &scope.resolved, &input.working_directory).await?;
-        let observation = scope.resolved.observation().map_err(|_| SHIFTED)?;
+        let publication = publication_binding(state, &scope, &input.selection).await?;
         let conversation_id = input.conversation_id;
         conversations.previews.remove(&conversation_id);
         let sent = self
@@ -994,7 +1031,8 @@ impl Helper {
                     conversation_id,
                     draft: input.draft,
                     viewed_revision: input.viewed_revision,
-                    captured_scope: observation.clone(),
+                    captured_scope: publication.scope.clone(),
+                    preview_binding: Some(Box::new(publication.clone())),
                     adapter_id: input.adapter_id,
                     working_directory,
                     history: input.history,
@@ -1022,7 +1060,8 @@ impl Helper {
                 Pending {
                     click,
                     selection: input.selection,
-                    scope: observation,
+                    scope,
+                    publication,
                     packet: (**request).clone(),
                     binding: (*binding).clone(),
                 },
@@ -1053,7 +1092,7 @@ impl Helper {
 
     async fn confirm(
         &self,
-        state: &State,
+        state: &Arc<State>,
         project: QueryProjectId,
         input: BrowserConfirmTurn,
     ) -> Result<Value, Rejected> {
@@ -1082,31 +1121,41 @@ impl Helper {
             .remove(&input.conversation_id)
             .ok_or(SHIFTED)?;
         let observed = async {
-            let scope = observe(state, project, &preview.selection).await?;
-            let current = scope.resolved.observation().map_err(|_| SHIFTED)?;
-            if current != preview.scope
-                || admitted_folder(state, &scope.resolved, &preview.binding.working_directory)
-                    .await?
-                    != preview.binding.working_directory
+            // The publication authority includes the grant nonce. Read again
+            // through the preview's live grant so both observations name it.
+            let scope = preview.scope.clone();
+            if preview.selection.project_ids.as_slice() != [project] {
+                return Err(PUBLICATION_CHANGED);
+            }
+            scope
+                .gate
+                .with_live_selection(scope.ticket, &scope.reference, || ())
+                .map_err(|_| PUBLICATION_CHANGED)?;
+            if admitted_folder(state, &scope.resolved, &preview.binding.working_directory).await?
+                != preview.binding.working_directory
             {
                 return Err(SHIFTED);
             }
+            let current = publication_binding(state, &scope, &preview.selection).await?;
             Ok((scope, current))
         }
         .await;
-        let Ok((scope, current)) = observed else {
-            let _ = self
-                .request(
-                    WorkbenchOwnerRequest::WorkbenchAdmissionClaim(Box::new(
-                        WorkbenchAdmissionControl::ScopeChanged {
-                            owner_generation: self.generation,
-                            conversation_id: input.conversation_id,
-                        },
-                    )),
-                    None,
-                )
-                .await;
-            return Err(SHIFTED);
+        let (scope, current) = match observed {
+            Ok(observed) => observed,
+            Err(code) => {
+                let _ = self
+                    .request(
+                        WorkbenchOwnerRequest::WorkbenchAdmissionClaim(Box::new(
+                            WorkbenchAdmissionControl::ScopeChanged {
+                                owner_generation: self.generation,
+                                conversation_id: input.conversation_id,
+                            },
+                        )),
+                        None,
+                    )
+                    .await;
+                return Err(code);
+            }
         };
         conversations.spent.insert(key);
         let held = self
@@ -1116,7 +1165,9 @@ impl Helper {
                         conversation_id: input.conversation_id,
                         click_id: input.click_id,
                         packet_id: preview.packet.packet_id(),
-                        current_scope: Box::new(current),
+                        current_scope: Box::new(current.scope.clone()),
+                        preview_binding: Some(Box::new(preview.publication)),
+                        current_binding: Some(Box::new(current)),
                     },
                 )),
                 Some(scope.clone()),
@@ -1260,6 +1311,7 @@ fn refused(outcome: &WorkbenchOwnerOutcome) -> Rejected {
     match outcome {
         WorkbenchOwnerOutcome::Refused { code, .. } => match code.as_str() {
             "workbench_packet_binding_mismatch" => SHIFTED,
+            PUBLICATION_CHANGED => PUBLICATION_CHANGED,
             "workbench_route_unavailable" => "workbench_route_unavailable",
             "workbench_client_not_signed_in" => "workbench_client_not_signed_in",
             "workbench_client_auth_unavailable" => "workbench_client_auth_unavailable",

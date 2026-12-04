@@ -7,12 +7,13 @@ use super::{
 };
 use crate::contract::{
     workbench_admission::{
-        AdmissionClaimSchema, WorkbenchAdmissionBinding, WorkbenchAdmissionClaim,
+        AdmissionClaimSchema, PUBLICATION_CHANGED, WorkbenchAdmissionBinding,
+        WorkbenchAdmissionClaim, WorkbenchPublicationBinding,
     },
     workbench_owner::WorkbenchPrepareTurn,
 };
 use airk_core::{
-    combined_reads::{QualifiedOrigin, SelectedScopeObservation},
+    combined_reads::QualifiedOrigin,
     identity::Incarnation,
     scoped_reads::SelectionOwnerKind,
     workbench_packet::{TurnOutcome, TurnRequest, TurnResult, freeze_turn},
@@ -55,7 +56,7 @@ pub(super) fn binding(input: &WorkbenchPrepareTurn) -> Result<WorkbenchAdmission
 pub(super) struct Previews(BTreeMap<Incarnation, Ready>);
 
 struct Ready {
-    scope: SelectedScopeObservation,
+    selection: WorkbenchPublicationBinding,
     binding: WorkbenchAdmissionBinding,
     packet: TurnRequest,
     origins: Vec<QualifiedOrigin>,
@@ -75,12 +76,17 @@ impl Previews {
         {
             return Err(BINDING_MISMATCH);
         }
+        let selection = input.preview_binding.ok_or(PUBLICATION_CHANGED)?;
+        if selection.scope != input.captured_scope || !selection.is_complete() {
+            return Err(PUBLICATION_CHANGED);
+        }
         let result = freeze_turn(&input.draft, input.viewed_revision, new_id()?);
         if let TurnOutcome::Ready { request, .. } = &result.outcome {
             if self.0.len() >= MAX_PREVIEWS {
                 return Err("workbench_admission_capacity");
             }
             let mut origins = Vec::new();
+            let mut stale_origin = false;
             request
                 .validate_with_origins(|origin| {
                     let scope = &input.captured_scope;
@@ -92,16 +98,26 @@ impl Previews {
                     {
                         return false;
                     }
+                    if !selection.contains_origin(origin) {
+                        stale_origin = true;
+                        return false;
+                    }
                     if !origins.contains(origin) {
                         origins.push(origin.clone());
                     }
                     true
                 })
-                .map_err(|_| BINDING_MISMATCH)?;
+                .map_err(|_| {
+                    if stale_origin {
+                        PUBLICATION_CHANGED
+                    } else {
+                        BINDING_MISMATCH
+                    }
+                })?;
             self.0.insert(
                 input.conversation_id,
                 Ready {
-                    scope: input.captured_scope,
+                    selection: *selection,
                     binding: binding.clone(),
                     packet: (**request).clone(),
                     origins,
@@ -117,13 +133,19 @@ impl Previews {
         conversation: Incarnation,
         click: Incarnation,
         packet_id: Incarnation,
-        scope: SelectedScopeObservation,
+        preview_binding: Option<&WorkbenchPublicationBinding>,
+        current_binding: Option<&WorkbenchPublicationBinding>,
     ) -> Result<WorkbenchAdmissionClaim, Refusal> {
         let ready = self
             .0
             .get(&conversation)
-            .filter(|ready| ready.packet.packet_id() == packet_id && ready.scope == scope)
+            .filter(|ready| ready.packet.packet_id() == packet_id)
             .ok_or(BINDING_MISMATCH)?;
+        let current = current_binding.ok_or(PUBLICATION_CHANGED)?;
+        if preview_binding != Some(&ready.selection) {
+            return Err(PUBLICATION_CHANGED);
+        }
+        ready.selection.require_current(current)?;
         Ok(WorkbenchAdmissionClaim {
             schema: AdmissionClaimSchema::V1,
             claim_id: new_id()?,
@@ -131,8 +153,8 @@ impl Previews {
             click_id: click,
             owner_generation: owner,
             packet: ready.packet.clone(),
-            captured_scope: ready.scope.clone(),
-            current_scope: scope,
+            captured_scope: ready.selection.scope.clone(),
+            current_scope: current.scope.clone(),
             qualified_origins: ready.origins.clone(),
             binding: ready.binding.clone(),
         })

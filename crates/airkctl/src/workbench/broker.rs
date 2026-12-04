@@ -2,7 +2,9 @@
 //! Native ownership of one Workbench host, its W4 grant, and recording authorization.
 use crate::contract::{
     MAX_REQUEST_FRAME_BYTES, MAX_RESPONSE_FRAME_BYTES,
-    workbench_admission::WorkbenchAdmissionControl,
+    workbench_admission::{
+        PUBLICATION_CHANGED, WorkbenchAdmissionControl, WorkbenchPublicationBinding,
+    },
     workbench_owner::{
         WorkbenchOwnerKind, WorkbenchOwnerOutcome as Outcome, WorkbenchOwnerOutputFrame,
         WorkbenchOwnerRequest as Request, WorkbenchOwnerRequestFrame,
@@ -11,7 +13,7 @@ use crate::contract::{
 use airk_core::{
     combined_reads::SelectedScopeObservation,
     identity::{Incarnation, Sha256Digest},
-    service::WindowLease,
+    service::{ControlMethod, ControlResponse, ToolResponseMode, ToolSelection, WindowLease},
     workbench_packet::{TurnOutcome, TurnRequest},
 };
 use airk_ipc::{
@@ -48,6 +50,8 @@ const MAX_CLICKS: usize = 64;
 const MISMATCH: &str = "workbench_packet_binding_mismatch";
 const LOST: &str = "workbench_owner_closed";
 type Key = (Incarnation, Incarnation);
+type WindowRequest<'a> =
+    dyn Fn(ControlMethod) -> Result<ControlResponse, crate::contract::ErrorLine> + 'a;
 
 pub(crate) struct WindowAuthority<'a> {
     pub instance: Incarnation,
@@ -57,6 +61,40 @@ pub(crate) struct WindowAuthority<'a> {
     pub generation: u64,
     pub scope: Option<&'a GrantedScope>,
     pub root: Option<&'a Path>,
+    pub request: Option<&'a WindowRequest<'a>>,
+}
+
+impl WindowAuthority<'_> {
+    fn publications(
+        &self,
+        scope: &SelectedScopeObservation,
+    ) -> Result<WorkbenchPublicationBinding, &'static str> {
+        let method = ControlMethod::ToolsCall {
+            tool: "airk_list_files".into(),
+            arguments: WorkbenchPublicationBinding::observation_arguments(scope),
+            selection: ToolSelection::Window {
+                window_id: self.window_id,
+                lease: self.lease.clone(),
+            },
+            response_mode: ToolResponseMode::Full,
+            usage_client: airk_core::usage::ClientFamily::Workbench,
+            read_attempt: None,
+        };
+        let response = match self.request {
+            Some(request) => request(method),
+            None => crate::service::request_fenced(
+                self.root.ok_or(PUBLICATION_CHANGED)?,
+                method,
+                env!("CARGO_PKG_VERSION"),
+                Some(self.instance),
+            ),
+        }
+        .map_err(|_| PUBLICATION_CHANGED)?;
+        let ControlResponse::ToolResult { result } = response else {
+            return Err(PUBLICATION_CHANGED);
+        };
+        WorkbenchPublicationBinding::from_read(&result).ok_or(PUBLICATION_CHANGED)
+    }
 }
 
 #[derive(Default)]
@@ -81,7 +119,7 @@ pub(crate) struct Broker {
 
 struct Preview {
     packet: Packet,
-    scope: SelectedScopeObservation,
+    binding: WorkbenchPublicationBinding,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -226,7 +264,7 @@ impl Broker {
                 Ok(hello)
             }
             Request::Hello { .. } => Err("workbench_protocol_mismatch"),
-            Request::PrepareTurn(request) => {
+            Request::PrepareTurn(mut request) => {
                 let conversation = request.conversation_id;
                 self.prepared.remove(&conversation);
                 if !authority
@@ -236,7 +274,11 @@ impl Broker {
                     self.revoke(conversation, deadline)?;
                     return Err(MISMATCH);
                 }
-                let scope = request.captured_scope.clone();
+                let binding = authority.publications(&request.captured_scope)?;
+                if binding.scope != request.captured_scope {
+                    return Err(PUBLICATION_CHANGED);
+                }
+                request.preview_binding = Some(Box::new(binding.clone()));
                 let outcome = self.relay(Request::PrepareTurn(request), deadline)?;
                 if let Outcome::TurnPrepared { result, .. } = &outcome
                     && let TurnOutcome::Ready { request, .. } = &result.outcome
@@ -245,7 +287,7 @@ impl Broker {
                         conversation,
                         Preview {
                             packet: Packet::from(request.as_ref()),
-                            scope,
+                            binding,
                         },
                     );
                 }
@@ -257,37 +299,48 @@ impl Broker {
                     click_id,
                     packet_id,
                     current_scope,
+                    preview_binding,
+                    current_binding: _,
                 } => {
                     let key = (conversation_id, click_id);
                     let owner = self.owner.ok_or(LOST)?;
                     let preview = self
                         .prepared
                         .get(&conversation_id)
-                        .filter(|preview| {
-                            preview.packet.id == packet_id && preview.scope == *current_scope
-                        })
+                        .filter(|preview| preview.packet.id == packet_id)
                         .ok_or(MISMATCH)?;
-                    if !authority
-                        .scope
-                        .is_some_and(|grant| grant.matches(&current_scope))
-                        || self.spent.contains(&key)
-                    {
+                    if self.spent.contains(&key) {
                         return Err(MISMATCH);
+                    }
+                    if preview.binding.scope != *current_scope
+                        || !authority
+                            .scope
+                            .is_some_and(|grant| grant.matches(&current_scope))
+                        || preview_binding
+                            .as_deref()
+                            .is_some_and(|echo| echo != &preview.binding)
+                    {
+                        self.revoke(conversation_id, deadline)?;
+                        return Err(PUBLICATION_CHANGED);
                     }
                     if self.spent.len() >= MAX_CLICKS {
                         return Err("workbench_admission_capacity");
                     }
                     let coordinates = prepared_authorization(key, preview.packet)?;
                     let packet = preview.packet;
-                    self.spent.insert(key);
+                    let binding = preview.binding.clone();
                     self.prepared.remove(&conversation_id);
+                    let observed = authority.publications(&current_scope)?;
+                    self.spent.insert(key);
                     let held = self.relay(
                         Request::WorkbenchAdmissionClaim(Box::new(
                             WorkbenchAdmissionControl::Prepared {
                                 conversation_id,
                                 click_id,
                                 packet_id,
-                                current_scope,
+                                current_scope: Box::new(observed.scope.clone()),
+                                preview_binding: Some(Box::new(binding)),
+                                current_binding: Some(Box::new(observed)),
                             },
                         )),
                         deadline,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native I2 handoff. These frames are separate from the renderer's SessionMethod.
 use crate::{
-    combined_reads::{QualifiedOrigin, SelectedScopeObservation},
+    combined_reads::{PublicationVector, QualifiedOrigin, SelectedScopeObservation},
     identity::Incarnation,
     workbench_packet::TurnRequest,
 };
@@ -9,6 +9,89 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const MAX_CLAIM_TTL_MS: u64 = 5_000;
+pub const PUBLICATION_CHANGED: &str = "workbench_publication_changed";
+
+/// The whole selection and member publications observed for a Workbench preview.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchPublicationBinding {
+    pub scope: SelectedScopeObservation,
+    pub publication_vector: PublicationVector,
+}
+
+impl WorkbenchPublicationBinding {
+    pub fn observation_arguments(
+        scope: &SelectedScopeObservation,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        use serde_json::json;
+
+        serde_json::Map::from_iter([
+            ("project_ids".into(), json!(scope.project_ids)),
+            ("index_ids".into(), json!(scope.index_ids)),
+            (
+                "member_availability".into(),
+                json!(scope.member_availability),
+            ),
+            ("limit_per_index".into(), json!(1)),
+        ])
+    }
+
+    /// Decode a complete combined read observation, including text-mode delivery.
+    pub fn from_read(result: &serde_json::Value) -> Option<Self> {
+        if result["isError"] == true {
+            return None;
+        }
+        let text_body;
+        let body = if let Some(body) = result
+            .get("structuredContent")
+            .filter(|body| body.is_object())
+        {
+            body
+        } else {
+            text_body = serde_json::from_str(result.pointer("/content/0/text")?.as_str()?).ok()?;
+            &text_body
+        };
+        if body["partial"] == true || !body["error"].is_null() {
+            return None;
+        }
+        let binding = Self {
+            scope: serde_json::from_value(body.get("selection")?.clone()).ok()?,
+            publication_vector: serde_json::from_value(body.get("publication_vector")?.clone())
+                .ok()?,
+        };
+        binding.is_complete().then_some(binding)
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.publication_vector.validate().is_ok()
+            && self
+                .publication_vector
+                .members
+                .iter()
+                .map(|member| member.index_id)
+                .eq(self.scope.index_ids.iter().copied())
+    }
+
+    /// Observation timestamps describe the status read interval, not publication identity.
+    pub fn require_current(&self, current: &Self) -> Result<(), &'static str> {
+        if self.scope != current.scope
+            || !self.is_complete()
+            || !current.is_complete()
+            || self.publication_vector.authority != current.publication_vector.authority
+            || self.publication_vector.members != current.publication_vector.members
+        {
+            return Err(PUBLICATION_CHANGED);
+        }
+        Ok(())
+    }
+
+    pub fn contains_origin(&self, origin: &QualifiedOrigin) -> bool {
+        self.publication_vector.members.iter().any(|member| {
+            member.index_id == origin.index_id
+                && member.publication.as_ref() == Some(&origin.publication)
+        })
+    }
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -105,6 +188,10 @@ pub enum WorkbenchAdmissionControl {
         click_id: Incarnation,
         packet_id: Incarnation,
         current_scope: Box<SelectedScopeObservation>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview_binding: Option<Box<WorkbenchPublicationBinding>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        current_binding: Option<Box<WorkbenchPublicationBinding>>,
     },
     ScopeChanged {
         owner_generation: Incarnation,

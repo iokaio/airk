@@ -584,7 +584,7 @@ impl SharedBudgets {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MemberPublication {
     pub index_id: IndexId,
@@ -592,7 +592,7 @@ pub struct MemberPublication {
 }
 
 /// An interval of independent member observations, never an atomic global head.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PublicationVector {
     pub authority: Sha256Digest,

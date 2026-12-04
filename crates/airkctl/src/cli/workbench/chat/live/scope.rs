@@ -146,6 +146,7 @@ impl Scope {
             generation: 1,
             scope: self.grant.as_ref(),
             root: Some(&self.root),
+            request: None,
         }
     }
 

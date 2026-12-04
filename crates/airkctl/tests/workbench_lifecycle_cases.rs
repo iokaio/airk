@@ -1285,8 +1285,13 @@ fn standalone_owner_prepares_and_holds_without_starting_an_agent() {
     assert_eq!(claude["billing"], "unknown");
     let selected = fixture_claim(host.owner);
     let scope = &selected["captured_scope"];
+    let preview_binding = json!({"scope":scope,"publication_vector":{
+        "authority":scope["identity"],"observed_from_unix_ms":100,"observed_to_unix_ms":110,
+        "members":[{"index_id":scope["index_ids"][0],"publication":null}]
+    }});
     let reply = host.exchange(json!({"prepare_turn":{
         "conversation_id":selected["conversation_id"],"viewed_revision":selected["click_id"],
+        "preview_binding":preview_binding,
         "draft":{
             "revision":selected["click_id"],"read_scope_id":scope["selection"]["scope_identity"],
             "destination":claude["destination"],"prompt":"synthetic preview","history":[],
@@ -1303,6 +1308,7 @@ fn standalone_owner_prepares_and_holds_without_starting_an_agent() {
     let claim = json!({"workbench_admission_claim":{"prepared":{
         "conversation_id":selected["conversation_id"],"click_id":selected["click_id"],
         "packet_id":reply["result"]["outcome"]["request"]["packet_id"],"current_scope":scope,
+        "preview_binding":preview_binding,"current_binding":preview_binding,
     }}});
     assert_eq!(host.exchange(claim)["status"], "workbench_admission_held");
     assert_eq!(
