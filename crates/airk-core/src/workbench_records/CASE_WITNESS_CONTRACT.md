@@ -1,6 +1,7 @@
 # Workbench case witness contract
 
-**Proposed decision 60. Pending contract and security review.** A QA reviewer
+[Decision 60](../../../../docs/Workbench-v2/decisions.md) defines the witness.
+Under [decision 59](../../../../docs/Workbench-v2/decisions.md), a QA reviewer
 can accept one build, fixture, format and assertion set after AIRK witnesses a
 foreground run and checks that run's output. The saved Decision retains the
 exact receipt. Acceptance records the person's judgment about that case.
@@ -8,9 +9,8 @@ exact receipt. Acceptance records the person's judgment about that case.
 ## Producer and trust
 
 The **Workbench case witness** is a native producer in the installed
-foreground `airk workbench case run` process and the resident Workbench
-record owner. A person explicitly starts the foreground run with a reviewed
-case declaration. The declaration names the live project and owning index,
+foreground `airk case run` process and the resident Workbench record owner.
+Each invocation supplies a reviewed case declaration. The declaration names the live project and owning index,
 the exact executable path and expected SHA-256, the indexed fixture locator
 and expected SHA-256, the target format and the required assertions. The
 producer uses a dedicated role on the private recording endpoint. The service
@@ -20,7 +20,7 @@ fresh random nonzero run ID on that connection and binds it to the frozen case.
 Scope replacement, cancellation, peer loss or restart closes an unfinished
 run. A late completion cannot attach to a new execution or scope.
 
-The first producer supports a direct native executable with a fixed interface.
+Version 1 supports only a direct native executable with a fixed interface.
 It receives the format as its single argument, the fixture bytes on stdin,
 and returns the document bytes on stdout. The native producer opens and
 hashes the executable, pins its file identity against replacement, and
@@ -43,8 +43,11 @@ has a 60-second monotonic deadline, a 256 MiB executable limit, a 1 MiB
 fixture limit and an 8 MiB output limit. Each input is opened as a pinned
 regular file. Link, reparse, path escape, replacement, excess bytes,
 parser uncertainty and incomplete stream or process custody leave the case
-unavailable. On platforms without verified process and file custody the
-producer refuses before launch.
+unavailable. Windows, Linux and macOS release builds refuse before launch
+when process or file custody is unverified. The native result and all three
+Workbench surfaces use `custody_unavailable`. The Windows disposable I4
+journey establishes the initial platform qualification. Platform results are
+recorded separately.
 
 The foreground producer computes SHA-256 of the streamed output. The
 resident owner opens the run's private output using the native descriptor
@@ -68,9 +71,12 @@ caller or same-user peer outside the admitted producer cannot submit its
 own completed receipt to AIRK. Anyone can compute the case and check
 digests. They identify the evidence, while the installed process proof,
 one-use run and private native append establish who witnessed it.
-A local program with your account's ability to modify the installation
-or private files or to control the witness process can affect the record.
-AIRK shows which executable received the fixture and which bytes it returned.
+An agent running under your account with shell access can start
+`airk case run`. AIRK cannot tell whether a person or an agent started it.
+The receipt identifies the executable that received the fixture and the bytes
+it returned. Acceptance stays with the person who chooses **Accept this case**.
+A local program with your account's ability to modify the installation,
+private files or witness process can affect the record.
 A program that deliberately emits a prebuilt document can return those bytes
 on a fresh run. The receipt cannot establish the program's internal behavior.
 Hooks remain silent recorders. Reading, accepting or reopening a case starts
@@ -146,6 +152,7 @@ assertion from another execution.
 | --- | --- |
 | `out_of_scope` | The granted window/project/index or path predicates do not cover the receipt and its build and fixture. Refuse before disclosing evidence. |
 | `stale` | The grant, request selection, catalog or expected publication is stale, or the receipt's original publication cannot be verified after checking the live fixture for changes. A fresh request is required. |
+| `custody_unavailable` | The platform or selected native file/process checks cannot prove custody before launch. |
 | `no_witnessed_run` | No exact locally witnessed row is available, including missing, expired, retired, incomplete or recording-off runs. A launch or exit receipt by itself does not count. |
 | `build_mismatch` | The reviewed build identity or reopened build bytes disagree with the witnessed executable identity. |
 | `fixture_changed` | The selected fixture location disagrees or the admitted file is missing or has different current bytes. A changed fixture with a superseding publication reports this reason once the request itself has a live selection. |
@@ -161,7 +168,7 @@ against a newly admitted live scope. A changed fixture leaves the original
 Decision visible with an unavailable evidence reason. It does not extend,
 rewrite or silently redirect that Decision.
 
-The [service contract](../../../airk-service/src/workbench_records/CONTRACT.md#project-case-acceptance-proposed-decision-60)
+The [service contract](../../../airk-service/src/workbench_records/CONTRACT.md#project-case-acceptance-decisions-59-and-60)
 defines linking and the transport envelope. The person may accept only the
 qualified case. Accepting makes no claim about another fixture, build,
 format or the release.

@@ -118,7 +118,7 @@ and expose the coverage gap instead of admitting an evicted identity as
 new. Store owns durable sequence, saved time, capture, retention and the
 framed payload digest. [Store retry and durability](../../../airk-store/src/service/workbench_records/CONTRACT.md#writes-retry-and-recovery)
 
-## Foreground case witness (proposed decision 60)
+## Foreground case witness (decisions 59 and 60)
 
 The installed foreground case runner opens the private recording endpoint
 with the dedicated case-witness role. It proves the installed image and

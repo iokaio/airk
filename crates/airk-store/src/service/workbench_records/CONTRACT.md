@@ -189,7 +189,7 @@ When an operation needs catalog admission and a records transaction at the same 
 
 ## Case witness receipts
 
-Proposed decision 60 admits the [v2 case witness envelope](../../../../airk-core/src/workbench_records/CASE_WITNESS_CONTRACT.md)
+Decision 60 admits the [v2 case witness envelope](../../../../airk-core/src/workbench_records/CASE_WITNESS_CONTRACT.md)
 in existing trail rows. The payload digest applies the exact row's envelope
 domain. The SQLite schema, v1 trail rows and v1 Decision and SelectedEvidence
 rows retain their formats. A case event accepts only the internal native

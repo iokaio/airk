@@ -166,7 +166,7 @@ The catalog permit precedes SQLite wherever their lifetimes overlap. The private
 
 The unified read path checks cancellation and its deadline while scanning. It closes the snapshot before final scope admission for delivery. ReadTurn checks the owner and selection before and after its policy read. Import archive cleanup and retention processing acquire no catalog permit inside SQLite. Recipe and disposition operations acquire their permit before entering the repository. The service releases the import archive transaction before retiring its review tokens.
 
-## Project case acceptance (proposed decision 60)
+## Project case acceptance (decisions 59 and 60)
 
 The resident Workbench record owner implements one project-case operation
 inside the decisions 57–58 disposition route. The browser uses the existing
@@ -191,7 +191,7 @@ same meaning as the existing disposition request.
 
 A qualified save uses the existing single-index `RecordBody::Decision`
 with the reviewer's text and stated identity, unverified authority and no
-correction. The owner assigns the scope string `case:<case-id>` and
+correction. Render `decided_by` as **Recorded by**. The owner assigns the scope string `case:<case-id>` and
 creates one SelectedEvidence record with the fixture locator,
 location-only capture and exactly one witness reference to the run event ID.
 The Decision's sole record reference is that evidence record plus the exact

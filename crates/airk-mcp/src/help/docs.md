@@ -1509,6 +1509,27 @@ Use tools/list to see find_code, related_code, airk_help, trail_query, read_work
 
 The catalog supplies exact names and schemas and Help gives the publication version.
 
+## workbench-case-witness
+title: How do I verify and accept a Manuscript DOCX case?
+words: case run, case show, case witness, accept this case, manuscript docx, QA, verification
+
+### Verify a Manuscript DOCX case
+
+Use `airk case run` for a version 1 case. The command runs a direct native
+executable that reads the indexed fixture on stdin and writes the Manuscript
+DOCX on stdout. The limits are 60 seconds, a 256 MiB executable, a 1 MiB
+fixture and an 8 MiB document. AIRK checks the required presence and absence
+on that document. It refuses before launch if the platform or selected
+files cannot supply process and file custody. Other build types and formats
+need their own witness support.
+
+An agent running under your account with shell access can start `airk case run`.
+AIRK cannot tell whether a person or an agent started it. The receipt shows
+which executable received the fixture and which bytes it returned. Use
+`airk case show <run-id>` to reopen one scoped receipt. In Workbench,
+**Accept this case** records your judgment about the checked build, fixture
+and format. The Decision labels the name you enter **Recorded by**.
+
 ## workbench-feedback
 title: How do I review a Workbench feedback report before sending?
 words: feedback, review a Workbench feedback report before sending

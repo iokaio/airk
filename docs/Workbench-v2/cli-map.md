@@ -20,6 +20,13 @@ The baseline has different routes for legacy M3 registration selection, W4 windo
 
 **Stays** means the same command tail and owner under the new executable. **Merges** means one public route with the inputs and outcomes described below. **Renames** moves a command or launch mode. **Retires spelling** drops an alias and retains its operation. Empty notes keep the current options and scope. The executable itself still requires a command. The console default applies to `airk workbench`.
 
+### Case verification
+
+| Previous path | First-release path | Change | Notes |
+| --- | --- | --- | --- |
+| — | `case run` | Adds | Foreground native case witness. Runs one exact executable with the reviewed fixture and checks the fresh Manuscript DOCX. |
+| — | `case show <run-id>` | Adds | Read-only lookup of one retained, scoped case receipt. |
+
 ### General commands and evidence
 
 | After `airkctl` | After `airk` | Change | Scope, owner or option change |

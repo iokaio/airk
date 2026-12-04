@@ -118,8 +118,8 @@ proves an output assertion. [Client matrix](../../../../docs/Workbench-v2/phase0
 
 ## Case witness · airk.workbench.trail-event/2
 
-The [case witness contract](CASE_WITNESS_CONTRACT.md) proposes a versioned
-event for a foreground case run under decision 60. Its version, digest and
+The [case witness contract](CASE_WITNESS_CONTRACT.md) defines the versioned
+event under decision 60 and the evidence for acceptance under decision 59. Its version, digest and
 admission are separate from the original v1 observations.
 
 ## Record envelope · airk.workbench.record/1
