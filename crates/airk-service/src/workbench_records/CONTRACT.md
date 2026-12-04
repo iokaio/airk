@@ -165,3 +165,63 @@ Reopen checks each reference against the current project. Unavailable entries re
 The catalog permit precedes SQLite wherever their lifetimes overlap. The private recorder holds the exact live selection through append and commit. The direct owner takes the issue permit around the full session scan. Its row visitor performs no further catalog check. For reviewed trail removal, the repository asks for admission before opening the database. The service holds that permit through rechecking the plan, deleting the reviewed rows and committing. The same order applies to a saved change report and to the policy and expiry check before publishing a native export.
 
 The unified read path checks cancellation and its deadline while scanning. It closes the snapshot before final scope admission for delivery. ReadTurn checks the owner and selection before and after its policy read. Import archive cleanup and retention processing acquire no catalog permit inside SQLite. Recipe and disposition operations acquire their permit before entering the repository. The service releases the import archive transaction before retiring its review tokens.
+
+## Project case acceptance (proposed decision 60)
+
+The resident Workbench record owner implements one project-case operation
+inside the decisions 57–58 disposition route. The browser uses the existing
+project path, retained peer, origin and CSRF fences. The route admits the
+current WindowScope to the same project and owning index. The native owner
+route, console, CLI and editor supply their live window identity and lease
+through the existing owner adapter. None of those routes can finish a run.
+The browser cannot submit a native lease or return raw document bytes.
+[Witness qualification](../../../airk-core/src/workbench_records/CASE_WITNESS_CONTRACT.md#qualification-acceptance-and-reopen)
+
+The Rust contract extends the closed project request with these actions.
+The surrounding selection, owning index and stable Decision ID have the
+same meaning as the existing disposition request.
+
+| Action | Additional fields and outcome |
+| --- | --- |
+| `qualify_case` | Exact `run_id` and `case` with reviewed project, build, fixture, format and ordered `expect` and `literal_sha256` checks. Returns qualified metadata or one typed refusal. |
+| `accept_case` | Same `run_id` and `case`, plus `author` and `text`. Requalifies and returns the Decision save receipt or one typed refusal. |
+| `reopen_case` | No additional fields. Returns saved Decision metadata and current qualification status, or a typed unavailable record outcome. |
+| `read_case_detail` | Exactly one `record_id` identifying this Decision or its linked evidence. Returns the one Decision's saved text or the single linked case receipt respectively. |
+| `read_case_run` | Exact `run_id` chosen by the person. Returns that one admitted native case receipt and current qualification. No list prefetches it. |
+
+A qualified save uses the existing single-index `RecordBody::Decision`
+with the reviewer's text and stated identity, unverified authority and no
+correction. The owner assigns the scope string `case:<case-id>` and
+creates one SelectedEvidence record with the fixture locator,
+location-only capture and exactly one witness reference to the run event ID.
+The Decision's sole record reference is that evidence record plus the exact
+fixture locator. The native owner derives the evidence record ID from the
+first 16 bytes of `framed_digest` in domain
+`airk.workbench.case-evidence/1` with the owning index ID, Decision ID and
+run ID as UTF-8 fields. An all-zero result refuses. Store commits both rows
+together under their existing format and capture policies, or records neither.
+Both classes must admit the write. An uncertain retry keeps the original
+IDs and retention and rechecks current witness and scope before answering.
+An existing Decision with a different case or evidence link is an identity
+conflict.
+
+Reopen resolves that exact same-index reference chain, checks its structure
+and derived identity, and repeats the qualification using the receipt's
+frozen declaration. Resolving the receipt cannot itself approve it anew.
+An absent, expired, changed or out-of-scope evidence link leaves the Decision
+metadata reviewable with the typed reason and no substituted receipt.
+Native probes cannot upgrade sender evidence from a portable archive. A
+portable Decision may carry its original prose and locators where existing
+rules permit. A portable bundle carries no qualified local case witness.
+A skipped case-witness item is reported in the export result. The portable
+v2 bytes and import trust rules remain in force.
+
+Under decision 21, browser summary returns existence, status, kind, owner
+and admitted locators, with only the native qualification code. The user
+opens one Decision or linked receipt at a time to see its detail. CLI and
+editor may read the same complete single-record result on the private owner
+channel. CLI provides human text and JSON. Editor types and semantic cases
+come from the same Rust schema as browser and console. Equal scope, case,
+run and disclosure requests return identical structured results, including
+the exact build, fixture, format, output, assertion outcomes and unavailable
+reasons.

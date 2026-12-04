@@ -186,3 +186,43 @@ A trusted process observer can prepare its draft at the capture level admitted b
 ## Catalog and records lock order
 
 When an operation needs catalog admission and a records transaction at the same time, the service acquires the catalog permit first. The repository opens SQLite inside that permit and releases the transaction before returning. This order covers append, reviewed trail removal, direct session scans, scoped record and recipe writes, and the final policy and expiry check for a native export. Locator validators inside a record transaction use already admitted roots and pinned publications. Store retention checks, class policy, recipe tombstones and archive cleanup run against their own databases. They never acquire the catalog mutex.
+
+## Case witness receipts
+
+Proposed decision 60 admits the [v2 case witness envelope](../../../../airk-core/src/workbench_records/CASE_WITNESS_CONTRACT.md)
+in existing trail rows. The payload digest applies the exact row's envelope
+domain. The SQLite schema, v1 trail rows and v1 Decision and SelectedEvidence
+rows retain their formats. A case event accepts only the internal native
+case-witness append, after the resident record owner admits all constituent
+inputs and verifies the output from the one reserved run. A generic draft
+or import cannot write the case variant. Link resolution uses a single
+snapshot and the owning index for the Decision, evidence and exact trail ID.
+
+The opaque output locator resolves only under the pinned private Workbench
+record directory, never through an arbitrary filename. A reserved run gets
+a fresh private staging file below a new directory named by its run ID.
+Create both exclusively using the existing no-link and owner-private rules.
+The producer writes the fresh stream, flushes it and publishes at the fixed
+name without replacement. The service verifies that file and appends the
+receipt only after output publication and the Activity admission check.
+There is no visible receipt for staging contents. A crash or refusal after
+publishing the output may leave unreferenced bytes. Native cleanup can
+reclaim those bytes only under the original fixed root, after excluding
+live reservations and checking for the committed trail reference.
+
+Activity expires and is removed under the existing policies. Reclaim its
+associated output following a successful row removal or when reconciling an
+expired or absent row. A Decision reference grants neither a retention
+extension nor rehydration. Cleanup uses a bounded owner-private census and
+does not follow links. A missing or modified output returns an explicit
+unavailable reason. Bound all staged and retained case output in one
+installation to 128 MiB including live reservations. A run that cannot
+reserve its 8 MiB bound returns a typed unavailable outcome before launch.
+The first supported implementation requires a separate disposable I4
+installation for qualification.
+
+The qualified Decision save checks both record-class policies, then writes
+the existing Decision and its linked SelectedEvidence in one transaction.
+A failed class or link check rolls back the write. An identical retry keeps
+the original accepted timestamps and retention. The native owner must
+requalify the witness before the transaction, including on retries.

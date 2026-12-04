@@ -116,6 +116,12 @@ Codex turn result in that launch context, partial tool coverage from several
 streams, and a Claude permission request and denial. None of those observations
 proves an output assertion. [Client matrix](../../../../docs/Workbench-v2/phase0/client-matrix.md) · [Surface inventory](../../../../docs/Workbench-v2/phase0/surface-inventory.md)
 
+## Case witness · airk.workbench.trail-event/2
+
+The [case witness contract](CASE_WITNESS_CONTRACT.md) proposes a versioned
+event for a foreground case run under decision 60. Its version, digest and
+admission are separate from the original v1 observations.
+
 ## Record envelope · airk.workbench.record/1
 
 The fields are **schema, id, index_id, saved_at_ms, retention, body**. Schema

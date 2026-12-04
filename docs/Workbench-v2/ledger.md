@@ -636,3 +636,23 @@ The browser shows Context sent for a confirmed click using source names from the
 ### Workbench web header search with partial coverage
 
 The Workbench web header search displays the results from the selected indexes and keeps missing members and truncation visible. Index setup opens the existing member in Admin, where the user can resume indexing and request the job. The original query survives returning from setup. Browser search, native scoring, citation inspection and indexing use their existing operation owners. Security review covers the scoped search, current-source links, scope reset, coverage summary and project-member setup entry. Board 04 uses an isolated two-publication fixture and a real indexing job. The filled witness labels on the four conversation boards retain the native witness text. [Visual comparisons](design/ui-review/parity/README.md)
+
+## Case witness contract review · 3 December 2026
+
+The case-witness dispatch uses the dedicated Orca checkout on local
+`prep/case-witness-contract` from `100cf90d41ce853b0063f5429d6efe972838738d`.
+The integration ref records decisions through 58. The dispatch gives the
+decision 59 single-index Decision requirement. Proposed decision 60 adds a
+versioned native trail witness because the existing receipt fields cannot
+reopen the tested build, fixture and format. The [contract](../../crates/airk-core/src/workbench_records/CASE_WITNESS_CONTRACT.md)
+specifies the foreground producer, private admission and output custody,
+refusal reasons, and canonical accept and reopen operations. Its retained
+synthetic vector pins the receipt bytes and hash inputs.
+
+The Windows shell ran as the logged-in `TYAI\tdotn` in session 1 with
+effective SID and token owner `S-1-5-21-3678370870-3858642417-826968105-1002`.
+The checked execution guard verified the file parents and output ownership.
+AIRK MCP was unavailable. Local source supplied the evidence. No Cargo,
+installed journey, agent profile writes or paid calls ran during this
+contract milestone. The coordinator's contract and security review is the
+next action before producer code.

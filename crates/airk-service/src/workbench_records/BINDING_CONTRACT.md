@@ -118,6 +118,32 @@ and expose the coverage gap instead of admitting an evicted identity as
 new. Store owns durable sequence, saved time, capture, retention and the
 framed payload digest. [Store retry and durability](../../../airk-store/src/service/workbench_records/CONTRACT.md#writes-retry-and-recovery)
 
+## Foreground case witness (proposed decision 60)
+
+The installed foreground case runner opens the private recording endpoint
+with the dedicated case-witness role. It proves the installed image and
+live native owner in the same service instance. The role accepts only
+begin, finish and cancel for a case run. It has no generic HostObservation,
+hook, record or shell ingress. The service freezes the admitted declaration,
+the current W4 grant and the exact producer connection on begin, and returns
+a one-use run ID and separate isolated session ID. Each command observes the
+original deadline. Cancellation and owner or scope loss retire the run.
+An accepted identical finish retry returns its original event and retention;
+different input refuses. A reconnect never claims an unfinished run.
+
+Begin takes the live window ID and lease, selection, owning index and one case
+declaration. The declaration contains the proposed build, whole-fixture
+locator, target format and ordered literal checks. Finish takes only the
+issued run ID and the observed build, fixture and output SHA-256 values.
+Only the native runner issues finish after verifying the executable image,
+input, complete output, exit and containment. The owner derives the output
+path, checks both admitted source identities again and directly computes the
+output hash and assertion outcomes. Its private append is the only writer of
+the new event version. All control frames use the existing closed, bounded
+recording framing and require direction and ID correlation. The supported
+platform must positively prove image and file identity across open, launch
+and finish. [Case witness contract](../../../airk-core/src/workbench_records/CASE_WITNESS_CONTRACT.md)
+
 ## Mixed hook and service versions
 
 Keep the existing hook command entry points and I1 hook request and
