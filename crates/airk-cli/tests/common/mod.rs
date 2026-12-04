@@ -593,6 +593,8 @@ impl Service {
         reviewed::git_environment(&mut command, managed.install.parent().unwrap());
         #[cfg(windows)]
         {
+            reviewed::configure_runtime_fixture(&mut command, self.owner.path())
+                .unwrap_or_else(|error| panic!("owned runtime fixture refused: {error:#}"));
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x08000000);
         }
@@ -654,15 +656,24 @@ impl Service {
         collection: &str,
         owner: tempfile::TempDir,
     ) -> Arc<Self> {
+        #[cfg(windows)]
+        let (executable, fixture_root, control) = foreground_fixture(owner.path())
+            .unwrap_or_else(|error| panic!("owned service fixture refused: {error:#}"));
+        #[cfg(not(windows))]
         let control = owner.path().join("control");
         let project = airk_kernel::service_projects::registration(root, data, collection).unwrap();
         let log = std::fs::File::create(owner.path().join("stderr")).unwrap();
         let diagnostics = std::env::var_os("AIRK_PROCESS_DIAGNOSTICS").is_some();
+        #[cfg(windows)]
+        let mut command = Command::new(executable);
+        #[cfg(not(windows))]
         let mut command = native_command();
+        command.args(["__airk_role", "service-foreground"]);
+        #[cfg(windows)]
+        command.arg("--fixture-i4-root").arg(fixture_root);
         diagnostic("service process starting");
-        // The private foreground service role (split Phase 4; was `airk serve`).
         command
-            .args(["__airk_role", "service-foreground", "--runtime-dir"])
+            .arg("--runtime-dir")
             .arg(&control)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -1470,6 +1481,20 @@ pub fn http_fixture(root: &Path, data: &Path, collection: &str) -> Arc<Service> 
         "HTTP evidence requires an explicit reviewed fixture"
     );
     service
+}
+
+#[cfg(windows)]
+fn foreground_fixture(owner: &Path) -> anyhow::Result<(PathBuf, PathBuf, PathBuf)> {
+    #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
+    {
+        let client = i4_fixture::isolated_client(std::env::var_os("AIRK_ISOLATED_FIXTURE_CLIENT"))?;
+        Ok(i4_fixture::I4Fixture::prepare(owner, &client)?.retain_under_parent())
+    }
+    #[cfg(not(all(debug_assertions, feature = "test-i4-fixture")))]
+    {
+        let _ = owner;
+        anyhow::bail!("owned HTTP service requires a debug test-i4-fixture build")
+    }
 }
 
 /// An `airk` invocation (in process) for this scope's fixture: its control

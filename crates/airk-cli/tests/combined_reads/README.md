@@ -7,8 +7,12 @@ VS Code MCP provider. It compares explicit and default modes with the native
 reply for `find_code` and `related_code` in the same named index.
 
 Run the focused case with `cargo nextest run --profile ci -p airk-cli --test combined_reads --locked --timings -E 'test(management_runtime_editor_response_default_yields_to_explicit_mode)'`.
-For a live Windows fixture, build with the provisioned static ONNX Runtime
-and model inputs and enable `airk-cli/local-inference`.
+Windows foreground cases require the debug `airk-cli/test-i4-fixture`
+feature and an absolute `AIRK_ISOLATED_FIXTURE_CLIENT` path to the checked
+debug I4 client from this worktree. The fixture holds the service, CLI and
+I2 reads to its private install pointer and control root. Inference cases
+also need the provisioned static ONNX Runtime and model inputs and enable
+`airk-cli/local-inference`.
 
 The Windows project-free Help case uses the disposable I4 helper and enters
 the authenticated browser route before any project registration. It compares

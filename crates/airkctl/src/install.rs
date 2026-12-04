@@ -17,6 +17,11 @@ use std::path::{Path, PathBuf};
 /// The fixed per-user pointer path (§5.2): native folders, never inherited
 /// `HOME`, `XDG_*` or `LOCALAPPDATA` overrides.
 pub fn pointer_path() -> anyhow::Result<PathBuf> {
+    #[cfg(any(test, feature = "test-support"))]
+    anyhow::ensure!(
+        FIXTURE_DISCOVERY.with(|factory| factory.try_borrow().is_ok_and(|value| value.is_none())),
+        "native install pointer discovery refused in a CLI fixture"
+    );
     airk_process::user_folders::install_pointer()
 }
 
@@ -116,3 +121,18 @@ pub fn with_fixture_discovery<R>(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[test]
+fn fixture_discovery_refuses_the_native_pointer_class() {
+    with_fixture_discovery(
+        || Discovery::NotFound,
+        || {
+            assert!(matches!(discover(), Discovery::NotFound));
+            assert_eq!(
+                pointer_path().unwrap_err().to_string(),
+                "native install pointer discovery refused in a CLI fixture"
+            );
+        },
+    );
+}

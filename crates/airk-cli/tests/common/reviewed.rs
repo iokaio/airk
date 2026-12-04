@@ -76,7 +76,7 @@ fn git_configuration(owner: &Path) -> Result<()> {
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 pub(crate) const REPLACEMENT_RUNTIME_FIXTURE: &str = "replacement-runtime";
 
-fn command(executable: &Path, owner: &Path) -> Command {
+fn command(executable: &Path, owner: &Path) -> Result<Command> {
     let mut value = Command::new(executable);
     // The managed child hosts the HTTP frontend and project workers. Let the
     // fixture's persisted usage policy govern them; a process-wide opt-out
@@ -85,21 +85,59 @@ fn command(executable: &Path, owner: &Path) -> Command {
         .env_remove("AIRK_USAGE_MODE")
         .env("AIRK_MCP_RESPONSE_MODE", "full");
     git_environment(&mut value, owner);
-    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    {
-        use airk_process::user_folders::RUNTIME_FIXTURE_ROOT_ENV;
-        if owner.file_name() == Some(std::ffi::OsStr::new(REPLACEMENT_RUNTIME_FIXTURE)) {
-            value.env(RUNTIME_FIXTURE_ROOT_ENV, owner);
-        } else {
-            value.env_remove(RUNTIME_FIXTURE_ROOT_ENV);
-        }
-    }
+    #[cfg(windows)]
+    configure_runtime_fixture(&mut value, owner)?;
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         value.creation_flags(0x08000000);
     }
-    value
+    Ok(value)
+}
+
+#[cfg(windows)]
+pub(super) fn configure_runtime_fixture(command: &mut Command, owner: &Path) -> Result<()> {
+    #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
+    {
+        let owner = owner.canonicalize()?;
+        let temporary = std::env::temp_dir().canonicalize()?;
+        ensure!(
+            owner != temporary && owner.starts_with(&temporary),
+            "reviewed runtime fixture must be under the test temporary directory"
+        );
+        airk_ipc::endpoint::require_existing_root(&owner)?;
+        airk_ipc::endpoint::prepare_root(&owner.join("install-pointer"))?;
+        command.env(airk_process::user_folders::RUNTIME_FIXTURE_ROOT_ENV, owner);
+        Ok(())
+    }
+    #[cfg(not(all(debug_assertions, feature = "test-i4-fixture")))]
+    {
+        let _ = (command, owner);
+        bail!("reviewed HTTP runtime requires a debug test-i4-fixture build")
+    }
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub(super) fn assert_private_pointer(owner: &Path, control: &Path) -> Result<()> {
+    let bytes =
+        airk_ipc::private_record::read_private(owner, "runtime-fixture-pointer.json", 16 * 1024)?
+            .context("missing fixture path observation")?;
+    let observation: Value = serde_json::from_slice(&bytes)?;
+    let canonical = owner.canonicalize()?;
+    let local = canonical
+        .to_str()
+        .and_then(|path| path.strip_prefix(r"\\?\"))
+        .context("fixture owner must be on a Windows drive")?;
+    let pointer = Path::new(local).join("install-pointer/current.json");
+    let control = control.canonicalize()?;
+    // Both observed values are compared as paths before resolving either of them.
+    ensure!(
+        observation["class"] == "disposable_runtime"
+            && observation["pointer"].as_str().map(Path::new) == Some(pointer.as_path())
+            && observation["control"].as_str().map(Path::new) == Some(control.as_path()),
+        "runtime used a non-fixture installation path"
+    );
+    Ok(())
 }
 
 /// The child is ours; its output is file-backed, bounded before parsing, and an
@@ -131,7 +169,7 @@ fn cli_output(
     let id = nonce()?;
     let stdout = owner.join(format!("command-{id}.stdout"));
     let stderr = owner.join(format!("command-{id}.stderr"));
-    let mut cmd = command(executable, owner);
+    let mut cmd = command(executable, owner)?;
     cmd.args(super::interim(args))
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -734,6 +772,8 @@ pub(super) fn start(
             &owner,
         )?;
         let (control, executable) = installed_paths(&executable, &install, &state, &owner)?;
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        assert_private_pointer(&owner, &control)?;
         let mut rpc = Rpc::new(&control, &owner)?;
         let descriptor = rpc.call(json!({"catalog_host_context":{"key":format!("{}{}",nonce()?,nonce()?),"expected_catalog_revision":null}}))?;
         let key = rpc.key()?;
@@ -822,6 +862,8 @@ pub(super) fn installed_runtime(owner: &Path) -> Result<(PathBuf, PathBuf, PathB
         &owner,
     )?;
     let (control, executable) = installed_paths(&executable, &install, &state, &owner)?;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    assert_private_pointer(&owner, &control)?;
     let stopped = Rpc::new(&control, &owner)?.call(json!("shutdown"))?;
     ensure!(
         stopped["status"] == "stopping",
@@ -882,7 +924,7 @@ impl FixtureForeground {
         let id = nonce()?;
         let stdout = owner.join(format!("foreground-{id}.stdout"));
         let stderr = owner.join(format!("foreground-{id}.stderr"));
-        let child = command(&executable, &owner)
+        let child = command(&executable, &owner)?
             .args(["__airk_role", "setup-interim"])
             .args([
                 "runtime",

@@ -18,15 +18,18 @@ use std::{
     ffi::{OsStr, OsString},
     io,
     process::{ExitStatus, Output},
+    sync::Arc,
     time::Instant,
 };
 
-#[derive(Clone, Debug, Default)]
+pub type FixtureDiscovery = Arc<dyn Fn() -> airkctl::install::Discovery + Send + Sync>;
+
+#[derive(Clone, Default)]
 pub struct Ctl {
     args: Vec<OsString>,
     envs: Vec<(OsString, Option<OsString>)>,
     input: Vec<u8>,
-    no_installation: bool,
+    fixture_discovery: Option<FixtureDiscovery>,
     window: Option<super::pipe::Window>,
 }
 
@@ -47,9 +50,15 @@ impl Ctl {
     pub fn new() -> Self {
         Self::default()
     }
-    /// An explicit fixture observation, never a change to the user's install.
+    /// Use a verified fixture installation. The default is no installation.
+    pub fn with_fixture_discovery(&mut self, discovery: FixtureDiscovery) -> &mut Self {
+        self.fixture_discovery = Some(discovery);
+        self
+    }
+
+    /// Explicitly clear fixture installation discovery.
     pub fn without_installation(&mut self) -> &mut Self {
-        self.no_installation = true;
+        self.fixture_discovery = None;
         self
     }
     pub fn arg(&mut self, argument: impl AsRef<OsStr>) -> &mut Self {
@@ -112,11 +121,11 @@ impl Ctl {
     }
     pub fn output(&mut self) -> io::Result<Output> {
         let (line, full, input) = (self.command_line(), self.full_responses(), &self.input);
-        let no_installation = self.no_installation;
+        let discovery = self.fixture_discovery.clone();
         let window = self.window.clone();
         std::thread::scope(|scope| {
             scope
-                .spawn(move || run(line, full, input, no_installation, window))
+                .spawn(move || run(line, full, input, discovery, window))
                 .join()
                 .map_err(|_| io::Error::other("airk run panicked"))
         })
@@ -139,10 +148,10 @@ impl Ctl {
             self.input.clone(),
         );
         let (sender, receiver) = std::sync::mpsc::channel();
-        let no_installation = self.no_installation;
+        let discovery = self.fixture_discovery.clone();
         let window = self.window.clone();
         std::thread::spawn(move || {
-            let _ = sender.send(run(line, full, &input, no_installation, window));
+            let _ = sender.send(run(line, full, &input, discovery, window));
         });
         let wait = deadline.saturating_duration_since(Instant::now());
         receiver
@@ -174,7 +183,7 @@ fn run(
     line: Vec<OsString>,
     full_responses: bool,
     input: &[u8],
-    no_installation: bool,
+    discovery: Option<FixtureDiscovery>,
     window: Option<super::pipe::Window>,
 ) -> Output {
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
@@ -189,14 +198,13 @@ fn run(
             full_responses,
             window: route.as_mut(),
         };
-        if no_installation {
-            airkctl::install::with_fixture_discovery(
-                || airkctl::install::Discovery::NotFound,
-                || airkctl::cli::run(line, &mut io),
-            )
-        } else {
-            airkctl::cli::run(line, &mut io)
-        }
+        airkctl::install::with_fixture_discovery(
+            move || match &discovery {
+                Some(discover) => discover(),
+                None => airkctl::install::Discovery::NotFound,
+            },
+            || airkctl::cli::run(line, &mut io),
+        )
     };
     Output {
         status: exit_status(code),

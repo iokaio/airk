@@ -2,7 +2,10 @@
 //! Actual native readers and CLI/MCP transports over an isolated authority-1
 //! component-format fixture. This is not Genesis or installer qualification.
 mod common;
-use common::{ctl::Ctl, http, read_retry, set_agent_tool};
+use common::{
+    ctl::{Ctl, FixtureDiscovery},
+    http, read_retry, set_agent_tool,
+};
 #[path = "combined_reads/single_member_retry.rs"]
 mod single_member_retry;
 
@@ -340,13 +343,14 @@ struct AgentParitySession {
 
 impl AgentParitySession {
     fn start(fixture: &Fixture) -> Result<Self> {
-        Self::start_at(&fixture.control)
+        Self::with_full_responses(fixture, false)
     }
 
     fn with_full_responses(fixture: &Fixture, full_responses: bool) -> Result<Self> {
-        Self::spawn(
+        Self::spawn_with_discovery(
             &fixture.control,
             full_responses,
+            fixture.discovery(),
             airkctl::cli::session::serve_streams,
         )
     }
@@ -358,6 +362,26 @@ impl AgentParitySession {
     fn spawn(
         control: &Path,
         full_responses: bool,
+        serve: impl FnOnce(
+            std::net::TcpStream,
+            std::net::TcpStream,
+            airkctl::cli::session::Options,
+        ) -> u8
+        + Send
+        + 'static,
+    ) -> Result<Self> {
+        Self::spawn_with_discovery(
+            control,
+            full_responses,
+            std::sync::Arc::new(|| airkctl::install::Discovery::NotFound),
+            serve,
+        )
+    }
+
+    fn spawn_with_discovery(
+        control: &Path,
+        full_responses: bool,
+        discovery: FixtureDiscovery,
         serve: impl FnOnce(
             std::net::TcpStream,
             std::net::TcpStream,
@@ -378,7 +402,14 @@ impl AgentParitySession {
         options.control_root = Some(control.to_path_buf());
         options.full_responses = full_responses;
         options.capabilities = vec!["window-scope/1".into(), "admin-management/1".into()];
-        let thread = std::thread::spawn(move || serve(reader, server, options));
+        let command_discovery = discovery.clone();
+        let options = options.with_fixture_discovery(move || command_discovery());
+        let thread = std::thread::spawn(move || {
+            airkctl::install::with_fixture_discovery(
+                move || discovery(),
+                || serve(reader, server, options),
+            )
+        });
         let mut session = Self {
             greeting: Value::Null,
             stream,
@@ -1327,11 +1358,30 @@ impl Fixture {
             None => (fixture_candidate(&base, helper)?, base.join("control")),
         };
         #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-        let isolated_i4 = match std::env::var_os("AIRK_ISOLATED_FIXTURE_CLIENT") {
-            Some(client) if !helper && installed.is_none() => Some(
-                common::i4_fixture::I4Fixture::prepare(&base, Path::new(&client))?,
-            ),
-            _ => None,
+        let isolated_i4 = if installed.is_none() {
+            let client = common::i4_fixture::isolated_client(std::env::var_os(
+                "AIRK_ISOLATED_FIXTURE_CLIENT",
+            ))?;
+            let fixture =
+                common::i4_fixture::I4Fixture::prepare_with_service(&base, &candidate, &client)?;
+            if helper {
+                let payload = airk_cli::runtime_pair::payload_root(&candidate)?;
+                let metadata = fs::read(payload.join("airk-runtime.json"))?;
+                ensure!(
+                    metadata.len() <= 4096,
+                    "fixture runtime metadata exceeds its bound"
+                );
+                airk_ipc::private_record::write_private(
+                    &fixture.root.join("program"),
+                    "airk-runtime.json",
+                    &metadata,
+                    4096,
+                    false,
+                )?;
+            }
+            Some(fixture)
+        } else {
+            None
         };
         #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
         let (candidate, control) = match &isolated_i4 {
@@ -1561,9 +1611,32 @@ impl Fixture {
         self.start_with_env(&[]).await
     }
 
+    fn discovery(&self) -> FixtureDiscovery {
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        if let Some(installation) = &self.isolated_i4 {
+            return std::sync::Arc::new(installation.discovery());
+        }
+        std::sync::Arc::new(|| airkctl::install::Discovery::NotFound)
+    }
+
+    #[cfg(windows)]
+    fn launch_root(&self) -> Result<&Path> {
+        #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
+        {
+            self.isolated_i4
+                .as_ref()
+                .map(|installation| installation.root.as_path())
+                .context("combined HTTP service requires an isolated I4 installation")
+        }
+        #[cfg(not(all(debug_assertions, feature = "test-i4-fixture")))]
+        anyhow::bail!("combined HTTP service requires a debug test-i4-fixture build")
+    }
+
     /// `start` with extra environment for the service process only (the
     /// test-support Answer job gate).
     async fn start_with_env(&self, env: &[(&str, String)]) -> Result<OwnedProcess> {
+        #[cfg(windows)]
+        let fixture_root = self.launch_root()?;
         let log = self.owner.path().join("service.log");
         let mut command = Command::new(&self.candidate);
         for (key, value) in env {
@@ -1573,10 +1646,8 @@ impl Fixture {
         command
             .args(["__airk_role", "service-foreground", "--runtime-dir"])
             .arg(&self.control);
-        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-        if let Some(installation) = &self.isolated_i4 {
-            command.arg("--fixture-i4-root").arg(&installation.root);
-        }
+        #[cfg(windows)]
+        command.arg("--fixture-i4-root").arg(fixture_root);
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -1850,6 +1921,7 @@ impl Fixture {
     async fn native_cli(&self, index: usize, arguments: Vec<String>) -> Result<Value> {
         let mut command = Ctl::new();
         command
+            .with_fixture_discovery(self.discovery())
             .arg("--service-runtime-dir")
             .arg(&self.control)
             .arg("--service-project")
@@ -5742,6 +5814,7 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
             .map(Into::into)
             .collect();
         let mut route = window.route();
+        let discovery = f.discovery();
         let new = tokio::task::spawn_blocking(move || {
             let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
             let mut io = airkctl::cli::Io {
@@ -5752,7 +5825,10 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
                 full_responses: true,
                 window: Some(&mut route),
             };
-            let code = airkctl::cli::run(arguments, &mut io);
+            let code = airkctl::install::with_fixture_discovery(
+                move || discovery(),
+                || airkctl::cli::run(arguments, &mut io),
+            );
             (code, stdout, stderr)
         })
         .await?;
@@ -5863,6 +5939,7 @@ async fn airkctl_routed(
         .chain(line.iter().copied())
         .map(Into::into)
         .collect();
+    let discovery = f.discovery();
     let (code, stdout, stderr) = tokio::task::spawn_blocking(move || {
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         let mut io = airkctl::cli::Io {
@@ -5873,7 +5950,10 @@ async fn airkctl_routed(
             full_responses: true,
             window: route.as_mut(),
         };
-        let code = airkctl::cli::run(arguments, &mut io);
+        let code = airkctl::install::with_fixture_discovery(
+            move || discovery(),
+            || airkctl::cli::run(arguments, &mut io),
+        );
         (code, stdout, stderr)
     })
     .await?;
@@ -7886,6 +7966,15 @@ async fn workbench_settings_commands_apply_only_through_the_owner() -> Result<()
     Ok(())
 }
 
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+#[test]
+fn combined_foreground_requires_an_explicit_private_client() {
+    let missing = common::i4_fixture::isolated_client(None).unwrap_err();
+    assert!(missing.to_string().contains("AIRK_ISOLATED_FIXTURE_CLIENT"));
+    let relative = common::i4_fixture::isolated_client(Some("airk.exe".into())).unwrap_err();
+    assert!(relative.to_string().contains("absolute path"));
+}
+
 #[tokio::test]
 async fn workbench_tools_require_their_own_settings_across_cli_session_and_mcp() -> Result<()> {
     let fixture = Fixture::with_runtime_topology(false, 3, false, None, false, false, true)?;
@@ -8031,7 +8120,7 @@ async fn workbench_tools_require_their_own_settings_across_cli_session_and_mcp()
             }
         }
         if enabled == Some(0) {
-            assert_explicit_session_map_parity(&fixture, &mut session)?;
+            assert_explicit_session_map_parity(&fixture, &mut session).await?;
         }
         if let Some(position) = enabled {
             set_agent_tool(&fixture.control, tools[position].1, false).await?;
@@ -8040,12 +8129,23 @@ async fn workbench_tools_require_their_own_settings_across_cli_session_and_mcp()
     Ok(())
 }
 
-fn assert_explicit_session_map_parity(
+async fn assert_explicit_session_map_parity(
     fixture: &Fixture,
     session: &mut AgentParitySession,
 ) -> Result<()> {
     let index = fixture.indexes[0];
+    let project = fixture.projects[0];
     let index_arg = index.to_string();
+    // Exercise the same two authorities through both transports. A session
+    // with a Window grant keeps its Project membership even with --index.
+    let mut unscoped = AgentParitySession::start(fixture)?;
+    let cli_window = pipe::open_window(
+        &fixture.control,
+        "explicit map fixture",
+        vec![index],
+        vec![project],
+    )
+    .await?;
     let root_id = SourceRootId::from_identity(Incarnation::from_bytes([50; 16]));
     let registration = &fixture.registrations[0];
     let publication = airk_kernel::Kernel::open_service_collection(
@@ -8057,6 +8157,7 @@ fn assert_explicit_session_map_parity(
     .publication
     .context("map fixture publication missing")?
     .token;
+    let mut scope_fingerprints = None;
     for (focus, args, budget) in [
         ("full", json!({"response_mode":"full"}), 1000),
         (
@@ -8077,23 +8178,56 @@ fn assert_explicit_session_map_parity(
             "--args",
             &args,
         ];
-        let cli = Ctl::new()
-            .arg("--service-runtime-dir")
-            .arg(&fixture.control)
-            .args(argv)
-            .output()?;
-        ensure!(
-            cli.status.success(),
-            "{focus} CLI map: {}",
-            String::from_utf8_lossy(&cli.stderr)
-        );
-        let window = session.call(json!({"invoke":{"argv":argv,"deadline_ms":15000}}))?;
-        assert_eq!(window["exit_code"], 0, "{window}");
-        let cli = body(&serde_json::from_slice(&cli.stdout)?)?;
-        let window = body(&serde_json::from_str(
-            window["stdout"].as_str().context("I2 map stdout missing")?,
+        let (code, stdout, stderr) = airkctl_full(fixture, &argv).await?;
+        ensure!(code == 0, "{focus} CLI map: {stderr}");
+        let cli = body(&serde_json::from_str(&stdout)?)?;
+        let invoke = json!({"invoke":{"argv":argv,"deadline_ms":15000}});
+        let named = unscoped.call(invoke.clone())?;
+        assert_eq!(named["exit_code"], 0, "{named}");
+        let named = body(&serde_json::from_str(
+            named["stdout"].as_str().context("named I2 map missing")?,
         )?)?;
-        assert_parity(focus, &cli, &window)?;
+        assert_parity(&format!("{focus} named map"), &cli, &named)?;
+
+        let (code, stdout, stderr) = airkctl_routed(fixture, Some(&cli_window), &argv).await?;
+        ensure!(code == 0, "{focus} CLI Window map: {stderr}");
+        let mut scoped_cli = body(&serde_json::from_str(&stdout)?)?;
+        let scoped = session.call(invoke)?;
+        assert_eq!(scoped["exit_code"], 0, "{scoped}");
+        let mut scoped = body(&serde_json::from_str(
+            scoped["stdout"].as_str().context("Window I2 map missing")?,
+        )?)?;
+        let mut current_fingerprints = Vec::new();
+        for body in [&mut scoped_cli, &mut scoped] {
+            let observation: airk_core::scoped_reads::ScopeObservation =
+                serde_json::from_value(body["scope_observation"].clone())?;
+            observation.validate()?;
+            assert_eq!(
+                observation.selection.scope_identity,
+                cli_window.scope_identity
+            );
+            assert_eq!(
+                observation.selection.catalog_revision,
+                cli_window.catalog_revision
+            );
+            current_fingerprints.push(observation.fingerprint);
+            // Independent Window leases bind distinct authority fingerprints.
+            // Keep the catalog, selection identity, membership and source fields.
+            body["scope_observation"]["fingerprint"] = json!("<window-lease>");
+        }
+        assert_ne!(current_fingerprints[0], current_fingerprints[1]);
+        if let Some(previous) = &scope_fingerprints {
+            assert_eq!(previous, &current_fingerprints);
+        }
+        scope_fingerprints = Some(current_fingerprints);
+        assert_parity(&format!("{focus} Window map"), &scoped_cli, &scoped)?;
+        assert_eq!(scoped["publication"], cli["publication"]);
+        assert_eq!(
+            scoped["scope_observation"]["members"][0]["memberships"][0]["project_id"],
+            json!(project)
+        );
+        assert_eq!(scoped["scope_observation"]["selection"]["owner"], "window");
+        assert!(scoped["files"].as_u64().unwrap() < cli["files"].as_u64().unwrap());
 
         assert_eq!(cli["schema"], "airk.agent.map/1", "{cli}");
         assert_eq!(cli["focus"], focus);
@@ -10721,23 +10855,15 @@ mod surface_closure {
 
     async fn cli_read(
         fixture: &Fixture,
-        command: &str,
+        command: &[&str],
         index: &str,
         arguments: &Value,
     ) -> Result<Value> {
-        let (code, stdout, stderr) = airkctl_full(
-            fixture,
-            &[
-                command,
-                "--index",
-                index,
-                "--output=json",
-                "--args",
-                &arguments.to_string(),
-            ],
-        )
-        .await?;
-        ensure!(code == 0, "CLI {command} refused: {stderr}");
+        let text = arguments.to_string();
+        let mut invocation = command.to_vec();
+        invocation.extend(["--index", index, "--output=json", "--args", &text]);
+        let (code, stdout, stderr) = airkctl_full(fixture, &invocation).await?;
+        ensure!(code == 0, "CLI {} refused: {stderr}", command.join(" "));
         body(&serde_json::from_str(&stdout)?)
     }
 
@@ -11869,7 +11995,7 @@ mod surface_closure {
         )
         .await?;
         let editor_record = workbench_session(&mut editor, "read_work", &detail)?;
-        let cli_record = cli_read(&fixture, "read-work", &index_name, &detail).await?;
+        let cli_record = cli_read(&fixture, &["records", "read"], &index_name, &detail).await?;
         assert_eq!(published, editor_record);
         assert_eq!(editor_record, cli_record);
         assert_eq!(
@@ -11901,7 +12027,7 @@ mod surface_closure {
         )
         .await?;
         let editor_trail = workbench_session(&mut editor, "trail_query", &trail)?;
-        let cli_trail = cli_read(&fixture, "trail", &index_name, &trail).await?;
+        let cli_trail = cli_read(&fixture, &["trail"], &index_name, &trail).await?;
         assert_eq!(browser_trail, cli_trail);
         assert_eq!(editor_trail, cli_trail);
         assert_eq!(cli_trail["result"]["events"].as_array().unwrap().len(), 1);
@@ -11962,7 +12088,7 @@ mod surface_closure {
 
                 // The named CLI index and the tokenless MCP header both use
                 // the open selection. Its scope receipt compares literally.
-                let cli = cli_read(&fixture, command, &index_name, &input).await?;
+                let cli = cli_read(&fixture, &[command], &index_name, &input).await?;
                 assert_parity(&format!("{native} CLI/MCP"), &cli, &public)?;
             }
             if advertised == "read_work" {

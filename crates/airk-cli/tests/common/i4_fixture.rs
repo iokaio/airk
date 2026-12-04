@@ -28,6 +28,17 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 const MAX_FIXTURE_IMAGE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
+pub(crate) fn isolated_client(requested: Option<std::ffi::OsString>) -> Result<PathBuf> {
+    let client = PathBuf::from(
+        requested.context("set AIRK_ISOLATED_FIXTURE_CLIENT to the owned debug I4 test client")?,
+    );
+    ensure!(
+        client.is_absolute(),
+        "the isolated I4 test client must use an absolute path"
+    );
+    Ok(client)
+}
+
 pub(crate) struct I4Fixture {
     owner: tempfile::TempDir,
     pub root: PathBuf,
@@ -42,6 +53,14 @@ impl I4Fixture {
     /// `airk` is an explicit local companion, copied without executing it.
     /// Prepare the owned state before start when a test needs a seeded catalog.
     pub fn prepare(parent: &Path, airkctl: &Path) -> Result<Self> {
+        Self::prepare_with_service(parent, Path::new(env!("CARGO_BIN_EXE_airksvc")), airkctl)
+    }
+
+    pub(crate) fn prepare_with_service(
+        parent: &Path,
+        service: &Path,
+        airkctl: &Path,
+    ) -> Result<Self> {
         let _parent = airk_process::directory::OpenedDirectory::open(parent)?;
         let owner = tempfile::tempdir_in(parent)?;
         let canonical_root = owner.path().canonicalize()?.join("i4");
@@ -67,10 +86,7 @@ impl I4Fixture {
         }
         let airk = root.join("program/airksvc.exe");
         let paired = root.join("program/airk.exe");
-        for (source, destination) in [
-            (Path::new(env!("CARGO_BIN_EXE_airksvc")), &airk),
-            (airkctl, &paired),
-        ] {
+        for (source, destination) in [(service, &airk), (airkctl, &paired)] {
             let input = fs::OpenOptions::new()
                 .read(true)
                 .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
@@ -188,6 +204,43 @@ impl I4Fixture {
             airkctl: paired,
             image_hash,
         })
+    }
+
+    pub(super) fn retain_under_parent(mut self) -> (PathBuf, PathBuf, PathBuf) {
+        self.owner.disable_cleanup(true);
+        (self.airk, self.root, self.control)
+    }
+
+    pub(crate) fn discovery(
+        &self,
+    ) -> impl Fn() -> airkctl::install::Discovery + Send + Sync + 'static {
+        let root = self.root.clone();
+        let pointer = self.pointer.clone();
+        let control = self.control.clone();
+        move || {
+            use airkctl::install::{Discovery, read};
+
+            assert_eq!(pointer, root.join("install-pointer/current.json"));
+            assert_eq!(control, root.join("state"));
+            let bytes = private_record::read_private(
+                &root.join("install-pointer"),
+                "current.json",
+                MAX_POINTER_BYTES,
+            )
+            .expect("read private fixture pointer")
+            .expect("fixture pointer is present");
+            let selected = InstallPointer::decode(&bytes).expect("decode private fixture pointer");
+            assert_eq!(Path::new(&selected.program), root.join("program"));
+            let observed = read(&pointer, |signing, images| {
+                airk_ipc::install_reader::verify_i4_fixture_images(&root, signing, images)
+                    .map_err(|error| ("installation_unverified".into(), error.to_string()))
+            });
+            if let Discovery::Verified(installed) = &observed {
+                assert_eq!(Path::new(&installed.record.locations.state), control);
+                assert_eq!(Path::new(&installed.pointer.program), root.join("program"));
+            }
+            observed
+        }
     }
 
     pub(crate) fn spawn(&self) -> Result<(ChildJob, AtomicJobChild)> {

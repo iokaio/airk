@@ -244,6 +244,15 @@ impl Options {
             invoker: None,
         }
     }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_fixture_discovery(
+        mut self,
+        discover: impl Fn() -> crate::install::Discovery + Send + Sync + 'static,
+    ) -> Self {
+        self.invoker = Some(Arc::new(FixtureCommandLine(Arc::new(discover))));
+        self
+    }
 }
 
 /// Serve the process's stdin/stdout until EOF, codec failure or owner loss.
@@ -490,6 +499,22 @@ struct CommandLine;
 impl Invoker for CommandLine {
     fn run(&self, arguments: Vec<OsString>, io: &mut crate::cli::Io) -> u8 {
         super::run_command_line(arguments, io, false)
+    }
+}
+
+// An I2 invocation runs on a new thread. Install the same scoped observer
+// there before the real command line can attempt installation discovery.
+#[cfg(feature = "test-support")]
+struct FixtureCommandLine(Arc<dyn Fn() -> crate::install::Discovery + Send + Sync>);
+
+#[cfg(feature = "test-support")]
+impl Invoker for FixtureCommandLine {
+    fn run(&self, arguments: Vec<OsString>, io: &mut crate::cli::Io) -> u8 {
+        let discover = self.0.clone();
+        crate::install::with_fixture_discovery(
+            move || discover(),
+            || CommandLine.run(arguments, io),
+        )
     }
 }
 

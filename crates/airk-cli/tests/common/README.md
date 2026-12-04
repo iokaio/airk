@@ -14,8 +14,11 @@ foreground process and its job exited, checks the service lease, and removes
 the fixture. A failed spawn cleans up the unstarted fixture. An incomplete
 run after spawn drains the owned job and retains the fixture for diagnosis.
 The test records use synthetic signing facts and local executable hashes. The
-fixture launches the foreground service only and performs no installer
-or login-registration operation.
+fixture launches only the foreground service. On Windows, shared foreground
+HTTP tests require an explicit `AIRK_ISOLATED_FIXTURE_CLIENT`. Reviewed
+standalone HTTP fixtures select the owner-private pointer folder under the
+test temporary directory and verify the child's selected path before serving
+requests.
 
 ```powershell
 cargo nextest run --profile ci -p airk-cli --locked --timings --test i4_fixture --features test-i4-fixture

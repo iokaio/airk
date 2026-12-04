@@ -21,6 +21,12 @@ pub(super) fn admit(root: &Path, control: &Path) -> Result<[File; 2]> {
     let (files, locations) = airk_process::user_folders::select_i4_fixture_root(root, |root| {
         validate_installation(root, control)
     })?;
+    let selected = airk_process::user_folders::i4_fixture_root().expect("selected I4 root");
+    ensure!(
+        airk_process::user_folders::install_pointer()?
+            == selected.join("install-pointer/current.json"),
+        "I4 fixture cannot use the real-profile install pointer"
+    );
     ensure!(
         airk_host::service_locations::adopt_for_control(control, Some(locations))?,
         "I4 fixture log root could not be adopted"
