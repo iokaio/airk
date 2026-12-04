@@ -2,6 +2,33 @@
 use super::*;
 use serde_json::json;
 
+#[test]
+fn scoped_setup_failure_is_written_to_the_service_log_without_identifiers() -> Result<()> {
+    let owner = tempfile::tempdir()?;
+    let root = owner.path().join("private-control");
+    airk_host::local_ipc::prepare_root(&root)?;
+    let (log, guard) = airk_host::service_logs::Log::start(
+        root.clone(),
+        airk_core::identity::Incarnation::from_bytes([1; 16]),
+    );
+    setup_failure_log(log)("scoped_connect_io_not_found_os_2");
+    drop(guard);
+    let page = airk_host::service_logs::recent(&root, 8)?;
+    let [record] = page.records.as_slice() else {
+        anyhow::bail!("expected one connection diagnostic")
+    };
+    assert_eq!(
+        record.kind,
+        airk_core::service_logs::LogKind::ConnectionFailed
+    );
+    assert_eq!(
+        record.code.as_deref(),
+        Some("scoped_connect_io_not_found_os_2")
+    );
+    assert_eq!((record.project, record.job), (None, None));
+    Ok(())
+}
+
 fn short_answer_arguments() -> Result<Map<String, Value>> {
     let budget = airk_core::arbiter::answer_loop::BudgetV3 {
         deadline_ms: 2000,

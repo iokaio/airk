@@ -461,6 +461,7 @@ fn selection_fixture() -> Backend<SelectionScope> {
     Backend {
         control: PathBuf::new(),
         selection: SelectionScope {
+            log_setup_failure: Arc::new(|_| {}),
             selection_ref: SelectionScopeRef {
                 owner: airk_core::scoped_reads::SelectionOwnerKind::Window,
                 grant_nonce: Incarnation::from_bytes([0x91; 16]),
@@ -595,6 +596,7 @@ fn open_fixture() -> Backend<OpenScope> {
     Backend {
         control: PathBuf::new(),
         selection: OpenScope {
+            log_setup_failure: Arc::new(|_| {}),
             selection_ref: agent_ref(CatalogRevision::try_from(12_u64).unwrap()),
             namespace: Incarnation::from_bytes([0x0a; 16]),
             index_ids: vec![

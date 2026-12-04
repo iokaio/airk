@@ -471,6 +471,19 @@ pub(super) async fn read_through(
     result
 }
 
+fn setup_failure_log(
+    log: airk_host::service_logs::Log,
+) -> airk_frontend::project_client::SetupFailureLog {
+    Arc::new(move |code| {
+        log.record_code(
+            airk_core::service_logs::LogKind::ConnectionFailed,
+            None,
+            None,
+            Some(code),
+        );
+    })
+}
+
 /// The service's in-process admission of one selection member: a fresh
 /// `connect_selection` then `take_in_process` on every call.
 fn selection_connect(
@@ -519,6 +532,7 @@ async fn single_selection_backend(
         state.control_root.clone(),
         registration.binding,
         airk_frontend::project_client::SelectionSession {
+            log_setup_failure: setup_failure_log(state.log.clone()),
             window_selection: grant.selection.clone(),
             scope_identity: grant.scope_identity,
             index_id,
@@ -578,6 +592,7 @@ pub(super) async fn open_single_backend(
         state.control_root.clone(),
         registration.binding,
         airk_frontend::project_client::SelectionSession {
+            log_setup_failure: setup_failure_log(state.log.clone()),
             window_selection: airk_core::service::WindowScopeSelection {
                 namespace,
                 expected_catalog_revision: selection_ref.catalog_revision,
@@ -614,6 +629,7 @@ pub(super) async fn combined_selection_backend(
         ));
     };
     let scope = airk_frontend::combined_frontend::SelectionScope {
+        log_setup_failure: setup_failure_log(state.log.clone()),
         selection_ref: grant.selection_ref,
         window_selection: grant.selection.clone(),
         connect: selection_connect(state),
@@ -651,6 +667,7 @@ pub(super) async fn open_combined_backend(
     };
     let owner = Arc::clone(state);
     let scope = airk_frontend::combined_frontend::OpenScope {
+        log_setup_failure: setup_failure_log(state.log.clone()),
         selection_ref,
         namespace,
         index_ids,

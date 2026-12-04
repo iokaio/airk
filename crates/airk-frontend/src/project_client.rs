@@ -19,10 +19,16 @@ pub(crate) use status_observation::StatusOwner;
 use status_observation::{RequestTicket, RetiredRequest};
 mod read_lifetime;
 #[derive(Debug)]
-struct RetrySetup(&'static str);
+enum RetrySetup {
+    Deadline,
+    WorkerUnavailable,
+}
 impl std::fmt::Display for RetrySetup {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.0)
+        formatter.write_str(match self {
+            Self::Deadline => "direct setup deadline exceeded before query submission",
+            Self::WorkerUnavailable => "direct worker setup temporarily unavailable",
+        })
     }
 }
 impl std::error::Error for RetrySetup {}
@@ -32,6 +38,8 @@ impl std::error::Error for RetrySetup {}
 /// take_in_process` (selection authority §3.2 step 4). Called for the first
 /// connect and for every reconnect, so each re-runs admission.
 pub type SelectionConnector = Arc<dyn Fn() -> SelectionGrantFuture + Send + Sync>;
+/// Receives only a closed diagnostic class and an optional numeric OS code.
+pub type SetupFailureLog = Arc<dyn Fn(&str) + Send + Sync>;
 pub type SelectionGrantFuture =
     std::pin::Pin<Box<dyn Future<Output = Result<airk_core::service::ConnectionGrant>> + Send>>;
 
@@ -43,6 +51,7 @@ pub struct SelectionSession {
     pub scope_identity: airk_core::identity::Sha256Digest,
     pub index_id: airk_core::index_catalog::IndexId,
     pub connect: SelectionConnector,
+    pub log_setup_failure: SetupFailureLog,
 }
 
 /// The selection-path setup refusal (§3.2 step 5):
@@ -52,6 +61,7 @@ fn selection_setup_rejection(
     session: &SelectionSession,
     error: &anyhow::Error,
 ) -> serde_json::Value {
+    (session.log_setup_failure)(&setup_log_code(error));
     airk_mcp::remote::scoped_scope_setup_failure(
         &airk_mcp::remote::ScopedScope::Selection {
             window_scope_selection: session.window_selection.clone(),
@@ -61,6 +71,52 @@ fn selection_setup_rejection(
         setup_retryable(error),
         None,
     )
+}
+
+/// Never format the error or its context: either may contain endpoint or grant data.
+fn setup_log_code(error: &anyhow::Error) -> String {
+    use std::io::ErrorKind;
+
+    let io = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<std::io::Error>());
+    let class = if let Some(pending) =
+        error.downcast_ref::<airk_supervisor::project_supervisor::ConnectionSetupPending>()
+    {
+        pending.code()
+    } else if error.is::<airk_catalog_control::catalog_coordinator::CatalogRevisionChanged>() {
+        "catalog_revision_changed"
+    } else if error.is::<airk_catalog_control::catalog_coordinator::CatalogClockPending>() {
+        "catalog_clock_pending"
+    } else if error.is::<airk_catalog_control::catalog_admission::CatalogAdmissionPending>() {
+        "catalog_admission_pending"
+    } else if error.is::<airk_core::scoped_reads::ScopeReadRefused>() {
+        "scope_refused"
+    } else if let Some(setup) = error.downcast_ref::<RetrySetup>() {
+        match setup {
+            RetrySetup::Deadline => "setup_deadline",
+            RetrySetup::WorkerUnavailable => "worker_unavailable",
+        }
+    } else if let Some(io) = io {
+        match io.kind() {
+            ErrorKind::NotFound => "io_not_found",
+            ErrorKind::PermissionDenied => "io_permission_denied",
+            ErrorKind::BrokenPipe => "io_broken_pipe",
+            ErrorKind::ConnectionRefused => "io_connection_refused",
+            ErrorKind::ConnectionReset => "io_connection_reset",
+            ErrorKind::TimedOut => "io_timed_out",
+            ErrorKind::UnexpectedEof => "io_unexpected_eof",
+            _ => "io_other",
+        }
+    } else {
+        "other"
+    };
+    let os = match io.and_then(std::io::Error::raw_os_error) {
+        Some(code) if code < 0 => format!("neg{}", code.unsigned_abs()),
+        Some(code) => code.to_string(),
+        None => "none".to_string(),
+    };
+    format!("scoped_connect_{class}_os_{os}")
 }
 
 fn setup_retryable(error: &anyhow::Error) -> bool {
@@ -124,11 +180,7 @@ where
         anyhow::bail!("direct setup attempt budget exhausted")
     })
     .await
-    .map_err(|_| {
-        anyhow::Error::new(RetrySetup(
-            "direct setup deadline exceeded before query submission",
-        ))
-    })?
+    .map_err(|_| anyhow::Error::new(RetrySetup::Deadline))?
 }
 
 fn setup_rejection(error: &anyhow::Error) -> Option<serde_json::Value> {
@@ -259,7 +311,7 @@ impl Connection {
                         | "project_restart_backoff"
                 ) =>
             {
-                return Err(RetrySetup("direct worker setup temporarily unavailable").into());
+                return Err(RetrySetup::WorkerUnavailable.into());
             }
             _ => anyhow::bail!("project unavailable; no direct-store fallback"),
         };
@@ -1422,7 +1474,7 @@ mod tests {
             || {
                 attempts += 1;
                 std::future::ready(if attempts < 3 {
-                    Err(RetrySetup("starting").into())
+                    Err(RetrySetup::WorkerUnavailable.into())
                 } else {
                     Ok(42)
                 })
@@ -1455,7 +1507,7 @@ mod tests {
         let result: Result<()> = retry_setup(
             || {
                 attempts += 1;
-                std::future::ready(Err(RetrySetup("starting").into()))
+                std::future::ready(Err(RetrySetup::WorkerUnavailable.into()))
             },
             Duration::from_secs(1),
             3,
@@ -1547,7 +1599,7 @@ mod tests {
         assert_eq!(detail["error"]["code"], "scoped_read_unavailable");
         assert_eq!(detail["error"]["retryable"], false);
         for error in [
-            anyhow::Error::new(RetrySetup("capacity")),
+            anyhow::Error::new(RetrySetup::WorkerUnavailable),
             std::io::Error::from(std::io::ErrorKind::ConnectionRefused).into(),
         ] {
             let envelope = setup_rejection(&error).unwrap();
@@ -1653,6 +1705,7 @@ mod selection_session_tests {
             root.path().into(),
             project,
             SelectionSession {
+                log_setup_failure: Arc::new(|_| {}),
                 window_selection: selection,
                 scope_identity: airk_core::identity::Sha256Digest::from_bytes([0x5c; 32]),
                 index_id: "idx_01010101010101010101010101010101".parse()?,
@@ -1716,6 +1769,48 @@ mod selection_session_tests {
         selection_unified_setup_case("airk_parse").await
     }
 
+    #[test]
+    fn scoped_setup_log_uses_only_error_classes_and_numeric_os_codes() {
+        use airk_supervisor::project_supervisor::ConnectionSetupPending;
+        use std::io::{Error, ErrorKind};
+
+        for (error, expected) in [
+            (
+                anyhow::Error::new(Error::from_raw_os_error(2)),
+                "scoped_connect_io_not_found_os_2",
+            ),
+            (
+                anyhow::Error::new(Error::from(ErrorKind::ConnectionReset)),
+                "scoped_connect_io_connection_reset_os_none",
+            ),
+            (
+                anyhow::Error::new(Error::from_raw_os_error(-99)),
+                "scoped_connect_io_other_os_neg99",
+            ),
+            (
+                anyhow::Error::new(ConnectionSetupPending::ResidentCapacity),
+                "scoped_connect_project_capacity_busy_os_none",
+            ),
+            (
+                anyhow::Error::new(RetrySetup::WorkerUnavailable),
+                "scoped_connect_worker_unavailable_os_none",
+            ),
+            (
+                anyhow::Error::new(RetrySetup::Deadline),
+                "scoped_connect_setup_deadline_os_none",
+            ),
+            (
+                anyhow::anyhow!("private endpoint and grant text"),
+                "scoped_connect_other_os_none",
+            ),
+        ] {
+            assert_eq!(
+                setup_log_code(&error.context("private user path and token")),
+                expected
+            );
+        }
+    }
+
     /// N3 and §3.2 step 5: a refused selection connect echoes the window
     /// selection and its scope identity only. The error's text (which could
     /// name anything) and the grant's nonce or service instance never
@@ -1728,7 +1823,10 @@ mod selection_session_tests {
             "index_ids": ["idx_01010101010101010101010101010101"],
             "project_ids": ["prj_02020202020202020202020202020202"],
         });
+        let codes = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let captured = Arc::clone(&codes);
         let session = SelectionSession {
+            log_setup_failure: Arc::new(move |code| captured.lock().unwrap().push(code.to_owned())),
             window_selection: serde_json::from_value(selection.clone()).unwrap(),
             scope_identity: airk_core::identity::Sha256Digest::from_bytes([0x5c; 32]),
             index_id: "idx_01010101010101010101010101010101".parse().unwrap(),
@@ -1742,6 +1840,7 @@ mod selection_session_tests {
         let instance = "e1".repeat(16);
         let error = anyhow::anyhow!("grant_nonce {nonce} service_instance {instance}");
         let body = selection_setup_rejection(&session, &error);
+        assert_eq!(&*codes.lock().unwrap(), &["scoped_connect_other_os_none"]);
         let text = body.to_string();
         for secret in [
             nonce.as_str(),

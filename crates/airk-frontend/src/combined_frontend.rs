@@ -236,6 +236,7 @@ pub struct SelectionScope {
     pub window_selection: WindowScopeSelection,
     pub connect: SelectionConnect,
     pub issue: SelectionIssue,
+    pub log_setup_failure: crate::project_client::SetupFailureLog,
 }
 
 impl Session for SelectionScope {
@@ -300,6 +301,7 @@ impl Session for SelectionScope {
                 scope_identity: self.selection_ref.scope_identity,
                 index_id: member.index.id,
                 connect: Arc::new(move || connect(request.clone())),
+                log_setup_failure: Arc::clone(&self.log_setup_failure),
             },
         )
     }
@@ -388,6 +390,7 @@ pub struct OpenScope {
     pub index_ids: Vec<IndexId>,
     pub connect: OpenConnect,
     pub issue: SelectionIssue,
+    pub log_setup_failure: crate::project_client::SetupFailureLog,
 }
 
 impl Session for OpenScope {
@@ -462,6 +465,7 @@ impl Session for OpenScope {
                 scope_identity: self.selection_ref.scope_identity,
                 index_id: member.index.id,
                 connect: Arc::new(move || connect(request.clone())),
+                log_setup_failure: Arc::clone(&self.log_setup_failure),
             },
         )
     }

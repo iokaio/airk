@@ -798,3 +798,11 @@ The installed update loader and VSIX staging now admit the two review host modul
 ### Shared project rail
 
 Browser and VS Code now show the full project root name and its access badge on one line. The root tooltip spells out the watch state. Expanding an index with one complete root shows its display name, one status line for roots, watch, coverage and readiness, and links for scoped search, index management and jobs. Partial results and continuation controls remain visible. The 14 editor pairs and web boards 04–07 use the disposable three-index fixture. The editor capture checks each label and badge against the rail width and checks the expanded Exporter actions on board 07. The other ten browser captures retain their existing bytes. [Workbench comparisons](design/ui-review/parity/README.md)
+
+### Scoped project search connection diagnostics
+
+During a batched editor capture, the Contracts index returned `scoped_connection_unavailable` before query submission. The rail showed Contracts as unavailable, and the page disclosed partial coverage and truncation. A subsequent capture returned six hits across all three indexes. The service runtime owner will use the next occurrence to distinguish an admission failure from an OS connection failure. [Known issues](known-issues.md)
+
+Security review covers the frontend project client, the combined read backend, the service tools-call adapter and their tests. On a terminal setup failure the service log records a fixed diagnostic class and the numeric OS error when available. The regression checks the public refusal and the recorded fields. Neither the log code nor its project and job fields expose caller identifiers or error text.
+
+The frontend library passed 156 tests with one ignored. All 21 service tools-call tests passed, including the service-log readback. The full service library had two failures that also reproduced on the pre-change test binary. The installer owner needs to reconcile a fixture path asserted as both pre-split and current, and a removal-order assertion that expects the running executable twice. The installer tests and their implementation are byte-identical to integration base 9ce1ba462.

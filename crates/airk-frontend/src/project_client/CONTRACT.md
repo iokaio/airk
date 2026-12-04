@@ -70,6 +70,11 @@ automatic restart budget is unchanged. Test:
 `a_restart_backoff_after_a_failed_start_is_final_like_the_failed_start`;
 integration: `combined_reads` `deleted_source_recovery`.
 
+A terminal scoped connection setup failure writes a `connection_failed` service log
+record. Its `code` identifies the error class and numeric OS error when available.
+Project and job fields are empty. The public refusal retains its existing shape.
+The classification regression is `scoped_setup_log_uses_only_error_classes_and_numeric_os_codes`.
+
 The usage, settings and validation document collector (`usage_client.rs`)
 collects a read-only document again from its first page when a newer
 publication lands under the same scope during pagination, at most three
