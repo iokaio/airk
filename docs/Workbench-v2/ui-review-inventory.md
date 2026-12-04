@@ -609,3 +609,11 @@ The 120- and 80-column I4 captures both show a paged text stream. Search can ope
 | 07 · Command palette | F1 prints help. Typing edits the composer, and neither terminal backend recognizes selection arrows. The existing command path requires F2, with separate confirmation for Send. [Windows input](../../crates/airkctl/src/cli/workbench/chat/live/terminal/windows.rs) · [POSIX input](../../crates/airkctl/src/cli/workbench/chat/live/terminal/keys.rs) |
 
 The existing capture driver covers picker, scope, commands, search and excerpt at both widths. Role boards 01–14 need separate live console observations and rendered images. [Capture driver](../../scripts/ui-review/console.py)
+
+
+### Console follow-up on the reviewed terminal engine
+
+| Terminal mock or role board | Workbench console |
+| --- | --- |
+| 01–03 · project, Search and outgoing preview | Both widths show native root and client display names. An intended write folder carries “This client can write elsewhere.” A read-only turn instead reports its effective write access. [Preview and disclosures](../../crates/airkctl/src/cli/workbench/chat/live/views.rs) |
+| Role 04 · partial coverage and index setup | The missing Payments spec row opens ordinary index management. The disposable run verifies an index job submitted by the CLI, a new Workbench window and all three publications on return to the retained query. [Handoff](../../crates/airkctl/src/cli/workbench/chat/live/index_setup.rs) · [Paired captures](design/ui-review/parity/README.md#console-search-and-outgoing-packet) |

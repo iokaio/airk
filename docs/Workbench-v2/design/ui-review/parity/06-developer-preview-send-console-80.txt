@@ -3,14 +3,16 @@
 ───────────────────────────────────────────────────────────────────────────────
 
   ▌ Outgoing preview
-  claude   Ask before editing   Recording idle   Requests 0
+  Claude Code   Ask before editing   Recording idle   Requests 0
+  Intended write folder: Exporter
+  This client can write elsewhere.
   Destination: Claude Code configured account · 1337 / 4096 attachment bytes
   · 1 omitted
-  Rows 1–23 of 26 · PgUp/PgDn
+  Rows 1–21 of 26 · PgUp/PgDn
   ┌─ Attachment and context ────────────────────────────────────────────────┐
   │ Include context: On                                                     │
   │ 1337 / 4096 UTF-8 attachment bytes                                      │
-  │ Packet SHA-256 1be17995                                                 │
+  │ Packet SHA-256 11d53c0c                                                 │
   │                                                                         │
   │ Included in this packet                                                 │
   │ Payments.xlsx                                                           │
@@ -21,15 +23,13 @@
   └─────────────────────────────────────────────────────────────────────────┘
   ┌─ Outgoing draft ────────────────────────────────────────────────────────┐
   │ Destination: Claude Code configured account                             │
-  │ Intended write folder: fixture/source3                                  │
-  │                                                                         │
-  │ Client: claude                                                          │
+  │ Intended write folder: Exporter                                         │
+  │ This client can write elsewhere.                                        │
+  │ Client: Claude Code                                                     │
   │ Permission: Ask before editing                                          │
   │ Billing: unknown                                                        │
   │ History: Fresh                                                          │
   │ Skill: Packet preview                                                   │
-  │ Children: Off                                                           │
-  │                                                                         │
 ───────────────────────────────────────────────────────────────────────────────
   ▌ > /preview
 

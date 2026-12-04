@@ -3,17 +3,17 @@
 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   ▌ Draft evidence
-  claude   Ask before editing   Recording idle   Requests 0
-  Selected evidence 3 of 3 · Indexed revision 76048650
+  Claude Code   Ask before editing   Recording idle   Requests 0
+  Selected evidence 3 of 3 · Indexed revision 6b76701e
   Destination: Claude Code configured account · 3393 / 4096 attachment bytes · 0 omitted
   Rows 1–23 of 30 · PgUp/PgDn
   ┌─ Evidence ───────────────────────────────────────────────────────────┐  ┌─ Draft and destination ───────────────┐
-  │ Include context: On · 3 items                                        │  │ claude · Ask before editing           │
+  │ Include context: On · 3 items                                        │  │ Claude Code · Ask before editing      │
   │ Showing 2–3 of 3 · Up/Down selects                                   │  │ Claude Code configured account        │
   │   2  Selected · tests/payout.rs                                      │  │ Skill: Developer                      │
   │▌> 3  Selected · src/csv.rs                                           │  │ Ready preview · 3393 / 4096 UTF-8     │
   └──────────────────────────────────────────────────────────────────────┘  │ attachment bytes                      │
-  ┌─ Evidence 3de8753a ──────────────────────────────────────────────────┐  │ 0 omitted locally                     │
+  ┌─ Evidence 88d53e1e ──────────────────────────────────────────────────┐  │ 0 omitted locally                     │
   │ ow note.                                                             │  │ No active turn                        │
   │ // Exporter row note.                                                │  │                                       │
   │ // Exporter row note.                                                │  │ Prompt                                │

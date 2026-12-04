@@ -137,6 +137,49 @@ impl Scope {
         Ok(scope)
     }
 
+    pub(super) fn index_definition(
+        &self,
+        index: IndexId,
+    ) -> Result<airk_core::index_catalog::IndexDefinition, ErrorLine> {
+        use airk_core::catalog_management::{CatalogEntity, CatalogItem};
+        let selection = &self.grant.as_ref().ok_or_else(scope_unavailable)?.selection;
+        if !selection.index_ids.contains(&index) {
+            return Err(scope_unavailable());
+        }
+        match self.request(ControlMethod::CatalogDetail {
+            entity: CatalogEntity::Index { id: index },
+            expected_catalog_revision: Some(selection.expected_catalog_revision),
+        })? {
+            ControlResponse::CatalogDetail { detail, .. }
+                if detail.namespace == selection.namespace
+                    && detail.revision == selection.expected_catalog_revision =>
+            {
+                match detail.item {
+                    Some(CatalogItem::Index(def)) if def.id == index && !def.tombstone => Ok(def),
+                    _ => Err(scope_unavailable()),
+                }
+            }
+            other => Err(crate::service::refusal(&other)),
+        }
+    }
+
+    pub(super) fn folder_name(&self, path: &str) -> Option<String> {
+        let selection = &self.grant.as_ref()?.selection;
+        // A name is presentation only. Keep the native folder whenever a single
+        // label cannot be established under the current catalog revision.
+        let mut names = selection.index_ids.iter().filter_map(|id| {
+            let index = self.index_definition(*id).ok()?;
+            #[cfg(windows)]
+            let matches =
+                airk_core::agent_assist::locate::same_path(&index.backing.root, path, false);
+            #[cfg(not(windows))]
+            let matches = std::path::Path::new(&index.backing.root) == std::path::Path::new(path);
+            matches.then_some(index.name)
+        });
+        let name = names.next()?;
+        names.next().is_none().then_some(name)
+    }
+
     pub fn authority(&self) -> WindowAuthority<'_> {
         WindowAuthority {
             instance: self.instance,
@@ -151,6 +194,18 @@ impl Scope {
     }
 
     pub(super) fn request(&self, method: ControlMethod) -> Result<ControlResponse, ErrorLine> {
+        if matches!(
+            method,
+            ControlMethod::Pause { .. }
+                | ControlMethod::Enqueue { .. }
+                | ControlMethod::ClientRequestPrepare { .. }
+                | ControlMethod::ClientRequestSubmit { .. }
+        ) {
+            return Err(owner_error(
+                "workbench_index_management_handoff_required",
+                "Open ordinary index management before changing indexing.",
+            ));
+        }
         crate::service::request_fenced(&self.root, method, VERSION, Some(self.instance))
     }
 

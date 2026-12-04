@@ -215,7 +215,11 @@ impl Panels {
 
     fn draft_summary(chat: &Chat) -> String {
         let mode = chat.edit_mode_label();
-        let mut text = format!("{} · {mode}\n{}", chat.adapter, chat.draft.destination);
+        let mut text = format!(
+            "{} · {mode}\n{}",
+            super::agent_name(&chat.adapter),
+            chat.draft.destination
+        );
         if let Some(skill) = &chat.draft.skill {
             let _ = write!(text, "\nSkill: {}", skill.name);
         }
@@ -246,10 +250,13 @@ impl Panels {
         };
         let receipt = &review.receipt;
         let mut body = format!(
-            "Destination: {}\nIntended write folder: {}\nClient: {}\nPermission: {}\nBilling: unknown\nHistory: {:?}",
+            "Destination: {}\n{}\nClient: {}\nPermission: {}\nBilling: unknown\nHistory: {:?}",
             review.binding.destination,
-            review.binding.working_directory,
-            review.binding.adapter_id,
+            chat.write_boundary(
+                review.binding.intended_write_folder.as_deref(),
+                Some(review.binding.effective_edit_mode)
+            ),
+            super::agent_name(&review.binding.adapter_id),
             chat.edit_mode_label(),
             review.binding.history
         );
@@ -313,7 +320,7 @@ impl Panels {
             .map(|client| Choice {
                 label: format!(
                     "{} · {}",
-                    client.adapter_id,
+                    super::agent_name(&client.adapter_id),
                     if client.available {
                         "Available"
                     } else {
@@ -410,6 +417,18 @@ impl Chat {
                     out.push_str(" · Excerpt truncated");
                 }
             }
+        }
+        if (matches!(view, "Outgoing preview" | "Confirm Send") || self.confirmation.is_some())
+            && let Some(ready) = &self.review
+        {
+            let _ = write!(
+                out,
+                "\n{}",
+                self.write_boundary(
+                    ready.binding.intended_write_folder.as_deref(),
+                    Some(ready.binding.effective_edit_mode)
+                )
+            );
         }
         if matches!(view, "Outgoing preview" | "Draft evidence") || self.confirmation.is_some() {
             let _ = write!(out, "\nDestination: {}", self.draft.destination);

@@ -3,15 +3,15 @@
 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   ▌ Project and scope
-  claude   Ask before editing   Recording idle   Requests 0
+  Claude Code   Ask before editing   Recording idle   Requests 0
   Index coverage: 3 of 3 published
 
   ┌─ Project and client ─────────────────────────────────────────────────┐  ┌─ Index coverage ──────────────────────┐
   │ Project: Manuscript exports                                          │  │  COMPLETE                             │
-  │ Intended write folder: fixture/source1                               │  │ 3 ready · 3 selected indexes          │
-  │                                                                      │  │ Contracts @ ab2619c6                  │
-  │ Client: claude                                                       │  │ Manuscript @ efda5c9b                 │
-  │ Edit mode: Ask before editing                                        │  │ QA exports @ 2b3300e5                 │
+  │ Intended write folder: Manuscript                                    │  │ 3 ready · 3 selected indexes          │
+  │ This client can write elsewhere.                                     │  │ Contracts @ 7bce98c2                  │
+  │ Client: Claude Code                                                  │  │ Manuscript @ 67dc54a3                 │
+  │ Edit mode: Ask before editing                                        │  │ QA exports @ c4b36e5b                 │
   │ Allow sub-agents: Off                                                │  └───────────────────────────────────────┘
   │ Requested Ask before editing (this draft). Effective Ask before      │
   │ editing. Settings revision absent.                                   │

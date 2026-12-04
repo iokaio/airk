@@ -59,9 +59,38 @@ impl SearchBinding {
             ));
         }
         if self.publications.members != current.publications.members {
+            let mut message = "An index publication changed. Search again.".to_owned();
+            if let Some((previous, next)) = self
+                .publications
+                .members
+                .iter()
+                .zip(&current.publications.members)
+                .find(|(a, b)| a != b)
+            {
+                let describe = |member: &airk_core::combined_reads::MemberPublication| {
+                    member.publication.as_ref().map_or_else(
+                        || "unpublished".to_owned(),
+                        |p| {
+                            format!(
+                                "{:.8} (generation {})",
+                                p.revision.to_string(),
+                                p.generation
+                            )
+                        },
+                    )
+                };
+                let id = previous.index_id.to_string();
+                let name = self.names.get(&id).unwrap_or(&id);
+                let _ = write!(
+                    message,
+                    " {name}: {} to {}.",
+                    describe(previous),
+                    describe(next)
+                );
+            }
             return Err(super::owner_error(
                 "workbench_publication_changed",
-                "An index publication changed. Search again.",
+                &message,
             ));
         }
         Ok(())
@@ -139,6 +168,7 @@ pub(super) struct SearchPage {
     pub binding: Option<SearchBinding>,
     pub query: String,
     pub coverage: String,
+    pub setup_targets: Vec<airk_core::index_catalog::IndexId>,
     pub partial: bool,
     pub truncated: bool,
     pub cursor: Option<String>,
@@ -202,6 +232,7 @@ impl SearchPage {
             })
             .collect::<Option<Vec<_>>>()?;
         let mut coverage = String::new();
+        let mut setup_targets = Vec::new();
         if body["partial"] == true {
             coverage.push_str("Partial coverage\n");
         }
@@ -214,7 +245,14 @@ impl SearchPage {
                 .as_str()
                 .or_else(|| member["index_id"].as_str())?;
             let outcome = member["outcome"].as_str().unwrap_or("unknown");
-            let error = &member["result"]["structuredContent"]["error"]["code"];
+            let result = &member["result"];
+            let refusal = result
+                .get("structuredContent")
+                .unwrap_or(result)
+                .get("error");
+            let error = refusal
+                .and_then(|reason| reason.get("code"))
+                .and_then(Value::as_str);
             let state = if member["is_error"] == true {
                 "unavailable"
             } else {
@@ -234,14 +272,31 @@ impl SearchPage {
             let _ = writeln!(
                 coverage,
                 "{name}{rev} · {state} {}",
-                error.as_str().unwrap_or_default()
+                error.unwrap_or_default()
             );
+            if member["is_error"] == true
+                && error == Some("read_failed")
+                && refusal.and_then(|reason| reason["message"].as_str())
+                    == Some("workspace is not indexed; run airk index first")
+                && let Some(index) = binding.publications.members.iter().find(|m| {
+                    m.publication.is_none()
+                        && member["index_id"].as_str() == Some(m.index_id.to_string().as_str())
+                })
+            {
+                setup_targets.push(index.index_id);
+                let _ = writeln!(
+                    coverage,
+                    "Opens index management for {name}\n/index-setup {}",
+                    setup_targets.len()
+                );
+            }
         }
         if let Some(reason) = body["continuation_unavailable"].as_str() {
             let _ = writeln!(coverage, "Continuation unavailable: {reason}");
         }
         Some(Self {
             coverage,
+            setup_targets,
             partial: body["partial"] == true
                 || materialized["members"]
                     .as_array()?

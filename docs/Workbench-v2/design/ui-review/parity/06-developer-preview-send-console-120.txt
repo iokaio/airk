@@ -3,14 +3,16 @@
 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   ▌ Outgoing preview
-  claude   Ask before editing   Recording idle   Requests 0
+  Claude Code   Ask before editing   Recording idle   Requests 0
+  Intended write folder: Exporter
+  This client can write elsewhere.
   Destination: Claude Code configured account · 1337 / 4096 attachment bytes · 1 omitted
 
   ┌─ Outgoing draft ─────────────────────────────────────────────────────┐  ┌─ Attachment and context ──────────────┐
   │ Destination: Claude Code configured account                          │  │ Include context: On                   │
-  │ Intended write folder: fixture/source3                               │  │ 1337 / 4096 UTF-8 attachment bytes    │
-  │                                                                      │  │ Packet SHA-256 1be17995               │
-  │ Client: claude                                                       │  │                                       │
+  │ Intended write folder: Exporter                                      │  │ 1337 / 4096 UTF-8 attachment bytes    │
+  │ This client can write elsewhere.                                     │  │ Packet SHA-256 11d53c0c               │
+  │ Client: Claude Code                                                  │  │                                       │
   │ Permission: Ask before editing                                       │  │ Included in this packet               │
   │ Billing: unknown                                                     │  │ Payments.xlsx                         │
   │ History: Fresh                                                       │  │ src/csv.rs · Trimmed to 90 bytes      │
@@ -21,8 +23,6 @@
   │ Add a v2 writer using the bank posting date. Keep v1 at three        │
   │ columns.                                                             │
   └──────────────────────────────────────────────────────────────────────┘
-
-
 
 
 

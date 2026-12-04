@@ -2,6 +2,7 @@
 """Capture role journeys on the foreground console of the disposable I4 project."""
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -20,7 +21,13 @@ def save(view, width, directory, name, source=None, catalog=None):
     # Keep the untouched text private. Only the verified fixture folder can be projected.
     target = f"{name}-console-{width}"
     (directory / "raw" / (target + ".txt")).write_text(view, encoding="utf-8")
-    public = public_scope(view, source, catalog, width) if source else view
+    if source:
+        name_in_catalog = "Exporter" if name.startswith("06-") else "Manuscript"
+        if "Intended write folder: " + name_in_catalog not in view or "This client can write elsewhere." not in view:
+            raise ValueError("The reviewed write folder or its boundary warning is missing")
+        public = public_scope(view, source, catalog, width, name_in_catalog)
+    else:
+        public = view
     if len(public.splitlines()) > 36 or any(len(row) > width for row in public.splitlines()):
         raise ValueError("Frame exceeds the observed viewport")
     (directory / (target + ".txt")).write_text(public, encoding="utf-8")
@@ -68,6 +75,14 @@ class Journey:
         raise ValueError(f"Native ranking for {query!r} is missing {path}")
 
 
+def live_console_window(state, environment):
+    observed = subprocess.run([os.environ["AIRK_UI_REVIEW_CONSOLE_OBSERVER"], "--ignored", "--nocapture", "--exact",
+                               "combined_reads::ui_parity::console_management_window"],
+                              capture_output=True, check=True, text=True, timeout=10,
+                              env={**environment, "AIRK_UI_REVIEW_WINDOW_CONTROL": state})
+    return re.search(r"^console-window ([a-f0-9]{32})$", observed.stdout, re.MULTILINE).group(1)
+
+
 def exercise(client, state, catalog, boards, roots, indexes, directory, width):
 
     for board in boards:
@@ -93,6 +108,22 @@ def exercise(client, state, catalog, boards, roots, indexes, directory, width):
                 frame = run_board(run, board)
                 save(frame, width, directory, READ_BOARDS[board],
                      source if board == "06" else None, catalog)
+                if board == "04" and width == 80:
+                    # Both widths see the original unpublished member. Only the last
+                    # viewport changes this service's durable index state.
+                    before = live_console_window(state, environment)
+                    run.command("/index-setup 1", "Opens index management for Payments spec")
+                    run.command("resume", "Indexing resumed.")
+                    run.command("queue", "Coverage: complete")
+                    restored = wait_for(child, width, "Query: settlement date")
+                    after = live_console_window(state, environment)
+                    if before == after:
+                        raise ValueError("The returned query reused the old WindowScope")
+                    hits = list(run.ranked_hits())
+                    if not any(item["citation"]["path"] == "Payments.xlsx" for _, item in hits):
+                        raise ValueError("Returned query did not include the newly published Payments workbook")
+                    if "COMPLETE" not in restored or "PARTIAL COVERAGE" in restored:
+                        raise ValueError("Returned Search did not reacquire all three members")
                 key(win32con.VK_F10)
                 if child.wait(timeout=12):
                     raise RuntimeError("Console exited unsuccessfully")

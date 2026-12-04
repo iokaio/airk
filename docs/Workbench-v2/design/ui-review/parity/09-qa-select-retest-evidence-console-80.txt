@@ -3,13 +3,13 @@
 ───────────────────────────────────────────────────────────────────────────────
 
   ▌ Draft evidence
-  codex   Ask before editing   Recording idle   Requests 0
-  Selected evidence 2 of 3 · Indexed revision 2b3300e5
+  Codex   Ask before editing   Recording idle   Requests 0
+  Selected evidence 2 of 3 · Indexed revision c4b36e5b
   Destination: OpenAI Codex configured account · 2429 / 4096 attachment bytes
   · 0 omitted
   Rows 1–22 of 32 · PgUp/PgDn
   ┌─ Draft and destination ─────────────────────────────────────────────────┐
-  │ codex · Ask before editing                                              │
+  │ Codex · Ask before editing                                              │
   │ OpenAI Codex configured account                                         │
   │ Skill: Qa                                                               │
   │ Ready preview · 2429 / 4096 UTF-8 attachment bytes                      │
@@ -26,7 +26,7 @@
   │▌> 2  Selected · runs/qa-17.md                                           │
   │   3  Selected · export-contract.docx                                    │
   └─────────────────────────────────────────────────────────────────────────┘
-  ┌─ Evidence 5e8af23a ─────────────────────────────────────────────────────┐
+  ┌─ Evidence 5136a86d ─────────────────────────────────────────────────────┐
   │ # QA-17                                                                 │
   │                                                                         │
   │ Earlier two-scene export on the old writer.                             │

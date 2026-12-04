@@ -3,23 +3,23 @@
 ───────────────────────────────────────────────────────────────────────────────
 
   ▌ Find evidence   Query: Manuscript DOCX
-  claude   Ask before editing   Recording idle   Requests 0
+  Claude Code   Ask before editing   Recording idle   Requests 0
   Coverage: complete · Showing 4–5 of 13 · Results truncated · Selected
-  revision ab2619c6
+  revision 7bce98c2
 
   ┌─ Search scope ──────────────────────────────────────────────────────────┐
   │  COMPLETE   TRUNCATED                                                   │
-  │ Contracts @ ab2619c6 · complete                                         │
-  │ Manuscript @ efda5c9b · complete                                        │
-  │ QA exports @ 2b3300e5 · complete                                        │
+  │ Contracts @ 7bce98c2 · complete                                         │
+  │ Manuscript @ 67dc54a3 · complete                                        │
+  │ QA exports @ c4b36e5b · complete                                        │
   └─────────────────────────────────────────────────────────────────────────┘
   ┌─ Indexed passages ──────────────────────────────────────────────────────┐
   │▌> 4  Contracts  export-contract.docx:12–12                              │
-  │▌  Indexed revision ab2619c6 · Document                                  │
+  │▌  Indexed revision 7bce98c2 · Document                                  │
   │▌  Manuscript DOCX omits scenes marked Cut.                              │
   ├─────────────────────────────────────────────────────────────────────────┤
   │   5  Manuscript  docs/compatibility.md:1–16                             │
-  │   Indexed revision efda5c9b · Document                                  │
+  │   Indexed revision 67dc54a3 · Document                                  │
   │   # Compatibility guide…                                                │
   ├─────────────────────────────────────────────────────────────────────────┤
   │ Showing 2 of 13 results · More results available                        │

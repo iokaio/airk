@@ -193,7 +193,7 @@ pub(super) fn frame(
     let start = offset.min(total.saturating_sub(page));
     let end = (start + page).min(total);
     let nav = match screen.title {
-        "Search" | "Evidence" => "[Search]   Chat   Sub-agents   Records   Help",
+        "Search" | "Evidence" | "Index management" => "[Search]   Chat   Sub-agents   Records   Help",
         "Sub-agents" => "Search   Chat   [Sub-agents]   Records   Help",
         "Records" | "Trail" => "Search   Chat   Sub-agents   [Records]   Help",
         "Commands" | "Help" => "Search   Chat   Sub-agents   Records   [Help]",

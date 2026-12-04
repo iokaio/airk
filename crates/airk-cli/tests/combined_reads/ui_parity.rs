@@ -142,6 +142,26 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
     let result = (|| -> Result<()> {
         let installed = service.installation();
         if console {
+            if unpublished_payments {
+                // Establish the two intended publications before the first timed W4 status.
+                // The Payments member remains genuinely unpublished for the setup journey.
+                for (n, file) in [(3, "src/csv.rs"), (4, "tests/payout.rs")] {
+                    let info = common::block_on(workbench_cli(
+                        &fixture,
+                        Some(&fixture.indexes[slot(n)].to_string()),
+                        "airk_file_info",
+                        &json!({ "path": file }),
+                    ))?;
+                    let member = if info["schema"] == "airk.combined-read/1" {
+                        member_body(&info, &info["members"][0])?
+                    } else {
+                        info
+                    };
+                    let body = member.get("content").filter(|row| row.is_object()).unwrap_or(&member);
+                    ensure!(body.pointer("/read/publication/token").or(body.pointer("/publication/token")).is_some_and(Value::is_string),
+                        "expected the indexed fixture file and its publication");
+                }
+            }
             let status = Command::new("python")
                 .creation_flags(0x0800_0000)
                 .current_dir(&repo)
@@ -150,6 +170,7 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
                 .arg(&installed.control)
                 .arg(fixture.owner.path())
                 .arg(boards)
+                .env("AIRK_UI_REVIEW_CONSOLE_OBSERVER", std::env::current_exe()?)
                 .args((0..SOURCES.len()).map(|source| &fixture.registrations[slot(source)].root))
                 .args((0..SOURCES.len()).map(|source| fixture.indexes[slot(source)].to_string()))
                 .status()?;
@@ -299,5 +320,29 @@ fn editor_role_session() -> Result<()> {
         owner,
     );
     ensure!(code == 0, "isolated editor session exit {code}");
+    Ok(())
+}
+
+#[test]
+#[ignore = "read-only observation for the disposable console index management journey"]
+fn console_management_window() -> Result<()> {
+    let control = PathBuf::from(
+        std::env::var_os("AIRK_UI_REVIEW_WINDOW_CONTROL").context("missing disposable console control root")?,
+    ).canonicalize()?;
+    ensure!(
+        control.starts_with(std::env::temp_dir().canonicalize()?)
+            && control.ends_with("i4/state") && control.join("service-1.4.sqlite3").is_file(),
+        "expected disposable I4 under the capture TEMP"
+    );
+    let reply = common::block_on(airk_cli::service_runtime::request(
+        &control, ControlMethod::AssistanceWindows {},
+    ))?;
+    let ControlResponse::AssistanceWindows { windows } = reply else {
+        anyhow::bail!("could not observe private fixture windows");
+    };
+    let ids: Vec<_> = windows.iter().filter(|w| w.label == "Workbench terminal")
+        .map(|w| w.window_id).collect();
+    ensure!(ids.len() == 1, "expected exactly one live Workbench terminal");
+    println!("console-window {}", ids[0]);
     Ok(())
 }

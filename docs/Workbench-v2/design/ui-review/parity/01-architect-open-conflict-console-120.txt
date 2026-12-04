@@ -3,18 +3,18 @@
 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   ▌ Draft evidence
-  claude   Ask before editing   Recording idle   Requests 0
-  Selected evidence 1 of 3 · Indexed revision ab2619c6
+  Claude Code   Ask before editing   Recording idle   Requests 0
+  Selected evidence 1 of 3 · Indexed revision 7bce98c2
   Destination: Claude Code configured account · 3050 / 4096 attachment bytes · 0 omitted
 
   ┌─ Evidence ───────────────────────────────────────────────────────────┐  ┌─ Draft and destination ───────────────┐
-  │ Include context: On · 3 items                                        │  │ claude · Ask before editing           │
+  │ Include context: On · 3 items                                        │  │ Claude Code · Ask before editing      │
   │ Showing 1–3 of 3 · Up/Down selects                                   │  │ Claude Code configured account        │
   │▌> 1  Selected · export-contract.docx                                 │  │ Skill: Conflict investigation         │
   │   2  Selected · src/docx_writer.rs                                   │  │ Ready preview · 3050 / 4096 UTF-8     │
   │   3  Selected · runs/qa-17.md                                        │  │ attachment bytes                      │
   └──────────────────────────────────────────────────────────────────────┘  │ 0 omitted locally                     │
-  ┌─ Evidence 7b981d8e ──────────────────────────────────────────────────┐  │ No active turn                        │
+  ┌─ Evidence 73b2a40e ──────────────────────────────────────────────────┐  │ No active turn                        │
   │ Manuscript DOCX omits scenes marked Cut.                             │  │                                       │
   └──────────────────────────────────────────────────────────────────────┘  │ Prompt                                │
                                                                             │ Compare the contract, writer and      │

@@ -33,20 +33,22 @@ def read_cells(output, width, height):
     return "\n".join(text[n:n + width].rstrip() for n in range(0, len(text), width)).rstrip() + "\n"
 
 
-def public_scope(raw, source, catalog_root, width):
+def public_scope(raw, source, catalog_root, width, expected_name):
     """Repaint the one fixture path as a relative label in a separate console buffer."""
     rows = raw.splitlines()
     begin = next(i for i, row in enumerate(rows) if "│ Intended write folder: " in row)
-    end = next(i for i in range(begin + 1, len(rows)) if "│ Client: " in rows[i])
+    end = next(i for i in range(begin + 1, len(rows)) if "│ This client can write elsewhere." in rows[i])
     left = rows[begin].index("│ Intended write folder: ")
     # The region's right border separates its wrapped path from the coverage column.
     right = rows[begin].index("│", left + 1)
     values = [row[left + 2:right].rstrip() for row in rows[begin:end]]
     observed = "".join(values).removeprefix("Intended write folder: ")
     normal = lambda value: os.path.normcase(str(Path(value).resolve()).removeprefix("\\\\?\\"))
+    relative = Path(normal(source)).relative_to(Path(normal(catalog_root))).as_posix()
+    if observed == expected_name:
+        return raw
     if normal(observed) != normal(source):
         raise ValueError("Rendered folder differs from the fixture's intended folder")
-    relative = Path(normal(source)).relative_to(Path(normal(catalog_root))).as_posix()
     label = "Intended write folder: fixture/" + relative
     capacity = right - left - 3
     for i in range(begin, end):
@@ -115,7 +117,7 @@ def capture(client, control, source, output, catalog_root, width, explicit):
             filename = f"{label}-{name}.txt"
             (output / "raw" / filename).write_text(text, encoding="utf-8")
             if name == "scope":
-                text = public_scope(text, source, catalog_root, width)
+                text = public_scope(text, source, catalog_root, width, "combined2")
             (output / filename).write_text(text, encoding="utf-8")
         save("picker", "Fictional Project")
         key(ord("3"), "3")

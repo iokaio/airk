@@ -3,18 +3,18 @@
 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   ▌ Draft evidence
-  codex   Ask before editing   Recording idle   Requests 0
-  Selected evidence 2 of 3 · Indexed revision 2b3300e5
+  Codex   Ask before editing   Recording idle   Requests 0
+  Selected evidence 2 of 3 · Indexed revision c4b36e5b
   Destination: OpenAI Codex configured account · 2429 / 4096 attachment bytes · 0 omitted
 
   ┌─ Evidence ───────────────────────────────────────────────────────────┐  ┌─ Draft and destination ───────────────┐
-  │ Include context: On · 3 items                                        │  │ codex · Ask before editing            │
+  │ Include context: On · 3 items                                        │  │ Codex · Ask before editing            │
   │ Showing 1–3 of 3 · Up/Down selects                                   │  │ OpenAI Codex configured account       │
   │   1  Selected · fixtures/two-scene.fixture.json                      │  │ Skill: Qa                             │
   │▌> 2  Selected · runs/qa-17.md                                        │  │ Ready preview · 2429 / 4096 UTF-8     │
   │   3  Selected · export-contract.docx                                 │  │ attachment bytes                      │
   └──────────────────────────────────────────────────────────────────────┘  │ 0 omitted locally                     │
-  ┌─ Evidence 2ca62900 ──────────────────────────────────────────────────┐  │ No active turn                        │
+  ┌─ Evidence 235a96eb ──────────────────────────────────────────────────┐  │ No active turn                        │
   │ # QA-17                                                              │  │                                       │
   │                                                                      │  │ Prompt                                │
   │ Earlier two-scene export on the old writer.                          │  │ Run the two-scene export on the       │

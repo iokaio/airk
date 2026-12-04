@@ -270,7 +270,7 @@ fn search_rows(page: &SearchPage, selected: usize, cols: usize, wide: bool) -> V
 fn shell(screen: &Screen<'_>, grid: &mut [Row], cols: usize) {
     let title = screen.title;
     let active = match title {
-        "Search" | "Evidence" => "Search",
+        "Search" | "Evidence" | "Index management" => "Search",
         "Sub-agents" => "Sub-agents",
         "Records" | "Trail" => "Records",
         "Commands" | "Help" => "Help",

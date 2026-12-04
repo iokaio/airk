@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The foreground terminal owns the reviewed preview and the human Send.
 
+mod index_setup;
 mod link;
 mod permissions;
 mod project;
@@ -60,6 +61,7 @@ const COMMANDS: &str = concat!(
     "Type a command and press F2. Enter previews text as a draft.\n",
     "/search <query>      Search indexed passages\n",
     "/more                Continue the most recent Search page\n",
+    "/index-setup <number>  Open index management for an unpublished Search member\n",
     "/excerpt <number>    Inspect a returned indexed passage\n",
     "/find <query>        Find code definitions or uses\n",
     "/read-document <path or JSON>  Read one indexed document\n",
@@ -128,6 +130,8 @@ struct Chat {
     search: search::SearchPage,
     screen: Option<EvidenceDraft>,
     working_directory: String,
+    folder_name: Option<String>,
+    write_root_enforced: bool,
     review: Option<Review>,
     confirmation: Option<Incarnation>,
     scoring_confirmation: Option<ScoringStatus>,
@@ -141,8 +145,9 @@ pub(super) fn run(cx: &mut Context, selection: Selection, options: ConsoleOption
         let Some(project) = project::select(&control, &mut terminal, options.project)? else {
             return Ok(());
         };
+        let initial_mode = options.edit_mode;
         let mut chat = Chat::open(control, &selection, project, options)?;
-        chat.run(cx, &mut terminal)
+        chat.run(cx, &mut terminal, &selection, initial_mode)
     })();
     match outcome {
         Ok(()) => ExitClass::Success.code(),
@@ -170,7 +175,8 @@ impl Chat {
                 )
             })?;
         let adapter = options.adapter.unwrap_or_else(|| "claude".into());
-        let destination = Self::client_route(&adapter)?.destination;
+        let client = Self::client_route(&adapter)?;
+        let destination = client.destination;
         let indexes = if options.index.is_empty() {
             project.default_indexes.clone()
         } else {
@@ -184,6 +190,7 @@ impl Chat {
         }
         let scope = Scope::open(control, project.id, indexes.clone())?;
         let observed = scope.observe()?;
+        let folder_name = scope.folder_name(&working_directory);
         let mut owner = Owner::open(&scope)?;
         let (read_only, requested) = permissions::startup(options.edit_mode);
         let permission = permissions::query(&mut owner, &scope, &adapter, requested).ok();
@@ -214,6 +221,8 @@ impl Chat {
             search: search::SearchPage::default(),
             screen: None,
             working_directory,
+            folder_name,
+            write_root_enforced: client.write_root_enforced,
             review: None,
             confirmation: None,
             scoring_confirmation: None,
@@ -221,7 +230,13 @@ impl Chat {
         })
     }
 
-    fn run(&mut self, cx: &mut Context, terminal: &mut Terminal) -> Result<(), ErrorLine> {
+    fn run(
+        &mut self,
+        cx: &mut Context,
+        terminal: &mut Terminal,
+        selection: &Selection,
+        initial_mode: Option<crate::workbench::ConsoleEditMode>,
+    ) -> Result<(), ErrorLine> {
         let mut input = String::new();
         let mut view = "Projects and scope";
         let mut detail = self.introduction(false);
@@ -257,7 +272,7 @@ impl Chat {
             } else {
                 &detail
             };
-            let header = format!("{} · {}", self.project.name, self.adapter,);
+            let header = format!("{} · {}", self.project.name, agent_name(&self.adapter));
             let mut screen = if palette.is_some() {
                 display.screen("Commands", &header, body, selected)
             } else if raw || display.label.is_empty() {
@@ -268,7 +283,7 @@ impl Chat {
             screen.disclosures = self.disclosures(view, selected, observed_binding.as_ref());
             screen.status = Some(terminal::Status {
                 project: &self.project.name,
-                client: &self.adapter,
+                client: agent_name(&self.adapter),
                 permission: self.edit_mode_label(),
                 active: self.active.is_some(),
                 recorded: self.active.as_ref().is_some_and(|turn| turn.recorded),
@@ -488,6 +503,45 @@ impl Chat {
                             follow = true;
                             continue;
                         }
+                        line if line.split_whitespace().next() == Some("/index-setup")
+                            && self.confirmation.is_none() =>
+                        {
+                            let query = self.search.query.clone();
+                            let result = index_setup::open(self, terminal, line, cx);
+                            match result {
+                                Ok(true) => {
+                                    // Management uses its own process. A new owner and W4 lease
+                                    // reacquire exactly the prior project and selected index IDs.
+                                    let control = window_control_path(selection)?;
+                                    let project =
+                                        project::select(&control, terminal, Some(self.project.id))?
+                                            .ok_or_else(owner_lost)?;
+                                    let options = ConsoleOptions {
+                                        console: true,
+                                        web: false,
+                                        project: Some(project.id),
+                                        index: self.indexes.clone(),
+                                        adapter: Some(self.adapter.clone()),
+                                        edit_mode: initial_mode,
+                                    };
+                                    *self = Chat::open(control, selection, project, options)?;
+                                    activity.clear();
+                                    observed_binding = Some(self.scope.search_binding()?);
+                                    self.search.query = query;
+                                    command = "/search".into();
+                                }
+                                Ok(false) => return Ok(()),
+                                Err(error) => {
+                                    if cx.output == Output::Json {
+                                        check_output(json_line(cx, &error))?;
+                                    }
+                                    view = "Workbench response";
+                                    detail = error.message;
+                                    scroll = 0;
+                                    continue;
+                                }
+                            }
+                        }
                         "/feedback" if self.confirmation.is_none() => {
                             terminal.suspend();
                             self.line(cx, command, feedback::run)?;
@@ -583,6 +637,25 @@ impl Chat {
         Some(self.owner.owner_id)
     }
 
+    fn write_boundary(&self, folder: Option<&str>, mode: Option<EditMode>) -> String {
+        if mode == Some(EditMode::ReadOnly) {
+            return "Write access: Read only".into();
+        }
+        let Some(path) = folder else {
+            return "Write folder: Unavailable".into();
+        };
+        let name = if path == self.working_directory {
+            self.folder_name.as_deref().unwrap_or(path)
+        } else {
+            path
+        };
+        if self.write_root_enforced {
+            format!("Writes to: {name}")
+        } else {
+            format!("Intended write folder: {name}\nThis client can write elsewhere.")
+        }
+    }
+
     fn introduction(&self, compact: bool) -> String {
         let project = if compact {
             self.project.name.clone()
@@ -590,9 +663,9 @@ impl Chat {
             format!("{} ({})", self.project.name, self.project.id)
         };
         let mut detail = format!(
-            "Project: {project}\nIntended write folder: {}\nClient: {}\nEdit mode: {}\nAllow sub-agents: Off\n",
-            self.working_directory,
-            self.adapter,
+            "Project: {project}\n{}\nClient: {}\nEdit mode: {}\nAllow sub-agents: Off\n",
+            self.write_boundary(Some(&self.working_directory), self.edit_mode()),
+            agent_name(&self.adapter),
             self.edit_mode_label(),
         );
         if let Some(review) = &self.permission {
@@ -855,6 +928,7 @@ impl Chat {
             )?)
         };
         self.read_only = false;
+        self.write_root_enforced = client.write_root_enforced;
         self.adapter = client.adapter_id;
         self.draft.destination = client.destination;
         self.allow_subagents = false;
@@ -1135,6 +1209,10 @@ impl Chat {
             billing,
             captured_scope,
             allow_subagents,
+            &self.write_boundary(
+                binding.intended_write_folder.as_deref(),
+                Some(binding.effective_edit_mode),
+            ),
         )?;
         match result.outcome {
             TurnOutcome::Ready { request, receipt }
@@ -1398,6 +1476,7 @@ impl Chat {
             return Err(owner_lost());
         }
         self.search.invalidate();
+        self.folder_name = self.scope.folder_name(&self.working_directory);
         self.screen = None;
         self.review = None;
         self.confirmation = None;
@@ -1670,6 +1749,18 @@ fn is_help_draft(draft: &TurnDraft) -> bool {
         .is_some_and(|skill| skill.name == HELP_CHAT_SKILL)
 }
 
+fn agent_name(id: &str) -> &str {
+    match id {
+        "claude" => "Claude Code",
+        "codex" => "Codex",
+        "copilot" => "GitHub Copilot",
+        "grok" => "Grok",
+        "agy" => "Google Antigravity",
+        "gemini" => "Gemini CLI",
+        _ => id,
+    }
+}
+
 fn render_preview(
     cx: &mut Context,
     result: &TurnResult,
@@ -1677,6 +1768,7 @@ fn render_preview(
     billing: WorkbenchBilling,
     scope: &SelectedScopeObservation,
     allow_subagents: bool,
+    boundary: &str,
 ) -> Result<(), ErrorLine> {
     if cx.output == Output::Json {
         check_output(json_line(
@@ -1703,17 +1795,11 @@ fn render_preview(
         safe(&binding.destination, false),
         safe(&binding.working_directory, false),
         safe(&binding.executable, false),
-        safe(&binding.adapter_id, false),
+        safe(agent_name(&binding.adapter_id), false),
         safe(&binding.adapter_version, false),
         binding.effective_edit_mode,
     ))?;
-    if let Some(folder) = &binding.intended_write_folder {
-        console_write(writeln!(
-            output,
-            "Intended write folder: {}",
-            safe(folder, false)
-        ))?;
-    }
+    console_write(writeln!(output, "{}", safe(boundary, true)))?;
     for project in &scope.project_ids {
         console_write(writeln!(output, "Read Project: {project}"))?;
     }

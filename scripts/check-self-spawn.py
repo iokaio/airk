@@ -29,6 +29,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # Reviewed roster: (crate-relative path, function) -> reason. Do not derive
 # entries from the scan; add one only with a reviewed reason.
 ALLOWED = {
+    ("crates/airkctl/src/cli/workbench/chat/live/index_setup.rs", "operation"):
+        "foreground index handoff after explicit confirmation and a fresh W4 grant check; "
+        "the ordinary AIRK index CLI owns the request and exits after returning its receipt",
     ("crates/airkctl/src/workbench/broker.rs", "launch"):
         "one private Workbench host for a verified per-window or interactive console owner "
         "under decision 1 and the native recording handoff; each provider job drains on host exit",
@@ -64,6 +67,8 @@ LEGACY_PENDING = {
 # external (a program that is not AIRK), primitive (starts what its caller
 # built; the caller is listed separately).
 STARTS = {
+    ("crates/airkctl/src/cli/workbench/chat/live/index_setup.rs", "operation"):
+        "one-shot: await the current CLI with fixed index arguments for one reviewed backing registration",
     ("crates/airkctl/src/workbench/broker.rs", "launch"):
         "one-shot: native W4 owner launches exactly one private-channel Workbench host and reaps it",
     ("crates/airkctl/src/workbench/auth.rs", "capture"):

@@ -176,6 +176,8 @@ fn console_with_active_turn(
         search: search::SearchPage::default(),
         screen: None,
         working_directory: root.display().to_string(),
+        folder_name: None,
+        write_root_enforced: false,
         review: None,
         confirmation: None,
         scoring_confirmation: None,
@@ -407,3 +409,72 @@ fn terminal_and_explicit_cli_full_send_refuse_before_owner_exchange() {
 }
 
 mod passages;
+
+#[test]
+fn workbench_window_refuses_index_mutations_before_contacting_the_service() {
+    use airk_core::identity::Sha256Digest;
+    use airk_core::service::{ControlMethod, JobKind, RequestKey};
+    let root = tempfile::tempdir().unwrap();
+    let scope = Scope::fixture(root.path().join("no-endpoint"), Instant::now());
+    let project = Sha256Digest::from_bytes([10; 32]);
+    let caller = Incarnation::from_bytes([11; 16]);
+    let key = RequestKey {
+        namespace: caller,
+        epoch: 1,
+        nonce: caller,
+    };
+    let enqueue = || ControlMethod::Enqueue {
+        project,
+        caller,
+        key: key.clone(),
+        kind: JobKind::Index,
+    };
+    for method in [
+        ControlMethod::Pause {
+            project,
+            paused: false,
+        },
+        enqueue(),
+        ControlMethod::ClientRequestPrepare {
+            caller,
+            key: key.clone(),
+            request: Box::new(enqueue()),
+        },
+        ControlMethod::ClientRequestSubmit { nonce: caller },
+    ] {
+        let Err(error) = scope.request(method) else {
+            panic!("W4 issued an index mutation")
+        };
+        assert_eq!(error.code, "workbench_index_management_handoff_required");
+    }
+}
+
+#[test]
+fn write_folder_uses_the_verified_capability_and_native_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let seed = Incarnation::from_bytes([13; 16]);
+    let cursor = WorkbenchTurnCursor {
+        owner_id: seed,
+        conversation_id: seed,
+        click_id: seed,
+        sequence: 0,
+    };
+    let mut chat = console_with_active_turn(dir.path(), &cursor, seed);
+    chat.folder_name = Some("Exporter".into());
+    assert_eq!(super::agent_name("claude"), "Claude Code");
+    assert_eq!(super::agent_name("codex"), "Codex");
+    let path = Some(chat.working_directory.as_str());
+    assert_eq!(
+        chat.write_boundary(path, Some(EditMode::AskBeforeEditing)),
+        "Intended write folder: Exporter\nThis client can write elsewhere."
+    );
+    assert_eq!(
+        chat.write_boundary(path, Some(EditMode::ReadOnly)),
+        "Write access: Read only"
+    );
+    chat.write_root_enforced = true;
+    assert_eq!(
+        chat.write_boundary(path, Some(EditMode::Automatic)),
+        "Writes to: Exporter"
+    );
+}
