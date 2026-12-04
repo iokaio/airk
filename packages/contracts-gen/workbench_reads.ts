@@ -28,6 +28,27 @@ export type Capture = "outline" | "full_text";
 
 export type CaptureState = "complete" | "missing" | "truncated" | "unknown";
 
+export type CaseAssertion = {
+    check_id: Sha256Digest;
+    expect: CaseExpectation;
+    literal_sha256: Sha256Digest;
+    outcome: AssertionOutcome;
+};
+
+export type CaseBuild = {
+    artifact_sha256: Sha256Digest;
+    declared_revision: string | null;
+    relative_path: string;
+    source_root_id: SourceRootId;
+};
+
+export type CaseExpectation = "present" | "absent";
+
+export type CaseOutput = {
+    content_sha256: Sha256Digest;
+    locator: string;
+};
+
 export type CitationRefusal = "out_of_scope" | "publication_unavailable" | "stale_publication" | "missing" | "expired";
 
 export type CitationRelation = "reference" | "correction";
@@ -42,7 +63,7 @@ export type CurrentSession = "current";
 
 export type Disposition = "request_owner_approval" | "offer_patch" | "hold_sign_off" | "accept_wording";
 
-export type EventKind = "command_launch" | "command_exit" | "agent_statement" | "output_assertion" | "file_action" | "test_receipt" | "gap";
+export type EventKind = "command_launch" | "command_exit" | "agent_statement" | "output_assertion" | "file_action" | "test_receipt" | "case_witness" | "gap";
 
 export type ExcerptState = "location_only" | "source_excerpt" | "edited_excerpt";
 
@@ -98,6 +119,16 @@ export type Observation = {
     failing_names: Array<string>;
     kind: "test_receipt";
     runner: Runner;
+} | {
+    assertions: Array<CaseAssertion>;
+    build: CaseBuild;
+    case_id: Sha256Digest;
+    exit_code: number;
+    fixture: SourceLocator;
+    format: string;
+    kind: "case_witness";
+    output: CaseOutput;
+    project_id: string;
 } | {
     kind: "gap";
 };
@@ -448,7 +479,7 @@ export type TrailSummary = {
     test_receipt_event_ids: Array<WorkbenchId>;
 };
 
-export type TrailVersion = "airk.workbench.trail-event/1";
+export type TrailVersion = "airk.workbench.trail-event/1" | "airk.workbench.trail-event/2";
 
 export type TurnComparison = {
     asserted_event_ids: Array<WorkbenchId>;

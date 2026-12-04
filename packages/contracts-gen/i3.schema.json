@@ -476,6 +476,13 @@
       ],
       "type": "string"
     },
+    "AssertionOutcome": {
+      "enum": [
+        "passed",
+        "failed"
+      ],
+      "type": "string"
+    },
     "Authorization": {
       "oneOf": [
         {
@@ -1144,6 +1151,225 @@
       ],
       "type": "string"
     },
+    "CaseAssertion": {
+      "additionalProperties": false,
+      "properties": {
+        "check_id": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "expect": {
+          "$ref": "#/$defs/CaseExpectation"
+        },
+        "literal_sha256": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "outcome": {
+          "$ref": "#/$defs/AssertionOutcome"
+        }
+      },
+      "required": [
+        "check_id",
+        "expect",
+        "literal_sha256",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "CaseAvailability": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "const": "qualified",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/CaseRefusal"
+            },
+            "status": {
+              "const": "unavailable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "CaseBuild": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_sha256": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "declared_revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "relative_path": {
+          "type": "string"
+        },
+        "source_root_id": {
+          "$ref": "#/$defs/SourceRootId"
+        }
+      },
+      "required": [
+        "source_root_id",
+        "relative_path",
+        "artifact_sha256",
+        "declared_revision"
+      ],
+      "type": "object"
+    },
+    "CaseExpectation": {
+      "enum": [
+        "present",
+        "absent"
+      ],
+      "type": "string"
+    },
+    "CaseOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "content_sha256": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "locator": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "locator",
+        "content_sha256"
+      ],
+      "type": "object"
+    },
+    "CaseRefusal": {
+      "enum": [
+        "out_of_scope",
+        "stale",
+        "custody_unavailable",
+        "no_witnessed_run",
+        "build_mismatch",
+        "fixture_changed",
+        "format_mismatch",
+        "assertions_mismatch",
+        "output_not_from_run",
+        "assertion_failed"
+      ],
+      "type": "string"
+    },
+    "CaseRequiredCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "expect": {
+          "$ref": "#/$defs/CaseExpectation"
+        },
+        "literal_sha256": {
+          "$ref": "#/$defs/Sha256Digest"
+        }
+      },
+      "required": [
+        "expect",
+        "literal_sha256"
+      ],
+      "type": "object"
+    },
+    "CaseSelection": {
+      "additionalProperties": false,
+      "properties": {
+        "assertions": {
+          "items": {
+            "$ref": "#/$defs/CaseRequiredCheck"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "build": {
+          "$ref": "#/$defs/CaseBuild"
+        },
+        "fixture": {
+          "$ref": "#/$defs/SourceLocator"
+        },
+        "format": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "build",
+        "fixture",
+        "format",
+        "assertions"
+      ],
+      "type": "object"
+    },
+    "CaseWitness": {
+      "additionalProperties": false,
+      "properties": {
+        "assertions": {
+          "items": {
+            "$ref": "#/$defs/CaseAssertion"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "build": {
+          "$ref": "#/$defs/CaseBuild"
+        },
+        "case_id": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "exit_code": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fixture": {
+          "$ref": "#/$defs/SourceLocator"
+        },
+        "format": {
+          "type": "string"
+        },
+        "output": {
+          "$ref": "#/$defs/CaseOutput"
+        },
+        "project_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "case_id",
+        "build",
+        "fixture",
+        "format",
+        "output",
+        "exit_code",
+        "assertions"
+      ],
+      "type": "object"
+    },
     "CitationRefusal": {
       "enum": [
         "out_of_scope",
@@ -1266,6 +1492,103 @@
           "required": [
             "action",
             "record_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "qualify_case",
+              "type": "string"
+            },
+            "case": {
+              "$ref": "#/$defs/CaseSelection"
+            },
+            "run_id": {
+              "$ref": "#/$defs/WorkbenchId"
+            }
+          },
+          "required": [
+            "action",
+            "run_id",
+            "case"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "accept_case",
+              "type": "string"
+            },
+            "author": {
+              "type": "string"
+            },
+            "case": {
+              "$ref": "#/$defs/CaseSelection"
+            },
+            "run_id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "run_id",
+            "case",
+            "author",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "reopen_case",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "read_case_detail",
+              "type": "string"
+            },
+            "record_id": {
+              "$ref": "#/$defs/WorkbenchId"
+            }
+          },
+          "required": [
+            "action",
+            "record_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "read_case_run",
+              "type": "string"
+            },
+            "run_id": {
+              "$ref": "#/$defs/WorkbenchId"
+            }
+          },
+          "required": [
+            "action",
+            "run_id"
           ],
           "type": "object"
         }
@@ -2267,6 +2590,147 @@
     },
     "ProjectDispositionOutcome": {
       "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "case_id": {
+              "$ref": "#/$defs/Sha256Digest"
+            },
+            "run_id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "status": {
+              "const": "case_qualified",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "run_id",
+            "case_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/CaseRefusal"
+            },
+            "status": {
+              "const": "case_unavailable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "case_id": {
+              "$ref": "#/$defs/Sha256Digest"
+            },
+            "evidence": {
+              "$ref": "#/$defs/RecordReference"
+            },
+            "id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "retention": {
+              "$ref": "#/$defs/Retention"
+            },
+            "run_id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "saved_at_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "status": {
+              "const": "case_accepted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "id",
+            "run_id",
+            "case_id",
+            "saved_at_ms",
+            "retention",
+            "evidence"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "availability": {
+              "$ref": "#/$defs/CaseAvailability"
+            },
+            "evidence_id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "recorded_by": {
+              "type": "string"
+            },
+            "retention": {
+              "$ref": "#/$defs/Retention"
+            },
+            "saved_at_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "status": {
+              "const": "case_found",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "id",
+            "recorded_by",
+            "saved_at_ms",
+            "retention",
+            "evidence_id",
+            "availability"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "availability": {
+              "$ref": "#/$defs/CaseAvailability"
+            },
+            "receipt": {
+              "$ref": "#/$defs/CaseWitness"
+            },
+            "run_id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "status": {
+              "const": "case_run_detail",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "run_id",
+            "receipt",
+            "availability"
+          ],
+          "type": "object"
+        },
         {
           "additionalProperties": false,
           "properties": {

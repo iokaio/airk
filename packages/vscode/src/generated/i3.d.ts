@@ -115,6 +115,8 @@ export type AgentSkillInventory = {
 
 export type AgentSourceState = "current" | "moved" | "unchecked" | "indexed_only";
 
+export type AssertionOutcome = "passed" | "failed";
+
 export type Authorization = "owner_pipe" | "window_lease" | "admin_local" | "admin_local_read";
 
 export type Binding = {
@@ -264,6 +266,60 @@ export type Budgets = {
 
 export type Capture = "outline" | "full_text";
 
+export type CaseAssertion = {
+    check_id: Sha256Digest;
+    expect: CaseExpectation;
+    literal_sha256: Sha256Digest;
+    outcome: AssertionOutcome;
+};
+
+export type CaseAvailability = {
+    status: "qualified";
+} | {
+    reason: CaseRefusal;
+    status: "unavailable";
+};
+
+export type CaseBuild = {
+    artifact_sha256: Sha256Digest;
+    declared_revision: string | null;
+    relative_path: string;
+    source_root_id: SourceRootId;
+};
+
+export type CaseExpectation = "present" | "absent";
+
+export type CaseOutput = {
+    content_sha256: Sha256Digest;
+    locator: string;
+};
+
+export type CaseRefusal = "out_of_scope" | "stale" | "custody_unavailable" | "no_witnessed_run" | "build_mismatch" | "fixture_changed" | "format_mismatch" | "assertions_mismatch" | "output_not_from_run" | "assertion_failed";
+
+export type CaseRequiredCheck = {
+    expect: CaseExpectation;
+    literal_sha256: Sha256Digest;
+};
+
+export type CaseSelection = {
+    assertions: Array<CaseRequiredCheck>;
+    build: CaseBuild;
+    fixture: SourceLocator;
+    format: string;
+    project_id: string;
+};
+
+export type CaseWitness = {
+    assertions: Array<CaseAssertion>;
+    build: CaseBuild;
+    case_id: Sha256Digest;
+    exit_code: number;
+    fixture: SourceLocator;
+    format: string;
+    output: CaseOutput;
+    project_id: string;
+};
+
 export type CitationRefusal = "out_of_scope" | "publication_unavailable" | "stale_publication" | "missing" | "expired";
 
 /**
@@ -290,6 +346,24 @@ export type DispositionAction = {
 } | {
     action: "read_detail";
     record_id: WorkbenchId;
+} | {
+    action: "qualify_case";
+    case: CaseSelection;
+    run_id: WorkbenchId;
+} | {
+    action: "accept_case";
+    author: string;
+    case: CaseSelection;
+    run_id: WorkbenchId;
+    text: string;
+} | {
+    action: "reopen_case";
+} | {
+    action: "read_case_detail";
+    record_id: WorkbenchId;
+} | {
+    action: "read_case_run";
+    run_id: WorkbenchId;
 };
 
 export type DispositionCitation = {
@@ -563,6 +637,34 @@ export type PreparedMutationCall = {
 };
 
 export type ProjectDispositionOutcome = {
+    case_id: Sha256Digest;
+    run_id: WorkbenchId;
+    status: "case_qualified";
+} | {
+    reason: CaseRefusal;
+    status: "case_unavailable";
+} | {
+    case_id: Sha256Digest;
+    evidence: RecordReference;
+    id: WorkbenchId;
+    retention: Retention;
+    run_id: WorkbenchId;
+    saved_at_ms: number;
+    status: "case_accepted";
+} | {
+    availability: CaseAvailability;
+    evidence_id: WorkbenchId;
+    id: WorkbenchId;
+    recorded_by: string;
+    retention: Retention;
+    saved_at_ms: number;
+    status: "case_found";
+} | {
+    availability: CaseAvailability;
+    receipt: CaseWitness;
+    run_id: WorkbenchId;
+    status: "case_run_detail";
+} | {
     capture?: Capture | null;
     evidence: Array<RecordReference>;
     evidence_omitted: boolean;

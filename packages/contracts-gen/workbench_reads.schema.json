@@ -97,6 +97,80 @@
       ],
       "type": "string"
     },
+    "CaseAssertion": {
+      "additionalProperties": false,
+      "properties": {
+        "check_id": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "expect": {
+          "$ref": "#/$defs/CaseExpectation"
+        },
+        "literal_sha256": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "outcome": {
+          "$ref": "#/$defs/AssertionOutcome"
+        }
+      },
+      "required": [
+        "check_id",
+        "expect",
+        "literal_sha256",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "CaseBuild": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_sha256": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "declared_revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "relative_path": {
+          "type": "string"
+        },
+        "source_root_id": {
+          "$ref": "#/$defs/SourceRootId"
+        }
+      },
+      "required": [
+        "source_root_id",
+        "relative_path",
+        "artifact_sha256",
+        "declared_revision"
+      ],
+      "type": "object"
+    },
+    "CaseExpectation": {
+      "enum": [
+        "present",
+        "absent"
+      ],
+      "type": "string"
+    },
+    "CaseOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "content_sha256": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "locator": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "locator",
+        "content_sha256"
+      ],
+      "type": "object"
+    },
     "CitationRefusal": {
       "enum": [
         "out_of_scope",
@@ -166,6 +240,7 @@
         "output_assertion",
         "file_action",
         "test_receipt",
+        "case_witness",
         "gap"
       ],
       "type": "string"
@@ -429,6 +504,58 @@
             "capture_state",
             "counts",
             "failing_names"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "assertions": {
+              "items": {
+                "$ref": "#/$defs/CaseAssertion"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "build": {
+              "$ref": "#/$defs/CaseBuild"
+            },
+            "case_id": {
+              "$ref": "#/$defs/Sha256Digest"
+            },
+            "exit_code": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "fixture": {
+              "$ref": "#/$defs/SourceLocator"
+            },
+            "format": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "case_witness",
+              "type": "string"
+            },
+            "output": {
+              "$ref": "#/$defs/CaseOutput"
+            },
+            "project_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "project_id",
+            "case_id",
+            "build",
+            "fixture",
+            "format",
+            "output",
+            "exit_code",
+            "assertions"
           ],
           "type": "object"
         },
@@ -2128,7 +2255,8 @@
     },
     "TrailVersion": {
       "enum": [
-        "airk.workbench.trail-event/1"
+        "airk.workbench.trail-event/1",
+        "airk.workbench.trail-event/2"
       ],
       "type": "string"
     },
