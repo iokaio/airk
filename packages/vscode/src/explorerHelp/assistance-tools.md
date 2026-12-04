@@ -46,4 +46,4 @@ A status timeout reports unknown readiness. Cold installed-runtime verification 
 
 The `gather_context` tool gathers a bounded cited evidence packet for a question; `read_around` expands neighboring indexed lines at a specific location. The assistant can use the packet's organized source-backed evidence, assessments, gaps and stop reason when composing its response. These are read-only operations within the scope the call names or its workspace default.
 
-The approved optional design has independent Focus ranking plus Arbiter gathering (Qwen3-1.7B; the Large model was retired). Focus can assist ordinary retrieval with Arbiter off; neither stage widens the scope a call names. Availability depends on actual implemented controls, verified profiles, explicit stage/index enrollment and current resources. Inspect native Arbiter Help and status; a selected or downloaded model does not establish active readiness or completed model qualification.
+Workbench Search can use Qwen3-Reranker-0.6B after the user enables local scoring. Assistance evidence reads use the native source scope and preserve the original citations.

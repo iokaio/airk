@@ -151,11 +151,6 @@ enum Command {
         #[command(subcommand)]
         action: Option<crate::workbench::Command>,
     },
-    /// Explicit optional model configuration, provisioning and recovery.
-    Arbiter {
-        #[command(subcommand)]
-        action: arbiter::Command,
-    },
     /// Print the version document: airk, its contracts and the installation.
     Version,
     /// The unified tools: list, help and call.
@@ -3747,7 +3742,6 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
             runtime_dir,
         } => storage::folders(cx, &selection, runtime_dir, path, hidden, after),
         Command::Library { action } => library::run(cx, selection, action),
-        Command::Arbiter { action } => arbiter::run(cx, selection, action),
         Command::Tools {
             action:
                 ToolsCommand::Call {
@@ -3972,7 +3966,6 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
     dispatch(&mut cx, cli.command, selection)
 }
 
-mod arbiter;
 mod case;
 pub(crate) mod feedback;
 mod library;

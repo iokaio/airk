@@ -28,10 +28,8 @@ Results display twenty at a time with **Previous** and **Next**. The limit contr
 
 Page changes announce the retained result range. Previous/Next use the same controls as Review Changes.
 
-## MiniLM, Focus and Context
+## Local scoring
 
-MiniLM supplies reusable vectors for candidate retrieval. The approved **Focus** stage uses Qwen3-Reranker-0.6B to rerank a bounded retrieved set; it cannot find evidence omitted by candidate retrieval. Focus can run with **Arbiter** off. Arbiter (Qwen3-1.7B) assesses evidence and guides bounded follow-up reads. Relevance scores do not prove evidence sufficiency.
-
-Check the actual service's supported and qualified stages before enabling them; new stage controls are still being introduced in this source candidate. They require explicit stage/index consent and resource admission. Ordinary search remains available with explicit not-applied reasons when optional work is unavailable. Full provenance, publication identity, errors and any disclosed reordering or omissions remain part of the native result.
+MiniLM supplies reusable vectors for candidate retrieval. Workbench can use Qwen3-Reranker-0.6B to rerank the retrieved passages after you enable Search scoring. Open Management → Local scoring to check the model and provider status. The original passages, citations and ordinary order stay available.
 
 Open **Advanced native tools** for native argument forms, exact management-session scope review, and complete native copies and downloads.

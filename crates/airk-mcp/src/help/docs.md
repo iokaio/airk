@@ -800,7 +800,7 @@ words: airk, cli, command line, commands, list of commands, rk, terminal, what c
 
 airk is the public command-line client; airksvc is only the service. List commands with airk --help and flags with airk COMMAND --help. Common global options: --output json|text, --root FOLDER (the project folder, default the current one), --service-project, --service-runtime-dir, --data-dir and --collection.
 
-Groups: service (start, stop, status, logs), library (indexes and index sets), index, progress, status, watch, agents (connect, hooks, sessions, silence), scope, admin, arbiter, usage, the read commands (see cli-read-commands) and tools (list, help, call, shell). Keep complete --output json results when reporting a problem.
+Groups: service (start, stop, status, logs), library (indexes and index sets), index, progress, status, watch, agents (connect, hooks, sessions, silence), scope, admin, usage, the read commands (see cli-read-commands) and tools (list, help, call, shell). Keep complete --output json results when reporting a problem.
 
 ## cli-read-commands
 title: Which airk commands read the index?

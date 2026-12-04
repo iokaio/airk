@@ -495,8 +495,6 @@ def operations():
         ("catalog.policy_resume_receipt", "CatalogPolicyResumeReceipt", MGMT),
         # U103: usage and recent logs are basic status in the Explorer.
         ("usage.document", "UsageDocument", ALL4),
-        ("arbiter.status", "Arbiter.StatusDevice", MGMT),
-        ("arbiter.status_legacy", "Arbiter.Status", MGMT),
         ("jobs.get", "Job", ALL4), ("requests.list", "ClientRequestList", MGMT),
         ("requests.receipt", "RequestReceipt", MGMT), ("recovery.plan", "Plan", MGMT),
         ("recovery.plan_items", "PlanItems", MGMT), ("storage.inventory", "StorageInventory", MGMT),
@@ -527,12 +525,7 @@ def operations():
     yield row("workbench.scoring_status", "WorkbenchScoring.Status", "management", ["pipe", "admin"],
               "read", "read", read_m, local_read=True)
     yield row("search.select_scope", "AdminScopeGrant", "evidence", ["admin"], "mutation", "natural", natural)
-    mutations = [
-        ("arbiter.migrate", "Arbiter.MigrateDevice", MGMT, "mutation", "natural", natural),
-        *[(f"arbiter.{operation}", f"Arbiter.{operation.title()}Device", MGMT, "mutation", "natural", natural)
-          for operation in ("initialize", "configure", "provision", "cancel", "remove", "recover")],
-        *[(f"arbiter.{operation}_legacy", f"Arbiter.{operation.title()}", MGMT, "mutation", "natural", natural)
-          for operation in ("initialize", "configure", "provision", "cancel", "remove", "recover")],
+    management_operations = [
         ("indexes.prepare_storage", "PrepareStorage", MGMT, "mutation", "natural", natural),
         ("indexes.register", "Register", MGMT, "mutation", "natural", natural),
         ("indexes.configure", "ConfigureProject", MGMT, "mutation", "request_key", keyed),
@@ -566,12 +559,14 @@ def operations():
         ("service.login_startup_install", "LoginStartup.Install", MGMT, "mutation", "natural", natural),
         ("service.login_startup_uninstall", "LoginStartup.Uninstall", MGMT, "mutation", "natural", natural),
         ("service.record_client_error", "RecordClientError", ALL4, "mutation", "natural", natural),
+        ("scope.defaults", "WorkspaceScopeDefaults", MGMT, "read", "read", read_m),
+        ("scope.default", "WorkspaceScopeDefault", MGMT, "mutation", "natural", natural),
         # Question 30 (A14): change or restore agent assistance settings against the revision read.
         ("agents.settings_apply", "AgentSettingsApply", MGMT, "mutation", "natural", natural),
         # Local trust plan B: agents.revoke and agents.connection_defaults were
         # removed with the credential and the open connection's stored defaults.
     ]
-    for operation, method, surfaces, effect, idempotency, conformance in mutations:
+    for operation, method, surfaces, effect, idempotency, conformance in management_operations:
         yield row(operation, method, "management", surfaces, effect, idempotency, conformance)
 
 
@@ -579,8 +574,8 @@ NEVER = [
     {"item": "workbench_scoring_owner", "methods": [
         f"WorkbenchScoring.{action}" for action in ("Provision", "Import", "Cancel", "Recover", "Remove")],
      "reason": "Workbench scoring acquisition and cache changes require the private owner channel."},
-    {"item": "native_arbiter_scope", "methods": ["ArbiterDeviceRead", "ArbiterApplication", "ArbiterNextRead", "ArbiterContextAction", "ArbiterFocusApplication", "ArbiterFocusRank", "ArbiterResidentFocusRank", "ArbiterImport", "ArbiterImportDevice"],
-     "reason": "Actual native worker and redeemed source authority are owner-pipe internal only."},
+    {"item": "native_arbiter_scope", "methods": ["Arbiter", "ArbiterDeviceRead", "ArbiterApplication", "ArbiterNextRead", "ArbiterContextAction", "ArbiterFocusApplication", "ArbiterFocusRank", "ArbiterResidentFocusRank", "ArbiterImportDevice"],
+     "reason": "Legacy Arbiter management and native evaluation are owner-pipe internal."},
     {"item": "bearer_credentials", "methods": [],
      "reason": "Bearer tokens and credential files never leave the owner plane."},
     {"item": "connection_grants", "methods": ["Connect", "ConnectScoped"], "reason": "Raw ConnectionGrant."},

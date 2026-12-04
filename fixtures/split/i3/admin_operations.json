@@ -715,27 +715,6 @@
    ]
   },
   {
-   "operation": "arbiter.status",
-   "method": "Arbiter.StatusDevice",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "read",
-   "idempotency": "read",
-   "conformance": [
-    "P3",
-    "P5",
-    "P8"
-   ]
-  },
-  {
    "operation": "jobs.get",
    "method": "Job",
    "plane": "management",
@@ -1195,132 +1174,6 @@
     "admin"
    ],
    "authorization": [
-    "admin_local"
-   ],
-   "effect": "mutation",
-   "idempotency": "natural",
-   "conformance": [
-    "P2",
-    "P3",
-    "P5"
-   ]
-  },
-  {
-   "operation": "arbiter.initialize",
-   "method": "Arbiter.InitializeDevice",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "mutation",
-   "idempotency": "natural",
-   "conformance": [
-    "P2",
-    "P3",
-    "P5"
-   ]
-  },
-  {
-   "operation": "arbiter.configure",
-   "method": "Arbiter.ConfigureDevice",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "mutation",
-   "idempotency": "natural",
-   "conformance": [
-    "P2",
-    "P3",
-    "P5"
-   ]
-  },
-  {
-   "operation": "arbiter.provision",
-   "method": "Arbiter.ProvisionDevice",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "mutation",
-   "idempotency": "natural",
-   "conformance": [
-    "P2",
-    "P3",
-    "P5"
-   ]
-  },
-  {
-   "operation": "arbiter.cancel",
-   "method": "Arbiter.CancelDevice",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "mutation",
-   "idempotency": "natural",
-   "conformance": [
-    "P2",
-    "P3",
-    "P5"
-   ]
-  },
-  {
-   "operation": "arbiter.remove",
-   "method": "Arbiter.RemoveDevice",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "mutation",
-   "idempotency": "natural",
-   "conformance": [
-    "P2",
-    "P3",
-    "P5"
-   ]
-  },
-  {
-   "operation": "arbiter.recover",
-   "method": "Arbiter.RecoverDevice",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
     "admin_local"
    ],
    "effect": "mutation",
@@ -2136,6 +1989,7 @@
   {
    "item": "native_arbiter_scope",
    "methods": [
+    "Arbiter",
     "ArbiterDeviceRead",
     "ArbiterApplication",
     "ArbiterNextRead",
@@ -2143,10 +1997,9 @@
     "ArbiterFocusApplication",
     "ArbiterFocusRank",
     "ArbiterResidentFocusRank",
-    "ArbiterImport",
     "ArbiterImportDevice"
    ],
-   "reason": "Actual native worker and redeemed source authority are owner-pipe internal only."
+   "reason": "Legacy Arbiter management and native evaluation are owner-pipe internal."
   },
   {
    "item": "bearer_credentials",

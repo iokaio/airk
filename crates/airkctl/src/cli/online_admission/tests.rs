@@ -167,7 +167,6 @@ fn online_command_families_enter_admission_while_observation_roster_does_not() {
         vec!["usage", "report", "--service-project", binding.as_str()],
         vec!["pause", "--service-project", binding.as_str()],
         vec!["jobs", "get", binding.as_str()],
-        vec!["arbiter", "status"],
     ]
     .into_iter()
     .map(|argv| (argv, control.clone()))

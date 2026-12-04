@@ -315,29 +315,6 @@ Each Cargo selection must report nonzero selected tests. Record selected test
 identities and outcomes; compatibility re-exports do not include dependency
 unit tests. Platform-only cases require their native host.
 
-## Optional Arbiter management (2026-11-14)
-
-The additive management rows are arbiter.status/initialize/configure/provision/cancel/remove/recover. Their canonical body is `{ "arbiter": { "request": <Rust ManagementRequest> } }`, matched exhaustively on request.operation. Status is read-only; other rows are naturally revision-fenced mutations. Remove affects only optional private model assets, never indexed sources. Owner pipe or authenticated Admin session plus CSRF applies. Dispatch rechecks the pure admission callback at the configuration CAS or before accepting a background native job; the accepted job subsequently owns its ServiceLease/configuration/cancellation authority. ArbiterApplication and ArbiterNextRead remain native owner-pipe internals and never receive HTTP routes. No browser field creates worker scope or model qualification.
-
-
-## Independent Focus and Context stages (2026-11-15)
-
-The Rust-owned configuration/3 and Status/2 expose independently enabled Focus
-and Context. Configure, Cancel and Recover bind an explicit stage. Provision and
-Remove derive the stage from the exact profile or original native cleanup
-receipt; no client stage substitutes for that identity. Initialization is an
-explicit management mutation fenced by the retained legacy configuration digest.
-It creates only new disabled v3 state while preserving old consent and assets.
-It is never an implicit status/read action or automatic migration.
-
-The `arbiter.initialize` row has the same owner-pipe or authenticated Admin+CSRF
-authority as other optional model management; its typed request is Core
-ManagementRequest::Initialize. Native ArbiterApplication, ArbiterNextRead,
-ArbiterContextAction, ArbiterFocusApplication and ArbiterFocusRank are forbidden
-over HTTP. No stage control grants native source scope, model qualification or
-permission to download assets on an ordinary read. Existing outcome custody,
-unknown/nonreplayable effects and dispatch/liveness rechecks remain mandatory.
-
 ## Workspace defaults
 
 Service-wide Admin exposes `scope.defaults` with `{ "workspace_scope_defaults": {} }`
@@ -358,33 +335,7 @@ browser must display the native path/text and never generate JSON or TOML.
 the generated I3 schema. This changes no operation, admission, persisted
 endpoint digest or source authority.
 
-
-## D08 additive current device management
-
-The current typed rows arbiter.status, arbiter.initialize, arbiter.configure,
-arbiter.migrate, arbiter.provision, arbiter.cancel, arbiter.remove and arbiter.recover match only their exact
-ManagementRequest operation inside the original Arbiter wrapper. StatusDevice is
-read-only; other rows retain owner-pipe or authenticated Admin+CSRF mutation
-authority, natural revision/digest fencing and original nonreplayable outcomes.
-They carry complete native configuration/4 and Status/3; all precision, selected
-execution, availability, reason and candidate-refusal facts survive unchanged.
-Old rows keep their original CPU configuration/3 and Status/2 semantics.
-The generated Core Arbiter document owns these DTOs; I3 does not invent a second
-status shape. Native evidence, source and offline-import operations remain
-forbidden over HTTP. No device status field is an execution capability.
-
-The complete current family also includes ProvisionDevice, CancelDevice,
-RemoveDevice and RecoverDevice, preserving their original revision/profile/stage
-payload fields. Current private ArbiterImportDevice retains the exact native
-offline-directory input and returns ArbiterDevice Status/3; it is forbidden over
-HTTP. Ordinary CLI/I3 operations use current device variants. Explicit CLI
---legacy (status-legacy for reads) and I3 *_legacy operations retain old CPU
-requests only. After device configuration/4 is active, those old operations
-require an updated client and cannot write or project a GPU result into CPU
-Status/2. Versioned configuration migration creates and fsyncs an exact archived
-configuration/3 before atomic replacement; no read/missing-state inspection
-performs migration or model acquisition. Core/Store own the migration, actual
-DeviceCatalog/source binding and assets/4 plus partial/4 custody.
+## Workbench writes
 
 ### Workbench agent profiles
 

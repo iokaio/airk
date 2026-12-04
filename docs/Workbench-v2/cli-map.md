@@ -92,15 +92,6 @@ The baseline has different routes for legacy M3 registration selection, W4 windo
 | `agents settings` | `settings show` | Merges | Global owner document. Translate `--runtime-dir` to `--service-runtime-dir`. |
 | `agents settings-apply` | `settings apply` | Renames | Keep bounded typed stdin, expected revision and native owner authorization. |
 | `agents silence` | `agents silence` | Stays |  |
-| `arbiter` | `arbiter` | Stays |  |
-| `arbiter cancel` | `arbiter cancel` | Stays |  |
-| `arbiter configure` | `arbiter configure` | Stays |  |
-| `arbiter import` | `arbiter import` | Stays |  |
-| `arbiter initialize` | `arbiter initialize` | Stays |  |
-| `arbiter provision` | `arbiter provision` | Stays |  |
-| `arbiter recover` | `arbiter recover` | Stays |  |
-| `arbiter remove` | `arbiter remove` | Stays |  |
-| `arbiter status` | `arbiter status` | Stays |  |
 | `explorer` | `explorer` | Stays |  |
 | `explorer draft-plan` | `explorer draft-plan` | Stays |  |
 | `explorer draft-search` | `explorer draft-search` | Stays |  |
@@ -222,7 +213,7 @@ The baseline has different routes for legacy M3 registration selection, W4 windo
 | `workbench records settings set` | `records settings set` | Renames | Keep revision, class, capture and retention. |
 | `workbench records settings show` | `settings show` | Merges | Same global revisioned document. |
 | `workbench related` | `related` | Merges | `airk_related_code`. Full result and project scope. |
-| `workbench scoring` | `scoring` | Renames | Workbench scoring profile owner. Separate from `arbiter`. |
+| `workbench scoring` | `scoring` | Renames | Workbench scoring profile owner. |
 | `workbench scoring cancel` | `scoring cancel` | Renames | Keep offer profile digest and expected revision. |
 | `workbench scoring import` | `scoring import` | Renames | Keep offer stamp and exact local directory. |
 | `workbench scoring provision` | `scoring provision` | Renames | Keep offer stamp and explicit acquisition. |
@@ -257,7 +248,7 @@ A legacy single-index body could place fields such as `hits` or `publication` at
 
 For the four evidence merges, keep all typed legacy flags and the mutually exclusive `--args` and `--args-file` forms for complete native inputs. Normalize equivalent inputs once before dispatch. Preserve legacy search filters, source verification, budgets and reply controls through their native meanings. A native JSON selection cannot override the admitted CLI scope. Use `--output json` for JSON on `airk`, including the surviving Workbench paths and tool catalog commands. Remove their CLI `--json` spellings. Scripts expecting a text-only envelope must switch to JSON and read the same structured result. [Legacy response projection](../../crates/airkctl/src/cli.rs) · [Workbench response projection](../../crates/airkctl/src/cli/workbench.rs) · [Legacy evidence arguments](../../crates/airkctl/src/evidence.rs)
 
-Three near matches have different owners. `projects` emits a registration inventory with binding, name, collection, root and data root. `project` emits the catalog project's native description and readiness through `project.describe`. `arbiter` manages its current or retained Focus/Context configuration. `scoring` returns the separate Workbench model offer/status and requires its own revision and profile digest. `progress` returns the scheduler's live progress document. `index status` is a publication, freshness and coverage tool read. Keep each shape so callers can choose the operation they actually use.
+Three near matches have different owners. `projects` emits a registration inventory with binding, name, collection, root and data root. `project` emits the catalog project's native description and readiness through `project.describe`. `scoring` returns the Workbench model offer and status and requires its own revision and profile digest. `progress` returns the scheduler's live progress document. `index status` is a publication, freshness and coverage tool read. Keep each shape so callers can choose the operation they actually use.
 
 ## MCP name continuity
 

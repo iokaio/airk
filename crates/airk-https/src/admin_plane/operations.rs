@@ -104,7 +104,7 @@ pub(super) fn names(method: &str, encoded: &Value) -> bool {
         Value::Object(object) if object.len() == 1 => match (object.get(&variant), action) {
             (Some(_), None) => true,
             (Some(inner), Some(action)) => {
-                if matches!(variant.as_str(), "arbiter" | "workbench_scoring") {
+                if variant == "workbench_scoring" {
                     inner
                         .get("request")
                         .and_then(|request| request.get("operation"))
@@ -121,141 +121,24 @@ pub(super) fn names(method: &str, encoded: &Value) -> bool {
 }
 
 #[cfg(test)]
-mod arbiter_tests {
+mod retired_scoring_tests {
     use super::*;
+
     #[test]
-    fn arbiter_rows_match_only_the_typed_nested_management_operation() {
-        let actions = [
-            "StatusDevice",
-            "InitializeDevice",
-            "ConfigureDevice",
-            "ProvisionDevice",
-            "CancelDevice",
-            "RemoveDevice",
-            "RecoverDevice",
-        ];
-        for action in actions {
-            let body = serde_json::json!({"arbiter":{"request":{"operation":snake(action)}}});
-            assert!(names(&format!("Arbiter.{action}"), &body));
-            for other in actions {
-                assert_eq!(names(&format!("Arbiter.{other}"), &body), action == other);
-            }
-        }
-        assert!(!names(
-            "Arbiter.StatusDevice",
-            &serde_json::json!({"arbiter":{"action":"status"}})
-        ));
-        assert!(!names(
-            "Arbiter.StatusDevice",
-            &serde_json::json!({"arbiter_next_read":{}})
-        ));
+    fn retired_management_has_no_admin_route() {
         let table = table().unwrap();
-        assert!(table.never_over_http(&serde_json::json!({"arbiter_next_read":{}})));
-        assert!(table.never_over_http(&serde_json::json!({"arbiter_application":{}})));
-        assert!(table.never_over_http(&serde_json::json!({"arbiter_context_action":{}})));
-        assert!(table.never_over_http(&serde_json::json!({"arbiter_focus_application":{}})));
-        assert!(table.never_over_http(&serde_json::json!({"arbiter_focus_rank":{}})));
-        assert!(table.never_over_http(&serde_json::json!({"arbiter_resident_focus_rank":{}})));
-        assert!(table.never_over_http(&serde_json::json!({"arbiter_import_device":{}})));
-    }
-}
-
-#[cfg(test)]
-mod device_operation_tests {
-    use super::*;
-    #[test]
-    fn current_rows_use_complete_core_requests_and_cannot_alias_cpu_operations() {
-        use airk_core::arbiter::device::{
-            DeviceStageConfiguration, GpuPrecisionPreference, SelectedModel,
-        };
-        use airk_core::arbiter::{ManagementRequest, Stage};
-        let mut configuration = DeviceStageConfiguration::disabled();
-        configuration.selected_model = Some(SelectedModel::Arbiter);
-        configuration.gpu_precision = GpuPrecisionPreference::Fp16;
-        for (operation, method, request, legacy) in [
-            (
-                "arbiter.status",
-                "Arbiter.StatusDevice",
-                ManagementRequest::StatusDevice,
-                "Arbiter.Status",
-            ),
-            (
-                "arbiter.initialize",
-                "Arbiter.InitializeDevice",
-                ManagementRequest::InitializeDevice {
-                    expected_legacy_configuration: None,
-                },
-                "Arbiter.Initialize",
-            ),
-            (
-                "arbiter.configure",
-                "Arbiter.ConfigureDevice",
-                ManagementRequest::ConfigureDevice {
-                    stage: Stage::Context,
-                    expected_revision: 7,
-                    configuration,
-                },
-                "Arbiter.Configure",
-            ),
+        for route in [
+            "arbiter.status",
+            "arbiter.initialize",
+            "arbiter.configure",
+            "arbiter.provision",
+            "arbiter.cancel",
+            "arbiter.remove",
+            "arbiter.recover",
         ] {
-            let value =
-                serde_json::to_value(airk_core::service::ControlMethod::Arbiter { request })
-                    .unwrap();
-            let row = table().unwrap().admin_row(operation).unwrap();
-            assert_eq!(row.method, method);
-            assert!(names(method, &value));
-            assert!(!names(legacy, &value));
-            if operation == "arbiter.configure" {
-                assert_eq!(
-                    value["arbiter"]["request"]["configuration"]["gpu_precision"],
-                    "fp16"
-                );
-            }
-            assert!(!table().unwrap().never_over_http(&value));
+            assert!(table.admin_row(route).is_none(), "{route}");
         }
-    }
-}
-
-#[cfg(test)]
-mod full_device_lifecycle_rows {
-    use super::*;
-    #[test]
-    fn current_lifecycle_rows_are_exact_and_legacy_names_refuse() {
-        for (operation, current) in [
-            ("provision", "ProvisionDevice"),
-            ("cancel", "CancelDevice"),
-            ("remove", "RemoveDevice"),
-            ("recover", "RecoverDevice"),
-        ] {
-            let row = table()
-                .unwrap()
-                .admin_row(&format!("arbiter.{operation}"))
-                .unwrap();
-            assert_eq!(row.method, format!("Arbiter.{current}"));
-            assert!(
-                table()
-                    .unwrap()
-                    .admin_row(&format!("arbiter.{operation}_legacy"))
-                    .is_none()
-            );
-            let mut request = serde_json::json!({"operation":snake(current),"expected_revision":7});
-            if matches!(operation, "cancel" | "recover") {
-                request["stage"] = serde_json::json!("focus");
-            } else {
-                request["profile"] = serde_json::json!(
-                    "1111111111111111111111111111111111111111111111111111111111111111"
-                );
-            }
-            let body = serde_json::json!({"arbiter":{"request":request}});
-            let typed: airk_core::service::ControlMethod =
-                serde_json::from_value(body.clone()).unwrap();
-            assert_eq!(serde_json::to_value(typed).unwrap(), body);
-            assert!(names(&row.method, &body));
-        }
-        assert!(
-            table()
-                .unwrap()
-                .never_over_http(&serde_json::json!({"arbiter_import_device":{}}))
-        );
+        let request = serde_json::json!({"arbiter": {"request": {"operation": "status_device"}}});
+        assert!(table.never_over_http(&request));
     }
 }
