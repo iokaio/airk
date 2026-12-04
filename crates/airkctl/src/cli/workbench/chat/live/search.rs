@@ -269,11 +269,10 @@ impl SearchPage {
                 .filter(|_| rich)
                 .map(|publication| format!(" @ {:.8}", publication.revision.to_string()))
                 .unwrap_or_default();
-            let _ = writeln!(
-                coverage,
-                "{name}{rev} · {state} {}",
-                error.unwrap_or_default()
-            );
+            let _ = writeln!(coverage, "{name}{rev} · {}", state.replace('_', " "));
+            if let Some(code) = error {
+                let _ = writeln!(coverage, "{}", code.replace('_', " "));
+            }
             if member["is_error"] == true
                 && error == Some("read_failed")
                 && refusal.and_then(|reason| reason["message"].as_str())
@@ -292,7 +291,11 @@ impl SearchPage {
             }
         }
         if let Some(reason) = body["continuation_unavailable"].as_str() {
-            let _ = writeln!(coverage, "Continuation unavailable: {reason}");
+            let _ = writeln!(
+                coverage,
+                "Continuation unavailable: {}",
+                reason.replace('_', " ")
+            );
         }
         Some(Self {
             coverage,

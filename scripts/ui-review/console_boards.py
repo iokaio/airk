@@ -54,6 +54,21 @@ class Journey:
         key(win32con.VK_F2)
         return wait_for(self.child, self.width, marker, heading=heading)
 
+    def confirm_management(self, action, marker):
+        # Windows paste supplies a text-bearing Return. The following character
+        # witnesses that the console consumed it before a separate physical F2.
+        for ch in action:
+            key(0, ch)
+        key(win32con.VK_RETURN, "\r")
+        key(0, "x")
+        view = wait_for(self.child, self.width, "> " + action + "x", heading="Index management")
+        if marker in view:
+            raise AssertionError("Text-bearing Return confirmed an index action")
+        key(win32con.VK_BACK)
+        wait_for(self.child, self.width, "> " + action)
+        key(win32con.VK_F2)
+        return wait_for(self.child, self.width, marker)
+
     def documents(self):
         return [json.loads(line) for line in self.lane.read_bytes().splitlines() if line]
 
@@ -113,8 +128,8 @@ def exercise(client, state, catalog, boards, roots, indexes, directory, width):
                     # viewport changes this service's durable index state.
                     before = live_console_window(state, environment)
                     run.command("/index-setup 1", "Opens index management for Payments spec")
-                    run.command("resume", "Indexing resumed.")
-                    run.command("queue", "Coverage: complete")
+                    run.confirm_management("resume", "Indexing resumed.")
+                    run.confirm_management("queue", "Coverage: complete")
                     restored = wait_for(child, width, "Query: settlement date")
                     after = live_console_window(state, environment)
                     if before == after:

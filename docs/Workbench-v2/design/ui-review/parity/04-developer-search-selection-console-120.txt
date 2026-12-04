@@ -4,17 +4,17 @@
 
   ▌ Find evidence   Query: settlement date
   Claude Code   Ask before editing   Recording idle   Requests 0
-  Coverage: partial · Showing 2–3 of 3 · Results truncated · Selected revision fa13247c · Excerpt truncated
+  Coverage: partial · Showing 2–3 of 3 · Results truncated · Selected revision 6d147afb · Excerpt truncated
 
   ┌─ Indexed passages ───────────────────────────────────────────────────┐  ┌─ Search scope ────────────────────────┐
   │▌> 2  Exporter  src/csv.rs:1–39                                       │  │  PARTIAL COVERAGE   TRUNCATED         │
-  │▌  Indexed revision fa13247c · Code  TRUNCATED                        │  │ Payments spec · unavailable           │
-  │▌  // SPDX-License-Identifier: Apache-2.0                             │  │ read_failed                           │
+  │▌  Indexed revision 6d147afb · Code  TRUNCATED                        │  │ Payments spec · unavailable           │
+  │▌  // SPDX-License-Identifier: Apache-2.0                             │  │ read failed                           │
   ├──────────────────────────────────────────────────────────────────────┤  │ Opens index management for Payments   │
   │   3  Exporter  checks/test_csv_export.py:27–47                       │  │ spec                                  │
-  │   Indexed revision fa13247c · Code  TRUNCATED                        │  │ /index-setup 1                        │
-  │   def test_settlement_uses_submission_date(self):…                   │  │ Exporter @ fa13247c · complete        │
-  ├──────────────────────────────────────────────────────────────────────┤  │ Importer @ 9b8959d9 · complete        │
+  │   Indexed revision 6d147afb · Code  TRUNCATED                        │  │ /index-setup 1                        │
+  │   def test_settlement_uses_submission_date(self):…                   │  │ Exporter @ 6d147afb · complete        │
+  ├──────────────────────────────────────────────────────────────────────┤  │ Importer @ 909e9388 · complete        │
   │ Showing 2 of 3 results · More results available                      │  └───────────────────────────────────────┘
   └──────────────────────────────────────────────────────────────────────┘
 

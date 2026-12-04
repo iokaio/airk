@@ -146,7 +146,7 @@ pub(super) fn run(cx: &mut Context, selection: Selection, options: ConsoleOption
             return Ok(());
         };
         let initial_mode = options.edit_mode;
-        let mut chat = Chat::open(control, &selection, project, options)?;
+        let mut chat = Chat::open(control, &selection, project, options, None)?;
         chat.run(cx, &mut terminal, &selection, initial_mode)
     })();
     match outcome {
@@ -161,6 +161,7 @@ impl Chat {
         selection: &Selection,
         project: QueryProject,
         options: ConsoleOptions,
+        returning: Option<(&Scope, &SelectedScopeObservation)>,
     ) -> Result<Self, ErrorLine> {
         let working_directory = selection
             .root
@@ -188,7 +189,7 @@ impl Chat {
                 "This project has no default read indexes. Configure its indexed scope or select an index with --index.",
             ));
         }
-        let scope = Scope::open(control, project.id, indexes.clone())?;
+        let scope = Scope::open(control, project.id, indexes.clone(), returning)?;
         let observed = scope.observe()?;
         let folder_name = scope.folder_name(&working_directory);
         let mut owner = Owner::open(&scope)?;
@@ -281,15 +282,7 @@ impl Chat {
                 display.screen(view, &header, body, selected)
             };
             screen.disclosures = self.disclosures(view, selected, observed_binding.as_ref());
-            screen.status = Some(terminal::Status {
-                project: &self.project.name,
-                client: agent_name(&self.adapter),
-                permission: self.edit_mode_label(),
-                active: self.active.is_some(),
-                recorded: self.active.as_ref().is_some_and(|turn| turn.recorded),
-                requests: self.pending.len(),
-                confirming: self.confirmation.is_some(),
-            });
+            screen.status = Some(self.terminal_status());
             if view == "Projects and scope" && !raw && filter.is_none() {
                 screen.published = observed_binding
                     .as_ref()
@@ -510,21 +503,7 @@ impl Chat {
                             let result = index_setup::open(self, terminal, line, cx);
                             match result {
                                 Ok(true) => {
-                                    // Management uses its own process. A new owner and W4 lease
-                                    // reacquire exactly the prior project and selected index IDs.
-                                    let control = window_control_path(selection)?;
-                                    let project =
-                                        project::select(&control, terminal, Some(self.project.id))?
-                                            .ok_or_else(owner_lost)?;
-                                    let options = ConsoleOptions {
-                                        console: true,
-                                        web: false,
-                                        project: Some(project.id),
-                                        index: self.indexes.clone(),
-                                        adapter: Some(self.adapter.clone()),
-                                        edit_mode: initial_mode,
-                                    };
-                                    *self = Chat::open(control, selection, project, options)?;
+                                    self.reacquire_after_management(selection, initial_mode)?;
                                     activity.clear();
                                     observed_binding = Some(self.scope.search_binding()?);
                                     self.search.query = query;
@@ -653,6 +632,18 @@ impl Chat {
             format!("Writes to: {name}")
         } else {
             format!("Intended write folder: {name}\nThis client can write elsewhere.")
+        }
+    }
+
+    fn terminal_status(&self) -> terminal::Status<'_> {
+        terminal::Status {
+            project: &self.project.name,
+            client: agent_name(&self.adapter),
+            permission: self.edit_mode_label(),
+            active: self.active.is_some(),
+            recorded: self.active.as_ref().is_some_and(|turn| turn.recorded),
+            requests: self.pending.len(),
+            confirming: self.confirmation.is_some(),
         }
     }
 

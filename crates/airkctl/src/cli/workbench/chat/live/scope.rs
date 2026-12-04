@@ -67,6 +67,7 @@ impl Scope {
         root: PathBuf,
         project: QueryProjectId,
         indexes: Vec<IndexId>,
+        returning: Option<(&Scope, &SelectedScopeObservation)>,
     ) -> Result<Self, ErrorLine> {
         let health = crate::service::request(&root, ControlMethod::Health, VERSION)?;
         let ControlResponse::Health { observation } = health else {
@@ -74,6 +75,17 @@ impl Scope {
         };
         let clock = observation.catalog_clock.ok_or_else(scope_unavailable)?;
         let instance = observation.instance;
+        let selection = WindowScopeSelection {
+            namespace: clock.namespace,
+            expected_catalog_revision: clock.revision,
+            index_ids: indexes,
+            project_ids: vec![project],
+        };
+        if let Some((old, original)) = returning
+            && (instance != old.instance || old.return_selection(original)? != selection)
+        {
+            return Err(return_changed());
+        }
         let response = crate::service::request_fenced(
             &root,
             ControlMethod::WindowOpen {
@@ -103,16 +115,10 @@ impl Scope {
             grant: None,
             selection_arguments: Map::from_iter([
                 ("project_ids".into(), serde_json::json!([project])),
-                ("index_ids".into(), serde_json::json!(indexes)),
+                ("index_ids".into(), serde_json::json!(selection.index_ids)),
                 ("member_availability".into(), "report".into()),
             ]),
             renew_at: next_renew(ttl_ms),
-        };
-        let selection = WindowScopeSelection {
-            namespace: clock.namespace,
-            expected_catalog_revision: clock.revision,
-            index_ids: indexes,
-            project_ids: vec![project],
         };
         let response = scope.request(ControlMethod::WindowScopeGrant {
             window_id,
@@ -241,6 +247,20 @@ impl Scope {
         self.tool("airk_search", arguments)
     }
 
+    pub(super) fn return_selection(
+        &self,
+        original: &SelectedScopeObservation,
+    ) -> Result<WindowScopeSelection, ErrorLine> {
+        // The ordinary index job can publish a new revision. The original window,
+        // catalog revision, resolved scope and complete membership must still match.
+        let live = self.observe().map_err(|_| return_changed())?;
+        let grant = self.grant.as_ref().ok_or_else(return_changed)?;
+        if &live != original || !grant.matches(original) {
+            return Err(return_changed());
+        }
+        Ok(grant.selection.clone())
+    }
+
     pub fn observe(&self) -> Result<SelectedScopeObservation, ErrorLine> {
         self.search_binding().map(|binding| binding.scope)
     }
@@ -303,6 +323,13 @@ impl Drop for Scope {
 
 fn next_renew(ttl_ms: u64) -> Instant {
     Instant::now() + Duration::from_millis(ttl_ms.clamp(1, 30_000) / 3)
+}
+
+pub(super) fn return_changed() -> ErrorLine {
+    owner_error(
+        "workbench_scope_changed",
+        "The original window scope is no longer current. Reopen the project and select its indexes before searching again.",
+    )
 }
 
 fn scope_unavailable() -> ErrorLine {

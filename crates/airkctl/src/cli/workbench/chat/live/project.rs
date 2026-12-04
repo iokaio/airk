@@ -13,30 +13,38 @@ use airk_core::{
 };
 use std::{fmt::Write, path::Path};
 
+pub(super) fn selected(
+    control: &Path,
+    id: QueryProjectId,
+    revision: Option<airk_core::index_catalog::CatalogRevision>,
+) -> Result<QueryProject, ErrorLine> {
+    let response = crate::service::request(
+        control,
+        ControlMethod::CatalogDetail {
+            entity: CatalogEntity::Project { id },
+            expected_catalog_revision: revision,
+        },
+        VERSION,
+    )?;
+    match response {
+        ControlResponse::CatalogDetail { detail, .. } => match detail.item {
+            Some(CatalogItem::Project(project)) if project.id == id => Ok(project),
+            _ => Err(owner_error(
+                "workbench_project_not_found",
+                "The selected Workbench project was not found.",
+            )),
+        },
+        other => Err(crate::service::refusal(&other)),
+    }
+}
+
 pub(super) fn select(
     control: &Path,
     terminal: &mut Terminal,
     explicit: Option<QueryProjectId>,
 ) -> Result<Option<QueryProject>, ErrorLine> {
     if let Some(id) = explicit {
-        let response = crate::service::request(
-            control,
-            ControlMethod::CatalogDetail {
-                entity: CatalogEntity::Project { id },
-                expected_catalog_revision: None,
-            },
-            VERSION,
-        )?;
-        return match response {
-            ControlResponse::CatalogDetail { detail, .. } => match detail.item {
-                Some(CatalogItem::Project(project)) if project.id == id => Ok(Some(project)),
-                _ => Err(owner_error(
-                    "workbench_project_not_found",
-                    "The selected Workbench project was not found.",
-                )),
-            },
-            other => Err(crate::service::refusal(&other)),
-        };
+        return selected(control, id, None).map(Some);
     }
 
     let mut request = CatalogPageRequest {

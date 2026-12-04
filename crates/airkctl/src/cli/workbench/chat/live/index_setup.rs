@@ -51,6 +51,44 @@ fn operation(
 }
 
 impl Chat {
+    pub(super) fn reacquire_after_management(
+        &mut self,
+        selection: &super::Selection,
+        mode: Option<crate::workbench::ConsoleEditMode>,
+    ) -> Result<(), ErrorLine> {
+        let original = &self
+            .search
+            .binding
+            .as_ref()
+            .ok_or_else(super::scope::return_changed)?
+            .scope;
+        let retained = self.scope.return_selection(original)?;
+        let control = super::window_control_path(selection)?;
+        let project = super::project::selected(
+            &control,
+            self.project.id,
+            Some(retained.expected_catalog_revision),
+        )?;
+        let options = crate::workbench::ConsoleOptions {
+            console: true,
+            web: false,
+            project: Some(project.id),
+            index: retained.index_ids,
+            adapter: Some(self.adapter.clone()),
+            edit_mode: mode,
+        };
+        let replacement = Chat::open(
+            control,
+            selection,
+            project,
+            options,
+            Some((&self.scope, original)),
+        )?;
+        self.scope.return_selection(original)?;
+        *self = replacement;
+        Ok(())
+    }
+
     fn management_target(&mut self, number: usize) -> Result<IndexDefinition, ErrorLine> {
         if self.active.is_some() {
             return Err(refused(
@@ -128,6 +166,7 @@ pub(super) fn open(
             "Ordinary index management",
             &body,
         );
+        screen.status = Some(chat.terminal_status());
         screen.disclosures = format!(
             "Management target: {}\nRetained query: {}",
             target.name, chat.search.query
@@ -144,7 +183,8 @@ pub(super) fn open(
             }
             Input::Clear => return Ok(true),
             Input::Quit => return Ok(false),
-            Input::Command | Input::Enter => {
+            Input::Enter if input == "back" => return Ok(true),
+            Input::Command => {
                 let action = std::mem::take(&mut input);
                 if action == "back" {
                     return Ok(true);

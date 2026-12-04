@@ -357,3 +357,107 @@ async fn confirmed_send_refuses_a_member_republished_after_the_keyboard_check() 
 async fn confirmed_send_delivers_the_reviewed_attachment_to_the_owner() -> anyhow::Result<()> {
     exercise(Change::None, "/send").await
 }
+
+async fn management_return_after_change(released: bool) -> anyhow::Result<()> {
+    const OTHER: &str = "idx_44444444444444444444444444444444";
+    let temp = tempfile::tempdir()?;
+    let control = temp.path().join("no-service");
+    prepare_root(&control)?;
+    let mut listener = Listener::bind(&endpoint(&control, "control")?)?;
+    let (done, mut finished) = tokio::sync::oneshot::channel::<()>();
+    let server = async move {
+        let mut reads = 0;
+        loop {
+            let mut stream = tokio::select! { _ = &mut finished => break, stream = listener.accept() => stream? };
+            let wait = Duration::from_secs(4);
+            let request: ControlRequest = read_message(&mut stream, wait).await?.unwrap();
+            let result = match request.method {
+                ControlMethod::ToolsCall {
+                    tool,
+                    selection,
+                    arguments,
+                    ..
+                } => {
+                    assert_eq!(tool, "airk_status", "No automatic query replay");
+                    assert!(
+                        matches!(selection, ToolSelection::Window { window_id, .. } if window_id == Incarnation::from_bytes([2;16]))
+                    );
+                    assert_eq!(arguments["index_ids"], json!([INDEX, OTHER]));
+                    reads += 1;
+                    let mut observed = observation(Change::None);
+                    if reads == 1 {
+                        observed["selection"]["index_ids"] = json!([INDEX, OTHER]);
+                        observed["publication_vector"]["members"]
+                            .as_array_mut()
+                            .unwrap()
+                            .push(json!({"index_id":OTHER,"publication":null}));
+                    }
+                    if reads == 2 && released {
+                        json!({"isError":true,"structuredContent":{"error":{"code":"window_scope_required","message":"The grant was released."}}})
+                    } else {
+                        json!({"isError":false,"structuredContent":observed})
+                    }
+                }
+                ControlMethod::WindowClose { .. } | ControlMethod::WorkbenchScoring { .. } => {
+                    Value::Null
+                }
+                other => panic!(
+                    "Unexpected replacement grant, window or project read: {}",
+                    serde_json::to_value(other)?
+                ),
+            };
+            write_message(&mut stream, &ControlResponse::ToolResult { result }, wait).await?;
+        }
+        assert_eq!(reads, 2);
+        Ok::<_, anyhow::Error>(())
+    };
+    let client = tokio::task::spawn_blocking(move || {
+        let _done = done;
+        let cursor = WorkbenchTurnCursor {
+            owner_id: Incarnation::from_bytes([1; 16]),
+            conversation_id: Incarnation::from_bytes([2; 16]),
+            click_id: Incarnation::from_bytes([3; 16]),
+            sequence: 1,
+        };
+        let mut chat =
+            console_with_active_turn(temp.path(), &cursor, Incarnation::from_bytes([4; 16]));
+        chat.scope.fixture_grant(
+            WindowScopeSelection {
+                namespace: Incarnation::from_bytes([9; 16]),
+                expected_catalog_revision: CatalogRevision::INITIAL,
+                index_ids: vec![INDEX.parse().unwrap(), OTHER.parse().unwrap()],
+                project_ids: vec![PROJECT.parse().unwrap()],
+            },
+            chat.draft.read_scope_id,
+        );
+        chat.search.binding = Some(chat.scope.search_binding().unwrap());
+        chat.search.query = "settlement date".into();
+        let options = Selection {
+            control: Some(control),
+            project: None,
+            catalog_project: None,
+            root: temp.path().to_owned(),
+            data_dir: None,
+            collection: "fixture".into(),
+        };
+        let error = chat.reacquire_after_management(&options, None).unwrap_err();
+        assert_eq!(error.code, "workbench_scope_changed");
+        assert_eq!(chat.search.query, "settlement date");
+    });
+    let (server, client) = tokio::join!(server, client);
+    server?;
+    client?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn management_return_refuses_released_grant_before_window_or_query_replay()
+-> anyhow::Result<()> {
+    management_return_after_change(true).await
+}
+
+#[tokio::test]
+async fn management_return_refuses_narrower_grant_before_window_or_query_replay()
+-> anyhow::Result<()> {
+    management_return_after_change(false).await
+}

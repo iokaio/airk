@@ -27,6 +27,12 @@ def run_board(run, board):
         frame = choose(run, hit, "PARTIAL COVERAGE")
         if not all(value in frame for value in ("Payments spec", "unavailable", "Exporter", "Importer")):
             raise ValueError("Missing native partial result or publication refusal")
+        if "read failed" not in frame or "read_failed" in frame:
+            raise ValueError("Search did not translate the unavailable member reason")
+        result = next(row["structuredContent"] for row in reversed(run.documents())
+                      if isinstance(row, dict) and "ranking" in row.get("structuredContent", {}))
+        if "read_failed" not in json.dumps(result["members"]):
+            raise ValueError("Full native Search no longer retains the refusal code")
         return frame
 
     writer = board == "12"
