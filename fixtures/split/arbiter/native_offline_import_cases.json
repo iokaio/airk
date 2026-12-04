@@ -1,6 +1,6 @@
 {
   "control_method": {
-    "arbiter_import": {
+    "arbiter_import_device": {
       "request": {
         "directory": "D:\\AIRK Models\\verified bundle",
         "expected_revision": 7,

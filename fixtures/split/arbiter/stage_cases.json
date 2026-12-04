@@ -1102,57 +1102,65 @@
       }
     }
   ],
-  "context_core_policy": "5689b523fa9ce42317582c8809023582659c754c166cc6ca53150519e4b3a2c7",
+  "context_core_policy": "c68162686a49b6382c57763a3d6caf2d0b6ace8eb65c814afa1f8a6e3fb6cadc",
   "current_models": [
     "arbiter-focus-qwen3-reranker-06b",
     "arbiter-context-qwen3-17b",
     "arbiter-context-qwen3-4b"
   ],
-  "focus_core_policy": "b1c081af432a667feea344ad726bf62170142ddb8148ebfee3ae49c10a734f65",
+  "focus_core_policy": "914692048e6d833e0d18c10485e7d9f57f2e0c8874f428b31002bcf7c09cdeef",
   "management_requests": [
     {
-      "enabled": true,
+      "configuration": {
+        "device_policy": "auto",
+        "enabled": true,
+        "gpu_precision": "auto",
+        "indexes": [
+          {
+            "index_id": "idx_05050505050505050505050505050505",
+            "tasks": [
+              "airk.focus_rank.v1"
+            ]
+          }
+        ],
+        "selected_model": "focus"
+      },
       "expected_revision": 1,
-      "indexes": [
-        {
-          "index_id": "idx_05050505050505050505050505050505",
-          "tasks": [
-            "airk.focus_rank.v1"
-          ]
-        }
-      ],
-      "operation": "configure",
-      "selected_profile": "0707070707070707070707070707070707070707070707070707070707070707",
+      "operation": "configure_device",
       "stage": "focus"
     },
     {
-      "enabled": true,
+      "configuration": {
+        "device_policy": "auto",
+        "enabled": true,
+        "gpu_precision": "auto",
+        "indexes": [
+          {
+            "index_id": "idx_05050505050505050505050505050505",
+            "tasks": [
+              "airk.context_action.v1"
+            ]
+          }
+        ],
+        "selected_model": "arbiter"
+      },
       "expected_revision": 1,
-      "indexes": [
-        {
-          "index_id": "idx_05050505050505050505050505050505",
-          "tasks": [
-            "airk.context_action.v1"
-          ]
-        }
-      ],
-      "operation": "configure",
-      "selected_profile": "0808080808080808080808080808080808080808080808080808080808080808",
+      "operation": "configure_device",
       "stage": "context"
     },
     {
       "expected_revision": 1,
-      "operation": "cancel",
+      "operation": "cancel_device",
       "stage": "focus"
     },
     {
       "expected_revision": 1,
-      "operation": "recover",
+      "operation": "recover_device",
       "stage": "context"
     },
     {
       "expected_legacy_configuration": null,
-      "operation": "initialize"
+      "operation": "initialize_device"
     }
   ],
   "qualification": false,

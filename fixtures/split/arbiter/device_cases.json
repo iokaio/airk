@@ -3420,14 +3420,6 @@
       }
     },
     {
-      "id": "request_migrate_device",
-      "request": {
-        "expected_configuration": "5205cbc06d76374fe6b0b1481d9f5a90e1acba33a7de8afe427524c1aaad298f",
-        "expected_revision": 1,
-        "operation": "migrate_device"
-      }
-    },
-    {
       "id": "request_configure_device",
       "request": {
         "configuration": {
@@ -3919,13 +3911,6 @@
         "status": "failure"
       },
       "id": "initialization_corrupt"
-    },
-    {
-      "failure": {
-        "code": "arbiter_configuration_migration_refused",
-        "status": "failure"
-      },
-      "id": "initialization_unresolved_current3"
     },
     {
       "id": "arbiter_gpu_not_opted_in_cpu",
@@ -4539,39 +4524,6 @@
       }
     }
   ],
-  "legacy_migration": {
-    "canonical_sha256": "5205cbc06d76374fe6b0b1481d9f5a90e1acba33a7de8afe427524c1aaad298f",
-    "configuration": {
-      "catalog": "02020202020202020202020202020202",
-      "context": {
-        "enabled": true,
-        "indexes": [
-          {
-            "index_id": "idx_05050505050505050505050505050505",
-            "tasks": [
-              "airk.context_action.v1"
-            ]
-          }
-        ],
-        "selected_profile": "0808080808080808080808080808080808080808080808080808080808080808"
-      },
-      "focus": {
-        "enabled": true,
-        "indexes": [
-          {
-            "index_id": "idx_05050505050505050505050505050505",
-            "tasks": [
-              "airk.focus_rank.v1"
-            ]
-          }
-        ],
-        "selected_profile": "0707070707070707070707070707070707070707070707070707070707070707"
-      },
-      "installation": "0101010101010101010101010101010101010101010101010101010101010101",
-      "revision": 1,
-      "schema": "airk.arbiter.configuration/3"
-    }
-  },
   "qualification": false,
   "schema": "airk.arbiter.device-semantic-cases/1",
   "scope": "Synthetic Rust-native transport/UI conformance only; NO actual GPU/model qualification"

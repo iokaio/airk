@@ -371,15 +371,6 @@ export type CompilerProfile = {
 
 export type CompilerRecipe = "intern_single_choice_v1" | "strands_single_choice_v1" | "kev_single_choice_v1" | "qwen_single_choice_v1" | "qwen_rerank_yes_no_v1";
 
-export type Configuration = {
-    catalog: Incarnation;
-    context: StageConfiguration;
-    focus: StageConfiguration;
-    installation: Sha256Digest;
-    revision: number;
-    schema: string;
-};
-
 export type ConflictKind = "divergent_definition" | "divergent_verdict";
 
 export type ConflictNote = {
@@ -1359,10 +1350,6 @@ export type ManagementRequest = {
     expected_legacy_configuration?: Sha256Digest | null;
     operation: "initialize_device";
 } | {
-    expected_configuration: Sha256Digest;
-    expected_revision: number;
-    operation: "migrate_device";
-} | {
     configuration: DeviceStageConfiguration;
     expected_revision: number;
     operation: "configure_device";
@@ -1382,34 +1369,6 @@ export type ManagementRequest = {
 } | {
     expected_revision: number;
     operation: "recover_device";
-    stage: Stage;
-} | {
-    operation: "status";
-} | {
-    expected_legacy_configuration?: Sha256Digest | null;
-    operation: "initialize";
-} | {
-    enabled: boolean;
-    expected_revision: number;
-    indexes: Array<Enrollment>;
-    operation: "configure";
-    selected_profile?: Sha256Digest | null;
-    stage: Stage;
-} | {
-    expected_revision: number;
-    operation: "provision";
-    profile: Sha256Digest;
-} | {
-    expected_revision: number;
-    operation: "cancel";
-    stage: Stage;
-} | {
-    expected_revision: number;
-    operation: "remove";
-    profile: Sha256Digest;
-} | {
-    expected_revision: number;
-    operation: "recover";
     stage: Stage;
 };
 
@@ -1496,18 +1455,6 @@ export type Profile = {
     runtime: string;
     stage?: Stage | null;
     task_policies?: Record<string, Sha256Digest>;
-    tasks: Array<Task>;
-};
-
-export type ProfileStatus = {
-    availability: Availability;
-    cpu_fit?: CpuFit | null;
-    download_bytes?: number | null;
-    memory_reservation_bytes?: number | null;
-    model: ModelChoice;
-    profile?: Sha256Digest | null;
-    qualified_targets?: Array<QualifiedTarget>;
-    reason: string;
     tasks: Array<Task>;
 };
 
@@ -1657,12 +1604,6 @@ export type SourceUnitKind = "hit";
 
 export type Stage = "focus" | "context";
 
-export type StageConfiguration = {
-    enabled: boolean;
-    indexes: Array<Enrollment>;
-    selected_profile?: Sha256Digest | null;
-};
-
 export type StageSourceCount = {
     count: number;
     /**
@@ -1671,27 +1612,6 @@ export type StageSourceCount = {
     model?: SelectedModel | null;
     source: SourceKind;
     stage: LoopStage;
-};
-
-export type StageStatus = {
-    active_profile?: Sha256Digest | null;
-    availability: Availability;
-    profiles: Array<ProfileStatus>;
-    queued: number;
-    reason: string;
-    running: number;
-    selected_profile?: Sha256Digest | null;
-};
-
-export type Status = {
-    configuration: Configuration;
-    context: StageStatus;
-    focus: StageStatus;
-    /**
-     * Presence marks configuration as a non-writable disabled placeholder.
-     */
-    initialization?: InitializationStatus | null;
-    schema: string;
 };
 
 export type StopReason = "covered" | "no_progress" | "no_valid_read" | "budget" | "deadline" | "stale" | "refused" | "unsupported";

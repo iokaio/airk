@@ -1082,40 +1082,6 @@
       ],
       "type": "string"
     },
-    "Configuration": {
-      "additionalProperties": false,
-      "properties": {
-        "catalog": {
-          "$ref": "#/$defs/Incarnation"
-        },
-        "context": {
-          "$ref": "#/$defs/StageConfiguration"
-        },
-        "focus": {
-          "$ref": "#/$defs/StageConfiguration"
-        },
-        "installation": {
-          "$ref": "#/$defs/Sha256Digest"
-        },
-        "revision": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "schema": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "schema",
-        "installation",
-        "catalog",
-        "revision",
-        "focus",
-        "context"
-      ],
-      "type": "object"
-    },
     "ConflictKind": {
       "oneOf": [
         {
@@ -4778,29 +4744,6 @@
         {
           "additionalProperties": false,
           "properties": {
-            "expected_configuration": {
-              "$ref": "#/$defs/Sha256Digest"
-            },
-            "expected_revision": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "operation": {
-              "const": "migrate_device",
-              "type": "string"
-            }
-          },
-          "required": [
-            "operation",
-            "expected_revision",
-            "expected_configuration"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
             "configuration": {
               "$ref": "#/$defs/DeviceStageConfiguration"
             },
@@ -4904,178 +4847,6 @@
             },
             "operation": {
               "const": "recover_device",
-              "type": "string"
-            },
-            "stage": {
-              "$ref": "#/$defs/Stage"
-            }
-          },
-          "required": [
-            "operation",
-            "expected_revision",
-            "stage"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "operation": {
-              "const": "status",
-              "type": "string"
-            }
-          },
-          "required": [
-            "operation"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "expected_legacy_configuration": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Sha256Digest"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "operation": {
-              "const": "initialize",
-              "type": "string"
-            }
-          },
-          "required": [
-            "operation"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "enabled": {
-              "type": "boolean"
-            },
-            "expected_revision": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "indexes": {
-              "items": {
-                "$ref": "#/$defs/Enrollment"
-              },
-              "type": "array"
-            },
-            "operation": {
-              "const": "configure",
-              "type": "string"
-            },
-            "selected_profile": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Sha256Digest"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "stage": {
-              "$ref": "#/$defs/Stage"
-            }
-          },
-          "required": [
-            "operation",
-            "expected_revision",
-            "stage",
-            "enabled",
-            "indexes"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "expected_revision": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "operation": {
-              "const": "provision",
-              "type": "string"
-            },
-            "profile": {
-              "$ref": "#/$defs/Sha256Digest"
-            }
-          },
-          "required": [
-            "operation",
-            "expected_revision",
-            "profile"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "expected_revision": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "operation": {
-              "const": "cancel",
-              "type": "string"
-            },
-            "stage": {
-              "$ref": "#/$defs/Stage"
-            }
-          },
-          "required": [
-            "operation",
-            "expected_revision",
-            "stage"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "expected_revision": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "operation": {
-              "const": "remove",
-              "type": "string"
-            },
-            "profile": {
-              "$ref": "#/$defs/Sha256Digest"
-            }
-          },
-          "required": [
-            "operation",
-            "expected_revision",
-            "profile"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "expected_revision": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "operation": {
-              "const": "recover",
               "type": "string"
             },
             "stage": {
@@ -5555,76 +5326,6 @@
         "memory_reservation_bytes",
         "peak_disk_bytes",
         "assets"
-      ],
-      "type": "object"
-    },
-    "ProfileStatus": {
-      "additionalProperties": false,
-      "properties": {
-        "availability": {
-          "$ref": "#/$defs/Availability"
-        },
-        "cpu_fit": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/CpuFit"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "download_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "memory_reservation_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "model": {
-          "$ref": "#/$defs/ModelChoice"
-        },
-        "profile": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Sha256Digest"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "qualified_targets": {
-          "items": {
-            "$ref": "#/$defs/QualifiedTarget"
-          },
-          "type": "array"
-        },
-        "reason": {
-          "type": "string"
-        },
-        "tasks": {
-          "items": {
-            "$ref": "#/$defs/Task"
-          },
-          "type": "array",
-          "uniqueItems": true
-        }
-      },
-      "required": [
-        "model",
-        "availability",
-        "reason",
-        "tasks"
       ],
       "type": "object"
     },
@@ -6144,35 +5845,6 @@
       ],
       "type": "string"
     },
-    "StageConfiguration": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "indexes": {
-          "items": {
-            "$ref": "#/$defs/Enrollment"
-          },
-          "type": "array"
-        },
-        "selected_profile": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Sha256Digest"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "enabled",
-        "indexes"
-      ],
-      "type": "object"
-    },
     "StageSourceCount": {
       "additionalProperties": false,
       "properties": {
@@ -6203,96 +5875,6 @@
         "stage",
         "source",
         "count"
-      ],
-      "type": "object"
-    },
-    "StageStatus": {
-      "additionalProperties": false,
-      "properties": {
-        "active_profile": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Sha256Digest"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "availability": {
-          "$ref": "#/$defs/Availability"
-        },
-        "profiles": {
-          "items": {
-            "$ref": "#/$defs/ProfileStatus"
-          },
-          "type": "array"
-        },
-        "queued": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "reason": {
-          "type": "string"
-        },
-        "running": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "selected_profile": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Sha256Digest"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "availability",
-        "reason",
-        "queued",
-        "running",
-        "profiles"
-      ],
-      "type": "object"
-    },
-    "Status": {
-      "additionalProperties": false,
-      "properties": {
-        "configuration": {
-          "$ref": "#/$defs/Configuration"
-        },
-        "context": {
-          "$ref": "#/$defs/StageStatus"
-        },
-        "focus": {
-          "$ref": "#/$defs/StageStatus"
-        },
-        "initialization": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/InitializationStatus"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Presence marks configuration as a non-writable disabled placeholder."
-        },
-        "schema": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "schema",
-        "configuration",
-        "focus",
-        "context"
       ],
       "type": "object"
     },
@@ -7005,9 +6587,6 @@
     "DeviceCatalog",
     "DeviceSelection",
     "GpuProbeReservation",
-    "Configuration",
-    "StageConfiguration",
-    "StageStatus",
     "FocusApplicationReceipt",
     "FocusObservation",
     "FocusApplication",
@@ -7018,7 +6597,6 @@
     "ContextResponse",
     "Advice",
     "ManagementRequest",
-    "Status",
     "ContextRequestV2",
     "ContextResponseV2",
     "ContextActionRoster",

@@ -25,12 +25,10 @@ Every public `airk` command and subcommand, exactly as `airk <command> --help` p
 - [`airk arbiter configure`](#airk-arbiter-configure)
 - [`airk arbiter import`](#airk-arbiter-import)
 - [`airk arbiter initialize`](#airk-arbiter-initialize)
-- [`airk arbiter migrate`](#airk-arbiter-migrate)
 - [`airk arbiter provision`](#airk-arbiter-provision)
 - [`airk arbiter recover`](#airk-arbiter-recover)
 - [`airk arbiter remove`](#airk-arbiter-remove)
 - [`airk arbiter status`](#airk-arbiter-status)
-- [`airk arbiter status-legacy`](#airk-arbiter-status-legacy)
 - [`airk case`](#airk-case)
 - [`airk case run`](#airk-case-run)
 - [`airk case show`](#airk-case-show)
@@ -953,16 +951,14 @@ Explicit optional model configuration, provisioning and recovery
 Usage: airk arbiter [OPTIONS] <COMMAND>
 
 Commands:
-  status         Inspect optional model readiness, selection and exact per-index enrollment
-  status-legacy  Inspect retained CPU configuration/3 and status/2 without device migration
-  initialize     Explicitly create disabled Focus/Context state, preserving retained old consent and assets
-  migrate        Migrate the exact current CPU configuration to the device configuration under native custody
-  configure      Apply an exact current or retained CPU native Configure request
-  provision      Explicitly acquire the compiled qualified profile asset closure
-  import         Import the exact compiled qualified asset closure from a read-only local bundle
-  cancel         Cancel this native optional operation; running native calls drain before removal
-  remove         Explicitly remove one optional profile after actual native pins drain
-  recover        Recover a retained optional model operation under the current configuration revision
+  status      Inspect optional model readiness, selection and exact per-index enrollment
+  initialize  Create empty, disabled Focus and Context settings
+  configure   Apply an exact current native device configuration request
+  provision   Explicitly acquire the compiled qualified profile asset closure
+  import      Import the exact compiled qualified asset closure from a read-only local bundle
+  cancel      Cancel this native optional operation. Running native calls drain before removal
+  remove      Explicitly remove one optional profile after actual native pins drain
+  recover     Recover a pending optional-model operation under the current configuration revision
 
 Options:
       --output <OUTPUT>
@@ -998,13 +994,13 @@ Options:
 ## airk arbiter cancel
 
 ```text
-Cancel this native optional operation; running native calls drain before removal
+Cancel this native optional operation. Running native calls drain before removal
 
 Usage: airk arbiter cancel [OPTIONS] --expected-revision <EXPECTED_REVISION> --stage <STAGE>
 
 Options:
-      --legacy
-          Use retained CPU configuration/3 only; current device state refuses this path
+      --expected-revision <EXPECTED_REVISION>
+
 
       --output <OUTPUT>
           Result and error format: json writes one JSON document or error line
@@ -1012,17 +1008,14 @@ Options:
           [default: text]
           [possible values: json, text]
 
-      --expected-revision <EXPECTED_REVISION>
-
-
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
 
-      --service-project <SERVICE_PROJECT>
-          A registered project binding
-
       --stage <STAGE>
 
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
 
       --project <PROJECT>
           Catalog project ID, including its prj_ prefix
@@ -1045,22 +1038,19 @@ Options:
 ## airk arbiter configure
 
 ```text
-Apply an exact current or retained CPU native Configure request
+Apply an exact current native device configuration request
 
 Usage: airk arbiter configure [OPTIONS] --file <FILE>
 
 Options:
-      --legacy
-          Use retained CPU configuration/3 only; current device state refuses this path
+      --file <FILE>
+
 
       --output <OUTPUT>
           Result and error format: json writes one JSON document or error line
 
           [default: text]
           [possible values: json, text]
-
-      --file <FILE>
-
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
@@ -1094,8 +1084,8 @@ Import the exact compiled qualified asset closure from a read-only local bundle
 Usage: airk arbiter import [OPTIONS] --expected-revision <EXPECTED_REVISION> --profile <PROFILE> --directory <DIRECTORY>
 
 Options:
-      --legacy
-          Use retained CPU configuration/3 only; current device state refuses this path
+      --expected-revision <EXPECTED_REVISION>
+
 
       --output <OUTPUT>
           Result and error format: json writes one JSON document or error line
@@ -1103,20 +1093,17 @@ Options:
           [default: text]
           [possible values: json, text]
 
-      --expected-revision <EXPECTED_REVISION>
+      --profile <PROFILE>
 
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
 
-      --profile <PROFILE>
+      --directory <DIRECTORY>
 
 
       --service-project <SERVICE_PROJECT>
           A registered project binding
-
-      --directory <DIRECTORY>
-
 
       --project <PROJECT>
           Catalog project ID, including its prj_ prefix
@@ -1139,66 +1126,19 @@ Options:
 ## airk arbiter initialize
 
 ```text
-Explicitly create disabled Focus/Context state, preserving retained old consent and assets
+Create empty, disabled Focus and Context settings
 
 Usage: airk arbiter initialize [OPTIONS]
 
 Options:
-      --legacy
-          Use retained CPU configuration/3 only; current device state refuses this path
-
-      --output <OUTPUT>
-          Result and error format: json writes one JSON document or error line
-
-          [default: text]
-          [possible values: json, text]
-
       --expected-legacy-configuration <EXPECTED_LEGACY_CONFIGURATION>
 
 
-      --service-runtime-dir <SERVICE_RUNTIME_DIR>
-          The AIRK service's control directory
-
-      --service-project <SERVICE_PROJECT>
-          A registered project binding
-
-      --project <PROJECT>
-          Catalog project ID, including its prj_ prefix
-
-      --root <ROOT>
-          The project folder (default: the current folder)
-
-          [default: .]
-
-      --data-dir <DATA_DIR>
-          The project's data folder (default: the installation's data location)
-
-      --collection <COLLECTION>
-          [default: default]
-
-  -h, --help
-          Print help
-```
-
-## airk arbiter migrate
-
-```text
-Migrate the exact current CPU configuration to the device configuration under native custody
-
-Usage: airk arbiter migrate [OPTIONS] --expected-revision <EXPECTED_REVISION> --expected-configuration <EXPECTED_CONFIGURATION>
-
-Options:
-      --expected-revision <EXPECTED_REVISION>
-
-
       --output <OUTPUT>
           Result and error format: json writes one JSON document or error line
 
           [default: text]
           [possible values: json, text]
-
-      --expected-configuration <EXPECTED_CONFIGURATION>
-
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
@@ -1232,8 +1172,8 @@ Explicitly acquire the compiled qualified profile asset closure
 Usage: airk arbiter provision [OPTIONS] --expected-revision <EXPECTED_REVISION> --profile <PROFILE>
 
 Options:
-      --legacy
-          Use retained CPU configuration/3 only; current device state refuses this path
+      --expected-revision <EXPECTED_REVISION>
+
 
       --output <OUTPUT>
           Result and error format: json writes one JSON document or error line
@@ -1241,14 +1181,11 @@ Options:
           [default: text]
           [possible values: json, text]
 
-      --expected-revision <EXPECTED_REVISION>
+      --profile <PROFILE>
 
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
-
-      --profile <PROFILE>
-
 
       --service-project <SERVICE_PROJECT>
           A registered project binding
@@ -1274,13 +1211,13 @@ Options:
 ## airk arbiter recover
 
 ```text
-Recover a retained optional model operation under the current configuration revision
+Recover a pending optional-model operation under the current configuration revision
 
 Usage: airk arbiter recover [OPTIONS] --expected-revision <EXPECTED_REVISION> --stage <STAGE>
 
 Options:
-      --legacy
-          Use retained CPU configuration/3 only; current device state refuses this path
+      --expected-revision <EXPECTED_REVISION>
+
 
       --output <OUTPUT>
           Result and error format: json writes one JSON document or error line
@@ -1288,17 +1225,14 @@ Options:
           [default: text]
           [possible values: json, text]
 
-      --expected-revision <EXPECTED_REVISION>
-
-
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
 
-      --service-project <SERVICE_PROJECT>
-          A registered project binding
-
       --stage <STAGE>
 
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
 
       --project <PROJECT>
           Catalog project ID, including its prj_ prefix
@@ -1326,8 +1260,8 @@ Explicitly remove one optional profile after actual native pins drain
 Usage: airk arbiter remove [OPTIONS] --expected-revision <EXPECTED_REVISION> --profile <PROFILE>
 
 Options:
-      --legacy
-          Use retained CPU configuration/3 only; current device state refuses this path
+      --expected-revision <EXPECTED_REVISION>
+
 
       --output <OUTPUT>
           Result and error format: json writes one JSON document or error line
@@ -1335,14 +1269,11 @@ Options:
           [default: text]
           [possible values: json, text]
 
-      --expected-revision <EXPECTED_REVISION>
+      --profile <PROFILE>
 
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
-
-      --profile <PROFILE>
-
 
       --service-project <SERVICE_PROJECT>
           A registered project binding
@@ -1371,44 +1302,6 @@ Options:
 Inspect optional model readiness, selection and exact per-index enrollment
 
 Usage: airk arbiter status [OPTIONS]
-
-Options:
-      --output <OUTPUT>
-          Result and error format: json writes one JSON document or error line
-
-          [default: text]
-          [possible values: json, text]
-
-      --service-runtime-dir <SERVICE_RUNTIME_DIR>
-          The AIRK service's control directory
-
-      --service-project <SERVICE_PROJECT>
-          A registered project binding
-
-      --project <PROJECT>
-          Catalog project ID, including its prj_ prefix
-
-      --root <ROOT>
-          The project folder (default: the current folder)
-
-          [default: .]
-
-      --data-dir <DATA_DIR>
-          The project's data folder (default: the installation's data location)
-
-      --collection <COLLECTION>
-          [default: default]
-
-  -h, --help
-          Print help
-```
-
-## airk arbiter status-legacy
-
-```text
-Inspect retained CPU configuration/3 and status/2 without device migration
-
-Usage: airk arbiter status-legacy [OPTIONS]
 
 Options:
       --output <OUTPUT>
