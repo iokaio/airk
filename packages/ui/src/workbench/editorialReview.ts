@@ -15,9 +15,11 @@ export interface ReviewDraft {
   revisions: string;
   author: string;
   source: string;
+  editedSource: string;
+  openIssue: string;
 }
 export const blankReview: ReviewDraft = {
-  subject: '', firstTitle: '', firstText: '', firstWork: '', secondTitle: '', secondText: '', secondWork: '', owner: '', rationale: '', revisions: '', author: '', source: '',
+  subject: '', firstTitle: '', firstText: '', firstWork: '', secondTitle: '', secondText: '', secondWork: '', owner: '', rationale: '', revisions: '', author: '', source: '', editedSource: '', openIssue: '',
 };
 
 export function reviewLabels(flow: ReviewFlow, step: ReviewStep) {
@@ -40,14 +42,20 @@ export function reviewLabels(flow: ReviewFlow, step: ReviewStep) {
 export function reviewNote(flow: ReviewFlow, draft: ReviewDraft): string {
   const labels = reviewLabels(flow,'decision');
   return [draft.subject, labels.first+' · '+draft.firstTitle, draft.firstText, draft.firstWork, labels.second+' · '+draft.secondTitle,
-    draft.secondText, draft.secondWork, labels.owner+' · '+draft.owner, draft.rationale, draft.revisions].filter(Boolean).join('\n\n');
+    draft.secondText, draft.secondWork, labels.owner+' · '+draft.owner, draft.rationale, draft.openIssue.trim() && 'Open follow-up · '+draft.openIssue.trim(), draft.revisions].filter(Boolean).join('\n\n');
 }
 
 type Child<N> = N | string | null;
 type View<N> = (tag:string, props:Record<string, unknown> | null, ...children:Child<N>[])=>N;
 
+export function reviewStatus(flow: ReviewFlow, step: ReviewStep, ready: boolean, saved: boolean): string | undefined {
+  if (step !== 'decision' || !ready) return;
+  if (flow === 'architecture') return 'Awaiting owner';
+  return saved ? 'Wording accepted' : 'Ready for editorial approval';
+}
+
 export function editorialComponents<N>(h:View<N>) {
-  function Review(options:{flow:ReviewFlow;step:ReviewStep;draft:ReviewDraft;action:N;editor:N;feedback:N}) {
+  function Review(options:{flow:ReviewFlow;step:ReviewStep;draft:ReviewDraft;action:N;editor:N;feedback:N;status?:string}) {
     const {flow,step,draft} = options, labels = reviewLabels(flow,step);
     const architecture = flow==='architecture', deciding = step==='decision';
     const block=(title:string, type:string, text:string, tone:string)=>h('article',{class:'wk-review-choice '+tone},
@@ -60,12 +68,13 @@ export function editorialComponents<N>(h:View<N>) {
         !deciding ? draftBlock(architecture ? draft.firstTitle || labels.first : 'Current guide',draft.firstText,draft.firstWork,architecture?'wk-remedy':'wk-earlier') : block(draft.firstTitle || labels.first,architecture?'Recommended':deciding?'Replace':'Current guide',draft.firstText || 'Enter the existing claim or recommended remedy.',architecture?'wk-remedy':'wk-earlier'),
         !deciding ? draftBlock(architecture ? draft.secondTitle || labels.second : 'Proposed wording',draft.secondText,draft.secondWork,architecture?'wk-alternative':'wk-wording') : block(draft.secondTitle || labels.second,architecture?'Alternative':'Proposed wording',draft.secondText || 'Enter the alternative or proposed wording.',architecture?'wk-alternative':'wk-wording')),
       h('div',{class:'wk-review-note'},h('span',{class:'wk-eyebrow'},!deciding && architecture?'Decision owner':labels.note),
-        deciding || architecture ? h('h3',null,draft.owner || labels.owner) : null,architecture && deciding ? h('span',{class:'wk-badge wk-pending'},'Decision pending') : null,
+        deciding || architecture ? h('h3',null,draft.owner || labels.owner) : null,architecture && deciding && draft.owner.trim() ? h('span',{class:'wk-badge wk-pending'},'Decision pending') : null,
+        !architecture && deciding && draft.openIssue.trim() ? h('span',{class:'wk-badge wk-pending'},draft.openIssue.trim()+' open') : null,
         !deciding && architecture ? null : h('p',null,draft.rationale || (architecture?'A recommendation needs a decision from the owner.':'Cite the governing text and describe what the tested case covered.'))),
-      h('div',{class:'wk-review-controls'},options.action,options.editor),options.feedback);
+      h('div',{class:'wk-review-controls'},options.action,options.status ? h('span',{class:'wk-badge wk-review-status'},options.status) : null,options.editor),options.feedback);
   }
   function ConversationMessage(role:'user'|'assistant', text:string, agent:string) {
-    return h('article',{class:'wk-chat-message'},h('strong',null,role==='user'?'You':agent+' · agent statement'),h('p',role==='assistant'?{role:'log','aria-label':'Agent reply'}:null,text));
+    return h('article',{class:role==='user'?'wk-chat-message wk-chat-user':'wk-chat-message'},h('strong',null,role==='user'?'You':agent+' · agent statement'),h('p',role==='assistant'?{role:'log','aria-label':'Agent reply'}:null,text));
   }
   return {Review,ConversationMessage};
 }

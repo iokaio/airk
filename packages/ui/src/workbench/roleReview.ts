@@ -29,6 +29,29 @@ export function indexedSourceLabel(item: ContextItem): string {
 type Child<N> = N | string | null;
 type View<N> = (tag: string, props: Record<string, unknown> | null, ...children: Child<N>[]) => N;
 
+export function frozenAttachmentRows(attachment: string, rootName = (_index: string, root: string) => root) {
+  if (!attachment) return [];
+  try {
+    const decoded = fields(JSON.parse(attachment));
+    if (decoded.schema !== 'airk.workbench.attachment/1' || !Array.isArray(decoded.items)) return;
+    const rows: {title: string; source: string; text: string}[] = [];
+    for (const entry of decoded.items) {
+      const {origin: raw, lines: span, text} = fields(entry);
+      const origin = fields(raw), screen = fields(origin.screen_context), lines = fields(span);
+      if (typeof text !== 'string') return;
+      const path = string(origin.source_relative_path);
+      const location = span ? ':' + String(lines.first) + '–' + String(lines.last) : '';
+      const source = origin.screen_context
+        ? [string(screen.operation), string(screen.read_scope_id)]
+        : [rootName(string(origin.index_id), string(origin.source_root_id)), path + location, string(fields(origin.publication).token)];
+      const title = origin.screen_context ? string(screen.operation).replaceAll('_', ' ') : path.split('/').at(-1);
+      if (!title || !source.every(Boolean)) return;
+      rows.push({title, source: source.join(' · '), text});
+    }
+    return rows;
+  } catch { return; }
+}
+
 export function roleReviewComponents<N>(h: View<N>) {
   function Claims(options: { items: readonly ContextItem[]; roles: ClaimSelection; statements: Partial<Record<ClaimRole,string>>;
     origin(item: ContextItem): string; inspect(role: ClaimRole): void; selected: ClaimRole }): N {
@@ -51,24 +74,8 @@ export function roleReviewComponents<N>(h: View<N>) {
   }
   function Packet(title: string, attachment: string, digest: string, bytes: number, budget: number, included: number,
       rootName: (index: string, root: string)=>string, edit: () => void): N {
-    const readable: N[] = [];
-    try {
-      const decoded = fields(JSON.parse(attachment || '{}'));
-      if (decoded.schema === 'airk.workbench.attachment/1' && Array.isArray(decoded.items)) {
-        for (const entry of decoded.items) {
-          const {origin: raw, lines: span, text} = fields(entry), origin = fields(raw), lines = fields(span);
-          if (typeof text !== 'string') break;
-          const screen = fields(origin.screen_context);
-          const coordinate = span ? ':'+String(lines.first)+'–'+String(lines.last) : '';
-          const source = origin.screen_context
-            ? [string(screen.operation),string(screen.read_scope_id)]
-            : [rootName(string(origin.index_id),string(origin.source_root_id)),string(origin.source_relative_path)+coordinate,string(fields(origin.publication).token)];
-          if (!source.every(Boolean)) break;
-          readable.push(h('div',null,h('code',null,source.join(' · ')),h('pre',{class:'wk-packet-text'},text)));
-        }
-        if (readable.length !== decoded.items.length) readable.length = 0;
-      }
-    } catch { /* Display exact text if its presentation cannot be decoded. */ }
+    const readable = (frozenAttachmentRows(attachment, rootName) ?? []).map(row =>
+      h('div',null,h('code',null,row.source),h('pre',{class:'wk-packet-text'},row.text)));
     return h('section',{class:'wk-card wk-task wk-packet','aria-label':'Exact evidence attachment'},
       h('div',{class:'wk-eyebrow'},'Next turn'),h('h2',null,title),
       h('div',{class:'wk-packet-meta'},h('h3',null,'Exact evidence attachment'),h('span',{class:'wk-badge'},bytes.toLocaleString()+' of '+budget.toLocaleString()+' bytes · UTF-8')),

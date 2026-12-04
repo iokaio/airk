@@ -10,7 +10,7 @@ import { join, resolve, sep } from 'node:path';
 import { launchWindowsBrowserJob } from './windowsBrowserJob.mjs';
 export const browserPath = process.env.AIRK_BROWSER ?? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 export const browserAvailable = await access(browserPath).then(() => true, () => false);
-export async function browserHarness() {
+export async function browserHarness(onProtocolEvent) {
   const directory = await mkdtemp(join(tmpdir(), 'airk-shared-ui-dom-'));
   const args = ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${directory}`, 'about:blank'];
@@ -76,7 +76,7 @@ export async function browserHarness() {
     const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
     socket = new WebSocket(targets.find(target => target.type === 'page').webSocketDebuggerUrl);
     await once(socket, 'open');
-    const call = cdpCall(socket, observation);
+    const call = cdpCall(socket, observation, onProtocolEvent);
     const evaluate = async expression => {
       const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
       assert.equal(result.exceptionDetails, undefined, result.exceptionDetails?.text);
@@ -88,12 +88,15 @@ export async function browserHarness() {
   } catch (error) { await close(); throw error; }
 }
 
-function cdpCall(socket, observation) {
+function cdpCall(socket, observation, onProtocolEvent) {
   let sequence = 0;
   const pending = new Map();
   socket.addEventListener('message', event => {
     const reply = JSON.parse(event.data), request = pending.get(reply.id);
-    if (!request) return;
+    if (!request) {
+      if (reply.method && onProtocolEvent) onProtocolEvent(reply.method,reply.params);
+      return;
+    }
     pending.delete(reply.id); clearTimeout(request.deadline);
     if (reply.error) request.reject(Error(JSON.stringify(reply.error))); else request.ready(reply.result);
   });

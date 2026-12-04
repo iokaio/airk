@@ -14,7 +14,13 @@ assert.equal(entry.hostname,'127.0.0.1');
 const folder = await mkdtemp(path.resolve('temp/wb-final-ui-review/boards-'));
 const raw = path.join(folder,'raw');
 await mkdir(raw);
-const browser = await browserHarness();
+const failedLoads = [];
+const browser = await browserHarness((method, event) => {
+  if (method === 'Network.loadingFailed') {
+    failedLoads.push({type:event.type,error:event.errorText,canceled:event.canceled ?? false});
+    if (failedLoads.length > 30) failedLoads.shift();
+  }
+});
 const q = JSON.stringify;
 const read = expression => browser.evaluate(expression);
 const until = expression => browser.observed(expression);
@@ -28,14 +34,27 @@ async function snap(destination) {
   const image = await browser.call('Page.captureScreenshot',{format:'png'});
   await writeFile(destination,Buffer.from(image.data,'base64'));
 }
-async function capture(name) {
+async function capture(name, recordedActivity = false) {
   await read('document.fonts.ready.then(()=>true)');
   await snap(path.join(raw,name+'.png'));
   const titleReads = await read('[...document.querySelectorAll("details")].find(el=>el.querySelector(":scope>summary")?.textContent==="Indexed source outlines")?.querySelector("pre")?.textContent');
   if (titleReads) await writeFile(path.join(raw,name+'-source-outlines.json'),titleReads);
   const displayed = await read('('+projectFixtureLabels.toString()+')('+q(roots)+')');
   await writeFile(path.join(raw,name+'-public-display.txt'),displayed);
+  if(recordedActivity) {
+    for(const label of ['Context sent','Command started','Agent statement recorded','Command exited']) assert.ok(displayed.includes(label),'Public capture omitted '+label);
+  }
   await read('window.scrollTo(0,0);new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+  if(recordedActivity){
+    const layout=await read(`(()=>{
+      const box=selector=>document.querySelector(selector).getBoundingClientRect();
+      return {composer:box('.wk-composer').bottom,footer:box('.wk-agent-status').bottom,
+        lastWitness:box('.wk-inline-activity li:last-child').bottom,viewport:window.innerHeight,body:box('.wk-agent-body').bottom,
+        composerTop:box('.wk-composer').top};
+    })()`);
+    assert.ok(layout.footer<=layout.viewport && layout.composer<=layout.footer && layout.body<=layout.composerTop+1 && layout.lastWitness<=layout.body+1,
+      'The conversation must scroll above the visible composer and status footer: '+JSON.stringify(layout));
+  }
   await snap(path.join(folder,name+'.png'));
   console.log('Captured '+name);
 }
@@ -67,7 +86,8 @@ async function navigation(text) {
   await read(button+'.click()');
 }
 async function search(query,kind='passages') {
-  await input('#wb-search-kind',kind,'change');
+  await until(selector('#wb-search-kind:not(:disabled)'));
+  if (await read(selector('#wb-search-kind')+'.value') !== kind) await input('#wb-search-kind',kind,'change');
   await input('#wb-query',query);
   await read('document.querySelector(".wb-form").requestSubmit()');
   await until('document.querySelector(".wb-status").textContent.includes('+q(query)+') || document.querySelector(".wb-search .error")');
@@ -123,19 +143,24 @@ async function editorialBoard(flow,stage,code) {
     await addSource(query,path,kind);
   }
   await indexed('Contracts','Manuscript DOCX','export-contract.docx');
+  if (architect) await indexed('Manuscript','export_scenes','src/docx_writer.rs','code');
+  else await indexed('Manuscript','All exports','docs/compatibility.md');
   const prompt=architect?'Compare the remedies and identify who can decide.':"Revise the guide's claim and show its source.";
   await input('[data-help-action=message]',prompt);
   await click('[data-help-action=prepare-turn]');
+  await until(selector('[aria-label="Attachment text"]')+'?.textContent');
+  const packetItems=JSON.parse(await read(selector('[aria-label="Attachment text"]')+'.textContent')).items;
+  assert.ok(packetItems.length>0,'The fixture must send an actual indexed passage');
+  const expectedContext='Context sent · '+packetItems.length+(packetItems.length===1?' item':' items')+' · '
+    +packetItems.map(item=>item.origin.source_relative_path.split('/').at(-1)).join(', ');
   await click('[data-help-action=send-turn]');
   await until(selector('[aria-label="Current turn"]')+'?.textContent.includes("Completed")');
   assert.ok(await read(selector('[aria-label="Agent reply"]')+'?.textContent.includes('+q(architect?'restoring omission':'Section 4')+')'),'Missing observed fixture reply');
   if(architect){
-    await indexed('Manuscript','export_scenes','src/docx_writer.rs','code');
     await indexed('QA exports','QA-17','runs/qa-17.md');
     await indexed('QA exports','AMBER LANTERN','out/manuscript-old.docx');
     await navigation('Conflicts');
   } else {
-    await indexed('Manuscript','All exports','docs/compatibility.md');
     await indexed('QA exports','QA-18','runs/qa-18.md');
   }
   await click('.wk-review-launch');
@@ -148,7 +173,7 @@ async function editorialBoard(flow,stage,code) {
   } : {
     subject:'Compatibility guide · §2',firstTitle:'Earlier guide',firstText:'All exports omit scenes marked Cut.',
     secondTitle:'Proposed wording',secondText:deciding?'The Manuscript DOCX contract requires exports to omit scenes marked Cut.':'Manuscript DOCX exports omit scenes marked Cut.',
-    owner:'QA-18 · two-scene fixture',rationale:'The worksheet covers Manuscript DOCX only. Keep Archive outside the guide’s promise until it has its own fixture and result.',author:'Guide editor',
+    owner:'QA-18 · two-scene fixture',openIssue:'Archive',rationale:'The worksheet covers Manuscript DOCX only. Keep Archive outside the guide’s promise until it has its own fixture and result.',author:'Guide editor',
   };
   const revisions=architect?['manuscript/src/docx_writer.rs','qa-exports/out/manuscript-old.docx']:
     ['contracts/export-contract.docx','manuscript/revisions/patched/docx_writer.rs','qa-exports/fixtures/two-scene.fixture.json','qa-exports/out/manuscript-patched.docx'];
@@ -158,16 +183,28 @@ async function editorialBoard(flow,stage,code) {
   const source='[data-review-field=source]';
   const key=await read('[...'+selector(source)+'.options].find(x=>x.textContent.includes("export-contract.docx")).value');
   await input(source,key,'change');
+  if(!architect){
+    const guide='[data-review-field=editedSource]';
+    const guideKey=await read('[...'+selector(guide)+'.options].find(x=>x.textContent.includes("docs/compatibility.md")).value');
+    await input(guide,guideKey,'change');
+  }
   await click('.wk-review-editor button');
   if(deciding)await click('[data-review-action=draft]');
   await input('[data-help-action=message]',architect?'Ask about the governing passage.':'Check the scope of the guide sentence.');
-  await click('[data-help-action=check-turn]');
   const activity = selector('[aria-label="Recorded tool activity"]');
-  await until(activity + '?.textContent.includes("Command started") && ' + activity
+  const previousRefresh = await read(activity + '?.dataset.turnRefresh');
+  await click('[data-help-action=check-turn]');
+  await until(activity+'.dataset.turnRefresh !== '+q(previousRefresh)+' && '+activity+'.getAttribute("aria-busy") === "false" && '+ activity + '?.textContent.includes("Command started") && ' + activity
     + '.textContent.includes("Agent statement recorded") && /Command (exited|ended)/.test(' + activity + '.textContent)');
-  assert.deepEqual(await read('[...'+activity+'.querySelectorAll("strong")].map(label=>label.textContent)'),
-    ['Workbench','Client reported','Workbench']);
-  await capture(code+'-web');
+  assert.deepEqual(await read('[...'+activity+'.querySelectorAll(".wk-witness")].map(label=>label.textContent)'),
+    ['Workbench','Workbench','Client reported','Workbench']);
+  assert.ok(await read(activity+'.innerText.includes('+q(expectedContext)+')'),'The displayed Context sent row must match the frozen packet');
+  assert.equal(await read(activity+'.querySelectorAll("li small").length'),0);
+  const route=architect || !deciding?'Conflicts':'Change reports';
+  assert.equal(await read('document.querySelector(".wk-rail [aria-current=page]")?.textContent.trim()'),route);
+  if(!architect)assert.ok(await read('document.querySelector(".wk-source").textContent.includes('+q(deciding?'export-contract.docx':'docs/compatibility.md')+')'));
+  if(deciding)assert.equal(await read('document.querySelector(".wk-review-status").textContent'),architect?'Awaiting owner':'Ready for editorial approval');
+  await capture(code+'-web',true);
   if(deciding){
     await click('[data-review-action=decision]');
     await until('document.querySelector(".wk-review [role=status]")');
@@ -273,6 +310,7 @@ const requested = new Set((process.env.AIRK_UI_REVIEW_BOARDS ?? '').split(',').f
 for(const id of requested) assert.ok(scenarios.some(([n])=>n===id),'Unknown review board '+id);
 try {
   await browser.call('Page.enable');
+  await browser.call('Network.enable');
   await browser.call('Emulation.setDeviceMetricsOverride',{width:1680,height:1030,deviceScaleFactor:1,mobile:false});
   await browser.call('Page.navigate',{url:entry.href});
   await until('location.pathname.startsWith("/admin/spaces/")');
@@ -280,6 +318,8 @@ try {
     if (!requested.size || requested.has(id)) await run();
   }
 } catch (error) {
+  const performanceRows=await read('performance.getEntriesByType("resource").filter(entry=>entry.name.includes("/call/")).slice(-30).map(entry=>({operation:new URL(entry.name).pathname.split("/call/").at(-1),status:entry.responseStatus,bytes:entry.transferSize,start:Math.round(entry.startTime),duration:Math.round(entry.duration)}))');
+  await writeFile(path.join(raw,'request-timings.json'),JSON.stringify({requests:performanceRows,failedLoads},null,2));
   await writeFile(path.join(raw,'failure.txt'),String(error)+'\n'+await read('document.body.innerText'));
   await snap(path.join(raw,'failure.png'));
   throw error;

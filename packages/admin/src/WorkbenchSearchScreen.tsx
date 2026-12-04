@@ -247,7 +247,7 @@ export function WorkbenchSearchScreen(props: {
       citation.range.start, citation.range.end, citation.hash ?? null]);
   }
 
-  async function open(citation: SearchCitation, button: HTMLButtonElement, collect = false) {
+  async function open(citation: SearchCitation, button: HTMLButtonElement | undefined, collect = false) {
     if (!result || busy || viewer?.status === 'loading') return;
     const ticket = ++serial.current;
     const check = () => { if (!current(ticket)) throw Error('This viewer was closed.'); };
@@ -307,31 +307,38 @@ export function WorkbenchSearchScreen(props: {
     setViewer(undefined);
   }
 
-  function card(citation: SearchCitation): JSX.Element {
+  function card(citation: SearchCitation) {
     const inContext = kept.Context.some(value => value.key === citation.key);
     const pinned = kept.Brief.some(value => value.key === citation.key);
     const found = result?.citations.find(value => value.key === citation.key);
     const ordinaryRank = result && found ? result.citations.indexOf(found) + 1 : 0;
     const score = !ordinaryOrder && result?.scoring?.state === 'scored'
       ? result.scoring.scored.find(row => row.ordinary_rank === ordinaryRank)?.score : undefined;
-    const compact = props.graphical && activity === 'Search';
-    const openCitation = <button type="button" class={compact ? 'wk-result-title' : 'secondary'} data-help-action="open-citation"
-      disabled={!found} aria-disabled={busy || viewer?.status==='loading' || undefined}
-      onClick={event=>{if(found)void open(found,event.currentTarget);}}>{compact ? citation.title : 'Open citation'}</button>;
-    if (compact) {
-      const collected = props.chatItems?.find(row=>row.key===retainedKey(citation) && !row.evidence.removed);
-      const ext = citation.relative.split('.').at(-1)?.toUpperCase() ?? citation.kind;
-      return <li class={'wb-citation wk-result'+(collected?' wk-in-context':'')} key={citation.key}>
-        <span class="wk-file-kind">{ext==='DOCX'?'DOC':ext}</span>
-        {openCitation}
-        {score!==undefined && <span class="wk-badge wk-score">Score {score.toFixed(2)} · ordinary rank {ordinaryRank}</span>}
-        <code class="wb-locator">{citation.indexName} · {citation.relative} · {citation.label}{['moved','indexed_only','unchecked'].includes(citation.sourceState) && ' · '+citation.sourceState.replaceAll('_',' ')}</code>
-        <button class="wk-result-add" type="button" aria-pressed={!!collected} disabled={!found || busy || viewer?.status==='loading'}
-          onClick={e=>{if(collected){props.removeFromChat?.(collected);setKept(prev=>({...prev,Context:prev.Context.filter(row=>row.key!==citation.key)}));}
-            else void open(citation,e.currentTarget,true);}}>{collected?'✓ In context':'+ Add to context'}</button>
-        <span class="wk-result-excerpt" title={citation.text}>{citation.excerpt || citation.text || citation.kind}</span>
-      </li>;
+    if (props.graphical && activity === 'Search') {
+      const collected = props.chatItems?.find(row => row.key === retainedKey(citation) && !row.evidence.removed);
+      const trigger = (event?: Event) => {
+        const element = event?.currentTarget ?? document.activeElement;
+        return element instanceof HTMLButtonElement ? element : undefined;
+      };
+      return workbench.SearchResult({
+        id: citation.key, title: citation.title, fileKind: citation.relative.split('.').at(-1)?.toUpperCase() || citation.kind,
+        locator: citation.indexName + ' · ' + citation.relative + ' · ' + citation.label
+          + (['moved', 'indexed_only', 'unchecked'].includes(citation.sourceState) ? ' · ' + citation.sourceState.replaceAll('_', ' ') : ''),
+        excerpt: citation.excerpt || citation.text || citation.kind, collected: !!collected,
+        disabled: !found || busy || viewer?.status === 'loading',
+        score: score === undefined ? undefined : 'Score ' + score.toFixed(2) + ' · ordinary rank ' + ordinaryRank,
+        open: (event?: Event) => { if (found) void open(found, trigger(event)); },
+        context: (event?: Event) => {
+          if (collected) {
+            props.removeFromChat?.(collected);
+            setKept(previous => ({...previous, Context: previous.Context.filter(row => row.key !== citation.key)}));
+          } else if (found) void open(found, trigger(event), true);
+        },
+      });
     }
+    const openCitation = <button type="button" class="secondary" data-help-action="open-citation"
+      disabled={!found} aria-disabled={busy || viewer?.status === 'loading' || undefined}
+      onClick={event => { if (found) void open(found, event.currentTarget); }}>Open citation</button>;
     return <li class="wb-citation" key={citation.key}>
       <h3>{citation.title}</h3>
       <p class="wb-locator">{citation.indexName} · <code>{citation.relative}</code> · {citation.label}</p>
@@ -468,18 +475,20 @@ export function WorkbenchSearchScreen(props: {
       {result?.scoring && <p role="status">{scoringMessage(result.scoring)}</p>}
       {result?.scoring?.state === 'scored' && <button type="button" class="secondary" aria-pressed={ordinaryOrder}
         onClick={() => setOrdinaryOrder(!ordinaryOrder)}>{ordinaryOrder ? 'Show scored order' : 'Show ordinary order'}</button>}</div>;
+  const queryInput = <input id="wb-query" placeholder="Search the index" ref={input} type="search" autocomplete="off" value={query}
+            onInput={event => setQuery(event.currentTarget.value)} />;
+  const queryLabel = <label class={props.graphical ? 'wk-sr' : undefined} for="wb-query">Search project indexes</label>;
   const searchContent = <section class="wb-search" aria-labelledby="wb-title">
     {!props.graphical && activityNav}
     {activity === 'Search' ? <>
-      <form class="wb-form" onSubmit={event => { event.preventDefault(); void search(); }}>
-        <label class={props.graphical ? "wk-sr" : undefined} for="wb-query">Search project indexes</label>
-        <div class="wb-search-input">
-          <input id="wb-query" placeholder="Search the index" ref={input} type="search" autocomplete="off" value={query}
-            onInput={event => setQuery(event.currentTarget.value)} />
-          {props.graphical && workbench.badge(result?.scoring?.state==="scored" && !ordinaryOrder ? "Locally scored" : "Index order")}<button type="submit" data-help-action="search" aria-disabled={busy || undefined}>{busy ? 'Searching…' : 'Search'}</button>
-        </div>
-        {!props.graphical && readKind}
-      </form>
+      {props.graphical ? workbench.SearchForm({
+        input: <>{queryLabel}{queryInput}</>, scored: result?.scoring?.state === 'scored' && !ordinaryOrder, busy,
+        submit: () => { void search(); },
+      }) : <form class="wb-form" onSubmit={event => { event.preventDefault(); void search(); }}>
+        {queryLabel}<div class="wb-search-input">{queryInput}
+          <button type="submit" data-help-action="search" aria-disabled={busy || undefined}>{busy ? 'Searching…' : 'Search'}</button>
+        </div>{readKind}
+      </form>}
       {props.graphical ? <details ref={options} class="wk-search-options"><summary>Search options · scope and search tools</summary>{readKind}{searchOptions}{activityNav}</details> : searchOptions}
       {picker ? <FolderPicker title="Choose a workspace folder" initial={workspace ?? ''} readListing={browseWorkbenchFolders} onPick={chooseWorkspace}
         onClose={() => setPicker(false)} /> : null}

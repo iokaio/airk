@@ -221,6 +221,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
     : route.view === 'compose' ? 'Conversation' : selected;
   const [pageTitle,subtitle] = packet ? ['Review the evidence going to the agent','Inspect the frozen attachment and its digest before choosing Send.'] : titles[effective];
   const activeReview = !packet && reviewVisible && review && route.view==='search' && !props.setup ? reviewLabels(review.flow,review.step) : undefined;
+  const destination = activeReview && review ? (review.flow==='wording' && review.step==='decision' ? 'Change reports' : 'Conflicts') : effective;
   const ownerName = reviewOwner.split(' · ')[0].trim();
   const title = activeReview ? activeReview.page + (review?.flow==='architecture' && review.step==='decision' && ownerName ? ' for '+ownerName : '') : !packet && effective==='Search' && role ? 'Search the index and add results to the context' : pageTitle;
   const valid = project.revision !== null && project.state !== 'unindexed';
@@ -239,7 +240,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
               {item && omission.reason==='user_removed' && <button type="button" onClick={()=>props.updateItem({...item,evidence:{...item.evidence,removed:false}})}>Restore removed item</button>}</div>;
           })}</section></>}
       {review && <div class="wk-review-work" hidden={!activeReview}><EditorialReview key={props.scopeKey+review.flow} project={project} flow={review.flow}
-        step={review.step} ownerChanged={setReviewOwner} items={props.items} update={props.updateItem} search={()=>go('Search')}
+        step={review.step} ownerChanged={setReviewOwner} items={props.items} update={props.updateItem} add={props.onContext} search={()=>go('Search')}
         next={()=>openReview(review.flow,'decision')}/></div>}
       <div hidden={!!activeReview || !!packet || route.view === 'records' || selected === 'Conflicts' || !!props.setup}><PageVisible.Provider value={!activeReview && !packet && route.view !== 'records' && selected !== 'Conflicts' && !props.setup}>
         <WorkbenchSearchScreen project={project} graphical role={role} command={command} chatItems={props.items} onRole={setRole}
@@ -275,7 +276,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       <button onClick={()=>setSource(undefined)}>Close source</button>)}
   </>;
   return <>{workbench.Shell({
-    notice:props.notice,project:project.name,destination:effective,tree,title,subtitle:activeReview?.subtitle ?? subtitle,projectTools:props.projectTools,link:item=>destinationPath(project.id,item),onNavigate:go,
+    notice:props.notice,project:project.name,destination,tree,title,subtitle:activeReview?.subtitle ?? subtitle,projectTools:props.projectTools,link:item=>destinationPath(project.id,item),onNavigate:go,
     switchProject:<a href={PICKER}>Switch workspace</a>,
     search:<input type="search" aria-label="Global project search" placeholder="Search code and documents in every root…"
       ref={globalInput} value={globalQuery} onInput={event=>setGlobalQuery(event.currentTarget.value)}

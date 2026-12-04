@@ -7,7 +7,7 @@ import test from 'node:test';
 const { build } = createRequire(new URL('../../admin/package.json',import.meta.url))('esbuild');
 const output = await build({entryPoints:[fileURLToPath(new URL('../src/workbench/editorialReview.ts',import.meta.url))],
   bundle:true,platform:'node',format:'esm',write:false});
-const {blankReview,editorialComponents,reviewNote} = await import('data:text/javascript;base64,'+Buffer.from(output.outputFiles[0].contents).toString('base64'));
+const {blankReview,editorialComponents,reviewNote,reviewStatus} = await import('data:text/javascript;base64,'+Buffer.from(output.outputFiles[0].contents).toString('base64'));
 const h=(tag,props,...children)=>({tag,props,children});
 const {Review,ConversationMessage}=editorialComponents(h);
 
@@ -38,7 +38,7 @@ test('the reply log contains exactly the native output and labels the speaker se
 
 const activityBuild=await build({entryPoints:[fileURLToPath(new URL('../src/workbench/turnActivity.ts',import.meta.url))],
   bundle:true,platform:'node',format:'esm',write:false});
-const {turnState,turnActivityPage}=await import('data:text/javascript;base64,'+Buffer.from(activityBuild.outputFiles[0].contents).toString('base64'));
+const {turnState,turnActivityPage,confirmedContext,freezeContext}=await import('data:text/javascript;base64,'+Buffer.from(activityBuild.outputFiles[0].contents).toString('base64'));
 test('turn activity shows only its bound click and keeps the witness separate from the result',()=>{
   const turn={recording_address:{index_id:'index-a',session_id:'session-a'},receipt:{click_id:'click-a'}};
   const row={id:'event-a',index_id:'index-a',session_id:'session-a',turn_id:'click-a',gaps:[],witness:{kind:'typed_receipt'},
@@ -61,4 +61,59 @@ test('turn activity shows only its bound click and keeps the witness separate fr
   for(const [kind,label] of [['completed','Completed'],['cancelled','Stopped'],['failed','Failed'],['refused','Refused']]){
     assert.equal(turnState({phase:'terminal',terminal_kind:kind}),label);
   }
+});
+
+test('decision chips require a complete review and preserve explicit open follow-ups',()=>{
+  assert.equal(reviewStatus('wording','decision',false,false),undefined);
+  assert.equal(reviewStatus('wording','draft',true,false),undefined);
+  assert.equal(reviewStatus('architecture','decision',true,true),'Awaiting owner');
+  assert.equal(reviewStatus('wording','decision',true,false),'Ready for editorial approval');
+  assert.equal(reviewStatus('wording','decision',true,true),'Wording accepted');
+  const draft={...blankReview,openIssue:'Archive'};
+  assert.ok(reviewNote('wording',draft).includes('Open follow-up · Archive'));
+  const card=Review({flow:'wording',step:'decision',draft});
+  assert.ok(JSON.stringify(card).includes('Archive open'));
+  assert.ok(!JSON.stringify(Review({flow:'wording',step:'decision',draft:blankReview})).includes('Archive open'));
+});
+
+test('the Context sent witness requires the acknowledged click, exact frozen bytes, packet and live scope',()=>{
+  const address={click_id:'click-a',conversation_id:'conv-a',owner_generation:'owner-a'};
+  const source={origin:{index_id:'i',source_root_id:'r',source_relative_path:'docs/contract.docx',publication:{token:'revision'}},
+    lines:null,text:'A frozen excerpt. This is not the title.'};
+  const bytes=JSON.stringify({schema:'airk.workbench.attachment/1',items:[source]});
+  const preview={...address,outcome:{status:'ready',attachment_utf8:bytes,receipt:{
+    included_item_ids:['chosen'],omissions:[{item_id:'removed'}],packet_id:'p',packet_sha256:'bound-digest'}}};
+  const packet=freezeContext(preview,address);
+  const receipt={...address,packet_id:'p',packet_sha256:'bound-digest',read_scope_id:'live'};
+  const turn={receipt,phase:'terminal',terminal_kind:'completed'};
+  const visible=(override={},scope='live',at=address)=>confirmedContext(packet,at,{...turn,...override},scope);
+  assert.equal(visible(),'Context sent · 1 item · contract.docx');
+  assert.equal(visible({phase:'acknowledged'}),'Context sent · 1 item · contract.docx');
+  assert.equal(freezeContext({...preview,outcome:{status:'blocked'}},address),undefined);
+  for(const phase of ['admitted','uncertain']) assert.equal(visible({phase}),undefined);
+  for(const terminal_kind of ['refused','failed','cancelled']) assert.equal(visible({terminal_kind}),undefined);
+  assert.equal(visible({},'narrowed'),undefined);
+  for(const key of ['packet_id','packet_sha256','conversation_id','click_id']){
+    assert.equal(visible({receipt:{...receipt,[key]:'other'}}),undefined);
+  }
+  assert.equal(visible({},'live',{...address,owner_generation:'other'}),undefined);
+  assert.equal(confirmedContext(undefined,address,turn,'live'),undefined);
+  const nothing=freezeContext({...preview,outcome:{...preview.outcome,attachment_utf8:'',receipt:{
+    ...preview.outcome.receipt,included_item_ids:[]}}},address);
+  assert.equal(confirmedContext(nothing,address,turn,'live'),'Context sent · 0 items');
+});
+
+test('unavailable revisions appear once and known publications remain on their own activity rows',()=>{
+  const turn={recording_address:{index_id:'index-a',session_id:'session-a'},receipt:{click_id:'click-a'}};
+  const row={index_id:'index-a',session_id:'session-a',turn_id:'click-a',witness:{kind:'workbench_host'},
+    event:{kind:'command_launch'},publication:null,gaps:[{kind:'revision_unavailable'},{kind:'capture_truncated'}]};
+  const event=(id,publication=null)=>({disclosed_capture:'outline',row:{...row,id,publication}});
+  const page={...turn.recording_address,disclosed_capture:'outline',status:'found',recording:'on',gaps:[],
+    events:[event('a'),event('b')]};
+  const absent=turnActivityPage(turn,page);
+  assert.deepEqual(absent.notices,['Revision unavailable for this turn']);
+  assert.deepEqual(absent.rows.map(item=>item.gaps),[['capture truncated'],['capture truncated']]);
+  const mixed=turnActivityPage(turn,{...page,events:[event('a','revision-123456'),event('b')]});
+  assert.equal(mixed.rows[0].revision,'revision-123456');
+  assert.deepEqual(mixed.notices,['Some revisions are unavailable']);
 });

@@ -9,8 +9,9 @@ import { callProject } from './api';
 import { ComposerContext } from './ComposerContext';
 import { workbench } from './graphicalWorkbench';
 import { TurnActivity } from './TurnActivity';
-import { turnState } from '../../ui/src/workbench/turnActivity';
-import { nativeRoot, rootKey, rootWriteAccess, type WriteAccess } from '../../ui/src/workbench/search';
+import { freezeContext, turnState, type FrozenContext } from '../../ui/src/workbench/turnActivity';
+import { agentDisplayName, conversationRoots } from '../../ui/src/workbench/roleSurface';
+import type { WriteAccess } from '../../ui/src/workbench/search';
 import type { WorkbenchTab } from '../../ui/src/workbench/shell';
 import { composerApi, type ComposerClient } from './composerApi';
 import { appendEvent, emptyTranscript, streamTurn, WorkbenchStreamGap } from './composeEvents';
@@ -107,9 +108,11 @@ export function BrowserComposer(props: {
   const [history, setHistory] = useState<HistoryDraft[]>([]);
   const sentPrompt = useRef('');
   const sentAgent = useRef('Agent');
+  const sentPacket = useRef<FrozenContext>();
   const historyScope = useRef<string>();
   const selectedScope = props.scopeKey ?? JSON.stringify([project.id,project.namespace,project.revision,project.state,project.members,project.truncated]);
   const liveScope = useRef(selectedScope);
+  const scopeEpoch = useRef(0);
   liveScope.current = selectedScope;
   const editor = useRef<HTMLDetailsElement>(null);
   function editContext() {
@@ -177,11 +180,13 @@ export function BrowserComposer(props: {
   useLayoutEffect(() => {
     if (priorScope.current === selectedScope) return;
     priorScope.current = selectedScope;
+    scopeEpoch.current++;
     permissionTicket.current++;
     setPermission(undefined);
     setHistory([]);
     setCurating(false);
     historyScope.current = undefined;
+    sentPacket.current = undefined;
     setRecordedClick(undefined);
     sentPrompt.current = '';
     setTranscript(emptyTranscript);
@@ -322,6 +327,8 @@ export function BrowserComposer(props: {
     const exact: BrowserTurnAddress = {
       owner_generation: preview.owner_generation, conversation_id: conversation, click_id: preview.click_id,
     };
+    const frozen = freezeContext(preview, exact);
+    const sendingEpoch = scopeEpoch.current;
     invalidate();
     void action(async () => {
       setHint('');
@@ -329,9 +336,11 @@ export function BrowserComposer(props: {
       try { sent = await api.send(exact); } catch { sent = { status: 'unknown' as const }; }
       if (!mounted.current) return;
       if (sent.status === 'refused') { setProblem(workbenchRefusal(sent.code)); return; }
-      historyScope.current = selectedScope;
-      sentPrompt.current = prompt;
-      sentAgent.current = displayAgent(client.id);
+      const sameScope = sendingEpoch === scopeEpoch.current && selectedScope === liveScope.current;
+      historyScope.current = sameScope ? selectedScope : undefined;
+      sentPacket.current = sameScope ? frozen : undefined;
+      sentPrompt.current = sameScope ? prompt : '';
+      sentAgent.current = agentDisplayName(client.id);
       setRecordedClick(undefined);
       setTranscript(emptyTranscript);
       submittedPermissions.current.clear();
@@ -365,13 +374,12 @@ export function BrowserComposer(props: {
     }
   }
 
-  const displayAgent = (id: string) => ({claude:'Claude Code',codex:'Codex',copilot:'GitHub Copilot',grok:'Grok'}[id] ?? id);
-  const agent = client ? displayAgent(client.id) : '';
+  const agent = client ? agentDisplayName(client.id) : '';
   const clientPicker = <div class="wb-compose-controls wk-client-picker"><label><span class="wk-sr">Agent client</span><select data-help-action="client" value={clientId} disabled={busy || inFlight || !helper?.clients.length}
         onChange={event => choose(helper?.clients.find(candidate => candidate.id === event.currentTarget.value))}>
         <option value="">Choose a client</option>
         {helper?.clients.map(candidate => <option key={candidate.id} value={candidate.id} disabled={!candidate.modes.length}>
-          {displayAgent(candidate.id)}
+          {agentDisplayName(candidate.id)}
         </option>)}
       </select></label></div>;
   const included = items.filter(item => !item.evidence.removed);
@@ -379,11 +387,10 @@ export function BrowserComposer(props: {
   const readOnly = effectiveEdit === 'read_only' && (!!client || helpChat);
   const boundary = readOnly ? 'Read-only turn.' : folder && client ? (client.writeRootEnforced ? 'Client enforces the write boundary.' : 'This client can write elsewhere.') : '';
   const writeAccess = {folder,enforced:client?.writeRootEnforced ?? false,readOnly};
-  const pathKey = (path:string) => { const root=nativeRoot(path); return root && rootKey(root); };
-  const folderKey = pathKey(folder);
-  const sourceName = (path: string) => project.members.find(member=>folderKey && member.roots.some(root=>pathKey(root.path)===pathKey(path)))?.name ?? path;
-  const reads = project.members.flatMap(member=>member.roots.filter(root=>!root.missing && (readOnly || !folderKey || pathKey(root.path)!==folderKey))
-    .map(root=>({id:member.id+root.id,name:member.roots.length===1 ? member.name : root.path,state:rootWriteAccess(root.path,writeAccess)})));
+  const roots = project.members.flatMap(member => member.roots.filter(root => !root.missing).map(root => ({
+    id: member.id + '/' + root.id, path: root.path, name: member.roots.length === 1 ? member.name : root.path,
+  })));
+  const { writeName } = conversationRoots(roots, writeAccess);
   const sourceBytes = included.reduce((sum,item)=>sum+textBytes(evidenceText(item.evidence)),0);
   const measured = publishedBytes !== undefined ? publishedBytes.toLocaleString()+' bytes' : sourceBytes.toLocaleString()+' source bytes';
   const permissionControls = helpChat ? <p>Read only. Release documentation only. Claude API usage may be billed.</p> : permission ? <fieldset disabled={busy || inFlight}>
@@ -404,27 +411,23 @@ export function BrowserComposer(props: {
         {client?.modes.filter(mode => mode !== 'full_access').map(mode => <option key={mode} value={mode}>{MODE_LABELS[mode]}</option>)}
       </select></label>;
   const permissionLabel = permission?.effective ? MODE_LABELS[permission.effective] : MODE_LABELS[effectiveEdit];
-  const boundaryInfo = <div class="wk-boundaries">
-    {client && <details class="wk-permissions" open={!!permission?.acknowledgement_required && !helpChat}>
+  const boundaryInfo = workbench.Boundaries({
+    access: writeAccess, roots, client: !!client, help: helpChat,
+    permission: client && <details class="wk-permissions" open={!!permission?.acknowledgement_required && !helpChat}>
       <summary>{helpChat ? 'Read only' : permissionLabel}{!helpChat && permission?.acknowledgement_required ? ' · Risk acknowledgement required' : ''}</summary>{permissionControls}
-    </details>}
-    {readOnly ? <div><strong>Read-only turn</strong></div> : <div><span>{client?.writeRootEnforced ? 'Writes to' : 'Intended write folder'}</span> ✎ <strong title={folder}>{folder ? sourceName(folder) : 'Choose a folder'}</strong> {folder && client && workbench.badge(client.writeRootEnforced?'writable':'intended','wk-write')}</div>}
-    <div><span>Reads</span> {helpChat ? 'Release documentation only' : reads.length ? reads.map(row=><span key={row.id}><strong>{row.name}</strong> {workbench.badge(row.state)} </span>) : 'No other indexed folders'}</div>
-    {!readOnly && client && !client.writeRootEnforced && <p class="wk-write-note">{boundary}</p>}
-  </div>;
+    </details>,
+  });
   const contextEditor = <>{!helpChat ? <ComposerContext enabled={context} disabled={busy || inFlight} items={items}
       onEnabled={value => { setContext(value); invalidate(); }}
       onChange={item => { props.onContext(item); invalidate(); }} /> : null}</>;
-  const summary = <div class="wk-context-summary">
-    <h3>Current screen context</h3>
-    <p>{agent ? `Prepared locally from the index for ${agent}. Preview the turn before sending.` : 'Prepared locally from the index. Select a client to preview the turn.'}</p>
-    <dl><dt>Screen skill</dt><dd>{activity || 'None selected'}</dd>
-      <dt>Screen context</dt><dd>{context ? included.length + ' selected items' : 'Excluded'}</dd>
-      <dt>Agent client</dt><dd>{agent || 'No client selected'}</dd>
-      <dt>Attachment</dt><dd>{publishedBytes === undefined ? 'Preview to measure the attachment' : publishedBytes + ' bytes'}</dd>
-    </dl>
-    {!address && <strong>Waiting for your message</strong>}
-  </div>;
+  const summary = workbench.Summary(agent, activity, context ? included.length + ' selected items' : 'Excluded',
+    publishedBytes === undefined ? 'Preview to measure the attachment' : publishedBytes + ' bytes', !address);
+  const turnControls = <div class="wb-actions wk-turn-secondary">
+        <button type="button" class="secondary" disabled={busy} data-help-action="check-turn" onClick={() => { setHint(''); setObserve(value => value + 1); }}>Check turn status</button>
+        <button type="button" disabled={!inFlight} data-help-action="stop-turn" onClick={stop}>Stop</button>
+      </div>;
+  const showActivity = address && transcript.turn && historyScope.current === selectedScope
+    && (tab === 'Conversation' || tab === 'Tool activity');
   const agentBody = <>{curating && <section aria-label="Curate messages">
     <h3>Curate messages</h3>{history.length ? history.map((row,index)=><label key={index}><input type="checkbox"
       checked={row.choice==='keep'} disabled={busy || inFlight} onChange={e=>{const kept=e.currentTarget.checked;
@@ -451,9 +454,9 @@ export function BrowserComposer(props: {
       {hint ? <p role="status">{hint}</p> : null}
       {transcript.gap ? <p role="status">Some earlier reply output is unavailable.</p> : null}
       {historyScope.current === selectedScope && workbench.ConversationMessage('assistant',transcript.text,sentAgent.current)}
-      {historyScope.current===selectedScope && transcript.turn && (tab==='Conversation' || tab==='Tool activity') &&
-        (recordedClick===address.click_id ? <TurnActivity project={project} address={address} refresh={String(observe)+'/'+phase}/>
-          : <div class="wk-inline-activity" aria-label="Recorded tool activity"><span class="wk-eyebrow">Tool activity</span><p>Recording is off or unavailable in the current scope.</p></div>)}
+      {showActivity ? <TurnActivity key={JSON.stringify([selectedScope,address.owner_generation,address.conversation_id,address.click_id,observe,phase])}
+        project={project} address={address} refresh={String(observe)+'/'+phase} packet={sentPacket.current} controls={turnControls}/>
+        : turnControls}
       {transcript.permissions.length ? <section aria-label="Permission request">
         <h3>Permission requested</h3>
         {transcript.permissions.map(permission => <div key={permission.permission_id}>
@@ -466,10 +469,6 @@ export function BrowserComposer(props: {
               data-help-action="answer-permission" onClick={() => answer(permission.permission_id, option.choice_id)}>{option.label}</button>)}</div>
         </div>)}
       </section> : null}
-      <div class="wb-actions wk-turn-secondary">
-        <button type="button" class="secondary" disabled={busy} data-help-action="check-turn" onClick={() => { setHint(''); setObserve(value => value + 1); }}>Check turn status</button>
-        <button type="button" disabled={!inFlight} data-help-action="stop-turn" onClick={stop}>Stop</button>
-      </div>
     </section> : null}
     {tab==='Conversation' && props.reviewSummary && <article class="wk-chat-message"><strong>Workbench · review draft</strong><p>{props.reviewSummary}</p></article>}
     {preview && client && <details class="wk-preview-inspector" open={inspectPreview} onToggle={e=>setInspectPreview(e.currentTarget.open)}>
@@ -480,18 +479,17 @@ export function BrowserComposer(props: {
     </details>}
     {problem && <p role="alert">{problem}</p>}
   </>;
-  const draft = <div class="wb-compose-controls">
-    <label><span class="wk-sr">Message</span><textarea placeholder={'Message '+(agent || 'the agent')+' about this screen…'} data-help-action="message" rows={1} value={prompt} disabled={busy || inFlight}
+  const draft = workbench.Composer({
+    prompt: <><label><span class="wk-sr">Message</span><textarea placeholder={'Message '+(agent || 'the agent')+' about this screen…'} data-help-action="message" rows={1} value={prompt} disabled={busy || inFlight}
         onInput={event => { setPrompt(event.currentTarget.value); invalidate(); }} /></label>
       {textBytes(prompt) > 8192 ? <p role="alert">The message exceeds 8,192 bytes.</p> : null}
-    <div class="wk-context-choice"><label><input type="checkbox" checked={context} disabled={helpChat || busy || inFlight}
-      onChange={event => { setContext(event.currentTarget.checked); invalidate(); }} /> Send screen context</label>
-      <span>· {measured}</span>
-      <button type="button" onClick={() => setTab('Context')}>Edit</button>
-      {props.attachSource && <button class="wk-attach" type="button" onClick={props.attachSource}>+ Attach source</button>}</div>
-    <details><summary>Client, folder and instructions</summary>
+    </>,
+    context: <label><input type="checkbox" checked={context} disabled={helpChat || busy || inFlight}
+      onChange={event => { setContext(event.currentTarget.checked); invalidate(); }} /> Send screen context</label>,
+    bytes: measured, edit: () => setTab('Context'), attach: props.attachSource,
+    instructions: <details><summary>Client, folder and instructions</summary>
       {helper && <ul class="wk-client-status" aria-label="Installed agent status">{helper.clients.map(candidate=>
-        <li key={candidate.id}>{displayAgent(candidate.id)} · {candidate.statusLabel || candidate.version}</li>)}</ul>}
+        <li key={candidate.id}>{agentDisplayName(candidate.id)} · {candidate.statusLabel || candidate.version}</li>)}</ul>}
       {checkingClients ? <p role="status">Checking client sign-in…</p> : null}
     {helper === null ? <p role="status">Start the Workbench helper for this project with <code>{'airk workbench --web --project ' + project.id}</code>.</p> : null}
     {helper && !helper.clients.some(candidate => candidate.modes.length) ? <p role="status">No configured client is available from this helper.</p> : null}
@@ -514,20 +512,21 @@ export function BrowserComposer(props: {
       </select></label>
       {selectedActivity ? <pre class="wb-compose-text">{selectedActivity.text}</pre> : null}
     </fieldset>
-    </details>
-    <div class="wk-composer-scope"><span>{readOnly ? 'Read-only turn' : <>✎ {client?.writeRootEnforced?'Edits go to':'Intended folder'} · <strong title={folder}>{folder?sourceName(folder):'Choose a folder'}</strong></>}</span>
-      <label title="Sub-agents are off for browser turns"><input type="checkbox" disabled/> Allow sub-agents</label></div>
-    {client && <p class="wk-write-note">Effective permission · {helpChat ? 'Read only' : permissionLabel}
-      {!helpChat && permission?.acknowledgement_required && ' · Risk acknowledgement required'}</p>}
-    {boundary && <p class="wk-write-note">{boundary}</p>}
+    </details>,
+    folder: <div class="wk-composer-scope"><span>{readOnly ? 'Read-only turn' : <>✎ {client?.writeRootEnforced?'Edits go to':'Intended folder'} · <strong title={folder}>{writeName || 'Choose a folder'}</strong></>}</span>
+      <label title="Sub-agents are off for browser turns"><input type="checkbox" disabled/> Allow sub-agents</label></div>,
+    permission: client ? 'Effective permission · ' + (helpChat ? 'Read only' : permissionLabel)
+      + (!helpChat && permission?.acknowledgement_required ? ' · Risk acknowledgement required' : '') : '',
+    boundary,
+    actions: <>
     {keptHistory.length > 0 && <p class="wk-history-count">Curated history · {keptHistory.length} messages · {historyBytes.toLocaleString()} bytes</p>}
     {historyBytes > 16_384 && <p role="alert">Curated history exceeds 16,384 bytes. Exclude messages before preparing this turn.</p>}
     <div class="wb-actions wk-send-row">
       <button type="button" disabled={busy || inFlight} onClick={()=>{setPrompt(previous=>previous?previous+'\n\nCompare the available options and cite the evidence for each.':'Compare the available options and cite the evidence for each.');invalidate();}}>Propose Options</button>
       <button type="button" class="secondary" disabled={!ready || busy || checkingClients || inFlight} data-help-action="prepare-turn" onClick={prepare}>Preview outgoing turn</button>
       <button type="button" disabled={(!helpChat && permission?.acknowledgement_required) || preview?.outcome.status !== 'ready' || !ready || busy || checkingClients || inFlight} data-help-action="send-turn" onClick={send}>Send</button>
-    </div>
-  </div>;
+    </div></>,
+  });
   return <div class="wb-compose" id="project-chat">{workbench.Agent({
     picker: clientPicker, boundaries: boundaryInfo, active: tab, select: next=>{setTab(next);setInspectPreview(false);}, body: agentBody,
     curate:<button type="button" class="wk-curate" aria-expanded={curating} onClick={()=>setCurating(!curating)}>Curate messages</button>,

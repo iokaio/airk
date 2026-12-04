@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useRef, useState } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { BrowserTurnAddress } from '../../contracts-gen/i3';
 import type { TrailPage } from '../../contracts-gen/workbench_reads';
-import { turnActivityPage } from '../../ui/src/workbench/turnActivity';
+import { confirmedContext, turnActivityPage, type FrozenContext } from '../../ui/src/workbench/turnActivity';
 import { callProject } from './api';
 import { composerApi } from './composerApi';
 import { body } from './operations';
@@ -11,24 +12,34 @@ import type { KnownSpace } from './recordBrowser';
 import { searchBody } from './SearchScreen';
 import { currentSession } from './session';
 
-export function TurnActivity({project,address,refresh}:{project:KnownSpace;address:BrowserTurnAddress;refresh:string}){
+export function TurnActivity({project,address,refresh,controls,packet}:{
+  project:KnownSpace; address:BrowserTurnAddress; refresh:string; controls:ComponentChildren; packet?:FrozenContext;
+}){
+  const block = useRef<HTMLElement>(null);
+  const follow = useRef<number>();
+  const [sent,setSent] = useState<string>();
   const [page,setPage]=useState<ReturnType<typeof turnActivityPage>>();
   const [notice,setNotice]=useState('');
   const sequence=useRef(0);
   useEffect(()=>{
     const ticket=++sequence.current, session=currentSession();
     const current=()=>sequence.current===ticket && session===currentSession();
-    setPage(undefined);setNotice('');
+    setPage(undefined);setSent(undefined);setNotice('');
     void (async()=>{
       const api=composerApi(project.id,callProject);
       const {turn}=await api.read(address);
       if(!current())return;
       const recording=turn.recording_address;
-      if(!recording){setNotice('Recording is off or unavailable in the current scope.');return;}
-      if(!composerIndexes(project).some(member=>member.id===recording.index_id))throw Error('Recording unavailable in the current scope.');
-      const selection=projectSelection(project,composerIndexes(project).map(member=>member.id).sort());
-      if(await api.scopeIdentity(selection)!==turn.receipt.read_scope_id)throw Error('The turn belongs to a different scope.');
+      const members=composerIndexes(project);
+      const selection=projectSelection(project,members.map(member=>member.id).sort());
+      const liveScope=await api.scopeIdentity(selection);
+      if(liveScope!==turn.receipt.read_scope_id)throw Error('The turn belongs to a different scope.');
       if(!current())return;
+      if(!recording){
+        setSent(confirmedContext(packet,address,turn,liveScope));
+        setNotice('Recording is off or unavailable in the current scope.');return;
+      }
+      if(!members.some(member=>member.id===recording.index_id))throw Error('Recording unavailable in the current scope.');
       const method=body.searchCall('trail_query',{session:recording.session_id,recording_index:recording.index_id,capture:'outline'},'full');
       const response=searchBody(browserResult(await callProject(project.id,'search.call',{selection,method})));
       if(!current())return;
@@ -41,12 +52,33 @@ export function TurnActivity({project,address,refresh}:{project:KnownSpace;addre
       if(latest.receipt.read_scope_id!==turn.receipt.read_scope_id || latest.recording_address?.index_id!==recording.index_id || latest.recording_address?.session_id!==recording.session_id){
         setNotice('Recording is off or unavailable in the current scope.');return;
       }
+      setSent(confirmedContext(packet,address,latest,liveScope));
       setPage(projected);setNotice(projected.rows.length || projected.notices.length?'':'No recorded activity for this turn.');
     })().catch(error=>{if(current())setNotice(error instanceof Error?error.message:'Recording unavailable.');});
     return ()=>{sequence.current++;};
-  },[project,address,refresh]);
-  return <section class="wk-inline-activity" aria-label="Recorded tool activity"><span class="wk-eyebrow">Tool activity</span>
-    {page?.rows.map(row=><p key={row.id}><strong>{row.witness}</strong> {row.summary}{row.gaps.length>0 && <small> · {row.gaps.join(', ')}</small>}</p>)}
-    {page?.notices.map((line,n)=><small key={n}>{line}</small>)}{notice && <p role="status">{notice}</p>}
+  // The composer mounts a fresh read for each scope, turn and explicit status refresh.
+  },[]);
+  useLayoutEffect(() => {
+    const body = block.current?.closest<HTMLElement>('.wk-agent-body');
+    if (!body) return;
+    if (!page && !notice) {
+      const previouslyAtEnd = body.scrollHeight - body.clientHeight - body.scrollTop < 4;
+      if (previouslyAtEnd || !refresh.startsWith('0/')) follow.current = body.scrollTop;
+    } else if (follow.current === body.scrollTop && block.current) {
+      const hidden = block.current.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;
+      if (hidden > 0) body.scrollTop += Math.ceil(hidden);
+      follow.current = undefined;
+    }
+  }, [page,notice,refresh]);
+  const pending=!page && !notice;
+  const line = (id:string, witness:string, summary:string, revision?:string) =>
+    <li key={id}><span class="wk-witness" data-witness={witness}>{witness}</span>
+      <span class="wk-activity-summary" title={revision ? summary+' · '+revision : summary}>{summary}{revision && <code class="wk-event-revision" title={revision}> · {revision.slice(0,12)}</code>}</span></li>;
+  return <section ref={block} class="wk-inline-activity" aria-label="Recorded tool activity" aria-busy={pending} data-turn-refresh={refresh}>
+    <header><span class="wk-eyebrow">Tool activity</span>{controls}</header>
+    {page?.notices.map((entry,n)=><small key={n}>{entry}</small>)}
+    <ul>{sent && line('context-sent','Workbench',sent)}
+      {page?.rows.map(row=>line(row.id,row.witness,[row.summary,...row.gaps].join(' · '),row.revision))}</ul>
+    {(notice || pending) && <p role="status">{notice || 'Reading recorded activity…'}</p>}
   </section>;
 }

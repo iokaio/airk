@@ -54,20 +54,23 @@
 .wk-source {min-height:140px}
 .wk-source>h2 {font-size:19px;margin:8px 0}
 .wk-source>.wk-badge {float:right}
-.wk-agent {border-top:5px solid var(--wk-purple);padding:16px 19px 12px;display:flex;flex-direction:column;min-height:clamp(665px,74vh,754px)}
+.wk-agent {border-top:5px solid var(--wk-purple);padding:16px 19px 12px;display:flex;flex-direction:column;height:min(850px,calc(100dvh - 195px));min-height:0}
 .wk-agent-heading {display:flex;align-items:center;justify-content:space-between;gap:8px}
 .wk-agent-heading h2 {margin:0}
 .wk-agent-heading select {max-width:160px;background:var(--wk-lilac);color:var(--wk-purple);font-weight:650;border-radius:6px;padding:6px 9px;border:0}
-.wk-agent-tabs {display:flex;align-items:center;flex-wrap:wrap;gap:10px;border-block:1px solid var(--wk-edge);margin:12px 0 15px}
+.wk-agent-tabs {display:flex;align-items:center;flex-wrap:wrap;gap:10px;border-block:1px solid var(--wk-edge);margin:8px 0}
 .wk-agent-tabs button {border:0;background:none;padding:8px 3px;color:var(--wk-muted);font-size:14px;border-radius:0}
 .wk-agent-tabs button[aria-pressed=true] {border-bottom:3px solid var(--wk-purple);color:var(--wk-purple)}
-.wk-agent-body {flex:1;min-height:220px}
-.wk-composer {border:1px solid var(--wk-edge);background:#fafafd;padding:12px 14px;border-radius:9px;margin-top:16px}
+.wk-agent-body {flex:1 1 auto;min-height:0;overflow-y:auto;overflow-wrap:anywhere;scrollbar-width:thin}
+.wk-agent>:is(.wk-agent-heading,.wk-boundaries,.wk-agent-tabs,.wk-composer,.wk-agent-status) {flex:none}
+.wk-columns>:is(.wb-compose,.wk-agent) {position:sticky;top:8px}
+.wk-agent .wk-composer:has(details[open]),.wk-agent .wk-boundaries:has(details[open]) {max-height:45dvh;overflow-y:auto}
+.wk-composer {border:1px solid var(--wk-edge);background:#fafafd;padding:12px 14px;border-radius:9px;margin-top:10px}
 .wk-composer textarea {resize:vertical;display:block;width:100%;min-height:58px;background:#fff;color:var(--wk-ink);font-size:16px;border:1px solid var(--wk-edge);border-radius:5px;padding:7px}
 .wk-shell .wk-primary,.wk-composer [data-help-action=send-turn] {background:var(--wk-purple);color:white;border-color:var(--wk-purple)}
 .wk-agent-status {margin-top:8px;font-size:13px;color:var(--wk-muted)}
 @media(max-width:1100px){.wk-shell{grid-template-columns:152px minmax(0,1fr)}.wk-main{padding:12px 15px}.wk-columns{gap:12px}.wk-card{padding:15px}.wk-header{grid-template-columns:minmax(0,1fr) minmax(150px,42%)}}
-@media(max-width:850px){.wk-shell{grid-template-columns:132px minmax(0,1fr)}.wk-columns{grid-template-columns:minmax(0,1fr)}.wk-agent{min-height:auto}.wk-task{min-height:0}}
+@media(max-width:850px){.wk-shell{grid-template-columns:132px minmax(0,1fr)}.wk-columns{grid-template-columns:minmax(0,1fr)}.wk-agent{height:calc(100dvh - 20px)}.wk-columns>:is(.wb-compose,.wk-agent){position:static}.wk-task{min-height:0}}
 @media(max-width:550px){.wk-shell{display:block;overflow-wrap:anywhere}.wk-main,.wk-header,.wk-header>* {min-width:0;max-width:100%}.wk-header>* {position:static}.wk-header .wk-global-search{flex:1 0 100%}.wk-rail .wk-project-tree{max-width:100%}.wk-shell .wk-card pre{white-space:pre-wrap;overflow-wrap:anywhere}.wk-rail{height:auto;max-height:200px;position:static}.wk-rail nav{display:flex;overflow:auto;gap:10px}.wk-rail nav section{flex:0 0 125px}.wk-brand{margin-bottom:10px}.wk-project-tree{margin-top:4px}.wk-header{display:flex;flex-wrap:wrap}.wk-global-search{width:100%}.wk-header h1{padding:0}}
 .wk-shell .wk-claims {display:grid;gap:12px}
 .wk-shell .wk-claim {background:#f3f0ff;border-radius:7px;padding:13px 17px;position:relative}
@@ -113,7 +116,8 @@
 .wk-context-summary :is(dt,dd) {padding:10px 0;margin:0;border-bottom:1px solid var(--wk-edge)}
 .wk-context-summary dt,.wk-subagents {color:var(--wk-muted)}
 .wk-context-summary dd {font-weight:600}
-.wk-shell .wk-composer .wb-compose-controls {display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
+.wk-shell .wk-composer .wb-compose-controls>.wk-link {font-size:13px;color:var(--wk-muted)}
+.wk-shell .wk-composer .wb-compose-controls {display:grid;gap:5px;grid-template-columns:minmax(0,1fr)}
 .wk-context-choice {display:flex;align-items:center;gap:8px;font-size:14px}
 .wk-context-choice label {display:flex;align-items:center;gap:6px}
 .wk-context-choice button {padding:1px 6px;border:0;background:none}
@@ -234,11 +238,26 @@
 
 .wk-review-work:not([hidden]) {display:grid;gap:17px}
 .wk-shell .wk-decision {display:flex;flex-direction:column;min-height:550px}
-.wk-decision .wk-review-controls {margin-top:auto;padding-top:20px}
+.wk-decision .wk-review-controls {margin-top:auto;padding-top:20px;justify-content:flex-start;gap:10px}
+.wk-decision .wk-review-controls .wk-link {margin-left:auto}
+.wk-shell .wk-review-status {background:var(--wk-mint);color:var(--wk-green)}
 @media(min-width:1101px){.wk-columns:has(.wk-review-work:not([hidden]) .wk-decision){grid-template-columns:minmax(0,1.47fr) minmax(0,1fr)}}
 
-.wk-inline-activity {background:#f3f5f8;border:1px solid var(--wk-edge);border-radius:6px;padding:10px 12px;margin:10px 0}
+.wk-inline-activity {background:#f3f5f8;border:1px solid var(--wk-edge);border-radius:6px;padding:6px 10px;margin:4px 0}
 .wk-inline-activity p {font-size:14px;margin:5px 0}
-.wk-inline-activity strong {margin-right:8px;font-weight:650}
+.wk-inline-activity header {padding:0;border:0;background:transparent;display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+.wk-inline-activity ul {list-style:none;margin:4px 0 0;padding:0}
+.wk-inline-activity li {display:flex;align-items:baseline;gap:8px;font-size:13px;line-height:1.25;padding:1px 0}
+.wk-witness {flex:none;color:#344e84;background:#e7edf8;border-radius:4px;padding:1px 5px;font-weight:650}
+.wk-witness[data-witness="Client reported"] {background:#e5f4eb;color:#275b3c}
+.wk-witness[data-witness="Agent statement"] {background:#eeebfd;color:#58458f}
+.wk-activity-summary {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wk-event-revision {font-size:12px}
+.wk-shell .wk-inline-activity header .wk-turn-secondary {margin:0;gap:5px}
+.wk-shell .wk-inline-activity header button {padding:1px 6px;font-size:12px}
+.wk-agent-body .wk-chat-message {padding:4px 0 6px}
+.wk-chat-message.wk-chat-user {border-radius:7px;padding:7px 12px;margin:0 0 5px 8%;background:#efedff}
+.wk-agent-body [aria-label="Current turn"]>p,.wk-agent-body .wk-chat-message p {margin:4px 0}
+.wk-agent-body [aria-label="Current turn"]>p[role=status] {font-size:12px;color:var(--wk-muted)}
 .wk-inline-activity small {display:block}
 .wk-shell .wk-turn-secondary button {border:0;padding:2px 8px 2px 0;background:transparent;font-size:12px;color:var(--wk-muted)}

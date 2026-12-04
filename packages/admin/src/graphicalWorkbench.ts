@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, type ComponentChildren } from 'preact';
 import { editorialComponents } from '../../ui/src/workbench/editorialReview';
+import { roleSurfaceComponents } from '../../ui/src/workbench/roleSurface';
 import { roleReviewComponents } from '../../ui/src/workbench/roleReview';
 import { workbenchComponents } from '../../ui/src/workbench/shell';
 
 const element = (tag: string, attributes: Record<string, unknown> | null, ...children: ComponentChildren[]) =>
   h(tag, attributes, ...children);
-export const workbench = { ...workbenchComponents<ComponentChildren>(element), ...roleReviewComponents<ComponentChildren>(element), ...editorialComponents<ComponentChildren>(element) };
+export const workbench = { ...workbenchComponents<ComponentChildren>(element), ...roleReviewComponents<ComponentChildren>(element), ...roleSurfaceComponents<ComponentChildren>(element), ...editorialComponents<ComponentChildren>(element) };
