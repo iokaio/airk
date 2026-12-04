@@ -20,13 +20,16 @@ export function freezeContext(preview: BrowserPreview, address: BrowserTurnAddre
   if (preview.outcome.status !== 'ready' || preview.click_id !== address.click_id
     || preview.owner_generation !== address.owner_generation) return;
   const {receipt, attachment_utf8} = preview.outcome;
-  const count = receipt.included_item_ids.length;
+  const summary=contextSentSummary(attachment_utf8,receipt.included_item_ids.length);
+  return {...address, packetId: receipt.packet_id, digest: receipt.packet_sha256, summary};
+}
+
+export function contextSentSummary(attachment_utf8:string, count:number):string {
   const included = frozenAttachmentRows(attachment_utf8);
   const names = included?.length === count ? included.slice(0, 3).map(row =>
     row.title.length > 44 ? row.title.slice(0, 43) + '…' : row.title) : [];
-  const summary = 'Context sent · ' + count + (count === 1 ? ' item' : ' items')
+  return 'Context sent · ' + count + (count === 1 ? ' item' : ' items')
     + (names.length ? ' · ' + names.join(', ') + (count > names.length ? ', …' : '') : '');
-  return {...address, packetId: receipt.packet_id, digest: receipt.packet_sha256, summary};
 }
 
 export type FrozenContext = NonNullable<ReturnType<typeof freezeContext>>;
@@ -95,4 +98,56 @@ export function turnActivityPage(turn:WorkbenchTurnSnapshot,page:TrailPage): {ro
     throw Error('Recording unavailable for this turn.');
   }
   return {rows,notices};
+}
+
+export function useActivityViewport(hooks: {
+  useRef<T>(initial:T): {current:T};
+  useLayoutEffect(effect:()=>void|(()=>void), dependencies:readonly unknown[]):void;
+}, refresh:string, page:ReturnType<typeof turnActivityPage>|undefined, notice:string|undefined) {
+  const {useRef,useLayoutEffect}=hooks;
+  const block=useRef<HTMLElement|null>(null), follow=useRef(false);
+  useLayoutEffect(() => {
+    const body = block.current?.closest<HTMLElement>('.wk-agent-body');
+    if (!body) return;
+    follow.current = !refresh.startsWith('0/') || body.scrollHeight - body.clientHeight - body.scrollTop < 4;
+    // A person scrolling back to read the conversation takes control immediately.
+    const stopFollowing = () => { follow.current = false; };
+    const inputs = ['wheel', 'touchmove', 'pointerdown', 'keydown'];
+    for (const event of inputs) body.addEventListener(event, stopFollowing, { passive: true });
+    return () => { for (const event of inputs) body.removeEventListener(event, stopFollowing); };
+  }, [refresh]);
+  useLayoutEffect(() => {
+    const activity = block.current, body = activity?.closest<HTMLElement>('.wk-agent-body');
+    if (!activity || !body || (!page && !notice)) return;
+    const showActivity = () => {
+      if (!follow.current) return;
+      const trail = activity.getBoundingClientRect(), viewport = body.getBoundingClientRect();
+      const distance = Math.min(Math.ceil(trail.bottom - viewport.bottom), Math.floor(trail.top - viewport.top));
+      if (distance > 0) body.scrollTop += distance;
+    };
+    showActivity();
+    const observer = new ResizeObserver(showActivity);
+    observer.observe(body);
+    observer.observe(activity.parentElement ?? activity);
+    return () => observer.disconnect();
+  }, [page, notice, refresh]);
+  return block;
+}
+
+type ActivityElement<N> = (tag:string, props:Record<string,unknown>|null, ...children:(N|string|null)[])=>N;
+
+export function recordedActivity<N>(h:ActivityElement<N>, options:{
+  ref?:unknown; refresh:string; controls:N; page?:ReturnType<typeof turnActivityPage>; notice?:string; sent?:string;
+}) {
+  const {page,notice,sent}=options, pending=!page && !notice;
+  const line=(id:string,witness:string,summary:string,revision?:string)=>h('li',{key:id},
+    h('span',{class:'wk-witness','data-witness':witness},witness),
+    h('span',{class:'wk-activity-summary',title:revision?summary+' · '+revision:summary},summary,
+      revision?h('code',{class:'wk-event-revision',title:revision},' · '+revision.slice(0,12)):null));
+  return h('section',{ref:options.ref,class:'wk-inline-activity','aria-label':'Recorded tool activity','aria-busy':pending,'data-turn-refresh':options.refresh},
+    h('header',null,h('span',{class:'wk-eyebrow'},'Tool activity'),options.controls),
+    ...(page?.notices ?? []).map((entry,n)=>h('small',{key:n},entry)),
+    h('ul',null,sent?line('context-sent','Workbench',sent):null,
+      ...(page?.rows ?? []).map(row=>line(row.id,row.witness,[row.summary,...row.gaps].join(' · '),row.revision))),
+    notice || pending?h('p',{role:'status'},notice || 'Reading recorded activity…'):null);
 }

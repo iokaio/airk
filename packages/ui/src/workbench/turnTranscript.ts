@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { WorkbenchTurnSnapshot, WorkbenchOwnerEvent } from '../../../contracts-gen/i3';
+
+export type Transcript = {
+  turn?: WorkbenchTurnSnapshot;
+  through: number;
+  text: string;
+  gap: boolean;
+  permissions: Extract<WorkbenchOwnerEvent, { kind: 'permission_request' }>[];
+};
+export const emptyTranscript: Transcript = { through: 0, text: '', gap: false, permissions: [] };
+const MAX_DISPLAY_UNITS = 128 * 1024;
+
+export function appendEvent(transcript: Transcript, event: WorkbenchOwnerEvent): Transcript {
+  if (event.cursor.sequence <= transcript.through) return transcript;
+  const next: Transcript = {
+    ...transcript,
+    through: event.cursor.sequence,
+    gap: transcript.gap || event.cursor.sequence > transcript.through + 1,
+  };
+  if (event.kind === 'turn') {
+    next.turn = event.turn;
+    if (event.turn.phase === 'terminal' || event.turn.phase === 'uncertain') next.permissions = [];
+  }
+  if (event.kind === 'output') {
+    const text = next.text + event.text;
+    next.text = text.slice(-MAX_DISPLAY_UNITS);
+    next.gap ||= text.length > MAX_DISPLAY_UNITS;
+  }
+  if (event.kind === 'permission_request' || event.kind === 'permission_resolved') {
+    next.permissions = next.permissions.filter(item => item.permission_id !== event.permission_id);
+    if (event.kind === 'permission_request') next.permissions.push(event);
+  }
+  return next;
+}
