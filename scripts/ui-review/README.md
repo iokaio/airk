@@ -22,6 +22,10 @@ The browser saves its original view under the batch’s ignored `raw` directory.
 
 The final audit reads every public text frame. It runs local Windows OCR on all eight PNGs and independently checks the rendered text of all eight surfaces. It checks for the account name, host, absolute local paths, emails and common credential formats. The private batch retains the untouched observations and audit receipt. Only the public PNG and text roster belongs in the inventory.
 
+The accepted visual baseline has a separate source in `docs/Workbench-v2/design/images2`. With the design renderer dependencies installed (Python, Pillow and the documented fonts), run `python scripts/ui-review/images2_inventory.py --check` from the repository root. The generator traces visible elements and requires the reconstructed pixels to match each of the fourteen accepted PNGs. Omit `--check` to regenerate the counts in the inventory and the companion ui-review-images2.md element tables. The element assessments describe the dated integration baseline.
+
+For the search result and composer routes, the Edge capture stores the served HTML and asset bodies, rendered DOM, stylesheet rule count and computed geometry under the private batch's raw directory. The public captures use the same projection described above.
+
 ## Console publication and scope regression
 
 With the same paired CLI, run the I4 test named console_refuses_stale_passages_after_live_publication_and_catalog_changes. Its Win32 driver, passage_revision.py, selects one indexed result, then waits for the fixture to publish an edited synthetic source and advance the catalog. The test checks the refusal and loss of the prior selection before exiting. Three non-ignored console tests also exercise Search, excerpt, attachment and continuation through an I1 endpoint with controlled observations.

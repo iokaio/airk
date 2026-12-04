@@ -509,6 +509,35 @@ Git history records source-open authority in `60469f136`, catalog management in 
 [vr]: ../../packages/vscode/src/management/serviceWebview.ts
 [ch]: ../../crates/airkctl/src/workbench/host/children.rs
 
+## Accepted images2 visual baseline
+
+The 14 accepted boards govern the look of the browser and editor Workbench. At the signed base `3105a2bf1`, neither surface has their application shell. Edge loaded both project routes from the disposable I4 service. All three responses matched the package manifest, including the HTML entry (613 bytes), CSS (18,018 bytes, 222 rules) and JavaScript (1,732,222 bytes). At a 1,520 px viewport the project header measured 37 px high. Search and composer each occupied one 1,088 px grid column. The live composer and search result confirm hydration. The editor v2 panel has its own single-column HTML generator. [Project route][app] · [Editor renderer][vs] · [Edge capture evidence](../../scripts/ui-review/web-diagnosis.mjs)
+
+### Explorer capabilities at the integration base
+
+The legacy extension contributes the AIRK Explorer webview, its launch command, walkthrough and a separate Workbench view. Explorer uses a route manifest for its workspaces and tabs. Its project, index, root and file navigation spans several views. The reviewed package still registers Explorer and the status-bar command. The table tracks the surviving operations and the work needed to make them discoverable from the new Workbench. History anchors include `b2b36eb95` for catalog management and `82ab9506c` for scored passages. [Explorer routes](../../packages/vscode/src/explorerRoutes.ts) · [Package contributions][ex] · [Retirement table](retirement.md)
+
+| Explorer capability | Existing v2 owner | Workbench VS Code baseline |
+| --- | --- | --- |
+| Open the active window scope, choose a project or index, inspect folder membership and missing indexes | Management Workspace and Indexes | Scope review opens Management. The Workbench lacks a single project/index/root navigation tree. [Panel][vp] · [Management][mg] |
+| Browse file names, search symbols and documents, open a retained passage in its originating source | Workbench Search and Evidence | Search and evidence provide cited opens. A browsable file level under each indexed root is missing. [Evidence][ev] · [Explorer source navigation](../../packages/vscode/src/explorerWorkspaceIO.ts) |
+| See indexing readiness, progress, watch state, catalog changes, policy and jobs | Management Indexes, Jobs and Service | Available through Management commands. The Workbench does not show per-node status and actions in its rail. [Catalog][mc] · [Management commands][mi] |
+| Inspect evidence, check citations, review a change or test and export a receipt | Workbench Evidence, Management Impact and native records | Workflows exist in separate views. Preserve provenance, export controls and scoped refusals from their owners. [Evidence][ev] · [Impact][vi] |
+| Open Help, use the activity bar or a walkthrough, and follow status guidance | Management Help and Workbench entry points | The original command still receives status, walkthrough, indexing fallback and Help navigation. A clean removal requires caller and package proof. [Status][status] · [Workbench panel][vp] · [Package][ex] |
+
+### Reading the element tables
+
+Coordinates use the accepted image's 1,680 × 1,030 canvas. Each table inventories that image's final visible drawing elements, including cards, badges, selected tabs, rail icons and actionable text. Paragraphs and composite controls each occupy one row. The generator checks the full raster against the accepted PNG before emitting rows. The browser and editor columns rate the placement and function together. Partial denotes a corresponding operation, data type or control in another arrangement. Missing denotes an absent element in that role state. The role examples name illustrative data, which must come from runtime evidence in a real project. Admin and console retain the preceding four-surface inventory. [Storyboard](design/review-flow/storyboard.py) · [Original renderer](design/mockups/build.py) · [Trust wording](design-recommendations-v2.md)
+
+<!-- images2 element counts and tables -->
+
+| Surface | Implemented | Partial | Missing | Changed by decision | Not applicable | Elements |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Workbench web | 0 | 887 | 1049 | 31 | 148 | 2115 |
+| Workbench VS Code | 0 | 916 | 1048 | 3 | 148 | 2115 |
+
+[Per-image element tables](ui-review-images2.md)
+
 ## Native retrieval follow-up for board 05
 
 | Mock reference | Admin | Workbench web | Workbench VS Code | Workbench console |

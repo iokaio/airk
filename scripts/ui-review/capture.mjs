@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { observeWorkbenchPage } from './web-diagnosis.mjs';
 import { projectFixtureLabels } from './projection.mjs';
 import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
 
@@ -23,6 +24,7 @@ const browser = await browserHarness();
 async function capture(name, ready) {
   await browser.observed(ready);
   await browser.evaluate('document.fonts.ready.then(() => true)');
+  if (name === 'web-search-results' || name === 'web-composer') await observeWorkbenchPage(browser, raw, name);
   const original = await browser.call('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(raw, name + '.png'), Buffer.from(original.data, 'base64'));
   const projectLabels = '(' + projectFixtureLabels.toString() + ')(' + JSON.stringify(roots) + ')';
@@ -74,6 +76,8 @@ async function captureBrowserReview() {
 
 const adminOnly = process.env.AIRK_UI_REVIEW_ADMIN_DESTINATIONS === '1';
 try {
+  await browser.call('Page.enable');
+  await browser.call('Network.enable');
   await browser.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1000, deviceScaleFactor: 1, mobile: false });
   await browser.call('Page.navigate', { url: entry.href });
   if (adminOnly) await captureAdminDestinations();

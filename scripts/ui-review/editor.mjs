@@ -54,6 +54,11 @@ try {
     }
   }
   async function openCommand(command, marker, name) {
+    // An open Workbench webview owns its keyboard events. Invoke host commands from the active editor tab.
+    const activeTab = '.tabs-container .tab.active';
+    const tabHost = await wait(() => ui.document('!!document.querySelector(' + JSON.stringify(activeTab) + ')', 'true', 'page'), 'active editor tab');
+    await tabHost.client.evaluate(tabHost.context, 'document.querySelector(' + JSON.stringify(activeTab) + ').focus()');
+    assert.ok(await tabHost.client.evaluate(tabHost.context, 'document.activeElement.matches(' + JSON.stringify(activeTab) + ')'));
     await key('F1', 'F1', 112);
     await wait(async () => (await ui.workbench("!!document.querySelector('.quick-input-widget input:focus')"))?.value, 'command field');
     await call('Input.insertText', { text: command });
