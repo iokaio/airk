@@ -235,24 +235,63 @@ class WindowsInstallerContracts(unittest.TestCase):
         self.assertEqual(workflow.count(profile), 4)
 
     def test_attestations_bind_final_validated_bytes_without_changing_release_asset_inventory(self):
-        workflow = (windows.ROOT / ".github/workflows/github-release.yml").read_text()
-        verify = workflow.index("Verify complete signed platform set and stage public downloads")
-        vsix = workflow.index("Attest the final GitHub-hosted VSIX bytes", verify)
-        linux = workflow.index("Attest the final standalone Linux installer bytes", vsix)
-        self.assertTrue(verify < vsix < linux)
+        workflow = (windows.ROOT / ".github/workflows/github-release.yml").read_text(encoding="utf-8")
+        assemble = workflow.split("\n  assemble:\n", 1)[1].split("\n  publish:\n", 1)[0]
+        header, *steps = assemble.split("\n      - ")
+        permissions = header.split("\n    permissions:\n", 1)[1].split("\n    steps:", 1)[0]
+        self.assertCountEqual(permissions.splitlines(), [
+            "      contents: read",
+            "      actions: read",
+            "      id-token: write",
+            "      attestations: write",
+        ])
+        self.assertEqual(workflow.count("attestations: write"), 1)
+
+        names = [step.splitlines()[0] for step in steps]
+        verify = names.index("name: Verify complete signed platform set and stage public downloads")
+        vsix = names.index("name: Attest the final GitHub-hosted VSIX bytes")
+        linux = names.index("name: Attest the final standalone Linux installer bytes")
+        bundles = names.index("name: Retain the verification bundles separately from the immutable release asset set")
+        assets = len(steps) - 1
+        self.assertTrue(verify < vsix < linux < bundles < assets)
+
         attest = "actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26"
-        qualification = workflow.index("Attest only the exact native qualification proof")
-        release_bundles = workflow.index("Retain the verification bundles separately", linux)
-        self.assertEqual(workflow.count(attest), 3)
-        self.assertIn("subject-name: scoring-qualification.json", workflow[qualification:verify])
-        self.assertIn(attest, workflow[vsix:linux])
-        self.assertIn(attest, workflow[linux:release_bundles])
-        self.assertIn("subject-path: artifacts/github-release/*.vsix", workflow[vsix:linux])
-        self.assertIn("subject-path: artifacts/github-release/airk-${{ needs.preflight.outputs.version }}-"
-                      "x86_64-unknown-linux-gnu-installer.tar.gz", workflow[linux:release_bundles])
-        self.assertIn("attestations: write", workflow)
-        self.assertIn("airk-release-attestations-", workflow)
+        self.assertEqual(workflow.count("uses: actions/attest@"), 2)
+        for index, step_id, subject in (
+            (vsix, "vsix_attestation", "artifacts/github-release/*.vsix"),
+            (linux, "linux_attestation",
+             "artifacts/github-release/airk-${{ needs.preflight.outputs.version }}-x86_64-unknown-linux-gnu-installer.tar.gz"),
+        ):
+            with self.subTest(attestation=step_id):
+                action, inputs = steps[index].split("\n        with:\n", 1)
+                self.assertIn(f"        uses: {attest}", [line.partition(" #")[0] for line in action.splitlines()])
+                self.assertIn(f"        id: {step_id}", action.splitlines())
+                self.assertEqual(inputs.splitlines(), [
+                    f"          subject-path: {subject}",
+                    "          create-storage-record: false",
+                ])
+
+        upload = "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
+        retention, bundle_inputs = steps[bundles].split("\n        with:\n", 1)
+        self.assertIn(f"        uses: {upload}", [line.partition(" #")[0] for line in retention.splitlines()])
+        self.assertEqual(bundle_inputs.splitlines(), [
+            "          name: airk-release-attestations-${{ needs.preflight.outputs.source_commit }}-${{ github.run_id }}",
+            "          path: |",
+            "            ${{ steps.vsix_attestation.outputs.bundle-path }}",
+            "            ${{ steps.linux_attestation.outputs.bundle-path }}",
+            "          if-no-files-found: error",
+            "          retention-days: 90",
+        ])
+
+        asset_upload, asset_inputs = steps[assets].split("\n        with:\n", 1)
+        self.assertEqual(asset_upload.partition(" #")[0], f"uses: {upload}")
+        self.assertEqual([line for line in asset_inputs.splitlines() if line.lstrip().startswith("path:")],
+                         ["          path: artifacts/github-release/"])
+        self.assertNotIn(".outputs.bundle-path", asset_inputs)
         self.assertNotIn("artifacts/github-release/attestation", workflow)
+        self.assertNotIn("Attest only the exact native qualification proof", workflow)
+        self.assertNotIn("scoring-qualification.json", workflow)
+        self.assertNotIn("scoring-qualification.sigstore.json", workflow)
 
 
 class SplitWindowsInstaller(unittest.TestCase):
