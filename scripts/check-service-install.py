@@ -20,8 +20,8 @@ import uuid
 # allowance also covers the ordinary lock/setup/exit budget, candidate health
 # (60 seconds), and error reporting. This does not change native deadlines.
 LIFECYCLE_TIMEOUT = 180 + 180 + 60 + 60
-# U93 (split plan section 5.1): a split airk serves the pre-split runtime operations
-# only behind this private-role selector; user commands belong to airk.
+# U93 (split plan section 5.1): airksvc serves the interim runtime operations
+# behind this private-role selector; user commands belong to airk.
 INTERIM_SELECTOR = ("__airk_role", "setup-interim")
 
 
@@ -138,12 +138,12 @@ def check_installed_images(payload, installed, inventory, invoke):
     main, helper = builder.runtime_names(operating_system)
     if builder.single_image_version(version):
         split = builder.split_pair_version(version)
+        if split:
+            main, cli = builder.split_images(operating_system)
         if main not in inventory["files"]:
             raise RuntimeError("Approved executable inventory is incomplete")
         check_image(installed / main, inventory["files"][main])
         if split:
-            # The split pair's CLI image travels with the service image (split_receipts.IMAGES).
-            cli = builder.split_images(operating_system)[1]
             if cli not in inventory["files"]:
                 raise RuntimeError("Split payload inventory lacks its airk image")
             check_image(installed / cli, inventory["files"][cli])
@@ -382,12 +382,12 @@ def main():
                         help="Runtime directory: a pre-split payload or a split pair (schema 4) with airksvc and airk")
     args = parser.parse_args()
     payload = args.runtime.resolve(strict=True)
-    binary = payload / ("airk.exe" if os.name == "nt" else "airk")
-    if not binary.is_file():
-        binary = payload / "AIRK.app/Contents/MacOS/airk"
+    builder = runtime_builder()
+    source_manifest = (payload / "airk-install.json").read_bytes()
+    source_inventory = json.loads(source_manifest)
+    binary = payload / builder.service_executable(source_inventory["os"], source_inventory["version"])
     clients = load_fixture("installed_split_pair", "check-service-clients.py")
-    # A split pair: user commands run on its airk; the runtime lifecycle below
-    # is the U93 interim operation set of its airk. None for a pre-split payload.
+    # The split pair uses airk for user commands and airksvc for interim runtime operations.
     cli = clients.split_cli(binary)
     source_pair = payload if cli is not None else None
     selector = INTERIM_SELECTOR if cli is not None else ()
@@ -426,13 +426,12 @@ def main():
         if source_pair is not None:
             # U93: the interim stage reads schema-2 receipts. Stage the pair's
             # verified files under one (check-service-clients split_fixture_payload).
-            source_inventory = json.loads((source_pair / "airk-install.json").read_text(encoding="utf-8"))
-            source_identity = sha256(source_pair / "airk-install.json")
+            source_identity = hashlib.sha256(source_manifest).hexdigest()
             payload = clients.split_fixture_payload(source_pair, fixture / "pair-fixture-payload")
         identity = sha256(payload / "airk-install.json")
         inventory = json.loads((payload / "airk-install.json").read_text(encoding="utf-8"))
         version = inventory["version"]
-        modern = runtime_builder().single_image_version(version)
+        modern = builder.single_image_version(version)
 
         def run(*arguments, **kwargs):
             return invoke(binary, *selector, "runtime", *arguments, **kwargs)
@@ -475,7 +474,7 @@ def main():
             plan = run("login", "--install-dir", install, "plan")
             check_login_plan(plan, install, version=version)
             if modern:
-                installed_main = installed_payload / runtime_builder().runtime_names(inventory["os"])[0]
+                installed_main = installed_payload / builder.service_executable(inventory["os"], version)
                 if (inspection.get("launcher") is not None or inspection.get("universal_launcher") is not None
                         or not Path(inspection["executable"]).samefile(installed_main)):
                     raise RuntimeError("Modern inspection exposed a copied launcher or different main")

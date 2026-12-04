@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -146,6 +147,44 @@ class ServiceInstallCheckTests(unittest.TestCase):
                 del inventory["files"][cli]
                 with self.assertRaisesRegex(RuntimeError, "airk"):
                     smoke.check_installed_images(payload, installed, inventory, invoke)
+                shutil.copyfile(payload / cli, installed / cli)
+                inventory["files"][cli] = smoke.sha256(payload / cli)
+                (installed / main).write_bytes(b"changed service")
+                with self.assertRaisesRegex(RuntimeError, "modified: " + Path(main).name):
+                    smoke.check_installed_images(payload, installed, inventory, invoke)
+
+    def test_main_resolves_split_service_before_opening_an_owned_fixture(self):
+        class FixtureReached(Exception):
+            pass
+
+        pairs = (
+            ("windows", "airksvc.exe", "airk.exe"),
+            ("linux", "airksvc", "airk"),
+            ("macos", "AIRK.app/Contents/MacOS/airksvc", "AIRK.app/Contents/MacOS/airk"),
+        )
+        clients = smoke.load_fixture("test_split_service_entry", "check-service-clients.py")
+        for operating_system, service, cli in pairs:
+            with self.subTest(os=operating_system), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                for image in (service, cli):
+                    path = root / image
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(image.encode())
+                identity = {"version": "1.8.24", "os": operating_system, "arch": "x86_64"}
+                (root / "airk-install.json").write_text(json.dumps({**identity, "schema": 2}), encoding="utf-8")
+                descriptor = {**identity, "schema": 4, "airk_sha256": smoke.sha256(root / service),
+                              "airkctl_sha256": smoke.sha256(root / cli), "i1_protocol": 1, "i2_contract": 1,
+                              "admin_inventory_sha256": "e" * 64}
+                (root / "airk-runtime.json").write_text(json.dumps(descriptor), encoding="utf-8")
+                with mock.patch.object(sys, "argv", ["check-service-install.py", "--runtime", str(root)]), \
+                        mock.patch.object(smoke, "load_fixture", return_value=clients), \
+                        mock.patch.object(clients, "split_cli", wraps=clients.split_cli) as select_cli, \
+                        mock.patch.object(smoke, "owned_fixture", side_effect=FixtureReached), \
+                        mock.patch.object(smoke, "invoke_native") as invoke:
+                    with self.assertRaises(FixtureReached):
+                        smoke.main()
+                select_cli.assert_called_once_with(root / service)
+                invoke.assert_not_called()
 
     def test_modern_login_plans_use_direct_manager_entry_and_keep_mac_main_sealed(self):
         install = Path(__file__).parent.resolve()
