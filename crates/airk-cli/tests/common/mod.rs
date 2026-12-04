@@ -47,7 +47,6 @@ pub(crate) fn assert_unified_mcp_catalog_names(tools: &[serde_json::Value]) {
         "find_code",
         "find_definition",
         "find_identifier_occurrences",
-        "gather_context",
         "get_handoff",
         "get_template",
         "help",
@@ -81,7 +80,6 @@ pub(crate) fn assert_unified_mcp_catalog_names(tools: &[serde_json::Value]) {
 /// remain separate so adding a read never licenses a management operation.
 pub(crate) fn assert_native_mcp_catalog_names(tools: &[serde_json::Value]) {
     let expected = [
-        "airk_answer",
         "airk_capabilities",
         "airk_code_facts",
         "airk_context",

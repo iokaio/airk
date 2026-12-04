@@ -2,7 +2,7 @@
 //! Native read budget conversion samples monotonic clocks conservatively.
 use airk_core::{
     identity::Incarnation,
-    read_attempt::{MAX_ANSWER_READ_BUDGET, ReadAttemptBudget, ReadClock},
+    read_attempt::{MAX_READ_BUDGET, ReadAttemptBudget, ReadClock},
     service::{ScopedReadRef, WorkerIdentity},
 };
 use airk_mcp::read_attempt::{LexicalRepairOrigin, ReadAttemptContext};
@@ -211,7 +211,7 @@ fn decode_sampled(
 ) -> Result<ReadAttemptContext> {
     let remaining = budget.remaining_at(clock(), ticks)?;
     let mut context = ReadAttemptContext::new(now + remaining, Default::default())
-        .with_read_ceiling(MAX_ANSWER_READ_BUDGET)
+        .with_read_ceiling(MAX_READ_BUDGET)
         .with_wire_attempt(budget)?
         .remote_admission();
     if let Some(deadline) = budget.native_retry_expires_monotonic_ns {

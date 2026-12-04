@@ -40,27 +40,6 @@ pub(super) fn require_live(context: &ReadAttemptContext) -> Result<()> {
     );
     Ok(())
 }
-/// Capture a known Answer's narrower absolute carrier before any local Kernel
-/// dispatch. Host owns conversion; repeated ingress preserves captured expiry.
-pub(super) fn admit_context(
-    tool: &str,
-    arguments: &Map<String, Value>,
-    context: ReadAttemptContext,
-) -> Result<ReadAttemptContext> {
-    let context = airk_mcp::read_attempt::admit_tool_context(tool, arguments, context);
-    require_live(&context)?;
-    if airk_core::tool_names::operation(tool) != "answer" {
-        return Ok(context);
-    }
-    let id = match context.request_id() {
-        Some(id) => id,
-        None => airk_kernel::service_broker::new_instance_id()?,
-    };
-    let context = context.with_request_id(id)?;
-    let wire = airk_host::read_attempt::encode(&context, id)?;
-    context.capture_transport_attempt(wire)
-}
-
 /// The longest M2/M3 failure message, as the CLI's error line bounded it.
 const MAX_MESSAGE_CHARS: usize = 4096;
 
@@ -109,10 +88,6 @@ pub(super) async fn response(
     client: airk_core::usage::ClientFamily,
     context: ReadAttemptContext,
 ) -> ControlResponse {
-    let context = match admit_context(&tool, &arguments, context) {
-        Ok(context) => context,
-        Err(error) => return failed(&error),
-    };
     if let Err(error) = require_live(&context) {
         return failed(&error);
     }
@@ -151,10 +126,6 @@ pub(super) async fn window_response(
     context: ReadAttemptContext,
 ) -> ControlResponse {
     let (window_id, lease) = window;
-    let context = match admit_context(&tool, &arguments, context) {
-        Ok(context) => context,
-        Err(error) => return failed(&error),
-    };
     if let Err(error) = require_live(&context) {
         return failed(&error);
     }
@@ -240,7 +211,8 @@ pub(super) async fn selection_read(
     context: ReadAttemptContext,
     caller: crate::workbench_records::reads::Caller,
 ) -> std::result::Result<Value, SelectionRead> {
-    let mut context = admit_context(&tool, &arguments, context).map_err(SelectionRead::Failed)?;
+    require_live(&context).map_err(SelectionRead::Failed)?;
+    let mut context = context;
     require_live(&context).map_err(SelectionRead::Failed)?;
     if crate::workbench_records::reads::is_read(&tool) {
         let listing = super::open_reads::listing(state, true)

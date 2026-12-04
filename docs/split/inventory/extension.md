@@ -1082,18 +1082,10 @@ memory-only for the captured I2 context; no capability is persisted in Memento o
 renderer storage. R04 policy/split recovery uses the same-operation preparation
 owner and retains its original method/session/receipt-order fences.
 
-Shared Service now presents generated native Arbiter status/configuration and
-revision-CAS controls: global default-off, explicit immutable index/task
-enrollment, all returned profile availability/size/reasons, selected versus active
-profile, provision/cancel/remove/recover. MiniLM remains separate. Workbench adds
-the canonical `airk_answer` read with the native default bounded request and an
-explicit full-question/custom-budget control (16,384 UTF-8 question bytes), preserving
-existing client, authority, window-scope and explicit-selection fences. Its shared
-presentation links cited paragraphs to exact retained evidence-record IDs, shows
-gaps/work/omissions and keeps complete native outcomes in existing copies/exports.
-The existing persisted turn label remains bounded to 4,096 characters; the complete
-immutable question/budget stays in `turn.request`, request details and JSON/Markdown
-exports, including failed attempts. Rerun preserves that full original input.
+Workbench uses the native scoped Search and evidence operations. Exports
+retain the complete request, native results, citations, or typed refusal.
+The Workbench scorer's controls use owner-scoped opt-in and acquisition.
+
 Within one native management epoch, outer Explorer navigation (including Help and
 Overview) retains the same shared management instance and lazily mounted visited
 pages. Embedded page selection is controlled by the outer route; it does not

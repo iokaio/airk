@@ -23,7 +23,7 @@ corpus, Answer arguments, offline MiniLM files, model asset closure, and raw
 all-unavailable calibration in both attempts. Keep each run in its own
 fresh private artifacts directory. The only Compact profile difference is
 the reviewed CPU or strict CUDA execution binding. Read the native fixture
-[contract](../../../crates/airk-service/src/service_runtime/evaluation_fixture_tests/CONTRACT.md)
+contract (historical, see `crates/airk-service/src/service_runtime/evaluation_fixture_tests/CONTRACT.md` at `2a455bffd`)
 for the selector behavior.
 
 Run:

@@ -4280,7 +4280,7 @@ the native handler, the public and combined entries, the CLI/session path,
 the supervisor's Admin partition check and the frontend combined Answer all
 receive the canonical `ContextRequestV3`, and the service job's request
 digest is the same for a `task` call and its full request.
-[Frontend contract](../../crates/airk-frontend/src/combined_frontend/answer/CONTRACT.md)
+Frontend contract (historical, see `crates/airk-frontend/src/combined_frontend/answer/CONTRACT.md` at `2a455bffd`)
 
 **Guidance and descriptions.** Both server guidance strings now send a task
 that needs evidence from several places to Answer first, with task and needs,

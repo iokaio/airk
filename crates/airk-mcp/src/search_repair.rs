@@ -40,7 +40,7 @@ pub(crate) fn search(
     context: Option<ReadAttemptContext>,
     runtime: tokio::runtime::Handle,
 ) -> Result<SearchWithDefinitionsResponse> {
-    let Some(context) = context.filter(|context| !context.is_combined_member()) else {
+    let Some(context) = context else {
         return request.ordinary(&kernel);
     };
     let Some(reserved) = context.deadline().checked_sub(Duration::from_millis(5)) else {

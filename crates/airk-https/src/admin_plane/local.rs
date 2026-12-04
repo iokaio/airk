@@ -452,7 +452,7 @@ impl AdminPlane {
             Some(factory) => parent.with_delivery_guard_factory(factory.clone()),
             None => parent,
         };
-        let context = airk_mcp::read_attempt::admit_tool_context(&tool, &arguments, parent);
+        let context = parent;
         let (scope_identity, catalog_revision) =
             match check(selection.clone(), Some(context.clone())).await {
                 Ok(checked) => checked,

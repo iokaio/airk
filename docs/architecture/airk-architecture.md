@@ -267,11 +267,7 @@ contract](../../crates/airk-store/src/store_fs/CONTRACT.md),
 [current Kernel](../../crates/airk-kernel/src/current.rs),
 [retained configuration edits](../../crates/airkctl/src/agents/config/CONTRACT.md).
 
-## 5. Canonical queries, Answer and delivery
-
-![One admitted read and original budget feed canonical per-index gathering, optional default-off Arbiter advice, complete whole-selection composition, source verification and guarded final delivery.](images/05-query-and-answer.png)
-
-[Open full-size PNG](images/05-query-and-answer.png)
+## 5. Canonical queries and delivery
 
 CLI/session, MCP, Admin and Workbench read paths converge on canonical native
 handlers. Their adapters preserve supported arguments and full outputs:
@@ -281,42 +277,21 @@ is not the export authority. The [parity
 matrix](../read-interface-parity.md) distinguishes handler evidence from actual
 transport and packaged-client qualification.
 
-Answer uses the current local `Context /2` contract. Deterministic gathering
-returns canonical evidence, paragraphs and explicit gaps. Where an enrolled,
-supported optional profile is actually available, native-generated finite
-action cards may be scored to choose a verified additional read or a fallible
-terminal assessment. This is contextual evidence gathering, not free-form
-model command execution. There is no claim that an optional model is qualified
-merely because its loader, schema or UI is implemented.
+A combined read uses one original deadline and cancellation context. The
+combined reply preserves member results, the publication vector, ranking,
+accounting and delivery metadata. Saved-source verification uses a shared
+budget and applies the selected Report, Require or Off mode. The transport
+checks the original source grant before handing off the result.
 
-For a combined selection, the frontend partitions calls, tokens, candidates
-and bytes **before** optional model work. Members share the original deadline,
-cancellation and global assessment ledger; the optional cap is at most
-`min(3, requested rounds)`. Each member produces one local packet under its
-allocation. A member's coverage or clarification does not stop siblings or
-become a whole-selection model judgment. Unqueried, failed, known and unknown
-work remain distinct; uncertain native work keeps its reservation.
+Workbench scoring can reorder a bounded set of Search candidates with the
+optional Qwen3-Reranker-0.6B model. Indexed candidate retrieval uses its
+separate bundled encoder. Model files and their manifest are checked against
+the fingerprints compiled into the AIRK build.
 
-The combined wrapper retains member results, publication vector, accounting,
-ranking and delivery metadata. Source verification has one whole-response
-owner and a shared bounded receipt budget, honoring Report / Require / Off.
-Complete wrapper bytes must fit the original parent limit. A post-execution
-budget/staleness failure is nonreplayable, not permission to regenerate a
-fresh attempt. Grant, publication/source and optional-policy guards extend to
-the actual delivery cut, rather than relying only on an earlier UI check.
-
-Owners: [canonical Answer handler](../../crates/airk-mcp/src/lib.rs), [Core
-Arbiter contract](../../crates/airk-core/src/arbiter/CONTRACT.md), [whole-selection
-accounting](../../crates/airk-core/src/combined_context/CONTRACT.md), [frontend
-Answer composition](../../crates/airk-frontend/src/combined_frontend/answer.rs),
-[original read lifetime](../../crates/airk-mcp/src/read_attempt.rs).
-
-**Qualification remains separate.** MiniLM retrieval and optional Arbiter
-models have distinct roles and gates. The original failed model acceptance
-evidence remains failed; later development experiments do not rewrite it.
-Model quality, downstream task completion/turn reduction, resource/backend fit,
-platform behavior and installed/package delivery require their own frozen
-evidence. No cloud acquisition or evaluator is implied by this diagram set.
+Owners: [canonical reads](../../crates/airk-mcp/src/lib.rs),
+[combined reads](../../crates/airk-frontend/src/combined_frontend.rs),
+[original read lifetime](../../crates/airk-mcp/src/read_attempt.rs),
+[Workbench scoring](../Workbench-v2/scoring-contract.md).
 
 ## 6. Scope, trust and isolation
 

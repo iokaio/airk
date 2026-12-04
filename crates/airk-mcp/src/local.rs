@@ -141,25 +141,6 @@ impl LocalTools {
         self.kernel.clone()
     }
 
-    /// The service's Answer job table for this session's Answers, with the
-    /// owner's job authority for this session's grant (final plan sections
-    /// 12.4.1 and 12.4.2). Set once, by an owner that runs in the service;
-    /// every other session keeps Answer on its direct path.
-    pub fn set_answer_jobs(
-        &self,
-        jobs: std::sync::Arc<dyn crate::answer_jobs::AnswerJobs>,
-        authority: std::sync::Arc<dyn crate::answer_jobs::AnswerJobAuthority>,
-    ) {
-        let _ = self.direct_server.answer_jobs.set((jobs, authority));
-    }
-
-    /// Service-owned Answer jobs queued or running under this owner's
-    /// admission, over all of its sessions. A job outlives the connection of
-    /// the call that made it, so an owner with one is not idle.
-    pub fn answer_jobs_in_flight(&self) -> u64 {
-        self.admission.jobs_in_flight()
-    }
-
     pub fn set_runtime(&self, value: serde_json::Value) {
         if let Ok(mut runtime) = self.runtime.write() {
             *runtime = Some(value);
@@ -190,63 +171,17 @@ impl LocalTools {
         arguments: serde_json::Map<String, serde_json::Value>,
         context: crate::read_attempt::ReadAttemptContext,
     ) -> anyhow::Result<CallToolResult> {
-        let context = crate::read_attempt::admit_tool_context(&name, &arguments, context);
         let mut server = self.direct_server.clone();
-        let answer = matches!(name.as_str(), "airk_answer" | "answer")
-            || context.context_partition().is_some()
-            || context.answer_partition().is_some();
-        anyhow::ensure!(
-            !answer
-                || context.wire_attempt().is_none()
-                || context.captured_transport_attempt().is_some(),
-            "narrowed Answer requires the native Host-captured absolute attempt before local dispatch"
-        );
-        anyhow::ensure!(
-            context.context_partition().is_none_or(|partition| {
-                if partition.is_ordinary_focus() {
-                    matches!(name.as_str(), "airk_search" | "search")
-                } else {
-                    matches!(name.as_str(), "airk_answer" | "answer")
-                }
-            }),
-            "native partition purpose differs from the canonical operation"
-        );
-        anyhow::ensure!(
-            context.answer_partition().is_none()
-                || matches!(name.as_str(), "airk_answer" | "answer"),
-            "an Answer /3 partition serves only Answer"
-        );
         if let Some(attempt) = context.captured_transport_attempt()
             && matches!(
                 name.as_str(),
-                "airk_answer"
-                    | "answer"
-                    | "airk_search"
-                    | "search"
-                    | "airk_diagnostics"
-                    | "diagnostics"
+                "airk_search" | "search" | "airk_diagnostics" | "diagnostics"
             )
         {
-            server.kernel = match (context.context_partition(), context.answer_partition()) {
-                (Some(partition), _) => server
+            server.kernel =
+                server
                     .kernel
-                    .with_context_partition_for(&name, partition.clone(), attempt)?
-                    .with_optional_deadline(context.deadline())?,
-                (None, Some(partition)) => server
-                    .kernel
-                    .with_answer_partition_for(&name, partition.clone(), attempt)?
-                    .with_optional_deadline(context.deadline())?,
-                (None, None) => server.kernel.with_optional_read_attempt_for(
-                    &name,
-                    attempt,
-                    context.deadline(),
-                )?,
-            };
-        } else if context.wire_attempt().is_none() {
-            anyhow::ensure!(
-                context.context_partition().is_none() && context.answer_partition().is_none(),
-                "context partition has no original wire attempt"
-            );
+                    .with_optional_read_attempt_for(&name, attempt, context.deadline())?;
         }
         server.read_attempt = Some(if context.uses_remote_admission() {
             context.clone()

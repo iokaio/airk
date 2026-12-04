@@ -2,10 +2,7 @@
 //! Real loopback Admin admission and native owner parity on an isolated service.
 mod catalog_management;
 mod common;
-use airk_core::{
-    service::{ControlMethod, ControlResponse, ToolResponseMode, ToolSelection},
-    usage::ClientFamily,
-};
+use airk_core::service::{ControlMethod, ControlResponse};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
@@ -39,107 +36,6 @@ impl Reply {
     }
 }
 
-fn settled_answer_publication(status: &Value) -> Result<bool> {
-    use airk_core::readiness::{SemanticReadiness, SemanticState};
-    let readiness: SemanticReadiness =
-        serde_json::from_value(status["semantic_readiness"].clone())?;
-    ensure!(readiness.version == 1, "unknown semantic readiness version");
-    let enabled = status["vectors_enabled"]
-        .as_bool()
-        .context("saved vector policy is unknown")?;
-    match readiness.state {
-        SemanticState::Ready => {
-            ensure!(
-                enabled && readiness.failure.is_none(),
-                "ready semantic state contradicts saved policy"
-            );
-            Ok(true)
-        }
-        SemanticState::Disabled => {
-            ensure!(
-                !enabled && readiness.failure.is_none(),
-                "disabled semantic state lacks declared disabled policy"
-            );
-            Ok(true)
-        }
-        SemanticState::Pending | SemanticState::Partial => Ok(false),
-        SemanticState::Unavailable | SemanticState::Failed => {
-            anyhow::bail!("native semantic publication unavailable: {readiness:?}")
-        }
-    }
-}
-fn retain_answer_comparison(
-    control: &Path,
-    request: &Value,
-    budget: &airk_core::arbiter::answer_loop::BudgetV3,
-    browser: &Value,
-    native: &Value,
-    normalized: Option<(&Value, &Value)>,
-    reason: &str,
-) -> Result<std::path::PathBuf> {
-    let raw = match airk_host::service_logs::export_raw(control) {
-        Ok(bytes) => json!({"bytes":bytes}),
-        Err(error) => json!({"export_error":format!("{error:#}")}),
-    };
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .context("workspace root missing")?
-        .join("artifacts/testing/admin-plane");
-    std::fs::create_dir_all(&directory)?;
-    let path = directory.join(format!(
-        "{}.json",
-        airk_kernel::service_broker::new_instance_id()?
-    ));
-    use std::io::Write;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)?;
-    file.write_all(&serde_json::to_vec_pretty(&json!({"label":"finite Admin Answer original diagnostic",
-        "original_request":request,"budget":budget,"browser_i3":browser,"native_i3":native,
-        "normalized":normalized.map(|(browser,native)|json!({"browser_i3":browser,"native_i3":native})),
-        "raw_service_logs":raw,"comparison_failure":reason,"replayed":false}))?)?;
-    Ok(path)
-}
-
-#[test]
-fn answer_publication_wait_requires_native_semantic_epoch_and_declared_policy() -> Result<()> {
-    use airk_core::readiness::*;
-    let mut readiness = SemanticReadiness {
-        version: 1,
-        state: SemanticState::Pending,
-        default_search_policy: DefaultSearchPolicy::PartialHybrid,
-        selected_artifacts: 1,
-        completed_artifacts: 0,
-        selected_units: Some(1),
-        completed_units: 0,
-        first_ready_unix_ms: None,
-        fully_ready_unix_ms: None,
-        selection_digest: None,
-        pipeline_digest: None,
-        failure: None,
-    };
-    let status = |readiness: &SemanticReadiness, enabled: bool| json!({"vectors_enabled":enabled,"semantic_readiness":readiness});
-    assert!(!settled_answer_publication(&status(&readiness, true))?);
-    readiness.state = SemanticState::Ready;
-    readiness.completed_artifacts = 1;
-    readiness.completed_units = 1;
-    assert!(settled_answer_publication(&status(&readiness, true))?);
-    assert!(settled_answer_publication(&status(&readiness, false)).is_err());
-    readiness.state = SemanticState::Disabled;
-    assert!(settled_answer_publication(&status(&readiness, false))?);
-    assert!(settled_answer_publication(&status(&readiness, true)).is_err());
-    let mut unknown = status(&readiness, false);
-    unknown.as_object_mut().unwrap().remove("vectors_enabled");
-    assert!(settled_answer_publication(&unknown).is_err());
-    readiness.state = SemanticState::Failed;
-    assert!(settled_answer_publication(&status(&readiness, true)).is_err());
-    readiness.state = SemanticState::Unavailable;
-    assert!(settled_answer_publication(&status(&readiness, true)).is_err());
-    Ok(())
-}
-
 #[test]
 fn native_lightweight_status_is_not_a_complete_semantic_readiness_document() -> Result<()> {
     let source = tempfile::tempdir()?;
@@ -160,13 +56,18 @@ fn native_lightweight_status_is_not_a_complete_semantic_readiness_document() -> 
         )
         .is_err()
     );
-    assert!(settled_answer_publication(&summary).is_err());
     let complete = serde_json::to_value(kernel.status()?)?;
     let typed: airk_core::readiness::SemanticReadiness =
         serde_json::from_value(complete["semantic_readiness"].clone())?;
     assert_eq!(typed.version, 1);
     assert_eq!(typed.state, airk_core::readiness::SemanticState::Disabled);
-    assert!(settled_answer_publication(&complete)?);
+    let readiness: airk_core::readiness::SemanticReadiness =
+        serde_json::from_value(complete["semantic_readiness"].clone())?;
+    assert_eq!(
+        readiness.state,
+        airk_core::readiness::SemanticState::Disabled
+    );
+    assert_eq!(complete["vectors_enabled"], false);
     Ok(())
 }
 
@@ -480,6 +381,108 @@ fn management_agent_settings_preserve_full_reads_and_owner_revision() -> Result<
     compare_agent_management_transports(&service.installation().control, &trail, |method| {
         service.request(method)
     })?;
+    service.shutdown()
+}
+
+/// A native editor grant and a browser request offer the same ordinary read
+/// and both refuse the retired operation through the actual service.
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+#[test]
+fn retired_answer_refuses_across_admin_transports() -> Result<()> {
+    let airkctl = std::env::var_os("AIRK_TEST_I4_AIRKCTL")
+        .context("set AIRK_TEST_I4_AIRKCTL to the locally built companion")?;
+    let parent = std::env::temp_dir().canonicalize()?;
+    let fixture = common::i4_fixture::I4Fixture::prepare(&parent, Path::new(&airkctl))?;
+    let trail = seed_management_trail(&fixture)?;
+    let service = fixture.start()?;
+    let control = &service.installation().control;
+    let (code, url, stderr) = admin_url(control);
+    assert_eq!(code, 0, "{stderr}");
+    let port = bookmark_port(&url);
+    let host = format!("127.0.0.1:{port}");
+    let origin = format!("http://{host}");
+    let bearer = admin_bearer_from(control, service.request(ControlMethod::HttpEndpoint)?)?;
+    let request = |method| service.request(method);
+    let deadline = || -> Result<u64> {
+        airk_process::monotonic::now_ns()?
+            .checked_add(30_000_000_000)
+            .context("Admin original deadline")
+    };
+    let ControlResponse::AdminNativeOpened { session, .. } =
+        request(ControlMethod::AdminNativeOpen {
+            deadline_ns: deadline()?,
+        })?
+    else {
+        anyhow::bail!("private editor Admin slot unavailable");
+    };
+    let grant = native_admin_call_with(
+        &request,
+        &session,
+        0x51,
+        "search.select_scope",
+        json!({"admin_scope_grant": {"selection": trail.selection}}).to_string(),
+        deadline()?,
+    )?;
+    assert_eq!(grant["result"]["status"], "admin_scope_granted", "{grant}");
+    let project = trail.selection["project_ids"][0]
+        .as_str()
+        .context("fixture project")?;
+    let path = format!("/admin/api/v1/spaces/{project}/call/search.call");
+    let read = |id, tool: &str, arguments: Value| -> Result<[Value; 2]> {
+        let method = json!({"tools_call": {"tool": tool, "arguments": arguments,
+            "selection": "admin", "response_mode": "full", "usage_client": "unknown"}});
+        let input = json!({"selection": trail.selection, "method": method});
+        let browser = exchange(
+            port,
+            http_request(
+                "POST",
+                &path,
+                &[
+                    ("Host", &host),
+                    ("Origin", &origin),
+                    ("Authorization", &bearer),
+                    ("Sec-Fetch-Site", "same-origin"),
+                    ("X-AIRK-Request", "1"),
+                    ("Content-Type", "application/json"),
+                ],
+                &input.to_string(),
+            ),
+        )?;
+        let editor = native_admin_call_with(
+            &request,
+            &session,
+            id,
+            "search.call",
+            method.to_string(),
+            deadline()?,
+        )?;
+        Ok([browser.json(), editor])
+    };
+    for reply in read(0x52, "airk_query_scope", json!({"view": "projects"}))? {
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(reply["result"]["status"], "tool_result", "{reply}");
+    }
+    for reply in read(0x53, "airk_answer", json!({"question": "owned fixture"}))? {
+        assert_eq!(reply["result"]["status"], "tool_result", "{reply}");
+        let refusal = &reply["result"]["result"];
+        assert_eq!(refusal["isError"], true, "{refusal}");
+        assert_eq!(
+            refusal["structuredContent"]["error"]["code"], "UNKNOWN_TOOL",
+            "{refusal}"
+        );
+        let text = refusal["content"][0]["text"]
+            .as_str()
+            .context("tool refusal text")?;
+        assert_eq!(
+            serde_json::from_str::<Value>(text)?,
+            refusal["structuredContent"]
+        );
+    }
+    assert!(
+        std::fs::read_dir(service.installation().root.join("trail-source"))?
+            .next()
+            .is_none()
+    );
     service.shutdown()
 }
 
@@ -1165,7 +1168,6 @@ fn authenticated_admin_reads_and_cross_plane_refusals() -> Result<()> {
             selection.project_id
         )
     };
-    let project_search = project_api("search.call");
     assert_eq!(
         api(&project_api("project.describe"), &authenticated, "{}")?.status,
         200
@@ -1176,347 +1178,9 @@ fn authenticated_admin_reads_and_cross_plane_refusals() -> Result<()> {
         (409, "settings_owner_required")
     );
 
-    let fixture_text = "# Owned Admin fixture evidence\nThis indexed source retains the original publication and source locations.\n";
-    for (indexed, call_identity) in [(false, 0x55u8), (true, 0x56u8)] {
-        if indexed {
-            // One real I3 mutation creates the prerequisite publication. The
-            // previous unindexed refusal is not retried or treated as ready.
-            std::fs::write(source.path().join("fixture.md"), fixture_text)?;
-            let deadline = std::time::Instant::now() + Duration::from_secs(30);
-            let index_api = |target: &str, body: &str| -> Result<Reply> {
-                let mut headers = vec![
-                    ("Host", host.as_str()),
-                    ("Origin", origin.as_str()),
-                    ("Sec-Fetch-Site", "same-origin"),
-                    ("X-AIRK-Request", "1"),
-                    ("Content-Type", "application/json"),
-                ];
-                headers.extend_from_slice(&authenticated);
-                exchange_before(port, http_request("POST", target, &headers, body), deadline)
-            };
-            let enqueue =
-                json!({"enqueue":{"project":service.project.binding,"kind":"index"}}).to_string();
-            let accepted = index_api("/admin/api/v1/call/jobs.enqueue", &enqueue)?;
-            ensure!(
-                accepted.status == 200,
-                "I3 Index request refused without replay: {}",
-                String::from_utf8_lossy(&accepted.body)
-            );
-            let accepted = accepted.json();
-            ensure!(
-                accepted["result"]["status"] == "job",
-                "I3 Index was not accepted: {accepted}"
-            );
-            let id: airk_core::identity::Sha256Digest =
-                serde_json::from_value(accepted["result"]["job"]["id"].clone())?;
-            let observe = json!({"job":{"id":id}}).to_string();
-            loop {
-                ensure!(
-                    std::time::Instant::now() < deadline,
-                    "I3 original Index observation deadline expired; accepted job {id}"
-                );
-                let observed = index_api("/admin/api/v1/call/jobs.get", &observe)?;
-                ensure!(
-                    observed.status == 200,
-                    "I3 Index observation refused: {}",
-                    String::from_utf8_lossy(&observed.body)
-                );
-                let observed = observed.json();
-                let job: airk_core::service::JobRecord =
-                    serde_json::from_value(observed["result"]["job"].clone())?;
-                ensure!(
-                    job.id == id
-                        && job.project == service.project.binding
-                        && job.kind == airk_core::service::JobKind::Index,
-                    "I3 observation changed accepted Index identity: {observed}"
-                );
-                if job.state == airk_core::service::JobState::Succeeded {
-                    ensure!(
-                        matches!(
-                            job.outcome,
-                            Some(airk_core::service::JobOutcome::Succeeded { revision: Some(_) })
-                        ),
-                        "I3 successful Index lost actual publication: {observed}"
-                    );
-                    break;
-                }
-                ensure!(
-                    !matches!(
-                        job.state,
-                        airk_core::service::JobState::Failed
-                            | airk_core::service::JobState::Canceled
-                    ),
-                    "I3 Index failed: {observed}"
-                );
-                // Each iteration observes the same accepted job through real
-                // I3 I/O under the original deadline; no fixed sleep or replay.
-            }
-            // Text Index success can precede its scheduled semantic publication.
-            // Observe the native policy/readiness epoch before either positive
-            // Answer; do not normalize away a real generation transition.
-            let status_request = serde_json::to_string(&ControlMethod::ToolsCall {
-                tool: "airk_diagnostics".into(),
-                arguments: Default::default(),
-                selection: ToolSelection::Admin,
-                response_mode: ToolResponseMode::Full,
-                usage_client: ClientFamily::Unknown,
-                read_attempt: None,
-            })?;
-            let mut busy_repeats = 0usize;
-            loop {
-                ensure!(
-                    std::time::Instant::now() < deadline,
-                    "original I3 Index/readiness observation deadline expired"
-                );
-                let scoped = json!({"selection":scope,"method":serde_json::from_str::<Value>(&status_request)?}).to_string();
-                let wire_response = index_api(&project_search, &scoped)?;
-                let response = wire_response.json();
-                let parsed = (|| -> Result<bool> {
-                    ensure!(
-                        wire_response.status == 200,
-                        "I3 readiness observation refused: {}",
-                        String::from_utf8_lossy(&wire_response.body)
-                    );
-                    let returned = &response["result"]["result"];
-                    // The typed `publication_busy` / `repeat_same_request`
-                    // tells a client to send the same read again; a
-                    // publication settling after Index is exactly that, so
-                    // it counts as not yet settled, within the original
-                    // deadline and a bounded number of repeats. Every other
-                    // failed read still fails here.
-                    let retry: Option<Value> = returned
-                        .pointer("/content/0/text")
-                        .and_then(Value::as_str)
-                        .and_then(|text| serde_json::from_str(text).ok());
-                    if returned["isError"] == true
-                        && retry.as_ref().is_some_and(|retry| {
-                            retry["code"] == "publication_busy"
-                                && retry["retryable"] == true
-                                && retry["action"] == "repeat_same_request"
-                        })
-                    {
-                        busy_repeats += 1;
-                        ensure!(
-                            busy_repeats <= 50,
-                            "readiness stayed publication_busy for 50 repeats: {response}"
-                        );
-                        return Ok(false);
-                    }
-                    ensure!(
-                        returned["isError"] != true,
-                        "native readiness read failed: {response}"
-                    );
-                    let status = match returned.get("structuredContent") {
-                        Some(value) => value.clone(),
-                        None => serde_json::from_str(
-                            returned
-                                .pointer("/content/0/text")
-                                .and_then(Value::as_str)
-                                .context("native readiness JSON missing")?,
-                        )?,
-                    };
-                    settled_answer_publication(&status)
-                })();
-                let settled = match parsed {
-                    Ok(settled) => settled,
-                    Err(error) => {
-                        let raw = match airk_host::service_logs::export_raw(&service.control) {
-                            Ok(bytes) => json!({"bytes":bytes}),
-                            Err(error) => json!({"export_error":format!("{error:#}")}),
-                        };
-                        let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
-                            .parent()
-                            .and_then(Path::parent)
-                            .context("workspace root missing")?
-                            .join("artifacts/testing/admin-plane");
-                        std::fs::create_dir_all(&directory)?;
-                        let path = directory.join(format!(
-                            "{}.json",
-                            airk_kernel::service_broker::new_instance_id()?
-                        ));
-                        use std::io::Write;
-                        let mut file = std::fs::OpenOptions::new()
-                            .write(true)
-                            .create_new(true)
-                            .open(&path)?;
-                        file.write_all(&serde_json::to_vec_pretty(&json!({"label":"original I3 readiness observation failure",
-                            "request":serde_json::from_str::<Value>(&status_request)?,"reply":response,
-                            "http_status":wire_response.status,"raw_body_bytes":wire_response.body,"raw_service_logs":raw,
-                            "error":format!("{error:#}"),"original_index_observation_deadline_ms":30_000,"request_replayed":false}))?)?;
-                        return Err(error.context(format!(
-                            "original readiness response retained at {}",
-                            path.display()
-                        )));
-                    }
-                };
-                if settled {
-                    ensure!(
-                        std::time::Instant::now() < deadline,
-                        "semantic readiness was observed after original I3 Index deadline"
-                    );
-                    break;
-                }
-            }
-        }
-        // The same A2 session and grant traverse real TLS and native I1 chunks.
-        // Neither finite Answer is retried, including after an unknown outcome.
-        let answer = airk_core::arbiter::answer_loop::ContextRequestV3 {
-            needs: Vec::new(),
-            anchors: Vec::new(),
-            deliverable: None,
-            known: Vec::new(),
-            schema: airk_core::arbiter::answer_loop::REQUEST_SCHEMA_V3.into(),
-            question: "owned Admin fixture evidence".into(),
-            budget: Default::default(),
-            continuation: None,
-        };
-        answer.validate()?;
-        let budget = answer.budget.clone();
-        let request = ControlMethod::ToolsCall {
-            tool: "airk_answer".into(),
-            arguments: serde_json::to_value(answer)?
-                .as_object()
-                .context("Answer arguments")?
-                .clone(),
-            selection: ToolSelection::Admin,
-            response_mode: ToolResponseMode::Full,
-            usage_client: ClientFamily::Unknown,
-            read_attempt: None,
-        };
-        let request = serde_json::to_string(&request)?;
-        let original_answer_request: Value = serde_json::from_str(&request)?;
-        let browser_input = json!({"selection":scope,"method":original_answer_request}).to_string();
-        let browser = api(&project_search, &authenticated, &browser_input)?;
-        ensure!(
-            browser.status == 200,
-            "finite browser Answer refused without replay: {}",
-            String::from_utf8_lossy(&browser.body)
-        );
-        let mut native = native_admin_call(
-            &service,
-            &native_session,
-            call_identity,
-            "search.call",
-            request,
-            native_deadline()?,
-        )?;
-        let mut browser = browser.json();
-        let browser_result = browser
-            .pointer("/result/result")
-            .context("browser canonical ToolResult")?;
-        let native_result = native
-            .pointer("/result/result")
-            .context("native canonical ToolResult")?;
-        if !indexed {
-            assert_eq!(
-                normalize_unindexed_grant_fingerprint(browser.clone())?,
-                normalize_unindexed_grant_fingerprint(native.clone())?,
-                "unindexed I3 refusals must match apart from their installed grant fingerprints"
-            );
-            assert_eq!(browser_result["isError"], true);
-            let refused = &browser_result["structuredContent"];
-            assert_eq!(refused["error"]["code"], "read_failed");
-            assert_eq!(refused["error"]["retryable"], false);
-            assert!(
-                refused["error"]["message"]
-                    .as_str()
-                    .is_some_and(|s| s.contains("workspace is not indexed"))
-            );
-            assert!(
-                refused.get("assessment_history").is_none() && refused.get("work").is_none(),
-                "unindexed refusal must not fabricate NN/work receipts"
-            );
-            assert!(
-                std::fs::read_dir(source.path())?.next().is_none(),
-                "unindexed read mutated the original source"
-            );
-            continue;
-        }
-        let original_browser_i3 = browser.clone();
-        let original_native_i3 = native.clone();
-        let (browser_result, native_result) =
-            match common::parity::context::envelopes(browser_result, native_result, &budget) {
-                Ok(pair) => pair,
-                Err(error) => {
-                    let path = retain_answer_comparison(
-                        &service.control,
-                        &original_answer_request,
-                        &budget,
-                        &original_browser_i3,
-                        &original_native_i3,
-                        None,
-                        &format!("{error:#}"),
-                    )?;
-                    return Err(error.context(format!(
-                        "original Admin responses and private ring retained at {}",
-                        path.display()
-                    )));
-                }
-            };
-        browser["result"]["result"] = browser_result;
-        native["result"]["result"] = native_result;
-        if browser != native {
-            let path = retain_answer_comparison(
-                &service.control,
-                &original_answer_request,
-                &budget,
-                &original_browser_i3,
-                &original_native_i3,
-                Some((&browser, &native)),
-                "complete I3 envelope/authority/canonical Answer result differs",
-            )?;
-            anyhow::bail!(
-                "complete I3 envelope/authority/canonical Answer result differs; raw and normalized responses retained at {}",
-                path.display()
-            );
-        }
-        assert_eq!(
-            std::fs::read_to_string(source.path().join("fixture.md"))?,
-            fixture_text,
-            "canonical reads changed indexed fixture source"
-        );
-    }
-
     service.shutdown_reviewed()
 }
 
-fn normalize_unindexed_grant_fingerprint(mut envelope: Value) -> Result<Value> {
-    // docs/split/selection-authority-spec.md §2.1–2.2. The installed
-    // selection authority fingerprint hashes the private grant nonce, so
-    // a browser request and a native Admin slot have distinct identities.
-    // Preserve every other field and the original formatting of the text mirror.
-    let tool = envelope
-        .pointer_mut("/result/result")
-        .context("canonical ToolResult")?;
-    let field = "/scope_observation/fingerprint";
-    let fingerprint = tool["structuredContent"]
-        .pointer(field)
-        .context("scope fingerprint")?;
-    let digest: airk_core::identity::Sha256Digest = serde_json::from_value(fingerprint.clone())?;
-    let text = tool
-        .pointer("/content/0/text")
-        .and_then(Value::as_str)
-        .context("scope text mirror")?;
-    let mirror: Value = serde_json::from_str(text)?;
-    ensure!(
-        mirror.pointer(field) == Some(fingerprint),
-        "scope fingerprint mirror differs"
-    );
-    let original = format!("\"{digest}\"");
-    ensure!(
-        text.matches(&original).count() == 1,
-        "scope fingerprint is ambiguous in text mirror"
-    );
-    let normalized = "<installed-grant-fingerprint>";
-    let text = text.replacen(&original, &format!("\"{normalized}\""), 1);
-    *tool["structuredContent"]
-        .pointer_mut(field)
-        .context("scope fingerprint")? = json!(normalized);
-    *tool
-        .pointer_mut("/content/0/text")
-        .context("scope text mirror")? = json!(text);
-    Ok(envelope)
-}
 fn native_admin_call(
     service: &common::Service,
     session: &airk_core::native_admin::NativeAdminSessionSecret,

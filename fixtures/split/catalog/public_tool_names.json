@@ -12,11 +12,6 @@
   "owner": "airk-core::tool_names::RENAMED_PUBLIC_TOOLS",
   "renamed": [
     {
-      "native": "airk_answer",
-      "operation": "answer",
-      "public": "gather_context"
-    },
-    {
       "native": "airk_search",
       "operation": "search",
       "public": "search_passages"

@@ -50,84 +50,6 @@ pub(super) fn validate_request(purpose: SessionPurpose, request: &protocol::Quer
             "agent code member execution requires one scoped evidence request"
         );
     }
-    if let Some(partition) = &request.context_partition {
-        partition.validate()?;
-        ensure!(
-            purpose == SessionPurpose::Evidence && request.native.is_none(),
-            "context partition requires scoped canonical Answer or singleton Focus Search"
-        );
-        if partition.is_ordinary_focus() {
-            ensure!(
-                request.tool == "airk_search",
-                "Focus-only partition requires scoped canonical Search"
-            );
-            let args: airk_mcp::SearchArgs =
-                serde_json::from_value(serde_json::Value::Object(request.arguments.clone()))?;
-            let limit = args.limit.unwrap_or(10);
-            airk_core::validate_budget(limit, args.max_bytes)?;
-            ensure!(
-                partition.resources.candidates <= limit,
-                "Focus-only partition exceeds original Search candidate allowance"
-            );
-        } else {
-            ensure!(
-                request.tool == "airk_answer",
-                "context partition requires scoped canonical Answer"
-            );
-        }
-        let attempt = request
-            .read_attempt
-            .as_ref()
-            .context("context partition original attempt missing")?;
-        ensure!(
-            attempt.request_id == partition.attempt,
-            "context partition attempt mismatch"
-        );
-        if partition.is_ordinary_focus() {
-            // Decode before sampling the comparison clock: decoding an expired
-            // zero-remaining budget must not produce a later Instant than an
-            // already-sampled left operand and accidentally admit storage work.
-            let original = airk_host::read_attempt::decode(*attempt)?;
-            ensure!(
-                std::time::Instant::now() < original.deadline(),
-                "singleton Focus original read deadline expired"
-            );
-        } else {
-            anyhow::bail!("a combined Answer member carries an Answer /3 partition");
-        }
-    }
-    if let Some(partition) = &request.answer_partition {
-        partition.validate()?;
-        ensure!(
-            purpose == SessionPurpose::Evidence
-                && request.native.is_none()
-                && request.context_partition.is_none()
-                && request.tool == "airk_answer",
-            "an Answer /3 partition requires scoped canonical Answer"
-        );
-        let attempt = request
-            .read_attempt
-            .as_ref()
-            .context("context partition original attempt missing")?;
-        ensure!(
-            attempt.request_id == partition.attempt,
-            "context partition attempt mismatch"
-        );
-        let args: airk_mcp::AnswerArgs =
-            serde_json::from_value(serde_json::Value::Object(request.arguments.clone()))?;
-        args.request.validate()?;
-        let budget = args.request.budget;
-        let parent = &partition.parent_budget;
-        ensure!(
-            partition.clamp(&budget)? == budget
-                && budget.rounds <= parent.rounds
-                && budget.fanout <= parent.fanout
-                && budget.max_parts <= parent.max_parts
-                && budget.max_sub_needs <= parent.max_sub_needs
-                && budget.deadline_ms <= parent.deadline_ms,
-            "context partition request exceeds reserved budget"
-        );
-    }
     if purpose == SessionPurpose::NativeAdministrativeRead {
         ensure!(
             request.native.is_some() && request.tool.is_empty() && request.arguments.is_empty(),
@@ -137,7 +59,7 @@ pub(super) fn validate_request(purpose: SessionPurpose, request: &protocol::Quer
     Ok(())
 }
 
-pub(super) fn validate_context_partition(
+pub(super) fn validate_native_allocations(
     request: &protocol::Query,
     authority: Option<airk_core::service::ScopedReadRef>,
 ) -> Result<()> {
@@ -148,33 +70,6 @@ pub(super) fn validate_context_partition(
             agent.allocation.index_id == authority.index_id && request.read_attempt.is_some(),
             "agent code allocation does not match the installed index"
         );
-    }
-    if let Some(partition) = &request.context_partition {
-        let authority =
-            authority.context("context partition requires installed index authority")?;
-        authority.validate()?;
-        let attempt = request
-            .read_attempt
-            .as_ref()
-            .context("context partition original attempt missing")?;
-        // The selected-scope digest is inert frontend-owned identity. The
-        // installed lease, not that digest, grants this exact local index.
-        let selection = if partition.is_ordinary_focus() {
-            authority.selection.scope_identity
-        } else {
-            partition.selection
-        };
-        partition.validate_binding(attempt, selection, authority.index_id)?;
-    }
-    if let Some(partition) = &request.answer_partition {
-        let authority =
-            authority.context("context partition requires installed index authority")?;
-        authority.validate()?;
-        let attempt = request
-            .read_attempt
-            .as_ref()
-            .context("context partition original attempt missing")?;
-        partition.validate_binding(attempt, partition.selection, authority.index_id)?;
     }
     Ok(())
 }

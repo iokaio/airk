@@ -3,7 +3,7 @@
 use crate::read_attempt::ReadAttemptContext;
 use airk_core::agent_assist::settings;
 use rmcp::model::{CallToolResult, Tool};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 type ToolSetting = (&'static str, fn(&settings::AssistSettings) -> bool);
@@ -185,33 +185,4 @@ pub(crate) fn combined_tool(mut tool: Tool) -> Tool {
         }),
     );
     tool
-}
-
-/// Project the canonical Answer payload for budget admission without changing
-/// the original selector or the router's exact error behavior.
-pub(crate) fn native_answer_arguments(
-    arguments: &Map<String, Value>,
-) -> Option<Map<String, Value>> {
-    let native = native_tools()
-        .into_iter()
-        .find(|entry| entry.name == "airk_answer")?;
-    let native_properties = native.input_schema.get("properties")?.as_object()?;
-    let public = scoped_tool(native.clone());
-    let combined = combined_tool(native.clone());
-    let public_properties = public.input_schema.get("properties")?.as_object()?;
-    let combined_properties = combined.input_schema.get("properties")?.as_object()?;
-    if arguments.keys().any(|key| {
-        !native_properties.contains_key(key)
-            && !public_properties.contains_key(key)
-            && !combined_properties.contains_key(key)
-    }) {
-        return None;
-    }
-    Some(
-        arguments
-            .iter()
-            .filter(|(key, _)| native_properties.contains_key(*key))
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect(),
-    )
 }

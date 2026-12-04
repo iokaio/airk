@@ -74,12 +74,9 @@ impl std::error::Error for ReadAttemptClosed {}
 #[derive(Clone)]
 pub struct ReadAttemptContext {
     tool_settings: Arc<OnceLock<Arc<airk_core::agent_assist::settings::AssistSettings>>>,
-    context_answer_started: Arc<AtomicBool>,
     request_id: Option<airk_core::identity::Incarnation>,
     wire_attempt: Option<airk_core::read_attempt::ReadAttemptBudget>,
     wire_deadline: Option<Instant>,
-    context_partition: Option<airk_core::combined_context::PartitionAllowance>,
-    answer_partition: Option<airk_core::native_loop::PartitionAllowanceV3>,
     deadline: Instant,
     canceled: CancellationToken,
     retry_spent: Arc<AtomicBool>,
@@ -95,7 +92,6 @@ pub struct ReadAttemptContext {
     worker_settlement_requester: Option<WorkerSettlementRequester>,
     native_unsettled: Arc<AtomicBool>,
     read_ceiling: Duration,
-    answer_call: Arc<AtomicBool>,
     standalone_lexical_repair: Option<Arc<lexical_repair::StandaloneLexicalRepair>>,
     lexical_repair_selection: Option<(
         airk_core::scoped_reads::SelectionScopeRef,
@@ -108,12 +104,9 @@ impl ReadAttemptContext {
     pub fn new(deadline: Instant, canceled: CancellationToken) -> Self {
         Self {
             tool_settings: Arc::new(OnceLock::new()),
-            context_answer_started: Arc::new(AtomicBool::new(false)),
             request_id: None,
             wire_attempt: None,
             wire_deadline: None,
-            context_partition: None,
-            answer_partition: None,
             deadline,
             canceled,
             retry_spent: Arc::new(AtomicBool::new(false)),
@@ -129,7 +122,6 @@ impl ReadAttemptContext {
             worker_settlement_requester: None,
             native_unsettled: Arc::new(AtomicBool::new(false)),
             read_ceiling: airk_core::read_attempt::MAX_READ_BUDGET,
-            answer_call: Arc::new(AtomicBool::new(false)),
             standalone_lexical_repair: None,
             lexical_repair_selection: None,
             claimed_lexical_repair: None,
@@ -164,8 +156,6 @@ impl ReadAttemptContext {
         self.standalone_lexical_repair.is_some()
             && self.lexical_repair_selection.is_none()
             && self.wire_attempt.is_none()
-            && self.context_partition.is_none()
-            && self.answer_partition.is_none()
     }
 
     /// The service calls this once after singleton selection, before sending
@@ -195,8 +185,6 @@ impl ReadAttemptContext {
         if self.request_id != Some(request_id)
             || self.lexical_repair_selection != Some((scope.selection, scope.index_id))
             || self.wire_attempt.is_some()
-            || self.context_partition.is_some()
-            || self.answer_partition.is_some()
             || self.canceled.is_cancelled()
         {
             return None;
@@ -213,8 +201,6 @@ impl ReadAttemptContext {
             && self.wire_attempt.is_some()
             && self.request_id == Some(origin.request_id())
             && self.is_live()
-            && self.context_partition.is_none()
-            && self.answer_partition.is_none()
         {
             self.claimed_lexical_repair = origin.claim(self.deadline).map(Arc::new);
         }
@@ -224,7 +210,7 @@ impl ReadAttemptContext {
     pub(crate) fn take_lexical_repair_admission(
         &self,
     ) -> Option<lexical_repair::LexicalRepairAdmission> {
-        if !self.is_live() || self.context_partition.is_some() || self.answer_partition.is_some() {
+        if !self.is_live() {
             return None;
         }
         self.claimed_lexical_repair
@@ -239,11 +225,10 @@ impl ReadAttemptContext {
             .map(|claim| claim.cancellation())
     }
 
-    /// A transport context minted before the tool is known (an HTTP request
-    /// before its body is parsed): Answer's ceiling, narrowed per tool by
-    /// [`Self::for_call`] once the call names its tool.
+    /// A transport context minted before its body names the tool.
     pub fn for_transport(canceled: CancellationToken) -> Self {
-        Self::for_tool("airk_answer", canceled)
+        let ceiling = airk_core::read_attempt::MAX_READ_BUDGET;
+        Self::new(Instant::now() + ceiling, canceled)
     }
 
     pub(crate) fn tool_settings(&self) -> Arc<airk_core::agent_assist::settings::AssistSettings> {
@@ -264,12 +249,8 @@ impl ReadAttemptContext {
         crate::tool_catalog::tool_availability_refusal(tool, self)
     }
 
-    /// This context for one tool call: a non-Answer tool is narrowed to its own
-    /// 125 s and keeps the ordinary ceiling; Answer keeps up to its 605 s.
+    /// Narrow this original attempt to the named tool's ceiling.
     pub fn for_call(self, tool: &str) -> Self {
-        if airk_core::read_attempt::is_answer_tool(tool) {
-            self.mark_answer_call();
-        }
         let ceiling = airk_core::read_attempt::read_budget_for_tool(tool);
         let limit = Instant::now() + ceiling;
         let context = if self.deadline > limit {
@@ -283,16 +264,6 @@ impl ReadAttemptContext {
         }
     }
 
-    /// Record, on every clone of this transport context, that its tool call is
-    /// an Answer, so the transport's output stream may run to Answer's
-    /// ceiling instead of the ordinary 120 s (`airk-https` `OutputBody`).
-    pub fn mark_answer_call(&self) {
-        self.answer_call.store(true, Ordering::Release);
-    }
-    pub fn is_answer_call(&self) -> bool {
-        self.answer_call.load(Ordering::Acquire)
-    }
-
     /// The longest native attempt this context may mint for the wire
     /// (`airk_host::read_attempt::encode`).
     pub fn read_ceiling(&self) -> Duration {
@@ -302,31 +273,13 @@ impl ReadAttemptContext {
     /// Allow an attempt decoded from the wire to be re-encoded up to the
     /// ceiling the wire was admitted under; never longer than its own expiry.
     pub fn with_read_ceiling(mut self, ceiling: Duration) -> Self {
-        self.read_ceiling = ceiling.min(airk_core::read_attempt::MAX_ANSWER_READ_BUDGET);
+        self.read_ceiling = ceiling.min(airk_core::read_attempt::MAX_READ_BUDGET);
         self
     }
 
     pub fn deadline(&self) -> Instant {
         self.deadline
     }
-    pub fn begin_context_answer(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            self.context_answer_started
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok(),
-            "original context attempt was already submitted"
-        );
-        Ok(())
-    }
-    pub fn lifetime_guard_of<T: std::any::Any + Send + Sync>(&self) -> Option<Arc<T>> {
-        self.lifetime_guards
-            .0
-            .lock()
-            .ok()?
-            .iter()
-            .find_map(|guard| guard.clone().downcast::<T>().ok())
-    }
-
     pub fn request_id(&self) -> Option<airk_core::identity::Incarnation> {
         self.request_id
     }
@@ -385,55 +338,6 @@ impl ReadAttemptContext {
         self.wire_deadline = Some(self.deadline);
         Ok(self)
     }
-    pub fn context_partition(&self) -> Option<&airk_core::combined_context::PartitionAllowance> {
-        self.context_partition.as_ref()
-    }
-    pub fn with_context_partition(
-        mut self,
-        allowance: airk_core::combined_context::PartitionAllowance,
-    ) -> anyhow::Result<Self> {
-        allowance.validate()?;
-        anyhow::ensure!(
-            self.request_id == Some(allowance.attempt),
-            "partition differs from original read attempt"
-        );
-        anyhow::ensure!(
-            self.context_partition.is_none() && self.answer_partition.is_none(),
-            "read attempt already has a partition allocation"
-        );
-        self.context_partition = Some(allowance);
-        Ok(self)
-    }
-    /// A combined Answer /3 member's allowance (`airk.context-partition-allowance/3`).
-    pub fn answer_partition(&self) -> Option<&airk_core::native_loop::PartitionAllowanceV3> {
-        self.answer_partition.as_ref()
-    }
-    pub fn with_answer_partition(
-        mut self,
-        allowance: airk_core::native_loop::PartitionAllowanceV3,
-    ) -> anyhow::Result<Self> {
-        allowance.validate()?;
-        anyhow::ensure!(
-            self.request_id == Some(allowance.attempt),
-            "partition differs from original read attempt"
-        );
-        anyhow::ensure!(
-            self.context_partition.is_none() && self.answer_partition.is_none(),
-            "read attempt already has a partition allocation"
-        );
-        self.answer_partition = Some(allowance);
-        Ok(self)
-    }
-    /// A combined member: an Answer /2 or /3 partition. An ordinary singleton
-    /// Focus allowance is not a member.
-    pub fn is_combined_member(&self) -> bool {
-        self.answer_partition.is_some()
-            || self
-                .context_partition
-                .as_ref()
-                .is_some_and(|partition| !partition.is_ordinary_focus())
-    }
-
     pub fn cancellation(&self) -> &CancellationToken {
         &self.canceled
     }
@@ -506,12 +410,6 @@ impl ReadAttemptContext {
     /// or SSE/chunk buffering. Ordinary external clients retain their existing
     /// native handoff boundary; native server planes install the owning factory.
     pub fn retain_delivery_for(&self, value: &serde_json::Value) -> anyhow::Result<()> {
-        // A captured private member is not the whole reply owner. Its complete
-        // native body is reconciled by the aggregate parent, which registers
-        // exactly one full binding roster on the shared outer custody.
-        if self.is_combined_member() {
-            return Ok(());
-        }
         if let Some(factory) = &self.delivery_factory {
             let expected = airk_core::combined_context::context_delivery_bindings(value)?;
             self.retain_delivery_guard(factory(&expected, self)?)?;
@@ -746,54 +644,11 @@ impl ReadAttemptContext {
     }
 }
 
-/// Anchor a validated Answer ceiling before scope/setup/member work. Invalid
-/// arguments remain for the canonical router's existing exact error projection.
-pub fn admit_tool_context(
-    tool: &str,
-    arguments: &serde_json::Map<String, serde_json::Value>,
-    context: ReadAttemptContext,
-) -> ReadAttemptContext {
-    admit_tool_context_at(tool, arguments, context, Instant::now())
-}
-fn admit_tool_context_at(
-    tool: &str,
-    arguments: &serde_json::Map<String, serde_json::Value>,
-    context: ReadAttemptContext,
-    admitted: Instant,
-) -> ReadAttemptContext {
-    if airk_core::tool_names::operation(tool) != "answer" {
-        return context;
-    }
-    let Some(payload) = crate::tool_catalog::native_answer_arguments(arguments) else {
-        return context;
-    };
-    let Ok(args) = serde_json::from_value::<crate::AnswerArgs>(serde_json::Value::Object(payload))
-    else {
-        return context;
-    };
-    if args.request.validate().is_err() {
-        return context;
-    }
-    let Some(deadline) =
-        admitted.checked_add(Duration::from_millis(args.request.budget.deadline_ms))
-    else {
-        return context;
-    };
-    context
-        .with_read_ceiling(airk_core::read_attempt::MAX_ANSWER_READ_BUDGET)
-        .narrowed(deadline)
-}
-
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 mod lifetime_tests;
 
-#[cfg(test)]
-mod admission_tests;
-
-#[cfg(test)]
-mod context_identity_tests;
 #[cfg(test)]
 mod delivery_tests;

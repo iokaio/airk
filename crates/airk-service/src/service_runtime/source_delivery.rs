@@ -50,29 +50,6 @@ impl ReadSourceDeliveryGuard for SourceDelivery {
         })
     }
 }
-pub(super) fn retain_epoch(state: &Arc<State>, context: &ReadAttemptContext) -> Result<()> {
-    let gate = state
-        .catalog_gate
-        .as_ref()
-        .context("native source admission unavailable")?;
-    let clock = gate
-        .catalog_clock()
-        .context("native source clock unavailable")?;
-    let issue = gate.begin_issue(clock.namespace, clock.revision)?;
-    let identity = framed_digest(
-        b"airk.native-read-delivery-epoch/1",
-        &[&serde_json::to_vec(&(
-            state.instance,
-            context.request_id(),
-        ))?],
-    );
-    context.retain_source_delivery_guard(Arc::new(SourceDelivery {
-        gate: gate.clone(),
-        issue,
-        selection: None,
-        identity,
-    }))
-}
 pub(super) fn retain_selection(
     state: &Arc<State>,
     context: &ReadAttemptContext,

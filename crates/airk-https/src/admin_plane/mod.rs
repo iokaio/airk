@@ -1066,7 +1066,6 @@ impl AdminPlane {
             selection,
             read_attempt,
             tool,
-            arguments,
             ..
         } = &method
         {
@@ -1112,10 +1111,8 @@ impl AdminPlane {
                         Some(factory) => parent.with_delivery_guard_factory(factory.clone()),
                         None => parent,
                     };
-                    let context =
-                        airk_mcp::read_attempt::admit_tool_context(tool, arguments, parent);
                     return self
-                        .granted_read(operation, cookie, method, context, caller)
+                        .granted_read(operation, cookie, method, parent, caller)
                         .await;
                 }
                 _ => return Err(AdminCode::AdminMalformedRequest),

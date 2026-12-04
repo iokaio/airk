@@ -12,7 +12,6 @@ use rmcp::{
 };
 use serde::{Deserialize, Serialize};
 
-pub mod answer_jobs;
 mod execution;
 mod lifecycle;
 pub mod read_attempt;
@@ -22,77 +21,11 @@ mod search_repair;
 mod tool_catalog;
 mod workbench;
 use response::ResponseArgs;
-// The Answer arguments with their canonical request. Every reader decodes
-// the advertised call (`AnswerInput`: `task`, or the existing full request)
-// through Core's one conversion, `AnswerCallV3::into_request`; both forms
-// give the same `request`. Serializing writes the canonical request. Plain
-// comments: a doc comment here would be advertised as the schema description.
-#[derive(Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(try_from = "AnswerInput")]
-pub struct AnswerArgs {
-    #[serde(flatten)]
-    pub verification: response::VerificationArgs,
-    #[serde(flatten)]
-    pub request: airk_core::arbiter::answer_loop::ContextRequestV3,
-    /// Beside the request, never inside it: the request digest is unchanged.
-    #[serde(flatten)]
-    pub job: airk_core::arbiter::answer_loop::AnswerJobOptions,
-    #[serde(flatten, skip_serializing)]
-    pub response: ResponseArgs,
-}
-// The advertised Answer arguments, as a caller sends them.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct AnswerInput {
-    #[serde(flatten)]
-    verification: response::VerificationArgs,
-    #[serde(flatten)]
-    call: airk_core::arbiter::answer_loop::AnswerCallV3,
-    #[serde(flatten)]
-    job: airk_core::arbiter::answer_loop::AnswerJobOptions,
-    #[serde(flatten)]
-    response: ResponseArgs,
-}
-impl TryFrom<AnswerInput> for AnswerArgs {
-    type Error = airk_core::arbiter::answer_loop::AnswerCallError;
-    fn try_from(input: AnswerInput) -> Result<Self, Self::Error> {
-        Ok(Self {
-            verification: input.verification,
-            request: input.call.into_request()?,
-            job: input.job,
-            response: input.response,
-        })
-    }
-}
 pub mod combined;
-/// A kernel Answer progress observation as its MCP progress notification.
-fn answer_progress(item: airk_kernel::arbiter::AnswerProgress) -> progress::AnswerProgress {
-    use airk_core::arbiter::answer_loop::LoopStage;
-    let stage = match item.stage {
-        LoopStage::Admission => progress::AnswerStage::Queued,
-        LoopStage::Split => progress::AnswerStage::Split,
-        LoopStage::Plan => progress::AnswerStage::Plan,
-        LoopStage::Retrieve | LoopStage::Read => progress::AnswerStage::Gather,
-        LoopStage::Coverage => progress::AnswerStage::Coverage,
-        LoopStage::FollowUp => progress::AnswerStage::FollowUp,
-        LoopStage::Compose => progress::AnswerStage::Compose,
-        LoopStage::Union => progress::AnswerStage::Union,
-    };
-    let count = |value: usize| u8::try_from(value).unwrap_or(u8::MAX);
-    progress::AnswerProgress {
-        part: item.part,
-        parts: item.parts,
-        round: item.round,
-        stage,
-        sub_needs_covered: count(item.covered),
-        sub_needs: count(item.sub_needs),
-    }
-}
 pub mod explorer_offline;
 pub mod help;
 pub mod local;
 pub mod open;
-pub mod progress;
 pub mod query_capacity;
 pub mod remote;
 pub mod scope_instructions;
@@ -102,16 +35,6 @@ pub mod workbench_reads;
 #[cfg(test)]
 mod optimization_tests;
 
-#[cfg(test)]
-mod arbiter_calibration_capture;
-#[cfg(test)]
-mod arbiter_handler_tests;
-#[cfg(test)]
-mod arbiter_public_tests;
-#[cfg(all(test, feature = "local-inference", feature = "test-support"))]
-mod context_action_capture_tests;
-#[cfg(test)]
-mod scoped_device_diagnostics_tests;
 #[cfg(test)]
 mod scoped_observation_tests;
 #[cfg(test)]
@@ -351,25 +274,6 @@ pub struct ListArgs {
     #[serde(default = "default_budget")]
     #[schemars(range(min = 1, max = 65536))]
     pub max_bytes: usize,
-}
-
-/// The bytes an Answer reply keeps back from Union for what the handler adds
-/// after it. The receipt takes (frame - reply - 2048) / 2 of the escaped
-/// reply (`receipt_budget_within`): twice its floor plus 2048 leaves the
-/// floor, and another 2048 holds the annotations the handler adds after
-/// Union, as the 4,096 reserve does without verification (change-log entry
-/// 53). A job reply's delivery record is one of those annotations.
-pub(crate) fn answer_reply_reserve(
-    controls: airk_core::verification::VerificationControls,
-) -> anyhow::Result<usize> {
-    Ok(controls
-        .resolve()?
-        .map(|budget| {
-            airk_kernel::verification::verification_reply_metadata_floor(budget)
-                .map(|floor| floor.saturating_mul(2).saturating_add(4096))
-        })
-        .transpose()?
-        .unwrap_or(4096))
 }
 
 fn default_limit() -> usize {
@@ -886,10 +790,8 @@ struct AirkServer {
     response_mode: response::ResponseMode,
     // Inner plan reads share the outer admitted lifetime and usage observation.
     plan_read: bool,
-    answer_read: bool,
     read_attempt: Option<read_attempt::ReadAttemptContext>,
     // The service's Answer job table; empty outside an owner in the service.
-    answer_jobs: answer_jobs::Slot,
 }
 
 #[tool_router]
@@ -916,9 +818,7 @@ impl AirkServer {
             responses,
             response_mode: response::ResponseMode::from_environment(),
             plan_read: false,
-            answer_read: false,
             read_attempt: None,
-            answer_jobs: Default::default(),
         }
     }
 
@@ -956,106 +856,6 @@ impl AirkServer {
             Ok(body) => serde_json::from_value(unified::success(body))
                 .expect("canonical installed discovery envelope"),
             Err(error) => response::scoped_error_result(&self.kernel, &error),
-        }
-    }
-
-    #[tool(
-        name = "airk_answer",
-        description = "Use for a task that needs evidence from several places, such as a change that spans implementation and tests, even when the task names a symbol; call again with narrower needs as you learn more. Pass the task text as task, and optionally needs, anchors, deliverable and known. Returns a short map: for each need, where it is answered and the best passages, and what was not found. A code_change or test deliverable, or stated needs, also gathers the project rules, how tests run and the build file, and lists any it does not find. Ranges listed without text can be read with airk_read_file. For one definition use airk_symbols; for one known file, airk_outline. response_mode=full returns the complete reply.",
-        annotations(
-            read_only_hint = true,
-            destructive_hint = false,
-            open_world_hint = false
-        )
-    )]
-    async fn answer(
-        &self,
-        Parameters(args): Parameters<AnswerArgs>,
-        context: rmcp::service::RequestContext<rmcp::RoleServer>,
-    ) -> CallToolResult {
-        let mut reader = self.clone();
-        reader.plan_read = true;
-        reader.answer_read = true;
-        let handle = tokio::runtime::Handle::current();
-        let reporter =
-            progress::ProgressReporter::from_request(&context.meta, context.peer.clone());
-        let sink = reporter
-            .as_ref()
-            .map_or_else(progress::no_progress, |reporter| reporter.sink());
-        let deadline = std::time::Instant::now()
-            .checked_add(std::time::Duration::from_millis(
-                args.request
-                    .budget
-                    .deadline_ms
-                    .min(airk_core::arbiter::answer_loop::MAX_DEADLINE_MS),
-            ))
-            .unwrap_or_else(std::time::Instant::now);
-        let deadline = self
-            .read_attempt
-            .as_ref()
-            .map_or(deadline, |context| deadline.min(context.deadline()));
-        let jobs = answer_jobs::for_call(self);
-        let include_status = args.response.include_status;
-        let answered = self.execute_verified_response(
-            UsageOperation::Answer,
-            args.response,
-            args.verification.controls(),
-            move |kernel| {
-                // Job options are bounded caller input on every path.
-                args.job.validate(&args.request.budget)?;
-                let reserve = answer_reply_reserve(args.verification.controls())?;
-                let kernel = kernel
-                    .with_context_reply_reserve(reserve)?
-                    .with_fresh_answer_accounting()?;
-                reader.kernel = kernel.clone();
-                // In the service, an admitted Answer is a job of its job
-                // table (plan sections 12.4.1 and 12.4.2); this call waits
-                // for it.
-                if let Some((jobs, authority)) = jobs {
-                    return answer_jobs::run(answer_jobs::Caller {
-                        jobs,
-                        authority,
-                        reader,
-                        kernel,
-                        request: args.request,
-                        options: args.job,
-                        reply_reserve: reserve,
-                        include_status,
-                        deadline,
-                        handle,
-                        sink,
-                    });
-                }
-                // Custody is dropped after delivery until the service job
-                // table keeps it (change log entry 21); the reply keeps the
-                // decision log digest.
-                kernel
-                    .answer_with(
-                        args.request,
-                        airk_kernel::arbiter::AnswerEnv {
-                            deadline,
-                            require_live: &|| {
-                                if let Some(context) = &reader.read_attempt {
-                                    context.require_live()?;
-                                }
-                                Ok(())
-                            },
-                            reader: &|tool, args, revision| {
-                                handle.block_on(reader.workbench_read(tool, args, revision))
-                            },
-                            clock: &std::time::Instant::now,
-                            progress: &|item| sink(answer_progress(item)),
-                        },
-                    )
-                    .map(|outcome| answer_jobs::Answered {
-                        response: outcome.response,
-                        delivery: None,
-                    })
-            },
-        );
-        match &reporter {
-            Some(reporter) => reporter.while_running(answered).await,
-            None => answered.await,
         }
     }
 

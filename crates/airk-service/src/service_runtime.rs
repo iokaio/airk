@@ -18,7 +18,6 @@ use tokio::{
 mod agent_hooks;
 mod agent_plane;
 mod agents;
-mod answer_jobs;
 mod arbiter;
 mod browser_workbench;
 #[cfg(all(feature = "local-inference", feature = "test-support"))]
@@ -117,10 +116,6 @@ struct State {
     admin: Arc<airk_https::admin_plane::AdminPlane>,
     /// U105/U106(d): open agent selection leases, in memory.
     agents: Mutex<agent_plane::AgentPlane>,
-    /// The Answer job table (final plan section 12.4.1), in memory. The
-    /// project owners that run in this service find it by control root
-    /// (`answer_jobs::for_control`) for as long as this state holds it.
-    _answer_jobs: Arc<answer_jobs::ServiceAnswerJobs>,
     /// Client hook sessions (`agent_hooks`): working state in memory, supplied facts also in a file.
     agent_hooks: Mutex<agent_hooks::Hooks>,
     workbench_reads: crate::workbench_records::reads::Owner,
@@ -509,13 +504,8 @@ async fn connection(
     let mut delivery_context = if request.protocol == PROTOCOL_VERSION && instance_matches {
         match &request.method {
             ControlMethod::ToolsCall {
-                tool,
-                arguments,
-                read_attempt,
-                ..
-            } => match tools_call::read_context(tool, *read_attempt)
-                .and_then(|context| tools_call::admit_context(tool, arguments, context))
-            {
+                tool, read_attempt, ..
+            } => match tools_call::read_context(tool, *read_attempt) {
                 Ok(context) => Some(
                     context.with_delivery_guard_factory(arbiter::policy_delivery::factory(&state)),
                 ),
@@ -534,10 +524,6 @@ async fn connection(
     } else {
         None
     };
-    let answer_delivery = matches!(&request.method,ControlMethod::ToolsCall {tool,..} if airk_core::tool_names::operation(tool)=="answer");
-    if answer_delivery && let Some(context) = &delivery_context {
-        source_delivery::retain_epoch(&state, context)?;
-    }
     let admin_delivery = match &request.method {
         ControlMethod::AdminNativeCall {
             session,
@@ -791,12 +777,6 @@ async fn connection(
             }
         }
     };
-    if answer_delivery
-        && let (Some(context), ControlResponse::ToolResult { result }) =
-            (&delivery_context, &response)
-    {
-        context.retain_delivery_for(result)?;
-    }
     if matches!(response, ControlResponse::AdminNativeChunk { .. })
         && let Some((session, id)) = admin_delivery
     {
@@ -1038,16 +1018,8 @@ fn canonical_control(
                     },
                     Err(error) => arbiter::failure(error),
                 },
-                None => match workbench_scoring::ordinary_application(
-                    &state,
-                    worker,
-                    authority,
-                    publication,
-                ) {
-                    Ok(application) => ControlResponse::ArbiterApplication {
-                        application: Box::new(application),
-                    },
-                    Err(error) => arbiter::failure(error),
+                None => ControlResponse::Failure {
+                    code: "scoring_profile_retired".into(),
                 },
             },
             ControlMethod::ArbiterFocusApplication {
@@ -1831,9 +1803,6 @@ async fn serve_owned(
         instance,
         log.clone(),
     )?;
-    // The Answer job table exists before any project owner can ask for it.
-    let answer_jobs = answer_jobs::ServiceAnswerJobs::start()?;
-    answer_jobs::install(&root.canonicalize()?, &answer_jobs);
     let supervisor = airk_supervisor::project_supervisor::Supervisor::start(
         root.canonicalize()?,
         instance,
@@ -1842,8 +1811,7 @@ async fn serve_owned(
         sources.telemetry_complete.clone(),
         log.clone(),
         _ownership.clone(),
-        airk_supervisor::runtime_metadata::project_worker_hooks()
-            .with_answer_jobs(answer_jobs::for_control),
+        airk_supervisor::runtime_metadata::project_worker_hooks(),
     )?;
     let mut legacy_connections = false;
     let catalog_gate = match airk_store::service::registry::ServiceRegistry::open(root, instance) {
@@ -2026,7 +1994,6 @@ async fn serve_owned(
         record_transfer_reviews: record_transfer::Reviews::default(),
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         recording: std::sync::OnceLock::new(),
-        _answer_jobs: answer_jobs,
     });
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let _recording = recording::Recording::start(&state).ok();
@@ -2216,11 +2183,6 @@ pub use airk_installer::control_client::{
 #[cfg(test)]
 mod registry_retry_tests;
 
-#[cfg(all(test, feature = "local-inference", feature = "test-support"))]
-mod evaluation_fixture_tests;
-
-#[cfg(all(test, feature = "local-inference", feature = "test-support"))]
-mod public_arbiter_journey_tests;
 #[cfg(test)]
 mod response_delivery_tests;
 #[cfg(test)]

@@ -229,10 +229,6 @@ pub fn validate_native_arguments(
         }};
     }
     match name {
-        "answer" => {
-            let args = typed!(crate::AnswerArgs);
-            args.request.validate()?;
-        }
         "search" => {
             let args = typed!(crate::SearchArgs);
             args.node.validate()?;

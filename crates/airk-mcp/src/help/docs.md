@@ -66,12 +66,10 @@ The reply gives indexed text, the original location and the indexed revision. Fo
 Run airk read-document PATH --page 2 --output json for a complete PDF page reply, or airk read-document PATH --sheet Payments --range A2:B4. Use --document-index to narrow the admitted scope, --phrase for a match within the document and --continuation to resume.
 
 ## old-tools-gone
-title: What happened to gather_context, search_passages and the other old tools?
-words: gather_context, search_passages, find_definition, find_identifier_occurrences, read_indexed_range, outline_file, list_indexed_files, removed tools, unknown tool, old tools
+title: What happened to the earlier MCP search tools?
+words: search_passages, find_definition, find_identifier_occurrences, read_indexed_range, outline_file, list_indexed_files, removed tools, unknown tool, old tools
 
-Since 28 November 2026 these seven are no longer MCP tools: gather_context, search_passages, find_definition, find_identifier_occurrences, read_indexed_range, outline_file and list_indexed_files. An agent that calls one is refused as an unknown tool; there is no replacement notice. Agents use find_code and related_code instead.
-
-The operations still exist for people, in the CLI, Explorer, Workbench and Admin, and stay in the native catalog for airk tools call. Terminal commands that do the same jobs:
+Agents use find_code to locate a declaration or a phrase and related_code to find nearby evidence. Both use the scope granted to the connection. For indexed passages or cited line ranges, use the Search and evidence views or the terminal commands below.
 - airk search: search indexed evidence
 - airk symbol: find definitions by exact name
 - airk refs: find textual uses of an identifier
@@ -1440,9 +1438,9 @@ words: local scoring, Qwen, improve ranking, scoring download
 
 ### Enable local scoring
 
-Local scoring is optional. Workbench starts with ordinary search. A fresh install leaves scoring off and does not download Qwen3-Reranker-0.6B. Search and Screen context have independent settings. Use the owner terminal or VS Code to turn either setting on.
+A fresh install starts with ordinary search. Opt in to download Qwen3-Reranker-0.6B and enable Search or Screen context scoring independently.
 
-In the terminal, run `airk scoring on` for Search or add `--screen-context` for Screen context. In VS Code, open Management and select Local Scoring. Review the exact download size and the detected adapter. Local scoring may use your GPU. Choose Download to start or Cancel to leave scoring off.
+Run `airk scoring on` for Search or add `--screen-context` for Screen context. In VS Code, open Management > Local Scoring. Review the exact download size and adapter. Scoring can use your GPU. Choose Download or Cancel.
 
 ### Inspect local scoring status
 

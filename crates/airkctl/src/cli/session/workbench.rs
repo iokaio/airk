@@ -300,7 +300,7 @@ mod tests {
             "workbench".into(),
             "--help".into()
         ]));
-        for action in ["open", "agent", "send"] {
+        for action in ["owner-stdio", "child-mcp", "agent", "send"] {
             assert!(crate::cli::session::refused_command(&[
                 "workbench".into(),
                 action.into()

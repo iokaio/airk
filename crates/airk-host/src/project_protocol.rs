@@ -210,41 +210,22 @@ pub struct Query {
     pub native: Option<airk_mcp::local::NativeRead>,
     #[serde(default)]
     pub status_receipt: airk_mcp::response::StatusReceipt,
-    /// Native combined-owner reservation; never a public Answer argument.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "partition_present"
-    )]
-    pub context_partition: Option<airk_core::combined_context::PartitionAllowance>,
-    /// Native combined Answer /3 member allowance, appended after
-    /// `context_partition`; never a public Answer argument.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "answer_partition_present"
-    )]
-    pub answer_partition: Option<airk_core::native_loop::PartitionAllowanceV3>,
-}
-
-fn partition_present<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<airk_core::combined_context::PartitionAllowance>, D::Error> {
-    let allowance = airk_core::combined_context::PartitionAllowance::deserialize(deserializer)?;
-    allowance.validate().map_err(serde::de::Error::custom)?;
-    Ok(Some(allowance))
-}
-
-fn answer_partition_present<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<airk_core::native_loop::PartitionAllowanceV3>, D::Error> {
-    let allowance = airk_core::native_loop::PartitionAllowanceV3::deserialize(deserializer)?;
-    allowance.validate().map_err(serde::de::Error::custom)?;
-    Ok(Some(allowance))
 }
 
 #[cfg(test)]
-mod combined_context_tests;
+#[test]
+fn query_preserves_ordinary_bytes_and_refuses_retired_allocations() -> serde_json::Result<()> {
+    let ordinary = r#"{"frontend":null,"tool":"airk_status","arguments":{},"native":null,"status_receipt":{}}"#;
+    let query: Query = serde_json::from_str(ordinary)?;
+    assert_eq!(serde_json::to_string(&query)?, ordinary);
+    for field in ["context_partition", "answer_partition"] {
+        let mut request: serde_json::Value = serde_json::from_str(ordinary)?;
+        request[field] = serde_json::json!({});
+        let result = serde_json::from_value::<Query>(request);
+        assert!(matches!(result, Err(error) if error.to_string().contains("unknown field")));
+    }
+    Ok(())
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

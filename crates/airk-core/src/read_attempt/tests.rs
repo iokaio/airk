@@ -56,24 +56,16 @@ fn document_attempt_budget_is_five_seconds() {
 }
 
 #[test]
-fn answer_attempts_run_to_their_own_ceiling_and_other_tools_keep_125_seconds() -> Result<()> {
-    assert_eq!(MAX_READ_BUDGET, Duration::from_millis(125_000));
-    assert_eq!(MAX_ANSWER_DEADLINE, Duration::from_millis(600_000));
-    assert_eq!(MAX_ANSWER_READ_BUDGET, Duration::from_millis(605_000));
-    assert_eq!(MAX_ANSWER_ARBITER_REMAINING_MS, 600_000);
-    for tool in ["airk_answer", "answer"] {
-        assert!(is_answer_tool(tool));
-        assert_eq!(read_budget_for_tool(tool), Duration::from_millis(605_000));
-    }
+fn ordinary_attempts_cannot_exceed_the_general_read_ceiling() -> Result<()> {
     for tool in [
         "airk_search",
         "search",
         "airk_read_file",
-        "airk_answers",
+        "airk_answer",
+        "gather_context",
         "",
     ] {
-        assert!(!is_answer_tool(tool));
-        assert_eq!(read_budget_for_tool(tool), Duration::from_millis(125_000));
+        assert_eq!(read_budget_for_tool(tool), Duration::from_secs(125));
     }
     let at = |remaining_ns: u64| ReadAttemptBudget {
         schema: 1,
@@ -85,7 +77,6 @@ fn answer_attempts_run_to_their_own_ceiling_and_other_tools_keep_125_seconds() -
     };
     let clock = ReadClock::UnixMonotonic;
     let search = 125_000_000_000;
-    let answer = 605_000_000_000;
     assert_eq!(
         at(search).remaining_for_tool("airk_search", clock, 1_000)?,
         Duration::from_nanos(search)
@@ -96,20 +87,9 @@ fn answer_attempts_run_to_their_own_ceiling_and_other_tools_keep_125_seconds() -
             .is_err()
     );
     assert_eq!(
-        at(answer).remaining_for_tool("airk_answer", clock, 1_000)?,
-        Duration::from_nanos(answer)
+        at(search).remaining_at(clock, 1_000)?,
+        Duration::from_nanos(search)
     );
-    assert!(
-        at(answer + 1)
-            .remaining_for_tool("airk_answer", clock, 1_000)
-            .is_err()
-    );
-    // A read nested in an Answer carries the Answer's attempt; its own
-    // operation limit applies after this.
-    assert_eq!(
-        at(answer).remaining_at(clock, 1_000)?,
-        Duration::from_nanos(answer)
-    );
-    assert!(at(answer + 1).remaining_at(clock, 1_000).is_err());
+    assert!(at(search + 1).remaining_at(clock, 1_000).is_err());
     Ok(())
 }

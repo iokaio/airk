@@ -130,18 +130,6 @@ pub struct Hooks {
         airk_core::service::ProjectBinding,
     )
         -> Result<Option<airk_core::rebuild::RebuildObservation>>,
-    /// The service's Answer job table, for an owner that runs in the service
-    /// (final plan section 12.4.1). `None` keeps Answer on its direct path.
-    pub(crate) answer_jobs: AnswerJobsLookup,
-}
-/// By control root, as every other service function here is found.
-pub type AnswerJobsLookup = fn(&Path) -> Option<Arc<dyn airk_mcp::answer_jobs::AnswerJobs>>;
-impl Hooks {
-    /// The service composition root supplies its Answer job table.
-    pub fn with_answer_jobs(mut self, lookup: AnswerJobsLookup) -> Self {
-        self.answer_jobs = lookup;
-        self
-    }
 }
 type ArbiterControllerFactory =
     fn(&Path) -> Result<Option<Arc<dyn airk_kernel::arbiter::NativeController>>>;
@@ -274,12 +262,7 @@ fn observe_maintenance(
 fn query_read_context(
     tool: &str,
     attempt: Option<airk_core::read_attempt::ReadAttemptBudget>,
-    partition: Option<&airk_core::combined_context::PartitionAllowance>,
-    answer_partition: Option<&airk_core::native_loop::PartitionAllowanceV3>,
 ) -> Result<Option<airk_mcp::read_attempt::ReadAttemptContext>> {
-    // The wire may carry an Answer's attempt into a nested read; every tool
-    // other than Answer (and a native read, with no tool) is narrowed to its
-    // own 125 s, so only Answer runs past it.
     let ceiling = airk_core::read_attempt::read_budget_for_tool(tool);
     attempt
         .map(|attempt| {
@@ -293,12 +276,6 @@ fn query_read_context(
                     context
                 }
             })
-        })
-        .transpose()?
-        .map(|context| match (partition, answer_partition) {
-            (Some(partition), _) => context.with_context_partition(partition.clone()),
-            (None, Some(partition)) => context.with_answer_partition(partition.clone()),
-            (None, None) => Ok(context),
         })
         .transpose()
 }
@@ -353,17 +330,6 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
             && let Some(owner) = (state.hooks.arbiter_controller)(&state.control)? {
             tools = tools.native_arbiter_session(state.identity,authority,owner).await?;
         }
-        // The table comes only with this session's job authority: each job's
-        // own kernel is fenced with the selection or open read this session
-        // redeemed and its lease, not with this session.
-        if let Some(jobs) = (state.hooks.answer_jobs)(&state.control) {
-            tools.set_answer_jobs(jobs, Arc::new(scopes::SessionJobAuthority {
-                scopes: state.scopes.clone(),
-                reference: grant.scope,
-                closed: session_closed.clone(),
-                execution: state.execution.clone(),
-            }));
-        }
         if let Some(scope) = grant.scope {
             state.scopes.lock().map_err(|_| anyhow::anyhow!("scope policy unavailable"))?
                 .attach(scope, session, tools.scoped_read_revocation_handle())?;
@@ -394,7 +360,7 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
                 "invalid tool name"
             );
             admin::validate_request(purpose, &request)?;
-            admin::validate_context_partition(&request, grant.scope)?;
+            admin::validate_native_allocations(&request, grant.scope)?;
             state.storage.check()?;
             {
                 let scopes=state.scopes.lock().map_err(|_| anyhow::anyhow!("scope policy unavailable"))?;
@@ -410,12 +376,9 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
             let read_context = query_read_context(
                 &request.tool,
                 wire_attempt,
-                request.context_partition.as_ref(),
-                request.answer_partition.as_ref(),
             )?;
-            // Accepted blocking work keeps the existing hard reap boundary (125 s,
-            // or Answer's 605 s); a shorter caller deadline must not kill this
-            // shared worker early.
+            // A shorter caller deadline cannot terminate a shared worker
+            // before the accepted operation reaches its own reap boundary.
             let query_deadline = received + airk_core::read_attempt::read_budget_for_tool(&request.tool);
             let admission_deadline = (received + Duration::from_secs(2))
                 .min(tokio::time::Instant::from_std(authorized_until))
@@ -463,8 +426,6 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
                 if state.execution.is_some()
                     && purpose == SessionPurpose::Evidence
                     && request.native.is_none()
-                    && request.context_partition.is_none()
-                    && request.answer_partition.is_none()
                     && airk_core::tool_names::operation(&request.tool) == "search"
                     && let (Some(wire), Some(scope)) = (wire_attempt, grant.scope)
                     && let Some(origin) = airk_host::read_attempt::claim_lexical_repair(
@@ -2083,7 +2044,7 @@ pub(crate) async fn serve(
                 }
                 if jobs.is_finished(){break;}
                 // A service-owned Answer job may run on after its caller's connection closed.
-                if busy.load(Ordering::Acquire)||maintenance_waiting.load(Ordering::Acquire)||state.tools.answer_jobs_in_flight()>0{idle=Instant::now();}
+                if busy.load(Ordering::Acquire)||maintenance_waiting.load(Ordering::Acquire){idle=Instant::now();}
                 if connections.is_empty()&&idle.elapsed()>Duration::from_secs(15){break;}
                 // A generation has a bounded lifetime; replacement requires fresh brokerage.
                 if state.broker.lock().map_err(|_|anyhow::anyhow!("query policy unavailable"))?.status(Instant::now()).draining_projects>0 {break;}

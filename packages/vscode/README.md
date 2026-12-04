@@ -48,13 +48,13 @@ The phase 3 service source adds an opt-in failure link and shadow trace for witn
 
 Editor management reaches the native Admin owner through its verified `airk session`; credentials stay native-held. Browser Admin retains its single-use sign-in and anti-forgery protections over loopback HTTP. Original request/recovery identities survive uncertain results within their owning live session; a disconnect or ended session does not authorize automatic replay. Complete native results remain available alongside structured views.
 
-Arbiter contextual answers are optional, off by default and require explicit immutable-index enrollment plus a verified supported profile. Actual readiness, refusals and gaps remain visible. This source candidate does not establish independent model/task/device qualification, installed-editor acceptance or publication. See the [current plan](https://github.com/iokaio/airk/blob/main/docs/arbiter/final-plan.md) and [execution ledger](https://github.com/iokaio/airk/blob/main/docs/simplify/one-process-ledger.md). Version 1.9.0 remains reserved for final delivery after its gates pass; the [earlier 1.9.0 record](https://github.com/iokaio/airk/blob/main/docs/releases/release-1.9.0.md), packages and screenshots retain their historical identities.
+Workbench Search and Screen context offer optional local scoring with Qwen3-Reranker-0.6B. Open Management › Local Scoring to see availability and opt in. [Workbench decisions](https://github.com/iokaio/airk/blob/main/docs/Workbench-v2/decisions.md)
 
 ## Meet AIRK Workbench
 
 Workbench is a compact evidence workspace in VS Code’s secondary sidebar. Ask about a named symbol, for example “I want to know about struct Owner.”, or use a slash command or evidence recipe. Inspect the retrieved evidence and open the original source. Copy cited results as Markdown or JSON, export a session, and return to recent investigations.
 
-A small toolbar holds history, settings and new-session controls. The **+** menu offers scope, recipes and tool forms when you need them, keeping the transcript available for results. Proposed plans remain editable and require an explicit run action. Ordinary supported intent parsing uses a fixed local classifier, and semantic retrieval uses local embeddings. The separate optional Arbiter path gathers cited contextual answers only under explicit configuration and index enrollment; unavailable or unsupported choices refuse honestly.
+A small toolbar holds history, settings and new-session controls. The **+** menu offers scope, recipes and tool forms when you need them, keeping the transcript available for results. Proposed plans remain editable and require an explicit run action. Ordinary supported intent parsing uses a fixed local classifier, and semantic retrieval uses local embeddings.
 
 ![AIRK Workbench 1.8.7 showing cited code and document evidence](https://raw.githubusercontent.com/iokaio/airk/main/docs/workbench/images/workbench-1.8.7-results.png)
 

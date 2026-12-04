@@ -37,7 +37,6 @@ use std::{
 };
 
 mod agent;
-mod answer;
 mod cursor;
 mod document;
 mod member_runner;
@@ -55,7 +54,6 @@ const DELIVERY_OBSERVATION_RESERVE: usize = 1024;
 enum ReplyBudget {
     Read,
     Plan { max_bytes: usize },
-    Context { max_bytes: usize },
 }
 impl ReplyBudget {
     fn body_bytes(self) -> Result<usize> {
@@ -68,14 +66,6 @@ impl ReplyBudget {
                     "invalid plan output budget"
                 );
                 Ok(max_bytes)
-            }
-            Self::Context { max_bytes } => {
-                ensure!(
-                    (1024..=524288).contains(&max_bytes),
-                    "invalid context output budget"
-                );
-                // Answer alone: its 131,072-byte reply frame.
-                Ok(max_bytes.min(airk_core::arbiter::answer_loop::MAX_ANSWER_RESPONSE_BYTES))
             }
         }
     }
@@ -988,7 +978,6 @@ impl<S: Session> Backend<S> {
     ) -> Result<Value> {
         let (context_bindings, context) = delivery_context;
         if let Some(context) = context {
-            answer::retain_context_wrapper(context, &result)?;
             context.retain_delivery_for(&result)?;
         }
         ensure!(
@@ -1028,9 +1017,6 @@ impl<S: Session> Backend<S> {
         let mut result = native_envelope(body);
         if was_error || result_failed(&result) {
             result["isError"] = true.into();
-        }
-        if let Some(context) = context {
-            answer::retain_context_wrapper(context, &result)?;
         }
         check_public_reply_budget(&result, budget)?;
         Ok(result)
@@ -1862,11 +1848,6 @@ impl<S: Session> Backend<S> {
         before: Snapshot<S::Authority, S::Child>,
         admission: ReadAdmission,
     ) -> Result<Value> {
-        if tool == "airk_answer" {
-            return self
-                .execute_answer(args, selected, before, admission.context)
-                .await;
-        }
         if tool == airk_core::agent_assist::document::NATIVE_TOOL {
             return self
                 .execute_document(args, selected, before, &admission.context)
@@ -2661,7 +2642,6 @@ impl<S: Session> Backend<S> {
             } else {
                 format!("airk_{tool}")
             };
-            let context = airk_mcp::read_attempt::admit_tool_context(&native, &args, context);
             if native == "airk_query_scope"
                 && !internal_allowed
                 && [

@@ -732,19 +732,6 @@ impl ConnectionFence {
             active.deadline = active.deadline.min(deadline);
         }
     }
-    /// Widen the active request's IO deadline to an Answer stream's bound,
-    /// never past its own context's deadline (OutputBody::widen_for_answer).
-    fn widen_output_deadline(&self, deadline: Instant) {
-        if let Some(active) = self
-            .requests
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .active
-            .as_mut()
-        {
-            active.deadline = active.deadline.max(deadline.min(active.context.deadline()));
-        }
-    }
     fn complete_flush(&self) {
         let mut state = self.requests.lock().unwrap_or_else(|e| e.into_inner());
         if state
@@ -1180,10 +1167,6 @@ pub struct OutputBody {
     context: ReadAttemptContext,
     done: bool,
     delivery: Option<ConnectionFence>,
-    /// When the stream began, for the Answer bound below.
-    started: tokio::time::Instant,
-    /// Whether the bound has been widened for an Answer call.
-    answer_bound: bool,
 }
 impl OutputBody {
     fn new(
@@ -1192,14 +1175,10 @@ impl OutputBody {
         remaining: usize,
         context: ReadAttemptContext,
     ) -> Self {
-        // Every response starts with the 120 s stream bound. The tool is often
-        // not yet known here (rmcp returns the event-stream head before the
-        // call runs), so poll_frame widens it once the call is marked an
-        // Answer (nswer_bound).
         let started = tokio::time::Instant::now();
         let deadline = tokio::time::Instant::from_std(context.deadline())
             .min(started + Duration::from_secs(STREAM_SECONDS));
-        let mut body = Self {
+        Self {
             inner,
             budget,
             remaining,
@@ -1207,27 +1186,6 @@ impl OutputBody {
             context,
             done: false,
             delivery: None,
-            started,
-            answer_bound: false,
-        };
-        body.widen_for_answer();
-        body
-    }
-    /// An Answer call's stream (progress, then its result) runs to Answer's
-    /// own ceiling, within the request context's deadline; the connection's
-    /// IO deadline is widened to match. Every other response keeps 120 s.
-    fn widen_for_answer(&mut self) {
-        if self.answer_bound || !self.context.is_answer_call() {
-            return;
-        }
-        self.answer_bound = true;
-        let deadline = tokio::time::Instant::from_std(self.context.deadline())
-            .min(self.started + airk_core::read_attempt::MAX_ANSWER_READ_BUDGET);
-        if deadline > self.deadline.deadline() {
-            self.deadline.as_mut().reset(deadline);
-            if let Some(delivery) = &self.delivery {
-                delivery.widen_output_deadline(deadline.into_std());
-            }
         }
     }
     fn with_delivery(mut self, delivery: ConnectionFence) -> Self {
@@ -1260,7 +1218,6 @@ impl Body for OutputBody {
         if self.done {
             return Poll::Ready(None);
         }
-        self.widen_for_answer();
         if self.context.cancellation().is_cancelled() || self.deadline.as_mut().poll(cx).is_ready()
         {
             return self.fail();

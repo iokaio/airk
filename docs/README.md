@@ -20,7 +20,7 @@ The [failure-link decision](../crates/airk-core/src/agent_assist/CONTRACT.md#dec
 
 Start with [native installation](service-installation.md), [CLI-only onboarding](agent-integration.md#standalone-onboarding-without-vs-code), the generated [CLI reference](cli-reference.md), [agent setup](agent-integration.md), [Admin pages](admin-pages.md) and [process ownership](process-model.md). AIRK Service works without VS Code; the extension is a separate client. Verified portable setup and same-request recovery use `airk service setup --portable --program` and `service setup --resume`. Product Help and the static Help site consume the same generated native/UI catalog.
 
-Optional Arbiter source follows the [approved final execution plan](arbiter/final-plan.md) and retained [P10 boundaries](split/codex-plan.md): off by default, explicit immutable-index enrollment, supported verified profiles and in-process native ownership. The [earlier concept](arbiter/concept.md) is historical design, including its superseded sidecar proposal. Use `airk arbiter status` and the actual generated schemas for current controls; implemented model paths do not establish independent task/device/platform qualification. The [Arbiter operator guide](arbiter/user-guide.md) explains the approved Focus/Context stages, model roles, requirements and recovery.
+Workbench Search and Screen context can use the opt-in Qwen3-Reranker-0.6B scorer. Use `airk scoring status` for current availability and see the [scoring contract](Workbench-v2/scoring-contract.md). The legacy Arbiter, Focus and Answer plans remain as historical records under [decision 72](Workbench-v2/decisions.md).
 
 **Agent access (U110, 15 November 2026).** Coding agents connect to `http://127.0.0.1:<port>/mcp` with no token: the endpoint strips and ignores `Authorization` and keeps its Host, `Origin` and admin-cookie checks. Since local trust plan C (23 November 2026) loopback is plain HTTP, with no AIRK CA or certificate trust step ([local HTTP API](local-http-api.md)); any local process that can reach 127.0.0.1 can read every index. `airk agents connect` and the Explorer/Admin snippets write only the URL and `X-AIRK-Response-Mode`. Each read names its scope (`index_ids`, `index_set_ids` or `workspace`); `list_scopes` (formerly `list_indexes`) lists indexes, index sets and the workspace defaults that Explorer windows store (`airk scope default|defaults`). The current native source also provides `airk --output json agents manual --client codex --project "<absolute project folder>"` for the exact target path, format and complete text; use `claude` or `vscode` for those clients. Merge the entry without replacing unrelated settings and regenerate it after a port change. Automatic editing keeps the existing whole-file and recovery safety policy; a refusal still leaves manual setup available. See [agent setup](agent-integration.md) and [MCP tools](mcp.md). Statements below about agent credentials, credential helpers, open connections and agent choice are dated history.
 
@@ -121,7 +121,7 @@ See [process ownership](process-model.md),
 [agent setup](agent-integration.md#reconnecting-after-a-replacement) and
 [installation](service-installation.md#replacing-an-installation-through-190).
 
-**Future concept, not current behavior:** [AIRK Arbiter](arbiter/concept.md)
+**Historical concept:** [AIRK Arbiter](arbiter/concept.md)
 is a 10 November 2026 technical plan for an opt-in GPU decision tier. Nothing
 in it is implemented. Its proposed sidecar process is not part of the current
 process model.
@@ -379,7 +379,7 @@ Workbench v2 tracks limitations and workarounds for its browser, editor and cons
 The [Store test removal audit](Workbench-v2/store-test-removals.md) traces predecessor fixture assertions to plain-index coverage and records the retired formats.
 
 - [Arbiter research credits, data rights and shipped notices](arbiter/README.md)
-- [Current Arbiter final implementation plan](arbiter/final-plan.md)
+- [Historical Arbiter implementation plan](arbiter/final-plan.md)
 - [Arbiter plan: does Answer help an agent do software work?](arbiter/final-plan-fp16.md)
 - [Answer evaluation reports: each series of changes and tests](arbiter/answer-evaluation/README.md)
 - [Current execution ledger and identified candidate artifacts](simplify/one-process-ledger.md)

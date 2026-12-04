@@ -39,7 +39,7 @@ import sys
 INTERIM_SELECTOR = ("__airk_role", "setup-interim")
 
 TOOLS = {"airk_" + name for name in (
-    "answer", "capabilities", "changes", "code_facts", "context", "document_facts", "file_info", "help", "imports",
+    "capabilities", "changes", "code_facts", "context", "document_facts", "file_info", "help", "imports",
     "list_files", "outline", "parse", "query_scope", "read_file", "references", "relationships", "search", "status", "diagnostics", "symbols")}
 # The one mapping between native and public MCP tool names (completion plan decision 12, 26 November
 # 2026), read from the Rust-emitted table through the evaluation harness module.
@@ -214,8 +214,8 @@ def owned_client_fixture():
     else:
         temporary.cleanup()
 
-# Plan/context gathering can already have partial work; never replay that finite execution here.
-RETRYABLE_TOOLS = TOOLS - {"airk_parse", "airk_answer"}
+# Parse can already have partial work; never replay that finite execution here.
+RETRYABLE_TOOLS = TOOLS - {"airk_parse"}
 
 # The public MCP catalog is distinct from the native CLI's compatible aliases.
 MCP_TOOLS = {tool_names.public(name) for name in TOOLS} | {
@@ -337,122 +337,6 @@ def assert_frozen_query_scope(value, selection, observation):
     # policy, fingerprint and future provenance fields cannot disappear or change.
     assert value.get("scope_observation") == observation, value
     assert isinstance(value.get("reason"), str) and value["reason"], value
-
-def current_answer_arguments(question, fixture_path=None):
-    """Consume the Rust-emitted public request; never manufacture a native DTO.
-
-    The current matched pair must refuse an older/missing fixture before any
-    finite Answer submission. Only the fixture question/display preference vary.
-    """
-    path = fixture_path or Path(__file__).parents[1] / "fixtures/split/arbiter/public_answer_cases.json"
-    document = json.loads(Path(path).read_text(encoding="utf-8"))
-    cases = [case for case in document["examples"]
-             if case.get("accepted") is True and case.get("name") == "complete_native_request"]
-    assert len(cases) == 1, "Current Rust Answer request case is missing or ambiguous"
-    arguments = json.loads(json.dumps(cases[0]["arguments"]))
-    assert arguments.get("schema") == "airk.arbiter.context.request/3", "Current /3 Rust Answer request fixture is required"
-    arguments["question"] = question
-    arguments["response_mode"] = "full"
-    return arguments
-
-
-ANSWER_VALIDATOR_TEST = "retained_current_answer_pair_validates_full_transport_results"
-# The owners the Rust validator compiles in (combined_reads.rs `compiled_sources`).
-ANSWER_VALIDATOR_SOURCES = (
-    "crates/airk-cli/tests/combined_reads.rs", "crates/airk-cli/tests/common/parity/context.rs",
-    "crates/airk-cli/tests/common/parity/strict.rs", "crates/airk-core/src/arbiter/answer_loop.rs",
-    "crates/airk-core/src/combined_context.rs", "crates/airk-core/src/combined_context/answer.rs",
-    "crates/airk-core/src/context_records.rs", "crates/airk-kernel/src/arbiter.rs",
-    "crates/airk-mcp/src/lib.rs", "fixtures/split/arbiter/answer_loop_cases.json",
-)
-ANSWER_VALIDATOR_SCOPE = "validated-normalized-full-answer-v3"
-
-
-def validate_answer_pair(fixture, label, arguments, left, right, protocol=None):
-    """Only the identified prebuilt Rust owner validates full retained packets."""
-    answer_packet(left); answer_packet(right)
-    executable = Path(fixture.answer_validator).resolve(strict=True)
-    repository = Path(__file__).parents[1]
-    sources = {name: file_sha256(repository / name) for name in ANSWER_VALIDATOR_SOURCES}
-    binary = file_sha256(executable)
-    capture = fixture.owner / ("answer-pair-" + uuid.uuid4().hex + ".json")
-    value = {"arguments": arguments, "left": left, "right": right}
-    if protocol is not None:
-        value["right_mcp_protocol"] = protocol
-    with capture.open("x", encoding="utf-8") as output:
-        json.dump(value, output, ensure_ascii=False)
-    input_hash = file_sha256(capture)
-    environment = {**fixture.environment, "AIRK_CONTEXT_PARITY_CAPTURE": str(capture)}
-    result = subprocess.run([str(executable), "--exact", ANSWER_VALIDATOR_TEST, "--ignored", "--nocapture", "--test-threads=1"],
-                            cwd=repository, env=environment, capture_output=True, text=True, encoding="utf-8", timeout=30,
-                            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-    assert result.returncode == 0, f"Full Answer parity validator failed ({label}); original capture retained at {capture}: {result.stdout[-4096:]} {result.stderr[-4096:]}"
-    marker = "AIRK_CONTEXT_PARITY_VALIDATED "
-    receipts = [json.loads(line.split(marker, 1)[1]) for line in result.stdout.splitlines() if marker in line]
-    assert len(receipts) == 1, "Rust Answer validator did not emit exactly one proof"
-    proof = receipts[0]
-    assert proof.get("schema") == 1 and proof.get("full_envelopes_equal") is True, "Rust Answer validator proof incomplete"
-    assert proof.get("scope") == ANSWER_VALIDATOR_SCOPE, "Unexpected Answer qualification scope"
-    assert proof.get("compiled_sources") == sources, "Answer validator compiled source/fixture identities differ from current owners"
-    assert proof.get("input_sha256") == input_hash == file_sha256(capture), "Retained Answer input changed"
-    assert proof.get("validator_sha256") == binary == file_sha256(executable), "Answer validator image changed"
-    assert sources == {name: file_sha256(repository / name) for name in ANSWER_VALIDATOR_SOURCES}, "Answer validator source/fixture changed during observation"
-    proof["label"] = label
-    fixture.answer_comparisons.append(proof)
-    return proof
-
-
-def answer_packet(envelope):
-    """Retain the full canonical packet, including unknown future fields."""
-    assert envelope.get("isError") is not True, "Finite Answer returned a typed failure; it was not replayed"
-    packet = tool_value(envelope)
-    if "structuredContent" in envelope:
-        assert packet == envelope["structuredContent"], "Answer text/structured duplicates differ"
-    assert packet.get("schema") in ("airk.arbiter.context/3", "airk.combined-read/1"), "Unexpected current Answer packet"
-    if packet.get("schema") == "airk.combined-read/1":
-        assert (packet.get("context") or {}).get("schema") == "airk.combined-context/2", "Unexpected combined Answer summary"
-    return packet
-
-
-def assert_answer_budget_partial(envelope, calls):
-    """Observe the bounded single-index reply before the full Rust comparison."""
-    packet = answer_packet(envelope)
-    if packet["schema"] == "airk.combined-read/1":
-        members = packet["members"]
-        assert len(members) == 1, "Budget probe must address exactly one index"
-        packet = answer_packet(members[0]["result"])
-    assert packet["schema"] == "airk.arbiter.context/3", packet
-    assert packet["ticket"] is None, "A queued ticket does not prove budget exhaustion"
-    assert (packet["partial"] or {}).get("reason") == "budget", packet
-    assert packet["work"]["calls"] == calls, "Budget probe must exhaust its call allowance"
-
-
-def validate_answer_continuation_refusal(arguments, cli, mcp, protocol):
-    """Check a complete typed refusal before either requested member is read."""
-    indexes = sorted(arguments["index_ids"])
-    assert len(indexes) == 2 and indexes[0] != indexes[1], "Expected two distinct fixture indexes"
-    for envelope in (cli, mcp):
-        assert envelope.get("isError") is True, "Malformed Answer continuation was accepted"
-        body = tool_value(envelope)
-        if "structuredContent" in envelope:
-            assert body == envelope["structuredContent"], "Answer refusal copies differ"
-        error = body.get("error", {})
-        assert (error.get("code") == "invalid_native_arguments" and error.get("query_submitted") is False
-                and error.get("retryable") is False and error.get("query_replay_safe") is False), body
-        requested = body["requested_scope"]
-        assert requested["confirmed"] is False, requested
-        assert sorted(requested["selection"]["open_scope"]["index_ids"]) == indexes, requested
-        assert "read_scope" not in body, "A pre-submission refusal must not claim a confirmed read scope"
-    transport = http_transport()
-    left, right = transport.parity_envelope(cli), transport.parity_envelope(mcp)
-    assert protocol in (None, "2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"), protocol
-    if protocol not in (None, "2026-07-28"):
-        # The negotiated legacy SDK wire omits only this fixed discriminator.
-        assert "resultType" not in right
-        assert left.pop("resultType", "complete") == "complete"
-    assert left == right, "Complete CLI/MCP Answer continuation refusal differs"
-    return {"arguments": arguments, "protocol": protocol, "cli": cli, "json_api" if protocol is None else "mcp": mcp}
-
 
 def tool_value(envelope):
     assert isinstance(envelope, dict) and isinstance(envelope.get("content"), list), envelope
@@ -998,10 +882,6 @@ class Fixture:
         self.control = owner / "control"
         self.projects = {}
         self.scopes = {}
-        self.answer_validator = None
-        self.answer_comparisons = []
-        self.answer_references = {}
-        self.answer_continuation_refusal = None
         if type(preserve_pair_metadata) is not bool:
             raise ValueError("Original pair metadata requires explicit split fixture opt-in")
         if preserve_pair_metadata:
@@ -1276,20 +1156,6 @@ class Fixture:
     def tool(self, project, tool, arguments=None):
         return self.query(project, "tools", "call", tool, "--args",
                           json.dumps(arguments or {"response_mode": "full"}))
-
-    def answer_once(self, project, arguments):
-        """One exact finite execution. Failure/unknown outcome never permits replay.
-
-        On an HTTPS runtime the reference takes the open read path (U110), as MCP does."""
-        if getattr(self, "single_image", False):
-            argv = (*self.open_service(), "tools", "call", "airk_answer", *self.open_selector(project))
-        else:
-            argv = (*self.arguments(project), "tools", "call", "airk_answer")
-        result = self.run(*argv, "--args", json.dumps(arguments), check=False, timeout=90)
-        assert result.returncode in (0, 1), "Finite Answer client process failed"
-        envelope = json.loads(result.stdout)
-        assert result.returncode == 0, "Finite Answer was refused or failed; original outcome retained without retry"
-        return envelope
 
     def published_status(self, project, deadline=None):
         deadline = min(deadline if deadline is not None else float("inf"), time.monotonic() + 90)
@@ -1597,10 +1463,6 @@ class Fixture:
                 for envelope in (recovered, cli_recovered):
                     assert result_scope(envelope) == {"source": "named", "index_ids": [index_id]}, envelope
                     assert tool_value(envelope)["hits"], envelope
-            if self.cli is None and workbench and self.answer_validator is not None:
-                arguments, reference = self.answer_references[name]
-                result = network.api_read("gather_context", arguments)
-                validate_answer_pair(self, "CLI/HTTPS API", arguments, reference, result)
             return count
         finally:
             network.close(delete=lifecycle != "disconnect")
@@ -1710,48 +1572,6 @@ class Fixture:
             else:
                 assert_legacy_query_scope(query_scope)
             assert query_scope == self.tool(name, "airk_query_scope", {"view": "projects"}), query_scope
-        if workbench and self.answer_validator is not None:
-            arguments = current_answer_arguments("polaronlymarker")
-            with self.hold_publication(name):
-                reference = self.answer_once(name, arguments)
-                reply = operator_read("gather_context", arguments, 9)
-                protocol = None if api_read is not None else "2026-07-28" if lifecycle == "inline" else initialized["protocolVersion"]
-                channel = "HTTPS JSON API" if api_read is not None else "HTTPS MCP" if self.single_image else "stdio MCP"
-                validate_answer_pair(self, "CLI/" + channel, arguments, reference, reply, protocol)
-                self.answer_references[name] = (arguments, reference)
-                if self.single_image:
-                    bounded = current_answer_arguments("Where is `polar_fixture_0` defined and who calls it?")
-                    bounded["budget"].update(calls=1, candidates=1, fanout=1)
-                    reference_partial = self.answer_once(name, bounded)
-                    mcp_partial = operator_read("gather_context", bounded, 10)
-                    for envelope in (reference_partial, mcp_partial):
-                        assert_answer_budget_partial(envelope, bounded["budget"]["calls"])
-                    validate_answer_pair(self, "CLI/" + channel + " budget partial", bounded,
-                                         reference_partial, mcp_partial, protocol)
-
-                    # The named singleton uses the native parameter codec. Two named
-                    # indexes reach the combined owner's typed pre-member refusal.
-                    indexes = [self.scopes[index]["index_id"] for index in (name, "project-b")]
-                    assert len(set(indexes)) == 2, "Expected two distinct fixture indexes"
-                    invalid = {**arguments, "continuation":"not-a-sha256"}
-                    selector = [item for index in indexes for item in ("--index", index)]
-                    cli = self.run(*self.open_service(), "tools", "call", "airk_answer", *selector,
-                                   "--args", json.dumps(invalid), check=False, timeout=90)
-                    network_arguments = {**invalid, "index_ids":indexes}
-                    network_reply = None
-                    try:
-                        network_reply = operator_read("gather_context", network_arguments, 11)
-                    finally:
-                        # Retain the original observations even if decoding or parity
-                        # fails. The owner-private fixture survives a failed run.
-                        capture = self.owner / "answer-continuation-refusal.json"
-                        with capture.open("x", encoding="utf-8") as output:
-                            json.dump({"arguments":network_arguments, "protocol":protocol,
-                                       "cli":{"exit_code":cli.returncode, "stdout":cli.stdout, "stderr":cli.stderr},
-                                       "json_api" if api_read else "mcp":network_reply}, output, ensure_ascii=False)
-                    assert cli.returncode == 1, "CLI did not refuse the malformed Answer continuation"
-                    self.answer_continuation_refusal = validate_answer_continuation_refusal(
-                        network_arguments, json.loads(cli.stdout), network_reply, protocol)
         if workbench:
             # Keep learned review and finite conversational execution distinct.
             # Each execution is sent once, never replayed after uncertainty.
@@ -1848,20 +1668,6 @@ def airkctl_session_smoke(fixture):
         assert observation["executable_sha256"] == file_sha256(fixture.binary), "Session relayed another service image"
         if "service_instance" in hello:
             assert hello["service_instance"] == expected["instance"], hello
-        if fixture.answer_validator is not None:
-            arguments, reference = fixture.answer_references.get("project-a", (None, None))
-            if arguments is None:
-                arguments = current_answer_arguments("polaronlymarker")
-                reference = fixture.answer_once("project-a", arguments)
-            # The session supplies the owned service; the read names the
-            # fixture index on the open path, as the reference did (U110).
-            identifier = uuid.uuid4().hex
-            send(identifier, {"invoke": {"argv": ["tools", "call", "airk_answer", *fixture.open_selector("project-a"),
-                                                  "--args", json.dumps(arguments)],
-                                         "deadline_ms": arguments["budget"]["deadline_ms"]}})
-            outcome = reply(identifier)
-            assert outcome["status"] == "invoked" and outcome["exit_code"] == 0, "Finite I2 Answer failed/unknown; no replay permitted"
-            validate_answer_pair(fixture, "CLI/framed I2 Invoke", arguments, reference, json.loads(outcome["stdout"]))
         child.stdin.close()
         child.wait(timeout=30)
         errors = child.stderr.read()
@@ -2143,12 +1949,9 @@ def qualify_cold(runtime, *, preserve_pair_metadata=False):
             "cold_first_status": results}
 
 
-def qualify(runtime, files, model, answer_validator=None, *, preserve_pair_metadata=False):
+def qualify(runtime, files, model, *, preserve_pair_metadata=False):
     runtime = runtime_root(runtime)
     started = time.monotonic()
-    if answer_validator is not None:
-        current_answer_arguments("polaronlymarker")
-        assert Path(answer_validator).is_file(), "Prebuilt native Answer validator is missing"
     cold = (qualify_cold(runtime, preserve_pair_metadata=preserve_pair_metadata) if classify_runtime(runtime)["topology"] in ("single_image", "split_pair")
             and classify_runtime(runtime)["authority"] == "catalog" else {"cold_first_status": None})
     with owned_client_fixture() as temporary:
@@ -2171,7 +1974,6 @@ def qualify(runtime, files, model, answer_validator=None, *, preserve_pair_metad
                 path.write_text(text, encoding="utf-8")
                 original[path] = hashlib.sha256(path.read_bytes()).hexdigest()
         fixture = Fixture(runtime, owner, preserve_pair_metadata=preserve_pair_metadata)
-        fixture.answer_validator = answer_validator
         try:
             fixture.start()
             for name, root in zip(("project-a", "project-b"), roots):
@@ -2240,11 +2042,6 @@ def qualify(runtime, files, model, answer_validator=None, *, preserve_pair_metad
                       "cold_first_status": cold["cold_first_status"],
                       "mcp_lifecycles": mcp_lifecycles,
                       "airkctl_session": session,
-                      "answer_transports": {"executed": bool(fixture.answer_comparisons),
-                                            "scope": ANSWER_VALIDATOR_SCOPE if fixture.answer_comparisons else "not_executed",
-                                            "comparisons": fixture.answer_comparisons,
-                                            "malformed_continuation_refusal": fixture.answer_continuation_refusal,
-                                            "remaining": ["learned prompt/decision transport parity", "many/Open/Admin actual native integration selections"]},
                       # start() proved the installed service bytes equal the runtime's image.
                       "images": {"service_sha256": file_sha256(fixture.binary),
                                  "cli_sha256": file_sha256(fixture.cli) if fixture.cli is not None else None},
@@ -2311,7 +2108,6 @@ def main():
     parser.add_argument("--runtime-dir", type=Path, required=True)
     parser.add_argument("--files", type=int, default=16)
     parser.add_argument("--model", action="store_true")
-    parser.add_argument("--answer-validator", type=Path, help="Prebuilt current combined_reads integration test binary for full normalized Answer /3 transport parity; never invokes Cargo")
     parser.add_argument("--preserve-pair-metadata", action="store_true",
                         help="Stage the original verified split pair, including its original manifest and build receipt")
     parser.add_argument("--cold-clients-only", action="store_true", help="Fresh sequential and concurrent four-client HTTPS first-status checks")
@@ -2320,15 +2116,13 @@ def main():
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     if args.retained_agent_parity:
-        if not args.report or args.report.exists() or args.cold_clients_only or args.model or args.answer_validator:
+        if not args.report or args.report.exists() or args.cold_clients_only or args.model:
             parser.error("--retained-agent-parity requires a fresh private --report and no other qualification mode")
         result = retained_agent_parity(runtime_root(args.runtime_dir), args.retained_agent_parity)
         with args.report.open("x", encoding="utf-8") as output:
             json.dump(result, output, indent=2)
         print("Retained complete native agent parity inputs at", args.report)
         return
-    if args.cold_clients_only and args.answer_validator is not None:
-        parser.error("--answer-validator requires the full current client preflight")
     if not 1 <= args.files <= 2048:
         parser.error("files must be 1..2048")
     runtime = args.runtime_dir.resolve(strict=True)
@@ -2337,7 +2131,7 @@ def main():
     if args.cold_clients_only:
         report = qualify_cold(runtime, preserve_pair_metadata=args.preserve_pair_metadata)
     else:
-        report = qualify(runtime, args.files, args.model, args.answer_validator,
+        report = qualify(runtime, args.files, args.model,
                          preserve_pair_metadata=args.preserve_pair_metadata)
     if pair_manifest is not None:
         if file_sha256(pair_manifest) != original_manifest:

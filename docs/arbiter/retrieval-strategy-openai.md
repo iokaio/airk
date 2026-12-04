@@ -1292,7 +1292,7 @@ The gap references point to section 3. **G1** concerns inventory and exact looku
 
 ## 4. How one Gather Context request could work
 
-The calling agent supplies the task and an authorized source selection. The service returns evidence the agent can use to act. The proposed flow builds on the existing service-owned Answer job, kernel reads, split/plan/retrieve/follow-up stages and shared budgets. The design below would change which question drives a read and how its result reaches the caller. Public naming, new read operations and response-shape changes would need their normal contract decisions. [Answer job ownership](../../crates/airk-service/src/service_runtime/answer_jobs/CONTRACT.md) · [Kernel contract](../../crates/airk-kernel/src/arbiter/CONTRACT.md) · [Current retrieval recipes](../../crates/airk-kernel/src/arbiter/answer/retrieve.rs)
+The calling agent supplies the task and an authorized source selection. The service returns evidence the agent can use to act. The proposed flow builds on the existing service-owned Answer job, kernel reads, split/plan/retrieve/follow-up stages and shared budgets. The design below would change which question drives a read and how its result reaches the caller. Public naming, new read operations and response-shape changes would need their normal contract decisions. Answer job ownership (historical, see `crates/airk-service/src/service_runtime/answer_jobs/CONTRACT.md` at `2a455bffd`) · [Kernel contract](../../crates/airk-kernel/src/arbiter/CONTRACT.md) · [Current retrieval recipes](../../crates/airk-kernel/src/arbiter/answer/retrieve.rs)
 
 | When | Service decision and action | What the caller can rely on |
 | --- | --- | --- |

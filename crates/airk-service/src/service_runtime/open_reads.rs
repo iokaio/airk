@@ -222,10 +222,6 @@ async fn response_for_context(
     context: airk_mcp::read_attempt::ReadAttemptContext,
     caller: Caller,
 ) -> ControlResponse {
-    let context = match tools_call::admit_context(&call.tool, &call.arguments, context) {
-        Ok(context) => context,
-        Err(error) => return tools_call::failed(&error),
-    };
     if let Err(error) = tools_call::require_live(&context) {
         return tools_call::failed(&error);
     }

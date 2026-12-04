@@ -951,137 +951,12 @@ class ServiceClientTests(unittest.TestCase):
         self.assertIn("airk_query_scope", CLIENTS.TOOLS)
         self.assertIn("airk_query_scope", CLIENTS.RETRYABLE_TOOLS)
         self.assertIn("query_scope", CLIENTS.MCP_TOOLS)
-        self.assertEqual((len(CLIENTS.TOOLS), len(CLIENTS.MCP_TOOLS)), (20, 30))
+        self.assertEqual((len(CLIENTS.TOOLS), len(CLIENTS.MCP_TOOLS)), (19, 29))
 
-    def test_public_answer_is_in_both_catalogs_without_replaying_finite_context_gathering(self):
-        self.assertIn("airk_answer", CLIENTS.TOOLS)
-        self.assertIn("gather_context", CLIENTS.MCP_TOOLS)
-        self.assertNotIn("airk_answer", CLIENTS.RETRYABLE_TOOLS)
+    def test_removed_answer_names_cannot_enter_the_client_probe(self):
+        self.assertNotIn("airk_answer", CLIENTS.TOOLS)
+        self.assertNotIn("gather_context", CLIENTS.MCP_TOOLS)
         self.assertNotIn("airk_parse", CLIENTS.RETRYABLE_TOOLS)
-
-    def test_answer_request_consumes_current_rust_case_without_changing_budget(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "request.json"
-            original = {"schema":"airk.arbiter.context.request/3", "question":"Rust fixture", "budget":{"deadline_ms":20000,"calls":3,"context_calls":1}}
-            path.write_text(json.dumps({"examples":[{"name":"complete_native_request","accepted":True,"arguments":original}]}),encoding="utf-8")
-            actual = CLIENTS.current_answer_arguments("polaronlymarker", path)
-            self.assertEqual(actual, {**original,"question":"polaronlymarker","response_mode":"full"})
-            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["examples"][0]["arguments"], original)
-            for older in ("airk.arbiter.context.request/1", "airk.arbiter.context.request/2"):
-                original["schema"] = older
-                path.write_text(json.dumps({"examples":[{"name":"complete_native_request","accepted":True,"arguments":original}]}),encoding="utf-8")
-                with self.assertRaisesRegex(AssertionError,"Current /3"):
-                    CLIENTS.current_answer_arguments("polaronlymarker", path)
-        actual = CLIENTS.current_answer_arguments("polaronlymarker")
-        self.assertEqual(actual["schema"], "airk.arbiter.context.request/3", "the checked-in Rust-emitted public case is /3")
-
-    def test_finite_answer_never_uses_retry_path_or_replays_a_failure(self):
-        fixture = CLIENTS.Fixture.__new__(CLIENTS.Fixture)
-        fixture.arguments = Mock(return_value=["--catalog-session","native-owned-selection"])
-        fixture.query = Mock(side_effect=AssertionError("finite call reached retry owner"))
-        response = {"content":[{"type":"text","text":"{}"}]}
-        fixture.run = Mock(return_value=subprocess.CompletedProcess([],0,json.dumps(response),""))
-        self.assertEqual(fixture.answer_once("project", {"original":"request"}),response)
-        self.assertEqual(fixture.run.call_count,1)
-        self.assertIn("airk_answer",fixture.run.call_args.args)
-        fixture.run = Mock(return_value=subprocess.CompletedProcess([],1,json.dumps({"isError":True}),""))
-        with self.assertRaisesRegex(AssertionError,"without retry"):
-            fixture.answer_once("project", {"original":"request"})
-        self.assertEqual(fixture.run.call_count,1)
-        fixture.query.assert_not_called()
-
-    def test_answer_packet_keeps_complete_fields_and_authenticates_duplicate(self):
-        packet={"schema":"airk.arbiter.context/3","records":[{"future":{"request_id":"evidence-owned"}}],"future":{"coverage":"unknown"}}
-        envelope={"content":[{"type":"text","text":json.dumps(packet)}],"structuredContent":copy.deepcopy(packet)}
-        self.assertEqual(CLIENTS.answer_packet(envelope),packet)
-        for refused in ({"schema":"airk.arbiter.context/2"},{"schema":"airk.combined-read/1","context":{"schema":"airk.combined-context/1"}}):
-            with self.assertRaisesRegex(AssertionError,"Unexpected"):
-                CLIENTS.answer_packet({"content":[{"type":"text","text":json.dumps(refused)}]})
-        combined={"schema":"airk.combined-read/1","context":{"schema":"airk.combined-context/2"}}
-        self.assertEqual(CLIENTS.answer_packet({"content":[{"type":"text","text":json.dumps(combined)}]}),combined)
-        envelope["structuredContent"]["future"]["coverage"]="invented"
-        with self.assertRaisesRegex(AssertionError,"duplicates differ"):
-            CLIENTS.answer_packet(envelope)
-
-    def test_budget_probe_requires_a_terminal_partial_with_evidence_read_work(self):
-        packet = {"schema": "airk.arbiter.context/3", "partial": {"reason": "budget"},
-                  "ticket": None, "work": {"calls": 1}}
-
-        def envelope(body):
-            return {"content": [{"type": "text", "text": json.dumps(body)}], "structuredContent": body}
-
-        CLIENTS.assert_answer_budget_partial(envelope(packet), 1)
-        combined = {"schema": "airk.combined-read/1", "context": {"schema": "airk.combined-context/2"},
-                    "members": [{"result": envelope(packet)}]}
-        CLIENTS.assert_answer_budget_partial(envelope(combined), 1)
-        for changed, message in (
-                ({"ticket": {"id": "queued"}}, "queued ticket"),
-                ({"partial": {"reason": "deadline"}}, "deadline"),
-                ({"work": {"calls": 2}}, "exhaust its call allowance")):
-            with self.subTest(changed=changed), self.assertRaisesRegex(AssertionError, message):
-                CLIENTS.assert_answer_budget_partial(envelope({**packet, **changed}), 1)
-
-    def test_malformed_continuation_refusal_compares_full_typed_envelopes(self):
-        arguments = {"continuation": "not-a-sha256", "index_ids": ["index-a", "index-b"]}
-        body = {"error": {"code": "invalid_native_arguments", "query_submitted": False,
-                          "retryable": False, "query_replay_safe": False},
-                "requested_scope": {"confirmed": False, "selection": {
-                    "open_scope": {"index_ids": ["index-a", "index-b"]}, "scope_identity": "scope"}}}
-
-        def envelope(payload):
-            return {"content": [{"type": "text", "text": json.dumps(payload)}],
-                    "structuredContent": payload, "isError": True}
-
-        cli = {**envelope(body), "resultType": "complete"}
-        mcp = envelope(body)
-        proof = CLIENTS.validate_answer_continuation_refusal(arguments, cli, mcp, "2025-11-25")
-        self.assertEqual(proof, {"arguments": arguments, "cli": cli, "mcp": mcp, "protocol": "2025-11-25"})
-        changed = {**body, "requested_scope": {**body["requested_scope"], "future": "different"}}
-        with self.assertRaisesRegex(AssertionError, "Complete CLI/MCP"):
-            CLIENTS.validate_answer_continuation_refusal(arguments, cli, envelope(changed), "2025-11-25")
-        wrong_index = {**body, "requested_scope": {**body["requested_scope"], "selection": {
-            **body["requested_scope"]["selection"], "open_scope": {"index_ids": ["index-a", "other"]}}}}
-        with self.assertRaisesRegex(AssertionError, "other"):
-            CLIENTS.validate_answer_continuation_refusal(arguments, cli, envelope(wrong_index), "2025-11-25")
-        confirmed_read = {**body, "read_scope": {"source": "named", "index_ids": ["index-a", "index-b"]}}
-        with self.assertRaisesRegex(AssertionError, "confirmed read scope"):
-            CLIENTS.validate_answer_continuation_refusal(arguments, cli, envelope(confirmed_read), "2025-11-25")
-        submitted = {**body, "error": {**body["error"], "query_submitted": True}}
-        with self.assertRaisesRegex(AssertionError, "query_submitted"):
-            CLIENTS.validate_answer_continuation_refusal(arguments, cli, envelope(submitted), "2025-11-25")
-
-    def test_answer_validator_binds_exact_rust_input_image_and_compiled_sources_without_cargo(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory)
-            executable=root / "owned-validator.bin"
-            executable.write_bytes(b"identified prebuilt Rust test image")
-            fixture=type("Captured",(),{"owner":root,"answer_validator":executable,"environment":{},"answer_comparisons":[]})()
-            packet={"schema":"airk.arbiter.context/3","future":{"request_id":"evidence-owned"}}
-            envelope={"content":[{"type":"text","text":json.dumps(packet)}],"structuredContent":packet}
-            wrong_source=False
-            def run(command,**options):
-                self.assertEqual(command,[str(executable.resolve()),"--exact","retained_current_answer_pair_validates_full_transport_results","--ignored","--nocapture","--test-threads=1"])
-                capture=Path(options["env"]["AIRK_CONTEXT_PARITY_CAPTURE"])
-                captured=json.loads(capture.read_text(encoding="utf-8"))
-                self.assertEqual(captured,{"arguments":{"original":"request"},"left":envelope,"right":envelope,"right_mcp_protocol":"2025-11-25"})
-                sources={name:CLIENTS.file_sha256(Path(CLIENTS.__file__).parents[1]/name) for name in CLIENTS.ANSWER_VALIDATOR_SOURCES}
-                if wrong_source:sources["crates/airk-cli/tests/common/parity/context.rs"]="00"*32
-                proof={"schema":1,"full_envelopes_equal":True,"scope":"validated-normalized-full-answer-v3","compiled_sources":sources,
-                       "input_sha256":CLIENTS.file_sha256(capture),"validator_sha256":CLIENTS.file_sha256(executable)}
-                return subprocess.CompletedProcess(command,0,"AIRK_CONTEXT_PARITY_VALIDATED "+json.dumps(proof)+"\n","")
-            with patch.object(CLIENTS.subprocess,"run",side_effect=run) as observed:
-                CLIENTS.validate_answer_pair(fixture,"real wire",{"original":"request"},envelope,envelope,"2025-11-25")
-                self.assertEqual(observed.call_count,1)
-                self.assertEqual(len(fixture.answer_comparisons),1)
-                wrong_source=True
-                with self.assertRaisesRegex(AssertionError,"compiled source/fixture"):
-                    CLIENTS.validate_answer_pair(fixture,"stale binary",{"original":"request"},envelope,envelope,"2025-11-25")
-                self.assertEqual(observed.call_count,2)
-                self.assertEqual(len(fixture.answer_comparisons),1,"refused evidence cannot become a parity pass")
-            with patch.object(CLIENTS.subprocess,"run",side_effect=subprocess.TimeoutExpired([str(executable)],30)) as observed:
-                with self.assertRaises(subprocess.TimeoutExpired):
-                    CLIENTS.validate_answer_pair(fixture,"unknown helper outcome",{"original":"request"},envelope,envelope)
-                self.assertEqual(observed.call_count,1,"validator failures are never replayed")
 
     def test_legacy_query_scope_never_accepts_catalog_expansion_or_false_completeness(self):
         reply = {"schema": "airk.query-scope/1", "mode": "legacy", "status": "configuration_required",
@@ -1594,9 +1469,10 @@ class TokenlessHttpsTests(unittest.TestCase):
 
     def test_split_mcp_schema_projection_preserves_tool_details(self):
         self.assertEqual(CLIENTS.AGENT_TOOLS, {"find_code", "related_code", "airk_help"})
-        for name in ("index_status", "parse", "gather_context", "list_scopes", "session_map"):
+        for name in ("index_status", "parse", "list_scopes", "session_map"):
             self.assertIn(name, CLIENTS.SPLIT_API_READ_NAMES)
             self.assertNotIn(name, CLIENTS.AGENT_TOOLS)
+        self.assertNotIn("gather_context", CLIENTS.SPLIT_API_READ_NAMES)
         operator, agent = [], []
         for name in ("find_code", "related_code", "help"):
             base = {"name": name, "inputSchema": {"type": "object", "properties": {"needle": {"type": "string"}}},
@@ -1622,7 +1498,7 @@ class TokenlessHttpsTests(unittest.TestCase):
         self.assertIn("list_scopes", CLIENTS.HTTPS_MCP_TOOLS)
         self.assertNotIn("projects", CLIENTS.HTTPS_MCP_TOOLS)
         self.assertIn("search_passages", CLIENTS.HTTPS_MCP_TOOLS)
-        self.assertEqual(len(CLIENTS.HTTPS_MCP_TOOLS), 30)
+        self.assertEqual(len(CLIENTS.HTTPS_MCP_TOOLS), 29)
         self.assertIn("list_scopes", CLIENTS.HTTPS_API_READ_NAMES)
         self.assertNotIn("projects", CLIENTS.HTTPS_API_READ_NAMES)
         self.assertNotIn("draft_search", CLIENTS.HTTPS_API_READ_NAMES)
@@ -1656,17 +1532,7 @@ class TokenlessHttpsTests(unittest.TestCase):
             fixture.open_tool("fixture", "airk_search", {})
         self.assertEqual(fixture.open_call.call_count, 1)
         with self.assertRaisesRegex(AssertionError, "replayable"):
-            fixture.open_tool("fixture", "airk_answer", {})
-
-    def test_https_answer_reference_takes_the_open_path_once(self):
-        fixture = self.fixture()
-        fixture.arguments = Mock(side_effect=AssertionError("catalog session used for an HTTPS reference"))
-        response = {"content": [{"type": "text", "text": "{}"}]}
-        fixture.run = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(response), ""))
-        self.assertEqual(fixture.answer_once("fixture", {"original": "request"}), response)
-        self.assertEqual(fixture.run.call_count, 1)
-        self.assertEqual(fixture.run.call_args.args[:7], ("--service-runtime-dir", str(fixture.control), "tools", "call",
-                                                          "airk_answer", "--index", "idx_fixture"))
+            fixture.open_tool("fixture", "airk_parse", {})
 
     def test_endpoint_discovery_needs_matching_cli_and_published_records(self):
         endpoint = {"schema": 1, "url": "http://127.0.0.1:4433/mcp", "state": "ready"}

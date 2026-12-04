@@ -140,50 +140,16 @@ fn early_worker_errors_use_closed_native_envelopes() -> Result<()> {
     Ok(())
 }
 
-/// Review item 2 of the job wiring: the largest rendered Answer result the
-/// handler lets through (131,072 bytes, its delivery record included) is
-/// written within the Answer worker frame.
 #[test]
-fn the_largest_rendered_answer_result_fits_the_answer_frame() -> Result<()> {
-    let limit = airk_core::arbiter::answer_loop::MAX_ANSWER_RESPONSE_BYTES;
-    let mut reply = admission_rejection(airk_core::service::AdmissionError::Busy);
-    reply.result = json!({"content":[{"type":"text","text":""}],"isError":false});
-    let empty = serde_json::to_vec(&reply.result)?.len();
-    reply.result["content"][0]["text"] = json!("x".repeat(limit - empty));
-    assert_eq!(serde_json::to_vec(&reply.result)?.len(), limit);
-    let mut frame = Vec::new();
-    service_ipc::write_frame_limited(
-        &mut frame,
-        &reply,
-        airk_core::service::query_reply_frame("airk_answer"),
-    )?;
-    assert!(frame.len() <= airk_core::service::MAX_ANSWER_REPLY_FRAME_BYTES);
-    Ok(())
-}
-
-/// Change-log entry 53: an Answer reply above 64 KiB used to fail its frame
-/// at the worker, which dropped the stream, so the caller saw only
-/// `scoped_observation_unavailable`. An Answer query's reply now has the
-/// Answer frame; other tools keep 65,536; a reply above its frame is
-/// answered with a typed refusal that fits the default frame.
-#[test]
-fn an_answer_reply_has_the_answer_frame_and_an_oversized_one_is_refused_typed() -> Result<()> {
+fn an_oversized_standard_reply_is_refused_typed() -> Result<()> {
     let mut reply = admission_rejection(airk_core::service::AdmissionError::Busy);
     let text = "x".repeat(100_000);
     reply.result = json!({"content":[{"type":"text","text":text}],"isError":false});
     let mut frame = Vec::new();
     assert!(service_ipc::write_frame_limited(&mut frame, &reply, MAX_FRAME_BYTES).is_err());
-    assert_eq!(airk_core::service::query_reply_frame("airk_search"), 65_536);
-    assert_eq!(
-        airk_core::service::query_reply_frame("airk_answer"),
-        147_456
-    );
-    frame.clear();
-    service_ipc::write_frame_limited(
-        &mut frame,
-        &reply,
-        airk_core::service::query_reply_frame("airk_answer"),
-    )?;
+    for tool in ["airk_search", "airk_answer"] {
+        assert_eq!(airk_core::service::query_reply_frame(tool), 65_536);
+    }
     let refused = frame_exceeded(&reply, MAX_FRAME_BYTES);
     frame.clear();
     service_ipc::write_frame_limited(&mut frame, &refused, MAX_FRAME_BYTES)?;

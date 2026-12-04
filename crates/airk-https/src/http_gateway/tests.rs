@@ -179,20 +179,6 @@ impl RemoteTools for Echo {
             )
         })
     }
-    fn call_with_read_context(
-        &self,
-        tool: String,
-        mut arguments: serde_json::Map<String, serde_json::Value>,
-        _limit: usize,
-        context: airk_mcp::read_attempt::ReadAttemptContext,
-    ) -> RemoteFuture<'_> {
-        // A held call reports whether its transport context was marked an
-        // Answer call (the mark that widens OutputBody).
-        if arguments.contains_key("hold_seconds") {
-            arguments.insert("answer_call".into(), context.is_answer_call().into());
-        }
-        self.call(tool, arguments)
-    }
 }
 struct Fixture {
     _root: tempfile::TempDir,
@@ -1890,128 +1876,12 @@ async fn mcp_refuses_answer_and_completes_offered_read_with_progress_token() -> 
         let text = std::str::from_utf8(&bytes)?;
         if refused {
             assert!(text.contains("UNKNOWN_TOOL"), "{text}");
-            assert!(!text.contains("answer_call"), "{text}");
         } else {
             assert!(started.elapsed() >= Duration::from_secs(2));
             assert!(text.contains(r#""tool":"find_code""#), "{text}");
-            assert!(text.contains(r#""answer_call":false"#), "{text}");
         }
         assert!(!text.contains("notifications/progress"), "{text}");
     }
     f.gateway.close().await;
-    Ok(())
-}
-
-struct ChannelBody(tokio::sync::mpsc::UnboundedReceiver<Bytes>);
-impl Body for ChannelBody {
-    type Data = Bytes;
-    type Error = Infallible;
-    fn poll_frame(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
-        self.0
-            .poll_recv(cx)
-            .map(|bytes| bytes.map(|bytes| Ok(Frame::data(bytes))))
-    }
-}
-
-/// H1 at the output bound. rmcp returns the event-stream head before the call
-/// names its tool, so an Answer is marked after its `OutputBody` exists and has
-/// been polled. The marked stream still delivers its result at 130 s, past the
-/// 120 s stream bound; an unmarked stream ends at 120 s.
-#[tokio::test(start_paused = true)]
-async fn an_answer_marked_after_its_stream_began_outlives_the_120_second_bound()
--> anyhow::Result<()> {
-    let f = fixture(57442)?;
-    for answer in [true, false] {
-        let (send, receive) = tokio::sync::mpsc::unbounded_channel();
-        let context = ReadAttemptContext::for_transport(CancellationToken::new());
-        let fence = ConnectionFence::new(f.gateway.0.native_gate.clone());
-        fence.bind_request(context.clone()).await?;
-        let mut body = OutputBody::new(
-            http_body_util::combinators::BoxBody::new(ChannelBody(receive)),
-            Arc::new(Semaphore::new(OUTPUT_BYTES)),
-            OUTPUT_BYTES,
-            context.clone(),
-        )
-        .with_delivery(fence.clone());
-        let mut cx = Context::from_waker(std::task::Waker::noop());
-        assert!(Pin::new(&mut body).poll_frame(&mut cx).is_pending());
-        if answer {
-            let _call = context.clone().for_call("airk_answer");
-        } else {
-            let _call = context.clone().for_call("airk_search");
-        }
-        tokio::time::sleep(Duration::from_secs(130)).await;
-        send.send(Bytes::from_static(b"data: result\n\n"))?;
-        let frame = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await;
-        match frame {
-            Some(Ok(frame)) => {
-                assert!(answer, "an unmarked stream must end at 120 s");
-                // The same bytes must pass the socket's independent deadline at the actual write cut.
-                assert!(matches!(
-                    fence.poll(|| Poll::Ready(Ok(1))),
-                    Poll::Ready(Ok(1))
-                ));
-                assert_eq!(
-                    frame.into_data().ok().as_deref(),
-                    Some(&b"data: result\n\n"[..])
-                );
-            }
-            Some(Err(OutputError)) => assert!(!answer, "the Answer stream ended early"),
-            None => anyhow::bail!("the stream ended without a frame"),
-        }
-    }
-    Ok(())
-}
-
-/// The operator JSON API holds its original connection until a long Answer
-/// finishes. Its single result is delivered after 130 s; the ordinary late-mark
-/// stream and IO deadlines are exercised separately above.
-#[tokio::test(start_paused = true)]
-async fn a_live_http_connection_keeps_an_answer_open_past_120_seconds_to_its_result()
--> anyhow::Result<()> {
-    let f = fixture(57443)?;
-    let (server_socket, client_socket) = tokio::io::duplex(65536);
-    let server = tokio::spawn(f.gateway.clone().serve_accepted(
-        server_socket,
-        Some(crate::admin_plane::ConnectionPeer::proven(
-            airk_endpoint::admin_contract::PeerProof::SameUser,
-        )),
-    ));
-    let (mut sender, connection) =
-        hyper::client::conn::http1::handshake(TokioIo::new(client_socket)).await?;
-    let client = tokio::spawn(connection);
-    let post = Request::builder()
-        .method(http::Method::POST)
-        .uri("/api/v1/tools/gather_context")
-        .header("host", &f.gateway.0.authority)
-        .header("content-type", "application/json")
-        .body(Full::new(Bytes::from_static(br#"{"hold_seconds":130}"#)))?;
-    let started = tokio::time::Instant::now();
-    let response =
-        tokio::time::timeout(Duration::from_secs(300), sender.send_request(post)).await??;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        response.headers()[http::header::CONTENT_TYPE],
-        "application/json"
-    );
-    let bytes = tokio::time::timeout(
-        Duration::from_secs(300),
-        http_body_util::Limited::new(response.into_body(), 256 * 1024).collect(),
-    )
-    .await?
-    .map_err(|error| anyhow::anyhow!("the Answer result ended: {error}"))?
-    .to_bytes();
-    let reply: serde_json::Value = serde_json::from_slice(&bytes)?;
-    assert!(started.elapsed() >= Duration::from_secs(130));
-    assert_eq!(reply["isError"], false);
-    assert_eq!(reply["structuredContent"]["tool"], "airk_answer");
-    assert_eq!(reply["structuredContent"]["args"]["answer_call"], true);
-    drop(sender);
-    f.gateway.close().await;
-    tokio::time::timeout(Duration::from_secs(30), server).await??;
-    tokio::time::timeout(Duration::from_secs(30), client).await???;
     Ok(())
 }

@@ -542,7 +542,6 @@ impl ReadSession {
         client: airk_core::usage::ClientFamily,
         context: crate::read_attempt::ReadAttemptContext,
     ) -> Result<CallToolResult, AdmissionFailure> {
-        let context = crate::read_attempt::admit_tool_context(&name, &arguments, context);
         let canceled = context.cancellation().clone();
         let query_concurrency = self.backend.query_concurrency();
         self.admission.calls.configure(query_concurrency);
@@ -791,25 +790,10 @@ impl ServerHandler for Bridge {
         {
             session.response_mode = preference.0;
         }
-        // A long Answer keeps the client's idle clock alive: the work runs in
-        // the service, so this bridge sends heartbeats on the caller's token.
-        let progress = airk_core::read_attempt::is_answer_tool(&request.name)
-            .then(|| {
-                request
-                    .meta
-                    .as_ref()
-                    .filter(|meta| meta.get_progress_token().is_some())
-                    .unwrap_or(&context.meta)
-            })
-            .and_then(|meta| {
-                crate::progress::ProgressReporter::from_request(meta, context.peer.clone())
-            });
-        let dispatched = session.dispatch(request.name.to_string(), arguments, client, attempt);
-        let result = match &progress {
-            Some(reporter) => reporter.while_running(dispatched).await,
-            None => dispatched.await,
-        }
-        .unwrap_or_else(admission_failure);
+        let result = session
+            .dispatch(request.name.to_string(), arguments, client, attempt)
+            .await
+            .unwrap_or_else(admission_failure);
         cancellation.complete();
         Ok(result.into())
     }
@@ -872,7 +856,6 @@ pub async fn call_observed_with_context(
     arguments: serde_json::Map<String, serde_json::Value>,
     context: crate::read_attempt::ReadAttemptContext,
 ) -> anyhow::Result<serde_json::Value> {
-    let context = crate::read_attempt::admit_tool_context(&tool, &arguments, context);
     context.require_live()?;
     let limit = backend.query_concurrency();
     let result = call_at_capacity(backend, tool, arguments, limit, context.clone()).await?;

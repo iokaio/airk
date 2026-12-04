@@ -11,8 +11,7 @@
 
 /// `(operation, public)` for every operation whose public MCP name differs
 /// from its operation name.
-pub const RENAMED_PUBLIC_TOOLS: [(&str, &str); 9] = [
-    ("answer", "gather_context"),
+pub const RENAMED_PUBLIC_TOOLS: [(&str, &str); 8] = [
     ("search", "search_passages"),
     ("symbols", "find_definition"),
     ("references", "find_identifier_occurrences"),
@@ -185,7 +184,6 @@ mod tests {
     fn the_nine_public_renames_map_both_ways_and_old_public_names_select_nothing() {
         // Literal expectations from the user's decision of 26 November 2026.
         for (native, public) in [
-            ("airk_answer", "gather_context"),
             ("airk_search", "search_passages"),
             ("airk_symbols", "find_definition"),
             ("airk_references", "find_identifier_occurrences"),
@@ -204,7 +202,6 @@ mod tests {
             assert_eq!(operation(native), &native[5..]);
         }
         for old in [
-            "answer",
             "search",
             "symbols",
             "references",
@@ -296,7 +293,6 @@ mod tests {
             "read_indexed_range",
             "outline_file",
             "list_indexed_files",
-            "airk_answer",
             "airk_search",
             "airk_symbols",
             "airk_references",

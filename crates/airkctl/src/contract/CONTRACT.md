@@ -858,16 +858,11 @@ Provision, Cancel, Remove and Recover use the current device operations. The
 shared Core schema and semantic cases define the full native responses. The CLI
 preserves their fields and original failure and deadline semantics.
 
-## Answer's Invoke envelope (final plan 12.4, step L2, 22 November 2026)
+## Invoke deadline
 
-An Invoke whose command is `tools call airk_answer` (or `answer`), after the
-session's value options, may ask for up to `MAX_ANSWER_INVOKE_DEADLINE_MS`
-(605,000 ms: Answer's 600,000-ms operation plus the same 5,000 ms for
-delivery; [Core's read-attempt contract](../../../airk-core/src/read_attempt/CONTRACT.md)).
-Every other Invoke and every AdminCall keeps `MAX_INVOKE_DEADLINE_MS`
-(125,000 ms). The retained frame fixtures and `transport_budget.json` are
-unchanged; `invoke_deadline_limit` is tested directly. The VS Code session
-client applies the same rule to the argv it builds (`tools call <tool>`).
+Invoke and AdminCall use the 125,000 ms transport ceiling. The VS Code
+session client applies the same limit. The native operation can narrow
+the original read deadline.
 
 ## Connection commands removed (23 November 2026, local trust plan B, change-log entry 68)
 

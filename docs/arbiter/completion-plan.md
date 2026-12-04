@@ -945,7 +945,7 @@ Show the agent exact paths and line or original document ranges it can open
 directly. Mark a clipped exception, branch or assertion as incomplete. In
 Windows, record the external round trips the existing delivery requires.
 Use those observations in the later handle-only delivery design.
-[Delivery and client checks](#4-close-the-parallel-section-12-work) · [Job authority and lifetime](../../crates/airk-service/src/service_runtime/answer_jobs/CONTRACT.md)
+[Delivery and client checks](#4-close-the-parallel-section-12-work) · Job authority and lifetime (historical, see `crates/airk-service/src/service_runtime/answer_jobs/CONTRACT.md` at `2a455bffd`)
 
 #### What an agent must be able to do with the reply
 
@@ -1218,9 +1218,9 @@ the sealed confirmation on it.
   fixed within each series. If a later series takes a
   changed job policy, record it as an evaluated change. Report open
   items at inspection with their next executable action.
-  [Job contract](../../crates/airk-service/src/service_runtime/answer_jobs/CONTRACT.md)
+  Job contract (historical, see `crates/airk-service/src/service_runtime/answer_jobs/CONTRACT.md` at `2a455bffd`)
   · [Answer contract and continuation proposal](../../crates/airk-core/src/arbiter/CONTRACT.md)
-  · [Combined Answer contract](../../crates/airk-frontend/src/combined_frontend/answer/CONTRACT.md)
+  · Combined Answer contract (historical, see `crates/airk-frontend/src/combined_frontend/answer/CONTRACT.md` at `2a455bffd`)
   · [Read parity selections](../read-interface-parity.md)
 - **L5b, measured capacity.** Complete same-session CUDA concurrency and
   drive admission from measured capacity and observed costs. Prove one

@@ -29,79 +29,6 @@ fn scoped_setup_failure_is_written_to_the_service_log_without_identifiers() -> R
     Ok(())
 }
 
-fn short_answer_arguments() -> Result<Map<String, Value>> {
-    let budget = airk_core::arbiter::answer_loop::BudgetV3 {
-        deadline_ms: 2000,
-        ..Default::default()
-    };
-    let request = airk_core::arbiter::answer_loop::ContextRequestV3 {
-        needs: Vec::new(),
-        anchors: Vec::new(),
-        deliverable: None,
-        known: Vec::new(),
-        schema: airk_core::arbiter::answer_loop::REQUEST_SCHEMA_V3.into(),
-        question: "synthetic bounded source question".into(),
-        budget,
-        continuation: None,
-    };
-    Ok(serde_json::to_value(request)?.as_object().unwrap().clone())
-}
-#[test]
-fn singleton_answer_narrows_ninety_second_wire_before_local_dispatch_and_never_refreshes_it()
--> Result<()> {
-    let id = Incarnation::from_bytes([45; 16]);
-    let parent = ReadAttemptContext::new(
-        std::time::Instant::now() + std::time::Duration::from_secs(90),
-        Default::default(),
-    )
-    .with_request_id(id)?;
-    let original = airk_host::read_attempt::encode(&parent, id)?;
-    let parent = parent.capture_transport_attempt(original)?;
-    let captured = admit_context("airk_answer", &short_answer_arguments()?, parent.clone())?;
-    let first = captured.captured_transport_attempt().unwrap();
-    assert_eq!(first.request_id, id);
-    assert_eq!(first.clock, original.clock);
-    assert!(first.expires_monotonic_ns < original.expires_monotonic_ns);
-    assert!(first.remaining_ns <= 2_000_000_000);
-    let after = airk_process::monotonic::now_ns()?;
-    assert!(first.expires_monotonic_ns <= after.saturating_add(2_000_000_000));
-    assert!(captured.deadline() < parent.deadline());
-    let again = admit_context("answer", &short_answer_arguments()?, captured.clone())?;
-    let second = again.captured_transport_attempt().unwrap();
-    assert_eq!(second.request_id, id);
-    assert_eq!(second.expires_monotonic_ns, first.expires_monotonic_ns);
-    assert!(second.remaining_ns <= first.remaining_ns);
-    parent.cancellation().cancel();
-    assert!(captured.cancellation().is_cancelled());
-    assert!(admit_context("airk_answer", &short_answer_arguments()?, captured).is_err());
-    Ok(())
-}
-#[test]
-fn singleton_admission_cannot_restore_an_earlier_deadline_or_rebind_original_identity() -> Result<()>
-{
-    let id = Incarnation::from_bytes([46; 16]);
-    let parent = ReadAttemptContext::new(
-        std::time::Instant::now() + std::time::Duration::from_secs(90),
-        Default::default(),
-    )
-    .with_request_id(id)?;
-    let original = airk_host::read_attempt::encode(&parent, id)?;
-    let parent = parent.capture_transport_attempt(original)?;
-    let earlier = std::time::Instant::now() + std::time::Duration::from_secs(1);
-    let context = admit_context(
-        "airk_answer",
-        &short_answer_arguments()?,
-        parent.narrowed(earlier),
-    )?;
-    assert_eq!(context.deadline(), earlier);
-    let wire = context.captured_transport_attempt().unwrap();
-    assert_eq!(wire.request_id, id);
-    assert!(wire.remaining_ns <= 1_000_000_000);
-    let expired = context.narrowed(std::time::Instant::now());
-    assert!(admit_context("answer", &short_answer_arguments()?, expired).is_err());
-    Ok(())
-}
-
 fn object(value: Value) -> Map<String, Value> {
     value.as_object().unwrap().clone()
 }
@@ -271,7 +198,7 @@ fn singleton_watch_discovery_routes_opt_in_and_invalid_requests_to_the_scoped_ow
 }
 
 #[test]
-fn answer_parents_run_to_their_own_ceiling_and_other_tools_keep_125_seconds() {
+fn ordinary_reads_keep_their_125_second_ceiling() {
     let host_clock = if cfg!(windows) {
         airk_core::read_attempt::ReadClock::WindowsPerformanceCounter
     } else {
@@ -291,13 +218,9 @@ fn answer_parents_run_to_their_own_ceiling_and_other_tools_keep_125_seconds() {
             .deadline()
             .saturating_duration_since(std::time::Instant::now())
     };
-    let answer = read_context("airk_answer", Some(parent(600))).unwrap();
-    assert!(left(answer) > std::time::Duration::from_secs(590));
-    assert!(read_context("airk_search", Some(parent(600))).is_err());
-    assert!(read_context("airk_answer", Some(parent(606))).is_err());
-    let minted = read_context("airk_answer", None).unwrap();
-    assert!(left(minted.clone()) > std::time::Duration::from_secs(600));
-    assert_eq!(minted.read_ceiling(), std::time::Duration::from_secs(605));
+    let search = read_context("airk_search", Some(parent(120))).unwrap();
+    assert!(left(search) > std::time::Duration::from_secs(115));
+    assert!(read_context("airk_search", Some(parent(126))).is_err());
     let minted = read_context("airk_search", None).unwrap();
     assert!(left(minted.clone()) <= std::time::Duration::from_secs(125));
     assert_eq!(minted.read_ceiling(), std::time::Duration::from_secs(125));

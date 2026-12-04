@@ -452,8 +452,6 @@ impl Connection {
     ) -> Result<serde_json::Value> {
         self.exchange(
             Query {
-                context_partition: None,
-                answer_partition: None,
                 frontend: if tool == "airk_diagnostics" && !self.scoped {
                     Some(airk_supervisor::runtime_metadata::observe_process())
                 } else {
@@ -499,8 +497,6 @@ impl Connection {
         };
         self.exchange(
             Query {
-                context_partition: None,
-                answer_partition: None,
                 frontend: None,
                 tool: String::new(),
                 arguments: Default::default(),
@@ -520,13 +516,6 @@ impl Connection {
         // Freshness authorizes this submission; it does not replace the
         // already bounded original read parent after native acceptance.
         let context = self.admitted_read_context(context, Instant::now())?;
-        query.context_partition = context.context_partition().cloned();
-        query.answer_partition = context.answer_partition().cloned();
-        ensure!(
-            (query.context_partition.is_none() && query.answer_partition.is_none())
-                || self.read_attempt_supported,
-            "context partitions require original native read attempts"
-        );
         if self.read_attempt_supported {
             query.read_attempt = Some(airk_host::read_attempt::encode(
                 &context,
@@ -536,38 +525,7 @@ impl Connection {
                 },
             )?);
         }
-        if let Some(partition) = &query.context_partition {
-            let attempt = query
-                .read_attempt
-                .as_ref()
-                .context("context partition original attempt missing")?;
-            partition.validate_binding(attempt, partition.selection, partition.index_id)?;
-            // Core's validated purpose is inert: the actual selector/Host and
-            // worker still own admission, authority and the original budget.
-            let canonical_tool = if partition.is_ordinary_focus() {
-                "airk_search"
-            } else {
-                "airk_answer"
-            };
-            ensure!(
-                query.native.is_none() && query.tool == canonical_tool,
-                "partition requires its canonical Search or Answer purpose"
-            );
-        }
-        if let Some(partition) = &query.answer_partition {
-            let attempt = query
-                .read_attempt
-                .as_ref()
-                .context("context partition original attempt missing")?;
-            partition.validate_binding(attempt, partition.selection, partition.index_id)?;
-            ensure!(
-                query.native.is_none() && query.tool == "airk_answer",
-                "an Answer /3 partition requires its canonical Answer purpose"
-            );
-        }
         let _lexical_repair_offer = if query.native.is_none()
-            && query.context_partition.is_none()
-            && query.answer_partition.is_none()
             && airk_core::tool_names::operation(&query.tool) == "search"
         {
             query

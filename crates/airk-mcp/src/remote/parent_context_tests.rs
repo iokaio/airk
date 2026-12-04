@@ -68,7 +68,7 @@ async fn canonical_transport_keeps_short_and_long_original_context_and_full_resu
     );
     let expired = ReadAttemptContext::new(Instant::now(), Default::default());
     assert!(
-        call_observed_with_context(&backend, "airk_answer".into(), arguments.clone(), expired)
+        call_observed_with_context(&backend, "airk_search".into(), arguments.clone(), expired)
             .await
             .is_err()
     );
@@ -76,7 +76,7 @@ async fn canonical_transport_keeps_short_and_long_original_context_and_full_resu
         ReadAttemptContext::new(Instant::now() + Duration::from_secs(2), Default::default());
     cancelled.cancellation().cancel();
     assert!(
-        call_observed_with_context(&backend, "airk_answer".into(), arguments, cancelled)
+        call_observed_with_context(&backend, "airk_search".into(), arguments, cancelled)
             .await
             .is_err()
     );
@@ -85,60 +85,5 @@ async fn canonical_transport_keeps_short_and_long_original_context_and_full_resu
         2,
         "expired/cancelled parent must not execute backend work"
     );
-    Ok(())
-}
-
-#[tokio::test]
-async fn routed_answer_admission_preserves_complete_canonical_arguments_and_reply()
--> anyhow::Result<()> {
-    let backend = Observed::default();
-    let mut request = serde_json::to_value(airk_core::arbiter::answer_loop::ContextRequestV3 {
-        needs: Vec::new(),
-        anchors: Vec::new(),
-        deliverable: None,
-        known: Vec::new(),
-        schema: airk_core::arbiter::answer_loop::REQUEST_SCHEMA_V3.into(),
-        question: "routed original allowance".into(),
-        budget: airk_core::arbiter::answer_loop::BudgetV3 {
-            deadline_ms: 2000,
-            ..Default::default()
-        },
-        continuation: None,
-    })?
-    .as_object()
-    .unwrap()
-    .clone();
-    request.insert("response_mode".into(), "full".into());
-    let mut replies = Vec::new();
-    for routing in [
-        serde_json::json!({"project":"ab".repeat(32)}),
-        serde_json::json!({"project_ids":[format!("prj_{}","ab".repeat(16))],"index_ids":[format!("idx_{}","cd".repeat(16))],"member_availability":"require"}),
-    ] {
-        let mut arguments = request.clone();
-        arguments.extend(routing.as_object().unwrap().clone());
-        let original = Instant::now() + Duration::from_secs(90);
-        replies.push(
-            call_observed_with_context(
-                &backend,
-                "answer".into(),
-                arguments.clone(),
-                ReadAttemptContext::new(original, Default::default()),
-            )
-            .await?,
-        );
-        let observations = backend.0.lock().unwrap();
-        let observed = observations.last().unwrap();
-        assert_eq!(
-            observed.arguments, arguments,
-            "canonical handler must retain every original routing/input field"
-        );
-        assert!(observed.deadline < original);
-        assert!(observed.deadline <= Instant::now() + Duration::from_secs(2));
-    }
-    assert_eq!(
-        replies[0], replies[1],
-        "budget projection must preserve the complete canonical reply"
-    );
-    assert_eq!(replies[0]["structuredContent"]["provenance"], "original");
     Ok(())
 }

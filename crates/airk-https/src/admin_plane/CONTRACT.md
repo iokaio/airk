@@ -508,23 +508,10 @@ capacity stays charged until the real producer settles. The internal Rust
 carrier adds no browser request field or HTTP timeout. Ordinary HTTP reads
 without an earlier parent retain their existing canonical default.
 
-Validated Answer ceilings are anchored through the MCP owning admission helper
-before A2 scope observation. The resulting earlier deadline passes through
-SelectedRead. Native Admin keeps its original Entry cancellation token while
-intersecting that deadline, so admission never detaches accepted work from its
-original cancellation/settlement owner. Malformed Answer arguments retain the
-canonical handler's existing error envelope rather than a new Admin projection.
-
-Final Answer policy delivery uses the shared native ReadAttemptContext guard,
-registered from the Core-owned complete scalar/mixed binding extractor before
-rendering. The gateway installs the service's policy factory at admission and
-holds original custody through socket flush. The actual socket write poll is
-inside Store policy ownership outside existing credential/read-cell/NativeGate
-locks; preprobes and producer guard drops cannot substitute for that atomic cut.
-An Admin request view shares the original parent/factory with A2 selected reads;
-its native counterpart keeps the same context after the final chunk is built
-until the owner-pipe writer has completed that chunk.
-
+The Admin Search form offers Text, Hybrid and Semantic retrieval. A selected
+read uses the same native Search operation and keeps the entire request and
+reply. The original cancellation and scope authorities remain attached
+through the socket write or final owner-pipe chunk.
 
 ## Connection rows removed (23 November 2026, local trust plan B, change-log entry 68)
 

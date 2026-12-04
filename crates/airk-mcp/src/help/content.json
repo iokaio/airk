@@ -233,7 +233,7 @@
             "type": "null"
           }
         ],
-        "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+        "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
       },
       "start_line": {
         "default": 1,
@@ -261,315 +261,6 @@
     "type": "object"
   },
   "nativeTools": [
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Use for a task that needs evidence from several places, such as a change that spans implementation and tests, even when the task names a symbol; call again with narrower needs as you learn more. Pass the task text as task, and optionally needs, anchors, deliverable and known. Returns a short map: for each need, where it is answered and the best passages, and what was not found. A code_change or test deliverable, or stated needs, also gathers the project rules, how tests run and the build file, and lists any it does not find. Ranges listed without text can be read with airk_read_file. For one definition use airk_symbols; for one known file, airk_outline. response_mode=full returns the complete reply.",
-      "inputSchema": {
-        "$defs": {
-          "BudgetV3": {
-            "additionalProperties": false,
-            "properties": {
-              "calls": {
-                "description": "Canonical reads over the whole Answer.",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "candidates": {
-                "description": "Candidate records over the whole Answer, before dedup.",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "context_calls": {
-                "description": "Context card calls (slots).",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "deadline_ms": {
-                "description": "Whole Answer, Answer only.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "fanout": {
-                "description": "Peak concurrent reads in one round of one part.",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "focus_calls": {
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "focus_pairs": {
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "input_tokens": {
-                "description": "Model input token pool of the whole attempt.",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "max_bytes": {
-                "description": "Bytes retained while gathering; the reply takes at most the smaller\nof this and 131,072 bytes.",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "max_parts": {
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "max_sub_needs": {
-                "description": "Per part.",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "round_input_tokens": {
-                "description": "Model input tokens of one round of one part.",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "rounds": {
-                "description": "Per part.",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "deadline_ms",
-              "max_bytes",
-              "max_parts",
-              "max_sub_needs",
-              "rounds",
-              "calls",
-              "fanout",
-              "candidates",
-              "input_tokens",
-              "round_input_tokens",
-              "context_calls",
-              "focus_calls",
-              "focus_pairs"
-            ],
-            "type": "object"
-          },
-          "Deliverable": {
-            "description": "What the caller will produce from the gathered context.",
-            "enum": [
-              "code_change",
-              "test",
-              "document",
-              "analysis"
-            ],
-            "type": "string"
-          },
-          "KnownRange": {
-            "additionalProperties": false,
-            "description": "A repository-relative path, whole or with inclusive one-based lines.",
-            "properties": {
-              "end_line": {
-                "format": "uint32",
-                "minimum": 0,
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              },
-              "path": {
-                "type": "string"
-              },
-              "start_line": {
-                "format": "uint32",
-                "minimum": 0,
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "path"
-            ],
-            "type": "object"
-          },
-          "ResponseMode": {
-            "enum": [
-              "terse",
-              "full"
-            ],
-            "type": "string"
-          },
-          "Sha256Digest": {
-            "pattern": "^[0-9a-f]{64}$",
-            "type": "string"
-          }
-        },
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false,
-        "properties": {
-          "anchors": {
-            "description": "Up to 16 exact strings to look for (identifiers, routes, quoted text,\nnumbers with units), each at most 200 UTF-8 bytes. Take them from the\ntask or from evidence an earlier reply returned.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "budget": {
-            "$ref": "#/$defs/BudgetV3",
-            "description": "The loop's limits (calls, deadline_ms, max_bytes and the rest). Omit\nwith task for the service default; a valid budget is used as sent.\nRequired with question."
-          },
-          "continuation": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/Sha256Digest"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "A ticket or continuation id, to attach to an existing job."
-          },
-          "deliverable": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/Deliverable"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "What you will produce. code_change also gathers the project rules, how\ntests run, the build file and where errors reach the user; test, the\nfirst three."
-          },
-          "fresh": {
-            "description": "Start an independent run; never reuse a job by digest.",
-            "type": "boolean"
-          },
-          "include_status": {
-            "default": false,
-            "description": "Include current freshness/readiness even when unchanged on this connection.",
-            "type": "boolean"
-          },
-          "interactive": {
-            "description": "The job may run to completion with no caller waiting. It never ranks\na job ahead of an attended one.",
-            "type": "boolean"
-          },
-          "invocation_key": {
-            "description": "Exact retry recovery within the caller's own scope.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "known": {
-            "description": "Up to 32 path ranges you already hold. They are validated only; they\ndo not yet change what is gathered or returned.",
-            "items": {
-              "$ref": "#/$defs/KnownRange"
-            },
-            "type": "array"
-          },
-          "needs": {
-            "description": "Up to 8 statements of what you must learn, one per need, each at most\n400 UTF-8 bytes. Stated needs also gather the project rules, how tests\nrun and the build file.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "question": {
-            "description": "Existing full request only, with schema and budget; never with task.",
-            "type": "string"
-          },
-          "reply_detail": {
-            "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
-            "enum": [
-              "lean",
-              "rich",
-              null
-            ],
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "response_mode": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/ResponseMode"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
-          },
-          "schema": {
-            "description": "Existing full request only; supplied by the service for task.",
-            "type": "string"
-          },
-          "task": {
-            "description": "The whole task in your words; it becomes the question.",
-            "type": "string"
-          },
-          "verification": {
-            "default": "report",
-            "description": "Report is the default: bounded dated saved-byte outcomes. Off skips source checks; require fails unless every returned file reference matches. No extraction, completeness or unsaved-buffer certification.",
-            "enum": [
-              "off",
-              "report",
-              "require"
-            ],
-            "type": "string"
-          },
-          "verification_deadline_ms": {
-            "default": 2000,
-            "description": "Cooperative deadline, 1..120000 ms; default 2000. Blocking filesystem calls retain capacity until they return.",
-            "maximum": 120000,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "verification_max_bytes": {
-            "default": 16777216,
-            "description": "Aggregate raw-byte budget, 1..1073741824; default 16777216 (16 MiB).",
-            "maximum": 1073741824,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "verification_max_sources": {
-            "default": 8,
-            "description": "Maximum whole-source checks, 1..256; default 8.",
-            "maximum": 256,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "wait_ms": {
-            "description": "How long this call waits; never shortens the job.",
-            "format": "uint64",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "task"
-        ],
-        "type": "object"
-      },
-      "name": "airk_answer"
-    },
     {
       "annotations": {
         "destructiveHint": false,
@@ -623,7 +314,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "rich": {
             "default": false,
@@ -783,7 +474,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "start_line": {
             "description": "First line, 1-based and inclusive, of a range in the exact path; requires end_line. A fact matches when its own lines overlap the range, e.g. the definition containing a line.",
@@ -937,7 +628,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "revision": {
             "description": "Publication token of the citation or reply you are following. The read uses that snapshot; a superseded token is refused, and no older copy is served.",
@@ -1036,7 +727,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "symbol": {
             "description": "One name the file defines, to narrow the links to that symbol.",
@@ -1099,7 +790,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           }
         },
         "type": "object"
@@ -1224,7 +915,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "verification": {
             "default": "report",
@@ -1342,7 +1033,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "revision": {
             "description": "Publication token of the citation or reply you are following. The read uses that snapshot; a superseded token is refused, and no older copy is served.",
@@ -1481,7 +1172,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           }
         },
         "required": [
@@ -1559,7 +1250,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "start_line": {
             "default": 1,
@@ -1713,7 +1404,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "verification": {
             "default": "report",
@@ -1823,7 +1514,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "verification": {
             "default": "report",
@@ -1964,7 +1655,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "revision": {
             "description": "Publication token of the citation or reply you are following. The read uses that snapshot; a superseded token is refused, and no older copy is served.",
@@ -2103,7 +1794,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "schema": {
             "type": "string"
@@ -2429,7 +2120,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "revision": {
             "description": "Publication token of the citation or reply you are following. The read uses that snapshot; a superseded token is refused, and no older copy is served.",
@@ -2623,7 +2314,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "verification": {
             "default": "report",
@@ -2748,7 +2439,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "target": {
             "description": "A path, a path:line, or a symbol. Give this or change.",
@@ -2850,7 +2541,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "symbol": {
             "description": "Use code.symbol_id from code facts/symbols, a file:path owner, or an exact written syntax target (e.g. db.query). Syntax targets are not resolved symbol IDs.",
@@ -3032,7 +2723,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "semantic": {
             "default": false,
@@ -3161,7 +2852,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           }
         },
         "type": "object"
@@ -3214,7 +2905,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           }
         },
         "type": "object"
@@ -3347,7 +3038,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "verification": {
             "default": "report",
@@ -3388,320 +3079,6 @@
   ],
   "schema": "airk.help.native-content/1",
   "tools": [
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Use for a task that needs evidence from several places, such as a change that spans implementation and tests, even when the task names a symbol; call again with narrower needs as you learn more. Pass the task text as task, and optionally needs, anchors, deliverable and known. Returns a short map: for each need, where it is answered and the best passages, and what was not found. A code_change or test deliverable, or stated needs, also gathers the project rules, how tests run and the build file, and lists any it does not find. Ranges listed without text can be read with read_indexed_range. For one definition use find_definition; for one known file, outline_file. response_mode=full returns the complete reply.",
-      "inputSchema": {
-        "$defs": {
-          "BudgetV3": {
-            "additionalProperties": false,
-            "properties": {
-              "calls": {
-                "description": "Canonical reads over the whole Answer.",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "candidates": {
-                "description": "Candidate records over the whole Answer, before dedup.",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "context_calls": {
-                "description": "Context card calls (slots).",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "deadline_ms": {
-                "description": "Whole Answer, Answer only.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "fanout": {
-                "description": "Peak concurrent reads in one round of one part.",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "focus_calls": {
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "focus_pairs": {
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "input_tokens": {
-                "description": "Model input token pool of the whole attempt.",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "max_bytes": {
-                "description": "Bytes retained while gathering; the reply takes at most the smaller\nof this and 131,072 bytes.",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "max_parts": {
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "max_sub_needs": {
-                "description": "Per part.",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "round_input_tokens": {
-                "description": "Model input tokens of one round of one part.",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "rounds": {
-                "description": "Per part.",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "deadline_ms",
-              "max_bytes",
-              "max_parts",
-              "max_sub_needs",
-              "rounds",
-              "calls",
-              "fanout",
-              "candidates",
-              "input_tokens",
-              "round_input_tokens",
-              "context_calls",
-              "focus_calls",
-              "focus_pairs"
-            ],
-            "type": "object"
-          },
-          "Deliverable": {
-            "description": "What the caller will produce from the gathered context.",
-            "enum": [
-              "code_change",
-              "test",
-              "document",
-              "analysis"
-            ],
-            "type": "string"
-          },
-          "KnownRange": {
-            "additionalProperties": false,
-            "description": "A repository-relative path, whole or with inclusive one-based lines.",
-            "properties": {
-              "end_line": {
-                "format": "uint32",
-                "minimum": 0,
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              },
-              "path": {
-                "type": "string"
-              },
-              "start_line": {
-                "format": "uint32",
-                "minimum": 0,
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "path"
-            ],
-            "type": "object"
-          },
-          "ResponseMode": {
-            "enum": [
-              "terse",
-              "full"
-            ],
-            "type": "string"
-          },
-          "Sha256Digest": {
-            "pattern": "^[0-9a-f]{64}$",
-            "type": "string"
-          }
-        },
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false,
-        "properties": {
-          "anchors": {
-            "description": "Up to 16 exact strings to look for (identifiers, routes, quoted text,\nnumbers with units), each at most 200 UTF-8 bytes. Take them from the\ntask or from evidence an earlier reply returned.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "budget": {
-            "$ref": "#/$defs/BudgetV3",
-            "description": "The loop's limits (calls, deadline_ms, max_bytes and the rest). Omit\nwith task for the service default; a valid budget is used as sent.\nRequired with question."
-          },
-          "continuation": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/Sha256Digest"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "A ticket or continuation id, to attach to an existing job."
-          },
-          "deliverable": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/Deliverable"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "What you will produce. code_change also gathers the project rules, how\ntests run, the build file and where errors reach the user; test, the\nfirst three."
-          },
-          "fresh": {
-            "description": "Start an independent run; never reuse a job by digest.",
-            "type": "boolean"
-          },
-          "include_status": {
-            "default": false,
-            "description": "Include current freshness/readiness even when unchanged on this connection.",
-            "type": "boolean"
-          },
-          "interactive": {
-            "description": "The job may run to completion with no caller waiting. It never ranks\na job ahead of an attended one.",
-            "type": "boolean"
-          },
-          "invocation_key": {
-            "description": "Exact retry recovery within the caller's own scope.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "known": {
-            "description": "Up to 32 path ranges you already hold. They are validated only; they\ndo not yet change what is gathered or returned.",
-            "items": {
-              "$ref": "#/$defs/KnownRange"
-            },
-            "type": "array"
-          },
-          "needs": {
-            "description": "Up to 8 statements of what you must learn, one per need, each at most\n400 UTF-8 bytes. Stated needs also gather the project rules, how tests\nrun and the build file.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "project": {
-            "description": "Configured project binding. Needed only when this connection has several and no default; the projects operation lists them.",
-            "pattern": "^[0-9a-f]{64}$",
-            "type": "string"
-          },
-          "question": {
-            "description": "Existing full request only, with schema and budget; never with task.",
-            "type": "string"
-          },
-          "reply_detail": {
-            "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
-            "enum": [
-              "lean",
-              "rich",
-              null
-            ],
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "response_mode": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/ResponseMode"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
-          },
-          "schema": {
-            "description": "Existing full request only; supplied by the service for task.",
-            "type": "string"
-          },
-          "task": {
-            "description": "The whole task in your words; it becomes the question.",
-            "type": "string"
-          },
-          "verification": {
-            "default": "report",
-            "description": "Report is the default: bounded dated saved-byte outcomes. Off skips source checks; require fails unless every returned file reference matches. No extraction, completeness or unsaved-buffer certification.",
-            "enum": [
-              "off",
-              "report",
-              "require"
-            ],
-            "type": "string"
-          },
-          "verification_deadline_ms": {
-            "default": 2000,
-            "description": "Cooperative deadline, 1..120000 ms; default 2000. Blocking filesystem calls retain capacity until they return.",
-            "maximum": 120000,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "verification_max_bytes": {
-            "default": 16777216,
-            "description": "Aggregate raw-byte budget, 1..1073741824; default 16777216 (16 MiB).",
-            "maximum": 1073741824,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "verification_max_sources": {
-            "default": 8,
-            "description": "Maximum whole-source checks, 1..256; default 8.",
-            "maximum": 256,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "wait_ms": {
-            "description": "How long this call waits; never shortens the job.",
-            "format": "uint64",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "task"
-        ],
-        "type": "object"
-      },
-      "name": "gather_context"
-    },
     {
       "annotations": {
         "destructiveHint": false,
@@ -3760,7 +3137,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "rich": {
             "default": false,
@@ -3925,7 +3302,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "start_line": {
             "description": "First line, 1-based and inclusive, of a range in the exact path; requires end_line. A fact matches when its own lines overlap the range, e.g. the definition containing a line.",
@@ -4084,7 +3461,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "revision": {
             "description": "Publication token of the citation or reply you are following. The read uses that snapshot; a superseded token is refused, and no older copy is served.",
@@ -4188,7 +3565,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "symbol": {
             "description": "One name the file defines, to narrow the links to that symbol.",
@@ -4256,7 +3633,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           }
         },
         "type": "object"
@@ -4386,7 +3763,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "verification": {
             "default": "report",
@@ -4509,7 +3886,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "revision": {
             "description": "Publication token of the citation or reply you are following. The read uses that snapshot; a superseded token is refused, and no older copy is served.",
@@ -4653,7 +4030,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           }
         },
         "required": [
@@ -4753,7 +4130,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "start_line": {
             "default": 1,
@@ -4916,7 +4293,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "verification": {
             "default": "report",
@@ -5031,7 +4408,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "verification": {
             "default": "report",
@@ -5177,7 +4554,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "revision": {
             "description": "Publication token of the citation or reply you are following. The read uses that snapshot; a superseded token is refused, and no older copy is served.",
@@ -5321,7 +4698,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "schema": {
             "type": "string"
@@ -5662,7 +5039,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "revision": {
             "description": "Publication token of the citation or reply you are following. The read uses that snapshot; a superseded token is refused, and no older copy is served.",
@@ -5861,7 +5238,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "verification": {
             "default": "report",
@@ -5991,7 +5368,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "target": {
             "description": "A path, a path:line, or a symbol. Give this or change.",
@@ -6098,7 +5475,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "symbol": {
             "description": "Use code.symbol_id from code facts/symbols, a file:path owner, or an exact written syntax target (e.g. db.query). Syntax targets are not resolved symbol IDs.",
@@ -6285,7 +5662,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "semantic": {
             "default": false,
@@ -6419,7 +5796,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           }
         },
         "type": "object"
@@ -6477,7 +5854,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           }
         },
         "type": "object"
@@ -6615,7 +5992,7 @@
                 "type": "null"
               }
             ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
           },
           "verification": {
             "default": "report",
@@ -7773,8 +7150,8 @@
     },
     {
       "id": "old-tools-gone",
-      "text": "Since 28 November 2026 these seven are no longer MCP tools: gather_context, search_passages, find_definition, find_identifier_occurrences, read_indexed_range, outline_file and list_indexed_files. An agent that calls one is refused as an unknown tool; there is no replacement notice. Agents use find_code and related_code instead.\n\nThe operations still exist for people, in the CLI, Explorer, Workbench and Admin, and stay in the native catalog for airk tools call. Terminal commands that do the same jobs:\n- airk search: search indexed evidence\n- airk symbol: find definitions by exact name\n- airk refs: find textual uses of an identifier\n- airk read: read lines of an indexed file, with a citation\n- airk outline: a file's structure\n- airk files: list indexed files",
-      "title": "What happened to gather_context, search_passages and the other old tools?"
+      "text": "Agents use find_code to locate a declaration or a phrase and related_code to find nearby evidence. Both use the scope granted to the connection. For indexed passages or cited line ranges, use the Search and evidence views or the terminal commands below.\n- airk search: search indexed evidence\n- airk symbol: find definitions by exact name\n- airk refs: find textual uses of an identifier\n- airk read: read lines of an indexed file, with a citation\n- airk outline: a file's structure\n- airk files: list indexed files",
+      "title": "What happened to the earlier MCP search tools?"
     },
     {
       "id": "install-airk",
@@ -8443,7 +7820,7 @@
     },
     {
       "id": "workbench-local-scoring",
-      "text": "### Enable local scoring\n\nLocal scoring is optional. Workbench starts with ordinary search. A fresh install leaves scoring off and does not download Qwen3-Reranker-0.6B. Search and Screen context have independent settings. Use the owner terminal or VS Code to turn either setting on.\n\nIn the terminal, run `airk scoring on` for Search or add `--screen-context` for Screen context. In VS Code, open Management and select Local Scoring. Review the exact download size and the detected adapter. Local scoring may use your GPU. Choose Download to start or Cancel to leave scoring off.\n\n### Inspect local scoring status\n\nIn browser Admin, Local scoring shows the installed model status. Choose a project under the status panel to reach its Workbench opt-in and review any available download.\n\nUse `airk scoring status` or the Local Scoring screen to see availability, download progress and fallback reasons. Reranking results may vary with the query, indexed content, and scoring model. Verified means the model matches this build's pinned fingerprints. AIRK checks exact file lengths and SHA-256. Ordinary results remain usable during a download or on a load failure. Choose Show ordinary order on a scored result to compare the original order.\n\n### Manage the local scoring model\n\nRun `airk scoring off` or turn off the setting in VS Code. If neither setting needs the model, you can remove the cache. The owner terminal also supports explicit import, cancellation, recovery and removal. Use the exact profile digest and configuration revision from scoring status for those operations.\n\nIn the Workbench console, use `/scoring on`. In the browser Workbench opened from the owner terminal, select Improve ranking with local scoring. Review the size and adapter and choose Download or Cancel. Download starts through the Workbench helper, and progress appears next to the search results. Browser Management shows status only.\n\n### Activity instruction\n\nCompare scored and ordinary results using their original locators.",
+      "text": "### Enable local scoring\n\nA fresh install starts with ordinary search. Opt in to download Qwen3-Reranker-0.6B and enable Search or Screen context scoring independently.\n\nRun `airk scoring on` for Search or add `--screen-context` for Screen context. In VS Code, open Management > Local Scoring. Review the exact download size and adapter. Scoring can use your GPU. Choose Download or Cancel.\n\n### Inspect local scoring status\n\nIn browser Admin, Local scoring shows the installed model status. Choose a project under the status panel to reach its Workbench opt-in and review any available download.\n\nUse `airk scoring status` or the Local Scoring screen to see availability, download progress and fallback reasons. Reranking results may vary with the query, indexed content, and scoring model. Verified means the model matches this build's pinned fingerprints. AIRK checks exact file lengths and SHA-256. Ordinary results remain usable during a download or on a load failure. Choose Show ordinary order on a scored result to compare the original order.\n\n### Manage the local scoring model\n\nRun `airk scoring off` or turn off the setting in VS Code. If neither setting needs the model, you can remove the cache. The owner terminal also supports explicit import, cancellation, recovery and removal. Use the exact profile digest and configuration revision from scoring status for those operations.\n\nIn the Workbench console, use `/scoring on`. In the browser Workbench opened from the owner terminal, select Improve ranking with local scoring. Review the size and adapter and choose Download or Cancel. Download starts through the Workbench helper, and progress appears next to the search results. Browser Management shows status only.\n\n### Activity instruction\n\nCompare scored and ordinary results using their original locators.",
       "title": "How do I improve Workbench search ranking with local scoring?"
     },
     {

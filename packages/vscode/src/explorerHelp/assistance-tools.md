@@ -44,6 +44,6 @@ A status timeout reports unknown readiness. Cold installed-runtime verification 
 
 ## Questions and contextual evidence
 
-The `gather_context` tool gathers a bounded cited evidence packet for a question; `read_around` expands neighboring indexed lines at a specific location. The assistant can use the packet's organized source-backed evidence, assessments, gaps and stop reason when composing its response. These are read-only operations within the scope the call names or its workspace default.
+Use `find_code` to search indexed evidence or `related_code` when you have a starting location. Use `read_around` to open neighboring indexed lines. Cite the root, location and revision, and call out gaps in the selected scope.
 
 Workbench Search can use Qwen3-Reranker-0.6B after the user enables local scoring. Assistance evidence reads use the native source scope and preserve the original citations.

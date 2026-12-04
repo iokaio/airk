@@ -20,18 +20,9 @@ pub const MAX_ANSWER_READ_BUDGET: Duration =
 /// actions and the loop's card scoring). Focus methods keep 120,000 ms.
 pub const MAX_ANSWER_ARBITER_REMAINING_MS: u64 = crate::arbiter::answer_loop::MAX_DEADLINE_MS;
 
-/// Whether a public, operation or native tool name is Answer.
-pub fn is_answer_tool(tool: &str) -> bool {
-    crate::tool_names::operation(tool) == "answer"
-}
-
-/// The read attempt a transport mints, admits or reaps for one tool call:
-/// [`MAX_ANSWER_READ_BUDGET`] for Answer, [`MAX_READ_BUDGET`] for every other
-/// tool. Every entry point applies it, so other tools keep their 125 s.
+/// The native read allowance for a tool. An exact document read has its own deadline.
 pub fn read_budget_for_tool(tool: &str) -> Duration {
-    if is_answer_tool(tool) {
-        MAX_ANSWER_READ_BUDGET
-    } else if crate::tool_names::operation(tool) == crate::tool_names::READ_DOCUMENT {
+    if crate::tool_names::operation(tool) == crate::tool_names::READ_DOCUMENT {
         DOCUMENT_READ_BUDGET
     } else {
         MAX_READ_BUDGET
@@ -62,13 +53,9 @@ pub struct ReadAttemptBudget {
 }
 
 impl ReadAttemptBudget {
-    /// The remaining time of an attempt nested in any tool call. A nested read
-    /// (a search, Focus or card call inside an Answer) carries its parent's
-    /// attempt, so this accepts up to [`MAX_ANSWER_READ_BUDGET`]; the nested
-    /// operation still applies its own limit, and entry points that know the
-    /// tool admit with [`Self::remaining_for_tool`].
+    /// The remaining time bounded by the general native read allowance.
     pub fn remaining_at(self, clock: ReadClock, now_ns: u64) -> Result<Duration> {
-        self.remaining_within(clock, now_ns, MAX_ANSWER_READ_BUDGET)
+        self.remaining_within(clock, now_ns, MAX_READ_BUDGET)
     }
 
     /// The remaining time when the tool is known: refuses an attempt longer
