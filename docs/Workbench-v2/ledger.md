@@ -663,3 +663,29 @@ case` command, same-account agent initiation, the version 1 interface and a
 typed custody refusal. The original documentation check passed for 12,332
 public files, and staged and committed whitespace checks passed. Native
 implementation and Windows I4 qualification follow on the local prep branch.
+
+The case witness implementation passed its pre-rebase Windows x64 disposable
+I4 journey (Nextest `32735c49-34d4-4e0c-a963-8863569b750a`, 1 passed,
+92 filtered). It launched the real foreground producer, checked the fresh
+DOCX, compared the receipt and Decision through browser, CLI and framed
+editor, and verified refusal for mismatched or missing witnesses, failed
+assertions, unavailable custody, wrong scope, stale selection and changed
+output or fixture. It also checked explicit Decision and receipt detail.
+The I4 job and disposable installation settled at test shutdown. The Core
+receipt vectors passed independently. The capture regression passed after
+the fix to wait on native Job notifications before requiring zero active
+processes. The current platform evidence covers Windows x64. Linux and
+macOS remain unqualified for producer custody.
+
+The prepared local implementation commits are `500f6628c` (native
+settlement), `771801efd` (case receipt and qualification) and `e367fe032`
+(Decision and transports), following `a2c0dd8d3` (initial producer). Security
+review covers the suspended launch and Job proof, private recorder peer
+and case lease, input and digest checks, fresh output and its retention,
+Decision save and reopen, and transport disclosure. A case reservation
+belongs to one authenticated connection through its exclusive file marker.
+The existing catalog gate serializes its output census. No second
+in-memory registry is used. The coordinator directed rebase after decisions
+63 and 65 land and fresh Rust schema generation afterward. No paid calls
+or writes to the installed AIRK ran. Commands and receipts remain in the
+private `temp/wb-case-witness/REPORT.md`.
