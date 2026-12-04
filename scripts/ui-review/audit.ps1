@@ -1,11 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Windows PowerShell 5.1 provides the Windows.Media.Ocr runtime used here.
-param([Parameter(Mandatory = $true)][string]$CaptureDirectory, [switch]$Boards)
+param([Parameter(Mandatory = $true)][string]$CaptureDirectory, [switch]$Boards, [switch]$AdminDestinations)
 $ErrorActionPreference = 'Stop'
 $batch = (Resolve-Path -LiteralPath $CaptureDirectory).Path
 $images = @(Get-ChildItem -LiteralPath $batch -File -Filter '*.png')
 $frames = @(Get-ChildItem -LiteralPath $batch -File -Filter 'console-*.txt')
-if ($Boards) {
+if ($AdminDestinations) {
+    if ($Boards -or $frames.Count -or $images.Count -ne 2 -or
+        (Compare-Object ($images.Name | Sort-Object) @('admin-local-scoring.png', 'admin-records.png'))) {
+        throw 'Expected only the two public Admin destination captures'
+    }
+} elseif ($Boards) {
     if (!$images.Count -or $frames.Count -or ($images | Where-Object { $_.Name -notmatch '^(0[1-9]|1[0-4])-[a-z0-9-]+-(web|vscode)\.png$' })) {
         throw 'Expected only named public Workbench board captures'
     }

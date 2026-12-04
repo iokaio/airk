@@ -989,6 +989,8 @@ words: read_work, titles only, record disclosure, full text, local access, citat
 
 ### Check record access and provenance
 
+In browser Admin, open Records and choose a project to reach its saved records. Opening the chooser reads the names of the available projects. Expand an individual record in the project to inspect its details.
+
 Ask for detail to inspect a cited record or trace to follow its saved references. Check the record's locator and revision. An expired or out-of-scope record may be unavailable.
 
 Tokenless loopback defaults to titles only. It returns record existence, class, title, status, owner, citations and locators with exact revisions. It excludes saved prose and evidence excerpts. The full-text setting starts off. The owner setting warns, “Local programs running as you can read saved records when full text is enabled.” If enabled, it allows full text for admitted roots only. Turning it off revokes that access and invalidates older loopback cursors.
@@ -1443,6 +1445,8 @@ Local scoring is optional. Workbench starts with ordinary search. A fresh instal
 In the terminal, run `airk scoring on` for Search or add `--screen-context` for Screen context. In VS Code, open Management and select Local Scoring. Review the exact download size and the detected adapter. Local scoring may use your GPU. Choose Download to start or Cancel to leave scoring off.
 
 ### Inspect local scoring status
+
+In browser Admin, Local scoring shows the installed model status. Choose a project under the status panel to reach its Workbench opt-in and review any available download.
 
 Use `airk scoring status` or the Local Scoring screen to see availability, download progress and fallback reasons. Reranking results may vary with the query, indexed content, and scoring model. An unverified label describes the available evidence. Ordinary results remain usable during a download or on a load failure. Choose Show ordinary order on a scored result to compare the original order.
 

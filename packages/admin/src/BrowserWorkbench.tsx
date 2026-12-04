@@ -10,7 +10,7 @@ import { CLAIM_ROLES, indexedSourceLabel, type ClaimRole, type ClaimSelection, t
 import { combinedRows, originArgs, originatingResult } from '../../vscode/src/explorerSearch';
 import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evidenceReads';
 import { array, fields, relativePath, type WriteAccess } from '../../ui/src/workbench/search';
-import { browserPath, PICKER, type BrowserRoute } from './browserRoutes';
+import { browserPath, LOCAL_SCORING_ANCHOR, PICKER, type BrowserRoute } from './browserRoutes';
 import { currentSession, onSessionChange } from './session';
 import { PageVisible } from './pageVisibility';
 import { CaseReview } from './CaseReview';
@@ -43,6 +43,7 @@ type Location = keyof typeof titles;
 const destinationPath = (space: string, item: Destination) => {
   switch (item) {
     case 'Indexes': return PICKER;
+    case 'Local model': return browserPath({ space, area: 'workbench', view: 'search' }) + LOCAL_SCORING_ANCHOR;
     case 'Service': return browserPath({ space: 'service', area: 'manage', view: 'service' });
     case 'Jobs and logs': return browserPath({ space, area: 'manage', view: 'logs' });
     case 'Agents': case 'Assignments': return browserPath({ space, area: 'manage', view: 'agents' });
@@ -147,7 +148,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
     setPacket(undefined);showReview(false);setCaseOpen(false);
     if (item === 'Indexes') { props.showIndexes(); return; }
     const path = destinationPath(project.id,item);
-    if (path !== window.location.pathname) {
+    if (path !== window.location.pathname + window.location.hash) {
       if (['Service','Jobs and logs','Agents','Policy settings','Workbench Help','Workspaces','Assignments'].includes(item)) {
         window.location.assign(path); return;
       }
@@ -179,6 +180,16 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
     });
     return ()=>{active=false;};
   },[props.scopeKey,port,!!props.setup,openedIndexes.size>0]);
+  useEffect(() => {
+    const syncScoringLink = (event?: HashChangeEvent) => {
+      if (window.location.pathname !== browserPath({ space: project.id, area: 'workbench', view: 'search' })) return;
+      if (window.location.hash === LOCAL_SCORING_ANCHOR) go('Local model');
+      else if (event && new URL(event.oldURL).hash === LOCAL_SCORING_ANCHOR) go('Search');
+    };
+    syncScoringLink();
+    window.addEventListener('hashchange', syncScoringLink);
+    return () => window.removeEventListener('hashchange', syncScoringLink);
+  }, [project.id]);
   function currentCheck() {
     const session = currentSession(), generation = serial.current, selectedScope = props.scopeKey;
     return () => {

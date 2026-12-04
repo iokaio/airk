@@ -444,6 +444,51 @@ async fn static_routes_require_a_local_credential_and_carry_the_contract_headers
 }
 
 #[tokio::test]
+async fn service_records_and_scoring_bookmarks_observe_the_owner_and_origin_fences() {
+    let (plane, _) = plane(1);
+    for page in ["records", "scoring"] {
+        let path = format!("/admin/spaces/service/manage/{page}");
+        let (status, headers, body) = answer(
+            &plane,
+            request("GET", &path, &[HOST, ORIGIN], ""),
+            PeerProof::SameUser,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(&body[..], assets::find(assets::SHELL).unwrap().bytes);
+        for (name, value) in contract::response_headers(ResponseKind::Shell) {
+            assert_eq!(headers[name], value);
+        }
+        for (peer, headers, code) in [
+            (
+                PeerProof::OtherUser,
+                vec![HOST, ORIGIN],
+                "admin_peer_refused",
+            ),
+            (
+                PeerProof::Unavailable,
+                vec![HOST, ORIGIN],
+                "admin_peer_refused",
+            ),
+            (
+                PeerProof::SameUser,
+                vec![HOST, ("origin", "http://localhost:41234")],
+                "admin_origin_refused",
+            ),
+            (
+                PeerProof::SameUser,
+                vec![HOST, ("authorization", "Bearer wrong")],
+                "admin_bearer_refused",
+            ),
+        ] {
+            let (status, _, body) = answer(&plane, request("GET", &path, &headers, ""), peer).await;
+            assert!(matches!(status, 401 | 403), "{page}: {status}");
+            assert_eq!(code_of(&body), code);
+        }
+    }
+}
+
+#[tokio::test]
 async fn browser_settings_mutation_refuses_before_prepared_custody() {
     let (plane, sent, _) = r04_recovery_plane(vec![]);
     for method in [

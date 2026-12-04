@@ -37,6 +37,8 @@
     {"kind":"browser_management","id":"recovery","topic":"workbench-manage-service","section":"inspect-service-status"},
     {"kind":"browser_management","id":"service","topic":"workbench-manage-service","section":"inspect-service-status"},
     {"kind":"browser_management","id":"search","topic":"workbench-search","section":"search-and-open-a-source"},
+    {"kind":"browser_management","id":"records","topic":"workbench-read-record","section":"check-record-access-and-provenance"},
+    {"kind":"browser_management","id":"scoring","topic":"workbench-local-scoring","section":"inspect-local-scoring-status"},
     {"kind":"browser_management","id":"help","topic":"workbench-open-help","section":"find-a-guide-before-setup"},
     {"kind":"browser_activity","id":"Search","topic":"workbench-search","section":"search-and-open-a-source"},
     {"kind":"browser_activity","id":"Evidence","topic":"workbench-search","section":"search-and-open-a-source"},

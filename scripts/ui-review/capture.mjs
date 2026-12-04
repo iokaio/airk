@@ -39,9 +39,23 @@ async function visit(route, name, ready) {
   await capture(name, ready);
 }
 
-try {
-  await browser.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1000, deviceScaleFactor: 1, mobile: false });
-  await browser.call('Page.navigate', { url: entry.href });
+async function captureAdminDestinations() {
+  const base = '/admin/spaces/' + project + '/workbench/';
+  const projectLink = target => 'document.querySelector(' + JSON.stringify('a[href="' + base + target + '"]') + ')';
+  const reads = () => browser.evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname).filter(p=>p.includes('/call/')).map(p=>p.split('/').at(-1))");
+  await visit('/admin/spaces/service/manage/records', 'admin-records', projectLink('records'));
+  assert.deepEqual([...new Set(await reads())].sort(), ['catalog.page', 'service.health']);
+  const options = projectLink('search#local-scoring');
+  await visit('/admin/spaces/service/manage/scoring', 'admin-local-scoring',
+    options + ' && document.body.innerText.includes("Search reranking")');
+  assert.deepEqual([...new Set(await reads())].sort(), ['catalog.page', 'service.health', 'workbench.scoring_status']);
+  assert.equal(await browser.evaluate('[...document.querySelectorAll("button, a")].some(node=>/download/i.test(node.innerText))'), false);
+  await browser.evaluate(options + '.click()');
+  await browser.observed('document.querySelector("h1")?.innerText === "Local scoring"');
+  assert.equal(await browser.evaluate('location.hash'), '#local-scoring');
+}
+
+async function captureBrowserReview() {
   await capture('admin-index-library', "document.querySelector('a[href*=\"/workbench/search\"]')");
   const projectRoute = '/admin/spaces/' + project;
   await visit('/admin/spaces/service/manage/help', 'admin-help', 'document.querySelector(".service-help input[type=search]")');
@@ -56,27 +70,38 @@ try {
   await capture('web-search-results', 'document.querySelector("#wb-results")');
   await visit(projectRoute + '/workbench/compose', 'web-composer', 'document.querySelector("[data-help-action=prepare-turn]")');
   await visit(projectRoute + '/workbench/records', 'web-records', 'document.querySelector("#project-records")');
+}
+
+const adminOnly = process.env.AIRK_UI_REVIEW_ADMIN_DESTINATIONS === '1';
+try {
+  await browser.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await browser.call('Page.navigate', { url: entry.href });
+  if (adminOnly) await captureAdminDestinations();
+  else await captureBrowserReview();
 } finally {
   await browser.close();
 }
 const env = { ...process.env };
 delete env.AIRK_UI_REVIEW_ENTRY;
-const editorHome = await mkdtemp(path.join(scratch, 'editor-home-'));
-const { privateEditorEnvironment, privateClientEnvironment } = (await import('../editor-ui.cjs')).default;
-const privateEnv = privateClientEnvironment(privateEditorEnvironment(env), editorHome);
-const ide = spawnSync(process.execPath, ['scripts/ui-review/editor.mjs', process.env.AIRK_UI_REVIEW_EDITOR, output, folder], {
-  env: privateEnv, windowsHide: true, timeout: 95000, stdio: 'inherit',
-});
-const terminal = spawnSync('python', ['-B', 'scripts/ui-review/console.py', client, control, folder, output, catalogRoot], {
-  env, windowsHide: true, timeout: 120000, stdio: 'inherit',
-});
-if (terminal.error) throw terminal.error;
-assert.equal(terminal.status, 0, 'Windows console capture failed');
 
-if (ide.error) throw ide.error;
-assert.equal(ide.status, 0, 'VS Code capture failed');
+if (!adminOnly) {
+  const editorHome = await mkdtemp(path.join(scratch, 'editor-home-'));
+  const { privateEditorEnvironment, privateClientEnvironment } = (await import('../editor-ui.cjs')).default;
+  const privateEnv = privateClientEnvironment(privateEditorEnvironment(env), editorHome);
+  const ide = spawnSync(process.execPath, ['scripts/ui-review/editor.mjs', process.env.AIRK_UI_REVIEW_EDITOR, output, folder], {
+    env: privateEnv, windowsHide: true, timeout: 95000, stdio: 'inherit',
+  });
+  const terminal = spawnSync('python', ['-B', 'scripts/ui-review/console.py', client, control, folder, output, catalogRoot], {
+    env, windowsHide: true, timeout: 120000, stdio: 'inherit',
+  });
+  if (terminal.error) throw terminal.error;
+  assert.equal(terminal.status, 0, 'Windows console capture failed');
+
+  if (ide.error) throw ide.error;
+  assert.equal(ide.status, 0, 'VS Code capture failed');
+}
 const audit = spawnSync(path.join(env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
-  ['-NoProfile', '-NonInteractive', '-File', 'scripts/ui-review/audit.ps1', '-CaptureDirectory', output],
+  ['-NoProfile', '-NonInteractive', '-File', 'scripts/ui-review/audit.ps1', '-CaptureDirectory', output, ...(adminOnly ? ['-AdminDestinations'] : [])],
   { env, encoding: 'utf8', windowsHide: true, timeout: 30000 });
 if (audit.error) throw audit.error;
 await writeFile(path.join(raw, 'audit.log'), audit.stdout + audit.stderr);

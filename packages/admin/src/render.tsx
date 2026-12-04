@@ -23,7 +23,7 @@ function download(name: string, text: string, type: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-export function JsonBlock(props: { value: unknown; name: string; markdownHeading?: string }): JSX.Element {
+export function JsonBlock(props: { value: unknown; name: string; markdownHeading?: string; allowDownload?: boolean }): JSX.Element {
   const text = JSON.stringify(props.value, null, 2) ?? 'undefined';
   const [copyError, setCopyError] = useState(false);
   const copy = async (content: string) => {
@@ -41,15 +41,15 @@ export function JsonBlock(props: { value: unknown; name: string; markdownHeading
         <button type="button" class="small" onClick={() => void copy(text + '\n')}>
           Copy JSON
         </button>
-        <button type="button" class="small" onClick={() => download(props.name, text + '\n', 'application/json')}>
+        {props.allowDownload !== false && <button type="button" class="small" onClick={() => download(props.name, text + '\n', 'application/json')}>
           Download JSON
-        </button>
+        </button>}
         {props.markdownHeading ? <>
           <button type="button" class="small" onClick={() => void copy(markdown())}>Copy Markdown</button>
-          <button type="button" class="small" onClick={() => download(props.name.replace(/\.json$/, '.md'), markdown(), 'text/markdown')}>Download Markdown</button>
+          {props.allowDownload !== false && <button type="button" class="small" onClick={() => download(props.name.replace(/\.json$/, '.md'), markdown(), 'text/markdown')}>Download Markdown</button>}
         </> : null}
       </div>
-      {copyError ? <p role="alert">Clipboard access failed. Download the result to keep a copy.</p> : null}
+      {copyError ? <p role="alert">Clipboard access failed.{props.allowDownload !== false ? ' Download the result to keep a copy.' : ''}</p> : null}
       <pre>{visible(text)}</pre>
     </div>
   );
@@ -106,7 +106,7 @@ const ERROR_TEXT: Record<string, string> = {
     "The typed text did not equal the target's current name exactly, so nothing was sent. Reload the details, then type the name exactly as shown.",
 };
 
-export function Outcome(props: { state: CallState<string>; receiptOnly?: boolean }): JSX.Element | null {
+export function Outcome(props: { state: CallState<string>; receiptOnly?: boolean; allowDownload?: boolean }): JSX.Element | null {
   const s = props.state;
   if (s.phase === 'idle') return null;
   if (s.phase === 'pending') return <p class="muted">Calling {s.operation}…</p>;
@@ -121,7 +121,7 @@ export function Outcome(props: { state: CallState<string>; receiptOnly?: boolean
         const prepared = preparationOf(r);
         return <div class="outcome failed"><p class="error"><Text value={r.message} /></p>
           <p>This attempt was not submitted. Any earlier unresolved action keeps its original recovery handle.</p>
-          {prepared ? <JsonBlock name={file} value={prepared.acknowledgment} /> : null}
+          {prepared ? <JsonBlock name={file} allowDownload={props.allowDownload} value={prepared.acknowledgment} /> : null}
         </div>;
       }
       return (
@@ -145,7 +145,7 @@ export function Outcome(props: { state: CallState<string>; receiptOnly?: boolean
           {props.receiptOnly && e.code === 'admin_review_unknown'
             ? <p class="error">The receipt handle expired. Read status or Activity for evidence; do not regenerate the unresolved operation.</p>
             : ERROR_TEXT[e.code] !== undefined ? <p class="error">{ERROR_TEXT[e.code]}</p> : null}
-          {e.native !== undefined ? <JsonBlock name={file} value={e.native} /> : null}
+          {e.native !== undefined ? <JsonBlock name={file} allowDownload={props.allowDownload} value={e.native} /> : null}
         </div>
       );
     }
@@ -166,7 +166,7 @@ export function Outcome(props: { state: CallState<string>; receiptOnly?: boolean
             </p>
           ) : null}
           <DocumentText result={r.envelope.result} />
-          <JsonBlock name={file} value={r.envelope.result} />
+          <JsonBlock name={file} allowDownload={props.allowDownload} value={r.envelope.result} />
         </div>
       );
     }

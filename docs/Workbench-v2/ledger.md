@@ -734,3 +734,8 @@ One-index source discovery uses an existing scoped read plan with a single query
 ### Workbench web · shared project tree
 
 The browser rail uses the shared project tree for index, root and file actions. Its watch observation comes from the project-scoped decision 66 read. File search binds the native request to the selected root, path and publication. Add to context verifies the source and publication before retaining the first indexed line. The board 01 fixture exercises both actions and opens the cited file through the running browser. Security review covers the browser tree projection, read adapter, Workbench and search screen. [Inventory](ui-review-inventory.md)
+
+
+### Admin · Records and Local scoring bookmarks
+
+Under decision 67, the Records bookmark opens the project chooser. Choosing a project opens its decision 21 records screen. Local scoring reuses the installation's scoring status and links to each project's decision 51 opt-in. Both service pages use the existing I3 shell and its owner, credential and origin checks. The transport regression covers a different peer, unavailable peer proof, a crossed origin and a rejected credential. The browser regression checks the requests made before project selection and follows both links. Security review covers I3 shell admission, the CLI bookmark resolver, browser routing, project choice and scoring controls. [Inventory and captures](ui-review-inventory.md) · [Decision 67](decisions.md)

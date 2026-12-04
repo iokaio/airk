@@ -10,6 +10,8 @@ Build matching `airkctl` and `airk-cli` binaries, with `test-i4-fixture` on the 
 cargo test -p airk-cli --no-default-features --features test-i4-fixture --test combined_reads --locked --offline --timings -- --exact combined_reads::ui_review::capture_ui_review --ignored --nocapture
 ```
 
+Set `AIRK_UI_REVIEW_ADMIN_DESTINATIONS=1` for the focused Admin run. It captures the Records chooser and Local scoring status, checks the operations each page requested, and follows the project link to Local scoring. Windows OCR and the rendered text audit cover both public screenshots.
+
 The Edge driver opens authenticated Admin and project pages and checks that browser Search returns the fixture symbol. The Code driver opens two contributed commands in the verified stage using an isolated extension directory, user data and a disabled native execution setting. The editor captures cover rendering and recovery before connection to a native scope. The console driver exercises both entry forms, project selection, the command list, indexed search and a numbered passage read in four separate Win32 consoles. The console regression requires a selectable native result and a numbered read returning the indexed hit.
 
 Private PNGs and terminal text land in a fresh `temp/wb-final-ui-review/captures-*` directory on each run. The driver prints its path after the browser, editor and console have returned successfully. Inspect them before copying the selected captures to the public inventory. The owning sources are [the I4 review test](../../crates/airk-cli/tests/combined_reads/ui_review.rs), [the shared browser harness](../../packages/ui/test/browserHarness.mjs) and [the editor DOM driver](../editor-ui.cjs).

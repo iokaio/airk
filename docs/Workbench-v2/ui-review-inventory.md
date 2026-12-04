@@ -6,7 +6,7 @@ Reviewed Windows integration tree `46c261cf3442d9a14cdd809bef713171131c5957` on 
 
 Each cell links to the owning presentation or route at the reviewed revision. **Implemented** means the row's stated outcome has a source entry point. **Partial** means some of the workflow is available or requires switching surfaces. **Missing** means the owner has no matching control or state. A decision supersedes a mock only where the cited ruling addresses that difference. Provider turns, file edits, downloads and public posting are outside the live capture. Static fixture names, invented recommendations and example responses in the gallery are illustrative content. [Decisions](decisions.md) · [Command names](cli-map.md)
 
-## Results by surface
+## Results by surface at the 3 December baseline
 
 | Surface | Implemented | Partial | Missing | Changed by decision | Not applicable | Rows |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -14,6 +14,8 @@ Each cell links to the owning presentation or route at the reviewed revision. **
 | Workbench web | 75 | 126 | 83 | 12 | 40 | 336 |
 | Workbench VS Code | 94 | 172 | 35 | 5 | 30 | 336 |
 | Workbench console | 92 | 195 | 31 | 2 | 16 | 336 |
+
+Decision 67 closes both missing Admin bookmarks. With those two rows updated, Admin has 23 implemented, 22 partial and 291 inapplicable rows. [Records chooser](design/ui-review/admin-records.png) · [Local scoring](design/ui-review/admin-local-scoring.png)
 
 ## Captures from the running surfaces
 
@@ -144,8 +146,8 @@ Git history records source-open authority in `60469f136`, catalog management in 
 | [Project feedback from service Help](design/images/45-workbench-help-quiet.png) — Service Help routes to a project chooser. The editor command opens the Workbench feedback form. | [partial][help] | [implemented][f] | [partial][vrec] | [implemented][cl] |
 | [Agent settings as a read-only service browser page](design/images/49-manage-agents-quiet.png) — Admin displays policy. Changes require the policy owner, and the project route links to Manage. | [implemented][set] | [partial][app] | [partial][mg] | [implemented][cli] |
 | [Storage and recovery destinations](design/images/50-manage-service-quiet.png) — The browser has both destinations. Check the operation and privilege before moving a recovery action. | [implemented][pages] | [implemented][app] | [partial][vr] | [partial][cli] |
-| [Review record disclosure on an Admin bookmark](design/images/53-transfer-records-quiet.png) — Project records own browser disclosure. There is no records route among the service Manage bookmarks. | [missing][ar] | [partial][rec] | [partial][mg] | [partial][cl] |
-| [Review local scoring settings from service management](design/images/52-reranking-quiet.png) — Standalone Manage has no scoring bookmark. Project Search offers the browser opt-in and Management has a dedicated scoring command. | [missing][ar] | [partial][aw] | [implemented][mg] | [partial][cl] |
+| [Review record disclosure on an Admin bookmark](design/images/53-transfer-records-quiet.png) — The decision 67 Admin chooser lists projects. A project link opens the existing decision 21 records screen. | [implemented][service-pages] | [partial][rec] | [partial][mg] | [partial][cl] |
+| [Review local scoring settings from service management](design/images/52-reranking-quiet.png) — The decision 67 service bookmark shows native scoring status and links to the chosen project's decision 51 opt-in. | [implemented][service-pages] | [partial][aw] | [implemented][mg] | [partial][cl] |
 | [Service credentials expired, service stopped or restarted](design/images/54-vscode-harness-quiet.png) — Admin has a gate for each state. Editor and terminal have host-specific recovery and error views. | [implemented][admin] | [implemented][app] | [partial][status] | [partial][proj] |
 | [Light-theme preview when the terminal background is light](design/cli-images/terminal/03-outgoing-preview-light.png) — The terminal inherits its background. It lacks the semantic light palette and separate contrast treatment. | [not applicable (terminal rendering)][ar] | [not applicable (terminal rendering)][app] | [not applicable (terminal rendering)][vs] | [partial][term] |
 | [Single-index search presents individually selectable passages](design/ui-review/console-explicit-80-excerpt.txt) — At both widths, both entry points printed the native envelope. After Search, /excerpt 1 refused the passage number. | [not applicable (real Win32 console case)][ar] | [not applicable (real Win32 console case)][app] | [not applicable (real Win32 console case)][vp] | [missing][cs] |
@@ -462,6 +464,7 @@ Git history records source-open authority in `60469f136`, catalog management in 
 
 [admin]: ../../packages/admin/src/app.tsx
 [app]: ../../packages/admin/src/BrowserProjectPage.tsx
+[service-pages]: ../../packages/admin/src/app.tsx
 [ar]: ../../packages/admin/src/browserRoutes.ts
 [aw]: ../../packages/admin/src/WorkbenchSearchScreen.tsx
 [ae]: ../../packages/admin/src/WorkbenchEvidenceScreen.tsx

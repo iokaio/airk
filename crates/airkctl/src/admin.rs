@@ -11,7 +11,7 @@ use airk_core::{
 use std::{ffi::OsString, path::Path};
 
 /// The admin pages a route may open (contracts §4.5, U97).
-pub const PAGES: [&str; 11] = [
+pub const PAGES: [&str; 13] = [
     "overview",
     "index-library",
     "activity",
@@ -21,6 +21,8 @@ pub const PAGES: [&str; 11] = [
     "service",
     "logs",
     "usage",
+    "records",
+    "scoring",
     "search",
     "help",
 ];
@@ -29,12 +31,18 @@ fn failed(code: &str, message: &str) -> ErrorLine {
     ErrorLine::new(ExitClass::Refused, code, false, message)
 }
 
-fn bookmark(project: Option<QueryProjectId>, page: Option<&str>) -> String {
+fn bookmark(project: Option<QueryProjectId>, page: Option<&str>) -> Result<String, ErrorLine> {
+    if project.is_some() && matches!(page, Some("records" | "scoring")) {
+        return Err(failed(
+            "admin_page_requires_service",
+            "open this service bookmark without a project, then choose the project on the page",
+        ));
+    }
     let space = project.map_or_else(|| "service".to_owned(), |id| id.to_string());
     let screen = page
         .filter(|page| PAGES.contains(page))
         .unwrap_or("index-library");
-    format!("/admin/spaces/{space}/manage/{screen}")
+    Ok(format!("/admin/spaces/{space}/manage/{screen}"))
 }
 
 /// Resolve the current loopback listener over private native control.
@@ -44,11 +52,9 @@ pub fn url(
     project: Option<QueryProjectId>,
     page: Option<&str>,
 ) -> Result<String, ErrorLine> {
+    let path = bookmark(project, page)?;
     let port = endpoint(control, version)?.url.port();
-    Ok(format!(
-        "http://127.0.0.1:{port}{}",
-        bookmark(project, page)
-    ))
+    Ok(format!("http://127.0.0.1:{port}{path}"))
 }
 
 pub(crate) fn endpoint(control: &Path, version: &str) -> Result<EndpointDescriptor, ErrorLine> {
@@ -151,11 +157,8 @@ pub fn open(
     project: Option<QueryProjectId>,
     page: Option<&str>,
 ) -> Result<(), ErrorLine> {
-    open_path(
-        control,
-        &endpoint(control, version)?,
-        &bookmark(project, page),
-    )
+    let path = bookmark(project, page)?;
+    open_path(control, &endpoint(control, version)?, &path)
 }
 
 pub(crate) fn open_path(
@@ -207,14 +210,29 @@ mod tests {
     #[test]
     fn admin_bookmarks_name_the_service_or_explicit_project() {
         assert_eq!(
-            bookmark(None, None),
+            bookmark(None, None).unwrap(),
             "/admin/spaces/service/manage/index-library"
         );
         let project: QueryProjectId = "prj_11111111111111111111111111111111".parse().unwrap();
         assert_eq!(
-            bookmark(Some(project), Some("overview")),
+            bookmark(Some(project), Some("overview")).unwrap(),
             "/admin/spaces/prj_11111111111111111111111111111111/manage/overview"
         );
+    }
+
+    #[test]
+    fn service_destinations_have_no_project_manage_spelling() {
+        let project = "prj_01010101010101010101010101010101".parse().unwrap();
+        for page in ["records", "scoring"] {
+            assert_eq!(
+                bookmark(None, Some(page)).unwrap(),
+                format!("/admin/spaces/service/manage/{page}")
+            );
+            assert_eq!(
+                bookmark(Some(project), Some(page)).unwrap_err().code,
+                "admin_page_requires_service"
+            );
+        }
     }
 
     #[test]

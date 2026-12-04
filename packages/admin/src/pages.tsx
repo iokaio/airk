@@ -492,7 +492,7 @@ export function Service(props: { onLifecycle: (action: 'stop' | 'restart') => vo
   );
 }
 
-function BrowserScoringStatus(): JSX.Element {
+export function BrowserScoringStatus({ allowDownload = true }: { allowDownload?: boolean } = {}): JSX.Element {
   const operation = BROWSER_SCORING_STATUS;
   const [state, setState] = useState<CallState<typeof operation>>({ phase: 'idle' });
   const ticket = useRef(0);
@@ -507,8 +507,9 @@ function BrowserScoringStatus(): JSX.Element {
     return () => { ticket.current++; };
   }, []);
   const status = (resultOf(state) as { scoring?: WorkbenchScoringStatus } | null)?.scoring;
+  const response = <Outcome state={state} allowDownload={allowDownload} />;
   return <Panel title="Local scoring status">
-    <p>Change scoring settings or manage the model in the AIRK CLI or VS Code Management.</p>
+    <p>Open Local model in a project Workbench to review the optional download. Additional settings are available in the AIRK CLI and VS Code Management.</p>
     {status?.schema === 'airk.workbench.scoring-status/1' && <>
       <ul>
         <li>Search reranking {status.search_enabled ? 'requested' : 'off'}</li>
@@ -523,7 +524,9 @@ function BrowserScoringStatus(): JSX.Element {
       {status.ordinary_retrieval && <p>Ordinary retrieval is available.</p>}
     </>}
     <button type="button" disabled={state.phase === 'pending'} onClick={() => void refresh()}>Refresh scoring status</button>
-    <Outcome state={state} />
+    {!allowDownload && status?.schema === 'airk.workbench.scoring-status/1'
+      ? <details><summary>Native scoring response</summary>{response}</details>
+      : response}
   </Panel>;
 }
 

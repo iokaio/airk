@@ -76,7 +76,7 @@ def production_roster(root, native):
     browser_contract = "crates/airk-endpoint/src/admin_contract/local.rs"
     browser_workbench = "crates/airk-endpoint/src/admin_contract/local/workbench.rs"
     browser_routes = "packages/admin/src/browserRoutes.ts"
-    native_views, = source_matches(root, browser_contract, r'if matches!\(view, ([^\n]+)\)')
+    native_views, = source_matches(root, browser_contract, r'let view = path\.strip_prefix\("workbench/"\)\?;\s+if matches!\(view, ([^\n]+)\)')
     browser_screens = re.findall(r'"([^"]+)"', native_views)
     screen_types = source_matches(root, browser_routes, r"area: 'workbench'; view: ([^;}\n]+)")
     if Counter(browser_screens) != Counter(re.findall(r"'([^']+)'", " ".join(screen_types))):

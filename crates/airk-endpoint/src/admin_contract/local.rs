@@ -74,6 +74,9 @@ impl LocalRoute<'_> {
 
 fn screen(space: Space, path: &str) -> Option<Screen> {
     if let Some(view) = path.strip_prefix("manage/") {
+        if matches!(view, "records" | "scoring") {
+            return (space == Space::Service).then_some(Screen::Manage);
+        }
         return matches!(
             view,
             "overview"

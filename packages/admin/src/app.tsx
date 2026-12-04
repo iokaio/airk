@@ -9,7 +9,7 @@ import { Agents } from './agents';
 import { AgentSettings } from './settings';
 import { AdminAgentProfiles } from './AgentProfiles';
 import { Help } from './help';
-import { Logs, Overview, Recovery, Search, ServiceWorkspace, Storage } from './pages';
+import { BrowserScoringStatus, Logs, Overview, Recovery, Search, ServiceWorkspace, Storage } from './pages';
 import { currentSession, logout, onSessionChange, type Session } from './session';
 import { Usage } from './usage';
 import { BundledHelp } from './bundledHelp';
@@ -38,7 +38,8 @@ const PAGES = [
   ['help', 'Help'],
 ] as const;
 
-export type PageId = (typeof PAGES)[number][0];
+const servicePages = { records: 'Records', scoring: 'Local scoring' } as const;
+export type PageId = (typeof PAGES)[number][0] | keyof typeof servicePages;
 
 /**
  * A page route from the fragment, `#<page>[?<query>]`, for example
@@ -143,11 +144,13 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
   const content = useRef<HTMLElement>(null);
   const browser = props.browserView !== undefined;
   const [route, setRoute] = useState<Route>(() => {
-    const initial = props.browserView ?? window.location.hash;
+    if (props.browserView) return { page: props.browserView, params: new URLSearchParams(), seq: 1 };
+    const initial = window.location.hash;
     return parseRoute(initial, 1) ?? { page: 'overview', params: new URLSearchParams(), seq: 0 };
   });
   const page = route.page;
-  const pageTitle = page === 'search' && !browser ? null : PAGES.find(([id]) => id === page)?.[1];
+  const pageTitle = page === 'records' || page === 'scoring' ? servicePages[page]
+    : page === 'search' && !browser ? null : PAGES.find(([id]) => id === page)?.[1];
   const retained = useRef({ generation: sessionOwner.current.generation, routes: new Map<PageId, Route>() });
   if (retained.current.generation !== sessionOwner.current.generation) retained.current = { generation: sessionOwner.current.generation, routes: new Map() };
   if (session !== null) retained.current.routes.set(page, route);
@@ -263,6 +266,15 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
             <svg class="destination-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={DESTINATION_ICONS[id]} /></svg><span class="nav-label">{title}</span>
           </button>
           ))}
+          {browser && group.title === 'Manage' && (['records', 'scoring'] as const).map(id => (
+            <button key={id} type="button" title={servicePages[id]} aria-label={servicePages[id]}
+              class={'nav' + (id === page ? ' current' : '')} aria-current={id === page ? 'page' : undefined}
+              onClick={() => { setPage(id); setMenuOpen(false); content.current?.focus(); }}>
+              <svg class="destination-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={DESTINATION_ICONS[id === 'records' ? 'review' : 'strategies']} /></svg>
+              <span class="nav-label">{servicePages[id]}</span>
+            </button>
+          ))}
         </section>)}
       </nav>
       <main ref={content} tabIndex={-1} aria-label="Admin workspace" key={sessionOwner.current.generation}>
@@ -291,10 +303,12 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
         {view('service', <ServiceWorkspace onLifecycle={action => endWith({ kind: action === 'stop' ? 'stopped' : 'restarted' })} />)}
         {view('logs', <Logs target={{ job: logId('job'), project: logId('project') }} />)}
         {view('usage', <Usage />)}
+        {browser && page === 'records' && <BrowserProjects purpose="records" />}
+        {browser && page === 'scoring' && <><BrowserScoringStatus allowDownload={false} /><BrowserProjects purpose="scoring" /></>}
         {view('search', browser ? <p><a href={PICKER}>Choose a project space to search its indexes.</a></p>
           : <SearchWorkspace route={pageRoute('search')} onView={navigateSearch} />)}
         {view('help', <>{browser && page === 'help' ? <details onToggle={e => setFeedbackProjects(e.currentTarget.open)}>
-          <summary>Report feedback or an issue</summary>{feedbackProjects ? <BrowserProjects feedback /> : null}</details> : null}
+          <summary>Report feedback or an issue</summary>{feedbackProjects ? <BrowserProjects purpose="feedback" /> : null}</details> : null}
           {browser ? <><BrowserServiceHelp /><BundledHelp params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp} /></> : <Help params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp} />}</>)}
       </main>
     </div>

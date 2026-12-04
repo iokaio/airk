@@ -2,7 +2,7 @@
 import { render } from 'preact';
 import { App } from './app';
 import { BrowserProjectPage } from './BrowserProjectPage';
-import { browserPath, parseBrowserPath, PICKER } from './browserRoutes';
+import { browserPath, parseBrowserPath, LOCAL_SCORING_ANCHOR, PICKER } from './browserRoutes';
 import { observeBrowserHealth, observedInstance } from './api';
 import { adoptBrowserSpace } from './session';
 
@@ -18,7 +18,8 @@ async function start(): Promise<void> {
     render(<div class="gate"><h1>Choose a project space</h1><a href={PICKER}>Open project picker</a></div>, root);
     return;
   }
-  if (hash || search) window.history.replaceState(null, '', path);
+  const anchor = route.area === 'workbench' && route.view === 'search' && hash === LOCAL_SCORING_ANCHOR ? hash : '';
+  if (hash !== anchor || search) window.history.replaceState(null, '', path + anchor);
   root.className = '';
   root.replaceChildren();
   document.title = route.area === 'workbench' ? 'AIRK Workbench' : 'AIRK Admin';

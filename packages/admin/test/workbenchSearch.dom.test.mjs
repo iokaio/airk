@@ -1317,3 +1317,62 @@ test('browser Send refuses an unacknowledged Full preview without dispatching ev
   await browser.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   assert.equal(launches,0);
 });
+
+
+test('Admin Records and Local scoring admit only service reads until a project is chosen', {
+  skip: browserAvailable ? false : 'Edge is unavailable.', timeout: 30_000,
+}, async t => {
+  const calls = [];
+  const server = createServer(async (req, res) => {
+    if (req.method === 'GET' && req.url.startsWith('/admin/spaces/')) {
+      return res.writeHead(200, Object.fromEntries(cspFixture.kinds.shell)).end(shell);
+    }
+    if (req.url === '/admin/assets/test.js') return res.writeHead(200, { 'Content-Type': 'application/javascript' }).end(javascript);
+    if (req.url === '/admin/assets/test.css') return res.writeHead(200, { 'Content-Type': 'text/css' }).end(stylesheet);
+    if (req.method !== 'POST') return res.writeHead(404).end();
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const request = JSON.parse(Buffer.concat(chunks).toString());
+    const operation = req.url.split('/').at(-1);
+    calls.push(operation);
+    const result = operation === 'service.health' ? { observation: { instance: 'af'.repeat(16) } }
+      : operation === 'catalog.page' ? { page: { namespace: 'af'.repeat(16), revision: 1, continuation: null,
+        items: [{ kind: 'project', value: { id: project, name: 'Payout project' } }] } }
+      : operation === 'workbench.scoring_status' ? { scoring: {
+        schema: 'airk.workbench.scoring-status/1', search_enabled: false, screen_context_enabled: false,
+        routes: [], target: 'Fixture CPU', ordinary_retrieval: true, download: null,
+      } }
+      : operation === 'project.describe' ? describe() : undefined;
+    if (!result) return res.writeHead(409, Object.fromEntries(cspFixture.kinds.api)).end(JSON.stringify({
+      schema: 'airk-admin/1', ok: false, error: { class: 'refused', code: 'fixture_unavailable', retryable: false },
+    }));
+    res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end(envelope(operation, result));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const browser = await browserHarness();
+  t.after(() => browser.close());
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  await browser.call('Network.setCookie', { name: 'airk_local', value: 'fixture-only', url: origin, path: '/admin', httpOnly: true, sameSite: 'Strict' });
+  const link = href => 'document.querySelector(' + JSON.stringify('a[href="' + href + '"]') + ')';
+  await browser.call('Page.navigate', { url: origin + '/admin/spaces/service/manage/records' });
+  await browser.observed(link(records));
+  assert.deepEqual(calls, ['service.health', 'catalog.page']);
+  await browser.evaluate(link(records) + '.click()');
+  await browser.observed('document.getElementById("project-records")');
+  assert.ok(calls.includes('project.describe'));
+  assert.ok(!calls.includes('workbench.record.details'));
+
+  calls.length = 0;
+  await browser.call('Page.navigate', { url: origin + '/admin/spaces/service/manage/scoring' });
+  const options = projectBase + '/workbench/search#local-scoring';
+  await browser.observed(link(options) + ' && document.body.innerText.includes("Target Fixture CPU")');
+  assert.deepEqual([...calls].sort(), ['catalog.page', 'service.health', 'workbench.scoring_status']);
+  assert.ok(await browser.evaluate('[...document.querySelectorAll("details")].some(node => !node.open && node.querySelector("summary")?.textContent === "Native scoring response")'));
+  assert.deepEqual(await browser.evaluate('[...document.querySelectorAll("button, a")].map(node => node.innerText).filter(label => /download/i.test(label))'), []);
+  await browser.evaluate(link(options) + '.click()');
+  await browser.observed('document.querySelector("h1")?.innerText === "Local scoring"');
+  assert.equal(await browser.evaluate('location.pathname + location.hash'), options);
+  assert.ok(!calls.includes('workbench.scoring.review') && !calls.includes('workbench.scoring.download'));
+});

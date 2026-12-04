@@ -346,7 +346,7 @@ Options:
       --page <PAGE>
           The page to open
 
-          [possible values: overview, index-library, activity, agents, storage, recovery, service, logs, usage, search, help]
+          [possible values: overview, index-library, activity, agents, storage, recovery, service, logs, usage, records, scoring, search, help]
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
@@ -4227,7 +4227,7 @@ Options:
       --page <PAGE>
           The page to open
 
-          [possible values: overview, index-library, activity, agents, storage, recovery, service, logs, usage, search, help]
+          [possible values: overview, index-library, activity, agents, storage, recovery, service, logs, usage, records, scoring, search, help]
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory

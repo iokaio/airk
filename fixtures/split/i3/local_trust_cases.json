@@ -464,6 +464,22 @@
       "service_shell"
     ],
     [
+      "/admin/spaces/service/manage/records",
+      "service_shell"
+    ],
+    [
+      "/admin/spaces/service/manage/scoring",
+      "service_shell"
+    ],
+    [
+      "/admin/spaces/prj_01010101010101010101010101010101/manage/records",
+      "missing"
+    ],
+    [
+      "/admin/spaces/prj_01010101010101010101010101010101/manage/scoring",
+      "missing"
+    ],
+    [
       "/admin/spaces/service/workbench/search",
       "missing"
     ],
