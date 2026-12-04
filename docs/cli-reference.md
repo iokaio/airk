@@ -7550,7 +7550,7 @@ Options:
 ```text
 Remove this AIRK Service installation through its signed setup step: stop the service, remove login startup, the certificate trust an older HTTPS build added, and the install pointer and record.
 
-Index data, service state, cache and logs are kept unless --purge-indexes. airk hands the work to setup and exits; `airk service status` and the printed receipt report the outcome. On Windows, Settings > Apps > AIRK Service also removes the program files.
+Uninstall deletes owned index data, service state, cache and logs. Confirm the reset with --purge-indexes. Setup runs after airk exits and reports the outcome in its receipt. On Windows, Settings > Apps > AIRK Service also removes the program files.
 
 Usage: airk service uninstall [OPTIONS]
 
@@ -7565,7 +7565,7 @@ Options:
           Confirm the uninstall without an interactive prompt
 
       --purge-indexes
-          Also delete index data, service state, cache and logs
+          Confirm deletion of owned index data, service state, cache and logs
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
