@@ -26,6 +26,9 @@ use std::{
 };
 use tokio::sync::mpsc;
 
+mod activity;
+use activity::ProcessActivity;
+
 const LIMIT: Duration = Duration::from_millis(900);
 type TurnKey = (WorkbenchId, WorkbenchId);
 type RegisteredTurn = (WorkbenchId, Option<WorkbenchChildPolicy>);
@@ -42,6 +45,7 @@ struct RecordingTarget {
 
 pub(super) struct RecordedTurn {
     target: RecordingTarget,
+    activity: Option<ProcessActivity>,
     pub client: Client,
     pub last_vendor: Option<(String, Option<String>)>,
     pub job_sent: bool,
@@ -49,6 +53,30 @@ pub(super) struct RecordedTurn {
 }
 
 impl RecordedTurn {
+    pub fn process_launched(&mut self) {
+        if let Some(activity) = &mut self.activity {
+            activity.launched();
+        }
+    }
+
+    pub fn client_output(&mut self, text: &str) {
+        if let Some(activity) = &mut self.activity {
+            activity.output(text);
+        }
+    }
+
+    pub fn process_exited(&mut self, termination: airk_core::agent_assist::receipt::Termination) {
+        if let Some(activity) = &mut self.activity {
+            activity.exited(termination);
+        }
+    }
+
+    pub fn flush_activity(&mut self, recorder: &Recorder, finished: bool) -> bool {
+        self.activity
+            .as_mut()
+            .is_none_or(|activity| activity.flush(recorder, finished))
+    }
+
     pub fn child(&self, child: Incarnation, receipt: &Receipt) -> Option<Self> {
         let child = WorkbenchId::try_from(child).ok()?;
         if self.target.child.is_some()
@@ -63,6 +91,7 @@ impl RecordedTurn {
             _ => return None,
         };
         Some(Self {
+            activity: None,
             target: RecordingTarget {
                 session: self.target.session,
                 child: Some(child),
@@ -93,6 +122,11 @@ enum Command {
     Job(RecordingTarget, Weak<ChildJob>),
     Vendor(RecordingTarget, Client, String, Option<String>),
     Close(RecordingTarget),
+    Activity(
+        wire::HostActivityBinding,
+        wire::TimedHostActivity,
+        sync::SyncSender<Result<Option<airk_core::workbench_records::Capture>, Code>>,
+    ),
 }
 
 struct State {
@@ -175,6 +209,26 @@ impl Recorder {
     }
 
     fn spawn(generation: Incarnation, opening: Open) -> Option<Self> {
+        Self::spawn_with_discovery(generation, opening, crate::install::discover)
+    }
+
+    #[cfg(all(windows, test, debug_assertions))]
+    pub fn start_browser_fixture(
+        generation: Incarnation,
+        root: std::path::PathBuf,
+        instance: Incarnation,
+        installed: Box<crate::install::Verified>,
+    ) -> Option<Self> {
+        Self::spawn_with_discovery(generation, Open::Browser { root, instance }, move || {
+            crate::install::Discovery::Verified(installed)
+        })
+    }
+
+    fn spawn_with_discovery(
+        generation: Incarnation,
+        opening: Open,
+        discover: impl FnOnce() -> crate::install::Discovery + Send + 'static,
+    ) -> Option<Self> {
         let (send, receive) = mpsc::channel(8);
         std::thread::Builder::new()
             .name("workbench-recording".into())
@@ -185,7 +239,7 @@ impl Recorder {
                 else {
                     return;
                 };
-                let _ = runtime.block_on(run(generation, opening, receive));
+                let _ = runtime.block_on(run(generation, opening, receive, discover()));
             })
             .ok()?;
         Some(Self(send))
@@ -253,6 +307,12 @@ impl Recorder {
             .map_err(|_| unavailable)?;
         let (session, child_policy) = rx.recv_timeout(LIMIT).map_err(|_| unavailable)??;
         Ok(RecordedTurn {
+            activity: Some(ProcessActivity::new(wire::HostActivityBinding {
+                conversation_id: claim.conversation_id,
+                click_id: claim.click_id,
+                process_owner_id: receipt.process_owner_id,
+                session_id: session,
+            })),
             target: RecordingTarget {
                 session,
                 child: None,
@@ -382,8 +442,9 @@ async fn run(
     owner_generation: Incarnation,
     opening: Open,
     mut inbox: mpsc::Receiver<Command>,
+    discovery: crate::install::Discovery,
 ) -> anyhow::Result<()> {
-    let crate::install::Discovery::Verified(installation) = crate::install::discover() else {
+    let crate::install::Discovery::Verified(installation) = discovery else {
         return Ok(());
     };
     if std::env::current_exe()?.canonicalize()? != installation.airkctl.canonicalize()? {
@@ -702,6 +763,23 @@ impl State {
                     };
                     self.exchange(channel, request).await?;
                 }
+            }
+            Command::Activity(binding, observation, reply) => {
+                let outcome = match self
+                    .exchange(
+                        channel,
+                        Request::ReportHostActivity {
+                            binding,
+                            observation,
+                        },
+                    )
+                    .await?
+                {
+                    Reply::HostActivityAccepted { capture } => Ok(capture),
+                    Reply::Refused { code, .. } => Err(code),
+                    _ => Err(Code::RecordingBindingMismatch),
+                };
+                let _ = reply.send(outcome);
             }
             Command::Close(target) => {
                 if let Some(child_id) = target.child {

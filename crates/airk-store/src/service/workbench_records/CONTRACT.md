@@ -102,9 +102,9 @@ admission belong at the later read surface.
 Only the reviewed index and session's trail rows participate. The plan
 validates each stored row and exact locator, binds the authoritative sequence
 head and compact ordered row digests, and refuses sessions beyond the
-4,096-event review limit. An apply checks the same snapshot in an immediate
-transaction, rechecks catalog admission before effects and commit, and
-removes those rows together. It keeps the sequence head, other sessions and
+4,096-event review limit. Apply obtains the caller's catalog admission before
+opening SQLite. It checks the reviewed snapshot and removes the rows in one
+immediate transaction. Commit completes while the catalog permit is held. It keeps the sequence head, other sessions and
 other record classes. Cleared evidence references may resolve to missing.
 An absent database or invalid review cannot initialize or change the store.
 
@@ -180,3 +180,9 @@ expiry and response limits to the snapshot, including reference targets.
 A project disposition uses the existing save_disposition transaction. The service supplies the owning record scope and a live citation check that verifies the project predicate, source and publication for each selected locator. Any failed check rolls back the entire save. Each evidence row uses its original index. Project reopen loads the note at its owning index, checks each retained locator against the current scope, then looks up the evidence under the locator index. A failed check returns the opaque citation ID and a typed reason. No evidence lookup occurs for that citation.
 
 Decision 63 retains one storage index per session and the explicit evidence index on each locator. The project append validates current root admission on both new rows and retry candidates. An individual portable conversion of an event citing another index returns `multi_index_export_unavailable`. Bulk selection counts each such row as an anonymous `outside_scope` omission and continues with eligible activity. [Portable transfer](transfer/CONTRACT.md)
+
+A trusted process observer can prepare its draft at the capture level admitted by the write transaction (decision 65). Disabled activity bypasses preparation. Outline clears the observed statement before validation, allocation and hashing. Ordinary append callers still supply a complete draft and retain the existing outline validation.
+
+## Catalog and records lock order
+
+When an operation needs catalog admission and a records transaction at the same time, the service acquires the catalog permit first. The repository opens SQLite inside that permit and releases the transaction before returning. This order covers append, reviewed trail removal, direct session scans, scoped record and recipe writes, and the final policy and expiry check for a native export. Locator validators inside a record transaction use already admitted roots and pinned publications. Store retention checks, class policy, recipe tombstones and archive cleanup run against their own databases. They never acquire the catalog mutex.

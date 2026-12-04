@@ -7,7 +7,9 @@ use super::{
     workbench_reads::whole_membership_roots,
 };
 use crate::workbench_records::{
-    binding::{HookParticipant, QualifiedReceipt, Registry, TurnBinding, TurnHandle},
+    binding::{
+        HookParticipant, QualifiedReceipt, RecordingSelection, Registry, TurnBinding, TurnHandle,
+    },
     recording_admission::{Admission, Issuer, LiveGrant, ProcessIdentity, WindowAuthorization},
 };
 use airk_core::{
@@ -81,6 +83,16 @@ struct BoundTurn {
     vendor_turn: Option<String>,
     child_policy: Option<airk_core::agent_assist::settings::WorkbenchChildPolicy>,
     children: BTreeMap<WorkbenchId, children::BoundChild>,
+}
+
+impl BoundTurn {
+    fn admits_activity(&self, connection: Incarnation, binding: wire::HostActivityBinding) -> bool {
+        self.connection == connection
+            && self.handle.session() == binding.session_id
+            && self.process_owner == binding.process_owner_id
+            && self.conversation == binding.conversation_id
+            && self.click == binding.click_id
+    }
 }
 
 pub(super) struct ListenerTask(JoinHandle<()>);
@@ -513,7 +525,12 @@ impl Recording {
         let window = request.window_id;
         Ok(LiveGrant {
             members,
-            live: Box::new(move || {
+            selection: RecordingSelection {
+                gate,
+                ticket,
+                reference: grant.selection_ref,
+            },
+            owner_live: Box::new(move || {
                 issuer.is_live()
                     && state.upgrade().is_some_and(|state| {
                         !state.draining.load(std::sync::atomic::Ordering::Acquire)
@@ -524,9 +541,6 @@ impl Recording {
                                         current.selection_ref == grant.selection_ref
                                     })
                             })
-                            && gate
-                                .with_live_selection(ticket, &grant.selection_ref, || ())
-                                .is_ok()
                     })
             }),
         })
@@ -564,13 +578,13 @@ impl Recording {
         let state = self.state.clone();
         Ok(LiveGrant {
             members,
-            live: Box::new(move || {
+            selection: scope.recording_selection(),
+            owner_live: Box::new(move || {
                 helper.live()
                     && state.upgrade().is_some_and(|state| {
                         !state.draining.load(Ordering::Acquire)
                             && state.instance == scope.reference.service_instance
                     })
-                    && scope.recording_live()
             }),
         })
     }
@@ -939,9 +953,10 @@ impl LiveConnection {
                             client: admitted.client,
                             expected_vendor_session: admitted.expected_vendor_session_id,
                         },
+                        grant.selection,
                         move || {
                             process.is_live()
-                                && (grant.live)()
+                                && (grant.owner_live)()
                                 && weak_owner.upgrade().is_some_and(|owner| {
                                     owner
                                         .hosts
@@ -1100,6 +1115,26 @@ impl LiveConnection {
                     .map_err(|_| mismatch)?;
                 turns.remove(&session_id);
                 Ok(Reply::TurnClosed {})
+            }
+            Request::ReportHostActivity {
+                binding,
+                observation,
+            } => {
+                let handle = self
+                    .owner
+                    .turns
+                    .lock()
+                    .map_err(|_| Code::RecordingCapacity)?
+                    .get(&binding.session_id)
+                    .filter(|turn| turn.admits_activity(self.connection, binding))
+                    .map(|turn| turn.handle)
+                    .ok_or(mismatch)?;
+                let capture = self
+                    .owner
+                    .registry
+                    .append_process_activity(handle, binding.process_owner_id, observation)
+                    .map_err(|_| mismatch)?;
+                Ok(Reply::HostActivityAccepted { capture })
             }
             _ => Err(mismatch),
         }

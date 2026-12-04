@@ -25,6 +25,10 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 
+mod host_activity;
+mod selection;
+pub(crate) use selection::RecordingSelection;
+
 const MAX_TURNS: usize = 256;
 
 /// Metadata from the live native host and the native scope owner after
@@ -94,12 +98,19 @@ type TurnKey = (Incarnation, WorkbenchId, WorkbenchId);
 struct LiveTurn {
     binding: TurnBinding,
     session: WorkbenchId,
-    live: Box<dyn Fn() -> bool + Send + Sync>,
+    owner_live: Box<dyn Fn() -> bool + Send + Sync>,
+    selection: RecordingSelection,
     parent: Option<String>,
     children: BTreeMap<WorkbenchId, HookParticipant>,
     closed_children: BTreeSet<WorkbenchId>,
     recording_on_at_admission: bool,
     closed: bool,
+}
+
+impl LiveTurn {
+    fn is_live(&self) -> bool {
+        (self.owner_live)() && self.selection.with_live(|| ()).is_ok()
+    }
 }
 
 pub struct Registry {
@@ -123,12 +134,23 @@ impl Registry {
             .map_err(|_| anyhow::anyhow!("Workbench binding unavailable"))
     }
 
-    /// Called after native admission. The supplied check closes over the
-    /// retained owner and exact grant. It must not consult request claims.
-    pub fn register(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn register_fixture(
         &self,
         binding: TurnBinding,
-        live: impl Fn() -> bool + Send + Sync + 'static,
+        owner_live: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Result<TurnHandle> {
+        let selection = RecordingSelection::fixture(binding.service_instance, binding.scope)?;
+        self.register(binding, selection, owner_live)
+    }
+
+    /// Called after native admission. The retained issuer supplies the permit
+    /// and owner check. No request claims participate in final admission.
+    pub(crate) fn register(
+        &self,
+        binding: TurnBinding,
+        selection: RecordingSelection,
+        owner_live: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Result<TurnHandle> {
         ensure!(
             binding.service_instance == self.instance
@@ -145,14 +167,17 @@ impl Registry {
                     .expected_vendor_session
                     .as_deref()
                     .is_none_or(valid_vendor_id)
-                && live(),
+                && selection.reference.service_instance == self.instance
+                && selection.reference.scope_identity == binding.scope
+                && owner_live()
+                && selection.with_live(|| ()).is_ok(),
             "Workbench binding authority unavailable"
         );
         let mut turns = self.turns()?;
         let key = (binding.owner, binding.conversation, binding.click);
         if let Some(prior) = turns.get(&key) {
             ensure!(
-                prior.binding == binding && !prior.closed && (prior.live)(),
+                prior.binding == binding && !prior.closed && prior.is_live(),
                 "Workbench click binding conflict"
             );
             return Ok(handle(prior));
@@ -163,7 +188,7 @@ impl Registry {
                     prior.binding.process_owner != binding.process_owner
                         && (prior.binding.conversation != binding.conversation
                             || prior.closed
-                            || !(prior.live)())
+                            || !prior.is_live())
                 }),
             "Workbench binding capacity or active turn conflict"
         );
@@ -174,7 +199,8 @@ impl Registry {
         let turn = LiveTurn {
             binding,
             session: Incarnation::from_bytes(bytes).try_into()?,
-            live: Box::new(live),
+            owner_live: Box::new(owner_live),
+            selection,
             parent: None,
             children: BTreeMap::new(),
             closed_children: BTreeSet::new(),
@@ -204,7 +230,7 @@ impl Registry {
                 Observation::Gap,
                 id,
             );
-            append(&self.repo, &turn, notice)?;
+            append(&self.repo, &turn, |_| notice)?;
         }
         let admitted = handle(&turn);
         turns.insert(key, turn);
@@ -322,20 +348,19 @@ impl Registry {
         let Some(turn) = turns.get(&(handle.owner, handle.conversation, handle.click)) else {
             return Ok(None);
         };
-        if turn.session != handle.session || !turn.recording_on_at_admission || !(turn.live)() {
+        if turn.session != handle.session || !turn.recording_on_at_admission || !turn.is_live() {
             return Ok(None);
         }
-        self.repo.read_snapshot(|snapshot| {
-            Ok(
-                (snapshot.activity_policy()?.enabled && (turn.live)()).then_some(
-                    WorkbenchRecordingAddress {
-                        index_id: turn.binding.index,
-                        session_id: turn.session,
-                        write_folder_outside_project: turn.binding.write_folder_outside_project,
-                    },
-                ),
-            )
-        })
+        let enabled = self
+            .repo
+            .read_snapshot(|snapshot| Ok(snapshot.activity_policy()?.enabled))?;
+        Ok(
+            (enabled && turn.is_live()).then_some(WorkbenchRecordingAddress {
+                index_id: turn.binding.index,
+                session_id: turn.session,
+                write_folder_outside_project: turn.binding.write_folder_outside_project,
+            }),
+        )
     }
 
     /// Release tombstones only after the native issuer proves this owner
@@ -350,6 +375,15 @@ impl Registry {
         &self,
         handle: TurnHandle,
         observation: HostObservation,
+    ) -> Result<WriteResult<TrailReceipt>> {
+        self.append_host_at_capture(handle, observation, |draft, _| draft)
+    }
+
+    fn append_host_at_capture(
+        &self,
+        handle: TurnHandle,
+        observation: HostObservation,
+        prepare: impl FnOnce(TrailDraft, airk_core::workbench_records::Capture) -> TrailDraft,
     ) -> Result<WriteResult<TrailReceipt>> {
         let mut turns = self.turns()?;
         let turn = live_turn(&mut turns, handle)?;
@@ -394,7 +428,7 @@ impl Registry {
             event,
             correlate(turn.session, namespace, Incarnation::from(id).as_bytes())?,
         );
-        append(&self.repo, turn, draft)
+        append(&self.repo, turn, |capture| prepare(draft, capture))
     }
 
     /// A legacy receipt preserves its I1 qualification and gains a recording
@@ -513,39 +547,43 @@ impl Registry {
         )? {
             draft.observed_at_ms = prior.observed_at_ms;
         }
-        append(&self.repo, turn, draft).map(Some)
+        append(&self.repo, turn, |_| draft).map(Some)
     }
 }
 
 fn append(
     repo: &RecordRepository,
     turn: &LiveTurn,
-    draft: TrailDraft,
+    prepare: impl FnOnce(airk_core::workbench_records::Capture) -> TrailDraft,
 ) -> Result<WriteResult<TrailReceipt>> {
     ensure!(
-        !turn.closed && (turn.live)(),
+        !turn.closed && (turn.owner_live)(),
         "Workbench recording binding expired"
     );
     if !turn.recording_on_at_admission {
         return Ok(WriteResult::RecordingOff);
     }
     let binding = &turn.binding;
-    repo.append_project_event(
-        &RecordScope::new(binding.index, binding.roots.iter().copied()),
-        draft,
-        |source| {
-            let roots = if source.index_id == binding.index {
-                Some(&binding.roots)
-            } else {
-                binding.other_indexes.get(&source.index_id)
-            };
-            ensure!(
-                (turn.live)() && roots.is_some_and(|roots| roots.contains(&source.source_root_id)),
-                "Workbench trail source outside the live grant"
-            );
-            Ok(())
-        },
-    )
+    turn.selection
+        .with_live(|| {
+            repo.append_at_capture(
+                &RecordScope::new(binding.index, binding.roots.iter().copied()),
+                prepare,
+                |source| {
+                    let roots = if source.index_id == binding.index {
+                        Some(&binding.roots)
+                    } else {
+                        binding.other_indexes.get(&source.index_id)
+                    };
+                    ensure!(
+                        roots.is_some_and(|roots| roots.contains(&source.source_root_id)),
+                        "Workbench trail source outside the live grant"
+                    );
+                    Ok(())
+                },
+            )
+        })
+        .context("Workbench recording binding expired")?
 }
 
 fn execution_slot(event: &mut Observation) -> Option<&mut WorkbenchId> {
@@ -571,7 +609,7 @@ fn live_turn(turns: &mut BTreeMap<TurnKey, LiveTurn>, handle: TurnHandle) -> Res
     let turn = turns
         .get_mut(&(handle.owner, handle.conversation, handle.click))
         .context("missing Workbench recording binding")?;
-    if turn.closed || turn.session != handle.session || !(turn.live)() {
+    if turn.closed || turn.session != handle.session || !turn.is_live() {
         bail!("Workbench recording binding expired");
     }
     Ok(turn)

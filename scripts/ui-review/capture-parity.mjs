@@ -161,6 +161,12 @@ async function editorialBoard(flow,stage,code) {
   await click('.wk-review-editor button');
   if(deciding)await click('[data-review-action=draft]');
   await input('[data-help-action=message]',architect?'Ask about the governing passage.':'Check the scope of the guide sentence.');
+  await click('[data-help-action=check-turn]');
+  const activity = selector('[aria-label="Recorded tool activity"]');
+  await until(activity + '?.textContent.includes("Command started") && ' + activity
+    + '.textContent.includes("Agent statement recorded") && /Command (exited|ended)/.test(' + activity + '.textContent)');
+  assert.deepEqual(await read('[...'+activity+'.querySelectorAll("strong")].map(label=>label.textContent)'),
+    ['Workbench','Client reported','Workbench']);
   await capture(code+'-web');
   if(deciding){
     await click('[data-review-action=decision]');

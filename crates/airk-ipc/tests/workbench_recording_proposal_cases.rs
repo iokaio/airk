@@ -86,6 +86,23 @@ fn workbench_recording_proposal_vectors() {
     let mut browser_register = register.clone();
     browser_register["register_turn"]["claim"] = prepared.clone();
     browser_register["register_turn"]["admitted"]["capture_child_policy"] = json!(false);
+    let observed = |activity| {
+        serde_json::to_value(airk_ipc::workbench_recording::Request::ReportHostActivity {
+            binding: airk_ipc::workbench_recording::HostActivityBinding {
+                conversation_id: serde_json::from_value(json!(CONVERSATION)).unwrap(),
+                click_id: serde_json::from_value(json!(CLICK)).unwrap(),
+                process_owner_id: serde_json::from_value(json!(PROCESS_OWNER)).unwrap(),
+                session_id: serde_json::from_value(json!(SESSION)).unwrap(),
+            },
+            observation: airk_ipc::workbench_recording::TimedHostActivity {
+                observed_at_ms: 100,
+                activity,
+            },
+        })
+        .unwrap()
+    };
+    use airk_ipc::workbench_recording::HostActivity;
+    let accepted = json!({"host_activity_accepted":{"capture":"outline"}});
     let frames = json!({
         "browser_helper_open":exchange(20,browser_open.clone(),json!({"opened":{}})),
         "browser_helper_unverified":exchange(21,browser_open,refused("recording_peer_unverified")),
@@ -101,6 +118,9 @@ fn workbench_recording_proposal_vectors() {
                 "packet_sha256":claim["packet_sha256"],"read_scope_id":claim["read_scope_id"]
             }}
         }}),json!({"authorized":{}})),
+        "host_observed_launch":exchange(30,observed(HostActivity::Launch),accepted.clone()),
+        "attributed_client_output":exchange(31,observed(HostActivity::ClientOutput{statement:None,truncated:false}),accepted.clone()),
+        "host_observed_exit":exchange(32,observed(HostActivity::Exit{termination:airk_core::agent_assist::receipt::Termination::Exit{code:0}}),accepted),
         "host_open":exchange(1,open.clone(),json!({"opened":{}})),
         "issuer_authorize":exchange(2,authorize,json!({"authorized":{}})),
         "turn_challenge":exchange(3,challenge,json!({"challenge_received":{}})),
@@ -138,6 +158,11 @@ fn workbench_recording_proposal_vectors() {
         }}),json!({"child_closed":{}})),
     });
     let cases = json!([
+        {
+            "name":"the registered native host reports the actual parent process and parsed output",
+            "steps":["host_register","host_observed_launch","attributed_client_output","host_observed_exit","host_close"],
+            "expect":{"host_witnesses":2,"client_stream_assertions":1,"outline_statement_text":null}
+        },
         {
             "name":"verified browser helper records the exact confirmed Admin selection",
             "steps":["browser_helper_open","prepared_staged","service internally rechecks the exact Admin grant",

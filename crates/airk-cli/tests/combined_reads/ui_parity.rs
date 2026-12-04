@@ -40,8 +40,8 @@ const SOURCES: &[(&str, &str, &[&str])] = &[
 #[ignore = "captures the accepted role boards with the private Windows I4 fixture"]
 fn capture_graphical_role_boards() -> Result<()> {
     let node = std::env::var_os("AIRK_TEST_UI_NODE").context("select review Node")?;
-    let client =
-        std::env::var_os("AIRK_TEST_I4_AIRKCTL").context("select verified worktree CLI")?;
+    let client = std::env::var_os("AIRK_TEST_WB_SCOPE_HOST_IMAGE")
+        .context("select the matched worktree helper test image")?;
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let install = I4Fixture::prepare(&std::env::temp_dir().canonicalize()?, Path::new(&client))?;
     let fixture = Fixture::prepare_topology(
@@ -104,7 +104,7 @@ fn capture_graphical_role_boards() -> Result<()> {
         let installed = service.installation();
         let mut helpers = Vec::new();
         for (n, (id, _)) in projects.iter().enumerate() {
-            let mut command = super::scope_host::fixture_command()?;
+            let mut command = super::scope_host::fixture_command_for(&installed.airkctl);
             command
                 .env("AIRK_TEST_UI_PARITY_PERMISSIONS", "1")
                 .env("AIRK_TEST_UI_PARITY_ROLE_TURNS", "1")

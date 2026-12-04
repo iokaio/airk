@@ -2,21 +2,17 @@
 //! Admission for a disposable Windows I4 record in a test-feature debug image.
 use airk_core::install_record::{
     InstallPointer, InstallRecord, Installer, Locations, MAX_POINTER_BYTES, MAX_RECORD_BYTES,
-    RECORD_FILE, Signing,
+    RECORD_FILE,
 };
-use airk_ipc::endpoint::{
-    require_existing_root, require_owner_private, require_private_metadata_handle,
-};
-use anyhow::{Context, Result, ensure};
+use airk_ipc::endpoint::{require_existing_root, require_private_metadata_handle};
+use anyhow::{Result, ensure};
 use std::{
     fs::{File, OpenOptions},
     io::Read,
-    os::windows::fs::{MetadataExt, OpenOptionsExt},
-    path::{Path, PathBuf},
+    os::windows::fs::OpenOptionsExt,
+    path::Path,
 };
-use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
-};
+use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ};
 
 const AIRK: &str = "airksvc.exe";
 const AIRKCTL: &str = "airk.exe";
@@ -109,25 +105,4 @@ fn pin_metadata(path: &Path, limit: usize) -> Result<(File, Vec<u8>)> {
     Ok((file, bytes))
 }
 
-pub(super) fn verify_images(root: &Path, signing: &Signing, images: &[&Path]) -> Result<()> {
-    let program: PathBuf = root.join("program");
-    ensure!(
-        images
-            == [
-                program.join(AIRKCTL).as_path(),
-                program.join(AIRK).as_path()
-            ]
-            && matches!(signing, Signing::Windows { publisher, identity_eku }
-                if publisher == "AIRK disposable I4 fixture" && identity_eku == "0.0"),
-        "I4 fixture recording refuses images outside the admitted test layout"
-    );
-    for image in images {
-        let metadata = std::fs::symlink_metadata(image)?;
-        ensure!(
-            metadata.is_file() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
-            "I4 fixture image is redirected"
-        );
-        require_owner_private(image).context("I4 fixture image owner differs")?;
-    }
-    Ok(())
-}
+pub(super) use airk_ipc::install_reader::verify_i4_fixture_images as verify_images;

@@ -648,7 +648,11 @@ impl<'a> Host<'a> {
         if !self.browser_feedback.settled() {
             return false;
         }
-        self.feedback_delivery.is_none() && self.turns.values().all(|turn| !turn.active())
+        self.feedback_delivery.is_none()
+            && self
+                .turns
+                .values()
+                .all(|turn| !turn.active() && !matches!(turn.recorded, Ok(Some(_))))
     }
 
     fn tick(&mut self, now: Instant) {
@@ -1597,6 +1601,13 @@ impl Turn {
         self.event_bytes += size;
     }
 
+    fn client_output(&mut self, text: &str) {
+        if let Ok(Some(recorded)) = &mut self.recorded {
+            recorded.client_output(text);
+        }
+        self.event(json!({"kind":"output","text":text}));
+    }
+
     fn changed(&mut self) {
         self.event(json!({"kind":"turn","turn":self.snapshot}));
     }
@@ -1610,8 +1621,9 @@ impl Turn {
         if let Some(recorder) = recorder
             && let Ok(Some(recorded)) = &mut self.recorded
         {
+            let flushed = recorded.flush_activity(recorder, !recording_live);
             if !recording_live {
-                if recorder.close(recorded) {
+                if flushed && recorder.close(recorded) {
                     self.recorded = Ok(None);
                 }
             } else {
@@ -1672,6 +1684,9 @@ impl Turn {
         {
             match self.spawn_link(launch) {
                 Ok(link) => {
+                    if let Ok(Some(recorded)) = &mut self.recorded {
+                        recorded.process_launched();
+                    }
                     let initialize = if self.acp.is_some() {
                         acp::initialize()
                     } else if self.codex.is_some() {
@@ -1808,6 +1823,11 @@ impl Turn {
                     .is_none_or(|children| children.drain_coordinator()),
             };
             if outer_drained && retained_leaf_drained && coordinator_drained {
+                if let Ok(Some(recorded)) = &mut self.recorded
+                    && let Some(termination) = self.link.as_mut().and_then(Link::observed_exit)
+                {
+                    recorded.process_exited(termination);
+                }
                 self.link = None;
                 self.child_job = None;
                 self.drain_deadline = None;
@@ -1899,7 +1919,7 @@ impl Turn {
                     if self.snapshot.phase != Phase::WaitingForApproval {
                         self.snapshot.phase = Phase::Streaming;
                     }
-                    self.event(json!({"kind":"output","text":text}));
+                    self.client_output(text);
                 }
             }
             Some("control_request")
@@ -2034,7 +2054,7 @@ impl Turn {
                 if self.snapshot.phase != Phase::WaitingForApproval {
                     self.snapshot.phase = Phase::Streaming;
                 }
-                self.event(json!({"kind":"output","text":text}));
+                self.client_output(&text);
             }
             acp::Update::Permission(permission) if self.fenced => {
                 let vendor_id = permission.rpc_id.to_string();
@@ -2186,7 +2206,7 @@ impl Turn {
                 if self.snapshot.phase != Phase::WaitingForApproval {
                     self.snapshot.phase = Phase::Streaming;
                 }
-                self.event(json!({"kind":"output","text":text}));
+                self.client_output(&text);
             }
             codex::Update::Permission(permission) if self.fenced && self.acknowledged => {
                 let path = permission

@@ -1825,6 +1825,37 @@ fn scope_owner_subprocess() -> anyhow::Result<()> {
     use airk_ipc::{endpoint, workbench::HELPER_FRAME_DEADLINE};
 
     let browser_root = std::env::var_os("AIRK_TEST_SCOPE_BROWSER_CONTROL").map(PathBuf::from);
+    #[cfg(debug_assertions)]
+    let recording_fixture = if std::env::var_os("AIRK_TEST_UI_PARITY_ROLE_TURNS").is_some()
+        || std::env::var_os("AIRK_TEST_SCOPE_RECORD_ACTIVITY").is_some()
+    {
+        use anyhow::Context;
+        let control = browser_root.as_ref().context("private fixture state")?;
+        let root = control.parent().context("private fixture install")?;
+        Some(airk_process::user_folders::select_i4_fixture_root(
+            root,
+            |root| {
+                let pointer = root.join("install-pointer/current.json");
+                let crate::install::Discovery::Verified(verified) =
+                    crate::install::read(&pointer, |signing, images| {
+                        airk_ipc::install_reader::verify_i4_fixture_images(root, signing, images)
+                            .map_err(|error| ("installation_unverified".into(), error.to_string()))
+                    })
+                else {
+                    anyhow::bail!("role fixture recording installation unverified");
+                };
+                anyhow::ensure!(
+                    verified.airkctl.canonicalize()? == std::env::current_exe()?.canonicalize()?
+                        && Path::new(&verified.record.locations.state).canonicalize()?
+                            == control.canonicalize()?,
+                    "recording needs its own installed fixture helper and state"
+                );
+                Ok(verified)
+            },
+        )?)
+    } else {
+        None
+    };
     let channel = if browser_root.is_some() {
         OwnerChannel::BrowserHelper
     } else {
@@ -1908,6 +1939,11 @@ fn scope_owner_subprocess() -> anyhow::Result<()> {
         }, HELPER_FRAME_DEADLINE).await?;
         let response: Option<ControlResponse> = endpoint::read_message(&mut stream, HELPER_FRAME_DEADLINE).await?;
         anyhow::ensure!(matches!(response, Some(ControlResponse::WorkbenchHelperRegistered { project: bound, .. }) if bound == project), "fixture registration refused");
+        #[cfg(debug_assertions)]
+        if let Some(installed) = recording_fixture {
+            host.recording = Recorder::start_browser_fixture(host.owner_id, root.clone(), observation.instance, installed)
+                .map(Some).ok_or(RecordingRefusal::RecordingPeerUnverified);
+        }
         super::browser::serve(stream, &mut host, || true, None, || {
             eprintln!("scope-browser-helper-ready");
             Ok(())

@@ -2,6 +2,21 @@
   "cases": [
     {
       "expect": {
+        "client_stream_assertions": 1,
+        "host_witnesses": 2,
+        "outline_statement_text": null
+      },
+      "name": "the registered native host reports the actual parent process and parsed output",
+      "steps": [
+        "host_register",
+        "host_observed_launch",
+        "attributed_client_output",
+        "host_observed_exit",
+        "host_close"
+      ]
+    },
+    {
+      "expect": {
         "child_policy": null,
         "http_recording_fields": 0,
         "registered": 1,
@@ -214,6 +229,39 @@
     }
   ],
   "frames": {
+    "attributed_client_output": {
+      "reply": {
+        "id": "0000000000000000000000000000001f",
+        "reply": {
+          "host_activity_accepted": {
+            "capture": "outline"
+          }
+        },
+        "schema": "airk.workbench.recording/1"
+      },
+      "request": {
+        "id": "0000000000000000000000000000001f",
+        "request": {
+          "report_host_activity": {
+            "binding": {
+              "click_id": "11000000000000000000000000000009",
+              "conversation_id": "11000000000000000000000000000008",
+              "process_owner_id": "11000000000000000000000000000005",
+              "session_id": "11000000000000000000000000000006"
+            },
+            "observation": {
+              "activity": {
+                "kind": "client_output",
+                "statement": null,
+                "truncated": false
+              },
+              "observed_at_ms": 100
+            }
+          }
+        },
+        "schema": "airk.workbench.recording/1"
+      }
+    },
     "bind_parent": {
       "reply": {
         "id": "00000000000000000000000000000006",
@@ -606,6 +654,72 @@
         "request": {
           "close_turn": {
             "session_id": "11000000000000000000000000000006"
+          }
+        },
+        "schema": "airk.workbench.recording/1"
+      }
+    },
+    "host_observed_exit": {
+      "reply": {
+        "id": "00000000000000000000000000000020",
+        "reply": {
+          "host_activity_accepted": {
+            "capture": "outline"
+          }
+        },
+        "schema": "airk.workbench.recording/1"
+      },
+      "request": {
+        "id": "00000000000000000000000000000020",
+        "request": {
+          "report_host_activity": {
+            "binding": {
+              "click_id": "11000000000000000000000000000009",
+              "conversation_id": "11000000000000000000000000000008",
+              "process_owner_id": "11000000000000000000000000000005",
+              "session_id": "11000000000000000000000000000006"
+            },
+            "observation": {
+              "activity": {
+                "kind": "exit",
+                "termination": {
+                  "code": 0,
+                  "kind": "exit"
+                }
+              },
+              "observed_at_ms": 100
+            }
+          }
+        },
+        "schema": "airk.workbench.recording/1"
+      }
+    },
+    "host_observed_launch": {
+      "reply": {
+        "id": "0000000000000000000000000000001e",
+        "reply": {
+          "host_activity_accepted": {
+            "capture": "outline"
+          }
+        },
+        "schema": "airk.workbench.recording/1"
+      },
+      "request": {
+        "id": "0000000000000000000000000000001e",
+        "request": {
+          "report_host_activity": {
+            "binding": {
+              "click_id": "11000000000000000000000000000009",
+              "conversation_id": "11000000000000000000000000000008",
+              "process_owner_id": "11000000000000000000000000000005",
+              "session_id": "11000000000000000000000000000006"
+            },
+            "observation": {
+              "activity": {
+                "kind": "launch"
+              },
+              "observed_at_ms": 100
+            }
           }
         },
         "schema": "airk.workbench.recording/1"

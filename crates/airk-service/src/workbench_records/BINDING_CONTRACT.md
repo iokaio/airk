@@ -40,7 +40,11 @@ without recording admission reports unavailable recording. The admitted
 Apply the existing 1C lease and W4 scope lifetimes. Serialize admission,
 revocation, and final append admission for the binding. Validate the same
 owner generation, service instance and selection immediately before an
-append. Close the binding on owner loss, turn settlement, scope replacement
+append. The registry takes the original catalog selection permit before opening
+the store write and holds it through SQLite commit. This applies to every
+observation, including rows without locators. When revocation wins, the store
+allocates no sequence and saves no row. Locator checks inside the transaction
+use the membership pinned by that permit. Close the binding on owner loss, turn settlement, scope replacement
 or service restart. A late delivery cannot select a replacement turn. Allow
 final observations only while the original binding and authority remain
 live, including the host's verified draining phase. A lost binding leaves
@@ -451,3 +455,11 @@ Decision 62 allows the authenticated host to ask its original recording connecti
 The native window owner and the private browser helper admit the exact selected indexes and their whole enabled roots at the reviewed catalog revision. The service computes the recording owner from the registered process’s canonical working directory and the read-only state of the held turn. It resolves the admitted root identities before checking the working directory’s ancestors, nearest first. An unreadable root refuses registration because the service cannot establish ownership. Project defaults set the order of matching members, followed by the remaining selected indexes in index-ID order. The first member owns a read-only turn and a writable turn outside all indexed roots. The latter records the factual admission gap “Write folder is outside the indexed project”. The turn reader publishes this condition alongside the eligible recording address.
 
 Each located row keeps its evidence index. Registration, write scope, activity policy, retention and the final read grant are checked independently. Native writers use the project append path only with admitted index/root pairs. A user disabling activity recording prevents new rows. CLI/console, editor and browser use this same private recorder.
+
+### Host-observed turn activity (decision 65)
+
+The authenticated parent host can submit a `report_host_activity` on the recording connection that registered a click. The service matches the connection and the registered conversation, click, process owner and session before converting the report to a native observation. Closing or losing the binding prevents further writes. The tool, hook, renderer and generic control transports have no such operation.
+
+An observed process launch and its OS exit share one execution identity and carry the Workbench host witness. The client stream can contribute one asserted statement for the parsed assistant output of that process. Host-generated status text, prompts, permission answers and input echoes contribute no statement. The service derives the three event identities per recording session, so an identical retry reads the original receipt. Each write rechecks recording and capture. A turn admitted with recording off produces zero rows. A change to outline before a write discards statement text inside the storage transaction.
+
+Full-text capture can retain a bounded statement after native secret checks. The collector omits text when its capture permission has not arrived, the complete statement exceeds 8 KiB, or the service cannot establish path or secret safety. An outside-folder turn omits the text and records the existing outside-root gap. Outline always retains the observation with a null statement. Trail reads continue to apply their own live grant, capture and disclosure checks.

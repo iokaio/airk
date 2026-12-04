@@ -597,6 +597,25 @@ impl Link {
         self.rx.try_iter().take(OUTPUT_WINDOW).collect()
     }
 
+    pub fn observed_exit(&mut self) -> Option<airk_core::agent_assist::receipt::Termination> {
+        use airk_core::agent_assist::receipt::Termination;
+        let status = self.child.try_wait().ok()??;
+        if let Some(code) = status.code() {
+            return Some(Termination::Exit { code });
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            if let Some(number) = status
+                .signal()
+                .and_then(|signal| u16::try_from(signal).ok())
+            {
+                return Some(Termination::Signal { number });
+            }
+        }
+        Some(Termination::Unknown)
+    }
+
     pub fn drain(&mut self) -> bool {
         self.job
             .terminate_and_wait(Duration::from_millis(10))

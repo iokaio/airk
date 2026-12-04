@@ -2184,6 +2184,13 @@ impl NativeCatalogAdmission {
         }
         Ok(())
     }
+    /// Allows a barrier-driven caller test to distinguish a held final admission
+    /// from a point-in-time check without sleeps or scheduler assumptions.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn admission_held_for_test(&self) -> bool {
+        matches!(self.0.try_lock(), Err(std::sync::TryLockError::WouldBlock))
+    }
+
     /// Deterministically expire one exact retained installation in cross-crate
     /// component tests. Never available in a production build.
     #[cfg(any(test, feature = "test-support"))]

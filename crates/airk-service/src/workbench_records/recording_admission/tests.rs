@@ -48,7 +48,12 @@ fn grant(live: Arc<AtomicBool>) -> LiveGrant {
             )]
             .into(),
         )],
-        live: Box::new(move || live.load(Ordering::Acquire)),
+        owner_live: Box::new(move || live.load(Ordering::Acquire)),
+        selection: crate::workbench_records::binding::RecordingSelection::fixture(
+            id(1),
+            claim(true).read_scope_id,
+        )
+        .unwrap(),
     }
 }
 
@@ -366,7 +371,7 @@ fn browser_recording_uses_only_the_staged_helper_turn_and_single_use_challenge()
     let grant = admission
         .consume(generation, connection, id(15), staged, now)
         .unwrap();
-    assert!((grant.live)());
+    assert!(grant.is_live());
     assert_eq!(
         admission
             .consume(generation, connection, id(15), staged, now)
@@ -374,5 +379,5 @@ fn browser_recording_uses_only_the_staged_helper_turn_and_single_use_challenge()
         Some(RecordingChallengeStale)
     );
     live.store(false, Ordering::Release);
-    assert!(!(grant.live)());
+    assert!(!grant.is_live());
 }

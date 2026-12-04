@@ -249,8 +249,10 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
             let result = export_receipt(&export);
             require_response_bound(&result)?;
             publish_bundle(&parent, leaf, &bytes, |stage| {
-                repo.check_export_delivery(&export)?;
-                let publish = || parent.publish_file(stage, leaf, false);
+                let publish = || {
+                    repo.check_export_delivery(&export)?;
+                    parent.publish_file(stage, leaf, false)
+                };
                 if let Some(ticket) = ticket {
                     gate.context("Workbench catalog unavailable")?
                         .with_issue(ticket, publish)??;
@@ -293,15 +295,20 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
                 body.class() == RecordClass::ChangeReport,
                 "expected change report"
             );
-            live()?;
-            match repo.save_record(
-                &scope,
-                RecordDraft {
-                    id,
-                    index_id: definition.id,
-                    body,
+            let saved = gate.context("Workbench catalog unavailable")?.with_issue(
+                ticket.context("Workbench catalog issue unavailable")?,
+                || {
+                    repo.save_record(
+                        &scope,
+                        RecordDraft {
+                            id,
+                            index_id: definition.id,
+                            body,
+                        },
+                    )
                 },
-            )? {
+            )??;
+            match saved {
                 WriteResult::RecordingOff => json!({"status":"recording_off"}),
                 WriteResult::Accepted(receipt) => json!({"status":"saved","id":receipt.id,
                     "saved_at_ms":receipt.saved_at_ms,"retention":receipt.retention}),
@@ -319,11 +326,13 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
                 list_project: None,
                 trail_members: Default::default(),
             };
-            serde_json::to_value(state.workbench_reads.trail_sessions(
+            serde_json::to_value(state.workbench_reads.catalog_trail_sessions(
                 &state.control_root,
                 &scope,
                 query,
-                &live,
+                gate.context("Workbench catalog unavailable")?,
+                ticket.context("Workbench catalog issue unavailable")?,
+                &|| Ok(()),
             )?)?
         }
         Request::PreviewTrailRemoval {
@@ -374,8 +383,8 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
                 admit_scope(listing, scope).map_err(|_| TrailRemovalRefusal::OutsideScope)?;
             let gate = gate.ok_or(TrailRemovalRefusal::OutsideScope)?;
             let ticket = ticket.ok_or(TrailRemovalRefusal::OutsideScope)?;
-            let removed = repo.apply_trail_removal(&admitted, &plan, |publish| {
-                gate.with_issue(ticket, publish)
+            let removed = repo.apply_trail_removal(&admitted, &plan, |remove| {
+                gate.with_issue(ticket, remove)
                     .map_err(|_| TrailRemovalRefusal::PreviewChanged)?
             })?;
             return Ok(

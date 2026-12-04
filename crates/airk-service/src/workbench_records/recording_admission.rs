@@ -93,7 +93,14 @@ impl ProcessIdentity {
 pub(crate) struct LiveGrant {
     /// Canonical project order. Every entry is from the exact catalog revision.
     pub members: Vec<(IndexId, BTreeMap<SourceRootId, std::path::PathBuf>)>,
-    pub live: Box<dyn Fn() -> bool + Send + Sync>,
+    pub owner_live: Box<dyn Fn() -> bool + Send + Sync>,
+    pub selection: super::binding::RecordingSelection,
+}
+
+impl LiveGrant {
+    fn is_live(&self) -> bool {
+        (self.owner_live)() && self.selection.with_live(|| ()).is_ok()
+    }
 }
 
 pub(crate) struct WindowAuthorization<'a> {
@@ -337,7 +344,7 @@ impl Admission {
         let grant = resolve(claim)?;
         if grant.members.is_empty()
             || grant.members.iter().any(|(_, roots)| roots.is_empty())
-            || !(grant.live)()
+            || !grant.is_live()
         {
             return Err(RecordingScopeStale);
         }
@@ -374,7 +381,7 @@ impl Admission {
             .ok_or(RecordingChallengeStale)?;
         let refusal = if !accepted || challenge.ready {
             RecordingChallengeStale
-        } else if !(challenge.grant.live)() {
+        } else if !challenge.grant.is_live() {
             RecordingScopeStale
         } else if now >= challenge.expires {
             RecordingChallengeExpired
@@ -407,7 +414,7 @@ impl Admission {
         if let Some(host) = self.hosts.get_mut(&generation) {
             host.challenges -= 1;
         }
-        if !(pending.grant.live)() {
+        if !pending.grant.is_live() {
             return Err(RecordingScopeStale);
         }
         if now >= pending.expires {

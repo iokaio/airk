@@ -461,3 +461,7 @@ or multiple descriptors at a frame start are rejected. The recording client comp
 peers while both process witnesses are live.
 
 On the project helper route the permission review issues an instance-local, single-use action token bound to the agent and global settings revision. The helper consumes it before the I1 write. Direct native commands use explicit owner consent and the reviewed settings revision. The owner advances a protected generation even for unchanged-value writes. Child launches perform a fresh owner read before process creation. The I2 skill mutation outcome retains the complete Rust `SkillFailure` in `skill_error`, including recovery locations following uncertain publication.
+
+### Workbench host activity (decision 65)
+
+The existing `workbench-recording` channel accepts `report_host_activity` from the attested host. It carries the registered conversation, original click, recording session and process-owner identities, the observation time, and one of launch, attributed client output or OS exit. The native acknowledgement reports the admitted capture level, or its absence when recording is off. Client output is bounded to 8 KiB before JSON encoding. The service verifies every observation against the live connection and registry. No HTTP, I2 or MCP submit operation exists. [Native recording contract](../airk-service/src/workbench_records/BINDING_CONTRACT.md#host-observed-turn-activity-decision-65) · [Rust-generated private protocol cases](../../fixtures/split/i1/workbench_recording_proposal.json)

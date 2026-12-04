@@ -12,6 +12,9 @@ publish.workspace = true
 # Split plan U27: airk-ipc depends only on airk-core (and airk-process if a
 # transport needs it). The edge gate (scripts/dev/boundary-exceptions.json)
 # enforces the list.
+[features]
+test-i4-fixture = ["airk-process/test-i4-fixture"]
+
 [dependencies]
 airk-core.workspace = true
 airk-process.workspace = true

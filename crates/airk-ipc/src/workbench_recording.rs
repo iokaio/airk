@@ -142,7 +142,46 @@ pub enum Request {
         hook_pid: u32,
         hook_creation_filetime: FileTime,
     },
+    ReportHostActivity {
+        binding: HostActivityBinding,
+        observation: TimedHostActivity,
+    },
 }
+
+/// All four values are checked against the authenticated connection's original registration.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostActivityBinding {
+    pub conversation_id: WorkbenchId,
+    pub click_id: WorkbenchId,
+    pub process_owner_id: Incarnation,
+    pub session_id: WorkbenchId,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimedHostActivity {
+    pub observed_at_ms: u64,
+    pub activity: HostActivity,
+}
+
+/// Each registered parent process has at most one of each fact. The native
+/// output fact covers only parsed assistant text received from that process.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum HostActivity {
+    Launch,
+    ClientOutput {
+        statement: Option<String>,
+        truncated: bool,
+    },
+    Exit {
+        termination: airk_core::agent_assist::receipt::Termination,
+    },
+}
+
+// Leave room for worst-case JSON escaping and the frame and trail envelopes.
+pub const MAX_HOST_STATEMENT_BYTES: usize = 8 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -169,6 +208,9 @@ pub enum Reply {
     Refused {
         code: Code,
         retryable: bool,
+    },
+    HostActivityAccepted {
+        capture: Option<airk_core::workbench_records::Capture>,
     },
 }
 

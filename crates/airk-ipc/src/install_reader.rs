@@ -154,3 +154,36 @@ pub fn read_metadata(
         airk_core::install_record::setup_recovery::InstallationImage { pointer, record },
     ))
 }
+
+/// Admit the pinned image pair only in a Windows debug I4 fixture process.
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub fn verify_i4_fixture_images(
+    root: &Path,
+    signing: &Signing,
+    images: &[&Path],
+) -> anyhow::Result<()> {
+    use crate::endpoint::require_owner_private;
+    use anyhow::{Context, ensure};
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+    let program: PathBuf = root.join("program");
+    ensure!(
+        images
+            == [
+                program.join("airk.exe").as_path(),
+                program.join("airksvc.exe").as_path()
+            ]
+            && matches!(signing, Signing::Windows { publisher, identity_eku }
+                if publisher == "AIRK disposable I4 fixture" && identity_eku == "0.0"),
+        "I4 fixture recording refuses images outside the admitted test layout"
+    );
+    for image in images {
+        let metadata = std::fs::symlink_metadata(image)?;
+        ensure!(
+            metadata.is_file() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+            "I4 fixture image is redirected"
+        );
+        require_owner_private(image).context("I4 fixture image owner differs")?;
+    }
+    Ok(())
+}

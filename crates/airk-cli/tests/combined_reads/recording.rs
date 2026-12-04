@@ -37,7 +37,7 @@ async fn recording_retains_failed_console_witness_across_real_transports() -> Re
     let instance = Incarnation::from_bytes([90; 16]);
     let registry = Registry::new(instance, &fixture.control)?;
     let cwd = Path::new(&fixture.registrations[2].root).canonicalize()?;
-    let turn = registry.register(
+    let turn = registry.register_fixture(
         TurnBinding {
             service_instance: instance,
             owner: Incarnation::from_bytes([91; 16]),

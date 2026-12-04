@@ -714,6 +714,16 @@ pub(super) struct Scope {
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 impl Scope {
+    pub(super) fn recording_selection(
+        &self,
+    ) -> crate::workbench_records::binding::RecordingSelection {
+        crate::workbench_records::binding::RecordingSelection {
+            gate: self.gate.clone(),
+            ticket: self.ticket,
+            reference: self.reference,
+        }
+    }
+
     pub(super) fn recording_live(&self) -> bool {
         self.gate
             .with_live_selection(self.ticket, &self.reference, || ())

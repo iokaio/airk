@@ -101,7 +101,21 @@ impl Owner {
         })
     }
 
-    pub fn trail_sessions(
+    pub(crate) fn catalog_trail_sessions(
+        &self,
+        control: &Path,
+        scope: &Scope,
+        query: TrailSessionsQuery,
+        gate: &airk_catalog_control::catalog_admission::NativeCatalogAdmission,
+        ticket: airk_catalog_control::catalog_admission::IssueTicket,
+        check_budget: &impl Fn() -> Result<()>,
+    ) -> Result<TrailSessionsPage> {
+        gate.with_issue(ticket, || {
+            self.trail_sessions(control, scope, query, check_budget)
+        })?
+    }
+
+    fn trail_sessions(
         &self,
         control: &Path,
         scope: &Scope,

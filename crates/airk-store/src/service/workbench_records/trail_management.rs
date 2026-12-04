@@ -64,7 +64,22 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
         &self,
         scope: &RecordScope,
         reviewed: &TrailRemovalPlan,
-        publish: impl FnOnce(&mut dyn FnMut() -> Result<()>) -> Result<()>,
+        admit: impl FnOnce(&mut dyn FnMut() -> Result<()>) -> Result<()>,
+    ) -> Result<u32> {
+        let mut removed = None;
+        admit(&mut || {
+            ensure!(removed.is_none(), TrailRemovalRefusal::PreviewChanged);
+            removed = Some(self.remove_reviewed_trail(scope, reviewed)?);
+            Ok(())
+        })?;
+        removed.ok_or_else(|| TrailRemovalRefusal::PreviewChanged.into())
+    }
+
+    // The caller holds its catalog permit before opening SQLite and until commit.
+    fn remove_reviewed_trail(
+        &self,
+        scope: &RecordScope,
+        reviewed: &TrailRemovalPlan,
     ) -> Result<u32> {
         // A missing database is not a reason for a mutation to initialize it.
         let Some((mut db, _pin)) = self.connect(false)? else {
@@ -89,17 +104,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
             removed == reviewed.event_count as usize,
             TrailRemovalRefusal::PreviewChanged
         );
-        // Hold the owner's admission fence across publication. Dropping the
-        // transaction on refusal rolls back the deletion and keeps the head.
-        let mut transaction = Some(tx);
-        publish(&mut || {
-            transaction
-                .take()
-                .ok_or(TrailRemovalRefusal::PreviewChanged)?
-                .commit()?;
-            Ok(())
-        })?;
-        ensure!(transaction.is_none(), TrailRemovalRefusal::PreviewChanged);
+        tx.commit()?;
         Ok(reviewed.event_count)
     }
 }

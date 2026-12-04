@@ -21,10 +21,18 @@ fn with_project_setup(
     prepare: fn(&Fixture) -> Result<()>,
     run: fn(&Fixture) -> Result<()>,
 ) -> Result<()> {
-    let parent = std::env::temp_dir().canonicalize()?;
     let cli =
         std::env::var_os("AIRK_TEST_I4_AIRKCTL").context("select the built CLI for isolated I4")?;
-    let install = I4Fixture::prepare(&parent, Path::new(&cli))?;
+    with_project_image(Path::new(&cli), prepare, run)
+}
+
+pub(super) fn with_project_image(
+    image: &Path,
+    prepare: fn(&Fixture) -> Result<()>,
+    run: impl FnOnce(&Fixture) -> Result<()>,
+) -> Result<()> {
+    let parent = std::env::temp_dir().canonicalize()?;
+    let install = I4Fixture::prepare(&parent, image)?;
     let fixture = Fixture::seed_catalog(
         FixtureSeed {
             owner: tempfile::tempdir_in(&parent)?,
@@ -237,7 +245,7 @@ async fn compare_trail(f: &Fixture) -> Result<()> {
     let instance = Incarnation::from_bytes([20; 16]);
     let registry = Registry::new(instance, &f.control)?;
     let owner = sources[0].index_id;
-    let handle = registry.register(
+    let handle = registry.register_fixture(
         TurnBinding {
             service_instance: instance,
             owner: Incarnation::from_bytes([21; 16]),

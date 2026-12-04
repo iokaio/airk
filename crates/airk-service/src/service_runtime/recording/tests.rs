@@ -352,3 +352,72 @@ fn unreadable_nested_root_refuses_a_readable_enclosing_recording_owner() -> Resu
     );
     Ok(())
 }
+
+#[test]
+fn host_activity_requires_the_registered_connection_process_session_and_click() -> Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let inc = |n| Incarnation::from_bytes([n; 16]);
+    let id = |n| WorkbenchId::try_from(inc(n)).unwrap();
+    let connection = inc(9);
+    let registry = Registry::new(inc(1), scratch.path())?;
+    let handle = registry.register_fixture(
+        TurnBinding {
+            service_instance: inc(1),
+            owner: inc(2),
+            conversation: id(3),
+            click: id(4),
+            process_owner: inc(5),
+            scope: Sha256Digest::from_bytes([6; 32]),
+            index: index(7),
+            roots: [root(8)].into(),
+            other_indexes: Default::default(),
+            write_folder_outside_project: false,
+            cwd: scratch.path().canonicalize()?,
+            client: Client::ClaudeCode,
+            expected_vendor_session: None,
+        },
+        || true,
+    )?;
+    let binding = wire::HostActivityBinding {
+        conversation_id: id(3),
+        click_id: id(4),
+        process_owner_id: inc(5),
+        session_id: handle.session(),
+    };
+    let turn = BoundTurn {
+        connection,
+        handle,
+        process_owner: inc(5),
+        conversation: id(3),
+        click: id(4),
+        client: Client::ClaudeCode,
+        participant: None,
+        vendor_bound: false,
+        vendor_turn: None,
+        child_policy: None,
+        children: Default::default(),
+    };
+    assert!(turn.admits_activity(connection, binding));
+    assert!(!turn.admits_activity(inc(99), binding));
+    for other in [
+        wire::HostActivityBinding {
+            session_id: id(99),
+            ..binding
+        },
+        wire::HostActivityBinding {
+            conversation_id: id(99),
+            ..binding
+        },
+        wire::HostActivityBinding {
+            click_id: id(99),
+            ..binding
+        },
+        wire::HostActivityBinding {
+            process_owner_id: inc(99),
+            ..binding
+        },
+    ] {
+        assert!(!turn.admits_activity(connection, other));
+    }
+    Ok(())
+}

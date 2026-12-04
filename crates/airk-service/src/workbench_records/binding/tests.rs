@@ -124,12 +124,13 @@ fn workbench_binding_scopes_receipts_and_stable_execution_identity() -> Result<(
     let registry = Registry::new(selected.service_instance, &control)?;
     let live = Arc::new(AtomicBool::new(true));
     let lease = live.clone();
-    let turn = registry.register(selected.clone(), move || lease.load(Ordering::Acquire))?;
-    let repeated = registry.register(selected.clone(), || true)?;
+    let turn =
+        registry.register_fixture(selected.clone(), move || lease.load(Ordering::Acquire))?;
+    let repeated = registry.register_fixture(selected.clone(), || true)?;
     assert_eq!(turn.session(), repeated.session());
     let mut conflicting = selected.clone();
     conflicting.scope = Sha256Digest::from_bytes([9; 32]);
-    assert!(registry.register(conflicting, || true).is_err());
+    assert!(registry.register_fixture(conflicting, || true).is_err());
     assert!(registry.bind_vendor(turn, "unapproved").is_err());
 
     let event = hook(&selected.cwd);
@@ -223,7 +224,7 @@ fn workbench_binding_scopes_receipts_and_stable_execution_identity() -> Result<(
     assert_eq!(saved_execution(launch)?, saved_execution(exit)?);
     assert!(
         Registry::new(Incarnation::from_bytes([15; 16]), &control)?
-            .register(selected, || true)
+            .register_fixture(selected, || true)
             .is_err()
     );
     live.store(false, Ordering::Release);
@@ -244,7 +245,7 @@ fn workbench_child_receipt_keeps_gaps_under_its_own_turn_and_closes_independentl
     let repo = super::super::bind(&control)?;
     let selected = binding(temp.path().canonicalize()?);
     let registry = Registry::new(selected.service_instance, &control)?;
-    let turn = registry.register(selected.clone(), || true)?;
+    let turn = registry.register_fixture(selected.clone(), || true)?;
     registry.bind_vendor(turn, "fixture-vendor")?;
     let child = id(20);
     let participant = HookParticipant {
@@ -333,7 +334,7 @@ fn recording_address_rechecks_the_registered_click_scope_and_activity_policy_aft
     let registry = Registry::new(binding.service_instance, root.path())?;
     let live = Arc::new(AtomicBool::new(true));
     let grant = live.clone();
-    let turn = registry.register(binding.clone(), move || grant.load(Ordering::SeqCst))?;
+    let turn = registry.register_fixture(binding.clone(), move || grant.load(Ordering::SeqCst))?;
     let address = registry
         .recording_address(turn)?
         .context("live recording address")?;
@@ -359,7 +360,7 @@ fn recording_address_rechecks_the_registered_click_scope_and_activity_policy_aft
     )?;
     assert!(registry.recording_address(turn)?.is_none());
     let record_scope = RecordScope::new(binding.index, binding.roots.iter().copied());
-    let off = registry.register(
+    let off = registry.register_fixture(
         TurnBinding {
             write_folder_outside_project: true,
             click: id(19),
@@ -383,4 +384,475 @@ fn recording_address_rechecks_the_registered_click_scope_and_activity_policy_aft
     live.store(false, Ordering::SeqCst);
     assert!(registry.recording_address(turn)?.is_none());
     Ok(())
+}
+
+#[test]
+fn host_activity_checks_process_capture_and_recording_at_write_time() -> Result<()> {
+    use crate::workbench_records::ClassPolicy;
+    use airk_core::workbench_records::{Capture, RecordClass};
+    use airk_ipc::workbench_recording::{HostActivity, TimedHostActivity};
+
+    let scratch = tempfile::tempdir()?;
+    let bound = binding(scratch.path().canonicalize()?);
+    let registry = Registry::new(bound.service_instance, scratch.path())?;
+    let scope = RecordScope::new(bound.index, bound.roots.iter().copied());
+    let rows = |handle: TurnHandle| {
+        registry.repo.read_snapshot(|snapshot| {
+            let mut rows = Vec::new();
+            let head = snapshot
+                .sequence_head(&scope, handle.session())?
+                .unwrap_or(0);
+            snapshot.scan_trail(&scope, handle.session(), 0, head, |row| {
+                rows.push(row);
+                Ok(true)
+            })?;
+            Ok(rows)
+        })
+    };
+    let observe = |handle, process, activity| {
+        registry.append_process_activity(
+            handle,
+            process,
+            TimedHostActivity {
+                observed_at_ms: 1,
+                activity,
+            },
+        )
+    };
+    let statement = |text: &str| HostActivity::ClientOutput {
+        statement: Some(text.into()),
+        truncated: false,
+    };
+    let set = |enabled, capture| {
+        registry.repo.set_policy(
+            RecordClass::Activity,
+            ClassPolicy {
+                enabled,
+                capture: Some(capture),
+                ..ClassPolicy::default_for(RecordClass::Activity)
+            },
+        )
+    };
+    set(true, Capture::FullText)?;
+    let handle = registry.register_fixture(bound.clone(), || true)?;
+    assert_eq!(
+        observe(handle, bound.process_owner, HostActivity::Launch)?,
+        Some(Capture::FullText)
+    );
+    assert!(
+        observe(
+            handle,
+            Incarnation::from_bytes([90; 16]),
+            statement("unrelated")
+        )
+        .is_err()
+    );
+    set(true, Capture::Outline)?;
+    assert_eq!(
+        observe(
+            handle,
+            bound.process_owner,
+            statement("private reply canary")
+        )?,
+        Some(Capture::Outline)
+    );
+    assert_eq!(
+        observe(
+            handle,
+            bound.process_owner,
+            statement("private reply canary")
+        )?,
+        Some(Capture::Outline)
+    );
+    let saved = rows(handle)?;
+    assert_eq!(saved.len(), 2);
+    assert_eq!(
+        saved[1].event,
+        Observation::AgentStatement {
+            statement_text: None
+        }
+    );
+    assert_eq!(saved[1].capture, Capture::Outline);
+    assert!(!serde_json::to_string(&saved)?.contains("private reply canary"));
+    registry.close(handle)?;
+    set(false, Capture::Outline)?;
+    let off_process = Incarnation::from_bytes([70; 16]);
+    let off = registry.register_fixture(
+        TurnBinding {
+            click: id(70),
+            process_owner: off_process,
+            ..bound.clone()
+        },
+        || true,
+    )?;
+    assert_eq!(observe(off, off_process, HostActivity::Launch)?, None);
+    set(true, Capture::FullText)?;
+    assert_eq!(observe(off, off_process, statement("off canary"))?, None);
+    assert!(rows(off)?.is_empty());
+    registry.close(off)?;
+    for (click, text, expected) in [
+        (71, "The checks passed.", Some("The checks passed.")),
+        (72, "Read ../private/file", None),
+        (73, "password=private-value", None),
+    ] {
+        let process = Incarnation::from_bytes([click; 16]);
+        let handle = registry.register_fixture(
+            TurnBinding {
+                click: id(click),
+                process_owner: process,
+                ..bound.clone()
+            },
+            || true,
+        )?;
+        observe(handle, process, statement(text))?;
+        registry.close(handle)?;
+        let saved = rows(handle)?;
+        assert_eq!(saved.len(), 1);
+        assert_eq!(
+            saved[0].event,
+            Observation::AgentStatement {
+                statement_text: expected.map(str::to_owned)
+            }
+        );
+    }
+    assert!(
+        observe(
+            handle,
+            bound.process_owner,
+            HostActivity::Exit {
+                termination: Termination::Exit { code: 0 }
+            }
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+fn scope_observation(binding: &TurnBinding, located: bool) -> HostObservation {
+    use airk_core::workbench_records::{Action, SourceLocator};
+    let publication = RevisionToken {
+        incarnation: binding.service_instance,
+        generation: 1,
+        revision: binding.scope,
+    };
+    HostObservation {
+        id: id(45),
+        at_ms: 1,
+        publication: Some(publication),
+        gaps: Vec::new(),
+        event: if located {
+            Observation::FileAction {
+                action: Action::Read,
+                source: SourceLocator {
+                    index_id: binding.index,
+                    source_root_id: *binding.roots.first().unwrap(),
+                    publication,
+                    source_relative_path: "guide.md".into(),
+                    content_sha256: None,
+                    lines: None,
+                },
+            }
+        } else {
+            Observation::AgentStatement {
+                statement_text: None,
+            }
+        },
+        origin: if located {
+            Origin::Host
+        } else {
+            Origin::ClientStream
+        },
+        execution: None,
+    }
+}
+
+#[test]
+fn host_activity_revoke_before_final_admission_discards_located_and_unlocated_writes() -> Result<()>
+{
+    use std::{
+        sync::{Barrier, atomic::AtomicUsize, mpsc},
+        time::Duration,
+    };
+
+    for located in [false, true] {
+        let root = tempfile::tempdir()?;
+        let binding = binding(root.path().canonicalize()?);
+        let registry = Registry::new(binding.service_instance, root.path())?;
+        let selection = RecordingSelection::fixture(binding.service_instance, binding.scope)?;
+        let scope = RecordScope::new(binding.index, binding.roots.iter().copied());
+        let observation = scope_observation(&binding, located);
+        let (entered, reached) = mpsc::channel();
+        let resume = Arc::new(Barrier::new(2));
+        let checks = Arc::new(AtomicUsize::new(0));
+        let turn = registry.register(binding, selection.clone(), {
+            let checks = checks.clone();
+            let resume = resume.clone();
+            move || {
+                // live_turn checked the selection. Pause the writer immediately
+                // before it takes the final native admission for its store write.
+                if checks.fetch_add(1, Ordering::SeqCst) == 1 {
+                    entered.send(()).unwrap();
+                    resume.wait();
+                }
+                true
+            }
+        })?;
+        checks.store(0, Ordering::SeqCst);
+        std::thread::scope(|threads| -> Result<()> {
+            let writer = threads.spawn(|| registry.append_host(turn, observation));
+            reached.recv_timeout(Duration::from_secs(10))?;
+            selection
+                .gate
+                .revoke_selection(&[selection.reference.grant_nonce])?;
+            resume.wait();
+            let error = writer.join().unwrap().expect_err("revoked write");
+            assert!(error.to_string().contains("binding expired"));
+            Ok(())
+        })?;
+        registry.repo.read_snapshot(|snapshot| {
+            assert_eq!(snapshot.sequence_head(&scope, turn.session())?, None);
+            snapshot.scan_trail(&scope, turn.session(), 0, u64::from(u32::MAX), |_| {
+                panic!("revoked observation reached the trail")
+            })
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn host_activity_final_admission_serializes_revocation_through_commit() -> Result<()> {
+    use std::{sync::mpsc, time::Duration};
+    for located in [false, true] {
+        let root = tempfile::tempdir()?;
+        let binding = binding(root.path().canonicalize()?);
+        let registry = Registry::new(binding.service_instance, root.path())?;
+        let selection = RecordingSelection::fixture(binding.service_instance, binding.scope)?;
+        let scope = RecordScope::new(binding.index, binding.roots.iter().copied());
+        let observation = scope_observation(&binding, located);
+        let turn = registry.register(binding, selection.clone(), || true)?;
+        let (entered, reached) = mpsc::channel();
+        let (resume, held) = mpsc::channel();
+        std::thread::scope(|threads| -> Result<()> {
+            let writer = threads.spawn(move || {
+                registry.append_host_at_capture(turn, observation, |draft, _| {
+                    entered.send(()).unwrap();
+                    held.recv_timeout(Duration::from_secs(10)).unwrap();
+                    draft
+                })
+            });
+            reached.recv_timeout(Duration::from_secs(10))?;
+            // The SQLite transaction is open on the writer alone. Prove the
+            // native revocation lock is still held without timing a blocked thread.
+            let fenced = selection.gate.admission_held_for_test();
+            resume.send(())?;
+            selection
+                .gate
+                .revoke_selection(&[selection.reference.grant_nonce])?;
+            let persisted = super::super::bind(root.path())?
+                .read_snapshot(|snapshot| snapshot.sequence_head(&scope, turn.session()))?;
+            assert!(fenced);
+            assert_eq!(persisted, Some(1));
+            assert!(
+                matches!(writer.join().unwrap()?, WriteResult::Accepted(row) if row.sequence == 1)
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+struct ConcurrentTrail {
+    root: tempfile::TempDir,
+    registry: Registry,
+    selection: RecordingSelection,
+    binding: TurnBinding,
+    earlier: TurnHandle,
+    writer: TurnHandle,
+}
+
+impl ConcurrentTrail {
+    fn new(writer_live: impl Fn() -> bool + Send + Sync + 'static) -> Result<Self> {
+        let root = tempfile::tempdir()?;
+        let binding = binding(root.path().canonicalize()?);
+        let registry = Registry::new(binding.service_instance, root.path())?;
+        let selection = RecordingSelection::fixture(binding.service_instance, binding.scope)?;
+        let earlier = registry.register(binding.clone(), selection.clone(), || true)?;
+        let observation = scope_observation(&binding, false);
+        ensure!(matches!(
+            registry.append_host(earlier, observation)?,
+            WriteResult::Accepted(_)
+        ));
+        let writer = registry.register(
+            TurnBinding {
+                process_owner: Incarnation::from(id(83)),
+                conversation: id(84),
+                click: id(85),
+                ..binding.clone()
+            },
+            selection.clone(),
+            writer_live,
+        )?;
+        Ok(Self {
+            root,
+            registry,
+            selection,
+            binding,
+            earlier,
+            writer,
+        })
+    }
+
+    fn scope(&self) -> RecordScope {
+        RecordScope::new(self.binding.index, self.binding.roots.iter().copied())
+    }
+
+    fn write(&self) -> Result<()> {
+        let observation = scope_observation(&self.binding, false);
+        ensure!(
+            matches!(self.registry.append_host(self.writer, observation)?, WriteResult::Accepted(row) if row.sequence == 1)
+        );
+        Ok(())
+    }
+
+    fn assert_saved(&self) -> Result<()> {
+        let scope = self.scope();
+        self.registry.repo.read_snapshot(|snapshot| {
+            assert_eq!(
+                snapshot.sequence_head(&scope, self.writer.session())?,
+                Some(1)
+            );
+            let mut count = 0;
+            snapshot.scan_trail(&scope, self.writer.session(), 0, 1, |row| {
+                assert_eq!(row.sequence, 1);
+                count += 1;
+                Ok(true)
+            })?;
+            assert_eq!(count, 1);
+            Ok(())
+        })
+    }
+}
+
+// Shorter than the SQLite busy timeout. Every synchronization wait is bounded,
+// so losing the catalog/SQLite order fails the interleaving promptly.
+const CONTENTION_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
+
+fn finish_contention(case: impl FnOnce() -> Result<()> + Send + 'static) -> Result<()> {
+    let (send, receive) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _ = send.send(case());
+    });
+    let result = receive
+        .recv_timeout(CONTENTION_DEADLINE * 4)
+        .context("recording operation deadlocked")?;
+    worker.join().unwrap();
+    result
+}
+
+#[test]
+fn host_activity_append_completes_while_removal_waits_for_catalog_admission() -> Result<()> {
+    use std::sync::mpsc;
+    finish_contention(|| {
+        let fixture = ConcurrentTrail::new(|| true)?;
+        let repo = &fixture.registry.repo;
+        let selection = &fixture.selection;
+        let scope = fixture.scope();
+        let plan = repo.preview_trail_removal(&scope, fixture.earlier.session())?;
+        let (entered, reached) = mpsc::channel();
+        let (resume, released) = mpsc::channel();
+        let (written, completed) = mpsc::channel();
+        std::thread::scope(|threads| -> Result<()> {
+            let removal = threads.spawn(move || {
+                repo.apply_trail_removal(&scope, &plan, |remove| {
+                    entered.send(())?;
+                    released.recv_timeout(CONTENTION_DEADLINE)?;
+                    selection.gate.with_issue(selection.ticket, remove)?
+                })
+            });
+            reached.recv_timeout(CONTENTION_DEADLINE)?;
+            let fixture = &fixture;
+            threads.spawn(move || written.send(fixture.write()));
+            let observed = completed.recv_timeout(CONTENTION_DEADLINE);
+            // Release the removal even if the append timed out.
+            let _ = resume.send(());
+            observed??;
+            assert_eq!(removal.join().unwrap()?, 1);
+            Ok(())
+        })?;
+        let missing = repo
+            .preview_trail_removal(&fixture.scope(), fixture.earlier.session())
+            .unwrap_err();
+        assert_eq!(
+            missing.downcast_ref(),
+            Some(&airk_core::workbench_records::trail_management::TrailRemovalRefusal::Missing)
+        );
+        fixture.assert_saved()
+    })
+}
+
+#[test]
+fn host_activity_append_and_direct_sessions_finish_in_catalog_order() -> Result<()> {
+    use crate::workbench_records::reads::{Owner, Scope};
+    use std::sync::mpsc;
+    finish_contention(|| {
+        let (attempt, attempted) = mpsc::channel();
+        let writing = Arc::new(AtomicBool::new(false));
+        let fixture = ConcurrentTrail::new({
+            let writing = writing.clone();
+            move || {
+                if writing.swap(false, Ordering::AcqRel) {
+                    attempt.send(()).unwrap();
+                }
+                true
+            }
+        })?;
+        let (entered, scanning) = mpsc::channel();
+        let (resume, released) = mpsc::channel();
+        let (written, completed) = mpsc::channel();
+        let owner = Owner::new()?;
+        let scope = Scope {
+            instance: fixture.binding.service_instance,
+            identity: fixture.binding.scope,
+            index: fixture.binding.index,
+            roots: fixture.binding.roots.clone(),
+            current: None,
+            list_project: None,
+            trail_members: Default::default(),
+        };
+        let selection = &fixture.selection;
+        let root = fixture.root.path();
+        std::thread::scope(|threads| -> Result<()> {
+            let scan = threads.spawn(move || {
+                owner.catalog_trail_sessions(
+                    root,
+                    &scope,
+                    Default::default(),
+                    &selection.gate,
+                    selection.ticket,
+                    &|| {
+                        entered.send(selection.gate.admission_held_for_test())?;
+                        released.recv_timeout(CONTENTION_DEADLINE)?;
+                        Ok(())
+                    },
+                )
+            });
+            let held_during_scan = scanning.recv_timeout(CONTENTION_DEADLINE)?;
+            writing.store(true, Ordering::Release);
+            let fixture = &fixture;
+            threads.spawn(move || written.send(fixture.write()));
+            attempted.recv_timeout(CONTENTION_DEADLINE)?;
+            resume.send(())?;
+            assert!(
+                held_during_scan,
+                "direct session read must enter SQLite with the catalog held"
+            );
+            completed.recv_timeout(CONTENTION_DEADLINE)??;
+            assert_eq!(
+                scan.join().unwrap()?.sessions,
+                vec![fixture.earlier.session()]
+            );
+            Ok(())
+        })?;
+        fixture.assert_saved()
+    })
 }

@@ -316,17 +316,28 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
         input: TrailDraft,
         check: impl Fn(&SourceLocator) -> Result<()>,
     ) -> Result<WriteResult<TrailReceipt>> {
+        self.append_at_capture(scope, |_| input, check)
+    }
+
+    /// Prepare a witnessed draft only after the transaction admits its recording level.
+    pub fn append_at_capture(
+        &self,
+        scope: &RecordScope,
+        prepare: impl FnOnce(Capture) -> TrailDraft,
+        check: impl Fn(&SourceLocator) -> Result<()>,
+    ) -> Result<WriteResult<TrailReceipt>> {
         self.write(|db, now| {
             let policy =
                 effective_policy(db, RecordClass::Activity, self.admission.record_settings())?;
             if !policy.enabled {
                 return Ok(WriteResult::RecordingOff);
             }
+            let capture = policy.capture.context("missing Activity capture policy")?;
+            let input = prepare(capture);
             ensure!(
                 scope.index == input.index_id,
                 "foreign Workbench trail scope"
             );
-            let capture = policy.capture.context("missing Activity capture policy")?;
             let mut evidence_index = scope.index;
             if let Some(location) = input.event.locator() {
                 check(location)?;

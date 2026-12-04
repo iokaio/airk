@@ -23,6 +23,10 @@ pub(super) fn fixture_command() -> Result<Command> {
     let image = std::env::var_os("AIRK_TEST_WB_SCOPE_HOST_IMAGE")
         .map(PathBuf::from)
         .context("set AIRK_TEST_WB_SCOPE_HOST_IMAGE to the matching airk library test image")?;
+    Ok(fixture_command_for(&image))
+}
+
+pub(super) fn fixture_command_for(image: &Path) -> Command {
     let mut command = Command::new(image);
     command
         .args(["--ignored", "--exact", OWNER_TEST, "--nocapture"])
@@ -30,7 +34,7 @@ pub(super) fn fixture_command() -> Result<Command> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .creation_flags(0x08000000);
-    Ok(command)
+    command
 }
 
 fn id(byte: u8) -> Incarnation {
@@ -383,4 +387,184 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
     editor.call(json!({"stop":{"conversation_id":id(36),"click_id":id(37)}}))?;
     editor.call(json!({"close_owner":{}}))?;
     f.assert_sources_unchanged()
+}
+
+/// This test uses the private recorder of the paired helper started below.
+#[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
+#[test]
+#[ignore = "requires the matched AIRK_TEST_WB_SCOPE_HOST_IMAGE helper test image"]
+fn registered_click_reads_only_its_live_recording_on_three_transports() -> Result<()> {
+    let image =
+        PathBuf::from(std::env::var_os("AIRK_TEST_WB_SCOPE_HOST_IMAGE").context("matched helper")?);
+    super::project_disposition::with_project_image(
+        &image,
+        |_| Ok(()),
+        |f| super::super::common::block_on(read_registered_click(f)),
+    )
+}
+
+#[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
+async fn read_registered_click(f: &Fixture) -> Result<()> {
+    use super::super::{airkctl_full, body, surface_closure};
+    let project = f.projects[0];
+    let selected = [0, 1, 3].map(|n| f.indexes[n]);
+    let clock = pipe::clock(&f.control).await?;
+    let selection = WindowScopeSelection {
+        namespace: clock.namespace,
+        expected_catalog_revision: clock.revision,
+        index_ids: selected.to_vec(),
+        project_ids: vec![project],
+    };
+    let listener = http::HttpMcpSession::start(&f.control, http::Scope::none())?;
+    let browser = Browser {
+        port: listener.endpoint.url.port(),
+        token: airk_ipc::http_access::load(&f.control, &listener.endpoint)?,
+        project,
+    };
+    let folder = Path::new(&f.registrations[0].root).join("api");
+    let mut command = fixture_command_for(&f.candidate.with_file_name("airk.exe"));
+    command
+        .env("AIRK_TEST_SCOPE_RECORD_ACTIVITY", "1")
+        .env("AIRK_TEST_SCOPE_BROWSER_CONTROL", &f.control)
+        .env("AIRK_TEST_SCOPE_BROWSER_PROJECT", project.to_string())
+        .env("AIRK_TEST_SCOPE_BROWSER_FOLDER", &folder);
+    let mut helper = OwnedProcess::start_with_process_limit(command, 5)?;
+    let stderr = helper.child.stderr.take().context("helper readiness")?;
+    let ready = tokio::task::spawn_blocking(move || -> Result<_> {
+        let mut reader = BufReader::new(stderr);
+        let mut line = String::new();
+        ensure!(
+            reader.read_line(&mut line)? > 0 && line.trim_end() == "scope-browser-helper-ready",
+            "fixture helper registration: {line}"
+        );
+        Ok(reader)
+    });
+    let _stderr = tokio::time::timeout(Duration::from_secs(8), ready).await???;
+    let scope = browser.ok("workbench.scope", json!(selection)).await?;
+    let address = browser
+        .start_turn(&selection, &scope, &folder, id(44))
+        .await?;
+    let running = browser.live_turn(&address).await?;
+    let recording = &running["turn"]["recording_address"];
+    assert_eq!(
+        recording["index_id"],
+        json!(selected[0]),
+        "registered turn lacks a recording address: {running}"
+    );
+    let session = recording["session_id"]
+        .as_str()
+        .context("registered session")?;
+    browser.ok("workbench.turn.stop", address.clone()).await?;
+    let query = json!({"recording_index":selected[0],"session":session,"capture":"outline"});
+    let trail = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let page = surface_closure::browser_read(
+                f,
+                &listener.endpoint,
+                project,
+                &json!(selection),
+                "trail_query",
+                &query,
+            )
+            .await?;
+            let rows = page["result"]["events"]
+                .as_array()
+                .context("trail events")?;
+            if rows
+                .iter()
+                .any(|event| event.pointer("/row/event/kind") == Some(&json!("command_exit")))
+            {
+                return Ok::<_, anyhow::Error>(page);
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .context("host exit witness unavailable")??;
+    let rows = trail["result"]["events"].as_array().context("trail")?;
+    let witnessed: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            (
+                r.pointer("/row/event/kind").and_then(Value::as_str),
+                r.pointer("/row/witness/kind").and_then(Value::as_str),
+            )
+        })
+        .collect();
+    assert_eq!(
+        witnessed,
+        vec![
+            (Some("command_launch"), Some("workbench_host")),
+            (Some("agent_statement"), Some("client_stream")),
+            (Some("command_exit"), Some("workbench_host"))
+        ]
+    );
+    assert!(
+        rows.iter()
+            .all(|r| r.pointer("/row/turn_id") == address.get("click_id")
+                && r.pointer("/row/session_id") == recording.get("session_id"))
+    );
+    assert_eq!(
+        rows[0].pointer("/row/event/execution_id"),
+        rows[2].pointer("/row/event/execution_id")
+    );
+    assert_eq!(
+        rows[1].pointer("/row/event/statement_text"),
+        Some(&Value::Null)
+    );
+    assert!(!trail.to_string().contains("fixture cwd verified"));
+    let read = browser.ok("workbench.turn.read", address).await?;
+    assert_eq!(&read["turn"]["recording_address"], recording);
+    let mut editor = AgentParitySession::start(f)?;
+    assert_eq!(
+        editor.call(json!({"scope_select":{"selection":selection}}))?["status"],
+        "scope"
+    );
+    let forged = json!({"recording_index":selected[0],"session":id(81),"capture":"outline"});
+    for expected_query in [&query, &forged] {
+        let expected = if expected_query == &query {
+            trail.clone()
+        } else {
+            let missing = surface_closure::browser_read(
+                f,
+                &listener.endpoint,
+                project,
+                &json!(selection),
+                "trail_query",
+                &forged,
+            )
+            .await?;
+            assert_eq!(missing["result"]["status"], "no_session");
+            assert_eq!(missing["result"]["events"], json!([]));
+            missing
+        };
+        assert_eq!(
+            workbench_session(&mut editor, "trail_query", expected_query)?,
+            expected
+        );
+        let indices = selected.map(|id| id.to_string());
+        let args = expected_query.to_string();
+        let (status, out, err) = airkctl_full(
+            f,
+            &[
+                "tools",
+                "call",
+                "trail_query",
+                "--index",
+                &indices[0],
+                "--index",
+                &indices[1],
+                "--index",
+                &indices[2],
+                "--output",
+                "json",
+                "--args",
+                &args,
+            ],
+        )
+        .await?;
+        assert_eq!(status, 0, "{err}");
+        assert_eq!(body(&serde_json::from_str(&out)?)?, expected);
+    }
+    Ok(())
 }
