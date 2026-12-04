@@ -276,8 +276,8 @@ async fn browser_recording_open_requires_the_registered_live_helper_generation()
 }
 
 #[cfg(windows)]
-#[test]
-fn browser_recording_retains_the_selection_and_observes_its_revocation() -> Result<()> {
+#[tokio::test]
+async fn browser_recording_retains_the_selection_and_observes_its_revocation() -> Result<()> {
     use airk_core::{
         combined_reads::MemberAvailability, identity::Sha256Digest, index_catalog::CatalogRevision,
         scoped_reads::ScopeSelectionObservation,
