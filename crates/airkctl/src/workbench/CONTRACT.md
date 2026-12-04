@@ -52,6 +52,8 @@ That turn stays active through process settlement. Advertisement of an
 adapter, a selection change, a permission reply,
 a replay read or a resumed page never sends a prompt.
 
+The terminal command palette searches the existing foreground command list. Choosing a match stages editable text in the composer. Selecting a project or ranked passage opens the same native read as numbered entry. F2 submits a typed command or confirmation. The full native result remains available in the terminal and on the separate JSON lane.
+
 The terminal's draft and skill commands edit the current local snapshot.
 Each accepted change gets a fresh revision and invalidates the previous
 review. The active turn keeps its captured request and cursor. Evidence

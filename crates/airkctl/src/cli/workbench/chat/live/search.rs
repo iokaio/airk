@@ -54,6 +54,18 @@ impl SearchBinding {
         Ok(())
     }
 
+    pub fn coverage(&self) -> String {
+        let mut out = format!("{} selected indexes\n", self.publications.members.len());
+        for member in &self.publications.members {
+            if let Some(rev) = &member.publication {
+                let _ = writeln!(out, "{} @ {:.8}", rev.collection, rev.revision.to_string());
+            } else {
+                let _ = writeln!(out, "{} · Publication unavailable", member.index_id);
+            }
+        }
+        out
+    }
+
     fn includes(&self, origin: &QualifiedOrigin) -> bool {
         origin.validate().is_ok()
             && origin
@@ -71,11 +83,13 @@ impl SearchBinding {
 pub(super) struct SearchPage {
     pub binding: Option<SearchBinding>,
     pub query: String,
+    pub coverage: String,
     pub cursor: Option<String>,
     pub passages: Vec<Passage>,
 }
 
 pub(super) struct Passage {
+    pub index_name: String,
     pub origin: QualifiedOrigin,
     pub hit: Hit,
 }
@@ -111,10 +125,46 @@ impl SearchPage {
                 }
                 let hit: Hit =
                     serde_json::from_value(materialized.pointer(pointer)?.clone()).ok()?;
-                Some(Passage { origin, hit })
+                let index_name = selected["index_name"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| origin.index_id.to_string());
+                Some(Passage {
+                    index_name,
+                    origin,
+                    hit,
+                })
             })
             .collect::<Option<Vec<_>>>()?;
+        let mut coverage = String::new();
+        if body["partial"] == true {
+            coverage.push_str("Partial coverage\n");
+        }
+        if body["truncated"] == true {
+            coverage.push_str("Results truncated\n");
+        }
+        for member in materialized["members"].as_array()? {
+            let name = member["index_name"]
+                .as_str()
+                .or_else(|| member["index_id"].as_str())?;
+            let outcome = member["outcome"].as_str().unwrap_or("unknown");
+            let error = &member["result"]["structuredContent"]["error"]["code"];
+            let state = if member["is_error"] == true {
+                "unavailable"
+            } else {
+                outcome
+            };
+            let _ = writeln!(
+                coverage,
+                "{name} · {state} {}",
+                error.as_str().unwrap_or_default()
+            );
+        }
+        if let Some(reason) = body["continuation_unavailable"].as_str() {
+            let _ = writeln!(coverage, "Continuation unavailable: {reason}");
+        }
         Some(Self {
+            coverage,
             binding: Some(binding),
             query: query.to_owned(),
             cursor: body["cursor"].as_str().map(str::to_owned),

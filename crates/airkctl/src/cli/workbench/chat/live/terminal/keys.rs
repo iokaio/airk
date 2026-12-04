@@ -32,7 +32,7 @@ impl Keys {
             self.utf8.clear();
             return Some(match byte {
                 b'\r' | b'\n' if self.pasted => Input::Newline,
-                b'\r' => Input::Preview,
+                b'\r' => Input::Enter,
                 b'\n' => Input::Newline,
                 3 if !self.pasted => Input::Stop,
                 8 | 127 if !self.pasted => Input::Backspace,
@@ -78,10 +78,13 @@ impl Keys {
             _ if self.pasted => None,
             b"\x1bOP" | b"\x1b[11~" | b"\x1b[[A" => Some(Input::Commands),
             b"\x1bOQ" | b"\x1b[12~" | b"\x1b[[B" => Some(Input::Command),
+            b"\x1bOR" | b"\x1b[13~" | b"\x1b[[C" => Some(Input::Full),
             b"\x1b[15~" | b"\x1b[[E" => Some(Input::Preview),
             b"\x1b[17~" => Some(Input::Send),
             b"\x1b[19~" => Some(Input::Stop),
             b"\x1b[21~" => Some(Input::Quit),
+            b"\x1b[A" | b"\x1bOA" => Some(Input::Up),
+            b"\x1b[B" | b"\x1bOB" => Some(Input::Down),
             b"\x1b[5~" => Some(Input::PageUp),
             b"\x1b[6~" => Some(Input::PageDown),
             b"\x1b[H" | b"\x1bOH" | b"\x1b[1~" => Some(Input::Top),
@@ -110,9 +113,16 @@ mod tests {
         assert_eq!(input(b"\x1bO"), []);
         assert_eq!(
             input(b"Q\x1b[17~\r\n"),
-            [Input::Command, Input::Send, Input::Preview, Input::Newline]
+            [Input::Command, Input::Send, Input::Enter, Input::Newline]
         );
-        assert_eq!(input(b"\x1b[200~\x1bOQ\x1b[17~\r\x03"), [Input::Newline]);
+        assert_eq!(
+            input(b"\x1b[A\x1bOB\x1bOR"),
+            [Input::Up, Input::Down, Input::Full]
+        );
+        assert_eq!(
+            input(b"\x1b[200~\x1bOQ\x1b[17~\x1b[A\x1bOR\r\x03"),
+            [Input::Newline]
+        );
         assert_eq!(input("é".as_bytes()), [Input::Character('é')]);
         assert_eq!(
             input(b"\x1b[201~\x1b[19~\x1b[21~"),

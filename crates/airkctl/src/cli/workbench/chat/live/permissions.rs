@@ -86,6 +86,16 @@ impl Chat {
         }
     }
 
+    pub(super) fn edit_mode_label(&self) -> &'static str {
+        match self.edit_mode() {
+            Some(EditMode::AskBeforeEditing) => "Ask before editing",
+            Some(EditMode::Automatic) => "Auto",
+            Some(EditMode::FullAccess) => "Full access",
+            Some(EditMode::ReadOnly) => "Read only",
+            None => "Permission unavailable",
+        }
+    }
+
     pub(super) fn permission_mode(&mut self, cx: &mut Context, arg: &str) -> Result<(), ErrorLine> {
         if self.active.is_some() && !arg.is_empty() {
             return Err(owner_error(

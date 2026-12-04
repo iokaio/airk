@@ -117,7 +117,8 @@ On Windows, macOS and Linux, select a catalog project by number and press F2, or
 
 | Console keys and actions | Result |
 | --- | --- |
-| F1, PgUp and PgDn | Open the action list and page through complete visible results. |
+| F1, Up/Down, Enter | Filter the command palette and place the selected action in the composer. On result lists, move focus and open the selected passage. |
+| F3, PgUp and PgDn | Switch to the full result and page through its contents. |
 | Enter, Shift+Enter and F5 | Preview ordinary draft input, insert a newline or refresh a preview. Ctrl+J also inserts a newline on macOS and Linux. The frozen preview shows prompt, history, skill, exact attachment, omissions, effective mode, vendor destination and child policy. |
 | F2 | Run a typed Workbench action. Search, Find, Related, Help, records, trail and scoring status call native operations directly. `/evidence` edits a native draft. `/clients` and `/client` inspect and choose the configured route. |
 | F6, or `/send` followed by F2 | Open confirmation for the shown preview. Type the fresh Send code and press F2. The owner rechecks the scope and packet before consuming the private one-use claim. |

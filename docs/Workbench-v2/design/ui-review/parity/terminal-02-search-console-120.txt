@@ -1,0 +1,35 @@
+AIRK WORKBENCH  /  Search
+[Search]   Chat   Sub-agents   Records   Help
+Manuscript exports · claude · Ask before editing · Recording idle · Requests 0
+
+┌─ Indexed passages ───────────────────────────────────────────────────┐  ┌─ Search scope ────────────────────────────┐
+│ Query: Manuscript DOCX                                               │  │ Results truncated                         │
+│ 13 selectable passages                                               │  │ Contracts · complete                      │
+│ Showing 3–6 of 13 · Up/Down selects                                  │  │ Manuscript · complete                     │
+│   3  out/manuscript-old.docx:4–4  ·  7297edc7                        │  │ QA exports · complete                     │
+│ > 4  export-contract.docx:12–12  ·  a0775851                         │  │                                           │
+│   5  docs/compatibility.md:1–16  ·  a5d991da                         │  └───────────────────────────────────────────┘
+│   6  out/manuscript-old.docx:2–2  ·  7297edc7                        │
+│                                                                      │
+└──────────────────────────────────────────────────────────────────────┘
+┌─ Selected passage · Contracts ───────────────────────────────────────┐
+│ Manuscript DOCX omits scenes marked Cut.                             │
+└──────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+>
+Up/Down Select  Enter Open  F2 Run  F3 Full result  F1 Actions  PgUp/PgDn

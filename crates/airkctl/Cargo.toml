@@ -50,3 +50,7 @@ airk-ipc = { workspace = true, features = ["test-i4-fixture"] }
 [[bin]]
 name = "airk"
 path = "src/main.rs"
+
+[[example]]
+name = "i4_console"
+required-features = ["test-support"]

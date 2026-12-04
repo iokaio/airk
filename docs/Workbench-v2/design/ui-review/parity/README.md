@@ -32,3 +32,16 @@ Board 05 uses the indexed worksheet name for a spreadsheet result. Its locator i
 On the Workbench web conversation boards, the user prompt and witnessed reply occupy the panel’s scrolling area above the composer and status footer. The Workbench Context sent row identifies only the items in that click’s frozen attachment. A source label comes from its frozen locator, and the native turn receipt must match the packet, digest, conversation and click in the live scope. Later selections belong to the next message. The inline activity reads the scoped native trail under decisions 62, 63 and 65. [Recording decisions](../../../decisions.md)
 
 The board 07 log identifies the file the isolated client tested. The v2 candidate and its importer still need testing. Boards 07 and 10 save through the same project record operation as the other reviews under decisions 57 and 58. Reopening starts with note text hidden under decision 21. Board 08 checks only literal occurrences in qualified passages from the same output publication. The earlier worksheet and the exit-zero report do not qualify a case for acceptance. [Recording limits](../../../known-issues.md)
+
+## Foreground console
+
+The Start and Search captures show the same native viewport at two widths. At 120 columns the read scope sits alongside the main panel. At 80 it appears above it. Up and Down move the focused passage and Enter opens it. F3 exposes its full native result. The command palette filters as the user types and places the chosen command in the composer.
+
+| I4 frame | 120 columns | 80 columns |
+| --- | --- | --- |
+| Start | [Rendered frame](terminal-01-start-console-120.png) · [Text](terminal-01-start-console-120.txt) | [Rendered frame](terminal-01-start-console-80.png) · [Text](terminal-01-start-console-80.txt) |
+| Search | [Rendered frame](terminal-02-search-console-120.png) · [Text](terminal-02-search-console-120.txt) | [Rendered frame](terminal-02-search-console-80.png) · [Text](terminal-02-search-console-80.txt) |
+| 01 · Architect opens the conflict | [Rendered frame](01-architect-open-conflict-console-120.png) · [Text](01-architect-open-conflict-console-120.txt) | [Rendered frame](01-architect-open-conflict-console-80.png) · [Text](01-architect-open-conflict-console-80.txt) |
+| 09 · QA selects retest evidence | [Rendered frame](09-qa-select-retest-evidence-console-120.png) · [Text](09-qa-select-retest-evidence-console-120.txt) | [Rendered frame](09-qa-select-retest-evidence-console-80.png) · [Text](09-qa-select-retest-evidence-console-80.txt) |
+
+The disposable I4 client and its owner use local fixture routes for Claude Code and Codex. Both role frames show three actual indexed attachments, the service-reviewed Ask before editing level and a ready native attachment receipt. The selected passage on board 01 is the contract rule for Cut scenes. Board 09 opens the QA-17 worksheet. Both captures stop before Send. The capture tool projects the fixture's absolute folder onto its verified relative location in the Start frame.

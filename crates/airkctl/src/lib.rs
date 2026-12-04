@@ -33,3 +33,6 @@ pub mod uninstall;
 pub(crate) mod workbench;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub use workbench::broker::TerminalWorkbenchOwner;
+
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+pub use workbench::bind_i4_console_fixture_vendor;

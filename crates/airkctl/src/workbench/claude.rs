@@ -51,8 +51,40 @@ pub(super) struct Launch {
 pub(super) const NATIVE_DESTINATION: &str = "Claude Code configured account";
 pub(super) const ADAPTER_VERSION: &str = "claude-stream/1";
 
+// The debug I4 example installs itself as the local vendor stand-in. There is
+// no command-line or environment selector for this library-only test hook.
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+static CONSOLE_FIXTURE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+pub fn bind_i4_console_fixture_vendor() -> anyhow::Result<()> {
+    let crate::install::Discovery::Verified(install) = crate::install::discover() else {
+        anyhow::bail!("expected the verified disposable pair")
+    };
+    let exe = std::env::current_exe()?.canonicalize()?;
+    let root = exe
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| anyhow::anyhow!("expected I4 root"))?;
+    anyhow::ensure!(
+        root.starts_with(std::env::temp_dir().canonicalize()?)
+            && root.ends_with("i4")
+            && exe == install.airkctl.canonicalize()?
+            && root.join("state").canonicalize()?
+                == Path::new(&install.record.locations.state).canonicalize()?,
+        "console fixture requires its installed image and private service"
+    );
+    CONSOLE_FIXTURE
+        .set(exe)
+        .map_err(|_| anyhow::anyhow!("fixture already bound"))
+}
+
 #[cfg(windows)]
 pub(super) fn configured_executable(id: &str) -> Option<PathBuf> {
+    #[cfg(all(debug_assertions, feature = "test-support"))]
+    if let Some(exe) = CONSOLE_FIXTURE.get() {
+        return matches!(id, "claude" | "codex").then(|| exe.clone());
+    }
     use KnownFolder::{LocalAppData, Profile, RoamingAppData};
     use airk_process::user_folders::{KnownFolder, known_folder};
     let candidates: &[(KnownFolder, &str)] = match id {

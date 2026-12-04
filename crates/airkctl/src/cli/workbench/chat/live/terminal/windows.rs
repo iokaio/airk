@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Foreground Win32 terminal input and alternate-screen presentation.
-use super::{ENTER, ErrorLine, Input, LEAVE, TICK, frame, output_error, owner_error};
+use super::{ENTER, ErrorLine, Input, LEAVE, Screen, TICK, frame, output_error, owner_error};
 use std::{io, mem::zeroed, ptr::null_mut};
 use windows_sys::Win32::{
     Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT},
@@ -17,8 +17,8 @@ use windows_sys::Win32::{
         Threading::WaitForSingleObject,
     },
     UI::Input::KeyboardAndMouse::{
-        VK_BACK, VK_END, VK_ESCAPE, VK_F1, VK_F2, VK_F5, VK_F6, VK_F8, VK_F10, VK_HOME, VK_NEXT,
-        VK_PRIOR, VK_RETURN,
+        VK_BACK, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_F2, VK_F3, VK_F5, VK_F6, VK_F8, VK_F10,
+        VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_UP,
     },
 };
 
@@ -129,7 +129,9 @@ impl Terminal {
         let action = match key.wVirtualKeyCode {
             VK_BACK => Input::Backspace,
             VK_RETURN if key.dwControlKeyState & SHIFT_PRESSED != 0 => Input::Newline,
-            VK_RETURN | VK_F5 => Input::Preview,
+            VK_RETURN => Input::Enter,
+            VK_F5 => Input::Preview,
+            VK_F3 if unit == 0 => Input::Full,
             VK_F1 => Input::Commands,
             // Function keys have no text representation that a pasted prompt
             // could use to invoke commands or approval actions.
@@ -137,6 +139,8 @@ impl Terminal {
             VK_F6 if unit == 0 => Input::Send,
             VK_F8 if unit == 0 => Input::Stop,
             VK_F10 if unit == 0 => Input::Quit,
+            VK_UP if unit == 0 => Input::Up,
+            VK_DOWN if unit == 0 => Input::Down,
             VK_PRIOR => Input::PageUp,
             VK_NEXT => Input::PageDown,
             VK_HOME => Input::Top,
@@ -165,9 +169,7 @@ impl Terminal {
 
     pub(in super::super) fn paint(
         &mut self,
-        title: &str,
-        scope: &str,
-        body: &str,
+        screen: &Screen<'_>,
         input: &str,
         offset: usize,
     ) -> Result<(usize, usize), ErrorLine> {
@@ -178,7 +180,7 @@ impl Terminal {
         }
         let columns = (i32::from(info.srWindow.Right) - i32::from(info.srWindow.Left) + 1) as usize;
         let rows = (i32::from(info.srWindow.Bottom) - i32::from(info.srWindow.Top) + 1) as usize;
-        let (frame, page, start) = frame(title, scope, body, input, offset, columns, rows);
+        let (frame, page, start) = frame(screen, input, offset, columns, rows);
         if frame != self.last_frame {
             self.write(&frame)?;
             self.last_frame = frame;

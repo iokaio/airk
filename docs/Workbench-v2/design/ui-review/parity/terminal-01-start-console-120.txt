@@ -1,0 +1,35 @@
+AIRK WORKBENCH  /  Projects and scope
+Search   [Chat]   Sub-agents   Records   Help
+Manuscript exports · claude · Ask before editing · Recording idle · Requests 0
+
+┌─ Project and client ─────────────────────────────────────────────────┐  ┌─ Index coverage ──────────────────────────┐
+│ Project: Manuscript exports (prj_70707070707070707070707070707070)   │  │ 3 selected indexes                        │
+│ Intended write folder: fixture/source1                               │  │ combined0 @ a0775851                      │
+│                                                                      │  │ combined1 @ a5d991da                      │
+│ Client: claude                                                       │  │ combined2 @ 7297edc7                      │
+│ Edit mode: Ask before editing                                        │  │                                           │
+│ Allow sub-agents: Off                                                │  └───────────────────────────────────────────┘
+│ Requested Ask before editing (this draft). Effective Ask before      │
+│ editing. Settings revision absent.                                   │
+│ Read index: idx_28282828282828282828282828282828                     │
+│ Read index: idx_29292929292929292929292929292929                     │
+│ Read index: idx_2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a                     │
+│                                                                      │
+│ Type /search <query> and press F2, or type a prompt and press Enter  │
+│ to preview it.                                                       │
+│ F1 lists actions. Press F6 to review confirmation after a preview.   │
+└──────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+
+
+
+>
+F1 Actions  F2 Run  F5 Preview  F6 Send  F8 Stop  F10 Exit  PgUp/PgDn

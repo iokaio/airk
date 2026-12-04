@@ -23,6 +23,8 @@ mod children;
 mod claims;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod claude;
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+pub use claude::bind_i4_console_fixture_vendor;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod codex;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

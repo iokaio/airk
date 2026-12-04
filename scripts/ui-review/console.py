@@ -6,7 +6,6 @@ from pathlib import Path
 import subprocess
 import sys
 import time
-import textwrap
 
 import win32console
 import win32con
@@ -37,17 +36,25 @@ def read_cells(output, width, height):
 def public_scope(raw, source, catalog_root, width):
     """Repaint the one fixture path as a relative label in a separate console buffer."""
     rows = raw.splitlines()
-    begin = next(i for i, row in enumerate(rows) if row.startswith("Intended write folder: "))
-    end = next(i for i in range(begin + 1, len(rows)) if rows[i].startswith("Client: "))
-    observed = "".join(rows[begin:end]).removeprefix("Intended write folder: ")
+    begin = next(i for i, row in enumerate(rows) if "│ Intended write folder: " in row)
+    end = next(i for i in range(begin + 1, len(rows)) if "│ Client: " in rows[i])
+    left = rows[begin].index("│ Intended write folder: ")
+    # The region's right border separates its wrapped path from the coverage column.
+    right = rows[begin].index("│", left + 1)
+    values = [row[left + 2:right].rstrip() for row in rows[begin:end]]
+    observed = "".join(values).removeprefix("Intended write folder: ")
     normal = lambda value: os.path.normcase(str(Path(value).resolve()).removeprefix("\\\\?\\"))
     if normal(observed) != normal(source):
         raise ValueError("Rendered folder differs from the fixture's intended folder")
     relative = Path(normal(source)).relative_to(Path(normal(catalog_root))).as_posix()
     label = "Intended write folder: fixture/" + relative
-    lines = rows[:begin] + textwrap.wrap(label, width - 1) + rows[end:-2]
-    lines.extend([""] * (36 - 2 - len(lines)))
-    lines.extend(rows[-2:])
+    capacity = right - left - 3
+    for i in range(begin, end):
+        section, label = label[:capacity], label[capacity:]
+        rows[i] = rows[i][:left + 2] + section.ljust(right - left - 2) + rows[i][right:]
+    if label:
+        raise ValueError("Relative fixture label exceeds its original region")
+    lines = rows
     screen = win32console.CreateConsoleScreenBuffer()
     try:
         screen.SetConsoleWindowInfo(True, win32console.PySMALL_RECTType(0, 0, 39, 15))
@@ -108,11 +115,12 @@ def capture(client, control, source, output, catalog_root, width, explicit):
         save("scope", "Intended write folder")
         key(win32con.VK_F1)
         save("commands", "AIRK WORKBENCH  /  Commands")
+        key(win32con.VK_ESCAPE)
         for ch in "/search settlement":
             key(ord(ch.upper()), ch)
         wait_for(child, width, "> /search settlement")
         key(win32con.VK_F2)
-        save("search", "/excerpt <number> opens a passage")
+        save("search", "Indexed passages")
         for ch in "/excerpt 1":
             key(ord(ch.upper()), ch)
         key(win32con.VK_F2)

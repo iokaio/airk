@@ -72,8 +72,13 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
         _ => source,
     };
     let node = std::env::var_os("AIRK_TEST_UI_NODE").context("select review Node")?;
-    let client = std::env::var_os("AIRK_TEST_WB_SCOPE_HOST_IMAGE")
-        .context("select the matched worktree helper test image")?;
+    let console = std::env::var_os("AIRK_UI_REVIEW_CONSOLE").is_some();
+    let client = std::env::var_os(if console {
+        "AIRK_TEST_I4_AIRKCTL"
+    } else {
+        "AIRK_TEST_WB_SCOPE_HOST_IMAGE"
+    })
+    .context("select the matched worktree client image")?;
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let install = I4Fixture::prepare(&std::env::temp_dir().canonicalize()?, Path::new(&client))?;
     let fixture = Fixture::prepare_topology(
@@ -136,6 +141,24 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
     let service = install.start()?;
     let result = (|| -> Result<()> {
         let installed = service.installation();
+        if console {
+            let status = Command::new("python")
+                .creation_flags(0x0800_0000)
+                .current_dir(&repo)
+                .args(["-B", "scripts/ui-review/console_boards.py"])
+                .arg(&installed.airkctl)
+                .arg(&installed.control)
+                .arg(fixture.owner.path())
+                .arg(boards)
+                .args((0..SOURCES.len()).map(|source| &fixture.registrations[slot(source)].root))
+                .args((0..SOURCES.len()).map(|source| fixture.indexes[slot(source)].to_string()))
+                .status()?;
+            ensure!(
+                status.success(),
+                "Console role capture failed with {status}"
+            );
+            return Ok(());
+        }
         let case = if boards.is_empty() || boards.split(',').any(|board| board == "11") {
             Some(common::block_on(super::ui_case::witness(
                 &fixture,

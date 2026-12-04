@@ -1,0 +1,35 @@
+AIRK WORKBENCH  /  Draft evidence
+[Search]   Chat   Sub-agents   Records   Help
+Manuscript exports · claude · Ask before editing · Recording idle · Requests 0
+
+┌─ Draft and destination ─────────────────────────────────────────────────────┐
+│ claude · Ask before editing                                                 │
+│ Claude Code configured account                                              │
+│ Skill: Conflict investigation                                               │
+│ Ready preview · 3050 / 4096 UTF-8 attachment bytes                          │
+│ 0 omitted locally                                                           │
+│ No active turn                                                              │
+│                                                                             │
+│ Prompt                                                                      │
+│ Compare the contract, writer and QA-17. Which rule governs Cut scenes?      │
+└─────────────────────────────────────────────────────────────────────────────┘
+┌─ Evidence ──────────────────────────────────────────────────────────────────┐
+│ Include context: On · 3 items                                               │
+│ Showing 1–3 of 3 · Up/Down selects                                          │
+│ > 1  Selected · export-contract.docx                                        │
+│   2  Selected · src/docx_writer.rs                                          │
+│   3  Selected · runs/qa-17.md                                               │
+│                                                                             │
+└─────────────────────────────────────────────────────────────────────────────┘
+┌─ Evidence 44b8bfd7c0d0c322b20d88877fb21ea0 ─────────────────────────────────┐
+│ Manuscript DOCX omits scenes marked Cut.                                    │
+│                                                                             │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+>
+Up/Down Select  Enter Stage pin/restore action  F2 Run  F3 Full result  F1 Acti

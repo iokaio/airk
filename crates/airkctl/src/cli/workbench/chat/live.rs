@@ -7,6 +7,7 @@ mod project;
 mod scope;
 mod search;
 mod terminal;
+mod views;
 
 use super::{
     Context, ErrorLine, ExitClass, Incarnation, Selection, TurnDraft, TurnOutcome,
@@ -47,7 +48,8 @@ use std::{
     thread,
     time::Duration,
 };
-use terminal::{Input, Terminal};
+use terminal::{Input, Screen, Terminal};
+use views::Panels;
 
 use super::super::super::{CLI_NAME, Output, VERSION, json_line, window_control_path};
 
@@ -96,6 +98,7 @@ const COMMANDS: &str = concat!(
 
 struct Review {
     packet: Box<TurnRequest>,
+    receipt: airk_core::workbench_packet::PacketReceipt,
     scope: SelectedScopeObservation,
     binding: WorkbenchAdmissionBinding,
     allow_subagents: bool,
@@ -105,6 +108,7 @@ struct Active {
     click: Incarnation,
     packet: Incarnation,
     cursor: Option<WorkbenchTurnCursor>,
+    recorded: bool,
 }
 
 struct Chat {
@@ -221,23 +225,48 @@ impl Chat {
         let mut input = String::new();
         let mut view = "Projects and scope";
         let mut detail = self.introduction();
+        let initial_binding = self.scope.search_binding()?;
+        let mut panels = Panels {
+            label: "Project and client",
+            body: detail.clone(),
+            side: Some(("Index coverage", initial_binding.coverage())),
+            ..Panels::default()
+        };
+        let mut observed_binding = Some(initial_binding);
+        let mut selected = 0usize;
+        let mut raw = false;
+        let mut filter: Option<String> = None;
         let mut activity = String::new();
         let mut scroll = 0;
         let mut follow = true;
         loop {
+            let refresh = self.scope.renewal_due();
             self.renew()?;
             let (events, observed) = capture(cx, |cx| self.read_active(cx));
             observed.map_err(|error| unknown_if_active(error, self.active.is_some()))?;
             append_activity(&mut activity, &events);
-            let body = if view == "Activity" {
+            let palette = filter.as_deref().map(Panels::palette);
+            let display = palette.as_ref().unwrap_or(&panels);
+            selected = selected.min(display.choices.len().saturating_sub(1));
+            let rows;
+            let body = if palette.is_some() || (!raw && !display.label.is_empty()) {
+                rows = display.list(selected);
+                &rows
+            } else if view == "Activity" {
                 &activity
             } else {
                 &detail
             };
             let header = format!(
-                "{} · {} · {} pending permission(s){}",
+                "{} · {} · {} · {} · Requests {}{}",
                 self.project.name,
                 self.adapter,
+                self.edit_mode_label(),
+                match &self.active {
+                    None => "Recording idle",
+                    Some(turn) if turn.recorded => "Recording active",
+                    Some(_) => "Recording unavailable",
+                },
                 self.pending.len(),
                 if self.confirmation.is_some() {
                     " · Confirm Send"
@@ -245,22 +274,122 @@ impl Chat {
                     ""
                 },
             );
+            let screen = if palette.is_some() {
+                display.screen("Commands", &header, body, selected)
+            } else if raw || display.label.is_empty() {
+                Screen::new(view, &header, if raw { "Full result" } else { view }, body)
+            } else {
+                display.screen(view, &header, body, selected)
+            };
             let (page, offset) = terminal.paint(
-                view,
-                &header,
-                body,
-                &input,
-                if view == "Activity" && follow {
+                &screen,
+                filter.as_deref().unwrap_or(&input),
+                if view == "Activity" && follow && filter.is_none() {
                     usize::MAX
                 } else {
                     scroll
                 },
             )?;
             scroll = offset;
-            let Some(key) = terminal.read()? else {
+            let event = terminal.read()?;
+            if refresh
+                || matches!(
+                    event,
+                    Some(
+                        Input::Up
+                            | Input::Down
+                            | Input::Full
+                            | Input::Command
+                            | Input::Preview
+                            | Input::Enter
+                            | Input::Send
+                    )
+                )
+            {
+                let current = self.scope.search_binding();
+                let changed = observed_binding.as_ref().and_then(|old| match &current {
+                    Ok(new) => old.verify(new).err(),
+                    Err(err) => Some(err.clone()),
+                });
+                observed_binding = current.ok();
+                if let Some(error) = changed {
+                    // Closing an active owner also settles its children and pending permissions.
+                    if self.active.is_some() {
+                        return Err(error);
+                    }
+                    self.reset_scope_state()?;
+                    if cx.output == Output::Json {
+                        check_output(json_line(cx, &error))?;
+                    }
+                    panels = Panels::default();
+                    input.clear();
+                    filter = None;
+                    activity.clear();
+                    selected = 0;
+                    scroll = 0;
+                    view = "Workbench response";
+                    detail = error.message;
+                    continue;
+                }
+            }
+            let Some(key) = event else {
                 continue;
             };
+            if let Some(query) = &mut filter {
+                match key {
+                    Input::Character(ch) if query.len() + ch.len_utf8() <= INPUT_LIMIT => {
+                        query.push(ch);
+                        selected = 0;
+                    }
+                    Input::Backspace => {
+                        query.pop();
+                        selected = 0;
+                    }
+                    Input::Up => selected = selected.saturating_sub(1),
+                    Input::Down => selected = selected.saturating_add(1),
+                    Input::Clear | Input::Commands => {
+                        filter = None;
+                        selected = 0;
+                    }
+                    Input::Enter => {
+                        if let Some(item) = display.choices.get(selected) {
+                            input = format!("{} ", item.command);
+                            filter = None;
+                            selected = 0;
+                        }
+                    }
+                    Input::Quit => return Ok(()),
+                    _ => {}
+                }
+                scroll = 0;
+                continue;
+            }
+            let key = match key {
+                Input::Enter if input.is_empty() && !raw && !panels.choices.is_empty() => {
+                    input.clone_from(&panels.choices[selected].command);
+                    if view == "Search" {
+                        Input::Command
+                    } else {
+                        continue;
+                    }
+                }
+                Input::Enter => Input::Preview,
+                other => other,
+            };
             match key {
+                Input::Enter => unreachable!("Enter is resolved for the focused view"),
+                Input::Up => {
+                    selected = selected.saturating_sub(1);
+                    scroll = 0;
+                }
+                Input::Down => {
+                    selected = selected.saturating_add(1);
+                    scroll = 0;
+                }
+                Input::Full => {
+                    raw = !raw;
+                    scroll = 0;
+                }
                 Input::Quit => return Ok(()),
                 #[cfg(windows)]
                 Input::Resize => {}
@@ -277,12 +406,13 @@ impl Chat {
                 Input::Clear => {
                     input.clear();
                     self.confirmation = None;
+                    panels = Panels::default();
                     view = "Activity";
                     follow = true;
                 }
                 Input::Commands => {
-                    view = "Commands";
-                    detail = format!("{COMMANDS}\n{}", draft::COMMANDS);
+                    filter = Some(String::new());
+                    selected = 0;
                     scroll = 0;
                 }
                 Input::Top => {
@@ -302,6 +432,7 @@ impl Chat {
                     scroll = scroll.saturating_add(page);
                 }
                 Input::Preview | Input::Command if self.scoring_confirmation.is_some() => {
+                    panels = Panels::default();
                     let answer = std::mem::take(&mut input);
                     let (text, result) = capture(cx, |cx| self.line(cx, answer, feedback::run));
                     result?;
@@ -310,12 +441,16 @@ impl Chat {
                     scroll = 0;
                 }
                 Input::Preview if self.confirmation.take().is_some() => {
+                    panels = Panels::default();
                     input.clear();
                     view = "Workbench response";
                     detail = "Send cancelled. Press F5 to review the existing draft.".into();
                     scroll = 0;
                 }
                 Input::Preview | Input::Command | Input::Send | Input::Stop => {
+                    raw = false;
+                    panels = Panels::default();
+                    selected = 0;
                     let mut command = String::new();
                     if matches!(key, Input::Command) {
                         command = std::mem::take(&mut input);
@@ -360,17 +495,22 @@ impl Chat {
                             next = match command.split_whitespace().next() {
                                 Some("/send") => "Confirm Send",
                                 Some(
-                                    "/preview" | "/draft" | "/context" | "/evidence" | "/history"
-                                    | "/skill" | "/help-chat",
+                                    "/preview" | "/draft" | "/context" | "/history" | "/skill"
+                                    | "/help-chat",
                                 ) => "Outgoing preview",
+                                Some("/clients") => "Clients",
+                                Some("/evidence") if command.trim() == "/evidence" => {
+                                    "Draft evidence"
+                                }
+                                Some("/search" | "/more") => "Search",
+                                Some("/evidence") => "Outgoing preview",
                                 Some("/permission" | "/mode") => "Permissions",
                                 Some("/subagents") => "Sub-agents",
                                 Some("/records" | "/record") => "Records",
                                 Some("/trail") => "Trail",
-                                Some(
-                                    "/search" | "/find" | "/read-document" | "/related" | "/more"
-                                    | "/excerpt",
-                                ) => "Evidence",
+                                Some("/find" | "/read-document" | "/related" | "/excerpt") => {
+                                    "Evidence"
+                                }
                                 Some("/help") => "Help",
                                 _ => "Activity",
                             };
@@ -396,6 +536,14 @@ impl Chat {
                         view = next;
                         follow = true;
                     } else {
+                        panels = match next {
+                            "Search" if self.search.binding.is_some() => {
+                                Panels::search(&self.search)
+                            }
+                            "Clients" => Panels::clients(&text),
+                            "Draft evidence" => Panels::evidence(self),
+                            _ => Panels::default(),
+                        };
                         detail = text;
                         view = next;
                     }
@@ -415,12 +563,12 @@ impl Chat {
 
     fn introduction(&self) -> String {
         let mut detail = format!(
-            "Project: {} ({})\nIntended write folder: {}\nClient: {}\nEdit mode: {:?}\nAllow sub-agents: Off\n",
+            "Project: {} ({})\nIntended write folder: {}\nClient: {}\nEdit mode: {}\nAllow sub-agents: Off\n",
             self.project.name,
             self.project.id,
             self.working_directory,
             self.adapter,
-            self.edit_mode(),
+            self.edit_mode_label(),
         );
         if let Some(review) = &self.permission {
             detail.push_str(&permissions::label(review));
@@ -951,7 +1099,7 @@ impl Chat {
             allow_subagents,
         )?;
         match result.outcome {
-            TurnOutcome::Ready { request, .. }
+            TurnOutcome::Ready { request, receipt }
                 if request.prompt() == self.draft.prompt
                     && request.read_scope_id() == self.draft.read_scope_id
                     && request.destination() == binding.destination
@@ -964,6 +1112,7 @@ impl Chat {
             {
                 self.review = Some(Review {
                     packet: request,
+                    receipt,
                     scope: captured_scope,
                     binding: *binding,
                     allow_subagents,
@@ -1038,6 +1187,7 @@ impl Chat {
             click,
             packet,
             cursor: None,
+            recorded: turn.recording_address.is_some() && recording_gap.is_none(),
         });
         self.check_turn(&turn)?;
         if let Some(code) = recording_gap {
@@ -1197,6 +1347,37 @@ impl Chat {
         } else if let (Some(active), Some(next_cursor)) = (&mut self.active, next_cursor) {
             active.cursor = Some(next_cursor.clone());
         }
+        Ok(())
+    }
+
+    fn reset_scope_state(&mut self) -> Result<(), ErrorLine> {
+        let owner_generation = self.owner.owner_id;
+        let request = WorkbenchAdmissionControl::ScopeChanged {
+            owner_generation,
+            conversation_id: self.conversation,
+        };
+        if !matches!(
+            self.exchange(Request::WorkbenchAdmissionClaim(Box::new(request)))?,
+            Outcome::WorkbenchAdmissionRevoked {}
+        ) {
+            return Err(owner_lost());
+        }
+        self.search = search::SearchPage::default();
+        self.screen = None;
+        self.review = None;
+        self.confirmation = None;
+        self.scoring_confirmation = None;
+        self.children.clear();
+        self.pending.clear();
+        self.draft.evidence.clear();
+        self.draft.history.clear();
+        self.draft.prompt.clear();
+        self.draft.skill = None;
+        self.draft.attachment_budget_bytes = None;
+        self.draft.context_enabled = true;
+        self.draft.revision = id()?;
+        self.edits = DraftEdits::default();
+        self.allow_subagents = false;
         Ok(())
     }
 

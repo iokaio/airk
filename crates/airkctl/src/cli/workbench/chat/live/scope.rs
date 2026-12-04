@@ -216,6 +216,10 @@ impl Scope {
         Ok(binding)
     }
 
+    pub fn renewal_due(&self) -> bool {
+        Instant::now() >= self.renew_at
+    }
+
     pub fn renew(&mut self) -> Result<(), ErrorLine> {
         if Instant::now() < self.renew_at {
             return Ok(());

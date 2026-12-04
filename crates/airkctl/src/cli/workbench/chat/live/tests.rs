@@ -183,6 +183,7 @@ fn console_with_active_turn(
             click: cursor.click_id,
             packet,
             cursor: Some(cursor.clone()),
+            recorded: false,
         }),
     }
 }

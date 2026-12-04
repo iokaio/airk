@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Foreground Linux and macOS terminal I/O.
-use super::{ENTER, ErrorLine, Input, LEAVE, TICK, frame, keys::Keys, output_error, owner_error};
+use super::{
+    ENTER, ErrorLine, Input, LEAVE, Screen, TICK, frame, keys::Keys, output_error, owner_error,
+};
 use std::{
     collections::VecDeque,
     io::{self, Write},
@@ -120,9 +122,7 @@ impl Terminal {
 
     pub(in super::super) fn paint(
         &mut self,
-        title: &str,
-        scope: &str,
-        body: &str,
+        screen: &Screen<'_>,
         input: &str,
         offset: usize,
     ) -> Result<(usize, usize), ErrorLine> {
@@ -131,7 +131,7 @@ impl Terminal {
             self.last_size = size;
             self.last_frame.clear();
         }
-        let (frame, page, start) = frame(title, scope, body, input, offset, size.0, size.1);
+        let (frame, page, start) = frame(screen, input, offset, size.0, size.1);
         if frame != self.last_frame {
             write(&frame)?;
             self.last_frame = frame;

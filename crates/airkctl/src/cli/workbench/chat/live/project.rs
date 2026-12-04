@@ -2,7 +2,7 @@
 //! Select a catalog project without starting a Workbench turn.
 use super::{
     ErrorLine, VERSION, owner_error, service_start_hint,
-    terminal::{Input, Terminal},
+    terminal::{Input, Screen, Terminal},
 };
 use airk_core::{
     catalog_management::{
@@ -67,18 +67,30 @@ pub(super) fn select(
                 _ => None,
             })
             .collect::<Vec<_>>();
-        let body = project_list(&projects, page.continuation.is_some());
+        let mut focused: usize = 0;
         let mut entry = String::new();
         let mut scroll = 0;
         loop {
-            let (page_size, offset) =
-                terminal.paint("Projects", "Select a project", &body, &entry, scroll)?;
+            let body = project_list(&projects, page.continuation.is_some(), focused);
+            let screen = Screen::new("Projects", "Select a project", "Projects", &body);
+            let (page_size, offset) = terminal.paint(&screen, &entry, scroll)?;
             scroll = offset;
             match terminal.read()? {
                 Some(Input::Quit | Input::Clear) => return Ok(None),
                 Some(Input::Character(ch)) if entry.len() < 64 => entry.push(ch),
                 Some(Input::Backspace) => {
                     let _ = entry.pop();
+                }
+                Some(Input::Up) => {
+                    focused = focused.saturating_sub(1);
+                    scroll = 0;
+                }
+                Some(Input::Down) => {
+                    focused = (focused + 1).min(projects.len().saturating_sub(1));
+                    scroll = 0;
+                }
+                Some(Input::Enter) if entry.is_empty() && !projects.is_empty() => {
+                    return Ok(Some(projects[focused].clone()));
                 }
                 Some(Input::PageUp) => scroll = scroll.saturating_sub(page_size),
                 Some(Input::PageDown) => scroll = scroll.saturating_add(page_size),
@@ -104,17 +116,34 @@ pub(super) fn select(
     }
 }
 
-fn project_list(projects: &[QueryProject], more: bool) -> String {
+fn project_list(projects: &[QueryProject], more: bool, focused: usize) -> String {
     let mut body = if projects.is_empty() {
         format!(
             "No projects are available. Configure a project and its indexed scope first. {}\nF10 exits.",
             service_start_hint()
         )
     } else {
-        "Type a project number and press F2. F10 exits.".to_owned()
+        "Up/Down selects · Enter opens · Type a project number and press F2. F10 exits.".to_owned()
     };
-    for (index, project) in projects.iter().enumerate() {
-        let _ = writeln!(body, "\n{}  {}  ({})", index + 1, project.name, project.id);
+    let start = focused.saturating_sub(2);
+    for (index, project) in projects.iter().enumerate().skip(start).take(6) {
+        let marker = if index == focused { ">" } else { " " };
+        let _ = write!(
+            body,
+            "\n{marker} {}  {}  ({})",
+            index + 1,
+            project.name,
+            project.id
+        );
+    }
+    if projects.len() > 6 {
+        let _ = write!(
+            body,
+            "\nProjects {}–{} of {} · Up/Down for more.",
+            start + 1,
+            (start + 6).min(projects.len()),
+            projects.len()
+        );
     }
     if more {
         body.push_str("\nType next and press F2 to see the next catalog page.");
@@ -125,7 +154,7 @@ fn project_list(projects: &[QueryProject], more: bool) -> String {
 #[cfg(test)]
 #[test]
 fn empty_catalog_explains_the_same_recovery_command() {
-    let body = project_list(&[], false);
+    let body = project_list(&[], false, 0);
     assert!(body.contains("Configure a project and its indexed scope"));
     assert!(body.contains("airk service start"));
 }

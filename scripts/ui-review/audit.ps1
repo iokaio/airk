@@ -1,11 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 # Windows PowerShell 5.1 provides the Windows.Media.Ocr runtime used here.
-param([Parameter(Mandatory = $true)][string]$CaptureDirectory, [switch]$Boards, [switch]$AdminDestinations)
+param([Parameter(Mandatory = $true)][string]$CaptureDirectory, [switch]$Boards, [switch]$AdminDestinations, [switch]$ConsoleBoards)
 $ErrorActionPreference = 'Stop'
 $batch = (Resolve-Path -LiteralPath $CaptureDirectory).Path
 $images = @(Get-ChildItem -LiteralPath $batch -File -Filter '*.png')
 $frames = @(Get-ChildItem -LiteralPath $batch -File -Filter 'console-*.txt')
-if ($AdminDestinations) {
+if ($ConsoleBoards) {
+    $frames = @(Get-ChildItem -LiteralPath $batch -File -Filter '*-console-*.txt')
+    $names = @($images.BaseName | Sort-Object)
+    if (!$names.Count -or (Compare-Object $names @($frames.BaseName | Sort-Object)) -or
+        ($names | Where-Object { $_ -notmatch '^(?:terminal-)?(?:0[1-9]|1[0-4])-[a-z0-9-]+-console-(?:80|120)$' })) {
+        throw 'Expected a text frame and rendered image for each console observation'
+    }
+} elseif ($AdminDestinations) {
     if ($Boards -or $frames.Count -or $images.Count -ne 2 -or
         (Compare-Object ($images.Name | Sort-Object) @('admin-local-scoring.png', 'admin-records.png'))) {
         throw 'Expected only the two public Admin destination captures'
@@ -57,6 +64,7 @@ foreach ($image in $images) {
             $ocr = Read-Operation ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
             Test-Display $image.Name $ocr.Text
             $display = Join-Path (Join-Path $batch 'raw') ($image.BaseName + '-public-display.txt')
+            if ($ConsoleBoards) { $display = Join-Path $batch ($image.BaseName + '.txt') }
             Test-Display $image.Name ([IO.File]::ReadAllText($display))
             Write-Output "$($image.Name) checked by OCR and rendered text"
         } finally { $bitmap.Dispose() }
