@@ -1081,6 +1081,8 @@ pub fn parse_text(text: &str) -> Result<(Vec<Step>, Vec<String>)> {
                 "--language" => "language",
                 "--evidence-kind" => "evidence_kind",
                 "--exclude-path-prefix" => "exclude_path_prefix",
+                "--exact-path" => "exact_path",
+                "--source-root-id" => "source_root_id",
                 "--name-match" => "name_match",
                 "--include-count" => "include_count",
                 "--cursor" => "cursor",
@@ -1219,6 +1221,8 @@ fn fields(tool: &str) -> &'static [&'static str] {
             "query",
             "semantic",
             "full_chunks",
+            "exact_path",
+            "source_root_id",
             "mode",
             "path_prefix",
             "language",
@@ -1419,9 +1423,30 @@ fn argument_schema(key: &str) -> Value {
         "order" => json!({"type":"string","enum":["index","path","code_first"]}),
         "cursor" => json!({"type":"string","minLength":1,"maxLength":32768}),
         "language" => json!({"type":"string","minLength":1,"maxLength":128}),
-        "exclude_path_prefix" => json!({"type":"string","minLength":1,"maxLength":4096}),
+        "source_root_id" => json!({"type":"string","pattern":"^src_[0-9a-f]{32}$"}),
+        "exact_path" => json!({"type":"string","minLength":1,"maxLength":4096,"pattern":r"\S"}),
+        "exclude_path_prefix" => {
+            json!({"type":"string","minLength":1,"maxLength":4096})
+        }
         _ => json!({"type":"string","maxLength":4096}),
     }
+}
+
+fn search_node(args: &Map<String, Value>) -> Result<airk_core::SearchNodeFilter> {
+    let node = airk_core::SearchNodeFilter {
+        exact_path: args
+            .get("exact_path")
+            .cloned()
+            .map(serde_json::from_value::<String>)
+            .transpose()?,
+        source_root_id: args
+            .get("source_root_id")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?,
+    };
+    node.validate()?;
+    Ok(node)
 }
 
 fn search_filters(args: &Map<String, Value>) -> Result<SearchFilters> {
@@ -1620,7 +1645,10 @@ fn validate_step(step: &Step, prefix: &str, bound: bool) -> Result<()> {
                 "bounded text argument required"
             );
         }
-        if matches!(key.as_str(), "path" | "prefix" | "path_prefix") {
+        if matches!(
+            key.as_str(),
+            "path" | "prefix" | "path_prefix" | "exact_path"
+        ) {
             let p = value.as_str().unwrap();
             ensure!(
                 safe_path(p) && p.starts_with(prefix),
@@ -1639,6 +1667,9 @@ fn validate_step(step: &Step, prefix: &str, bound: bool) -> Result<()> {
     }
     if matches!(step.tool.as_str(), "search" | "references") {
         search_filters(&step.args)?;
+    }
+    if step.tool == "search" {
+        search_node(&step.args)?;
     }
     let reply = reply_detail(&step.args)?;
     if matches!(
@@ -2850,7 +2881,7 @@ impl Kernel {
                 json!({"adapters":Kernel::extraction_adapters().iter().map(|a|json!({"id":a.profile.adapter_id})).collect::<Vec<_>>(),"workbench":operation_catalog(),"source_verification_capability":airk_core::verification::catalog()})
             }
             "search" => serde_json::to_value(
-                self.search_response_with_adaptive_limit(
+                self.search_response_in_node(
                     &SearchQuery {
                         text: string(args, "query")?.into(),
                         path_prefix: Some(prefix.into()),
@@ -2870,6 +2901,7 @@ impl Kernel {
                     .then_some(768),
                     &search_filters(args)?,
                     !args.contains_key("limit"),
+                    &search_node(args)?,
                 )
                 .map_err(retain_search_failure)?,
             )?,

@@ -34,7 +34,7 @@ fn admit_resolved(
 ) -> Result<ReadAttemptContext> {
     if airk_core::tool_names::operation(tool) != "search"
         || context.context_partition().is_some()
-        || uses_combined_arguments(arguments)
+        || uses_combined_arguments(tool, arguments)
     {
         return Ok(context);
     }

@@ -262,7 +262,7 @@ pub(super) async fn selection_read(
             .map_err(SelectionRead::Failed)?;
     }
     let (backend, arguments) = match grant.selection.index_ids.as_slice() {
-        [index_id] if !uses_combined_arguments(&arguments) => {
+        [index_id] if !uses_combined_arguments(&tool, &arguments) => {
             if matches!(
                 airk_core::tool_names::operation(&tool),
                 "status" | "diagnostics"
@@ -378,10 +378,12 @@ pub(super) fn human_search_client(client: airk_core::usage::ClientFamily) -> boo
 /// Explicit subset controls keep the original selection authority but need
 /// the canonical combined owner even when it currently resolves one index.
 /// Presence (including malformed/empty values) routes to its native validator.
-pub(super) fn uses_combined_arguments(arguments: &Map<String, Value>) -> bool {
+pub(super) fn uses_combined_arguments(tool: &str, arguments: &Map<String, Value>) -> bool {
     ["project_ids", "index_ids", "member_availability"]
         .iter()
         .any(|key| arguments.contains_key(*key))
+        || (airk_core::tool_names::operation(tool) == "search"
+            && (arguments.contains_key("exact_path") || arguments.contains_key("source_root_id")))
 }
 
 /// U107: a one-index selection or open read applies `limit_per_index` as

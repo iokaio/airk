@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One request gate for lexical selection, exact vector ranking and citations.
 use super::{MAX_LEXICAL_VALIDATION_BYTES, open_selected_lexical};
+use airk_core::scoped_reads::CompiledReadScope;
 use airk_core::search_execution::{
     IncompleteReason, RequestedMode, SearchExecution, SearchUnavailable, ServedMode,
 };
@@ -134,6 +135,7 @@ pub(crate) struct SearchOptions<'a> {
     pub automatic_limit: bool,
     pub structural_hits: &'a [Hit],
     pub filters: &'a SearchFilters,
+    pub node: Option<&'a CompiledReadScope>,
 }
 
 impl PointerBudget {
@@ -210,6 +212,7 @@ pub(crate) fn search_current_read_with_snippets(
             automatic_limit: false,
             filters: &SearchFilters::default(),
             structural_hits: &[],
+            node: None,
         },
     )
 }
@@ -241,6 +244,7 @@ fn search_with_switch(
         snippet_bytes,
         automatic_limit,
         filters,
+        node,
         structural_hits,
     } = options;
     let requested_mode = requested_mode.unwrap_or_else(|| mode.into());
@@ -325,11 +329,12 @@ fn search_with_switch(
     };
     // Permission-only lexical reads are already scoped inside candidate SQL,
     // before LIMIT. Vector branches require the scoped subset roster.
-    let scoped_paths = if matches!(mode, CurrentSearchMode::Lexical) && filters.is_empty() {
-        None
-    } else {
-        filtered_paths(&read, query, filters)?
-    };
+    let scoped_paths =
+        if matches!(mode, CurrentSearchMode::Lexical) && filters.is_empty() && node.is_none() {
+            None
+        } else {
+            filtered_paths(&read, query, filters, node)?
+        };
     let (keywords, identifiers) = profile.lexical_branches();
     let plan = if (keywords || identifiers) && matches!(mode, CurrentSearchMode::Hybrid) {
         v2::Plan::for_query(&query.text)
@@ -822,25 +827,21 @@ fn filtered_paths(
     read: &CurrentRead,
     query: &SearchQuery,
     filters: &SearchFilters,
+    node: Option<&CompiledReadScope>,
 ) -> Result<Option<ScopedPaths>> {
     // A permanent source-policy deny is enforced by its removal publication
     // (reads are admitted only once it is applied) and by the per-pointer and
     // per-artifact path checks of every branch. Only a selected scope that
     // omits sources of this publication needs a bounded roster; a policy alone
     // must not reduce every search to the first roster page of paths.
-    if filters.is_empty() && !read.selected_scope_restricts_paths() {
+    if filters.is_empty() && node.is_none() && !read.selected_scope_restricts_paths() {
         return Ok(None);
     }
     let lookup = filters
         .language
         .as_deref()
         .map_or(Lookup::Files, Lookup::Language);
-    let roster = read.lookup_paths(
-        lookup,
-        query.path_prefix.as_deref().unwrap_or(""),
-        None,
-        MAX_SCOPED_PATHS,
-    )?;
+    let roster = node_paths(read, lookup, query, node, MAX_SCOPED_PATHS)?;
     let mut scope = ScopedPaths {
         paths: BTreeSet::new(),
         incomplete: roster.next_after.is_some(),
@@ -862,6 +863,30 @@ fn filtered_paths(
         scope.paths.insert(path);
     }
     Ok(Some(scope))
+}
+
+/// The postings owner intersects with reader authority first, then applies
+/// the immutable node predicate before its page limit and branch ranking.
+fn node_paths(
+    read: &CurrentRead,
+    lookup: Lookup<'_>,
+    query: &SearchQuery,
+    node: Option<&CompiledReadScope>,
+    limit: usize,
+) -> Result<airk_store::current::postings::PathPage> {
+    let prefix = query.path_prefix.as_deref().unwrap_or("");
+    let Some(node) = node else {
+        return read.lookup_paths(lookup, prefix, None, limit);
+    };
+    let atom = node.atoms.first().context("missing search node")?;
+    let prefix = if atom.path.starts_with(prefix) {
+        &atom.path
+    } else {
+        prefix
+    };
+    read.lookup_paths_filtered(lookup, prefix, None, limit, |path| {
+        Ok(node.allows_path(path))
+    })
 }
 
 fn identifier_tokens(text: &str) -> Vec<&str> {
@@ -892,18 +917,14 @@ pub(crate) fn definition_hints(
     read: &CurrentRead,
     query: &SearchQuery,
     filters: &SearchFilters,
+    node: Option<&CompiledReadScope>,
 ) -> Result<Vec<DefinitionHint>> {
     let mut hints = Vec::new();
     let mut files = 0usize;
     let mut work = 0usize;
     let mut output = 2usize;
     for name in identifier_tokens(&query.text) {
-        let roster = read.lookup_paths(
-            Lookup::FactName(name),
-            query.path_prefix.as_deref().unwrap_or(""),
-            None,
-            MAX_HINT_FILES,
-        )?;
+        let roster = node_paths(read, Lookup::FactName(name), query, node, MAX_HINT_FILES)?;
         let mut complete = roster.next_after.is_none();
         let mut matches = Vec::new();
         let mut count = 0usize;

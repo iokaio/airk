@@ -274,6 +274,12 @@ pub enum EvidenceCommand {
         semantic: bool,
         #[arg(long)]
         path_prefix: Option<String>,
+        /// Search only this exact indexed file in the selected project and index.
+        #[arg(long)]
+        exact_path: Option<String>,
+        /// Search only this canonical source root in the selection.
+        #[arg(long)]
+        source_root_id: Option<String>,
         /// Maximum number of results. Omit to let Search choose the count.
         #[arg(long)]
         limit: Option<usize>,
@@ -595,6 +601,8 @@ pub fn query(command: EvidenceCommand) -> Result<(&'static str, Value)> {
             ("airk_parse", value)
         }
         EvidenceCommand::Search {
+            exact_path,
+            source_root_id,
             filters,
             query,
             mode,
@@ -617,6 +625,12 @@ pub fn query(command: EvidenceCommand) -> Result<(&'static str, Value)> {
                 json!({"query":query,"mode":mode,"path_prefix":path_prefix,"max_bytes":max_bytes});
             if let Some(limit) = limit {
                 arguments["limit"] = json!(limit);
+            }
+            if let Some(path) = exact_path {
+                arguments["exact_path"] = json!(path);
+            }
+            if let Some(root) = source_root_id {
+                arguments["source_root_id"] = json!(root);
             }
             ("airk_search", query_options(arguments, filters)?)
         }

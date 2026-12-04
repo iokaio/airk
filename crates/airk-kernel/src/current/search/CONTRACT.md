@@ -1,8 +1,22 @@
 # Current search: roster and private evaluation switch
 
 Owner: Kernel (`current/search.rs`, `search/v2.rs`). Store owns the lexical
-readers it calls. No wire field, persisted format, chunking or stored vector
-is changed by either entry below.
+readers it calls. Deferred nomination and verified replay preserve the wire
+fields, persisted format, chunking and stored vectors.
+
+## Project search within a root or file
+
+Under Workbench decision 61, `exact_path` selects one published indexed path.
+`source_root_id` selects the catalog identity of one source in the selected
+index. A request may supply both. The kernel resolves the source map under
+the same reader as the search and intersects the node with the live read
+scope and source policy before matching, ranking and result limits. Definition
+pointers use the same predicate. A foreign path, unknown root, mismatched
+pair or missing indexed file returns the native scoped read refusal. Omitted
+selectors retain the original request, ranking, budgets and response bytes.
+A present selector must be a string. An empty or whitespace-only path, a
+malformed root ID, or a null selector returns `invalid_input` before the
+service submits a query.
 
 ## Deferred nomination from an exact lexical miss
 

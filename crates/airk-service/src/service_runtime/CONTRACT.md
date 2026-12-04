@@ -5,6 +5,19 @@ connections and dispatches them to their native owning components. The I1
 request/response formats remain owned by `airk-ipc` and Core; this contract
 records the service lifetime obligations at the connection delivery boundary.
 
+## Project node search
+
+The existing search request carries optional `exact_path` and `source_root_id`
+selectors through the CLI, editor I2, browser I3 and native dispatch. The
+five public MCP tools continue to refuse passage search with `UNKNOWN_TOOL`.
+A node identifies one originating index in the current selection. A present
+selector must be a nonblank string. Malformed selectors return `invalid_input`
+before query submission, including on a multi-index selection. The service
+retains its admission and delivery fences for the selection. The kernel
+binds both selectors to the same authorized publication. A foreign selector
+returns `scoped_read_unavailable`. Coverage and truncation keep the ordinary
+search contract. [Decision 61](../../../../docs/Workbench-v2/decisions.md)
+
 ## Agent hook control methods
 
 Agent hook methods preserve their legacy control message shapes during the

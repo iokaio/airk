@@ -89,7 +89,7 @@ pub mod workbench_packet;
 pub mod workbench_scoring;
 pub mod workbench_skills;
 pub use code::*;
-pub use search_filters::{EvidenceKind, SearchFilters};
+pub use search_filters::{EvidenceKind, SearchFilters, SearchNodeFilter};
 
 pub const SCHEMA_VERSION: u32 = 3;
 pub const EXTRACTOR_VERSION: &str = "native-facts/10";

@@ -18,16 +18,18 @@ pub(crate) struct SearchRequest {
     pub(crate) snippet_bytes: Option<usize>,
     pub(crate) filters: SearchFilters,
     pub(crate) automatic_limit: bool,
+    pub(crate) node: airk_core::SearchNodeFilter,
 }
 
 impl SearchRequest {
     fn ordinary(&self, kernel: &Kernel) -> Result<SearchWithDefinitionsResponse> {
-        kernel.search_response_with_adaptive_limit(
+        kernel.search_response_in_node(
             &self.query,
             self.mode,
             self.snippet_bytes,
             &self.filters,
             self.automatic_limit,
+            &self.node,
         )
     }
 }
@@ -60,6 +62,7 @@ pub(crate) fn search(
             .as_ref()
             .is_none_or(String::is_empty)
         || request.filters != SearchFilters::default()
+        || request.node != airk_core::SearchNodeFilter::default()
     {
         return request.ordinary(&kernel);
     }

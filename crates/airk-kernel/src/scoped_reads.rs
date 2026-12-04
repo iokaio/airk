@@ -972,6 +972,57 @@ impl Kernel {
             })
             .transpose()
     }
+    /// Resolve optional project-search selectors on the exact reader. The
+    /// compiled predicate only narrows paths the live reader already admits.
+    pub(crate) fn search_node_scope(
+        &self,
+        read: &CurrentRead,
+        node: &airk_core::SearchNodeFilter,
+    ) -> Result<Option<CompiledReadScope>> {
+        use airk_core::index_catalog::PathScope;
+        if node.exact_path.is_none() && node.source_root_id.is_none() {
+            return Ok(None);
+        }
+        node.validate()?;
+        let scope = self.read_scope.as_ref().ok_or(ScopeReadRefused)?;
+        scope.live()?;
+        let primary = &read.head().scope.root;
+        let state = read.collection_state()?.ok_or(ScopeReadRefused)?;
+        let roots = &state.configuration.roots;
+        let atom = match &node.exact_path {
+            Some(path) => {
+                read.require_path(path)?;
+                let source = airk_store::roots::source_location(primary, roots, path)?;
+                let (_, id, _) = self
+                    .scoped_source_attribution(&source.root, &source.relative_path)?
+                    .ok_or(ScopeReadRefused)?;
+                ensure!(
+                    node.source_root_id.is_none_or(|root| root == id),
+                    ScopeReadRefused
+                );
+                ensure!(read.artifact(path)?.is_some(), ScopeReadRefused);
+                ScopeAtom {
+                    source_root_id: id,
+                    kind: PathScope::Exact,
+                    path: source.relative_path,
+                }
+            }
+            None => ScopeAtom {
+                source_root_id: node.source_root_id.ok_or(ScopeReadRefused)?,
+                kind: PathScope::Subtree,
+                path: String::new(),
+            },
+        };
+        let compiled = compile_atoms(
+            scope.fingerprint,
+            scope.authority.sources(),
+            std::iter::once(&atom),
+            primary,
+            roots,
+        )?;
+        scope.live()?;
+        Ok(Some(compiled))
+    }
     /// Attribute an already resolved native source to its exact selected
     /// memberships. No filesystem read or virtual-alias inference occurs.
     pub(crate) fn scoped_source_attribution(
@@ -1742,6 +1793,137 @@ mod tests {
             policy_digest: None,
         }
     }
+    #[test]
+    fn project_search_filters_nodes_before_ranking_and_refuses_foreign_nodes() -> Result<()> {
+        use crate::current::CurrentSearchMode;
+        use airk_core::{SearchFilters, SearchNodeFilter, SearchQuery};
+
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("primary");
+        let extra = temp.path().join("extra");
+        let directory = "public";
+        std::fs::create_dir_all(root.join(directory))?;
+        std::fs::create_dir(&extra)?;
+        std::fs::write(
+            root.join("public/a.ts"),
+            format!("// {} needle\n", "ordinary words ".repeat(40)),
+        )?;
+        for file in ["a.tsx", "a.ts.map"] {
+            std::fs::write(
+                root.join(directory).join(file),
+                "/* needle needle needle needle */\n",
+            )?;
+        }
+        std::fs::write(root.join("private.ts"), "export const needle = 2;\n")?;
+        std::fs::write(extra.join("other.ts"), "export const needle = 3;\n")?;
+        let owner = Kernel::open(&root, Some(temp.path().join("data")))?;
+        owner.configure_vectors(false)?;
+        owner.add_root("notes", &extra)?;
+        owner.index()?;
+        let mut authority = fixture(&owner.root_id());
+        authority.backing = airk_core::service::ProjectRegistration::new(
+            owner.root_id(),
+            owner.data_root.to_string_lossy().into(),
+            owner.collection.clone(),
+        )?
+        .binding;
+        let primary = authority.sources[0].source_root_id;
+        let external = SourceRootId::from_identity(Incarnation::from_bytes([42; 16]));
+        authority.atoms[0].1.path = "public".into();
+        authority.sources.push(SourceDescriptor {
+            source_root_id: external,
+            original_root: extra.canonicalize()?.to_string_lossy().into(),
+        });
+        authority.atoms.push((
+            authority.project_ids[0],
+            ScopeAtom {
+                source_root_id: external,
+                kind: PathScope::Subtree,
+                path: String::new(),
+            },
+        ));
+        let kernel = owner.with_selection_reads(authority)?;
+        let filters = SearchFilters::default();
+        let mode = CurrentSearchMode::Lexical;
+        let query = SearchQuery {
+            text: "needle".into(),
+            path_prefix: None,
+            limit: 8,
+            max_bytes: 4096,
+        };
+        let search = |query: &SearchQuery, node: &SearchNodeFilter| {
+            kernel.search_response_in_node(query, mode, None, &filters, false, node)
+        };
+        let original = kernel.search_response_with_navigation(&query, mode, None, &filters)?;
+        let none = SearchNodeFilter::default();
+        assert_eq!(
+            serde_json::to_vec(&original)?,
+            serde_json::to_vec(&search(&query, &none)?)?
+        );
+        let file = format!("{directory}/a.ts");
+        let broad = SearchQuery {
+            path_prefix: Some(file.clone()),
+            limit: 2,
+            ..query.clone()
+        };
+        let siblings = search(&broad, &none)?;
+        let paths: BTreeSet<_> = siblings
+            .evidence
+            .hits
+            .iter()
+            .map(|hit| hit.citation.path.clone())
+            .collect();
+        assert_eq!(
+            paths,
+            BTreeSet::from([format!("{file}x"), format!("{file}.map")]),
+            "uncapped fixture results: {:?}",
+            original
+                .evidence
+                .hits
+                .iter()
+                .map(|hit| &hit.citation.path)
+                .collect::<Vec<_>>()
+        );
+        let exact = SearchNodeFilter {
+            exact_path: Some(file.clone()),
+            source_root_id: Some(primary),
+        };
+        let found = search(&broad, &exact)?;
+        assert_eq!(found.evidence.hits.len(), 1);
+        assert_eq!(found.evidence.hits[0].citation.path, file);
+        let root_only = SearchNodeFilter {
+            source_root_id: Some(external),
+            ..Default::default()
+        };
+        let found = search(&query, &root_only)?;
+        assert_eq!(found.evidence.hits.len(), 1);
+        assert_eq!(found.evidence.hits[0].citation.path, "@notes/other.ts");
+        for refused in [
+            SearchNodeFilter {
+                exact_path: Some("private.ts".into()),
+                ..Default::default()
+            },
+            SearchNodeFilter {
+                source_root_id: Some(SourceRootId::from_identity(Incarnation::from_bytes(
+                    [99; 16],
+                ))),
+                ..Default::default()
+            },
+            SearchNodeFilter {
+                exact_path: Some(file),
+                ..root_only
+            },
+        ] {
+            assert!(
+                search(&query, &refused)
+                    .err()
+                    .expect("foreign search node")
+                    .is::<ScopeReadRefused>()
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn compiler_preserves_source_identity_and_exact_scope() -> Result<()> {
         let dir = tempfile::tempdir()?;

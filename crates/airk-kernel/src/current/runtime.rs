@@ -58,7 +58,8 @@ pub(crate) fn envelope(read: &CurrentRead) -> Result<RevisionEnvelope> {
     ))
 }
 
-struct SearchPresentation {
+struct SearchPresentation<'a> {
+    node: &'a airk_core::SearchNodeFilter,
     navigation: bool,
     automatic_limit: bool,
 }
@@ -321,6 +322,7 @@ impl Kernel {
             self.current_reader()?,
             SearchPresentation {
                 navigation: false,
+                node: &airk_core::SearchNodeFilter::default(),
                 automatic_limit: false,
             },
         )?;
@@ -351,6 +353,26 @@ impl Kernel {
         filters: &airk_core::SearchFilters,
         automatic_limit: bool,
     ) -> Result<super::SearchWithDefinitionsResponse> {
+        self.search_response_in_node(
+            query,
+            mode,
+            snippet_bytes,
+            filters,
+            automatic_limit,
+            &airk_core::SearchNodeFilter::default(),
+        )
+    }
+
+    /// Search the selected project/index, optionally narrowed to a root or indexed file.
+    pub fn search_response_in_node(
+        &self,
+        query: &SearchQuery,
+        mode: super::CurrentSearchMode,
+        snippet_bytes: Option<usize>,
+        filters: &airk_core::SearchFilters,
+        automatic_limit: bool,
+        node: &airk_core::SearchNodeFilter,
+    ) -> Result<super::SearchWithDefinitionsResponse> {
         let (mut result, cutoff) = self.search_response_on_read(
             query,
             mode,
@@ -359,6 +381,7 @@ impl Kernel {
             self.current_reader()?,
             SearchPresentation {
                 navigation: true,
+                node,
                 automatic_limit,
             },
         )?;
@@ -446,12 +469,13 @@ impl Kernel {
         snippet_bytes: Option<usize>,
         filters: &airk_core::SearchFilters,
         read: Arc<CurrentRead>,
-        presentation: SearchPresentation,
+        presentation: SearchPresentation<'_>,
     ) -> Result<(super::SearchWithDefinitionsResponse, Vec<airk_core::Hit>)> {
         let started = self
             .lexical_nomination_checkpoint
             .as_ref()
             .map(|_| std::time::Instant::now());
+        let node = self.search_node_scope(&read, presentation.node)?;
         let disclose_readiness = !read.selected_scope_restricts_paths();
         if matches!(
             mode,
@@ -483,6 +507,7 @@ impl Kernel {
                 &read,
                 query,
                 filters,
+                node.as_ref(),
             )?)
         } else {
             None
@@ -525,6 +550,7 @@ impl Kernel {
                 automatic_limit: presentation.automatic_limit,
                 filters,
                 structural_hits: &structure,
+                node: node.as_ref(),
             },
         )?;
         let response = SearchResponse {
@@ -544,15 +570,21 @@ impl Kernel {
         let definitions = if presentation.navigation {
             match early_definitions {
                 Some(hints) => hints,
-                None => super::search::definition_hints(&self.store, &read, query, filters)?,
+                None => super::search::definition_hints(
+                    &self.store,
+                    &read,
+                    query,
+                    filters,
+                    node.as_ref(),
+                )?,
             }
         } else {
             Vec::new()
         };
-        if let Some(started) = started {
+        if let Some(started) = started.filter(|_| node.is_none()) {
             self.observe_lexical_replay_time(query, filters, &response, started.elapsed());
         }
-        if definitions.is_empty() {
+        if node.is_none() && definitions.is_empty() {
             let _ = self.nominate_lexical_search_miss(&read, query, filters, &response);
         }
         Ok((

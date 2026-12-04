@@ -233,6 +233,8 @@ pub struct SearchArgs {
     pub verification: response::VerificationArgs,
     #[serde(flatten)]
     pub response: ResponseArgs,
+    #[serde(flatten)]
+    pub node: airk_core::SearchNodeFilter,
     /// What to find. In lexical mode the words are AND terms; quotes and punctuation do not make a phrase.
     pub query: String,
     /// Omit to follow the configured policy, which serves lexical results during a semantic helper outage and says so. An explicit vector or hybrid mode is refused when the semantic index cannot serve it.
@@ -1260,6 +1262,7 @@ impl AirkServer {
                         snippet_bytes: (!args.full_chunks.unwrap_or(false)).then_some(768),
                         filters,
                         automatic_limit: args.limit.is_none(),
+                        node: args.node,
                     },
                     attempt,
                     runtime,

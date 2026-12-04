@@ -1862,14 +1862,19 @@ impl<S: Session> Backend<S> {
                 | "airk_diagnostics"
                 | "airk_capabilities"
         );
-        if !multi && before.members.len() != 1 || origin.is_some() && before.members.len() != 1 {
+        let node_search = tool == "airk_search"
+            && (args.contains_key("source_root_id") || args.contains_key("exact_path"));
+        let require_origin = || {
             let mut body = canonical_body(&failure(
                 "originating_index_required",
                 Some(false),
                 &self.selection.requested(),
             ));
             body["requires_input"] = json!({"field":"index_ids","choices":before.resolved.members.iter().map(|member|member.index_id).collect::<Vec<_>>(),"reason":"Choose one originating index from the selected Project union."});
-            return Ok(native_envelope(body));
+            native_envelope(body)
+        };
+        if !node_search && (!multi || origin.is_some()) && before.members.len() != 1 {
+            return Ok(require_origin());
         }
         let catalog = airk_mcp::local::tools();
         let Some(definition) = catalog.iter().find(|entry| entry.name == tool) else {
@@ -1898,10 +1903,17 @@ impl<S: Session> Backend<S> {
         native_validation.remove("limit_per_index");
         if airk_mcp::combined::validate_native_arguments(tool, &native_validation).is_err() {
             return Ok(failure(
-                "invalid_native_arguments",
+                if node_search {
+                    "invalid_input"
+                } else {
+                    "invalid_native_arguments"
+                },
                 Some(false),
                 &self.selection.requested(),
             ));
+        }
+        if node_search && before.members.len() != 1 {
+            return Ok(require_origin());
         }
         let verification: VerificationControls = serde_json::from_value(Value::Object(
             args.iter()
@@ -2126,6 +2138,18 @@ impl<S: Session> Backend<S> {
         }
         let after = self.selection.snapshot(&self.control, selected).await?;
         ensure!(before.identity == after.identity, ScopeReadRefused);
+        if node_search
+            && let Some(input) = results.first()
+            && input.is_error
+            && input.result.pointer("/error/code").and_then(Value::as_str)
+                == Some("scoped_read_unavailable")
+        {
+            return Ok(failure(
+                "scoped_read_unavailable",
+                Some(false),
+                &self.selection.requested(),
+            ));
+        }
         let index_names = before
             .members
             .iter()

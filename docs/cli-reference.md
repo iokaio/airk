@@ -6118,6 +6118,12 @@ Options:
       --path-prefix <PATH_PREFIX>
 
 
+      --exact-path <EXACT_PATH>
+          Search only this exact indexed file in the selected project and index
+
+      --source-root-id <SOURCE_ROOT_ID>
+          Search only this canonical source root in the selection
+
       --limit <LIMIT>
           Maximum number of results. Omit to let Search choose the count
 

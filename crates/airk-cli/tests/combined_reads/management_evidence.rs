@@ -69,8 +69,7 @@ fn evidence_pdf() -> Vec<u8> {
 }
 
 struct Browser {
-    sender: http1::SendRequest<Full<Bytes>>,
-    driver: tokio::task::JoinHandle<Result<(), hyper::Error>>,
+    port: u16,
     host: String,
     token: String,
 }
@@ -80,11 +79,8 @@ impl Browser {
         let listener = http::HttpMcpSession::start(control, http::Scope::none())?;
         let port = listener.endpoint.url.port();
         let token = airk_ipc::http_access::load(control, &listener.endpoint)?;
-        let stream = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
-        let (sender, driver) = http1::handshake(TokioIo::new(stream)).await?;
         Ok(Self {
-            sender,
-            driver: tokio::spawn(driver),
+            port,
             host: format!("127.0.0.1:{port}"),
             token,
         })
@@ -97,8 +93,12 @@ impl Browser {
         tool: &str,
         args: &Value,
     ) -> Result<Value> {
+        let stream =
+            tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, self.port)).await?;
+        let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
         let request = hyper::Request::post(format!("/admin/api/v1/spaces/{project}/call/search.call"))
             .header("host", &self.host)
+            .header("connection", "close")
             .header("origin", format!("http://{}", self.host))
             .header("authorization", format!("Bearer {}", self.token))
             .header("x-airk-request", "1")
@@ -107,10 +107,13 @@ impl Browser {
                 "selection":selection,
                 "method":{"tools_call":{"tool":tool,"arguments":args,"selection":"admin","response_mode":"full","usage_client":"unknown"}}
             }))?)))?;
-        let reply = self.sender.send_request(request).await?;
-        let status = reply.status();
-        let envelope: Value =
-            serde_json::from_slice(&reply.into_body().collect().await?.to_bytes())?;
+        let response = async move {
+            let reply = sender.send_request(request).await?;
+            let status = reply.status();
+            Ok((status, reply.into_body().collect().await?.to_bytes()))
+        };
+        let ((status, bytes), ()) = tokio::try_join!(response, connection)?;
+        let envelope: Value = serde_json::from_slice(&bytes)?;
         ensure!(
             status.is_success() && envelope["result"]["status"] == "tool_result",
             "{tool} browser refusal {status}: {envelope}"
@@ -118,12 +121,6 @@ impl Browser {
         Ok(envelope["result"]["result"].clone())
     }
 }
-impl Drop for Browser {
-    fn drop(&mut self) {
-        self.driver.abort();
-    }
-}
-
 struct Comparison<'a> {
     service: &'a I4Service,
     browser: Browser,
@@ -181,6 +178,7 @@ impl<'a> Comparison<'a> {
         mut args: Value,
         explicit_subset: bool,
     ) -> Result<Value> {
+        pipe::renew(&self.service.installation().control, &self.native).await?;
         let canonical = format!("airk_{tool}");
         let tool = canonical.as_str();
         let mut browser_scope = self.selection.clone();
@@ -270,7 +268,10 @@ impl<'a> Comparison<'a> {
         let cli = body(&cli)?;
         let editor = body(&editor)?;
         let browser = body(&browser)?;
-        if native["error"]["code"] == "scoped_read_unavailable" {
+        if matches!(
+            native["error"]["code"].as_str(),
+            Some("scoped_read_unavailable" | "invalid_input")
+        ) {
             ensure!(
                 !local.status.success()
                     && cli_error["code"] == native["error"]["code"]
@@ -605,6 +606,102 @@ async fn exercise_published_evidence(
     let mut full =
         Comparison::start(service, fixture.projects[2], vec![fixture.indexes[2]]).await?;
     let full_result = async {
+        let root = SourceRootId::from_identity(Incarnation::from_bytes([52; 16]));
+        let mut public_mcp =
+            McpSession::start_scope(fixture, http::Scope::indexes(full.indexes.clone()))?;
+        for (id, args) in [
+            (2, json!({"query":"ledger"})),
+            (
+                3,
+                json!({"query":"ledger","exact_path":"api/relationship.ts","source_root_id":root}),
+            ),
+        ] {
+            let reply = public_mcp.call_mcp(id, "search_passages", args)?;
+            ensure!(
+                reply["result"]["structuredContent"]["error"]["code"] == "UNKNOWN_TOOL",
+                "public MCP admitted passage search: {reply}"
+            );
+        }
+        for filter in [
+            json!({"exact_path":"api/relationship.ts"}),
+            json!({"source_root_id": root}),
+            json!({"source_root_id":root, "exact_path":"api/relationship.ts"}),
+        ] {
+            let mut args = json!({"query":"ledger","mode":"lexical","limit":1});
+            args.as_object_mut()
+                .unwrap()
+                .extend(filter.as_object().unwrap().clone());
+            let result = full.observe("search", args).await?;
+            let member = member_body(&result, &result["members"][0])?;
+            ensure!(
+                member["hits"]
+                    .as_array()
+                    .is_some_and(|rows| rows.len() == 1
+                        && rows[0]["citation"]["path"] == "api/relationship.ts"),
+                "node search lost its file or root"
+            );
+        }
+        for filter in [
+            json!({"exact_path":"foreign/missing.ts"}),
+            json!({"source_root_id":SourceRootId::from_identity(Incarnation::from_bytes([50;16]))}),
+        ] {
+            let mut args = json!({"query":"ledger","mode":"lexical","limit":1});
+            args.as_object_mut()
+                .unwrap()
+                .extend(filter.as_object().unwrap().clone());
+            let refused = full.observe("search", args).await?;
+            ensure!(
+                refused["error"]["code"] == "scoped_read_unavailable",
+                "foreign search node widened: {refused}"
+            );
+        }
+        for selection in [&mut full, &mut comparison] {
+            for (key, invalid) in [
+                ("exact_path", Value::Null), ("exact_path", json!("")),
+                ("exact_path", json!("  \t")), ("exact_path", json!(42)),
+                ("exact_path", json!(false)), ("exact_path", json!([])), ("exact_path", json!({})),
+                ("source_root_id", Value::Null), ("source_root_id", json!("")),
+                ("source_root_id", json!("  \t")), ("source_root_id", json!("src_broken")),
+                ("source_root_id", json!(42)), ("source_root_id", json!(false)),
+                ("source_root_id", json!([])), ("source_root_id", json!({})),
+            ] {
+                let mut args = json!({"query":"ledger"});
+                args[key] = invalid;
+                let refusal = selection.observe("search", args.clone()).await?;
+                ensure!(
+                    refusal["error"]["code"] == "invalid_input"
+                        && refusal["error"]["query_submitted"] == false
+                        && refusal.get("members").is_none(),
+                    "malformed selector on {} indexes submitted or widened {args}: {refusal}", selection.indexes.len()
+                );
+            }
+            let unknown = selection.observe("search",
+                json!({"query":"ledger","exact_path":"api/relationship.ts","unexpected_node":true})).await?;
+            ensure!(unknown["error"]["code"] == "invalid_input" && unknown["error"]["query_submitted"] == false);
+        }
+        let flag_result = Ctl::new()
+            .env("AIRK_MCP_RESPONSE_MODE", "full")
+            .without_installation()
+            .arg("--service-runtime-dir").arg(&service.installation().control)
+            .window(full.native.clone())
+            .args(["search", "ledger", "--mode", "lexical", "--limit", "1",
+                    "--exact-path", "api/relationship.ts", "--source-root-id", &root.to_string(),
+                    "--output", "json"])
+            .output()?;
+        ensure!(flag_result.status.success(), "public search flags: {}", String::from_utf8_lossy(&flag_result.stderr));
+        let wire = body(&serde_json::from_slice(&flag_result.stdout)?)?;
+        ensure!(wire["members"][0]["index_id"] == json!(full.indexes[0]), "direct CLI omitted the selected index: {wire}");
+        let member = member_body(&wire, &wire["members"][0]).context("direct CLI indexed hit")?;
+        ensure!(member["hits"].as_array().is_some_and(|rows| rows.len() == 1 && rows[0]["citation"]["path"] == "api/relationship.ts"),
+            "direct CLI search flags lost their selected file: {wire}");
+        for (flag, value) in [("--exact-path","  "),("--source-root-id","bad-root")] {
+            let invalid = Ctl::new()
+                .without_installation().arg("--service-runtime-dir").arg(&service.installation().control)
+                .window(full.native.clone()).args(["search","ledger",flag,value,"--output","json"]).output()?;
+            let error: Value = serde_json::from_slice(&invalid.stderr)?;
+            ensure!(!invalid.status.success() && error["code"] == "invalid_input"
+                && error["native"]["query_submitted"] == false, "public {flag} accepted malformed input: {error}");
+        }
         let incoming = full
             .observe(
                 "relationships",
@@ -637,9 +734,14 @@ async fn exercise_published_evidence(
     .await;
     comparison.receipts.append(&mut full.receipts);
     comparison.retain()?;
-    pipe::close_window(&service.installation().control, &comparison.native).await?;
-    pipe::close_window(&service.installation().control, &full.native).await?;
-    refused.and(result).and(full_result)
+    let close_comparison =
+        pipe::close_window(&service.installation().control, &comparison.native).await;
+    let close_full = pipe::close_window(&service.installation().control, &full.native).await;
+    refused
+        .and(result)
+        .and(full_result)
+        .and(close_comparison)
+        .and(close_full)
 }
 
 async fn compare_partial_corpus<'service>(

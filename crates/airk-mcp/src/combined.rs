@@ -235,6 +235,7 @@ pub fn validate_native_arguments(
         }
         "search" => {
             let args = typed!(crate::SearchArgs);
+            args.node.validate()?;
             evidence!(args);
             ensure!(
                 !args.semantic || args.mode.is_none(),

@@ -73,6 +73,7 @@ fn with_profile(
             automatic_limit: false,
             filters: &SearchFilters::default(),
             structural_hits: &[],
+            node: None,
         },
         profile,
     )
