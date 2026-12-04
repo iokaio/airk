@@ -12,6 +12,7 @@ Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -23,7 +24,7 @@ public static class BrowserProfileJob
     private const uint CreateNoWindow = 0x08000000;
     private const uint KillOnJobClose = 0x00002000;
     private const int BasicAccounting = 1, AssociateCompletionPort = 7, ExtendedLimits = 9;
-    private const int WaitTimeout = 258;
+    private const int WaitTimeout = 258, DrainDeadlineMilliseconds = 10000;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct BasicLimits
@@ -161,7 +162,7 @@ public static class BrowserProfileJob
         Console.WriteLine("active " + active);
         while (active != 0)
         {
-            var remaining = 10000 - time.ElapsedMilliseconds;
+            var remaining = DrainDeadlineMilliseconds - time.ElapsedMilliseconds;
             if (remaining <= 0) throw new TimeoutException("Browser profile job still has " + active + " active processes");
             uint message;
             IntPtr key, process;
@@ -182,29 +183,49 @@ public static class BrowserProfileJob
     private static extern IntPtr CreateFileW(string path, uint access, uint share, IntPtr security,
         uint disposition, uint flags, IntPtr template);
 
-    private static void WaitForProfileFileRelease(string profile, string leaf, Stopwatch time)
+    private static bool WaitForProfileEntryRelease(string path, string relative, Stopwatch time)
     {
-        // Both callers supply a fixed file name under the leased test profile.
-        // Probe without changing the file or following a reparse point.
-        var path = System.IO.Path.Combine(profile, leaf);
         bool reported = false;
         while (true)
         {
-            // Existing handles that already share deletion do not block cleanup.
+            var remaining = DrainDeadlineMilliseconds - time.ElapsedMilliseconds;
+            if (remaining <= 0) throw new TimeoutException("Browser profile release deadline at " + relative);
+
+            // Request DELETE without deleting. Existing handles that share
+            // deletion do not block cleanup. Open a reparse entry itself.
             var handle = CreateFileW(path, 0x00010000 /* DELETE */, 7 /* share read, write, delete */, IntPtr.Zero,
-                3 /* OPEN_EXISTING */, 0x00200000 /* OPEN_REPARSE_POINT */, IntPtr.Zero);
+                3 /* OPEN_EXISTING */, 0x02200000 /* BACKUP_SEMANTICS | OPEN_REPARSE_POINT */, IntPtr.Zero);
             if (handle != new IntPtr(-1))
             {
                 CloseHandle(handle);
-                return;
+                return true;
             }
             var error = Marshal.GetLastWin32Error();
-            if (error == 2) return; // File absent.
-            if (error != 32 && error != 33 && error != 1224) throw new Win32Exception(error);
-            if (!reported) { Console.WriteLine("pending " + leaf); reported = true; }
-            var remaining = 10000 - time.ElapsedMilliseconds;
-            if (remaining <= 0) throw new TimeoutException(leaf + " still locked after the browser job drained");
-            System.Threading.Thread.Sleep((int)Math.Min(remaining, 100));
+            if (error == 2 || error == 3) return false; // Entry disappeared.
+            if (error != 32 && error != 33 && error != 1224)
+                throw new Win32Exception(error, "Cannot probe browser profile entry " + relative + ": " + new Win32Exception(error).Message);
+            if (!reported) { Console.WriteLine("pending " + relative); reported = true; }
+
+            remaining = DrainDeadlineMilliseconds - time.ElapsedMilliseconds;
+            if (remaining > 0) System.Threading.Thread.Sleep((int)Math.Min(remaining, 100));
+        }
+    }
+
+    private static void WaitForProfileRelease(string path, string relative, Stopwatch time)
+    {
+        if (!WaitForProfileEntryRelease(path, relative, time)) return;
+        var attributes = File.GetAttributes(path);
+        var directory = (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory;
+        if (relative == "." && !directory)
+            throw new InvalidOperationException("Refusing a replaced browser profile");
+        if (!directory) return;
+
+        // Only the owned profile tree is traversed. Every entry, including
+        // directories with open handles, spends the same job drain budget.
+        foreach (var child in Directory.EnumerateFileSystemEntries(path))
+        {
+            var name = Path.GetFileName(child);
+            WaitForProfileRelease(child, relative == "." ? name : relative + "/" + name, time);
         }
     }
 
@@ -264,11 +285,7 @@ public static class BrowserProfileJob
             }
             else if (request != "drain") throw new InvalidOperationException("No browser shutdown request");
             WaitUntilEmpty(job, port, time);
-            if (profile != null)
-            {
-                WaitForProfileFileRelease(profile, "CrashpadMetrics-active.pma", time);
-                WaitForProfileFileRelease(profile, "lockfile", time);
-            }
+            if (profile != null) WaitForProfileRelease(profile, ".", time);
         }
         finally
         {

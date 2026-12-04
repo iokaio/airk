@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { on, once } from 'node:events';
-import { mkdtemp, readFile, rm, unlink } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rm, rmdir, symlink, unlink } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { createWindowsProfile } from './browserProfiles.mjs';
 import { launchWindowsBrowserJob } from './windowsBrowserJob.mjs';
@@ -101,9 +101,13 @@ test('terminating the Windows browser job closes an uncooperative descendant',
     }
   });
 
-async function verifyProfileFileHandle(leaf, allowDelete) {
+async function verifyProfileFileHandle(leaf, allowDelete, { throughJunction = false } = {}) {
   const profile = await createWindowsProfile();
-  const file = join(profile.directory, leaf);
+  const target = throughJunction && await mkdtemp(join(tmpdir(), 'airk-profile-job-bystander-'));
+  const file = join(target || profile.directory, leaf);
+  await mkdir(dirname(file), { recursive: true });
+  if (target) await symlink(target, join(profile.directory, 'linked'), 'junction');
+  let profileRemoved = false;
   const hold = [
     "$ErrorActionPreference='Stop'",
     "$file=[IO.File]::Open($env:AIRK_FIXTURE_LOCKED_FILE,'CreateNew','ReadWrite',$env:AIRK_FIXTURE_SHARE)",
@@ -132,8 +136,12 @@ async function verifyProfileFileHandle(leaf, allowDelete) {
         throw Error('Missing locked file observation for ' + leaf);
       };
       const first = await Promise.race([pending().then(() => 'pending'), drain.then(() => 'drained')]);
-      assert.equal(first, allowDelete ? 'drained' : 'pending');
-      if (allowDelete) await unlink(file);
+      assert.equal(first, allowDelete || throughJunction ? 'drained' : 'pending');
+      if (throughJunction) {
+        await profile.remove();
+        profileRemoved = true;
+        assert.ok((await lstat(file)).isFile());
+      } else if (allowDelete) await unlink(file);
       else await assert.rejects(unlink(file), {code: 'EBUSY'});
     } finally { await lines.return(); }
   } finally {
@@ -141,13 +149,21 @@ async function verifyProfileFileHandle(leaf, allowDelete) {
     const [code] = await ended;
     assert.equal(code, 0);
     if (job) await (drain ?? job.drain(true));
-    await profile.remove();
+    if (!profileRemoved) await profile.remove();
+    if (target) {
+      await unlink(file);
+      await rmdir(target);
+    }
   }
 }
 
-for (const leaf of ['CrashpadMetrics-active.pma', 'lockfile']) {
+for (const leaf of ['CrashpadMetrics-active.pma', 'lockfile', 'Default/Shared Dictionary/db']) {
   test(`a drained job waits for the leased profile ${leaf} handle to release`,
     { skip: process.platform !== 'win32', timeout: 20000 }, () => verifyProfileFileHandle(leaf, false));
   test(`a drained job accepts a delete-sharing handle on ${leaf}`,
     { skip: process.platform !== 'win32', timeout: 20000 }, () => verifyProfileFileHandle(leaf, true));
 }
+
+test('a drained job leaves a locked file outside a nested profile junction alone',
+  { skip: process.platform !== 'win32', timeout: 20000 },
+  () => verifyProfileFileHandle('locked', false, { throughJunction: true }));
