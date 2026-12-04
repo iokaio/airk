@@ -92,8 +92,6 @@ pub struct CurrentSearchEvidence {
     pub discovery_readiness: airk_core::readiness::DiscoveryReadiness,
     pub hits: Vec<Hit>,
     pub truncated: bool,
-    #[serde(skip)]
-    pub(super) focus_cutoff: Vec<Hit>,
 }
 
 #[derive(Clone)]
@@ -745,12 +743,10 @@ fn search_with_switch(
         hits.push(hit);
     }
     let token = read.token()?;
-    let mut focus_cutoff = Vec::new();
     if wide {
         let selected = if let Some(plan) = plan.as_ref().filter(|_| profile.scores_cutoff()) {
             let band = shortlist::complementary_band(&shortlist, query.limit, &plan.key);
             if band.len() == 4 {
-                focus_cutoff = band.iter().map(|&i| shortlist[i].0.clone()).collect();
                 (0..query.limit - 2)
                     .chain(band.into_iter().take(2))
                     .collect()
@@ -812,7 +808,6 @@ fn search_with_switch(
         discovery_readiness,
         hits,
         truncated: incomplete,
-        focus_cutoff,
     })
 }
 

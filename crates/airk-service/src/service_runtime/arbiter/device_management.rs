@@ -15,9 +15,9 @@ use {
     tokio_util::sync::CancellationToken,
 };
 
+#[cfg(feature = "local-inference")]
 pub(super) struct Readiness {
     pub availability: Availability,
-    #[cfg(feature = "local-inference")]
     pub reason: String,
 }
 #[cfg(feature = "local-inference")]
@@ -390,8 +390,8 @@ impl StageOwner {
             .find(|p| p.manifest == manifest)
             .context("native selected description unavailable")
     }
+    #[cfg(feature = "local-inference")]
     pub(super) fn read_stage_status(&self) -> Result<Readiness> {
-        #[cfg(feature = "local-inference")]
         if let NativeConfiguration::Device { document, .. } = self.read_configuration()? {
             let status = self.device_stage_status(&document)?;
             return Ok(Readiness {
@@ -402,7 +402,6 @@ impl StageOwner {
         let status = self.status()?;
         Ok(Readiness {
             availability: status.availability,
-            #[cfg(feature = "local-inference")]
             reason: status.reason,
         })
     }

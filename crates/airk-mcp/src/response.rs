@@ -48,32 +48,6 @@ pub fn reply_limit_for(
         })
 }
 
-/// Bound optional receipt bytes in the actual native SDK representation before
-/// scoring. The existing result/envelope ceiling is not widened for Focus.
-pub(crate) fn focus_reply_headroom(
-    response: &airk_core::SearchResponse,
-    scope: Option<&airk_core::scoped_reads::ScopeObservation>,
-    _include_status: bool,
-) -> anyhow::Result<usize> {
-    // The complete status projection is already present in this canonical
-    // response. Session rendering only deduplicates it, so its full size is the
-    // conservative bound for either include_status setting.
-    let mut body = serde_json::to_value(response)?;
-    if let Some(scope) = scope {
-        body["scope_observation"] = serde_json::to_value(scope)?;
-    }
-    let result = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(
-        serde_json::to_string(&body)?,
-    )]);
-    let bytes = serde_json::to_vec(&result)?.len();
-    // The same native scope renderer reserves 2048 around its known result.
-    // JSON string embedding can expand receipt bytes at most twofold.
-    Ok(airk_core::MAX_RESPONSE_BYTES
-        .saturating_sub(bytes.saturating_add(2048))
-        .saturating_div(2)
-        .saturating_sub(16))
-}
-
 pub(crate) const GUIDANCE: &str = "airk_find_code returns where a name or phrase is defined, used and tested, as ranges to read. airk_related_code returns what belongs with a target or a described change: callers, callees, configuration, covering tests and the command that runs only those; purpose=trace gives the call path. Both are checked against the working files. airk_help answers how AIRK works: pass question in plain words. Typed retries are safe; never replay uncertain work.";
 
 pub fn error_result(error: &anyhow::Error) -> rmcp::model::CallToolResult {
@@ -250,11 +224,6 @@ fn typed_bare_error_result(error: &anyhow::Error) -> Option<rmcp::model::CallToo
         ]));
     }
     if let Some(stale) = error.downcast_ref::<airk_kernel::arbiter::AnswerPostExecutionStale>() {
-        return Some(rmcp::model::CallToolResult::error(vec![
-            rmcp::model::ContentBlock::text(stale.receipt().to_string()),
-        ]));
-    }
-    if let Some(stale) = error.downcast_ref::<airk_kernel::arbiter::FocusPostExecutionStale>() {
         return Some(rmcp::model::CallToolResult::error(vec![
             rmcp::model::ContentBlock::text(stale.receipt().to_string()),
         ]));

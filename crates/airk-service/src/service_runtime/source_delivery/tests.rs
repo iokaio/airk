@@ -64,13 +64,8 @@ async fn actual_outer_write_checks_live_nonce_even_when_native_generation_did_no
 }
 
 #[tokio::test]
-async fn singleton_focus_actual_outer_write_refuses_original_grant_revocation_without_replacing_result()
+async fn ordinary_search_outer_write_refuses_revocation_without_replacing_result()
 -> Result<()> {
-    use airk_core::{
-        arbiter::Budget,
-        combined_context::{ALLOWANCE_SCHEMA, PartitionAllowance, Resources},
-        index_catalog::IndexId,
-    };
     use tokio::io::AsyncReadExt;
     for mode in ["nonce", "mutation", "cancellation"] {
         let service = Incarnation::from_bytes([31; 16]);
@@ -89,28 +84,7 @@ async fn singleton_focus_actual_outer_write_refuses_original_grant_revocation_wi
             ReadAttemptContext::new(Instant::now() + Duration::from_secs(5), Default::default())
                 .with_request_id(Incarnation::from_bytes([35; 16]))?;
         let original = airk_host::read_attempt::encode(&context, context.request_id().unwrap())?;
-        let budget = Budget {
-            calls: 1,
-            rounds: 1,
-            fanout: 1,
-            input_tokens: 2048,
-            candidates: 4,
-            max_bytes: 65536,
-            deadline_ms: 1000,
-        };
-        let allocation = PartitionAllowance {
-            schema: ALLOWANCE_SCHEMA.into(),
-            attempt: original.request_id,
-            selection: selection.scope_identity,
-            index_id: IndexId::from_identity(Incarnation::from_bytes([36; 16])),
-            resources: Resources::budget(&budget),
-            parent_budget: budget,
-            assessment_ordinals: vec![],
-        };
-        assert!(allocation.is_ordinary_focus());
-        let context = context
-            .capture_transport_attempt(original)?
-            .with_context_partition(allocation)?;
+        let context = context.capture_transport_attempt(original)?;
         context.retain_source_delivery_guard(Arc::new(SourceDelivery {
             gate: gate.clone(),
             issue,
@@ -118,7 +92,7 @@ async fn singleton_focus_actual_outer_write_refuses_original_grant_revocation_wi
             identity: Sha256Digest::from_bytes([37; 32]),
         }))?;
         let original_result = ControlResponse::ToolResult {
-            result: serde_json::json!({"content":[{"type":"text","text":"complete original source evidence"}],"structuredContent":{"future_original":{"kept":true},"focus":"synthetic-not-qualified"}}),
+            result: serde_json::json!({"content":[{"type":"text","text":"complete original source evidence"}],"structuredContent":{"future_original":{"kept":true}}}),
         };
         let cancellation = context.cancellation().clone();
         let original_bytes = serde_json::to_vec(&original_result)?;

@@ -18,7 +18,6 @@ use serde_json::{Map, Value};
 use std::{path::Path, sync::Arc};
 
 mod impact;
-pub(super) mod singleton_focus;
 
 /// Decode a supplied original parent before any scope/backend work. None is
 /// the current standalone default, minted once here rather than after selection.
@@ -322,15 +321,6 @@ pub(super) async fn selection_read(
                 Ok(arguments) => arguments,
                 Err(refusal) => return Ok(refusal),
             };
-            context = singleton_focus::admit(
-                state,
-                &tool,
-                &arguments,
-                context,
-                grant.scope_identity,
-                &grant.selection.index_ids,
-            )
-            .map_err(SelectionRead::Failed)?;
             if standalone_lexical
                 && context.can_bind_standalone_lexical_repair()
                 && let Ok(id) = airk_kernel::service_broker::new_instance_id()

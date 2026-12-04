@@ -374,7 +374,6 @@ async fn response_inner(
             Err(tools_call::SelectionRead::Failed(error)) => tools_call::failed(&error),
         };
     }
-    let mut context = context;
     let mut arguments = call.arguments;
     if matches!(
         airk_core::tool_names::operation(&call.tool),
@@ -390,12 +389,6 @@ async fn response_inner(
         arguments = match tools_call::single_index_arguments(arguments) {
             Ok(arguments) => arguments,
             Err(result) => return ControlResponse::ToolResult { result },
-        };
-        context = match tools_call::singleton_focus::admit(
-            state, &call.tool, &arguments, context, identity, &index_ids,
-        ) {
-            Ok(context) => context,
-            Err(error) => return tools_call::failed(&error),
         };
     }
     let scoring = super::workbench_scoring::presentation::Search::capture(

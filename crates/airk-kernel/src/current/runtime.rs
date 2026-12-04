@@ -64,17 +64,6 @@ struct SearchPresentation<'a> {
     automatic_limit: bool,
 }
 
-#[cfg(feature = "test-support")]
-fn search_hit_hashes(hits: &[airk_core::Hit]) -> Result<Vec<String>> {
-    use sha2::{Digest, Sha256};
-    hits.iter()
-        .map(|hit| {
-            let serialized = serde_json::to_vec(&serde_json::to_value(hit)?)?;
-            Ok(format!("{:x}", Sha256::digest(serialized)))
-        })
-        .collect()
-}
-
 impl Kernel {
     /// A readiness check reads the published scalar metadata, never imported fact
     /// payloads, model files, source files, or the vector graph itself.
@@ -314,7 +303,7 @@ impl Kernel {
         snippet_bytes: Option<usize>,
         filters: &airk_core::SearchFilters,
     ) -> Result<SearchResponse> {
-        let (response, cutoff) = self.search_response_on_read(
+        self.search_response_on_read(
             query,
             mode,
             snippet_bytes,
@@ -325,12 +314,8 @@ impl Kernel {
                 node: &airk_core::SearchNodeFilter::default(),
                 automatic_limit: false,
             },
-        )?;
-        if cutoff.is_empty() {
-            self.focus_search(query, response.evidence)
-        } else {
-            self.focus_at_search_cutoff(query, response.evidence, cutoff, 0)
-        }
+        )
+        .map(|response| response.evidence)
     }
 
     /// Search and automatic definition pointers retain the same sealed reader.
@@ -373,7 +358,7 @@ impl Kernel {
         automatic_limit: bool,
         node: &airk_core::SearchNodeFilter,
     ) -> Result<super::SearchWithDefinitionsResponse> {
-        let (mut result, cutoff) = self.search_response_on_read(
+        self.search_response_on_read(
             query,
             mode,
             snippet_bytes,
@@ -384,82 +369,7 @@ impl Kernel {
                 node,
                 automatic_limit,
             },
-        )?;
-        let metadata_bytes = if result.definitions.is_empty() {
-            0
-        } else {
-            serde_json::to_vec(&result.definitions)?
-                .len()
-                .saturating_add(16)
-        };
-        let automatic_query =
-            (automatic_limit && result.evidence.hits.len() > query.limit).then(|| SearchQuery {
-                limit: result.evidence.hits.len(),
-                ..query.clone()
-            });
-        let focus_query = automatic_query.as_ref().unwrap_or(query);
-        result.evidence = if cutoff.is_empty() {
-            self.focus_search_with_metadata(focus_query, result.evidence, metadata_bytes)?
-        } else {
-            self.focus_at_search_cutoff(focus_query, result.evidence, cutoff, metadata_bytes)?
-        };
-        Ok(result)
-    }
-
-    fn focus_at_search_cutoff(
-        &self,
-        query: &SearchQuery,
-        mut response: SearchResponse,
-        cutoff: Vec<airk_core::Hit>,
-        metadata_bytes: usize,
-    ) -> Result<SearchResponse> {
-        let held = response
-            .hits
-            .len()
-            .checked_sub(2)
-            .context("Search cutoff is missing its deterministic winners")?;
-        ensure!(
-            cutoff.len() == 4,
-            "Search cutoff requires four bound candidates"
-        );
-        let held_bytes = serde_json::to_vec(&response.hits[..held])?.len();
-        let scoring = SearchResponse {
-            hits: cutoff,
-            ..response.clone()
-        };
-        #[cfg(feature = "test-support")]
-        let original = search_hit_hashes(&scoring.hits)?;
-        let scored = self.focus_search_with_metadata(
-            query,
-            scoring,
-            metadata_bytes.saturating_add(held_bytes),
-        )?;
-        let accepted = scored
-            .focus
-            .as_ref()
-            .and_then(|item| item.receipt())
-            .is_some_and(|receipt| receipt.applied && receipt.scored_count == 4);
-        #[cfg(feature = "test-support")]
-        {
-            use sha2::{Digest, Sha256};
-            eprintln!(
-                "AIRK_SEARCH_CUTOFF {}",
-                serde_json::json!({
-                    "query_sha256": format!("{:x}", Sha256::digest(query.text.as_bytes())),
-                    "publication": response.publication,
-                    "original_hit_sha256s": original,
-                    "ranked_hit_sha256s": search_hit_hashes(&scored.hits)?,
-                    "held_hit_sha256s": search_hit_hashes(&response.hits[..held])?,
-                    "observation": scored.focus,
-                    "accepted": accepted,
-                })
-            );
-        }
-        if accepted {
-            response.hits.truncate(held);
-            response.hits.extend(scored.hits.into_iter().take(2));
-        }
-        Ok(response)
+        )
     }
 
     fn search_response_on_read(
@@ -470,7 +380,7 @@ impl Kernel {
         filters: &airk_core::SearchFilters,
         read: Arc<CurrentRead>,
         presentation: SearchPresentation<'_>,
-    ) -> Result<(super::SearchWithDefinitionsResponse, Vec<airk_core::Hit>)> {
+    ) -> Result<super::SearchWithDefinitionsResponse> {
         let started = self
             .lexical_nomination_checkpoint
             .as_ref()
@@ -587,13 +497,10 @@ impl Kernel {
         if node.is_none() && definitions.is_empty() {
             let _ = self.nominate_lexical_search_miss(&read, query, filters, &response);
         }
-        Ok((
-            super::SearchWithDefinitionsResponse {
-                evidence: response,
-                definitions,
-            },
-            evidence.focus_cutoff,
-        ))
+        Ok(super::SearchWithDefinitionsResponse {
+            evidence: response,
+            definitions,
+        })
     }
 
     pub(super) fn structural_search_hits(

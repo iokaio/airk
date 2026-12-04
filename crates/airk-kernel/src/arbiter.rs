@@ -131,7 +131,6 @@ pub type CanonicalReader<'a> =
     dyn Fn(&str, &Map<String, Value>, Option<&str>) -> Result<Value> + 'a;
 /// The owning read adapter supplies representation/frame headroom. Kernel has
 /// no knowledge of SDK, HTTP, SSE or session envelopes.
-pub type FocusReplyBudget = Arc<dyn Fn(&airk_core::SearchResponse) -> Result<usize> + Send + Sync>;
 #[derive(Clone)]
 pub(crate) struct NativeContext {
     worker: airk_core::service::WorkerIdentity,
@@ -142,7 +141,6 @@ pub(crate) struct NativeContext {
     /// A combined Answer /3 member's allowance; card and Focus requests carry it.
     answer_partition: Option<airk_core::native_loop::PartitionAllowanceV3>,
     focus: Arc<std::sync::Mutex<focus::Attempt>>,
-    focus_reply_budget: Option<FocusReplyBudget>,
     context_reply_reserve: usize,
 }
 fn observed_application(
@@ -308,7 +306,6 @@ impl crate::Kernel {
             partition: None,
             answer_partition: None,
             focus: Arc::new(std::sync::Mutex::new(focus::Attempt::default())),
-            focus_reply_budget: None,
             context_reply_reserve: 4096,
         }));
         Ok(kernel)
@@ -1259,7 +1256,6 @@ pub use answer::{
     AdmissionPlan, AnswerCustody, AnswerEnv, AnswerOutcome, AnswerPostExecutionStale,
     AnswerProgress, CanonicalReadFn, CustodyRecord, GatheringRules,
 };
-pub use focus::FocusPostExecutionStale;
 pub use joint::JointPostExecutionStale;
 #[cfg(test)]
 mod tests;

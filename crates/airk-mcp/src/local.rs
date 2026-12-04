@@ -248,26 +248,6 @@ impl LocalTools {
                 "context partition has no original wire attempt"
             );
         }
-        if matches!(
-            name.as_str(),
-            "airk_answer" | "answer" | "airk_search" | "search"
-        ) {
-            let scope = server.kernel.scope_observation().cloned();
-            let include_status = arguments
-                .get("include_status")
-                .and_then(serde_json::Value::as_bool)
-                == Some(true);
-            server.kernel =
-                server
-                    .kernel
-                    .with_focus_reply_budget(std::sync::Arc::new(move |response| {
-                        crate::response::focus_reply_headroom(
-                            response,
-                            scope.as_ref(),
-                            include_status,
-                        )
-                    }))?;
-        }
         server.read_attempt = Some(if context.uses_remote_admission() {
             context.clone()
         } else {

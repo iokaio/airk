@@ -272,42 +272,6 @@ impl Owner {
         application.validate()?;
         Ok(Some(application))
     }
-    pub(in crate::service_runtime) fn singleton_focus_limits(
-        &self,
-        index: airk_core::index_catalog::IndexId,
-    ) -> Result<Option<FocusProfileLimits>> {
-        let current = self.context.read_configuration()?;
-        if !current.eligible_for(Stage::Focus, index, Task::FocusRank)
-            || self.focus.read_stage_status()?.availability != Availability::Ready
-        {
-            return Ok(None);
-        }
-        #[cfg(feature = "local-inference")]
-        {
-            let execution = self.focus.profile_description(
-                current
-                    .selected_profile(Stage::Focus)
-                    .context("Ready Focus profile missing")?,
-            )?;
-            let profile = &execution;
-            profile.validate_stage(Stage::Focus)?;
-            let limits = FocusProfileLimits {
-                max_candidates: profile.max_candidates,
-                pair_input_tokens: profile.max_tokens,
-                max_input_tokens: 8192,
-            };
-            limits.validate()?;
-            ensure!(
-                self.context.read_configuration()?.same_selection(&current),
-                "Focus allocation configuration changed"
-            );
-            Ok(Some(limits))
-        }
-        #[cfg(not(feature = "local-inference"))]
-        {
-            Ok(None)
-        }
-    }
     pub(in crate::service_runtime) async fn next_read(
         &self,
         request: NativeNextReadRequest,
@@ -585,18 +549,6 @@ impl StageOwner {
         self.validate_scope(worker, authority)?;
         Ok(application)
     }
-    #[cfg(not(feature = "local-inference"))]
-    fn status(&self) -> Result<StageStatus> {
-        let configuration = self.configuration()?;
-        let availability = if configuration.stage(self.stage).enabled {
-            Availability::Unqualified
-        } else {
-            Availability::Disabled
-        };
-        Ok(StageStatus { selected_profile:configuration.stage(self.stage).selected_profile,active_profile:None,
-            availability,reason:if configuration.stage(self.stage).enabled {"No qualified native Arbiter session is active."} else {"Optional local Arbiter is disabled."}.into(),
-            queued:0,running:0,profiles:stage_models(self.stage).into_iter().map(|model| ProfileStatus {cpu_fit:None,qualified_targets:vec![],model,profile:None,availability:Availability::Unqualified,reason:"This candidate requires retained native task, resource and quality qualification.".into(),tasks:Default::default(),download_bytes:None,memory_reservation_bytes:None}).collect()})
-    }
 }
 
 #[cfg(test)]
@@ -629,6 +581,8 @@ fn bounded_reason(value: impl AsRef<str>) -> String {
     value[..value.floor_char_boundary(1024)].to_owned()
 }
 
+#[cfg(feature = "local-inference")]
+#[cfg(feature = "local-inference")]
 fn stage_models(stage: Stage) -> Vec<ModelChoice> {
     match stage {
         Stage::Focus => vec![ModelChoice::FocusQwenReranker06B],
