@@ -180,7 +180,8 @@ fn card_rows(label: &str, lines: &[super::super::views::PanelLine], cols: usize)
             let ink = match badge {
                 "Workbench" | "Typed receipt" | "Recommended" => GOOD,
                 "Agent statement" | "Alternative" => TAB,
-                "Decision pending" | "Awaiting owner" => WARN,
+                "Decision pending" | "Awaiting owner" | "May be out of date"
+                | "May be out of date · Could not verify" => WARN,
                 _ => Ink(BLUE, 0x233a53, 1),
             };
             start = row.badge(start, badge, ink);
@@ -194,6 +195,14 @@ fn card_rows(label: &str, lines: &[super::super::views::PanelLine], cols: usize)
             }
             let text = safe(paragraph, false);
             let mut rest: &str = &text;
+            if start > 2
+                && let Some(word) = rest.split_whitespace().next()
+                && word.chars().map(width).sum::<usize>() > cols.saturating_sub(start + 2)
+            {
+                rows.push(row);
+                row = box_row(cols, NORMAL);
+                start = 2;
+            }
             loop {
                 let room = cols.saturating_sub(start + 2);
                 let prefix = fit(rest, room);

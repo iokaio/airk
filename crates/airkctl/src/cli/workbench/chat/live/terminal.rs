@@ -203,6 +203,28 @@ mod tests {
     }
 
     #[test]
+    fn preview_displays_both_snapshot_warning_chips_with_their_own_locators() {
+        use super::super::views::PanelLine;
+        let lines = [
+            PanelLine::tagged("May be out of date", "changed.md"),
+            PanelLine::tagged("May be out of date · Could not verify", "unverified.md"),
+            PanelLine::text("current.md"),
+        ];
+        let mut screen = Screen::new("Outgoing preview", "Project", "Draft", "Reviewed input");
+        screen.side = Some(Region { label: "Attachment and context", text: "" });
+        screen.side_lines = &lines;
+        for cols in [80, 120] {
+            let (frame, _, _) = layout::frame(&screen, "", 0, cols, 48, false, true);
+            let mut previous = 0;
+            for expected in ["May be out of date", "changed.md", "May be out of date · Could not verify", "unverified.md", "current.md"] {
+                let offset = frame[previous..].find(expected).unwrap_or_else(|| panic!("{cols} columns: {expected}"));
+                previous += offset + expected.len();
+            }
+            assert_eq!(frame.matches("May be out of date").count(), 2);
+        }
+    }
+
+    #[test]
     fn terminal_short_color_frames_reserve_every_disclosure_before_the_composer() {
         let search = super::super::search::SearchPage {
             partial: true,

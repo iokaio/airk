@@ -7,22 +7,22 @@
 
   ┌─ Typed receipt · Manuscript DOCX ───────────────────────────────────────┐
   │ Output inspected                                                        │
-  │ Run 66a34082 · output.docx                                              │
+  │ Run 391278ad · output.docx                                              │
   │ SHA-256 c8c2078d88b3                                                    │
   │ Exit code 0                                                             │
   │ Scope: this build, fixture and format                                   │
   └─────────────────────────────────────────────────────────────────────────┘
   ┌─ Case decision ─────────────────────────────────────────────────────────┐
   │  Qualified   Both observations recorded                                 │
-  │ Build: reviews/case-exporter.exe @ 376828d53299                         │
+  │ Build: reviews/case-exporter.exe @ 58463181840b                         │
   │ Fixture: fixtures/two-scene.fixture.json @ 7c7e7d5497bf                 │
+  │ Witnessed fixture · May be out of date                                  │
   │ BLUE HARBOR                                                             │
   │ Expected present   Found                                                │
   │ AMBER LANTERN                                                           │
   │ Expected absent   Absent                                                │
   │▌ A  Accept this case                                                    │
   └─────────────────────────────────────────────────────────────────────────┘
-
 
 
 

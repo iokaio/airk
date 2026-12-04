@@ -248,6 +248,13 @@ pub fn validate_evidence_draft(item: &EvidenceDraft) -> Result<()> {
     material(item, None).map(|_| ())
 }
 
+impl EvidenceDraft {
+    /// The selected excerpt after the same validation and edits used by a prepared attachment.
+    pub fn reviewed_excerpt(&self) -> Result<&str> {
+        Ok(material(self, None)?.text)
+    }
+}
+
 fn material(
     item: &EvidenceDraft,
     scope: Option<Sha256Digest>,

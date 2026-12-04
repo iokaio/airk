@@ -436,7 +436,7 @@ impl Panels {
             if review.allow_subagents { "On" } else { "Off" },
             review.packet.prompt()
         );
-        let mut context = format!(
+        let header = format!(
             "Include context: {}\n{} / {} UTF-8 attachment bytes\nPacket SHA-256 {:.8}\n\nIncluded in this packet",
             if receipt.context_enabled { "On" } else { "Off" },
             receipt.attachment_bytes,
@@ -450,26 +450,39 @@ impl Panels {
                 EvidenceOrigin::Screen(src) => src.screen_context.operation.tool(),
             }
         }
+        let mut lines = vec![PanelLine::text(header)];
         for id in &receipt.included_item_ids {
             if let Some(item) = evidence(*id) {
-                let _ = write!(context, "\n{}", origin(item));
+                let mut label = origin(item).to_owned();
                 if let airk_core::workbench_packet::EvidenceEdit::Trim { start, end } = item.edit {
-                    let _ = write!(context, " · Trimmed to {} bytes", end - start);
+                    let _ = write!(label, " · Trimmed to {} bytes", end - start);
                 }
+                let notice = review
+                    .evidence_warnings
+                    .iter()
+                    .find(|warning| warning.item_id == *id)
+                    .and_then(|warning| super::case::snapshot_notice(warning.status));
+                lines.push(PanelLine { badge: notice, text: label });
             }
         }
-        let _ = write!(context, "\n\nLocal omissions: {}", receipt.omissions.len());
+        let mut omissions = format!("\nLocal omissions: {}", receipt.omissions.len());
         for omitted in &receipt.omissions {
             match omitted.reason {
                 OmissionReason::UserRemoved => {
                     let label = evidence(omitted.item_id).map(origin).unwrap_or("Evidence");
-                    let _ = write!(context, "\n{label} · Removed locally");
+                    let _ = write!(omissions, "\n{label} · Removed locally");
                 }
-                OmissionReason::Budget => context.push_str("\nOmitted by the attachment budget"),
-                OmissionReason::SecretRedaction => context.push_str("\nRedacted item"),
+                OmissionReason::Budget => omissions.push_str("\nOmitted by the attachment budget"),
+                OmissionReason::SecretRedaction => omissions.push_str("\nRedacted item"),
             }
         }
+        lines.push(PanelLine::text(omissions));
+        let context = PanelLine::plain(&lines);
+        if lines.iter().all(|line| line.badge.is_none()) {
+            lines.clear();
+        }
         Self {
+            side_lines: lines,
             label: "Outgoing draft",
             body,
             side: Some(("Attachment and context", context)),

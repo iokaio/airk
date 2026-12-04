@@ -44,6 +44,9 @@ def exercise(client, control, source, rendezvous):
         )
     try:
         def run(line, expected):
+            verb = line.split(maxsplit=1)[0]
+            assert verb in {"/search", "/draft", "/evidence", "/send", "SEND", "/preview", "/excerpt", "/more"}
+            (rendezvous / "driver-step.txt").write_text(verb, encoding="ascii")
             for ch in line:
                 key(ord(ch.upper()), ch)
             wait_for(child, 120, "> " + line)
@@ -124,9 +127,15 @@ def exercise(client, control, source, rendezvous):
         wire = Path(control).parent / "tmp" / "send-attachment-observed"
         assert wire.read_bytes() == first["attachment_utf8"].encode("utf-8")
         wire.unlink()
+        observe(child, rendezvous, "reconnected")
 
+        # Reconnect retained the query. Reopen its ranked rows before exercising
+        # the independent publication change against an existing Search result.
+        restored = run("/search", "Indexed passages")
+        assert "Query: settlement" in restored
+        after_first_turn = len(documents())
         run("/preview", "Outgoing preview")
-        second = await_receipt(lambda rows: ready(rows, first["packet_id"]), "Expected a fresh packet")
+        second = await_receipt(lambda rows: ready(rows[after_first_turn:], first["packet_id"]), "Expected a fresh packet")
         confirm = confirm_line()
         observe(child, rendezvous, "publication")
         run(confirm, None)
@@ -149,6 +158,7 @@ def exercise(client, control, source, rendezvous):
         )
         assert [row["status"] for row in refreshed_preview["evidence_warnings"]] == ["changed"]
         assert refreshed_preview["result"]["outcome"]["request"]["attachment_utf8"] == second["attachment_utf8"]
+        wait_for(child, 120, "May be out of date", heading="Outgoing preview")
         run("/excerpt 1", "Search again")
         run("/evidence add 1", "Search before selecting a passage")
         # A fresh canonical search can reuse only the retained query after invalidation.

@@ -61,6 +61,32 @@ fn compile_writer(repo: &Path, destination: &Path, scratch: &Path) -> Result<()>
     Ok(())
 }
 
+async fn fixture_publication(fixture: &Fixture) -> Result<String> {
+    let index = fixture.indexes[2];
+    let info = workbench_cli(
+        fixture,
+        Some(&index.to_string()),
+        "airk_file_info",
+        &json!({"path":FIXTURE}),
+    )
+    .await?;
+    let member = if info["schema"] == "airk.combined-read/1" {
+        member_body(&info, &info["members"][0])?
+    } else {
+        info
+    };
+    let file = member
+        .get("content")
+        .filter(|v| v.is_object())
+        .unwrap_or(&member);
+    file
+        .pointer("/read/publication/token")
+        .or(file.pointer("/publication/token"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .context("indexed two-scene publication")
+}
+
 pub(super) async fn witness(
     fixture: &Fixture,
     installed: &I4Fixture,
@@ -84,27 +110,7 @@ pub(super) async fn witness(
         |row| row.get(0),
     )?;
     drop(connection);
-    let info = workbench_cli(
-        fixture,
-        Some(&index.to_string()),
-        "airk_file_info",
-        &json!({"path":FIXTURE}),
-    )
-    .await?;
-    let member = if info["schema"] == "airk.combined-read/1" {
-        member_body(&info, &info["members"][0])?
-    } else {
-        info
-    };
-    let file = member
-        .get("content")
-        .filter(|v| v.is_object())
-        .unwrap_or(&member);
-    let publication = file
-        .pointer("/read/publication/token")
-        .or(file.pointer("/publication/token"))
-        .and_then(Value::as_str)
-        .context("indexed two-scene publication")?;
+    let publication = fixture_publication(fixture).await?;
     let build_hash = airk_cli::runtime_pair::digest_file(&executable)?;
     let fixture_hash = airk_cli::runtime_pair::digest_file(&folder.join(FIXTURE))?;
     let declaration = json!({"selection":{"namespace":clock.namespace,"expected_catalog_revision":clock.revision,"index_ids":[index],"project_ids":[project]},
@@ -157,5 +163,25 @@ pub(super) async fn witness(
         recorded["status"] == "recorded" && recorded["run_id"].is_string(),
         "case witness did not record the role run"
     );
+    if console {
+        // The entire root belongs to the disposable I4 fixture. Both terminal widths now
+        // select a new indexed revision of the source for the same recorded case.
+        let path = folder.join(FIXTURE);
+        let mut changed = fs::read(&path)?;
+        changed.push(b'\n');
+        fs::write(path, changed)?;
+        fixture_pause(fixture, 2, false).await?;
+        super::management_evidence::publish_job(
+            fixture,
+            2,
+            airk_core::service::JobKind::Index,
+            [0x95; 16],
+        )
+        .await?;
+        ensure!(
+            fixture_publication(fixture).await? != publication,
+            "expected a later fixture publication"
+        );
+    }
     Ok(json!({"run":recorded["run_id"],"index":index,"build":build_hash,"fixture":fixture_hash}))
 }

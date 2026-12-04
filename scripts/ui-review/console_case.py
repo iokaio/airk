@@ -23,13 +23,15 @@ def review_case(run, capture):
         return run.command(f"/case check 1 {build} {fixture['fixture']} | BLUE HARBOR | AMBER LANTERN", marker)
 
     qualify("e" * 64, "differs from the reviewed build.")
+    run.command(f"/case check 1 {fixture['build']} {'e' * 64} | BLUE HARBOR | AMBER LANTERN",
+                "differs from the reviewed fixture.")
     run.command(f"/case accept {decision} Local QA | {note}", "before accepting.")
     view = qualify(fixture["build"], "Accept this case")
     for label in ("BLUE HARBOR", "Found", "AMBER LANTERN", "Absent", "Output inspected", "Qualified",
-                  "Both observations recorded", "Typed receipt · Manuscript DOCX", "Accept case", "output.docx"):
+                  "May be out of date", "Both observations recorded", "Typed receipt · Manuscript DOCX", "Accept case", "output.docx"):
         if label not in view:
             raise AssertionError(f"Missing witnessed case disclosure: {label}")
-    if not any(row.get("status") == "case_qualified" and row["run_id"] == run_id
+    if not any(row.get("status") == "case_qualified" and row["run_id"] == run_id and row.get("fixture_status") == "changed"
                for row in run.documents() if isinstance(row, dict)):
         raise AssertionError("The native owner did not qualify the expected run")
     if "case-outputs/" in view or run_id in view:
@@ -65,5 +67,10 @@ def review_case(run, capture):
         raise AssertionError("Opening the linked receipt retained the saved note")
     accepted = next(row for row in reversed(run.documents())
                     if isinstance(row, dict) and row.get("status") == "case_accepted")
+    for status in ("case_qualified", "case_accepted", "case_found", "case_run_detail"):
+        row = next(row for row in reversed(run.documents())
+                   if isinstance(row, dict) and row.get("status") == status)
+        if row.get("fixture_status") != "changed":
+            raise AssertionError(f"{status} lost the witnessed fixture warning")
     if accepted["id"] != decision or accepted["run_id"] != run_id:
         raise AssertionError("Saved decision does not refer to the qualified run")

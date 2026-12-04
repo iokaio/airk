@@ -95,14 +95,15 @@ async fn console_refuses_stale_passages_after_live_publication_and_catalog_chang
         while !exchange.join(format!("{stage}.ready")).exists() {
             ensure!(
                 terminal.child.try_wait()?.is_none() && Instant::now() < deadline,
-                "console failed before {stage}: {}",
+                "console failed before {stage} at driver step {}: {}",
+                fs::read_to_string(exchange.join("driver-step.txt")).unwrap_or_default(),
                 fs::read_to_string(exchange.join("failure.txt")).unwrap_or_default()
             );
             tokio::time::sleep(Duration::from_millis(40)).await;
         }
         Ok(())
     }
-    ready(&mut terminal, &exchange, "publication").await?;
+    ready(&mut terminal, &exchange, "reconnected").await?;
     let ControlResponse::Logs { page } =
         request(&fixture.control, ControlMethod::Logs { limit: 32 }).await?
     else {
@@ -120,6 +121,8 @@ async fn console_refuses_stale_passages_after_live_publication_and_catalog_chang
         matches!(owner_drops.as_slice(), [row] if row.count == 1 && row.job.is_none() && row.project.is_none()),
         "expected one content-free owner disconnect diagnostic"
     );
+    fs::write(exchange.join("reconnected.done"), b"owner disconnect checked")?;
+    ready(&mut terminal, &exchange, "publication").await?;
     let project = fixture.registrations[2].binding;
     let response = request(
         &fixture.control,

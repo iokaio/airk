@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Terminal controls for the native composer draft. Preparation and Send stay with the owner.
 use super::{ErrorLine, ExitClass, Incarnation, TurnDraft, id};
+use airk_core::{combined_reads::QualifiedOrigin, identity::Sha256Digest};
 use airk_core::workbench_packet::{
     DEFAULT_ATTACHMENT_BYTES, EvidenceDraft, EvidenceEdit, HistoryChoice, HistoryDraft,
     HistoryEntry, MAX_ATTACHMENT_BYTES, TurnOutcome, VisibleSkill, freeze_turn,
@@ -21,6 +22,7 @@ use crate::agents::skills::release_skills;
 
 #[derive(Clone, Default)]
 pub(super) struct DraftEdits {
+    pub(super) source_hashes: BTreeMap<Incarnation, (QualifiedOrigin, Sha256Digest)>,
     base: bool,
     activity: Option<String>,
     previous_history: BTreeMap<usize, HistoryChoice>,

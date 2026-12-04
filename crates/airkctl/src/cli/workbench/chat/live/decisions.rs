@@ -201,12 +201,19 @@ impl Chat {
                     .id
                     .try_into()
                     .map_err(|_| usage("Invalid evidence identifier."))?,
+                excerpt: Some(
+                    item.reviewed_excerpt()
+                        .map_err(|_| usage("Invalid reviewed excerpt."))?
+                        .to_owned(),
+                ),
                 locator: SourceLocator {
                     index_id: source.index_id,
                     source_root_id: source.source_root_id,
                     source_relative_path: source.source_relative_path.clone(),
                     publication: source.publication.token,
-                    content_sha256: None,
+                    content_sha256: self.edits.source_hashes.get(&item.id)
+                        .filter(|(origin, _)| origin == source)
+                        .map(|(_, hash)| *hash),
                     lines: item.lines.map(|r| LineRange {
                         first: r.first,
                         last: r.last,

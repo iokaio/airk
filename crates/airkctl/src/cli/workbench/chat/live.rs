@@ -38,7 +38,7 @@ use airk_core::{
     },
     workbench_admission::{
         EditMode, History, TurnKind, WorkbenchAdmissionBinding, WorkbenchAdmissionControl,
-        WorkbenchSnapshotWarning,
+        WorkbenchEvidenceWarning, WorkbenchSnapshotWarning,
     },
     workbench_packet::{
         EvidenceDraft, EvidenceEdit, EvidenceOrigin, TurnRequest, TurnResult, VisibleSkill,
@@ -124,6 +124,7 @@ struct Review {
     packet: Box<TurnRequest>,
     receipt: airk_core::workbench_packet::PacketReceipt,
     read_binding: search::SearchBinding,
+    evidence_warnings: Vec<WorkbenchEvidenceWarning>,
     binding: WorkbenchAdmissionBinding,
     allow_subagents: bool,
     send_anyway: bool,
@@ -1205,6 +1206,13 @@ impl Chat {
             }
             airk_core::workbench_packet::validate_evidence_draft(&item)
                 .map_err(|_| evidence_usage())?;
+            if let Some(passage) = self.search.passage(data)
+                && let Ok(hash) = passage.hit.citation.content_hash.parse()
+            {
+                self.edits
+                    .source_hashes
+                    .insert(item.id, (passage.origin.clone(), hash));
+            }
             self.draft.evidence.push(item);
         } else {
             let mut words = data.split_whitespace();
@@ -1223,7 +1231,10 @@ impl Chat {
                 ("unpin", None, None, None) => item.pinned = false,
                 ("remove", None, None, None) => item.removed = true,
                 ("restore", None, None, None) => item.removed = false,
-                ("forget", None, None, None) => self.draft.evidence.retain(|item| item.id != id),
+                ("forget", None, None, None) => {
+                    self.edits.source_hashes.remove(&id);
+                    self.draft.evidence.retain(|item| item.id != id);
+                }
                 ("trim", Some(start), Some(end), None) => {
                     let start = start.parse().map_err(|_| evidence_usage())?;
                     let end = end.parse().map_err(|_| evidence_usage())?;
@@ -1428,7 +1439,7 @@ impl Chat {
                 Some(binding.effective_edit_mode),
             ),
         )?;
-        for warning in evidence_warnings {
+        for warning in &evidence_warnings {
             if let Some(item) = self
                 .draft
                 .evidence
@@ -1460,6 +1471,7 @@ impl Chat {
                     packet: request,
                     receipt,
                     read_binding,
+                    evidence_warnings,
                     binding: *binding,
                     allow_subagents,
                     send_anyway: false,

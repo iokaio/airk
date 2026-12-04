@@ -272,7 +272,7 @@ impl Chat {
             .checked_sub(1)
             .and_then(|n| self.draft.evidence.get(n))
             .filter(|i| !i.removed)
-            .ok_or_else(|| input("Select current indexed fixture evidence."))?;
+            .ok_or_else(|| input("Select indexed fixture evidence for the witnessed run."))?;
         let EvidenceOrigin::Source(source) = &item.origin else {
             return Err(input("Select indexed fixture evidence."));
         };
@@ -296,7 +296,7 @@ impl Chat {
                 index_id: index,
                 source_root_id: source.source_root_id,
                 source_relative_path: source.source_relative_path.clone(),
-                publication: source.publication.token,
+                publication: witness.fixture.publication,
                 content_sha256: Some(fixture_sha),
                 lines: None,
             },

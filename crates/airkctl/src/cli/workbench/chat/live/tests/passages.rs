@@ -85,6 +85,37 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
                 Some(Incarnation::from_bytes([1; 16]))
             );
             let result = match request.method {
+                ControlMethod::WorkbenchRecordsOwner {
+                    request: airk_core::workbench_records::transfer::owner::Request::ProjectDisposition {
+                        project, request, window: Some(window),
+                    },
+                } if command == "/review confirm" => {
+                    use airk_core::workbench_records::{
+                        DispositionAction, ProjectDispositionOutcome, RecordClass, RecordReference, RetentionMode,
+                    };
+                    assert!(matches!(*live.lock().unwrap(), Change::Publication | Change::Unobserved));
+                    assert_eq!(project.to_string(), PROJECT);
+                    assert_eq!(request.index_id.to_string(), INDEX);
+                    assert_eq!(window.id, Incarnation::from_bytes([2; 16]));
+                    assert_eq!(request.selection.index_ids, [request.index_id]);
+                    assert_eq!(request.selection.project_ids, [project]);
+                    let DispositionAction::Save { evidence, .. } = request.request else {
+                        panic!("expected Save on the scoped record owner");
+                    };
+                    let [item] = evidence.as_slice() else { panic!("expected one citation") };
+                    assert_eq!(item.locator.publication.generation, 1);
+                    assert_eq!(item.locator.content_sha256, Some(Sha256Digest::from_bytes([0xcc; 32])));
+                    assert_eq!(item.locator.source_relative_path, "api/relationship.ts");
+                    assert_eq!(item.excerpt.as_deref(), Some("ledger.lookup('settlement')"));
+                    let result = serde_json::to_value(ProjectDispositionOutcome::Saved {
+                        id: request.id, saved_at_ms: 1, retention: RetentionMode::UntilRemoved.stamp(1).unwrap(),
+                        capture: None, evidence: vec![RecordReference {
+                            id: item.id, class: RecordClass::SelectedEvidence, locator: Some(item.locator.clone()),
+                        }], evidence_omitted: false,
+                    })?;
+                    write_message(&mut stream, &ControlResponse::WorkbenchRecords { result }, wait).await?;
+                    continue;
+                }
                 ControlMethod::ToolsCall {
                     tool,
                     selection,
@@ -173,18 +204,13 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
             let (armed, decision) = chat.decision.save_action().unwrap();
             assert!(armed);
             *head.lock().unwrap() = change;
-            let error = chat
-                .decision(&mut cx, &format!("confirm {decision}"))
-                .unwrap_err();
-            assert_eq!(
-                error.code,
-                if matches!(change, Change::Publication) {
-                    "workbench_publication_changed"
-                } else {
-                    "workbench_scope_changed"
-                }
-            );
-            // The I1 fixture rejects every record mutation, so reaching it fails this test.
+            let result = chat.decision(&mut cx, &format!("confirm {decision}"));
+            if matches!(change, Change::Scope) {
+                assert_eq!(result.unwrap_err().code, "workbench_scope_changed");
+            } else {
+                result.unwrap();
+                assert_eq!(chat.decision.status, "Saved · 1 citations");
+            }
             return;
         }
         if command == "/send" {
@@ -255,6 +281,20 @@ fn ranked_origins_must_belong_to_the_selected_project_and_member_publication() {
     assert!(search::SearchPage::read("settlement", &stale).is_none());
 }
 
+#[test]
+fn a_retained_fixture_survives_a_publication_change_only_inside_the_original_scope() {
+    let selected = observation(Change::None);
+    let mut source: airk_core::combined_reads::QualifiedOrigin =
+        serde_json::from_value(selected["ranking"][0]["origin"].clone()).unwrap();
+    for state in [Change::Publication, Change::Unobserved, Change::Unpublished] {
+        let binding = search::SearchBinding::read(&observation(state)).unwrap();
+        assert!(binding.in_scope(&source));
+        assert!(!binding.includes(&source));
+    }
+    source.project_ids = vec!["prj_99999999999999999999999999999999".parse().unwrap()];
+    assert!(!search::SearchBinding::read(&selected).unwrap().in_scope(&source));
+}
+
 #[tokio::test]
 async fn single_index_search_reopens_and_attaches_the_returned_passage() -> anyhow::Result<()> {
     exercise(Change::None, "").await
@@ -309,7 +349,20 @@ fn confirmed_send(chat: &mut Chat, cx: &mut Context, head: &Mutex<Change>, chang
                     permission_revision: input.permission_revision,
                 }),
                 preview_binding: input.preview_binding,
-                evidence_warnings: Vec::new(),
+                evidence_warnings: vec![
+                    WorkbenchEvidenceWarning {
+                        item_id: input.draft.evidence[0].id,
+                        status: match change {
+                            Change::Unobserved => SnapshotStatus::CouldNotVerify,
+                            Change::Publication => SnapshotStatus::Changed,
+                            _ => SnapshotStatus::Current,
+                        },
+                    },
+                    WorkbenchEvidenceWarning {
+                        item_id: Incarnation::from_bytes([22; 16]),
+                        status: SnapshotStatus::Changed,
+                    },
+                ],
                 billing: WorkbenchBilling::Unknown,
             }
         }
@@ -366,6 +419,16 @@ fn confirmed_send(chat: &mut Chat, cx: &mut Context, head: &Mutex<Change>, chang
         held.receipt.included_item_ids,
         vec![chat.draft.evidence[0].id]
     );
+    let preview = Panels::preview(chat);
+    let labels: Vec<_> = preview.side_lines.iter()
+        .filter_map(|line| line.badge.map(|badge| (badge, line.text.as_str())))
+        .collect();
+    let expected = match change {
+        Change::Unobserved => vec![("May be out of date · Could not verify", "api/relationship.ts")],
+        Change::Publication => vec![("May be out of date", "api/relationship.ts")],
+        _ => vec![],
+    };
+    assert_eq!(labels, expected);
     chat.line(cx, "/send".into(), |_| unreachable!()).unwrap();
     let confirmation = format!(
         "SEND {}",
@@ -405,8 +468,9 @@ fn confirmed_send(chat: &mut Chat, cx: &mut Context, head: &Mutex<Change>, chang
 }
 
 #[tokio::test]
-async fn staged_decision_refuses_a_late_publication_or_scope_change() -> anyhow::Result<()> {
+async fn staged_decision_saves_retained_evidence_and_refuses_a_scope_change() -> anyhow::Result<()> {
     exercise(Change::Publication, "/review confirm").await?;
+    exercise(Change::Unobserved, "/review confirm").await?;
     exercise(Change::Scope, "/review confirm").await
 }
 
@@ -576,7 +640,7 @@ fn receipt_summary_is_separate_from_empty_withheld_and_continuation_pages() {
         binding:serde_json::from_value(json!({"adapter_id":"codex","adapter_version":"fixture","executable":"fixture",
             "destination":"Fixture","working_directory":".","intended_write_folder":null,"history":{"kind":"fresh"},
             "turn_kind":"work","effective_edit_mode":"ask_before_editing","permission_revision":null})).unwrap(),
-        allow_subagents: false };
+        allow_subagents: false, send_anyway: false, evidence_warnings: vec![] };
     let receipt = json!({"owner_id":owner,"process_owner_id":owner,"conversation_id":conversation,"click_id":click,
         "packet_id":packet_id,"packet_sha256":review.receipt.packet_sha256,"read_scope_id":chat.draft.read_scope_id,
         "adapter_id":"codex","adapter_version":"fixture","executable":"fixture","destination":"Fixture",
