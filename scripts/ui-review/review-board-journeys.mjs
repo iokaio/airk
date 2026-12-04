@@ -22,8 +22,8 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
     await until(selector('[aria-label="Attachment text"]')+'?.textContent');
     const packetItems=JSON.parse(await read(selector('[aria-label="Attachment text"]')+'.textContent')).items;
     assert.ok(packetItems.length>0,'The fixture must send an actual indexed passage');
-    const expectedContext='Context sent · '+packetItems.length+(packetItems.length===1?' item':' items')+' · '
-      +packetItems.map(item=>item.origin.source_relative_path.split('/').at(-1)).join(', ');
+    const expectedContext='Sent with this turn · '+packetItems.length+(packetItems.length===1?' item':' items')+' · '
+      +packetItems.map(item=>item.origin.source_relative_path.split('/').at(-1)).join(', ')+' (from the packet receipt)';
     await click('[data-help-action=send-turn]');
     await until(selector('[aria-label="Current turn"]')+'?.textContent.includes("Completed")');
     assert.ok(await read(selector('[aria-label="Agent reply"]')+'?.textContent.includes('+q(architect?'restoring omission':'Section 4')+')'),'Missing observed fixture reply');
@@ -63,7 +63,8 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
     if(deciding)await click('[data-review-action=draft]');
     await input('[data-help-action=message]',architect?'Ask about the governing passage.':'Check the scope of the guide sentence.');
     const activity = await refreshWitnessedActivity();
-    assert.ok(await read(activity+'.innerText.includes('+q(expectedContext)+')'),'The displayed Context sent row must match the frozen packet');
+    assert.equal(await read(activity+'.querySelector(".wk-packet-summary")?.textContent'),expectedContext);
+    assert.equal(await read(activity+'.querySelector("ul")?.textContent.includes("Sent with this turn")'),false);
     assert.equal(await read(activity+'.querySelectorAll("li small").length'),0);
     const route=architect || !deciding?'Conflicts':'Change reports';
     assert.equal(await read('document.querySelector(".wk-rail [aria-current=page]")?.textContent.trim()'),route);

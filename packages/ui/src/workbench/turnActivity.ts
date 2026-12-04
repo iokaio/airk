@@ -22,15 +22,16 @@ export function freezeContext(preview: BrowserPreview, address: BrowserTurnAddre
     || preview.owner_generation !== address.owner_generation) return;
   const {receipt, attachment_utf8} = preview.outcome;
   const summary=contextSentSummary(attachment_utf8,receipt.included_item_ids.length);
-  return {...address, packetId: receipt.packet_id, digest: receipt.packet_sha256, summary};
+  if (summary) return {...address, packetId: receipt.packet_id, digest: receipt.packet_sha256, summary};
 }
 
-export function contextSentSummary(attachment_utf8:string, count:number):string {
+export function contextSentSummary(attachment_utf8:string, count:number):string | undefined {
   const included = frozenAttachmentRows(attachment_utf8);
-  const names = included?.length === count ? included.slice(0, 3).map(row =>
-    row.title.length > 44 ? row.title.slice(0, 43) + '…' : row.title) : [];
-  return 'Context sent · ' + count + (count === 1 ? ' item' : ' items')
-    + (names.length ? ' · ' + names.join(', ') + (count > names.length ? ', …' : '') : '');
+  if (included?.length !== count) return;
+  const names = included.slice(0, 3).map(row =>
+    row.title.length > 44 ? row.title.slice(0, 43) + '…' : row.title);
+  return 'Sent with this turn · ' + count + (count === 1 ? ' item' : ' items')
+    + (names.length ? ' · ' + names.join(', ') + (count > names.length ? ', …' : '') : '') + ' (from the packet receipt)';
 }
 
 export type FrozenContext = NonNullable<ReturnType<typeof freezeContext>>;
@@ -40,7 +41,7 @@ export function confirmedContext(packet: FrozenContext | undefined, address: Bro
   const receipt = turn.receipt;
   if (!packet || receipt.read_scope_id !== liveScope || packet.click_id !== address.click_id
     || packet.conversation_id !== address.conversation_id || packet.owner_generation !== address.owner_generation
-    || receipt.click_id !== packet.click_id || receipt.conversation_id !== packet.conversation_id
+    || receipt.owner_id !== packet.owner_generation || receipt.click_id !== packet.click_id || receipt.conversation_id !== packet.conversation_id
     || receipt.packet_id !== packet.packetId || receipt.packet_sha256 !== packet.digest) return;
   if (turn.phase === 'acknowledged' || turn.phase === 'streaming' || turn.phase === 'waiting_for_approval'
     || (turn.phase === 'terminal' && turn.terminal_kind === 'completed')) return packet.summary;
@@ -148,9 +149,11 @@ export function recordedActivity<N>(h:ActivityElement<N>, options:{
     h('span',{class:'wk-activity-summary',title:revision?summary+' · '+revision:summary},summary,
       revision?h('code',{class:'wk-event-revision',title:revision},' · '+revision.slice(0,12)):null));
   return h('section',{ref:options.ref,class:'wk-inline-activity','aria-label':'Recorded tool activity','aria-busy':pending,'data-turn-refresh':options.refresh},
-    h('header',null,h('span',{class:'wk-eyebrow'},'Tool activity'),options.controls),
+    sent?h('p',{class:'wk-packet-summary','aria-label':'Sent packet receipt'},sent):null,
+    h('header',null,h('span',{class:'wk-eyebrow'},'Recorded tool activity'),options.controls),
     ...(page?.notices ?? []).map((entry,n)=>h('small',{key:n},entry)),
-    h('ul',null,sent?line('context-sent','Workbench',sent):null,
-      ...(page?.rows ?? []).map(row=>line(row.id,row.witness,[row.summary,...row.gaps].join(' · '),row.revision))),
+    page?.rows.length ? h('ul',{'aria-label':'Recorded events'},
+      ...page.rows.map(row=>line(row.id,row.witness,[row.summary,...row.gaps].join(' · '),row.revision)))
+      : page ? h('p',null,'No recorded activity') : null,
     notice || pending?h('p',{role:'status'},notice || 'Reading recorded activity…'):null);
 }

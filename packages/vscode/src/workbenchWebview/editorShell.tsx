@@ -5,7 +5,7 @@ import { workbenchComponents, type Destination, type WorkbenchTab } from '../../
 import { agentDisplayName, conversationRoots, roleSurfaceComponents, type RoleRoot } from '../../../ui/src/workbench/roleSurface';
 import { EditorReview, reviewTitle, type ReviewView } from './editorReviews';
 import { editorialComponents } from '../../../ui/src/workbench/editorialReview';
-import { contextSentSummary, recordedActivity, useActivityViewport, turnState } from '../../../ui/src/workbench/turnActivity';
+import { confirmedContext, contextSentSummary, recordedActivity, useActivityViewport, turnState } from '../../../ui/src/workbench/turnActivity';
 import { reportRoot } from '../../../ui/src/workbench/runReview';
 import { snapshotWarningText } from '../../../ui/src/workbench/disposition';
 import { ROLE_GUIDES } from '../../../ui/src/workbench/search';
@@ -243,10 +243,12 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
   const report=readyReply && project ? {scope:project.binding,click:turn!.receipt.click_id,text:readyReply,agent:sentAgent,
     root:reportRoot(project.members,c.submission?.client.workingDirectory)}:undefined;
   const activity=live && state.turnActivity?.click===receipt?.click_id ? state.turnActivity:undefined;
-  const includedIds=(sent?.receipt as {included_item_ids?:unknown})?.included_item_ids;
-  const summary=live && sent?.request && receipt?.packet_sha256===sent.request.packet_sha256 && receipt.packet_id===sent.request.packet_id
-    && Array.isArray(includedIds) && (turn!.phase==='acknowledged'||turn!.phase==='streaming'||turn!.phase==='waiting_for_approval'||turn!.terminal_kind==='completed')
-    ? contextSentSummary(sent.request.attachment_utf8,includedIds.length):undefined;
+  const frozen=sent?.receipt as {included_item_ids?:unknown;packet_id?:string;packet_sha256?:string}|undefined;
+  const sentPacket=sent?.request, address=sent?.receiptAddress;
+  const label=sentPacket && frozen?.packet_id===sentPacket.packet_id && frozen.packet_sha256===sentPacket.packet_sha256
+    && Array.isArray(frozen.included_item_ids) ? contextSentSummary(sentPacket.attachment_utf8,frozen.included_item_ids.length) : undefined;
+  const summary=live && sentPacket && label && address && sentPacket.read_scope_id===project.binding
+    ? confirmedContext({...address,packetId:sentPacket.packet_id,digest:sentPacket.packet_sha256,summary:label},address,turn,project.binding) : undefined;
   useLayoutEffect(()=>{if(live) send({type:'turn.activity'});},[project?.binding,receipt?.click_id,turn?.phase,turn?.terminal_kind]);
   const conversation=live && turn && <section aria-label="Current turn"><h2 class="wk-sr">Current turn</h2><p role="status">{turnState(turn)}</p>
     {c.transcript?.gap && <p role="status">Some earlier reply output is unavailable.</p>}

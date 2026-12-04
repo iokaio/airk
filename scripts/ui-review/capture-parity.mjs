@@ -46,7 +46,7 @@ async function capture(name, recordedActivity = false) {
   const displayed = await read('('+projectFixtureLabels.toString()+')('+q(roots)+')');
   await writeFile(path.join(raw,name+'-public-display.txt'),displayed);
   if(recordedActivity) {
-    for(const label of ['Context sent','Command started','Agent statement recorded','Command exited']) assert.ok(displayed.includes(label),'Public capture omitted '+label);
+    for(const label of ['Sent with this turn','Command started','Agent statement recorded','Command exited']) assert.ok(displayed.includes(label),'Public capture omitted '+label);
   }
   await read('window.scrollTo(0,0);new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
   if(recordedActivity){
@@ -217,7 +217,7 @@ async function refreshWitnessedActivity() {
   await until(activity+'.dataset.turnRefresh !== '+q(previousRefresh)+' && '+activity+'.getAttribute("aria-busy") === "false" && '+ activity + '?.textContent.includes("Command started") && ' + activity
     + '.textContent.includes("Agent statement recorded") && /Command (exited|ended)/.test(' + activity + '.textContent)');
   assert.deepEqual(await read('[...'+activity+'.querySelectorAll(".wk-witness")].map(label=>label.textContent)'),
-    ['Workbench','Workbench','Client reported','Workbench']);
+    ['Workbench','Client reported','Workbench']);
   return activity;
 }
 

@@ -68,7 +68,11 @@ export function nativePreview(value: unknown): PreviewProjection {
             throw new Error('Native Workbench preparation omitted the complete publication binding.');
         }
         const evidenceWarnings = Array.isArray(envelope.evidence_warnings) ? envelope.evidence_warnings as WorkbenchEvidenceWarning[] : undefined;
-        return { request, receipt, evidenceWarnings, previewBinding: previewBinding as unknown as WorkbenchPublicationBinding,
+        const address = object(envelope.receiptAddress);
+        const { owner_generation, conversation_id, click_id } = address;
+        const receiptAddress = typeof owner_generation === 'string' && typeof conversation_id === 'string' && typeof click_id === 'string'
+            ? {owner_generation, conversation_id, click_id} : undefined;
+        return { request, receipt, evidenceWarnings, receiptAddress, previewBinding: previewBinding as unknown as WorkbenchPublicationBinding,
             ...(binding ? { binding: binding as unknown as import('../generated/i2').WorkbenchAdmissionBinding } : {}) };
     }
     const reason = stringValue(outcome.reason);

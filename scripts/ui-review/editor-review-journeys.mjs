@@ -92,7 +92,7 @@ export async function captureEditorReview({board,manuscript,payout,fixtureRoot,r
     const block=one('[aria-label="Recorded tool activity"]');
     await click('('+block+')?.querySelector("header button")');
     await until(block+'?.innerText.includes("Command started") && '+block+'?.innerText.includes("Agent statement recorded") && /Command (exited|ended)/.test('+block+'?.innerText)');
-    assert.deepEqual(await read('[...'+block+'.querySelectorAll(".wk-witness")].map(row=>row.textContent)'),['Workbench','Workbench','Client reported','Workbench']);
+    assert.deepEqual(await read('[...'+block+'.querySelectorAll(".wk-witness")].map(row=>row.textContent)'),['Workbench','Client reported','Workbench']);
     return block;
   };
   const journeys=reviewBoardJourneys({manuscript,payout,fixtureRoot,read,interact:expression=>act(one('.wk-shell'),expression),until,selector,navigation:navigate,useRole,

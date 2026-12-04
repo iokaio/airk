@@ -76,6 +76,7 @@ export interface PreviewProjection {
     readonly receipt: unknown;
     readonly binding?: WorkbenchAdmissionBinding;
     readonly previewBinding?: WorkbenchPublicationBinding;
+    readonly receiptAddress?: { readonly owner_generation:string; readonly conversation_id:string; readonly click_id:string };
     readonly draftRevision?: number;
     readonly clientId?: string;
     readonly askBeforeEditing?: boolean;

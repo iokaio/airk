@@ -186,7 +186,8 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
                 packet: structuredClone(packet), previewBinding: structuredClone(previewBinding), binding: structuredClone(result.binding),
                 adapterId: draft.client.id, editMode, claimed: false });
         }
-        return { result: result.result, binding: result.binding, preview_binding: result.preview_binding, evidence_warnings: result.evidence_warnings, billing: result.billing };
+        const receiptAddress = channel.hello.status === 'hello' ? {owner_generation:channel.hello.owner_id, conversation_id:conversationId, click_id:clickId} : undefined;
+        return { result: result.result, binding: result.binding, preview_binding: result.preview_binding, evidence_warnings: result.evidence_warnings, billing: result.billing, receiptAddress };
     }
 
     async send(preview: PreviewProjection, client: ComposerClient, askBeforeEditing: boolean): Promise<WorkbenchTurnSnapshot> {

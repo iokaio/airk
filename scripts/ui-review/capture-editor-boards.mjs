@@ -209,7 +209,7 @@ async function run(id) {
       const chrome=await ui.workbench('document.body.innerText');
       await writeFile(path.join(raw,file+'-public-display.txt'),visible+'\n'+chrome.value);
       if(recorded){
-        for(const label of ['Context sent','Command started','Agent statement recorded','Command exited']) assert.ok(visible.includes(label),'The recorded editor capture omitted '+label);
+        for(const label of ['Sent with this turn','Command started','Agent statement recorded','Command exited']) assert.ok(visible.includes(label),'The recorded editor capture omitted '+label);
       }
       await snap(prefix+'.png');
     }

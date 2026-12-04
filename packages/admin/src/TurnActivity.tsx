@@ -51,7 +51,7 @@ export function TurnActivity({project,address,refresh,controls,packet}:{
         setNotice('Recording is off or unavailable in the current scope.');return;
       }
       setSent(confirmedContext(packet,address,latest,liveScope));
-      setPage(projected);setNotice(projected.rows.length || projected.notices.length?'':'No recorded activity for this turn.');
+      setPage(projected);setNotice('');
     })().catch(error=>{if(current())setNotice(error instanceof Error?error.message:'Recording unavailable.');});
     return ()=>{sequence.current++;};
   // The composer mounts a fresh read for each scope, turn and explicit status refresh.
