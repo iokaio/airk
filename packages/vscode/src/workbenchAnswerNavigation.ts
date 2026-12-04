@@ -35,7 +35,7 @@ export function answerPartitions(envelope:Value):AnswerPartition[] {
         const packet=contextPacket(raw.result),index=raw.index_id;
         const heads=publications.filter(head=>head.index_id===index),scope=object(packet?.scope),publication=object(scope.publication);
         const bound=indexId(index)&&ids.filter(id=>id===index).length===1&&scope.index_id===index&&heads.length===1
-            &&equalPublication(scope.publication,heads[0].publication,publication.collection);
+            &&(heads[0].state===undefined || heads[0].state==='published') &&equalPublication(scope.publication,heads[0].publication,publication.collection);
         return {member,indexId:typeof index==='string'?index:undefined,outcome:String(raw.outcome??'unknown'),
             ...(bound?{packet}:{}),raw};
     });

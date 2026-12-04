@@ -15,7 +15,7 @@ read returns `unobserved`. A failed result can retain a revision envelope suppli
 the native read for exact reconstruction. Only a `published` observation qualifies a
 current origin or continuation. Older positive envelopes remain readable. A legacy
 null has unknown observation status and decodes as `unobserved`. Existing confirmed
-continuations retain their v1 consistency digest.
+continuations retain their v1 consistency digest. An exact retry proposal requires an unobserved member with no retained publication. A required member that reports confirmed absence refuses Workbench admission as changed. Read deadlines and other unsuccessful observations refuse as retryable unverified.
 
 ## Watch state on scoped index discovery
 

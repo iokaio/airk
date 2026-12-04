@@ -144,9 +144,7 @@ impl AgentComposition {
         let mut members = Vec::new();
         for (offset, composed) in result.members.iter().enumerate() {
             let selected = &request.selection.members[offset];
-            let publication = result.publication_vector.members[offset]
-                .publication
-                .as_ref();
+            let publication = result.publication_vector.members[offset].current();
             let roots = selected
                 .scope
                 .iter()

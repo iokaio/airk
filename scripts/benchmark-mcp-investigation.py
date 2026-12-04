@@ -765,7 +765,8 @@ def combined_observation(envelope, case, source_hashes):
     vector = value.get("publication_vector", {})
     if [row.get("index_id") for row in vector.get("members", [])] != observed:
         raise ValueError("combined_publication_member_mismatch")
-    member_publications = {row["index_id"]: row.get("publication") for row in vector["members"]}
+    member_publications = {row["index_id"]: row.get("publication") if row.get("state", "published") == "published" else None
+                           for row in vector["members"]}
     ranked_pointers = set()
     for rank in value.get("ranking", []):
         pointer = rank.get("result_pointer")

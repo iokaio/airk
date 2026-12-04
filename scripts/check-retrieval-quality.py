@@ -213,7 +213,8 @@ def judge_combined(value, sources, grades, *, expected_members=None):
     vector = value.get("publication_vector", {}).get("members", [])
     if [member.get("index_id") for member in vector] != member_ids:
         raise AssertionError("qualified relevance publication vector differs")
-    publications = {member["index_id"]: member.get("publication") for member in vector}
+    publications = {member["index_id"]: member.get("publication") if member.get("state", "published") == "published" else None
+                    for member in vector}
     selected_members = {key[0] for key in sources} if expected_members is None else set(expected_members)
     if set(member_ids) != selected_members:
         raise AssertionError("qualified relevance selected member set differs")

@@ -65,7 +65,10 @@ impl WorkbenchPublicationBinding {
             .map_err(|_| PUBLICATION_UNVERIFIED)?;
             &text_body
         };
-        if result["isError"] == true || !body["error"].is_null() {
+        let required_member_failure = body["partial"] == true
+            && body.pointer("/error/code").and_then(|code| code.as_str())
+                == Some("member_unavailable");
+        if !required_member_failure && (result["isError"] == true || !body["error"].is_null()) {
             return Err(match body.pointer("/error/code").and_then(|v| v.as_str()) {
                 Some(
                     "scoped_read_unavailable"
@@ -90,11 +93,33 @@ impl WorkbenchPublicationBinding {
             // A list-files read can positively observe an unindexed collection.
             // Only that explicit absence is admissible in a partial read.
             let rows = body["members"].as_array().ok_or(PUBLICATION_UNVERIFIED)?;
-            if rows.len() != binding.publication_vector.members.len()
-                || !rows.iter().zip(&binding.publication_vector.members).all(|(row, member)| {
-                    row["index_id"].as_str() == Some(member.index_id.to_string().as_str())
-                    && (row["outcome"] == "complete" || (row["outcome"] == "failed" && member.state == crate::combined_reads::PublicationObservation::Unpublished))
-                }) { return Err(PUBLICATION_UNVERIFIED); }
+            if rows.len() != binding.publication_vector.members.len() {
+                return Err(PUBLICATION_UNVERIFIED);
+            }
+            let mut absent = Vec::new();
+            for (row, member) in rows.iter().zip(&binding.publication_vector.members) {
+                if row["index_id"] != serde_json::json!(member.index_id) {
+                    return Err(PUBLICATION_UNVERIFIED);
+                }
+                match row["outcome"].as_str() {
+                    Some("complete") if row["is_error"] != true => {}
+                    Some("failed")
+                        if row["is_error"] == true
+                            && member.state
+                                == crate::combined_reads::PublicationObservation::Unpublished =>
+                    {
+                        absent.push(member.index_id)
+                    }
+                    _ => return Err(PUBLICATION_UNVERIFIED),
+                }
+            }
+            if required_member_failure {
+                if absent.is_empty() || body["error"]["failed_members"] != serde_json::json!(absent)
+                {
+                    return Err(PUBLICATION_UNVERIFIED);
+                }
+                return Err(PUBLICATION_CHANGED);
+            }
         }
         Ok(binding)
     }

@@ -28,6 +28,8 @@ import sys
 
 OUTPUT = Path(__file__).with_name("read_retry_decisions.json")
 SCHEMA = "airk.wire-fixture.read-retry-decisions/1"
+# Emitted by the native retry_fixture_member_states_match_native_serialization test.
+MEMBER_STATES = json.loads(OUTPUT.with_name("read_retry_member_states.json").read_text(encoding="utf-8"))
 
 INDEX = "idx_" + "01" * 16
 PROJECT = "prj_" + "02" * 16
@@ -74,7 +76,7 @@ def combined(result, declared):
                       "selection": {"owner": "window", "scope_identity": "0c" * 32, "catalog_revision": 5},
                       "member_availability": "require", "identity": IDENTITY},
         "publication_vector": {"authority": AUTHORITY, "observed_from_unix_ms": 1, "observed_to_unix_ms": 2,
-                               "members": [{"index_id": INDEX, "publication": None}]},
+                               "members": [copy.deepcopy(MEMBER_STATES["unobserved"])]},
         "members": [{"index_id": INDEX, "is_error": True, "outcome": "failed",
                      "allocation": {"index_id": INDEX, "limit": 1, "max_bytes": 4096, "deadline_ms": 2000,
                                     "verification_max_sources": 1, "verification_max_bytes": 4096,
@@ -116,6 +118,13 @@ def set_path(*path_and_value):
 def cases():
     canonical = structured(storage_hint())
     yield case("structured_selection_busy", "canonical storage busy hint inside MCP structured content", canonical, retry())
+    yield case("legacy_null_publication", "a legacy missing observation may retry the exact failed read", canonical, retry(),
+               mutate=set_path("publication_vector", "members", 0, {"index_id": INDEX, "publication": None}))
+    yield case("confirmed_unpublished", "an observed absence cannot justify an observation retry", canonical, None,
+               mutate=set_path("publication_vector", "members", 0, MEMBER_STATES["unpublished"]))
+    for bad_state in [None, "unknown", "published"]:
+        yield case(f"invalid_native_state_{bad_state}", "invalid or inconsistent publication state cannot authorize retry", canonical, None,
+                   mutate=set_path("publication_vector", "members", 0, "state", bad_state))
     yield case("structured_publication_busy", "publication_busy is the other storage busy code",
                structured(storage_hint(code="publication_busy")), retry(code="publication_busy"))
     yield case("bare_storage_hint", "a bare native envelope points at the result itself",

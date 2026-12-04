@@ -32,6 +32,19 @@ class CombinedEvidenceTests(unittest.TestCase):
         self.assertEqual(decoded["hits"], raw["members"][0]["result"]["hits"])
         self.assertEqual(value, raw)
 
+    def test_an_unobserved_member_retains_metadata_without_qualifying_a_rank(self):
+        value = self.fixture()
+        head = value["publication_vector"]["members"][0]
+        head["state"] = "unobserved"
+        self.assertEqual(EVIDENCE.member_result(value, "index-a")["publication"], head["publication"])
+        for field, ref in [("publication_ref", {"member": 0}), ("publication", head["publication"])]:
+            rank = {"index_id": "index-a", "origin": {"index_id": "index-a", field: ref}}
+            with self.assertRaisesRegex(ValueError, "combined_publication_unverified"):
+                EVIDENCE.ranked_origin(value, rank)
+        head.update(state="unpublished", publication=None)
+        with self.assertRaises(ValueError):
+            EVIDENCE.ranked_origin(value, rank)
+
     def test_native_headers_reject_corruption_and_cross_member_publication(self):
         for mutation in ("kind", "count", "digest", "collision", "target", "schema", "foreign", "mixed", "oversize"):
             with self.subTest(mutation=mutation):

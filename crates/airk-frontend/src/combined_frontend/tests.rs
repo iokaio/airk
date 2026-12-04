@@ -1201,6 +1201,31 @@ async fn held_member_deadline_keeps_the_publication_unverified_until_observed() 
         "unobserved"
     );
     assert_eq!(read(during).unwrap_err(), PUBLICATION_UNVERIFIED);
+    let mut required = request.clone();
+    required.selection.member_availability = airk_core::combined_reads::MemberAvailability::Require;
+    let required_preview =
+        read(serde_json::to_value(compose(&required, inputs.clone())?)?).unwrap();
+    let index = inputs[0].index_id;
+    let mut unavailable = inputs.clone();
+    unavailable[0].result = json!({"error":{"code":"read_failed","message":"workspace is not indexed; run airk index first"}});
+    let absent = serde_json::to_value(compose(&required, unavailable.clone())?)?;
+    assert_eq!(absent["error"]["failed_members"], json!([index]));
+    assert_eq!(
+        absent["publication_vector"]["members"][0]["state"],
+        "unpublished"
+    );
+    assert_eq!(
+        read(absent.clone()).and_then(|next| required_preview.require_current(&next)),
+        Err(PUBLICATION_CHANGED)
+    );
+    let mut inconsistent = absent;
+    inconsistent["error"]["failed_members"] = json!([]);
+    assert_eq!(read(inconsistent), Err(PUBLICATION_UNVERIFIED));
+    unavailable[0].result = json!({"error":{"code":"member_deadline_exhausted"}});
+    assert_eq!(
+        read(serde_json::to_value(compose(&required, unavailable)?)?),
+        Err(PUBLICATION_UNVERIFIED)
+    );
     let mut missing = inputs.clone();
     missing[0].result = json!({"publication":null,"hits":[]});
     let actual = read(serde_json::to_value(compose(&request, missing)?)?).unwrap();

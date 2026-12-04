@@ -40,6 +40,71 @@ fn scope() -> (GrantedScope, SelectedScopeObservation) {
     (grant, observation)
 }
 
+#[test]
+fn window_publication_observation_distinguishes_transient_errors_and_confirmed_absence() {
+    let (grant, mut scope) = scope();
+    scope.member_availability = MemberAvailability::Require;
+    let index = scope.index_ids[0];
+    let absence = serde_json::json!({"isError":true,"structuredContent":{
+        "selection":scope,"partial":true,"error":{"code":"member_unavailable","failed_members":[index]},
+        "members":[{"index_id":index,"outcome":"failed","is_error":true}],
+        "publication_vector":{"authority":scope.identity,"observed_from_unix_ms":1,"observed_to_unix_ms":2,
+            "members":[{"index_id":index,"state":"unpublished"}]}}});
+    let mut uncertain = absence.clone();
+    uncertain["structuredContent"]["publication_vector"]["members"][0]["state"] =
+        serde_json::json!("unobserved");
+    let lease = WindowLease::from_bytes([12; 32]);
+    for (reply, code, retry) in [
+        (
+            ControlResponse::ToolCallFailed {
+                message: "deadline".into(),
+            },
+            PUBLICATION_UNVERIFIED,
+            true,
+        ),
+        (
+            ControlResponse::Failure {
+                code: "registry_busy".into(),
+            },
+            PUBLICATION_UNVERIFIED,
+            true,
+        ),
+        (
+            ControlResponse::ToolResult { result: uncertain },
+            PUBLICATION_UNVERIFIED,
+            true,
+        ),
+        (
+            ControlResponse::Failure {
+                code: "scope_refused".into(),
+            },
+            PUBLICATION_CHANGED,
+            false,
+        ),
+        (
+            ControlResponse::ToolResult { result: absence },
+            PUBLICATION_CHANGED,
+            false,
+        ),
+    ] {
+        let reply = std::cell::RefCell::new(Some(reply));
+        let request = |_| Ok(reply.borrow_mut().take().unwrap());
+        let authority = WindowAuthority {
+            instance: id(8),
+            window_id: id(9),
+            lease: &lease,
+            epoch: 1,
+            generation: 1,
+            scope: Some(&grant),
+            root: None,
+            request: Some(&request),
+        };
+        let actual = authority.publications(&scope).unwrap_err();
+        assert_eq!(actual, code);
+        assert!(matches!(refused(actual), Outcome::Refused{retryable,..} if retryable == retry));
+    }
+}
+
 fn frozen(grant: &GrantedScope) -> Box<TurnRequest> {
     let draft = TurnDraft {
         revision: id(6),

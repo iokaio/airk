@@ -170,11 +170,19 @@ pub fn materialize_ranked_origin(combined: &Value, rank: &Value) -> Result<Quali
     if let Some(entries) = combined
         .pointer("/publication_vector/members")
         .and_then(Value::as_array)
-        && let Some(entry) = entries
+    {
+        let entry = entries
             .iter()
             .find(|entry| entry["index_id"] == rank["index_id"])
-        && let Some(token) = entry.pointer("/publication/token").and_then(Value::as_str)
-    {
+            .context("ranked origin index absent from publication vector")?;
+        ensure!(
+            entry.get("state").is_none_or(|state| state == "published"),
+            "ranked origin has no confirmed publication"
+        );
+        let token = entry
+            .pointer("/publication/token")
+            .and_then(Value::as_str)
+            .context("ranked origin has no confirmed publication")?;
         ensure!(
             token == origin.publication.token.to_string(),
             "retained inline origin differs from vector"
@@ -352,6 +360,17 @@ mod tests {
         let mut bad = rank.clone();
         bad["index_id"] = json!(index(2));
         assert!(materialize_ranked_origin(&root, &bad).is_err());
+        for state in ["unobserved", "unpublished"] {
+            let mut unconfirmed = root.clone();
+            unconfirmed["publication_vector"]["members"][0]["state"] = json!(state);
+            let inline = json!({"index_id":index(1),"origin":full});
+            assert!(materialize_ranked_origin(&unconfirmed, &inline).is_err());
+            unconfirmed["publication_vector"]["members"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("publication");
+            assert!(materialize_ranked_origin(&unconfirmed, &inline).is_err());
+        }
         let mut inline = full.clone();
         inline.publication.collection = "foreign".into();
         assert!(

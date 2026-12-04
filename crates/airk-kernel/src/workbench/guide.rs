@@ -85,8 +85,7 @@ pub(super) fn member_publication(
     };
     ensure!(member.index_id == index, "workflow guide index changed");
     let publication = member
-        .publication
-        .as_ref()
+        .current()
         .ok_or_else(|| anyhow::anyhow!("workflow guide publication unavailable"))?;
     Ok(publication.token.to_string())
 }
@@ -109,6 +108,37 @@ fn excerpt(source: &str) -> Step {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guide_accepts_only_a_current_member_publication() -> Result<()> {
+        use airk_core::{
+            evidence::RevisionEnvelope,
+            identity::{Incarnation, RevisionToken, Sha256Digest},
+            index_catalog::IndexId,
+        };
+        let id = Incarnation::from_bytes([1; 16]);
+        let index = IndexId::from_identity(id);
+        let publication = RevisionEnvelope::new(
+            "fixture".into(),
+            RevisionToken {
+                incarnation: id,
+                generation: 1,
+                revision: Sha256Digest::from_bytes([2; 32]),
+            },
+        );
+        let mut body = json!({"publication_vector":{"authority":"33".repeat(32),"observed_from_unix_ms":1,"observed_to_unix_ms":2,
+            "members":[{"index_id":index,"state":"published","publication":publication}]}});
+        assert_eq!(
+            member_publication(&body, index)?,
+            publication.token.to_string()
+        );
+        let member = &mut body["publication_vector"]["members"][0];
+        member["state"] = json!("unobserved");
+        assert!(member_publication(&body, index).is_err());
+        body["publication_vector"]["members"][0] = json!({"index_id":index,"state":"unpublished"});
+        assert!(member_publication(&body, index).is_err());
+        Ok(())
+    }
 
     #[test]
     fn built_in_guides_keep_exact_inputs_and_bounded_read_order() -> Result<()> {

@@ -44,7 +44,9 @@ export function capturedSingleIndexResult(capture:ScopedReadCapture,reply:Scoped
     throw new EvidenceFailure({code:'TOOL_ERROR',message:'The native originating member refused the read. Its full original response is retained.'},reply.raw,payload);
   }
   const expected=object(heads[0].publication),token=publicationOf(payload);
-  if(heads[0].publication===null&&token===undefined)return {payload,rawPayload:reply.raw};
+  const head=heads[0];
+  if(head.state==='unpublished' && head.publication==null && token===undefined)return {payload,rawPayload:reply.raw};
+  if ((head.state!==undefined && head.state!=='published') || !head.publication) throw Error('Could not verify the selected index publication. Try again.');
   if(!token||typeof expected.collection!=='string'||!publicationValues(payload).some(value=>value!==undefined)
     ||publicationValues(payload).filter(value=>value!==undefined).some(value=>comparePublication(
       {authority:vector.authority as string,collection:expected.collection as string,publication:value},

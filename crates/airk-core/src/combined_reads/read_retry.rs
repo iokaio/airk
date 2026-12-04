@@ -156,6 +156,7 @@ pub fn proposed_retry(combined: &Value) -> Option<SingleRequiredMemberRetry> {
     publications.validate().ok()?;
     if publications.members.len() != 1
         || publications.members[0].index_id != index_id
+        || publications.members[0].state != super::PublicationObservation::Unobserved
         || publications.members[0].publication.is_some()
     {
         return None;
@@ -588,6 +589,28 @@ mod tests {
         assert!(
             proposed_retry(&nonce).is_none(),
             "the public selection observation never carries a nonce"
+        );
+    }
+
+    /// Wire examples for the fixture generator. Expected replay decisions are independently authored.
+    #[test]
+    fn retry_fixture_member_states_match_native_serialization() {
+        use crate::combined_reads::MemberPublication;
+        use crate::identity::Incarnation;
+        let index = IndexId::from_identity(Incarnation::from_bytes([1; 16]));
+        let states = json!({"unobserved":MemberPublication::unobserved(index,None),
+            "unpublished":MemberPublication::observed(index,None)});
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/wire/read_retry_member_states.json");
+        let encoded = format!("{}\n", serde_json::to_string_pretty(&states).unwrap());
+        if std::env::var_os("AIRK_WRITE_READ_RETRY_MEMBER_STATES").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+        {
+            std::fs::write(&path, &encoded).unwrap();
+        }
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap().replace("\r\n", "\n"),
+            encoded
         );
     }
 

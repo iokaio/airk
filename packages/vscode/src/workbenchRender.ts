@@ -92,7 +92,7 @@ function discoveryReports(envelope:Value):Value[] {
                 projects=frozen.map(raw=>object(object(raw).membership).project_id).filter((value):value is string=>typeof value==='string');
             }
             return {...report,id:`member-${i}-${j}`,result:body,status:report.status==='complete'&&member.outcome==='complete'?'complete':'failed',
-                combined_origin:{index_id:member.index_id,project_ids:projects,publication:publications.find(row=>row.index_id===member.index_id)?.publication}};
+                combined_origin:{index_id:member.index_id,project_ids:projects,publication:publications.find(row=>row.index_id===member.index_id && (row.state===undefined || row.state==='published'))?.publication}};
         });
     });
 }

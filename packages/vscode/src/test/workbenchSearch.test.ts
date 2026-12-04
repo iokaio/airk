@@ -207,6 +207,24 @@ test('Workbench 2 commands open the editor panel and carry the selected query th
     owned.dispose();
 });
 
+test('editor search discloses unverified and unpublished members and excludes their retained locations', () => {
+    const { projectSearch } = require('../workbench/model') as typeof import('../workbench/model');
+    for (const [state,reason] of [['unobserved','could not verify'],['unpublished','unpublished']]) {
+        const payload = combinedPayload();
+        const heads = structuredClone(payload.publication_vector.members);
+        const index = heads[0].index_id;
+        heads[0].state = state;
+        if (state === 'unpublished') delete heads[0].publication;
+        payload.publication_vector.members = heads;
+        const view = projectSearch(payload, roots, []);
+        assert.ok(view.partial);
+        assert.ok(view.coverage[0].reasons.includes(reason));
+        assert.equal(view.coverage[0].coverage, 'unavailable');
+        assert.ok(view.results.every(result => result.indexId !== index));
+        assert.ok(view.results.some(result => result.indexId === heads[1].index_id));
+    }
+});
+
 test('Workbench projects scores onto exact original code rows and leaves its ordinary cards unchanged', () => {
     const { projectSearch, projectScoredCode } = require('../workbench/model');
     const payload = combinedPayload();
@@ -509,7 +527,7 @@ test('combined 1A partial and missing coverage remains visible from the fixture'
     const original = loader._load; loader._load = function (name: string, ...args: any[]) { return name === 'vscode' ? {} : original.call(this, name, ...args); };
     let model: typeof import('../workbench/model'); try { model = require('../workbench/model'); } finally { loader._load = original; }
     const unavailable = wire.cases[2], expected = unavailable.expected.agent_evidence;
-    const payload = { ...unavailable.expected, agent_evidence: expected, members: unavailable.input.native_member_results.map((result: unknown) => ({ result })), request: { query: 'settlement date' } };
+    const payload = { ...unavailable.expected, publication_vector: { members: unavailable.expected.publications }, agent_evidence: expected, members: unavailable.input.native_member_results.map((result: unknown) => ({ result })), request: { query: 'settlement date' } };
     const state = model.projectSearch(payload, roots.concat([{ id: expected.members[2].index_id, name: 'Missing member', root: '/workspace/payments' }]), [{ root: '/workspace/payments', name: 'payments' }]);
     assert.equal(state.partial, true); assert.deepEqual(state.coverage.map(row => row.coverage), ['complete', 'complete', 'unavailable']); assert.equal(state.missing[0].name, 'payments');
     const incomplete = model.projectSearch({ ...combinedPayload(), agent_evidence: { ...fixture.expected.agent_evidence, continuation: { state: 'unavailable', reason: 'incomplete_member_coverage' } } }, roots, []);

@@ -146,7 +146,7 @@ def member_result(combined, index_id):
     return result
 
 
-def publication(combined, reference, index_id):
+def publication(combined, reference, index_id, *, current=False):
     rows = combined.get("publication_vector", {}).get("members", [])
     identities = [row.get("index_id") for row in rows]
     if not 0 < len(rows) <= 32 or len(set(identities)) != len(rows):
@@ -160,7 +160,10 @@ def publication(combined, reference, index_id):
         result = rows[offset].get("publication")
     else:
         result = reference
-    expected = next((row.get("publication") for row in rows if row.get("index_id") == index_id), None)
+    member = next((row for row in rows if row.get("index_id") == index_id), {})
+    if current and member.get("state", "published") != "published":
+        raise ValueError("combined_publication_unverified")
+    expected = member.get("publication")
     if not isinstance(result, dict) or not result or result != expected:
         raise ValueError("combined_publication_mismatch")
     return deepcopy(result)
@@ -178,5 +181,5 @@ def ranked_origin(combined, rank):
             raise ValueError("combined_publication_reference_invalid")
     else:
         reference = origin.get("publication")
-    origin["publication"] = publication(combined, reference, rank["index_id"])
+    origin["publication"] = publication(combined, reference, rank["index_id"], current=True)
     return origin

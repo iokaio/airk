@@ -213,7 +213,7 @@ function contextOrigin(raw: ReturnType<typeof fields>, citation: Pick<SearchCita
   const entry = fields(array(fields(raw.publication_vector).members)[0]);
   const publication = fields(entry.publication);
   const observed = /^airk-r1:([a-f0-9]{32}):(0|[1-9][0-9]{0,19}):([a-f0-9]{64})$/.exec(citation.revision);
-  if (!observed || entry.index_id !== citation.indexId || publication.token !== citation.revision ||
+  if (entry.state !== undefined && entry.state !== 'published' || !observed || entry.index_id !== citation.indexId || publication.token !== citation.revision ||
       publication.incarnation !== observed[1] || publication.revision !== observed[3] ||
       !Number.isSafeInteger(publication.generation) || String(publication.generation) !== observed[2] ||
       typeof publication.collection !== 'string' || !publication.collection) return undefined;

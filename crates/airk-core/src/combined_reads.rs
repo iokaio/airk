@@ -803,6 +803,13 @@ pub fn continuation_identity(
         "cursor must bind every selected member position"
     );
     encoded_size(filters_projection_budgets, crate::MAX_RESPONSE_BYTES)?;
+    ensure!(
+        vector
+            .members
+            .iter()
+            .all(|member| member.current().is_some()),
+        "continuation requires confirmed published members"
+    );
     // A continuation is issued only for confirmed, published members. Keep
     // its v1 consistency digest compatible with existing positive cursors.
     #[derive(Serialize)]

@@ -322,6 +322,26 @@ async fn browser_recording_retains_the_selection_and_observes_its_revocation() -
 }
 
 #[test]
+fn browser_required_publication_distinguishes_confirmed_absence_from_an_unverified_read() {
+    let index = format!("idx_{}", "11".repeat(16));
+    let selection = json!({"project_ids":[format!("prj_{}", "22".repeat(16))],"index_ids":[index],
+        "selection":{"owner":"admin","scope_identity":"33".repeat(32),"catalog_revision":1},
+        "member_availability":"require","identity":"44".repeat(32)});
+    let scope = serde_json::from_value(selection.clone()).unwrap();
+    let mut result = json!({"isError":true, "structuredContent":{"partial":true, "selection":selection,
+        "members":[{"index_id":index,"outcome":"failed","is_error":true}],
+        "publication_vector":{"authority":"55".repeat(32),"observed_from_unix_ms":1,"observed_to_unix_ms":2,
+            "members":[{"index_id":index,"state":"unpublished"}]},
+        "error":{"code":"member_unavailable","failed_members":[index]}}});
+    assert_eq!(observed_binding(&result, &scope), Err(PUBLICATION_CHANGED));
+    result["structuredContent"]["publication_vector"]["members"][0]["state"] = json!("unobserved");
+    assert_eq!(
+        observed_binding(&result, &scope),
+        Err(PUBLICATION_UNVERIFIED)
+    );
+}
+
+#[test]
 fn browser_profile_skill_projection_preserves_native_failure_fields() {
     use airk_core::workbench_skills::SkillFailure;
     for (code, uncertain, locations) in [

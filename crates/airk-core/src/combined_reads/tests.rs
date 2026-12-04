@@ -532,6 +532,15 @@ fn cursor_identity_binds_publications_scope_controls_positions_but_not_observati
         ],
     );
     assert_eq!(identity, legacy_identity);
+    for absent in [
+        MemberPublication::unobserved(index(1), base.members[0].publication.clone()),
+        MemberPublication::unobserved(index(1), None),
+        MemberPublication::observed(index(1), None),
+    ] {
+        let mut unconfirmed = base.clone();
+        unconfirmed.members[0] = absent;
+        assert!(continuation_identity(&unconfirmed, &resolved, &controls, &positions).is_err());
+    }
     let mut dated = base.clone();
     dated.observed_from_unix_ms = 100;
     dated.observed_to_unix_ms = 200;

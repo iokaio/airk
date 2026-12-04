@@ -83,7 +83,8 @@ export function singleRequiredMemberRetry(combined: Record<string, any>): Record
             ||!integer(vector.observed_from_unix_ms,0)||!integer(vector.observed_to_unix_ms,vector.observed_from_unix_ms)
             ||!Array.isArray(vector.members)||vector.members.length!==1)return;
         const publication=vector.members[0];
-        if(!object(publication)||!fields(publication,['index_id','publication'])||publication.index_id!==index
+        if(!object(publication)||!fields(publication,['index_id','state','publication'])||publication.index_id!==index
+            ||publication.state!==undefined&&publication.state!=='unobserved'
             ||publication.publication!==undefined&&publication.publication!==null)return;
         const result=member.result;
         if(!object(result)||Object.hasOwn(result,'isError')&&result.isError!==true)return;

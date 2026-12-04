@@ -80,6 +80,9 @@ async fn console_refuses_stale_passages_after_live_publication_and_catalog_chang
     let mut command = Command::new("python");
     command
         .creation_flags(0x0800_0000)
+        .env_remove("CODEX_HOME")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("COPILOT_HOME")
         .args(["-B", "scripts/ui-review/passage_revision.py"])
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .arg(&installed.airkctl)

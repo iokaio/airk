@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { publicationNotice } from './searchProjection';
 import type {
     AgentCli, PermissionChange, PermissionLevel, PermissionReview,
     AgentEvidence, SelectedScopeObservation, TurnRequest, WorkbenchFeedbackDraft, WorkbenchFeedbackForm,
@@ -154,7 +155,14 @@ export function projectSearch(payload: Record<string, unknown>, indexes: readonl
     if (!evidence) {
         return { generation, query: prior?.query ?? '', busy: false, initialized: true, error: 'AIRK returned no versioned combined agent evidence.', results: [], coverage: [], partial: true, missing, roots: indexes, context: prior?.context ?? [], pinned: prior?.pinned ?? [], composer: prior?.composer ?? initialComposer(), feedback: prior?.feedback ?? initialFeedback(), ...(scope ? { scope } : {}) };
     }
-    const coverage = evidence.members.map(member => ({ indexId: member.index_id, name: byId.get(member.index_id)?.name ?? member.index_id, coverage: member.coverage, reasons: member.reasons }));
+    const vectorMembers = publicationMembers(payload);
+    const coverage = evidence.members.map((member, i) => {
+        const head = vectorMembers[i];
+        const notice = publicationNotice(head?.index_id === member.index_id ? head : {});
+        return {indexId:member.index_id, name:byId.get(member.index_id)?.name ?? member.index_id,
+            coverage:notice && member.coverage === 'complete' ? 'unavailable' as const : member.coverage,
+            reasons:notice ? [notice,...member.reasons] : member.reasons};
+    });
     const results: SearchLocation[] = [];
     for (const [memberIndex, member] of evidence.members.entries()) {
         const index = byId.get(member.index_id);
@@ -163,7 +171,9 @@ export function projectSearch(payload: Record<string, unknown>, indexes: readonl
             const native = object(resolvePointer(payload, location.result_pointer));
             const relative = indexedRelativePath(native.path);
             if (!relative) continue;
-            const publication = object(publicationMembers(payload)[location.origin.publication_ref.member]?.publication);
+            const head = vectorMembers[memberIndex];
+            if (location.origin.publication_ref.member !== memberIndex || head?.index_id !== member.index_id || publicationNotice(head)) continue;
+            const publication = object(head.publication);
             if (!publication.collection || typeof publication.collection !== 'string') continue;
             const indexed = location.indexed_range;
             const name = text(native.name, relative);

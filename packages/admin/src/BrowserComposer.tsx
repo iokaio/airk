@@ -313,7 +313,7 @@ export function BrowserComposer(props: {
     setProblem('');
     try { await work(); }
     catch (error) {
-      if (mounted.current) setProblem(error instanceof Error && error.message.startsWith('workbench_help_')
+      if (mounted.current) setProblem(error instanceof Error && error.message.startsWith('workbench_')
         ? workbenchRefusal(error.message) : message(error, 'The helper request failed.'));
     }
     finally {

@@ -25,6 +25,26 @@ function fixture() {
  }};
  return {capture,calls,raw,end(){current=false;}};
 }
+test('strategy projection accepts a confirmed empty head and refuses every unverified head', async () => {
+ const f = fixture(), reply = await f.capture.read('status', {});
+ const project = () => owner.capturedSingleIndexResult(f.capture, reply);
+ const vector = reply.logical.publication_vector;
+ for (const state of ['published', undefined]) {
+  vector.members = [{index_id:index, state, publication}];
+  assert.ok(project().publication);
+ }
+ vector.members = [{index_id:index, state:'unobserved', publication}];
+ assert.throws(project, /could not verify/i);
+ const result = reply.logical.members[0].result;
+ delete result.structuredContent.publication;
+ result.content[0].text = JSON.stringify(result.structuredContent);
+ vector.members = [{index_id:index,state:'unpublished'}];
+ assert.equal(project().publication, undefined);
+ for (const state of [undefined, 'unobserved', 'published', 'unknown', null]) {
+  vector.members = [{index_id:index,state}];
+  assert.throws(project, /could not verify/i);
+ }
+});
 test('browser library retains all25 templates, original3 qualified entries and strict validators',()=>{
  assert.equal(owner.CORE_PACK.length,25);assert.deepEqual(owner.CORE_PACK.filter(entry=>entry.runnable).map(entry=>entry.strategy.id),['airk.core/bug','airk.core/api','airk.core/explain']);
  assert.ok(owner.CORE_PACK.every(entry=>owner.validateStrategy(entry.strategy).ok&&(entry.runnable||entry.reason)));

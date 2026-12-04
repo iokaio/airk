@@ -852,8 +852,15 @@ async fn publication_binding(
         ) => PUBLICATION_CHANGED,
         _ => PUBLICATION_UNVERIFIED,
     })?;
-    let binding = WorkbenchPublicationBinding::from_read(&result)?;
-    (binding.scope == observation)
+    observed_binding(&result, &observation)
+}
+
+fn observed_binding(
+    result: &Value,
+    observation: &airk_core::combined_reads::SelectedScopeObservation,
+) -> Result<WorkbenchPublicationBinding, Rejected> {
+    let binding = WorkbenchPublicationBinding::from_read(result)?;
+    (&binding.scope == observation)
         .then_some(binding)
         .ok_or(PUBLICATION_CHANGED)
 }

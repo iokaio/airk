@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { absoluteRoot, array, fields, passageTitle, projectDocuments, projectPassages, relativePath, rootKey, string,
+import { absoluteRoot, array, fields, passageTitle, publicationNotice, projectDocuments, projectPassages, relativePath, rootKey, string,
     type SearchCitation, type SearchIndex, type SourceFolder, type SourceScope } from '../../../ui/src/workbench/search';
 export { publicationNotice } from '../../../ui/src/workbench/search';
 export { appendEvent, emptyTranscript } from '../../../ui/src/workbench/turnTranscript';
@@ -63,7 +63,9 @@ export async function projectEditorPassages(payload: Record<string,unknown>, ind
     const vector = array(fields(payload.publication_vector).members).map(fields);
     const results = projected.citations.map((hit,order):SearchLocation => {
         const index = selected.find(index=>index.id===hit.indexId)!;
-        const publication = fields(vector.find(row=>row.index_id===hit.indexId)?.publication);
+        const head=vector.find(row=>row.index_id===hit.indexId);
+        if (!head || publicationNotice(head)) throw Error('Could not verify the selected index publication. Try again.');
+        const publication = fields(head.publication);
         if (publication.token!==hit.revision) throw Error('The selected indexed publication changed.');
         const pointer=string(fields(array(payload.ranking)[order]).result_pointer);
         const nativeHit=fields(pointer.slice(1).split('/').reduce<unknown>((value,part)=>Array.isArray(value)?value[Number(part)]:fields(value)[part],payload));

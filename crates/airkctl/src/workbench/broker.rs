@@ -91,10 +91,25 @@ impl WindowAuthority<'_> {
             ),
         }
         .map_err(|_| PUBLICATION_UNVERIFIED)?;
-        let ControlResponse::ToolResult { result } = response else {
-            return Err(PUBLICATION_CHANGED);
-        };
-        WorkbenchPublicationBinding::from_read(&result)
+        match response {
+            ControlResponse::ToolResult { result } => {
+                WorkbenchPublicationBinding::from_read(&result)
+            }
+            ControlResponse::Failure { code }
+                if matches!(
+                    code.as_str(),
+                    "catalog_revision_changed"
+                        | "scoped_read_unavailable"
+                        | "scope_refused"
+                        | "window_unknown"
+                        | "window_lease_invalid"
+                        | "window_scope_not_granted"
+                ) =>
+            {
+                Err(PUBLICATION_CHANGED)
+            }
+            _ => Err(PUBLICATION_UNVERIFIED),
+        }
     }
 }
 

@@ -134,9 +134,9 @@ function range(value: unknown): LineRange | undefined {
 
 /** Disclose what the native member read established about the publication. */
 export function publicationNotice(member: Fields): string | undefined {
-  if (member.state === 'unpublished') return 'unpublished';
-  if (member.state === 'unobserved' || (!member.state && !member.publication)) return 'could not verify';
-  return undefined;
+  if (member.state === 'unpublished' && member.publication == null) return 'unpublished';
+  if ((member.state === 'published' || member.state === undefined) && member.publication) return undefined;
+  return 'could not verify';
 }
 
 function indexedRevision(body: Fields, ref: unknown, position: number, index: SearchIndex): string | undefined {
