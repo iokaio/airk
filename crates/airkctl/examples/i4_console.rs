@@ -20,8 +20,9 @@ fn run() -> anyhow::Result<std::process::ExitCode> {
         .parent()
         .and_then(Path::parent)
         .context("expected the installed I4 client")?;
+    let temporary = std::env::temp_dir().canonicalize()?;
     ensure!(
-        root.starts_with(std::env::temp_dir().canonicalize()?) && root.ends_with("i4"),
+        (root.starts_with(&temporary) || temporary == root.join("tmp")) && root.ends_with("i4"),
         "the console fixture requires a disposable I4 installation under the test TEMP"
     );
     let root = airk_process::user_folders::select_i4_fixture_root(root, |root| {
@@ -40,6 +41,21 @@ fn run() -> anyhow::Result<std::process::ExitCode> {
         );
         Ok(root.to_owned())
     })?;
+    let profile = root.join("tmp").canonicalize()?;
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args == ["--safe-mode", "auth", "status", "--json"] {
+        ensure!(temporary == profile, "expected the isolated vendor profile");
+        println!(
+            "{}",
+            serde_json::json!({"loggedIn": true, "authMethod":"claude.ai"})
+        );
+        return Ok(std::process::ExitCode::SUCCESS);
+    }
+    if args.starts_with(&["-p".into(), "--input-format".into(), "stream-json".into()]) {
+        ensure!(temporary == profile, "expected the isolated vendor profile");
+        observe_attachment(&profile)?;
+        return Ok(std::process::ExitCode::SUCCESS);
+    }
     with_fixture_discovery(
         move || {
             read(
@@ -66,6 +82,53 @@ fn run() -> anyhow::Result<std::process::ExitCode> {
             )))
         },
     )
+}
+
+#[cfg(all(windows, debug_assertions))]
+fn observe_attachment(profile: &std::path::Path) -> anyhow::Result<()> {
+    use anyhow::{Context, ensure};
+    use serde_json::{Value, json};
+    use std::io::{BufRead, Write};
+
+    let mut input = std::io::stdin().lock().lines();
+    let mut output = std::io::stdout().lock();
+    let initialize: Value = serde_json::from_str(&input.next().context("missing initialize")??)?;
+    ensure!(
+        initialize["request"]["subtype"] == "initialize",
+        "wrong handshake"
+    );
+    writeln!(
+        output,
+        "{}",
+        json!({"type":"control_response","response":{
+            "subtype":"success","request_id":initialize["request_id"],"response":{
+                "current_permission_mode":"default","account":{"loggedIn":true}
+            }
+        }})
+    )?;
+    output.flush()?;
+
+    let prompt: Value = serde_json::from_str(&input.next().context("missing prompt")??)?;
+    ensure!(prompt["type"] == "user", "wrong prompt envelope");
+    let attachment = prompt
+        .pointer("/message/content/1/text")
+        .and_then(Value::as_str)
+        .context("missing outgoing attachment")?;
+    let mut observed = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(profile.join("send-attachment-observed"))?;
+    observed.write_all(attachment.as_bytes())?;
+    let session = "i4-console-test";
+    for frame in [
+        json!({"type":"system","subtype":"init","session_id":session,"permissionMode":"default"}),
+        json!({"type":"user","isReplay":true,"uuid":prompt["uuid"],"session_id":session}),
+        json!({"type":"result","session_id":session,"is_error":false}),
+    ] {
+        writeln!(output, "{frame}")?;
+    }
+    output.flush()?;
+    Ok(())
 }
 
 #[cfg(not(all(windows, debug_assertions)))]

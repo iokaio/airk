@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Run the console while its private I4 owner changes an index and a window grant."""
 import json
+import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
+import traceback
 
 import win32con
 import win32console
@@ -27,23 +30,75 @@ def exercise(client, control, source, rendezvous):
     screen.SetConsoleScreenBufferSize(win32console.PyCOORDType(120, 36))
     screen.SetConsoleWindowInfo(True, win32console.PySMALL_RECTType(0, 0, 119, 35))
     lane_path = rendezvous / "native.jsonl"
+    folders = {"SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP"}
+    environment = {key: value for key, value in os.environ.items() if key.upper() in folders}
     with lane_path.open("wb") as lane:
-        child = subprocess.Popen([client, "--service-runtime-dir", control, "--root", source, "workbench", "--output", "json"], stdout=lane)
+        child = subprocess.Popen(
+            [client, "--service-runtime-dir", control, "--root", source, "workbench",
+             "--adapter", "claude", "--edit-mode", "ask-before-editing", "--output", "json"],
+            stdout=lane,
+            env=environment,
+        )
     try:
         def run(line, expected):
             for ch in line:
                 key(ord(ch.upper()), ch)
             wait_for(child, 120, "> " + line)
             key(win32con.VK_F2)
-            return wait_for(child, 120, expected)
+            if expected:
+                return wait_for(child, 120, expected)
+
+        def documents():
+            return [json.loads(line) for line in lane_path.read_bytes().split(b"\n")[:-1] if line]
+
+        def await_receipt(find, message):
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline and child.poll() is None:
+                if result := find(documents()):
+                    return result
+                time.sleep(0.03)
+            raise ValueError(message)
+
+        def ready(rows, excluded=None):
+            return next((row["result"]["outcome"]["request"] for row in reversed(rows)
+                         if row.get("status") == "turn_prepared"
+                         and row["result"]["outcome"]["status"] == "ready"
+                         and row["result"]["outcome"]["request"]["attachment_utf8"]
+                         and row["result"]["outcome"]["request"]["packet_id"] != excluded), None)
+
+        def confirm_line():
+            pending = run("/send", "Type SEND")
+            challenge = re.search(r"Type SEND ([a-f0-9]{8})", pending)
+            if challenge is None:
+                raise ValueError("The native Send challenge was not visible")
+            return "SEND " + challenge[1]
 
         wait_for(child, 120, "Fictional Project")
         key(ord("3"), "3")
         key(win32con.VK_F2)
         wait_for(child, 120, "Intended write folder")
         run("/search settlement", "Indexed passages")
+        run("/draft Inspect the settlement evidence.", "Outgoing preview")
+        run("/evidence add 1", "Outgoing preview")
+        first = await_receipt(ready, "Expected a ready preview with indexed evidence")
+        run(confirm_line(), "Turn settled")
+        turn = await_receipt(
+            lambda rows: next((row["turn"] for row in rows if row.get("status") == "turn"), None),
+            "The unchanged preview did not admit a turn",
+        )
+        assert turn["receipt"]["packet_id"] == first["packet_id"]
+        assert turn["receipt"]["packet_sha256"] == first["packet_sha256"]
+        wire = Path(control).parent / "tmp" / "send-attachment-observed"
+        assert wire.read_bytes() == first["attachment_utf8"].encode("utf-8")
+
+        run("/preview", "Outgoing preview")
+        second = await_receipt(lambda rows: ready(rows, first["packet_id"]), "Expected a fresh packet")
+        confirm = confirm_line()
         observe(child, rendezvous, "publication")
-        run("/excerpt 1", "An index publication changed")
+        run(confirm, None)
+        await_receipt(lambda rows: any(row.get("code") == "workbench_publication_changed" for row in rows),
+                      "The native Send did not refuse the superseded publication")
+        run("/excerpt 1", "Search before selecting a passage")
         run("/evidence add 1", "Search before selecting a passage")
         # A fresh canonical search can reuse only the retained query after invalidation.
         refreshed = run("/search", "Indexed passages")
@@ -53,15 +108,21 @@ def exercise(client, control, source, rendezvous):
         run("/excerpt 1", "Workbench response")
         run("/more", "Search before selecting a passage")
         rows = [json.loads(line) for line in lane_path.read_text(encoding="utf-8").splitlines() if line]
-        failures = [row["code"] for row in rows if isinstance(row, dict) and "code" in row]
-        if len(failures) != 4 or failures[0:2] != ["workbench_publication_changed", "workbench_search_unavailable"] or failures[-1] != "workbench_search_unavailable":
+        failures = [row["code"] for row in rows if "code" in row and row.get("status") != "recording_gap"]
+        expected = ["workbench_publication_changed", "workbench_search_unavailable",
+                    "workbench_search_unavailable", "scoped_read_unavailable",
+                    "workbench_search_unavailable"]
+        if failures != expected:
             raise ValueError("Unexpected refusal codes " + repr(failures))
-        (rendezvous / "scope-refusal.txt").write_text(failures[2], encoding="utf-8")
+        if any(row.get("status") == "turn" and row["turn"]["receipt"]["packet_id"] == second["packet_id"]
+               for row in rows):
+            raise ValueError("The refused Send admitted a turn")
+        (rendezvous / "scope-refusal.txt").write_text(failures[3], encoding="utf-8")
         key(win32con.VK_F10)
         if child.wait(timeout=10):
             raise RuntimeError("The console failed to close")
     except Exception:
-        (rendezvous / "failure.txt").write_text(cells(120, 36), encoding="utf-8")
+        (rendezvous / "failure.txt").write_text(traceback.format_exc() + cells(120, 36), encoding="utf-8")
         raise
     finally:
         if child.poll() is None:
