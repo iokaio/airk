@@ -5,10 +5,14 @@ Each PNG places an accepted images2 board on the left and the running Workbench 
 | Board | Workbench web | Evidence in the capture |
 | --- | --- | --- |
 | 01 · Architect opens a conflict | [Comparison](01-architect-open-conflict-web.png) | Three retained passages support the policy, implementation and reproduction claims. Claude Code has the Conflict investigation activity selected. |
+| 02 · Architect compares remedies | [Comparison](02-architect-compare-remedies-web.png) | The reviewer compares the two remedies and their work after receiving a reply from the isolated agent. |
+| 03 · Architect records the recommendation | [Comparison](03-architect-record-recommendation-web.png) | The decision owner is listed with approval pending. The driver saves and reopens the note after capture. |
 | 05 · Developer finds the posting date | [Comparison](05-developer-find-posting-date-web.png) | A workbook passage, CSV writer and consumer test are in the drafting context. The Current source card identifies the writer. |
 | 06 · Developer previews the turn | [Comparison](06-developer-preview-send-web.png) | The current draft includes the workbook and writer. The local omission record identifies the removed test and offers restoration. |
 | 09 · QA selects retest evidence | [Comparison](09-qa-select-retest-evidence-web.png) | Three results are selected. The QA-17 worksheet is open and the Codex preview has a native byte count and cap. |
 | 12 · Writer finds the governing passage | [Comparison](12-writer-find-governing-passage-web.png) | The governing contract, guide and writer are retained. The guide is open for inspection. |
+| 13 · Writer redlines the guide | [Comparison](13-writer-redline-guide-web.png) | The existing and proposed text and the margin note are local review material. |
+| 14 · Writer accepts wording | [Comparison](14-writer-approve-wording-web.png) | The note separates the contract from the fixture observation. The driver saves and reopens the wording with its cited revisions. |
 
 The native preview supplies the exact post-redaction attachment, digest and cap under decisions 3, 5 and 56. The default cap is 4,096 bytes. Before a ready preview exists, the composer labels the selected source-byte total separately. Decisions 6 and 26 govern recording. Browser turns keep sub-agents off. These fixture clients report an intended write folder without an enforced write boundary, so the UI shows that the client can write elsewhere. The fixture uses ordinary index order with local scoring off. Dates, ranks and locators come from the cited data when available. [Design recommendations](../../../design-recommendations-v2.md) · [Decisions](../../../decisions.md)
 

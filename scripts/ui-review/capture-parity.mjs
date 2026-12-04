@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Drive the running application through its own user controls in a disposable I4 project.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
 import { projectFixtureLabels } from './projection.mjs';
@@ -111,7 +112,80 @@ async function searchBoard(id, client, member, role, sources, query, currentSour
   await read('[...document.querySelectorAll(".wk-agent-tabs button")].find(x=>x.textContent==="Context").click()');
   await capture(code+'-web');
 }
+async function editorialBoard(flow,stage,code) {
+  const architect=flow==='architecture', deciding=stage==='decision';
+  await projectPage(manuscript);
+  await configureClient(architect && deciding?'codex':'claude',1,architect?'Conflict investigation':'Writer');
+  await useRole(architect?'Architect':'Writer');
+  async function indexed(name,query,path,kind) {
+    const member=await read('[...document.querySelector("#wb-search-index").options].find(row=>row.textContent==='+q(name)+').value');
+    await input('#wb-search-index',member,'change');
+    await addSource(query,path,kind);
+  }
+  await indexed('Contracts','Manuscript DOCX','export-contract.docx');
+  const prompt=architect?'Compare the remedies and identify who can decide.':"Revise the guide's claim and show its source.";
+  await input('[data-help-action=message]',prompt);
+  await click('[data-help-action=prepare-turn]');
+  await click('[data-help-action=send-turn]');
+  await until(selector('[aria-label="Current turn"]')+'?.textContent.includes("terminal")');
+  assert.ok(await read(selector('[aria-label="Agent reply"]')+'?.textContent.includes('+q(architect?'restoring omission':'Section 4')+')'),'Missing observed fixture reply');
+  if(architect){
+    await indexed('Manuscript','export_scenes','src/docx_writer.rs','code');
+    await indexed('QA exports','QA-17','runs/qa-17.md');
+    await indexed('QA exports','AMBER LANTERN','out/manuscript-old.docx');
+    await navigation('Conflicts');
+  } else {
+    await indexed('Manuscript','All exports','docs/compatibility.md');
+    await indexed('QA exports','QA-18','runs/qa-18.md');
+  }
+  await click('.wk-review-launch');
+  await click('.wk-review-controls .wk-link');
+  const draft=architect ? {
+    subject:'How should Manuscript DOCX handle Cut scenes?',firstTitle:'Restore omission',firstText:'Filter scenes marked Cut in the DOCX writer. Keep §4 as written. Verify the patch against the two-scene fixture.',
+    secondTitle:'Revise the contract',secondText:'Document inclusion as a product change. Maya must approve the new behavior and the guide will need a revision.',
+    firstWork:'Needs a writer patch and QA check.',secondWork:'Needs product-owner authority and updated help.',
+    owner:'Maya · Manuscript product owner',rationale:'No owner response attached. An agent recommendation cannot approve a contract change.',author:'Architecture reviewer',
+  } : {
+    subject:'Compatibility guide · §2',firstTitle:'Earlier guide',firstText:'All exports omit scenes marked Cut.',
+    secondTitle:'Proposed wording',secondText:deciding?'The Manuscript DOCX contract requires exports to omit scenes marked Cut.':'Manuscript DOCX exports omit scenes marked Cut.',
+    owner:'QA-18 · two-scene fixture',rationale:'The worksheet covers Manuscript DOCX only. Keep Archive outside the guide’s promise until it has its own fixture and result.',author:'Guide editor',
+  };
+  const revisions=architect?['manuscript/src/docx_writer.rs','qa-exports/out/manuscript-old.docx']:
+    ['contracts/export-contract.docx','manuscript/revisions/patched/docx_writer.rs','qa-exports/fixtures/two-scene.fixture.json','qa-exports/out/manuscript-patched.docx'];
+  draft.revisions=(await Promise.all(revisions.map(async file=>file+' · SHA-256 '+createHash('sha256')
+    .update(await readFile(path.join('fixtures/workbench-v2/workspace',file))).digest('hex')))).join('\n');
+  for (const [field,value] of Object.entries(draft)) await input('[data-review-field='+field+']',value);
+  const source='[data-review-field=source]';
+  const key=await read('[...'+selector(source)+'.options].find(x=>x.textContent.includes("export-contract.docx")).value');
+  await input(source,key,'change');
+  await click('.wk-review-editor button');
+  if(deciding)await click('[data-review-action=draft]');
+  await input('[data-help-action=message]',architect?'Ask about the governing passage.':'Check the scope of the guide sentence.');
+  await capture(code+'-web');
+  if(deciding){
+    await click('[data-review-action=decision]');
+    await until('document.querySelector(".wk-review [role=status]")');
+    const receipt=await read('document.querySelector(".wk-review [role=status]").innerText');
+    const match=/^Saved (\S+) with ([1-9]\d*) citations\./.exec(receipt);
+    assert.ok(match,receipt);
+    await navigation('Local records');
+    const form='[aria-label="Project dispositions"]';
+    await until(selector(form));
+    const record=selector(form)+'.querySelectorAll("input")';
+    await read('{const node=[...'+record+'].find(x=>x.parentElement.textContent.includes("Saved record ID"));node.value='+q(match[1])+';node.dispatchEvent(new Event("input",{bubbles:true}));}');
+    await read('[...'+selector(form)+'.querySelectorAll("button")].find(x=>x.textContent==="Reopen disposition").click()');
+    await until(selector(form)+'?.innerText.includes("Show note text")');
+    assert.ok(!await read(selector(form)+'.innerText.includes('+q(draft.rationale)+')'),'Reopen must leave saved note details closed');
+    await read('[...'+selector(form)+'.querySelectorAll("label")].find(x=>x.textContent.includes("Show note text")).querySelector("input").click()');
+    await until(selector(form)+'?.innerText.includes('+q(draft.secondText)+')');
+    assert.ok(await read(selector(form)+'.innerText.includes('+q(draft.revisions.split('\n')[0])+')'),'The record must retain its cited fixture revision');
+  }
+}
 const scenarios = [
+  ['02',()=>editorialBoard('architecture','draft','02-architect-compare-remedies')],
+  ['03',()=>editorialBoard('architecture','decision','03-architect-record-recommendation')],
+  ['13',()=>editorialBoard('wording','draft','13-writer-redline-guide')],
+  ['14',()=>editorialBoard('wording','decision','14-writer-approve-wording')],
   ['01', async()=>{await projectPage(manuscript);
   const catalog='.wk-project-tree > details.wk-tree-node';
   await click(catalog+'>summary');

@@ -34,6 +34,16 @@ export async function projectDisposition(project: string, request: ProjectDispos
   throw Error('The service did not confirm the requested record.');
 }
 
+type SaveRequest = Extract<ProjectDispositionRequest['request'], { action: 'save' }>;
+export type SaveAttempt = { current?: {content: string; id: string} };
+
+export function saveProjectReview(project: KnownSpace, index: string, request: SaveRequest, attempt: SaveAttempt) {
+  const selection = projectSelection(project, composerIndexes(project).map(member => member.id));
+  const content = JSON.stringify([index, selection, request]);
+  if (attempt.current?.content !== content) attempt.current = {content, id:browserId()};
+  return projectDisposition(project.id, {selection, id:attempt.current.id, index_id:index, request});
+}
+
 function problem(error: unknown): string {
   return dispositionMessage(error instanceof Error ? error.message : 'The request was not confirmed.');
 }
@@ -115,19 +125,15 @@ export function ProjectDispositions({ project, items }: { project: KnownSpace; i
     const ticket = generation.current;
     setBusy(true);
     try {
-      let id = record;
-      let request: ProjectDispositionRequest['request'];
+      let result: ProjectDispositionOutcome;
       if (action === 'save') {
         const selection = projectSelection(project, members.map(member => member.id));
-        request = { action, disposition: kind, author: author.trim(), text: note.trim(), evidence: dispositionEvidence(items, selection) };
-        const content = JSON.stringify([index, selection, request]);
-        if (attempt.current?.content !== content) attempt.current = { content, id: browserId() };
-        id = attempt.current.id;
+        result = await saveProjectReview(project, index, { action, disposition: kind, author: author.trim(), text: note.trim(),
+          evidence: dispositionEvidence(items, selection) }, attempt);
       } else {
-        if (!recordId(id)) throw Error('Enter the saved record ID.');
-        request = { action };
+        if (!recordId(record)) throw Error('Enter the saved record ID.');
+        result = await submit(record, { action });
       }
-      const result = await submit(id, request);
       if (ticket !== generation.current) return;
       switch (result.status) {
         case 'saved':

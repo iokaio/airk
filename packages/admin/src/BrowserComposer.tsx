@@ -95,7 +95,7 @@ function Preview(props: { history: HistoryDraft[]; value: BrowserPreview; client
 
 export function BrowserComposer(props: {
   scopeKey?: string; project: KnownSpace; conversationId?: string; visible: boolean; items: ContextItem[]; onContext(item: ContextItem): void;
-  reportAccess?(value:WriteAccess):void; attachSource?():void;
+  reportAccess?(value:WriteAccess):void; attachSource?():void; reviewSummary?:string;
   inspectPacket?(value: BrowserPreview | undefined, prompt?: string):void; packetOpen?:boolean; editSelection?:number;
 }): JSX.Element {
   const { project, items } = props;
@@ -104,6 +104,7 @@ export function BrowserComposer(props: {
   const [inspectPreview, setInspectPreview] = useState(false);
   const [history, setHistory] = useState<HistoryDraft[]>([]);
   const sentPrompt = useRef('');
+  const sentAgent = useRef('Agent');
   const historyScope = useRef<string>();
   const selectedScope = props.scopeKey ?? JSON.stringify([project.id,project.namespace,project.revision,project.state,project.members,project.truncated]);
   const liveScope = useRef(selectedScope);
@@ -311,7 +312,7 @@ export function BrowserComposer(props: {
   }
 
   function send() {
-    if ((!helpChat && permission?.acknowledgement_required) || !props.visible || !preview || preview.outcome.status !== 'ready' || !preview.click_id
+    if (!client || (!helpChat && permission?.acknowledgement_required) || !props.visible || !preview || preview.outcome.status !== 'ready' || !preview.click_id
         || helper?.generation !== preview.owner_generation || !ready || inFlight || locked.current) return;
     const exact: BrowserTurnAddress = {
       owner_generation: preview.owner_generation, conversation_id: conversation, click_id: preview.click_id,
@@ -325,6 +326,7 @@ export function BrowserComposer(props: {
       if (sent.status === 'refused') { setProblem(workbenchRefusal(sent.code)); return; }
       historyScope.current = selectedScope;
       sentPrompt.current = prompt;
+      sentAgent.current = displayAgent(client.id);
       setTranscript(emptyTranscript);
       submittedPermissions.current.clear();
       currentTurn.current = exact;
@@ -422,7 +424,9 @@ export function BrowserComposer(props: {
       checked={row.choice==='keep'} disabled={busy || inFlight} onChange={e=>{const kept=e.currentTarget.checked;
         setHistory(items=>items.map((item,i)=>i===index?{...item,choice:kept?'keep':'exclude'}:item));invalidate();}}/>
       {row.entry.role} · {row.entry.text}</label>) : <p>No completed messages in this draft.</p>}</section>}
-    {tab === 'Conversation' && summary}
+    {tab === 'Conversation' && (!address || historyScope.current !== selectedScope) && summary}
+    {tab === 'Conversation' && address && historyScope.current === selectedScope &&
+      workbench.ConversationMessage('user',sentPrompt.current,sentAgent.current)}
     {tab==='Context' && props.packetOpen && preview && <div class="wk-context-summary">
       <h3>You · message draft</h3><p>{prompt}</p>
       <h3>Agent destination</h3><p>{agent} · {preview.binding.destination} · Billing unknown. Send sends the reviewed message and evidence to this destination.</p>
@@ -436,11 +440,11 @@ export function BrowserComposer(props: {
     })}<details ref={editor} class="wk-edit-context"><summary>Edit context</summary>{contextEditor}</details></div>
     {tab === 'Tool activity' && !address && <p>No agent has run for this view.</p>}
     {address ? <section aria-label="Current turn">
-      <h2>Current turn</h2>
+      <h2 class={tab==='Conversation'?'wk-sr':''}>Current turn</h2>
       <p role="status">{phase ? phase.replaceAll('_', ' ') : historyScope.current !== selectedScope ? 'Turn started in a previous scope. Stop is available.' : 'Checking turn status…'}</p>
       {hint ? <p role="status">{hint}</p> : null}
       {transcript.gap ? <p role="status">Some earlier reply output is unavailable.</p> : null}
-      <div role="log" aria-label="Agent reply"><pre class="wb-compose-text">{transcript.text}</pre></div>
+      {historyScope.current === selectedScope && workbench.ConversationMessage('assistant',transcript.text,sentAgent.current)}
       {transcript.permissions.length ? <section aria-label="Permission request">
         <h3>Permission requested</h3>
         {transcript.permissions.map(permission => <div key={permission.permission_id}>
@@ -458,6 +462,7 @@ export function BrowserComposer(props: {
         <button type="button" disabled={!inFlight} data-help-action="stop-turn" onClick={stop}>Stop</button>
       </div>
     </section> : null}
+    {tab==='Conversation' && props.reviewSummary && <article class="wk-chat-message"><strong>Workbench · review draft</strong><p>{props.reviewSummary}</p></article>}
     {preview && client && <details class="wk-preview-inspector" open={inspectPreview} onToggle={e=>setInspectPreview(e.currentTarget.open)}>
       <summary>Outgoing preview · {preview.outcome.status === 'ready' ? 'Ready to send' : 'Blocked'}</summary>
       {preview.outcome.status === 'ready' && props.inspectPacket && <button type="button" data-help-action="open-packet"

@@ -494,3 +494,20 @@ The following entries have a surviving owner for some or all of their functions.
 | [05 · Find the posting date](design/images2/05-developer-find-posting-date.png), native passage title and range | Not applicable. The Admin pages manage indexes. [Routes](../../packages/admin/src/browserRoutes.ts) | Partial. In the source fixture the passage search for “settlement date” returns the explanatory comment in `csv.rs` at lines 1–39. Code search finds `write_payout_row` at lines 81–97. The browser shows the returned span. [Search projection](../../packages/ui/src/workbench/search.ts) | Partial. The same native passage ranking applies to an equivalent indexed query. [Editor reads](../../packages/vscode/src/workbench/evidenceReads.ts) | Partial. The console retains the native passage range from the same lookup. [Console chat](../../crates/airkctl/src/cli/workbench/chat/live.rs) |
 
 The retrieval owner can evaluate whether the governing symbol should rank for this query. The source fixture and query are sufficient to reproduce the gap. No additional match offsets were available in the native passage response.
+
+### Architecture and editorial reviews on the web
+
+| Mock | Admin | Workbench web | Workbench VS Code | Workbench console |
+| --- | --- | --- | --- | --- |
+| 02 · Compare remedies | [Not applicable][author-admin], project Workbench flow | [Implemented][author-cards]. Two remedies, their work, the owner, governing citation and agent statement. | [Partial][author-editor]. Shared cards are available for editor adoption. | [Not applicable][author-cli], graphical comparison layout. |
+| 03 · Save recommendation | [Not applicable][author-admin], project Workbench flow | [Implemented][author-web]. Saves rationale, alternatives, author, owner, citations and revision notes under decisions 57 and 58. | [Partial][author-editor]. The record operation is available. | [Implemented][author-cli]. The scoped record operation saves the same recommendation. |
+| 13 · Redline guide | [Not applicable][author-admin], project Workbench flow | [Implemented][author-cards]. Current text, replacement and the extent of the evidence remain distinct. | [Partial][author-editor]. Shared cards are available for editor adoption. | [Not applicable][author-cli], graphical redline layout. |
+| 14 · Accept wording | [Not applicable][author-admin], project Workbench flow | [Implemented][author-web]. Saves the accepted sentence and evidence note with citations. | [Partial][author-editor]. The record operation is available. | [Implemented][author-cli]. The scoped record operation saves the same editorial disposition. |
+
+[author-admin]: ../../packages/admin/src/browserRoutes.ts
+[author-cards]: ../../packages/ui/src/workbench/editorialReview.ts
+[author-web]: ../../packages/admin/src/EditorialReview.tsx
+[author-editor]: ../../packages/vscode/src/workbench/README.md
+[author-cli]: cli-map.md
+
+The [paired captures](design/ui-review/parity/README.md) show the live project, selected client, source and review material. A separate seat owns editor visual qualification.

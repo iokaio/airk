@@ -1139,7 +1139,30 @@ fn claude_fixture_subprocess() {
     }
     let prompt = prompt.unwrap();
     assert_eq!(prompt["type"], "user");
-    let attachment = if role == "scope-owner-child" {
+    let attachment = if role == "role-review-child" {
+        let blocks = prompt["message"]["content"].as_array().unwrap();
+        let packet: Value =
+            serde_json::from_str(blocks.last().unwrap()["text"].as_str().unwrap()).unwrap();
+        assert_eq!(packet["schema"], "airk.workbench.attachment/1");
+        let items = packet["items"].as_array().unwrap();
+        assert!(
+            items
+                .iter()
+                .any(
+                    |item| item["origin"]["source_relative_path"] == "export-contract.docx"
+                        && !item["text"].as_str().unwrap_or_default().is_empty()
+                )
+        );
+        match blocks[0]["text"].as_str().unwrap() {
+            "Compare the remedies and identify who can decide." => {
+                "I recommend restoring omission. The writer currently includes every scene. The alternative changes the contract and needs the product owner's approval."
+            }
+            "Revise the guide's claim and show its source." => {
+                "Section 4 requires Manuscript DOCX exports to omit Cut scenes. State the contract requirement and cite the observed run separately. Archive still needs its own evidence."
+            }
+            other => panic!("Unexpected role fixture prompt: {other}"),
+        }
+    } else if role == "scope-owner-child" {
         assert_eq!(
             prompt["message"]["content"][0]["text"],
             "Check the isolated fixture."
@@ -1199,6 +1222,11 @@ fn claude_fixture_subprocess() {
             "type":"content_block_delta","delta":{"type":"text_delta","text":text},
         }})
     };
+    if role == "role-review-child" {
+        send(delta(attachment));
+        send(json!({"type":"result","session_id":session,"is_error":false}));
+        return;
+    }
     let _descendant = if matches!(role.as_str(), "children" | "children-approval") {
         let child = start_fixture_descendant("parent");
         send(delta("children ready"));
@@ -1847,7 +1875,12 @@ fn scope_owner_subprocess() -> anyhow::Result<()> {
     host.preview_adapter = PreviewAdapter {
         binding: fixture_preview_binding,
         launch: |binding| {
-            Ok(prepare(Path::new(&binding.working_directory), "scope-owner-child").launch)
+            let scenario = if std::env::var_os("AIRK_TEST_UI_PARITY_ROLE_TURNS").is_some() {
+                "role-review-child"
+            } else {
+                "scope-owner-child"
+            };
+            Ok(prepare(Path::new(&binding.working_directory), scenario).launch)
         },
     };
     let Some(root) = browser_root else {

@@ -107,6 +107,7 @@ fn capture_graphical_role_boards() -> Result<()> {
             let mut command = super::scope_host::fixture_command()?;
             command
                 .env("AIRK_TEST_UI_PARITY_PERMISSIONS", "1")
+                .env("AIRK_TEST_UI_PARITY_ROLE_TURNS", "1")
                 .env("AIRK_TEST_SCOPE_BROWSER_CONTROL", &installed.control)
                 .env("AIRK_TEST_SCOPE_BROWSER_PROJECT", id)
                 .env(

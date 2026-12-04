@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: Apache-2.0
+/** Draft material comes from the reviewer. Source identity stays on the selected context item. */
+export type ReviewFlow = 'architecture' | 'wording';
+export type ReviewStep = 'draft' | 'decision';
+export interface ReviewDraft {
+  subject: string;
+  firstTitle: string;
+  firstText: string;
+  firstWork: string;
+  secondTitle: string;
+  secondText: string;
+  secondWork: string;
+  owner: string;
+  rationale: string;
+  revisions: string;
+  author: string;
+  source: string;
+}
+export const blankReview: ReviewDraft = {
+  subject: '', firstTitle: '', firstText: '', firstWork: '', secondTitle: '', secondText: '', secondWork: '', owner: '', rationale: '', revisions: '', author: '', source: '',
+};
+
+export function reviewLabels(flow: ReviewFlow, step: ReviewStep) {
+  if (flow === 'architecture') return {
+    page: step === 'draft' ? 'Decide the export contract' : 'Record the recommendation',
+    subtitle: step === 'draft' ? 'Compare the approved rule with the observed implementation.' : 'Keep the recommendation, governing source and decision authority together.',
+    eyebrow: step === 'draft' ? 'Architecture decision' : 'Decision draft',
+    first: 'Recommended remedy', second: 'Alternative remedy', note: 'Authority', owner: 'Decision owner',
+    action: step === 'draft' ? 'Prepare decision record' : 'Save recommendation', disposition: 'request_owner_approval' as const,
+  };
+  return {
+    page: step === 'draft' ? 'Revise the compatibility guide' : 'Approve a sentence a reader can verify',
+    subtitle: step === 'draft' ? 'Redline the documentation against the governing passage.' : 'Keep the contract claim separate from the test evidence for an individual build.',
+    eyebrow: step === 'draft' ? 'Writer’s draft' : 'Editorial review',
+    first: 'Earlier guide', second: 'Proposed wording', note: step === 'draft' ? 'Margin note' : 'Evidence note', owner: 'Evidence summary',
+    action: step === 'draft' ? 'Review proposed wording' : 'Accept wording', disposition: 'accept_wording' as const,
+  };
+}
+
+export function reviewNote(flow: ReviewFlow, draft: ReviewDraft): string {
+  const labels = reviewLabels(flow,'decision');
+  return [draft.subject, labels.first+' · '+draft.firstTitle, draft.firstText, draft.firstWork, labels.second+' · '+draft.secondTitle,
+    draft.secondText, draft.secondWork, labels.owner+' · '+draft.owner, draft.rationale, draft.revisions].filter(Boolean).join('\n\n');
+}
+
+type Child<N> = N | string | null;
+type View<N> = (tag:string, props:Record<string, unknown> | null, ...children:Child<N>[])=>N;
+
+export function editorialComponents<N>(h:View<N>) {
+  function Review(options:{flow:ReviewFlow;step:ReviewStep;draft:ReviewDraft;action:N;editor:N;feedback:N}) {
+    const {flow,step,draft} = options, labels = reviewLabels(flow,step);
+    const architecture = flow==='architecture', deciding = step==='decision';
+    const block=(title:string, type:string, text:string, tone:string)=>h('article',{class:'wk-review-choice '+tone},
+      h('h3',null,title),h('span',{class:'wk-badge'},type),h('p',null,text));
+    const draftBlock = (heading:string, text:string, work:string, tone:string)=>h('article',{class:'wk-review-choice '+tone},
+      h(architecture?'h3':'span',architecture?null:{class:'wk-eyebrow'},heading),h('p',null,text),work?h('strong',{class:'wk-work-required'},work):null);
+    return h('section',{class:'wk-card wk-task wk-review '+(deciding?'wk-decision':'wk-drafting'),'aria-label':labels.eyebrow},
+      h('div',{class:'wk-eyebrow'},labels.eyebrow),h('h2',null,draft.subject || (architecture?'Compare two remedies':'Review the guide sentence')),
+      h('div',{class:'wk-review-choices '+(deciding?'wk-review-pair':'wk-review-stack')},
+        !deciding ? draftBlock(architecture ? draft.firstTitle || labels.first : 'Current guide',draft.firstText,draft.firstWork,architecture?'wk-remedy':'wk-earlier') : block(draft.firstTitle || labels.first,architecture?'Recommended':deciding?'Replace':'Current guide',draft.firstText || 'Enter the existing claim or recommended remedy.',architecture?'wk-remedy':'wk-earlier'),
+        !deciding ? draftBlock(architecture ? draft.secondTitle || labels.second : 'Proposed wording',draft.secondText,draft.secondWork,architecture?'wk-alternative':'wk-wording') : block(draft.secondTitle || labels.second,architecture?'Alternative':'Proposed wording',draft.secondText || 'Enter the alternative or proposed wording.',architecture?'wk-alternative':'wk-wording')),
+      h('div',{class:'wk-review-note'},h('span',{class:'wk-eyebrow'},!deciding && architecture?'Decision owner':labels.note),
+        deciding || architecture ? h('h3',null,draft.owner || labels.owner) : null,architecture && deciding ? h('span',{class:'wk-badge wk-pending'},'Decision pending') : null,
+        !deciding && architecture ? null : h('p',null,draft.rationale || (architecture?'A recommendation needs a decision from the owner.':'Cite the governing text and describe what the tested case covered.'))),
+      h('div',{class:'wk-review-controls'},options.action,options.editor),options.feedback);
+  }
+  function ConversationMessage(role:'user'|'assistant', text:string, agent:string) {
+    return h('article',{class:'wk-chat-message'},h('strong',null,role==='user'?'You':agent+' · agent statement'),h('p',role==='assistant'?{role:'log','aria-label':'Agent reply'}:null,text));
+  }
+  return {Review,ConversationMessage};
+}

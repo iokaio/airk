@@ -12,6 +12,8 @@ import { browserPath, PICKER, type BrowserRoute } from './browserRoutes';
 import { currentSession, onSessionChange } from './session';
 import { PageVisible } from './pageVisibility';
 import { BrowserComposer } from './BrowserComposer';
+import { EditorialReview } from './EditorialReview';
+import { reviewLabels, type ReviewFlow, type ReviewStep } from '../../ui/src/workbench/editorialReview';
 import { WorkbenchSearchScreen, type SearchCommand } from './WorkbenchSearchScreen';
 import { browserWorkbenchSearch } from './workbenchSearch';
 import { workbench } from './graphicalWorkbench';
@@ -68,6 +70,12 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
   const [editSelection,setEditSelection] = useState(0);
   const [command, issue] = useState<SearchCommand>();
   const [role, setRole] = useState('');
+  const [review,setReview] = useState<{flow:ReviewFlow;step:ReviewStep}>();
+  const [reviewVisible,showReview] = useState(false);
+  const [reviewOwner,setReviewOwner] = useState('');
+  function openReview(flow:ReviewFlow, step:ReviewStep) {
+    setPacket(undefined);setReview({flow,step});showReview(true);
+  }
   const [claims, assignClaims] = useState<ClaimSelection>({});
   const [claimRole, setClaimRole] = useState<ClaimRole>('policy');
   const [statements, setStatements] = useState<Partial<Record<ClaimRole,string>>>({});
@@ -101,6 +109,8 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       setPages({});
       setSource(undefined);
       setPacket(undefined);
+      setReview(undefined);setReviewOwner('');
+      showReview(false);
       assignClaims({});
       setStatements({});
       setInspect(false);
@@ -118,7 +128,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
     return () => window.removeEventListener('keydown', focus);
   }, []);
   function go(item: Destination, query?: string) {
-    setPacket(undefined);
+    setPacket(undefined);showReview(false);
     if (item === 'Indexes') { props.showIndexes(); return; }
     const path = destinationPath(project.id,item);
     if (path !== window.location.pathname) {
@@ -210,7 +220,9 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
   const effective = route.view === 'records' && selected !== 'Query records' ? 'Local records'
     : route.view === 'compose' ? 'Conversation' : selected;
   const [pageTitle,subtitle] = packet ? ['Review the evidence going to the agent','Inspect the frozen attachment and its digest before choosing Send.'] : titles[effective];
-  const title = !packet && effective==='Search' && role ? 'Search the index and add results to the context' : pageTitle;
+  const activeReview = !packet && reviewVisible && review && route.view==='search' && !props.setup ? reviewLabels(review.flow,review.step) : undefined;
+  const ownerName = reviewOwner.split(' · ')[0].trim();
+  const title = activeReview ? activeReview.page + (review?.flow==='architecture' && review.step==='decision' && ownerName ? ' for '+ownerName : '') : !packet && effective==='Search' && role ? 'Search the index and add results to the context' : pageTitle;
   const valid = project.revision !== null && project.state !== 'unindexed';
   const content = <>
     {props.setup}
@@ -226,12 +238,16 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
               <p>{omission.reason==='user_removed' ? 'Removed from this turn' : omission.reason==='budget' ? 'Outside the attachment budget' : 'Sensitive content redacted · '+(omission.secret_rule ?? 'redacted').replaceAll('_',' ')}</p>
               {item && omission.reason==='user_removed' && <button type="button" onClick={()=>props.updateItem({...item,evidence:{...item.evidence,removed:false}})}>Restore removed item</button>}</div>;
           })}</section></>}
-      <div hidden={!!packet || route.view === 'records' || selected === 'Conflicts' || !!props.setup}><PageVisible.Provider value={!packet && route.view !== 'records' && selected !== 'Conflicts' && !props.setup}>
+      {review && <div class="wk-review-work" hidden={!activeReview}><EditorialReview key={props.scopeKey+review.flow} project={project} flow={review.flow}
+        step={review.step} ownerChanged={setReviewOwner} items={props.items} update={props.updateItem} search={()=>go('Search')}
+        next={()=>openReview(review.flow,'decision')}/></div>}
+      <div hidden={!!activeReview || !!packet || route.view === 'records' || selected === 'Conflicts' || !!props.setup}><PageVisible.Provider value={!activeReview && !packet && route.view !== 'records' && selected !== 'Conflicts' && !props.setup}>
         <WorkbenchSearchScreen project={project} graphical role={role} command={command} chatItems={props.items} onRole={setRole}
           removeFromChat={item=>props.updateItem({...item,evidence:{...item.evidence,removed:true}})} onIndexFolder={props.showIndexes}
           onIndexLibrary={props.showIndexes} onChatContext={props.onContext}/>
+        {role==='Writer' && <button type="button" class="wk-review-launch" onClick={()=>openReview('wording',review?.flow==='wording'?review.step:'draft')}>Review guide wording →</button>}
       </PageVisible.Provider></div>
-      {!packet && selected === 'Conflicts' && !props.setup && <>{workbench.Card(project.name + ' / unresolved claims',
+      {!activeReview && !packet && selected === 'Conflicts' && !props.setup && <>{workbench.Card(project.name + ' / unresolved claims',
         workbench.Claims({items:props.items,roles:claims,statements,selected:claimRole,inspect:showClaim,
           origin:item=>rootLabel(item)+' · '+indexedSourceLabel(item)}))}
         {workbench.Source(claim?.title ?? 'Select a supporting source',
@@ -250,6 +266,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
               {claim && <><code>{indexedSourceLabel(claim)}</code><pre>{evidenceText(claim.evidence)}</pre></>}
               <button type="button" onClick={()=>setInspect(false)}>Close inspection</button></section>}</>,
           claim ? rootLabel(claim)+' · indexed' : undefined)}
+        <button type="button" class="wk-review-launch" onClick={()=>openReview('architecture',review?.flow==='architecture'?review.step:'draft')}>Compare remedies →</button>
       </>}
       {route.view === 'records' && !props.setup && <ProjectRecords project={project} items={props.items} bookmark={route.record}/>}
     </> : <section class="wk-card"><h2>Index setup</h2><p>This project has no readable index.</p>
@@ -258,12 +275,13 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       <button onClick={()=>setSource(undefined)}>Close source</button>)}
   </>;
   return <>{workbench.Shell({
-    notice:props.notice,project:project.name,destination:effective,tree,title,subtitle,projectTools:props.projectTools,link:item=>destinationPath(project.id,item),onNavigate:go,
+    notice:props.notice,project:project.name,destination:effective,tree,title,subtitle:activeReview?.subtitle ?? subtitle,projectTools:props.projectTools,link:item=>destinationPath(project.id,item),onNavigate:go,
     switchProject:<a href={PICKER}>Switch workspace</a>,
     search:<input type="search" aria-label="Global project search" placeholder="Search code and documents in every root…"
       ref={globalInput} value={globalQuery} onInput={event=>setGlobalQuery(event.currentTarget.value)}
       onKeyDown={event=>{if(event.key==='Enter' && globalQuery.trim())go('Search',globalQuery.trim());}}/>,
     content,conversation:<div hidden={!valid || !!props.setup}><BrowserComposer key={route.view==='compose' ? route.record ?? 'current' : 'current'}
+      reviewSummary={activeReview && reviewOwner ? (review?.flow==='architecture'?'Decision owner · ':'Evidence note · ')+reviewOwner : undefined}
       editSelection={editSelection} scopeKey={props.scopeKey} project={project} reportAccess={setAccess} inspectPacket={(value,prompt)=>setPacket(value?{value,prompt:prompt??''}:undefined)} packetOpen={!!packet} attachSource={()=>go('Search')} conversationId={route.view==='compose'?route.record:undefined} visible={valid && !props.setup} items={props.items} onContext={props.updateItem}/></div>,
   })}</>;
 }
