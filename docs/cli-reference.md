@@ -31,6 +31,9 @@ Every public `airk` command and subcommand, exactly as `airk <command> --help` p
 - [`airk arbiter remove`](#airk-arbiter-remove)
 - [`airk arbiter status`](#airk-arbiter-status)
 - [`airk arbiter status-legacy`](#airk-arbiter-status-legacy)
+- [`airk case`](#airk-case)
+- [`airk case run`](#airk-case-run)
+- [`airk case show`](#airk-case-show)
 - [`airk citation`](#airk-citation)
 - [`airk citation open`](#airk-citation-open)
 - [`airk citation verify`](#airk-citation-verify)
@@ -197,6 +200,7 @@ Commands:
   open           Open the AIRK project picker or a saved browser screen
   rotate         Replace the browser HTTP access token and invalidate browser cookies
   feedback       Review and submit a public bug report, feature request or feedback
+  case           Run and inspect bounded native QA cases
   workbench      Open the interactive Workbench or run a scoped Workbench operation
   arbiter        Explicit optional model configuration, provisioning and recovery
   version        Print the version document: airk, its contracts and the installation
@@ -1405,6 +1409,128 @@ Options:
 Inspect retained CPU configuration/3 and status/2 without device migration
 
 Usage: airk arbiter status-legacy [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk case
+
+```text
+Run and inspect bounded native QA cases
+
+Usage: airk case [OPTIONS] <COMMAND>
+
+Commands:
+  run   Run one version 1 case. Read the reviewed declaration as JSON on stdin
+  show  Read one case receipt. Pass the current project, index and scope selection as JSON on stdin
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk case run
+
+```text
+Run one version 1 case. Read the reviewed declaration as JSON on stdin
+
+Usage: airk case run [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk case show
+
+```text
+Read one case receipt. Pass the current project, index and scope selection as JSON on stdin
+
+Usage: airk case show [OPTIONS] <RUN_ID>
+
+Arguments:
+  <RUN_ID>
+
 
 Options:
       --output <OUTPUT>
