@@ -1,0 +1,36 @@
+  AIRK WORKBENCH   Manuscript exports                          No active turn
+   Search   Chat   Sub-agents   Records   Help
+───────────────────────────────────────────────────────────────────────────────
+
+  ▌ QA case review
+  Codex   Ask before editing   Recording idle   Requests 0
+
+  ┌─ Native receipt ────────────────────────────────────────────────────────┐
+  │ Output inspected                                                        │
+  │ case-outputs/a2ed92761b6d38ea278402ca37d743d7/output.docx               │
+  │ SHA-256 c8c2078d88b3                                                    │
+  │ Exit code 0                                                             │
+  │ Scope: this build, fixture and format                                   │
+  └─────────────────────────────────────────────────────────────────────────┘
+  ┌─ Case decision ─────────────────────────────────────────────────────────┐
+  │ Qualified · Manuscript DOCX                                             │
+  │ Build: reviews/case-exporter.exe @ 55ff1d0aa3bf                         │
+  │ Fixture: fixtures/two-scene.fixture.json @ 7c7e7d5497bf                 │
+  │                                                                         │
+  │ BLUE HARBOR · Expected present · Found                                  │
+  │ AMBER LANTERN · Expected absent · Absent                                │
+  │                                                                         │
+  │ Accept this case                                                        │
+  │ /case accept <decision ID> <author> | <note>                            │
+  └─────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+───────────────────────────────────────────────────────────────────────────────
+  ▌ > Type a prompt or / for commands
+
+   F2  Run   F3  Full result   F1  Actions   PgUp/PgDn

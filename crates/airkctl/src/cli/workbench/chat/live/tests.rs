@@ -173,6 +173,7 @@ fn console_with_active_turn(
         allow_subagents: false,
         pending: BTreeMap::new(),
         children: BTreeMap::new(),
+        cases: cases::CaseReview::default(),
         search: search::SearchPage::default(),
         screen: None,
         working_directory: root.display().to_string(),

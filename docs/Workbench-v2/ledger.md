@@ -944,3 +944,16 @@ On Node 24.15.0 and Edge 158.0.4370.45, all 15 focused harness controls passed, 
 The second invocation stopped in its second Admin suite with 286 passed, 1 failed, and 2 skipped. The project-bookmark test at `packages/admin/test/workbenchSearch.dom.test.mjs:611` raised `ABORT_ERR` from a five-second fixture event wait after the page attached. The receipt does not distinguish the fresh summary request wait from the record detail request wait. The Admin failure prevented the shared UI and editor suites from starting in that pass. The original navigation case passed all four Admin suites. The failed pass's 19 browser jobs verified empty, with zero leftover profiles, markers or owned Edge PIDs. Independent review and disposition of the separate bookmark failure remain with the coordinator.
 
 The active desktop, effective user and default owner matched `TYAI\tdotn` and `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable. Both invocations used the same 275 input hashes. The C: reservation was 1 GiB above a 150 GiB floor, with 364,567,289,856 free bytes observed after the second invocation. Raw logs, commands, timings and checks are in `temp/edge-harness-reliability/`.
+
+
+
+
+### Foreground QA case review
+
+Board 11 uses the installed native case producer and project disposition owner. Both width journeys refused a missing run and mismatched build, then qualified the selected fixture and the expected presence of BLUE HARBOR and absence of AMBER LANTERN. Each accepted its own decision and reopened the note and witness separately. The first case pilot rejected an inherited vendor profile selector. The producer now receives only Windows runtime folders and isolated temporary paths. Another pilot observed Contracts move from unavailable to published during a detail read and correctly invalidated the view. The fixture now proves the three required publications before starting the timed case journey. [Case frames](design/ui-review/parity/README.md#console-qa-case-decision)
+
+An early serialized Admin run on the case branch failed the agent-profile DOM observation at `packages/admin/test/workbenchSearch.dom.test.mjs:1271` after 283 passes and two skips. The focused test passed against its own fresh Edge harness. The complete result is recorded with the console validation receipts.
+
+The replacement case commit on `db36e785f` retains the reviewed Board 11 capture pair. A fresh disposable I4 run completed both widths in 62.80 seconds without retry. The signed Send fix distinguishes failed member observations from confirmed absence, and the stale-passage test still exercises its deliberate publication and catalog changes. Scoped Clippy and 42 console tests passed (462 filtered). Serialized Edge passed 285 Admin, 246 shared UI and 1,151 editor tests. Repository checks passed for 12,476 public files. Decision 68 records the native member observation contract.
+
+The mechanical replay on `a245106de` passed scoped Clippy, all 42 selected console tests (463 filtered), and the disposable Board 11 at both widths in 63.82 seconds. Serialized Edge passed 286 Admin, 246 shared and 1,157 editor tests. Repository checks covered 12,477 public files. The approved implementation and public frame bytes are identical to `25c78f403`.

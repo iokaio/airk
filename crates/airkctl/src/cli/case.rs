@@ -170,7 +170,7 @@ pub(super) fn snapshot_notices(value: &serde_json::Value) -> Vec<String> {
     }
 }
 
-fn detail(reason: CaseRefusal) -> &'static str {
+pub(super) fn detail(reason: CaseRefusal) -> &'static str {
     match reason {
         CaseRefusal::CustodyUnavailable => "Verified process or file custody is unavailable.",
         CaseRefusal::BuildMismatch => "The executable differs from the reviewed build.",

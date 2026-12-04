@@ -224,7 +224,7 @@ pub(super) fn frame(
             "[Search]   Chat   Sub-agents   Records   Help"
         }
         "Sub-agents" => "Search   Chat   [Sub-agents]   Records   Help",
-        "Records" | "Trail" => "Search   Chat   Sub-agents   [Records]   Help",
+        "QA case review" | "Records" | "Trail" => "Search   Chat   Sub-agents   [Records]   Help",
         "Commands" | "Help" => "Search   Chat   Sub-agents   Records   [Help]",
         _ => "Search   [Chat]   Sub-agents   Records   Help",
     };

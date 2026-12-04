@@ -66,6 +66,7 @@ pub(super) async fn witness(
     installed: &I4Fixture,
     repo: &Path,
     project: &str,
+    console: bool,
 ) -> Result<Value> {
     let index = fixture.indexes[2];
     let folder = Path::new(&fixture.registrations[2].root);
@@ -115,23 +116,43 @@ pub(super) async fn witness(
         installed.root.join("tmp/role-case-input.json"),
         serde_json::to_vec(&declaration)?,
     )?;
-    let outcome = Command::new(&installed.airkctl)
-        .args([
-            "--ignored",
-            "--nocapture",
-            "--exact",
-            "workbench::host::tests::role_case_producer",
-        ])
-        .env("AIRK_TEST_SCOPE_BROWSER_CONTROL", &installed.control)
-        .output()?;
+    let mut producer = Command::new(&installed.airkctl);
+    if console {
+        producer.env_clear();
+        for name in ["SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP"] {
+            if let Some(value) = std::env::var_os(name) {
+                producer.env(name, value);
+            }
+        }
+        producer
+            .arg("--service-runtime-dir")
+            .arg(&installed.control)
+            .args(["--output", "json", "case", "run"])
+            .stdin(fs::File::open(
+                installed.root.join("tmp/role-case-input.json"),
+            )?);
+    } else {
+        producer
+            .args([
+                "--ignored",
+                "--nocapture",
+                "--exact",
+                "workbench::host::tests::role_case_producer",
+            ])
+            .env("AIRK_TEST_SCOPE_BROWSER_CONTROL", &installed.control);
+    }
+    let outcome = producer.output()?;
     ensure!(
         outcome.status.success(),
         "installed case producer: {} {}",
         String::from_utf8_lossy(&outcome.stdout),
         String::from_utf8_lossy(&outcome.stderr)
     );
-    let recorded: Value =
-        serde_json::from_slice(&fs::read(installed.root.join("tmp/role-case-run.json"))?)?;
+    let recorded: Value = if console {
+        serde_json::from_slice(&outcome.stdout)?
+    } else {
+        serde_json::from_slice(&fs::read(installed.root.join("tmp/role-case-run.json"))?)?
+    };
     ensure!(
         recorded["status"] == "recorded" && recorded["run_id"].is_string(),
         "case witness did not record the role run"

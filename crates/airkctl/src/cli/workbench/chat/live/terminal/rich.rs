@@ -272,7 +272,7 @@ fn shell(screen: &Screen<'_>, grid: &mut [Row], cols: usize) {
     let active = match title {
         "Search" | "Evidence" | "Index management" => "Search",
         "Sub-agents" => "Sub-agents",
-        "Records" | "Trail" => "Records",
+        "QA case review" | "Records" | "Trail" => "Records",
         "Commands" | "Help" => "Help",
         _ => "Chat",
     };

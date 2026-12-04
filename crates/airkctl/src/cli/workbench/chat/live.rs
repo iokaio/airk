@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The foreground terminal owns the reviewed preview and the human Send.
 
+mod cases;
 mod index_setup;
 mod link;
 mod permissions;
@@ -99,6 +100,11 @@ const COMMANDS: &str = concat!(
     "/help-chat <question>  Preview a read-only Help chat turn\n",
     "/feedback           Review a public issue before posting\n",
     "/scoring [on]       Inspect local scoring or review a download\n",
+    "/case open <index> <run>   Open a witnessed QA run\n",
+    "/case check <evidence number> <build SHA> <fixture SHA> | <present> | <absent>   Qualify the selected case\n",
+    "/case accept <decision ID> <author> | <note>   Accept this case after qualification\n",
+    "/case reopen <index> <decision ID>   Reopen a saved decision\n",
+    "/case note|receipt   Read one detail of the reopened decision\n",
     "/record-action <JSON>  Run a native save or transfer operation\n",
     "/activity           Show live output and outcomes\n",
     "/exit               Close this console owner\n",
@@ -134,6 +140,7 @@ struct Chat {
     allow_subagents: bool,
     pending: BTreeMap<Incarnation, WorkbenchOwnerEvent>,
     children: BTreeMap<Incarnation, WorkbenchChildSnapshot>,
+    cases: cases::CaseReview,
     search: search::SearchPage,
     screen: Option<EvidenceDraft>,
     working_directory: String,
@@ -226,6 +233,7 @@ impl Chat {
             allow_subagents: false,
             pending: BTreeMap::new(),
             children: BTreeMap::new(),
+            cases: cases::CaseReview::default(),
             search: search::SearchPage::default(),
             screen: None,
             working_directory,
@@ -573,6 +581,7 @@ impl Chat {
                                 Some("/permission" | "/mode") => "Permissions",
                                 Some("/subagents") => "Sub-agents",
                                 Some("/records" | "/record") => "Records",
+                                Some("/case") => "QA case review",
                                 Some("/trail") => "Trail",
                                 Some("/find" | "/read-document" | "/related" | "/excerpt") => {
                                     "Evidence"
@@ -607,6 +616,7 @@ impl Chat {
                                 Panels::search(&self.search)
                             }
                             "Outgoing preview" if terminal::color_mode() => Panels::preview(self),
+                            "QA case review" => self.cases.panel(),
                             "Clients" => Panels::clients(&text),
                             "Draft evidence" => Panels::evidence(self),
                             _ => Panels::default(),
@@ -879,6 +889,7 @@ impl Chat {
                 Ok(())
             }
             "/scoring" if arg.is_empty() => self.scoring(cx),
+            "/case" => self.case_action(cx, arg),
             "/record-action" => self.record_owner(cx, arg),
             "/subagents" if matches!(arg, "on" | "off") => self.child_policy(cx, arg == "on"),
             "/subagents" if arg.is_empty() => {
@@ -1146,6 +1157,7 @@ impl Chat {
     }
 
     fn draft_edited(&mut self, cx: &mut Context) -> Result<(), ErrorLine> {
+        self.cases = Default::default();
         self.review = None;
         if self.active.is_some() {
             return console_write(writeln!(
@@ -1537,6 +1549,7 @@ impl Chat {
             return Err(owner_lost());
         }
         self.search.invalidate();
+        self.cases = Default::default();
         self.folder_name = self.scope.folder_name(&self.working_directory);
         self.screen = None;
         self.review = None;

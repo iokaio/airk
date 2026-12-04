@@ -188,33 +188,42 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
     let service = install.start()?;
     let result = (|| -> Result<()> {
         let installed = service.installation();
+        let case = if boards.is_empty() || boards.split(',').any(|board| board == "11") {
+            Some(common::block_on(super::ui_case::witness(
+                &fixture,
+                installed,
+                &repo,
+                projects[0].0,
+                console,
+            ))?)
+        } else {
+            None
+        };
         if console {
-            if unpublished_payments {
-                // Establish the two intended publications before the first timed W4 status.
-                // The Payments member remains genuinely unpublished for the setup journey.
-                for (n, file) in [(3, "src/csv.rs"), (4, "tests/payout.rs")] {
-                    let info = common::block_on(workbench_cli(
-                        &fixture,
-                        Some(&fixture.indexes[slot(n)].to_string()),
-                        "airk_file_info",
-                        &json!({ "path": file }),
-                    ))?;
-                    let member = if info["schema"] == "airk.combined-read/1" {
-                        member_body(&info, &info["members"][0])?
-                    } else {
-                        info
-                    };
-                    let body = member
-                        .get("content")
-                        .filter(|row| row.is_object())
-                        .unwrap_or(&member);
-                    ensure!(
-                        body.pointer("/read/publication/token")
-                            .or(body.pointer("/publication/token"))
-                            .is_some_and(Value::is_string),
-                        "expected the indexed fixture file and its publication"
-                    );
-                }
+            let published: &[(usize, &str)] = if unpublished_payments {
+                &[(3, "src/csv.rs"), (4, "tests/payout.rs")]
+            } else if case.is_some() {
+                &[(0, "export-contract.docx"), (1, "src/docx_writer.rs"), (2, "fixtures/two-scene.fixture.json")]
+            } else {
+                &[]
+            };
+            // Observe each required publication before entering a timed W4 journey.
+            // Payments stays genuinely unpublished for management; case review uses all three manuscript members.
+            for &(n, file) in published {
+                let info = common::block_on(workbench_cli(
+                    &fixture,
+                    Some(&fixture.indexes[slot(n)].to_string()),
+                    "airk_file_info",
+                    &json!({ "path": file }),
+                ))?;
+                let member = if info["schema"] == "airk.combined-read/1" {
+                    member_body(&info, &info["members"][0])?
+                } else {
+                    info
+                };
+                let body = member.get("content").filter(|row| row.is_object()).unwrap_or(&member);
+                ensure!(body.pointer("/read/publication/token").or(body.pointer("/publication/token")).is_some_and(Value::is_string),
+                    "expected the indexed fixture file and its publication");
             }
             let status = Command::new("python")
                 .creation_flags(0x0800_0000)
@@ -224,6 +233,7 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
                 .arg(&installed.control)
                 .arg(fixture.owner.path())
                 .arg(boards)
+                .env("AIRK_UI_REVIEW_CASE", serde_json::to_string(&case)?)
                 .env("AIRK_UI_REVIEW_CONSOLE_OBSERVER", std::env::current_exe()?)
                 .args((0..SOURCES.len()).map(|source| &fixture.registrations[slot(source)].root))
                 .args((0..SOURCES.len()).map(|source| fixture.indexes[slot(source)].to_string()))
@@ -234,16 +244,6 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
             );
             return Ok(());
         }
-        let case = if boards.is_empty() || boards.split(',').any(|board| board == "11") {
-            Some(common::block_on(super::ui_case::witness(
-                &fixture,
-                installed,
-                &repo,
-                projects[0].0,
-            ))?)
-        } else {
-            None
-        };
         if std::env::var_os("AIRK_TEST_UI_EDITOR_BOARDS").is_some() {
             let mut command = Command::new(&node);
             command

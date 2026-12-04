@@ -188,13 +188,17 @@ impl SearchBinding {
         self.names.get(&id).cloned().unwrap_or(id)
     }
 
-    fn includes(&self, origin: &QualifiedOrigin) -> bool {
+    pub(super) fn in_scope(&self, origin: &QualifiedOrigin) -> bool {
         origin.validate().is_ok()
+            && self.scope.index_ids.contains(&origin.index_id)
             && origin
                 .project_ids
                 .iter()
                 .all(|project| self.scope.project_ids.contains(project))
-            && self.publications.members.iter().any(|member| {
+    }
+
+    pub(super) fn includes(&self, origin: &QualifiedOrigin) -> bool {
+        self.in_scope(origin) && self.publications.members.iter().any(|member| {
                 member.index_id == origin.index_id && member.current() == Some(&origin.publication)
             })
     }

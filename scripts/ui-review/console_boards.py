@@ -14,6 +14,7 @@ import win32con
 
 from console import cells, key, public_scope, wait_for
 from console_theme import capture_width
+from console_case import review_case
 from console_read_boards import NAMES as READ_BOARDS, run_board
 
 
@@ -101,7 +102,7 @@ def live_console_window(state, environment):
 def exercise(client, state, catalog, boards, roots, indexes, directory, width):
 
     for board in boards:
-        qa = board == "09"
+        qa = board in {"09", "11"}
         payout = board in {"04", "05", "06"}
         project = "prj_" + ("71" if payout else "70") * 16
         source = roots[3 if payout else 1]
@@ -119,6 +120,12 @@ def exercise(client, state, catalog, boards, roots, indexes, directory, width):
         run = Journey(child, width, lane)
         try:
             intro = wait_for(child, width, "Intended write folder")
+            if board == "11":
+                review_case(run, lambda view: save(view, width, directory, "11-qa-reopen-receipt"))
+                key(win32con.VK_F10)
+                if child.wait(timeout=12):
+                    raise RuntimeError("Console exited unsuccessfully")
+                continue
             if board in READ_BOARDS:
                 frame = run_board(run, board)
                 save(frame, width, directory, READ_BOARDS[board],
@@ -197,7 +204,7 @@ def main():
         raise ValueError("Role console requires the paired disposable I4 fixture")
     roots, indexes = sys.argv[5:11], sys.argv[11:17]
     boards = selection.split(",")
-    if not boards or set(boards) - ({"01", "09"} | READ_BOARDS.keys()):
+    if not boards or set(boards) - ({"01", "09", "11"} | READ_BOARDS.keys()):
         raise ValueError("Select a supported console board")
     if len(sys.argv) == 19:
         output = Path(sys.argv[17])

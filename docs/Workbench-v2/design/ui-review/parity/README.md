@@ -61,3 +61,11 @@ The PNGs show the console's 24-bit colors. The wide Search frame places indexed 
 Board 04 opens ordinary index management for Payments spec from the partial Search result. Resume and Queue each require an explicit action. The installed CLI submits the index job for that registration. On completion, Workbench reacquires the project in a new native window and reruns the retained query. The capture confirms all three publications and a returned Payments.xlsx passage. Both widths show the client display name. The outgoing preview identifies the named write folder and states when the client can write elsewhere.
 
 Board 04 also exercises Windows text-bearing Return on both Resume and Queue. Each command waits for the separate F2 event. The return reads the original window grant again before opening the new window and replaying the query. The Search summary displays “read failed”. F3 retains the native refusal code.
+
+## Console QA case decision
+
+| Board | 120 columns | 80 columns |
+| --- | --- | --- |
+| 11 · QA reopens a witnessed receipt | [PNG](11-qa-reopen-receipt-console-120.png) · [Text](11-qa-reopen-receipt-console-120.txt) | [PNG](11-qa-reopen-receipt-console-80.png) · [Text](11-qa-reopen-receipt-console-80.txt) |
+
+The native producer runs the patched exporter and reads the generated Manuscript DOCX. The console checks the reviewed build, selected indexed fixture, and required presence and absence before offering **Accept this case**. Reopening the saved decision shows the recorder and current availability. Separate actions reveal the saved note and linked receipt. [Native case witness contract](../../../../../crates/airk-core/src/workbench_records/CASE_WITNESS_CONTRACT.md)
