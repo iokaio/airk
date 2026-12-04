@@ -191,7 +191,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
         {visitedSearch.current && !noScope ? <div hidden={!showSearch || !!setup}><PageVisible.Provider value={showSearch && !setup}>
           <WorkbenchSearchScreen project={project} onIndexFolder={chooseIndex} onIndexLibrary={chooseIndex} onChatContext={keepExcerpt} />
         </PageVisible.Provider></div> : null}
-        {showRecords && !noScope && !setup ? <ProjectRecords project={project} bookmark={'record' in route ? route.record : undefined} /> : null}
+        {showRecords && !noScope && !setup ? <ProjectRecords project={project} items={context} bookmark={'record' in route ? route.record : undefined} /> : null}
         {(showRecords || showSearch) && noScope ? <p>Set up an index in Index Library, then refresh this project.</p> : null}
         {visitedCompose.current !== null ? <div hidden={!showCompose || !!setup}>
           <BrowserComposer key={visitedCompose.current ?? 'new'} project={project} conversationId={visitedCompose.current}

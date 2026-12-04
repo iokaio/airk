@@ -1,5 +1,7 @@
 # Release records
 
+The upcoming Workbench v2 installer has a portable record transfer limitation. [Workbench v2 installer release notes](workbench-v2-installer.md)
+
 **Current source version: 1.8.213.** The [Bearing roadmap](../Bearing/product-roadmap.md) tracks the pending installed journey and actor comparison. Version 1.9.0 is reserved for final delivery after its gates pass.
 
 - [1.8.213 local source candidate](release-1.8.213.md) fixes Windows setup when an alias PATH entry is inaccessible.

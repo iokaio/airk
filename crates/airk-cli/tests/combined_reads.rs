@@ -27,6 +27,8 @@ mod combined_reads {
     mod management_impact;
     mod management_runtime;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    mod project_disposition;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod ui_parity;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod ui_review;

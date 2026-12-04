@@ -863,6 +863,7 @@ impl<'a> Host<'a> {
                 self.feedback = None;
                 json!({"status":"feedback_discarded"})
             }),
+            Request::ProjectDisposition { .. } => Err("workbench_disposition_window_required"),
             Request::FeedbackForm {} => self.feedback_form(),
             Request::CloseOwner {} => {
                 self.close(now, true);

@@ -52,7 +52,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                 let id: String = candidate.get(0)?;
                 let bytes: Vec<u8> = candidate.get(1)?;
                 let digest: Vec<u8> = candidate.get(2)?;
-                let row = native::decode_record(&bytes, &digest)?;
+                let row = native::decode_enumerated_record(&bytes, &digest)?;
                 ensure!(
                     row.id == id.parse()? && row.body.class() == class,
                     "Workbench export storage key mismatch"
@@ -105,13 +105,11 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
     ) -> Result<Bundle> {
         ensure!(detail_available(class), "browser_record_class_unavailable");
         self.read_snapshot(|snapshot| {
-            let row = snapshot
-                .retained_record(scope, id)?
-                .ok_or(Refusal::PreviewChanged)?;
+            let db = snapshot.db.ok_or(Refusal::PreviewChanged)?;
+            let row =
+                native::enumerated_record(db, scope.index, id)?.ok_or(Refusal::PreviewChanged)?;
             ensure!(
-                row.body.class() == class
-                    && !row.retention.expired_at(snapshot.now_ms)
-                    && scope.record_body(row.index_id, &row.body).is_ok(),
+                row.body.class() == class && !row.retention.expired_at(snapshot.now_ms),
                 Refusal::PreviewChanged
             );
             ensure!(
@@ -119,6 +117,14 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                     airk_core::workbench_records::RECORD_SCHEMA,
                     &serde_json::to_vec(&row)?
                 ) == expected,
+                Refusal::PreviewChanged
+            );
+            ensure!(
+                !row.is_multi_index_disposition(),
+                Refusal::MultiIndexExportUnavailable
+            );
+            ensure!(
+                scope.record_body(row.index_id, &row.body).is_ok(),
                 Refusal::PreviewChanged
             );
             if class.is_recipe() {

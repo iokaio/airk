@@ -40,7 +40,7 @@ impl ReadSnapshot<'_> {
         let mut examined = 0;
         while let Some(sql) = selected.next()? {
             let id: String = sql.get(0)?;
-            let row = rows::record(db, scope.index, id.parse()?)?
+            let row = rows::enumerated_record(db, scope.index, id.parse()?)?
                 .ok_or_else(|| anyhow::anyhow!("Workbench list snapshot row missing"))?;
             examined += 1;
             if !visit(row)? {

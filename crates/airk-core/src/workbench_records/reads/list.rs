@@ -148,9 +148,11 @@ impl WorkListProject {
     pub fn includes(&self, row: &super::super::WorkRecord) -> bool {
         let mut qualified = false;
         for locator in projection::record_locators(&row.body) {
-            if !self.atoms.iter().any(|atom| {
-                atom.matches_canonical(locator.source_root_id, &locator.source_relative_path)
-            }) {
+            if locator.index_id != row.index_id
+                || !self.atoms.iter().any(|atom| {
+                    atom.matches_canonical(locator.source_root_id, &locator.source_relative_path)
+                })
+            {
                 return false;
             }
             qualified = true;

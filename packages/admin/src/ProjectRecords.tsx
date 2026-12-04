@@ -5,6 +5,8 @@ import type { WorkbenchExportPage } from '../../contracts-gen/i3';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
 import { browserPath, recordId } from './browserRoutes';
 import { WorkbenchRecordTransfer } from './WorkbenchRecordTransfer';
+import { ProjectDispositions } from './ProjectDispositions';
+import type { ContextItem } from '../../ui/src/workbench/composeDraft';
 import { ProjectRunActivity } from './ProjectRunActivity';
 import { RECORD_CLASSES, readRecordDetails, readRecordSummary, recordAddress,
   type KnownSpace, type RecordAddress, type RecordSummary } from './recordBrowser';
@@ -94,7 +96,7 @@ function RecordRow(props: { record: RecordSummary; project: KnownSpace; bookmark
   </li>;
 }
 
-export function ProjectRecords(props: { project: KnownSpace; bookmark?: string }): JSX.Element {
+export function ProjectRecords(props: { project: KnownSpace; bookmark?: string; items?: readonly ContextItem[] }): JSX.Element {
   const { project, bookmark } = props;
   const [id, setId] = useState('');
   const [indexId, setIndexId] = useState(project.members.find(member => member.roots.length)?.id ?? '');
@@ -156,6 +158,7 @@ export function ProjectRecords(props: { project: KnownSpace; bookmark?: string }
     <h1 id="project-records">Saved records</h1>
     {!bookmark ? <>
       <ProjectRunActivity key={project.namespace + '/' + project.id + '/' + project.revision} project={project} />
+      <ProjectDispositions key={JSON.stringify([project.id,project.namespace,project.revision,project.members])} project={project} items={props.items ?? []} />
       <WorkbenchRecordTransfer />
       <p>Record list not available yet.</p>
       <details>

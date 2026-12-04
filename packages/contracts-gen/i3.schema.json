@@ -1144,6 +1144,16 @@
       ],
       "type": "string"
     },
+    "CitationRefusal": {
+      "enum": [
+        "out_of_scope",
+        "publication_unavailable",
+        "stale_publication",
+        "missing",
+        "expired"
+      ],
+      "type": "string"
+    },
     "Confirmation": {
       "description": "How a destructive row's typed text is checked (U98). The service reads\nthe target's current display name; the browser's text must equal it.",
       "oneOf": [
@@ -1183,6 +1193,146 @@
         "P9"
       ],
       "type": "string"
+    },
+    "Disposition": {
+      "enum": [
+        "request_owner_approval",
+        "offer_patch",
+        "hold_sign_off",
+        "accept_wording"
+      ],
+      "type": "string"
+    },
+    "DispositionAction": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "save",
+              "type": "string"
+            },
+            "author": {
+              "type": "string"
+            },
+            "disposition": {
+              "$ref": "#/$defs/Disposition"
+            },
+            "evidence": {
+              "items": {
+                "$ref": "#/$defs/DispositionEvidence"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "disposition",
+            "author",
+            "text",
+            "evidence"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Existence and citation availability. Does not disclose any saved text.",
+          "properties": {
+            "action": {
+              "const": "reopen",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Explicit detail for this one note, or for one of its admitted citations.",
+          "properties": {
+            "action": {
+              "const": "read_detail",
+              "type": "string"
+            },
+            "record_id": {
+              "$ref": "#/$defs/WorkbenchId"
+            }
+          },
+          "required": [
+            "action",
+            "record_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DispositionCitation": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "locator": {
+              "$ref": "#/$defs/SourceLocator"
+            },
+            "status": {
+              "const": "available",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "id",
+            "locator"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "reason": {
+              "$ref": "#/$defs/CitationRefusal"
+            },
+            "status": {
+              "const": "unavailable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "id",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DispositionEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/WorkbenchId",
+          "description": "Stable caller identity for an idempotent save."
+        },
+        "locator": {
+          "$ref": "#/$defs/SourceLocator"
+        }
+      },
+      "required": [
+        "id",
+        "locator"
+      ],
+      "type": "object"
     },
     "EditMode": {
       "enum": [
@@ -1409,6 +1559,14 @@
         "last"
       ],
       "type": "object"
+    },
+    "ExcerptState": {
+      "enum": [
+        "location_only",
+        "source_excerpt",
+        "edited_excerpt"
+      ],
+      "type": "string"
     },
     "FailureEnvelope": {
       "additionalProperties": false,
@@ -2107,6 +2265,215 @@
       ],
       "type": "object"
     },
+    "ProjectDispositionOutcome": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "capture": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Capture"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "evidence": {
+              "items": {
+                "$ref": "#/$defs/RecordReference"
+              },
+              "type": "array"
+            },
+            "evidence_omitted": {
+              "type": "boolean"
+            },
+            "id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "retention": {
+              "$ref": "#/$defs/Retention"
+            },
+            "saved_at_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "status": {
+              "const": "saved",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "id",
+            "saved_at_ms",
+            "retention",
+            "evidence",
+            "evidence_omitted"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "const": "recording_off",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "const": "missing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "const": "expired",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "citations": {
+              "items": {
+                "$ref": "#/$defs/DispositionCitation"
+              },
+              "type": "array"
+            },
+            "disposition": {
+              "$ref": "#/$defs/Disposition"
+            },
+            "id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "retention": {
+              "$ref": "#/$defs/Retention"
+            },
+            "saved_at_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "status": {
+              "const": "found",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "id",
+            "author",
+            "disposition",
+            "saved_at_ms",
+            "retention",
+            "citations"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "status": {
+              "const": "note_detail",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "id",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "excerpt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "excerpt_state": {
+              "$ref": "#/$defs/ExcerptState"
+            },
+            "id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "locator": {
+              "$ref": "#/$defs/SourceLocator"
+            },
+            "status": {
+              "const": "evidence_detail",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "id",
+            "locator",
+            "excerpt_state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ProjectDispositionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/WorkbenchId"
+        },
+        "index_id": {
+          "$ref": "#/$defs/IndexId"
+        },
+        "request": {
+          "$ref": "#/$defs/DispositionAction"
+        },
+        "selection": {
+          "$ref": "#/$defs/WindowScopeSelection"
+        }
+      },
+      "required": [
+        "selection",
+        "index_id",
+        "id",
+        "request"
+      ],
+      "type": "object"
+    },
     "PublicationMemberRef": {
       "additionalProperties": false,
       "properties": {
@@ -2414,6 +2781,53 @@
       ],
       "type": "object"
     },
+    "RecordLineRange": {
+      "additionalProperties": false,
+      "properties": {
+        "first": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "first",
+        "last"
+      ],
+      "type": "object"
+    },
+    "RecordReference": {
+      "additionalProperties": false,
+      "properties": {
+        "class": {
+          "$ref": "#/$defs/RecordClass"
+        },
+        "id": {
+          "$ref": "#/$defs/WorkbenchId"
+        },
+        "locator": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceLocator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "class",
+        "id",
+        "locator"
+      ],
+      "type": "object"
+    },
     "RecoverMutationCall": {
       "additionalProperties": false,
       "description": "Observe the same prepared operation without repeating its mutation.",
@@ -2575,6 +2989,34 @@
         "balanced",
         "responsive",
         "throughput"
+      ],
+      "type": "string"
+    },
+    "Retention": {
+      "additionalProperties": false,
+      "properties": {
+        "expires_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/RetentionMode"
+        }
+      },
+      "required": [
+        "mode",
+        "expires_at_ms"
+      ],
+      "type": "object"
+    },
+    "RetentionMode": {
+      "enum": [
+        "days_90",
+        "until_removed"
       ],
       "type": "string"
     },
@@ -3478,6 +3920,56 @@
         "removed",
         "unavailable"
       ],
+      "type": "string"
+    },
+    "SourceLocator": {
+      "additionalProperties": false,
+      "properties": {
+        "content_sha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256Digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "index_id": {
+          "$ref": "#/$defs/IndexId"
+        },
+        "lines": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecordLineRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "publication": {
+          "$ref": "#/$defs/RevisionToken"
+        },
+        "source_relative_path": {
+          "type": "string"
+        },
+        "source_root_id": {
+          "$ref": "#/$defs/SourceRootId"
+        }
+      },
+      "required": [
+        "index_id",
+        "source_root_id",
+        "publication",
+        "source_relative_path",
+        "content_sha256",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "SourceRootId": {
+      "pattern": "^src_[0-9a-f]{32}$",
       "type": "string"
     },
     "Step": {
@@ -5172,6 +5664,8 @@
     "WorkbenchScoringStatus",
     "WorkbenchSearchScoring",
     "BrowserPrepareTurn",
+    "ProjectDispositionOutcome",
+    "ProjectDispositionRequest",
     "BrowserRecipeRequest",
     "BrowserConfirmTurn",
     "BrowserTurnAddress",

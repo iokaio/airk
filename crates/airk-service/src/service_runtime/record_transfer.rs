@@ -2,10 +2,12 @@
 //! Transfer admission and file delivery for the direct I1 owner channel.
 
 mod browser;
+mod disposition;
 mod locator;
 mod recipe;
 
 pub(super) use browser::{BROWSER_DETAIL, BROWSER_PREVIEW, browser_read};
+pub(super) use disposition::project_disposition;
 pub(super) use recipe::browser_recipe;
 
 use super::{State, open_reads};
@@ -102,6 +104,17 @@ impl Reviews {
 }
 
 pub(super) async fn respond(state: Arc<State>, request: Request) -> ControlResponse {
+    if let Request::ProjectDisposition {
+        project,
+        request,
+        window,
+    } = request
+    {
+        return match project_disposition(&state, project, *request, window).await {
+            Ok(result) => ControlResponse::WorkbenchRecords { result },
+            Err(code) => ControlResponse::Failure { code: code.into() },
+        };
+    }
     let listing = if request.native_scope().is_some() {
         match open_reads::listing(&state, true).await {
             Ok(listing) => Some(listing),
@@ -369,6 +382,9 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
                 "review":review,"session_id":plan.session_id,"removed":removed}),
             );
         }
+        Request::ProjectDisposition { .. } => {
+            anyhow::bail!("project disposition requires live admission")
+        }
         Request::ReopenReport { scope, id } => {
             let (scope, _, _) =
                 admit_scope(listing.context("Workbench catalog unavailable")?, scope)?;
@@ -387,7 +403,9 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
 fn export_receipt(export: &airk_store::service::workbench_records::transfer::Export) -> Value {
     json!({"status":"exported","manifest":export.bundle.manifest(),
         "manifest_sha256":export.bundle.digest(),"capture":export.capture,"capture_counts":export.capture_counts,
-        "omissions":export.omissions,"unbundled_references":export.unbundled_references})
+        "omissions":export.omissions,"omitted_count":export.omissions.len(),
+        "outside_scope_count":export.outside_scope_count(),
+        "unbundled_references":export.unbundled_references})
 }
 
 fn preview_bundle(

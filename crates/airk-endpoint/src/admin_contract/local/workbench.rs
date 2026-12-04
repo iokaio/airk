@@ -136,6 +136,7 @@ pub enum BrowserTurnConfirmation {
     Unknown,
 }
 
+pub const DISPOSITION_OPERATION: &str = "workbench.record.disposition";
 pub const RECIPE_OPERATION: &str = "workbench.record.recipe";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -155,6 +156,7 @@ pub enum BrowserWorkbenchCall {
     Capabilities,
     Scope(WindowScopeSelection),
     Recipe(Box<BrowserRecipeRequest>),
+    Disposition(Box<airk_core::workbench_records::ProjectDispositionRequest>),
     Prepare(Box<BrowserPrepareTurn>),
     Confirm(BrowserConfirmTurn),
     Read(BrowserTurnAddress),
@@ -187,6 +189,11 @@ pub fn decode(operation: &str, body: &[u8]) -> Result<BrowserWorkbenchCall, Admi
         }
         "workbench.capabilities" => Err(AdminCode::AdminMalformedRequest),
         "workbench.scope" => closed(body).map(BrowserWorkbenchCall::Scope),
+        DISPOSITION_OPERATION => {
+            airk_core::workbench_records::require_unique_json_keys(body)
+                .map_err(|_| AdminCode::AdminMalformedRequest)?;
+            closed(body).map(BrowserWorkbenchCall::Disposition)
+        }
         RECIPE_OPERATION => {
             airk_core::workbench_records::require_unique_json_keys(body)
                 .map_err(|_| AdminCode::AdminMalformedRequest)?;

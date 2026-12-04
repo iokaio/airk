@@ -2,6 +2,7 @@
 //! Native store regressions against isolated installations and subprocess loss.
 
 use super::*;
+mod project_disposition;
 use crate::store_fs::SetupFileMode;
 use airk_core::{
     identity::Incarnation,

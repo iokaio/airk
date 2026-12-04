@@ -374,6 +374,8 @@ The [Windows build/editor guide](windows-local-build.md) describes pair builds, 
 
 ## Documentation catalog
 
+Workbench v2 tracks limitations and workarounds for its browser, editor and console surfaces. [Known issues](Workbench-v2/known-issues.md)
+
 - [Arbiter research credits, data rights and shipped notices](arbiter/README.md)
 - [Current Arbiter final implementation plan](arbiter/final-plan.md)
 - [Arbiter plan: does Answer help an agent do software work?](arbiter/final-plan-fp16.md)

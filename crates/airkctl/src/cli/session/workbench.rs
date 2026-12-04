@@ -92,10 +92,16 @@ impl Session {
             }
             return;
         }
+        let service = self.service.clone();
         let task = std::thread::Builder::new()
             .name("airkctl-session-workbench".into())
             .spawn(move || {
-                let outcome = shared.workbench(&snapshot, request);
+                let outcome = match request {
+                    Request::ProjectDisposition { project, request } => {
+                        shared.project_disposition(&snapshot, service.as_deref(), project, request)
+                    }
+                    request => shared.workbench(&snapshot, request),
+                };
                 let _ = sender.send(Event::WorkbenchFinished(Box::new(WorkbenchOwnerReply {
                     id,
                     outcome,
@@ -134,6 +140,56 @@ impl Session {
 }
 
 impl Shared {
+    fn project_disposition(
+        &self,
+        snapshot: &Snapshot,
+        service: Option<&dyn super::Service>,
+        project: airk_core::index_catalog::QueryProjectId,
+        request: Box<airk_core::workbench_records::ProjectDispositionRequest>,
+    ) -> crate::contract::workbench_owner::WorkbenchOwnerOutcome {
+        use crate::contract::workbench_owner::WorkbenchOwnerOutcome;
+        use airk_core::{
+            service::{ControlMethod, ControlResponse},
+            workbench_records::transfer::owner::{DispositionWindow, Request as RecordRequest},
+        };
+        let (Some(service), Some(window), Some(instance)) =
+            (service, &snapshot.window, snapshot.instance)
+        else {
+            return refused("workbench_owner_unverified");
+        };
+        let Ok(_mutation) = self.scope_mutation.try_lock() else {
+            return refused("workbench_admission_capacity");
+        };
+        if !self.scope_current(snapshot.epoch, snapshot.scope_generation)
+            || snapshot.scope.as_ref() != Some(&request.selection)
+        {
+            return refused("workbench_disposition_scope_changed");
+        }
+        let request = RecordRequest::ProjectDisposition {
+            project,
+            request,
+            window: Some(DispositionWindow {
+                id: window.id,
+                lease: window.lease.clone(),
+            }),
+        };
+        let outcome = service.request(ControlMethod::WorkbenchRecordsOwner { request }, instance);
+        if !self.scope_current(snapshot.epoch, snapshot.scope_generation) {
+            return refused("workbench_disposition_scope_changed");
+        }
+        match outcome {
+            Ok(ControlResponse::WorkbenchRecords { result }) => {
+                match serde_json::from_value(result) {
+                    Ok(result) => WorkbenchOwnerOutcome::ProjectDisposition { result },
+                    Err(_) => refused("workbench_records_request_failed"),
+                }
+            }
+            Ok(ControlResponse::Failure { code }) => refused(&code),
+            Err(error) => refused(&error.code),
+            Ok(_) => refused("workbench_records_request_failed"),
+        }
+    }
+
     fn workbench(
         &self,
         snapshot: &Snapshot,

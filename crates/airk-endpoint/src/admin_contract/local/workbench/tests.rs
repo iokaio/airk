@@ -387,3 +387,85 @@ fn agent_profile_operations_require_a_scoped_helper_and_closed_native_requests()
         assert!(decode("workbench.skills.change", body.as_bytes()).is_err());
     }
 }
+
+#[test]
+fn project_disposition_cases_are_closed_and_project_scoped() {
+    use crate::admin_contract::local::route;
+    use airk_core::workbench_records::{
+        CitationRefusal, Disposition, DispositionCitation, ProjectDispositionOutcome as Outcome,
+        RetentionMode, WorkbenchId,
+    };
+    use serde_json::{Value, json};
+    let project = format!("prj_{}", Incarnation::from_bytes([1; 16]));
+    let index = format!("idx_{}", Incarnation::from_bytes([2; 16]));
+    let note = WorkbenchId::try_from(Incarnation::from_bytes([3; 16])).unwrap();
+    let citation = WorkbenchId::try_from(Incarnation::from_bytes([4; 16])).unwrap();
+    let request = json!({
+        "selection":{"namespace":Incarnation::from_bytes([5;16]), "expected_catalog_revision":1,
+            "index_ids":[index], "project_ids":[project]},
+        "index_id": index, "id": note, "request":{"action":"reopen"}
+    });
+    let BrowserWorkbenchCall::Disposition(parsed) = decode(
+        DISPOSITION_OPERATION,
+        &serde_json::to_vec(&request).unwrap(),
+    )
+    .unwrap() else {
+        panic!("wrong disposition route")
+    };
+    assert_eq!(serde_json::to_value(parsed).unwrap(), request);
+    assert!(
+        route(&format!(
+            "/admin/api/v1/spaces/{project}/call/{DISPOSITION_OPERATION}"
+        ))
+        .unwrap()
+        .requires_retained_peer()
+    );
+    assert!(route(&format!("/admin/api/v1/call/{DISPOSITION_OPERATION}")).is_none());
+    let duplicate = request.to_string().replace(
+        r#""action":"reopen""#,
+        r#""action":"save","action":"reopen""#,
+    );
+    assert!(decode(DISPOSITION_OPERATION, duplicate.as_bytes()).is_err());
+    let mut forged = request.clone();
+    forged["window"] = json!({"lease":"caller-supplied"});
+    assert!(decode(DISPOSITION_OPERATION, &serde_json::to_vec(&forged).unwrap()).is_err());
+    let retention = RetentionMode::UntilRemoved.stamp(10).unwrap();
+    let opened = Outcome::Found {
+        id: note,
+        author: "Reviewer".into(),
+        disposition: Disposition::HoldSignOff,
+        saved_at_ms: 10,
+        retention,
+        citations: vec![DispositionCitation::Unavailable {
+            id: citation,
+            reason: CitationRefusal::OutOfScope,
+        }],
+    };
+    let saved = Outcome::Saved {
+        id: note,
+        saved_at_ms: 10,
+        retention,
+        capture: None,
+        evidence: vec![],
+        evidence_omitted: false,
+    };
+    let cases = json!({"operation":DISPOSITION_OPERATION, "project":project, "request":request, "saved":saved, "reopened":opened});
+    assert_eq!(
+        cases["reopened"]["citations"][0],
+        json!({"id":citation,"status":"unavailable","reason":"out_of_scope"})
+    );
+    assert!(cases["reopened"].get("text").is_none());
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/split/i3/project_disposition_cases.json");
+    if std::env::var("AIRK_WRITE_DISPOSITION_CASES").as_deref() == Ok("1") {
+        std::fs::write(
+            &path,
+            format!("{}\n", serde_json::to_string_pretty(&cases).unwrap()),
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        cases,
+        serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap()
+    );
+}

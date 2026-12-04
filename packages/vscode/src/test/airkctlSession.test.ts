@@ -265,3 +265,23 @@ test('queued Invoke and Admin deadlines floor fractional time without a minimum 
         } finally {session.dispose();await Promise.allSettled(blockers);}
     }
 });
+
+test('project disposition uses the verified editor window and delivers the Rust reopen receipt', async () => {
+    const cases = JSON.parse(fs.readFileSync(path.join(repo, 'fixtures/split/i3/project_disposition_cases.json'), 'utf8'));
+    const requests: unknown[] = [];
+    const session = new AirkctlSession({ clientVersion: IMAGE.version, launch: () => new FakeChild((frame, child) => {
+        if (frame.request.hello) {
+            child.send(hello(frame, { capabilities: ['session/2', 'tools/1', 'workbench-owner-broker/1'] }));
+            return;
+        }
+        requests.push(frame.request);
+        child.send({ id: frame.id, outcome: { status: 'project_disposition', result: cases.reopened } });
+    }) });
+    try {
+        session.bind(IMAGE);
+        assert.deepEqual(await session.projectDisposition(cases.project, cases.request), cases.reopened);
+        assert.deepEqual(requests, [{ project_disposition: { project: cases.project, request: cases.request } }]);
+    } finally {
+        session.dispose();
+    }
+});

@@ -251,7 +251,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
               <button type="button" onClick={()=>setInspect(false)}>Close inspection</button></section>}</>,
           claim ? rootLabel(claim)+' · indexed' : undefined)}
       </>}
-      {route.view === 'records' && !props.setup && <ProjectRecords project={project} bookmark={route.record}/>}
+      {route.view === 'records' && !props.setup && <ProjectRecords project={project} items={props.items} bookmark={route.record}/>}
     </> : <section class="wk-card"><h2>Index setup</h2><p>This project has no readable index.</p>
       <button type="button" onClick={()=>props.showIndexes()}>Open Index Library</button></section>}
     {source && workbench.Source(source.title,<details open><summary>Indexed file details</summary><pre>{source.text}</pre></details>,

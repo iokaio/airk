@@ -797,12 +797,32 @@ impl Chat {
                 "Use unique keys in the native record operation JSON.",
             )
         })?;
-        let request: Request = serde_json::from_str(text).map_err(|_| {
+        let mut request: Request = serde_json::from_str(text).map_err(|_| {
             owner_error(
                 "usage",
                 "Use /record-action with a native record operation JSON object.",
             )
         })?;
+        if let Request::ProjectDisposition {
+            request: input,
+            window,
+            ..
+        } = &mut request
+        {
+            let authority = self.scope.authority();
+            if authority.scope.map(|scope| &scope.selection) != Some(&input.selection) {
+                return Err(owner_error(
+                    "workbench_disposition_scope_changed",
+                    "Reopen the current project and select the evidence again.",
+                ));
+            }
+            *window = Some(
+                airk_core::workbench_records::transfer::owner::DispositionWindow {
+                    id: authority.window_id,
+                    lease: authority.lease.clone(),
+                },
+            );
+        }
         if request
             .native_scope()
             .is_some_and(|scope| !self.indexes.contains(&scope.index_id))

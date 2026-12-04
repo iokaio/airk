@@ -39,6 +39,17 @@ pub(in crate::service_runtime) async fn browser_read(
         Ok(result) => ControlResponse::ToolResult {
             result: json!({"structuredContent":result,"content":[],"isError":false}),
         },
+        Err(error)
+            if error.downcast_ref::<Refusal>() == Some(&Refusal::MultiIndexExportUnavailable) =>
+        {
+            let message = airk_core::workbench_records::transfer::MULTI_INDEX_EXPORT_MESSAGE;
+            ControlResponse::ToolResult {
+                result: json!({
+                    "isError": true, "structuredContent": {"error":{"code":Refusal::MultiIndexExportUnavailable.code(),"message":message}},
+                    "content":[{"type":"text","text":message}]
+                }),
+            }
+        }
         Err(error) => tools_call::failed(&error),
     }
 }
@@ -108,7 +119,7 @@ async fn browser_result(
         airk_core::index_catalog::encoded_size(&value, MAX_TOOLS_CALL_RESPONSE_BYTES - 8192)
             .map_err(|_| Refusal::BundleLimit)?;
         Ok::<_, anyhow::Error>(value)
-    }).await??;
+    }).await?;
     tools_call::require_live(&context)?;
-    gate.with_live_selection(ticket, &grant.selection_ref, || result)
+    gate.with_live_selection(ticket, &grant.selection_ref, || result)?
 }

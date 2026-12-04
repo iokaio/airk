@@ -21,6 +21,7 @@ pub const SCHEMA: &str = "airk.workbench.transfer/1";
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_ITEMS: usize = 512;
 const MAX_ROOTS: usize = 2048;
+pub const MULTI_INDEX_EXPORT_MESSAGE: &str = "This note cites more than one index. Portable download is unavailable. Reopen the note in its project to inspect its citations.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,6 +35,7 @@ pub enum Refusal {
     DuplicateIdentity,
     PreviewChanged,
     ImportArchiveReset,
+    MultiIndexExportUnavailable,
 }
 
 impl Refusal {
@@ -48,6 +50,7 @@ impl Refusal {
             Self::DuplicateIdentity => "duplicate_identity",
             Self::PreviewChanged => "preview_changed",
             Self::ImportArchiveReset => "import_archive_reset",
+            Self::MultiIndexExportUnavailable => "multi_index_export_unavailable",
         }
     }
 }

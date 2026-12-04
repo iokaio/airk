@@ -294,9 +294,26 @@ where
     let Ok(broker) = crate::workbench::broker::Broker::with_scope_fixture(child) else {
         return ExitClass::Internal.code();
     };
+    fixture_window_owner(&mut options);
+    serve_streams_with(input, output, options, broker)
+}
+
+#[cfg(all(windows, feature = "test-support"))]
+fn fixture_window_owner(options: &mut Options) {
     options.owner = Some(Box::new(|| false));
     options.capabilities.push(workbench::CAPABILITY.into());
-    serve_streams_with(input, output, options, broker)
+}
+
+/// Exercise only the installed records transport through a real W4 in I4.
+/// Disposition requests use I1 directly and do not launch a vendor helper.
+#[cfg(all(windows, feature = "test-support"))]
+pub fn serve_record_fixture<R: Read + Send + 'static, W: Write + Send + 'static>(
+    input: R,
+    output: W,
+    mut options: Options,
+) -> u8 {
+    fixture_window_owner(&mut options);
+    serve_streams(input, output, options)
 }
 
 fn serve_streams_with<R, W>(

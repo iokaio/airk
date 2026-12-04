@@ -178,3 +178,7 @@ Rust decodes each literal vector through the native owner and asserts the
 fixture expectations before emitting the cases.
 These shapes are private native inputs to the existing generation pilot
 when a transport consumes them.
+
+## Project dispositions
+
+A saved ReviewNote with one of the four dispositions can refer to evidence from multiple indexes through the project-admitted operation in decisions 57 and 58. The note retains its owning index. Each SelectedEvidence record belongs to the index in its SourceLocator. The project-only record decoder validates each referenced locator against its explicit index. The ordinary WorkRecord decoder and SourceLocator validator still require the owning index. Both paths retain the original record schema and payload digest inputs.

@@ -89,7 +89,7 @@ def production_roster(root, native):
     event_routes += source_matches(root, browser_contract, r'^        "([^"]+)" => \{\n            return Some\(LocalRoute::Events')
     browser_arms = source_matches(root, browser_workbench, r'^        ((?:"workbench\.[^"]+"(?: \| )?)+) (?:if|=>)')
     browser_ops = [operation for arm in browser_arms for operation in re.findall(r'"([^"]+)"', arm)]
-    browser_ops += source_matches(root, browser_workbench, r'^pub const (?:PERMISSION_DECISION|RECIPE)_OPERATION: &str = "([^"]+)";')
+    browser_ops += source_matches(root, browser_workbench, r'^pub const (?:PERMISSION_DECISION|RECIPE|DISPOSITION)_OPERATION: &str = "([^"]+)";')
     browser_ops += source_matches(root, browser_contract, r'^pub const (?:RECORD_DETAILS|SCORING_STATUS)_OPERATION: &str = "([^"]+)";')
     browser_ops += source_matches(root, "crates/airk-https/src/admin_plane/local.rs",
                                   r'^            "(project\.describe|search\.call)" => \{')

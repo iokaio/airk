@@ -94,6 +94,10 @@ export type AgentSourceState = "current" | "moved" | "unchecked" | "indexed_only
 
 export type BlockReason = "stale_preview" | "invalid_draft" | "oversized_pins" | "request_too_large";
 
+export type Capture = "outline" | "full_text";
+
+export type CitationRefusal = "out_of_scope" | "publication_unavailable" | "stale_publication" | "missing" | "expired";
+
 /**
  * The §6.4 classes, plus `unreadable` for a present file that could not be
  * read or parsed (it could hide a broken entry).
@@ -103,6 +107,39 @@ export type Class = "stdio_retired" | "stdio_missing_command" | "https_unknown_c
 export type ClientIdentity = {
     name: string;
     version: string;
+};
+
+export type Disposition = "request_owner_approval" | "offer_patch" | "hold_sign_off" | "accept_wording";
+
+export type DispositionAction = {
+    action: "save";
+    author: string;
+    disposition: Disposition;
+    evidence: Array<DispositionEvidence>;
+    text: string;
+} | {
+    action: "reopen";
+} | {
+    action: "read_detail";
+    record_id: WorkbenchId;
+};
+
+export type DispositionCitation = {
+    id: WorkbenchId;
+    locator: SourceLocator;
+    status: "available";
+} | {
+    id: WorkbenchId;
+    reason: CitationRefusal;
+    status: "unavailable";
+};
+
+export type DispositionEvidence = {
+    /**
+     * Stable caller identity for an idempotent save.
+     */
+    id: WorkbenchId;
+    locator: SourceLocator;
 };
 
 export type EditMode = "full_access" | "automatic" | "ask_before_editing" | "read_only";
@@ -181,6 +218,8 @@ export type ExcerptLines = {
     first: number;
     last: number;
 };
+
+export type ExcerptState = "location_only" | "source_excerpt" | "edited_excerpt";
 
 /**
  * Process exit classes. The numeric codes are part of the contract.
@@ -304,6 +343,47 @@ export type PermissionUpdate = {
     expected_revision: string;
 };
 
+export type ProjectDispositionOutcome = {
+    capture?: Capture | null;
+    evidence: Array<RecordReference>;
+    evidence_omitted: boolean;
+    id: WorkbenchId;
+    retention: Retention;
+    saved_at_ms: number;
+    status: "saved";
+} | {
+    status: "recording_off";
+} | {
+    status: "missing";
+} | {
+    status: "expired";
+} | {
+    author: string;
+    citations: Array<DispositionCitation>;
+    disposition: Disposition;
+    id: WorkbenchId;
+    retention: Retention;
+    saved_at_ms: number;
+    status: "found";
+} | {
+    id: WorkbenchId;
+    status: "note_detail";
+    text: string;
+} | {
+    excerpt?: string | null;
+    excerpt_state: ExcerptState;
+    id: WorkbenchId;
+    locator: SourceLocator;
+    status: "evidence_detail";
+};
+
+export type ProjectDispositionRequest = {
+    id: WorkbenchId;
+    index_id: IndexId;
+    request: DispositionAction;
+    selection: WindowScopeSelection;
+};
+
 export type PublicationMemberRef = {
     member: number;
 };
@@ -324,6 +404,19 @@ export type RankedOrigin = {
     source_root_id: string;
 };
 
+export type RecordClass = "conversation" | "brief" | "decision" | "selected_evidence" | "change_report" | "review_note" | "activity" | "saved_query" | "reusable_read_plan";
+
+export type RecordLineRange = {
+    first: number;
+    last: number;
+};
+
+export type RecordReference = {
+    class: RecordClass;
+    id: WorkbenchId;
+    locator: SourceLocator | null;
+};
+
 export type RequestSchema = "airk.workbench.turn-request/1";
 
 export type RequestedPermission = {
@@ -334,6 +427,13 @@ export type RequestedPermission = {
 export type ResultSchema = "airk.workbench.turn-result/1";
 
 export type ResyncReason = "overflow" | "native_gap" | "service_restarted";
+
+export type Retention = {
+    expires_at_ms: number | null;
+    mode: RetentionMode;
+};
+
+export type RetentionMode = "days_90" | "until_removed";
 
 export type RevisionEnvelope = {
     collection: string;
@@ -674,6 +774,17 @@ export type SkillRow = {
 
 export type SkillStatus = "absent" | "current" | "outdated" | "locally_modified" | "unmanaged" | "removed" | "unavailable";
 
+export type SourceLocator = {
+    content_sha256: Sha256Digest | null;
+    index_id: IndexId;
+    lines: RecordLineRange | null;
+    publication: RevisionToken;
+    source_relative_path: string;
+    source_root_id: SourceRootId;
+};
+
+export type SourceRootId = string;
+
 export type Transport = "stdio" | "https";
 
 export type TurnDraft = {
@@ -755,6 +866,17 @@ export type VersionDocument = {
 export type VisibleSkill = {
     name: string;
     text: string;
+};
+
+/**
+ * What a W4 grant selects: existing indexes of the current catalog
+ * (in memory, per U77; no catalog grant id).
+ */
+export type WindowScopeSelection = {
+    expected_catalog_revision: number;
+    index_ids: Array<IndexId>;
+    namespace: Incarnation;
+    project_ids: Array<string>;
 };
 
 /**
@@ -999,6 +1121,8 @@ export type WorkbenchFeedbackSubmit = {
     review_id: Incarnation;
 };
 
+export type WorkbenchId = string;
+
 export type WorkbenchOwnerEvent = {
     cursor: WorkbenchTurnCursor;
     kind: "turn";
@@ -1054,6 +1178,9 @@ export type WorkbenchOwnerOutcome = {
 } | {
     review: PermissionReview;
     status: "permission_reviewed";
+} | {
+    result: ProjectDispositionOutcome;
+    status: "project_disposition";
 } | {
     billing: WorkbenchBilling;
     binding: WorkbenchAdmissionBinding;
@@ -1168,6 +1295,11 @@ export type WorkbenchOwnerRequest = {
     };
 } | {
     scoring_download: WorkbenchScoringConfirmation;
+} | {
+    project_disposition: {
+        project: string;
+        request: ProjectDispositionRequest;
+    };
 } | {
     feedback_prepare: WorkbenchFeedbackDraft;
 } | {

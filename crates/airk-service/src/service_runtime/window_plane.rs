@@ -303,11 +303,7 @@ impl WindowPlane {
         ))
     }
 
-    /// The grant M3 `selection: Window { window_id, lease }` reads under.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by the M3 window selection in step 3f.4")
-    )]
+    /// The live grant for a window read or a window-bound record disposition.
     pub(super) fn scope(
         &self,
         window_id: &Incarnation,

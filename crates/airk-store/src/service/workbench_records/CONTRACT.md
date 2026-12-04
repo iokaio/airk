@@ -174,3 +174,7 @@ examined position and the first-page sequence fence. The fence uses the
 stored sequence head. Store verifies each read row against the relational
 keys and framed payload digest. The read owner applies scope, visibility,
 expiry and response limits to the snapshot, including reference targets.
+
+## Project dispositions
+
+A project disposition uses the existing save_disposition transaction. The service supplies the owning record scope and a live citation check that verifies the project predicate, source and publication for each selected locator. Any failed check rolls back the entire save. Each evidence row uses its original index. Project reopen loads the note at its owning index, checks each retained locator against the current scope, then looks up the evidence under the locator index. A failed check returns the opaque citation ID and a typed reason. No evidence lookup occurs for that citation.

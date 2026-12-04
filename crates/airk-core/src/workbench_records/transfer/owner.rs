@@ -51,6 +51,12 @@ pub enum Request {
         scope: NativeScope,
         request: super::super::RecipeMutation,
     },
+    ProjectDisposition {
+        project: crate::index_catalog::QueryProjectId,
+        request: Box<crate::workbench_records::ProjectDispositionRequest>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window: Option<DispositionWindow>,
+    },
     SaveReport {
         scope: NativeScope,
         id: super::WorkbenchId,
@@ -93,6 +99,13 @@ pub struct DestinationMapping {
 pub struct RootMapping {
     pub root_scope: Sha256Digest,
     pub source_root_id: SourceRootId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DispositionWindow {
+    pub id: Incarnation,
+    pub lease: crate::service::WindowLease,
 }
 
 impl Request {

@@ -264,6 +264,8 @@ export type Budgets = {
 
 export type Capture = "outline" | "full_text";
 
+export type CitationRefusal = "out_of_scope" | "publication_unavailable" | "stale_publication" | "missing" | "expired";
+
 /**
  * How a destructive row's typed text is checked (U98). The service reads
  * the target's current display name; the browser's text must equal it.
@@ -274,6 +276,39 @@ export type Confirmation = "catalog_target" | "split_original_index" | "plan_id"
  * Simplification-plan §4.6 properties.
  */
 export type Conformance = "P1" | "P2" | "P3" | "P4" | "P5" | "P6" | "P7" | "P8" | "P9";
+
+export type Disposition = "request_owner_approval" | "offer_patch" | "hold_sign_off" | "accept_wording";
+
+export type DispositionAction = {
+    action: "save";
+    author: string;
+    disposition: Disposition;
+    evidence: Array<DispositionEvidence>;
+    text: string;
+} | {
+    action: "reopen";
+} | {
+    action: "read_detail";
+    record_id: WorkbenchId;
+};
+
+export type DispositionCitation = {
+    id: WorkbenchId;
+    locator: SourceLocator;
+    status: "available";
+} | {
+    id: WorkbenchId;
+    reason: CitationRefusal;
+    status: "unavailable";
+};
+
+export type DispositionEvidence = {
+    /**
+     * Stable caller identity for an idempotent save.
+     */
+    id: WorkbenchId;
+    locator: SourceLocator;
+};
 
 export type EditMode = "full_access" | "automatic" | "ask_before_editing" | "read_only";
 
@@ -329,6 +364,8 @@ export type ExcerptLines = {
     first: number;
     last: number;
 };
+
+export type ExcerptState = "location_only" | "source_excerpt" | "edited_excerpt";
 
 export type FailureEnvelope = {
     error: ErrorBody;
@@ -525,6 +562,47 @@ export type PreparedMutationCall = {
     prepared: string;
 };
 
+export type ProjectDispositionOutcome = {
+    capture?: Capture | null;
+    evidence: Array<RecordReference>;
+    evidence_omitted: boolean;
+    id: WorkbenchId;
+    retention: Retention;
+    saved_at_ms: number;
+    status: "saved";
+} | {
+    status: "recording_off";
+} | {
+    status: "missing";
+} | {
+    status: "expired";
+} | {
+    author: string;
+    citations: Array<DispositionCitation>;
+    disposition: Disposition;
+    id: WorkbenchId;
+    retention: Retention;
+    saved_at_ms: number;
+    status: "found";
+} | {
+    id: WorkbenchId;
+    status: "note_detail";
+    text: string;
+} | {
+    excerpt?: string | null;
+    excerpt_state: ExcerptState;
+    id: WorkbenchId;
+    locator: SourceLocator;
+    status: "evidence_detail";
+};
+
+export type ProjectDispositionRequest = {
+    id: WorkbenchId;
+    index_id: IndexId;
+    request: DispositionAction;
+    selection: WindowScopeSelection;
+};
+
 export type PublicationMemberRef = {
     member: number;
 };
@@ -592,6 +670,17 @@ export type RecordDetailsRequest = {
     ref: WorkReadRef;
 };
 
+export type RecordLineRange = {
+    first: number;
+    last: number;
+};
+
+export type RecordReference = {
+    class: RecordClass;
+    id: WorkbenchId;
+    locator: SourceLocator | null;
+};
+
 /**
  * Observe the same prepared operation without repeating its mutation.
  */
@@ -648,6 +737,13 @@ export type ResourceConfiguration = {
 };
 
 export type ResourcePreset = "balanced" | "responsive" | "throughput";
+
+export type Retention = {
+    expires_at_ms: number | null;
+    mode: RetentionMode;
+};
+
+export type RetentionMode = "days_90" | "until_removed";
 
 export type ReusableReadPlan = {
     capture: Capture;
@@ -963,6 +1059,17 @@ export type SkillRow = {
 };
 
 export type SkillStatus = "absent" | "current" | "outdated" | "locally_modified" | "unmanaged" | "removed" | "unavailable";
+
+export type SourceLocator = {
+    content_sha256: Sha256Digest | null;
+    index_id: IndexId;
+    lines: RecordLineRange | null;
+    publication: RevisionToken;
+    source_relative_path: string;
+    source_root_id: SourceRootId;
+};
+
+export type SourceRootId = string;
 
 export type Step = {
     args?: Record<string, unknown>;

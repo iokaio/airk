@@ -216,3 +216,7 @@ pin the digest inputs, a rename, two-item interruption and retry, scoped
 removal, policy precedence and per-record browser selection. Emit
 equivalent Rust results during implementation.
 [Bundle](../../../tests/fixtures/workbench_records/transfer-v1.json) · [Expected cases](../../../tests/fixtures/workbench_records/transfer-cases-v1.json)
+
+## Multi-index disposition notes (decision 58)
+
+A portable v2 bundle represents one source index. Bulk export counts a disposition with a foreign-index citation as an anonymous `outside_scope` omission and continues with the eligible records. Single-record download refuses the matching reviewed snapshot with `multi_index_export_unavailable`. The bundle, digest and import formats are unchanged. Saved notes remain available through project-scoped reopen. [Known issue](../../../../../docs/Workbench-v2/known-issues.md)

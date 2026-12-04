@@ -16,7 +16,7 @@ import * as path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import type {
     ErrorLine, ExitClass, SessionCursor, SessionEvent, SessionMethod, SessionOutcome, WindowSelection, EventTopic,
-    WorkbenchOwnerOutcome, WorkbenchOwnerRequest,
+    ProjectDispositionOutcome, ProjectDispositionRequest, WorkbenchOwnerOutcome, WorkbenchOwnerRequest,
 } from '../generated/i2';
 import { airkctlEnvironment, EXIT_CLASSES, parseErrorLine } from './runner';
 import { createAdminChunks } from './adminChunks';
@@ -167,6 +167,7 @@ const OUTCOMES = new Set(['hello', 'control', 'invoked', 'subscribed', 'unsubscr
 const EVENTS = new Set(['status', 'job', 'assistance_draft', 'resync', 'closing']);
 const WORKBENCH_REPLIES: Readonly<Record<string, readonly string[]>> = {
     hello: ['hello'], capabilities: ['capabilities'], renew_owner: ['owner_renewed'],
+    project_disposition: ['project_disposition'],
     review_skills: ['skills_reviewed'], change_skill: ['skills_reviewed'],
     review_permission: ['permission_reviewed'], update_permission: ['permission_reviewed'],
     prepare_turn: ['turn_prepared'], workbench_admission_claim: ['workbench_admission_held', 'workbench_admission_revoked'],
@@ -436,6 +437,12 @@ export class AirkctlSession {
             owner.confirmed = true;
         });
         return owner.closing;
+    }
+    async projectDisposition(project: string, request: ProjectDispositionRequest): Promise<ProjectDispositionOutcome> {
+        const { outcome } = await this.exchangeWorkbench({ project_disposition: { project, request } }, 20_000);
+        if (outcome.status === 'refused') throw new SessionError(outcome.code, false);
+        if (outcome.status !== 'project_disposition') throw new SessionError('session_invalid_response', false);
+        return outcome.result;
     }
     async connectWorkbench(timeoutMs: number): Promise<WorkbenchOwnerChannel> {
         const { outcome: hello, binding } = await this.exchangeWorkbench(

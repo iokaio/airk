@@ -157,6 +157,47 @@ pub(super) fn record(
     index: IndexId,
     id: WorkbenchId,
 ) -> Result<Option<WorkRecord>> {
+    record_with(db, index, id, decode_record)
+}
+
+pub(super) fn project_disposition(
+    db: &Connection,
+    index: IndexId,
+    id: WorkbenchId,
+) -> Result<Option<WorkRecord>> {
+    record_with(db, index, id, |bytes, digest| {
+        verify(bytes, digest, RECORD_SCHEMA)?;
+        Ok(WorkRecord::decode_project_disposition(bytes)?)
+    })
+}
+
+/// Batch enumeration must be able to advance past a valid project-only row.
+pub(super) fn enumerated_record(
+    db: &Connection,
+    index: IndexId,
+    id: WorkbenchId,
+) -> Result<Option<WorkRecord>> {
+    record_with(db, index, id, decode_enumerated_record)
+}
+
+pub(super) fn decode_enumerated_record(bytes: &[u8], digest: &[u8]) -> Result<WorkRecord> {
+    verify(bytes, digest, RECORD_SCHEMA)?;
+    match WorkRecord::decode(bytes) {
+        Ok(row) => Ok(row),
+        Err(error) => {
+            let row = WorkRecord::decode_project_disposition(bytes)?;
+            ensure!(row.is_multi_index_disposition(), error);
+            Ok(row)
+        }
+    }
+}
+
+fn record_with(
+    db: &Connection,
+    index: IndexId,
+    id: WorkbenchId,
+    decode: impl FnOnce(&[u8], &[u8]) -> Result<WorkRecord>,
+) -> Result<Option<WorkRecord>> {
     let found = db
         .query_row(
             "SELECT class, payload_json, payload_sha256 FROM wb_record WHERE index_id=?1 AND id=?2",
@@ -173,7 +214,7 @@ pub(super) fn record(
     let Some((class, bytes, digest)) = found else {
         return Ok(None);
     };
-    let row = decode_record(&bytes, &digest)?;
+    let row = decode(&bytes, &digest)?;
     ensure!(
         row.index_id == index && row.id == id && row.body.class().code() == class,
         "Workbench record storage key mismatch"

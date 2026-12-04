@@ -518,6 +518,58 @@ impl WorkRecord {
         })
     }
 
+    /// Only the project disposition repository may use this constructor. Every
+    /// evidence row retains its own index, root and publication.
+    pub fn stamp_project_disposition(
+        input: RecordDraft,
+        now_ms: u64,
+        retention: RetentionMode,
+    ) -> Checked<Self> {
+        Self::validate_project_disposition(&input.body)?;
+        Ok(Self {
+            schema: RecordVersion::V1,
+            id: input.id,
+            index_id: input.index_id,
+            saved_at_ms: now_ms,
+            retention: retention.stamp(now_ms)?,
+            body: input.body,
+        })
+    }
+
+    fn validate_project_disposition(body: &RecordBody) -> Checked<()> {
+        let RecordBody::ReviewNote {
+            disposition: Some(_),
+            references,
+            ..
+        } = body
+        else {
+            return Err(FormatRefusal::InvalidPayload);
+        };
+        for reference in references {
+            let locator = reference
+                .locator
+                .as_ref()
+                .ok_or(FormatRefusal::InvalidPayload)?;
+            require(reference.class == RecordClass::SelectedEvidence)?;
+            reference.validate(locator.index_id)?;
+        }
+        Ok(())
+    }
+
+    pub fn is_multi_index_disposition(&self) -> bool {
+        matches!(&self.body, RecordBody::ReviewNote { disposition: Some(_), references, .. }
+            if references.iter().filter_map(|r|r.locator.as_ref()).any(|source|source.index_id != self.index_id))
+    }
+
+    /// Decode the owning note before checking each reference against the live
+    /// project. This only validates its stored structure and retention.
+    pub fn decode_project_disposition(bytes: &[u8]) -> Checked<Self> {
+        let row: Self = decode(bytes, RECORD_SCHEMA, MAX_RECORD_BYTES)?;
+        row.retention.validate(row.saved_at_ms)?;
+        Self::validate_project_disposition(&row.body)?;
+        Ok(row)
+    }
+
     pub fn decode(bytes: &[u8]) -> Checked<Self> {
         let row: Self = decode(bytes, RECORD_SCHEMA, MAX_RECORD_BYTES)?;
         row.validate()?;

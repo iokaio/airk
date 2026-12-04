@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as vscode from 'vscode';
+import { visit } from 'jsonc-parser';
+import type { ProjectDispositionRequest } from '../generated/i2';
 import type { Airkctl } from '../airkctl';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { WorkbenchSearchPanel } from './panel';
@@ -38,7 +40,28 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
             'Run request',
         ) !== 'Run request') { return; }
         try {
-            const reply = await airkctl.oneShotJson(['records', 'owner'], { input: request });
+            const saved = JSON.parse(request);
+            let reply: unknown;
+            if (saved?.action === 'project_disposition') {
+                if (!host.trusted() || !host.windowScope.identity()) throw Error('Select a trusted Workbench window scope first.');
+                const keys: Set<string>[] = [];
+                visit(request, {
+                    onObjectBegin() { keys.push(new Set()); },
+                    onObjectProperty(name) {
+                        const current = keys[keys.length - 1];
+                        if (current.has(name)) throw Error('Record requests must use unique JSON keys.');
+                        current.add(name);
+                    },
+                    onObjectEnd() { keys.pop(); },
+                });
+                if (Object.keys(saved).some(key => !['action','project','request'].includes(key)))
+                    throw Error('The native editor supplies its window grant.');
+                const scope = host.windowScope.identity();
+                reply = await airkctl.session.projectDisposition(saved.project, saved.request as ProjectDispositionRequest);
+                if (!host.trusted() || host.windowScope.identity() !== scope) return;
+            } else {
+                reply = await airkctl.oneShotJson(['records', 'owner'], { input: request });
+            }
             const document = await vscode.workspace.openTextDocument({
                 language: 'json', content: JSON.stringify(reply, null, 2),
             });

@@ -74,6 +74,11 @@ pub enum WorkbenchOwnerRequest {
     },
     ScoringReview {},
     ScoringDownload(WorkbenchScoringConfirmation),
+    ProjectDisposition {
+        #[schemars(with = "String")]
+        project: crate::index_catalog::QueryProjectId,
+        request: Box<crate::workbench_records::ProjectDispositionRequest>,
+    },
     FeedbackPrepare(Box<WorkbenchFeedbackDraft>),
     FeedbackSubmit(Box<WorkbenchFeedbackSubmit>),
     FeedbackDiscard {},
@@ -311,6 +316,9 @@ pub enum WorkbenchOwnerOutcome {
     },
     PermissionReviewed {
         review: PermissionReview,
+    },
+    ProjectDisposition {
+        result: Box<crate::workbench_records::ProjectDispositionOutcome>,
     },
     TurnPrepared {
         result: Box<TurnResult>,

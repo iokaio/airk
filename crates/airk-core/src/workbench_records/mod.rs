@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native types for local Workbench payloads. The service admits callers and Store owns disk I/O.
 
+mod disposition;
 pub mod reads;
 mod recipe;
 mod record;
@@ -9,6 +10,7 @@ mod trail;
 pub mod trail_management;
 pub mod transfer;
 
+pub use disposition::*;
 pub use recipe::*;
 pub use record::*;
 pub use trail::*;
@@ -228,6 +230,7 @@ impl Retention {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "RecordLineRange")]
 pub struct LineRange {
     pub first: u32,
     pub last: u32,

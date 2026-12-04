@@ -31,6 +31,15 @@ pub struct Export {
     pub unbundled_references: Vec<UnbundledReference>,
 }
 
+impl Export {
+    pub fn outside_scope_count(&self) -> usize {
+        self.omissions
+            .iter()
+            .filter(|omission| omission.reason == OmissionReason::OutsideScope)
+            .count()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct UnbundledReference {
     pub from: Key,
@@ -56,9 +65,14 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                         let id: String = candidate.get(0)?;
                         let bytes: Vec<u8> = candidate.get(1)?;
                         let digest: Vec<u8> = candidate.get(2)?;
-                        let row = native::decode_record(&bytes, &digest)?;
+                        let row = native::decode_enumerated_record(&bytes, &digest)?;
                         ensure!(row.index_id == scope.index && row.id == id.parse()? && row.body.class() == *class,
                             "Workbench export storage key mismatch");
+                        if row.is_multi_index_disposition() {
+                            ensure!(selection.items.len() + selection.omissions.len() < MAX_ITEMS, Refusal::BundleLimit);
+                            selection.omissions.push(Omission { key: None, reason: OmissionReason::OutsideScope });
+                            continue;
+                        }
                         let item = Item::from_record(origin.origin_scope, &row)?;
                         let in_scope = scope.record_body(row.index_id, &row.body).is_ok();
                         selection.offer(item, *class, row.body.capture(), row.retention, in_scope)?;

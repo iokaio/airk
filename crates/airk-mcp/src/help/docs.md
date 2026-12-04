@@ -991,6 +991,8 @@ words: workbench records, retention settings, 90 days, keep until removed, saved
 
 In VS Code, open Workbench Management → Record settings and select the class. The default retention is 90 days for each class. Choose the keep-until-removed setting to retain that class until explicit removal. Read the effective policy and configuration revision before changing a setting.
 
+In Project dispositions, choose the record index and enter a reviewer and note. Save the selected disposition with its source citations. Keep the ID from the receipt. Reopen the ID in the project to see which citations are available. Select Show note text or Show citation details to read that record. In the console, use `/record-action` with the project_disposition request. In VS Code, Run Workbench Record Request uses the current window scope.
+
 Use a saved reference to reopen a brief, decision, review note or selected excerpt. Check its saved revision and retention before citing it. To inspect or change recording and retention, run `{{client}} records settings show`, then use `settings set` with the displayed revision and the exact record class. Inspect disclosure using the `settings disclosure` subcommand on that same private channel. An expired record is unavailable. A surviving reference can report that its target is moved, missing or unresolved. A locally retained excerpt gives evidence about its original revision only.
 
 A reader can identify the retained record and the evidence it carries, including expiry or unresolved references. Use the record handling controls when the current interface provides them.
@@ -1318,7 +1320,7 @@ words: transfer records, export or import selected Workbench records
 
 In VS Code, open the record request JSON and run Run Workbench Record Request. Review the modal before sending the request. The equivalent private command is `{{client}} records owner`, which reads the request on standard input. Use preview import before apply import and check the v2 receipt for duplicates or unresolved links.
 
-The transfer receipt accounts for the selected records.
+The transfer receipt counts the eligible records and omissions. A note that cites several indexes is counted as outside_scope in a single-index bulk export. A single-record download reports multi_index_export_unavailable. Reopen the note in its project on this workstation to inspect it.
 
 ### Activity instruction
 

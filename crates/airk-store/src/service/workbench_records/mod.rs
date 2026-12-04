@@ -2,6 +2,8 @@
 //! Native Workbench persistence. The service supplies installation and scope admission.
 
 mod database;
+mod disposition;
+mod publication;
 mod read;
 mod recipe;
 mod report;
@@ -10,6 +12,11 @@ mod trail_management;
 pub mod transfer;
 
 pub use database::UnsupportedStoreVersion;
+pub use disposition::{
+    CheckProjectCitation, CitationUnavailable, DispositionScope, ProjectCitation,
+    ReopenedProjectDisposition,
+};
+pub use publication::DispositionPublication;
 pub use read::{ReadSnapshot, TRAIL_SCAN_LIMIT};
 pub use recipe::RecipeRemoval;
 pub use report::{LinkStatus, ReopenedChangeReport, ReportLink, ReportWitness};
@@ -361,19 +368,24 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
     }
 
     /// Save one disposition and its selected evidence in a single transaction.
-    pub fn save_disposition(
+    pub fn save_disposition<'a>(
         &self,
-        scope: &RecordScope,
+        scope: impl Into<DispositionScope<'a>>,
         mut note: RecordDraft,
         evidence: Vec<RecordDraft>,
     ) -> Result<WriteResult<DispositionReceipt>> {
+        let scope = scope.into();
         self.write(|db, now| {
+            let admitted_evidence = evidence
+                .iter()
+                .map(|item| scope.evidence(item))
+                .collect::<Result<Vec<_>>>()?;
             let settings = self.admission.record_settings();
             let policy = effective_policy(db, RecordClass::ReviewNote, settings)?;
             if !policy.enabled {
                 return Ok(WriteResult::RecordingOff);
             }
-            scope.record(&note)?;
+            scope.owner().record(&note)?;
             let supplied_evidence = !evidence.is_empty();
             let RecordBody::ReviewNote {
                 disposition: Some(_),
@@ -388,7 +400,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                 "disposition references are assigned by the service"
             );
             let evidence_policy = effective_policy(db, RecordClass::SelectedEvidence, settings)?;
-            if let Some(original) = rows::record(db, scope.index, note.id)? {
+            if let Some(original) = scope.note(db, note.id)? {
                 let retained = disposition_references(&original)?.to_vec();
                 if !retained.is_empty() {
                     ensure!(
@@ -398,15 +410,17 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                             .eq(retained.iter().map(|r| r.id)),
                         "Workbench disposition evidence ID conflict"
                     );
-                    if evidence_policy.enabled {
-                        for (item, reference) in evidence.into_iter().zip(&retained) {
-                            validate_reference_draft(scope, &item, reference)?;
-                            if let Some(saved) = rows::record(db, scope.index, item.id)? {
-                                ensure!(
-                                    saved.matches_retry(item, None),
-                                    "Workbench evidence ID conflict"
-                                );
-                            }
+                    for ((item, reference), admitted) in
+                        evidence.into_iter().zip(&retained).zip(&admitted_evidence)
+                    {
+                        validate_reference_draft(admitted, &item, reference)?;
+                        if evidence_policy.enabled
+                            && let Some(saved) = rows::record(db, item.index_id, item.id)?
+                        {
+                            ensure!(
+                                saved.matches_retry(item, None),
+                                "Workbench evidence ID conflict"
+                            );
                         }
                     }
                 }
@@ -424,7 +438,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
 
             if evidence_policy.enabled {
                 let mut distinct = BTreeSet::new();
-                for item in evidence {
+                for (item, admitted) in evidence.into_iter().zip(admitted_evidence) {
                     ensure!(
                         item.id != note.id && distinct.insert(item.id),
                         "duplicate disposition record ID"
@@ -437,12 +451,12 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                         id: item.id,
                         locator: Some(source.clone()),
                     };
-                    save_one(db, scope, item, evidence_policy, now)?;
+                    save_one(db, &admitted, item, evidence_policy, now)?;
                     references.push(reference);
                 }
             }
             let retained = references.clone();
-            let note = save_one(db, scope, note, policy, now)?;
+            let note = scope.save_note(db, note, policy, now)?;
             Ok(WriteResult::Accepted(disposition_receipt(
                 &note,
                 retained,

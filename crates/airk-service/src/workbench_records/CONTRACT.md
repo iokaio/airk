@@ -151,3 +151,11 @@ their target bodies stay in their own detail requests. Conversation and
 Activity are excluded from this browser detail surface. Browser and
 agent routes cannot read files, apply imports or change capture policy.
 [Transfer format](../../../airk-core/src/workbench_records/transfer/CONTRACT.md)
+
+## Project disposition admission (decisions 57 and 58)
+
+The project browser route and the private record owner call the same service operation. The editor and console attach the current native window identity and lease. The service matches the request selection to that grant. A project browser request or private project request without a window obtains a scoped observation for the requested project. All paths check the owning index, current catalog revision, selected roots and project path predicates.
+
+The service pins each cited index's selected slot and publication in index-ID order. It checks the source path and publication token and any supplied hash or line bounds. The live catalog and selection grant cover the reads and the store transaction. A single inadmissible or stale citation refuses the whole save. The receipt comes from the one record transaction and includes the recording and retention outcome.
+
+Reopen checks each reference against the current project. Unavailable entries retain an opaque record ID and a typed reason. Summary omits saved text. Reading details takes one explicitly selected record ID. Single-index portable export counts each mixed-index note as an anonymous `outside_scope` omission. Single-record download checks the reviewed snapshot and returns `multi_index_export_unavailable` for such a note.

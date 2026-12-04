@@ -210,6 +210,10 @@ pub(super) fn admin_handler(
                 let observation = scope.resolved.observation().map_err(|_| SHIFTED)?;
                 return serde_json::to_value(observation).map_err(|_| SHIFTED);
             }
+            if let BrowserWorkbenchCall::Disposition(input) = request {
+                return super::record_transfer::project_disposition(&state, project, *input, None)
+                    .await;
+            }
             if let BrowserWorkbenchCall::Recipe(input) = request {
                 return super::record_transfer::browser_recipe(&state, project, *input).await;
             }
@@ -723,7 +727,7 @@ impl Drop for Scope {
     }
 }
 
-async fn observe(
+pub(super) async fn observe(
     state: &State,
     project: QueryProjectId,
     selection: &WindowScopeSelection,
@@ -915,7 +919,9 @@ impl Helper {
                     _ => Err("scoring_download_refused"),
                 }
             }
-            BrowserWorkbenchCall::Scope(_) | BrowserWorkbenchCall::Recipe(_) => Err(SHIFTED),
+            BrowserWorkbenchCall::Scope(_)
+            | BrowserWorkbenchCall::Recipe(_)
+            | BrowserWorkbenchCall::Disposition(_) => Err(SHIFTED),
             BrowserWorkbenchCall::Prepare(input) => self.prepare(state, project, *input).await,
             BrowserWorkbenchCall::Confirm(input) => self.confirm(state, project, input).await,
             BrowserWorkbenchCall::Read(input) => self.address(input, false).await,
