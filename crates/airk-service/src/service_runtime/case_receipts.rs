@@ -66,13 +66,13 @@ fn index_definition(
         .ok_or(CaseRefusal::OutOfScope)
 }
 
-pub(super) fn checked_inputs(
-    listing: &CatalogListing,
+fn scoped_sources<'a>(
+    listing: &'a CatalogListing,
     resolved: &ResolvedSelection,
     project: QueryProjectId,
     index: IndexId,
     case: &CaseSelection,
-) -> Result<CheckedInputs, CaseRefusal> {
+) -> Result<(&'a CatalogSource, &'a CatalogSource), CaseRefusal> {
     if case.project_id != project || case.fixture.index_id != index {
         return Err(CaseRefusal::OutOfScope);
     }
@@ -92,6 +92,17 @@ pub(super) fn checked_inputs(
         case.fixture.source_root_id,
         &case.fixture.source_relative_path,
     )?;
+    Ok((build_root, fixture_root))
+}
+
+pub(super) fn checked_inputs(
+    listing: &CatalogListing,
+    resolved: &ResolvedSelection,
+    project: QueryProjectId,
+    index: IndexId,
+    case: &CaseSelection,
+) -> Result<CheckedInputs, CaseRefusal> {
+    let (build_root, fixture_root) = scoped_sources(listing, resolved, project, index, case)?;
     if !cfg!(windows) {
         return Err(CaseRefusal::CustodyUnavailable);
     }
@@ -183,37 +194,18 @@ pub(super) struct Qualification<'a> {
 }
 
 impl Qualification<'_> {
+    pub fn admit(&self, case: &CaseSelection) -> Result<(), CaseRefusal> {
+        scoped_sources(self.listing, self.resolved, self.project, self.index, case).map(drop)
+    }
+
     pub fn check(
         &self,
         run: WorkbenchId,
         witness: &CaseWitness,
         requested: &CaseSelection,
     ) -> Result<QualifiedCase, CaseRefusal> {
-        if witness.project_id != self.project
-            || requested.project_id != self.project
-            || witness.fixture.index_id != self.index
-            || requested.fixture.index_id != self.index
-        {
-            return Err(CaseRefusal::OutOfScope);
-        }
-        for case in [&witness.selection(), requested] {
-            source(
-                self.listing,
-                self.resolved,
-                self.project,
-                self.index,
-                case.build.source_root_id,
-                &case.build.relative_path,
-            )?;
-            source(
-                self.listing,
-                self.resolved,
-                self.project,
-                self.index,
-                case.fixture.source_root_id,
-                &case.fixture.source_relative_path,
-            )?;
-        }
+        let witnessed = witness.selection();
+        self.admit(&witnessed)?;
         if witness.build != requested.build {
             return Err(CaseRefusal::BuildMismatch);
         }
@@ -228,7 +220,7 @@ impl Qualification<'_> {
             self.resolved,
             self.project,
             self.index,
-            &witness.selection(),
+            &witnessed,
         )?;
         if witness.fixture.publication != requested.fixture.publication {
             return Err(CaseRefusal::Stale);
@@ -236,7 +228,7 @@ impl Qualification<'_> {
         if witness.format != requested.format {
             return Err(CaseRefusal::FormatMismatch);
         }
-        if witness.selection().assertions != requested.assertions {
+        if witnessed.assertions != requested.assertions {
             return Err(CaseRefusal::AssertionsMismatch);
         }
         witness

@@ -189,12 +189,40 @@ async fn journey(f: &Fixture, client: &Path, pointer: &Path, build: &Path) -> Re
     }
     let absent = json!(Incarnation::from_bytes([88; 16]));
     assert_case_refusal(
-        browser(qualify(absent, case.clone())).await?,
+        browser(qualify(absent.clone(), case.clone())).await?,
         "no_witnessed_run",
     );
     let mut outside = qualify(run_id.clone(), case.clone());
     outside["index_id"] = json!(f.indexes[1]);
     assert_case_refusal(browser(outside).await?, "out_of_scope");
+
+    let outside_root = json!(SourceRootId::from_identity(Incarnation::from_bytes(
+        [89; 16]
+    )));
+    for field in ["/build/source_root_id", "/fixture/source_root_id"] {
+        let mut outside = case.clone();
+        *outside
+            .pointer_mut(field)
+            .context("case scope test field")? = outside_root.clone();
+        for candidate in [&run_id, &absent] {
+            let qualify = qualify(candidate.clone(), outside.clone());
+            let accept = request(
+                json!({"action":"accept_case","run_id":candidate,"case":outside,
+                                       "author":"Local QA","text":"Outside the granted scope."}),
+            );
+            for input in [qualify, accept] {
+                let rejected = browser(input.clone()).await?;
+                assert_case_refusal(rejected.clone(), "out_of_scope");
+                assert_eq!(native_result(f, project, &input)?, rejected);
+                assert_eq!(
+                    editor
+                        .call(json!({"project_disposition":{"project":project,"request":input}}))?
+                        ["result"],
+                    rejected,
+                );
+            }
+        }
+    }
 
     let mut failed_case = declaration.clone();
     failed_case["assertions"][1]["literal"] = json!("boundaryneedle");

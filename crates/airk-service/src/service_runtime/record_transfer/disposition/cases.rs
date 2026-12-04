@@ -123,6 +123,7 @@ fn qualified(
     ),
     CaseRefusal,
 > {
+    context.admit(case)?;
     let (_, receipt) = read_run(repo, owner, run)?;
     let held = context.check(run, &receipt, case)?;
     Ok((receipt, held))
