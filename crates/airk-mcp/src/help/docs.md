@@ -1526,7 +1526,7 @@ need their own witness support.
 An agent running under your account with shell access can start `airk case run`.
 AIRK cannot tell whether a person or an agent started it. The receipt shows
 which executable received the fixture and which bytes it returned. Use
-`airk case show <run-id>` to reopen one scoped receipt. In Workbench,
+`airk case show` with the run ID to reopen one scoped receipt. In Workbench,
 **Accept this case** records your judgment about the checked build, fixture
 and format. The Decision labels the name you enter **Recorded by**.
 
