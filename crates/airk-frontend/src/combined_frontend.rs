@@ -175,6 +175,9 @@ trait Session: Send + Sync + 'static {
     fn scope(&self) -> CombinedScope;
     /// The query-scope page's `mode` and `grant`.
     fn discovery_grant(&self) -> (&'static str, Value);
+    fn snapshot_failure_code(&self, _error: &anyhow::Error) -> &'static str {
+        "combined_scope_unavailable"
+    }
     /// The current snapshot, refused unless it is still authorized.
     fn snapshot<'a>(
         &'a self,
@@ -261,6 +264,17 @@ impl Session for SelectionScope {
     }
     fn discovery_grant(&self) -> (&'static str, Value) {
         ("selected_scope", Value::Null)
+    }
+    fn snapshot_failure_code(&self, error: &anyhow::Error) -> &'static str {
+        // A window can pass its admission check just before the snapshot
+        // loses the same grant. Keep that typed refusal at either boundary.
+        if self.selection_ref.owner == airk_core::scoped_reads::SelectionOwnerKind::Window
+            && error.is::<ScopeReadRefused>()
+        {
+            airk_core::agent_scope::SCOPE_UNAVAILABLE
+        } else {
+            "combined_scope_unavailable"
+        }
     }
     fn snapshot_with_corpus_requirement<'a>(
         &'a self,
@@ -2693,9 +2707,9 @@ impl<S: Session> Backend<S> {
                         &self.selection.requested(),
                     ));
                 }
-                Err(_) => {
+                Err(error) => {
                     return Ok(failure(
-                        "combined_scope_unavailable",
+                        self.selection.snapshot_failure_code(&error),
                         Some(false),
                         &self.selection.requested(),
                     ));

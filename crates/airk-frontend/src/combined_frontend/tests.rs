@@ -198,6 +198,72 @@ fn public_transport_duplication_does_not_reduce_the_canonical_body_budget() -> R
 }
 
 #[tokio::test]
+async fn superseded_combined_window_reports_native_scope_refusal_before_read() -> Result<()> {
+    use airk_core::{
+        catalog_management::{CatalogOperation, CatalogRequest},
+        scoped_reads::SelectionOwnerKind,
+        service::RequestKey,
+    };
+
+    let custody = tempfile::tempdir()?;
+    let mut backend = selection_fixture();
+    backend.control = custody.path().join("control");
+    let mut registry = airk_host::catalog_test_fixture::authority_one(
+        &backend.control,
+        Incarnation::from_bytes([0x0a; 16]),
+    )?;
+    let original = registry.catalog_state()?.context("fixture catalog absent")?;
+    backend.selection.window_selection.namespace = original.namespace;
+    backend.selection.window_selection.expected_catalog_revision = original.revision;
+    backend.selection.selection_ref.catalog_revision = original.revision;
+
+    let (namespace, epoch) = registry.saved_request_epoch()?;
+    let change = CatalogRequest {
+        caller: Incarnation::from_bytes([0x51; 16]),
+        key: RequestKey {
+            namespace,
+            epoch,
+            nonce: Incarnation::from_bytes([0x52; 16]),
+        },
+        expected_catalog_revision: original.revision,
+        operation: CatalogOperation::CreateProject {
+            id: QueryProjectId::from_identity(Incarnation::from_bytes([0x53; 16])),
+            name: "Later catalog revision".into(),
+        },
+    };
+    let preview = registry.catalog_preview(&change)?.identity()?;
+    registry.catalog_apply(&change, preview)?;
+    let current = registry.catalog_state()?.context("advanced catalog absent")?;
+    assert_eq!(current.namespace, original.namespace);
+    assert_ne!(current.revision, original.revision);
+    drop(registry);
+
+    let arguments = json!({
+        "project_ids": backend.selection.window_selection.project_ids,
+        "index_ids": backend.selection.window_selection.index_ids,
+        "member_availability": "report",
+    });
+    let arguments = arguments.as_object().unwrap();
+    for (owner, expected) in [
+        (SelectionOwnerKind::Window, "scoped_read_unavailable"),
+        (SelectionOwnerKind::Agent, "combined_scope_unavailable"),
+    ] {
+        backend.selection.selection_ref.owner = owner;
+        let reply = backend.call("airk_status".into(), arguments.clone()).await?;
+        let body = canonical_body(&reply);
+        assert_eq!(reply["isError"], true);
+        assert_eq!(body["error"]["code"], expected);
+        assert_eq!(body["error"]["query_submitted"], false);
+        assert_eq!(body["error"]["query_replay_safe"], false);
+        assert_eq!(body["requested_scope"]["confirmed"], false);
+        assert!(body.get("delivery_observation").is_none());
+        assert!(backend.children.lock().unwrap().is_empty());
+        assert_no_selection_secret(&reply.to_string());
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn combined_status_observation_has_one_two_second_window_and_unknown_evidence() -> Result<()>
 {
     struct SlowStatus {
