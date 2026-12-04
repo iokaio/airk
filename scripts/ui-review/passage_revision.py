@@ -66,6 +66,15 @@ def exercise(client, control, source, rendezvous):
                          and row["result"]["outcome"]["request"]["attachment_utf8"]
                          and row["result"]["outcome"]["request"]["packet_id"] != excluded), None)
 
+        def await_settlement(packet_id):
+            return await_receipt(
+                lambda rows: next((row["turn"] for row in rows if row.get("status") == "turn_read"
+                                   and row["turn"]["receipt"]["packet_id"] == packet_id
+                                   and row["turn"]["phase"] == "terminal"
+                                   and row["turn"]["terminal_kind"] == "completed"), None),
+                "The reviewed packet did not complete its turn",
+            )
+
         def confirm_line():
             pending = run("/send", "Type SEND")
             challenge = re.search(r"Type SEND ([a-f0-9]{8})", pending)
@@ -81,15 +90,13 @@ def exercise(client, control, source, rendezvous):
         run("/draft Inspect the settlement evidence.", "Outgoing preview")
         run("/evidence add 1", "Outgoing preview")
         first = await_receipt(ready, "Expected a ready preview with indexed evidence")
-        run(confirm_line(), "Turn settled")
-        turn = await_receipt(
-            lambda rows: next((row["turn"] for row in rows if row.get("status") == "turn"), None),
-            "The unchanged preview did not admit a turn",
-        )
+        run(confirm_line(), None)
+        turn = await_settlement(first["packet_id"])
         assert turn["receipt"]["packet_id"] == first["packet_id"]
         assert turn["receipt"]["packet_sha256"] == first["packet_sha256"]
         wire = Path(control).parent / "tmp" / "send-attachment-observed"
         assert wire.read_bytes() == first["attachment_utf8"].encode("utf-8")
+        wire.unlink()
 
         run("/preview", "Outgoing preview")
         second = await_receipt(lambda rows: ready(rows, first["packet_id"]), "Expected a fresh packet")
@@ -103,15 +110,11 @@ def exercise(client, control, source, rendezvous):
         assert [source["status"] for source in warning["sources"]] == ["changed"]
         assert not any(row.get("status") == "turn" and row["turn"]["receipt"]["packet_id"] == second["packet_id"]
                        for row in documents()), "A warning dispatched the snapshot"
-        run(confirm_line(), "Turn settled")
-        sent = await_receipt(
-            lambda rows: next((row["turn"] for row in rows if row.get("status") == "turn"
-                               and row["turn"]["receipt"]["packet_id"] == second["packet_id"]), None),
-            "Send anyway did not admit the frozen snapshot",
-        )
+        run(confirm_line(), None)
+        sent = await_settlement(second["packet_id"])
         assert sent["receipt"]["packet_sha256"] == second["packet_sha256"]
         assert wire.read_bytes() == second["attachment_utf8"].encode("utf-8")
-        run("/preview", "May be out of date")
+        run("/preview", None)
         refreshed_preview = await_receipt(
             lambda rows: next((row for row in reversed(rows)
                                if row.get("status") == "turn_prepared" and row.get("evidence_warnings")), None),
