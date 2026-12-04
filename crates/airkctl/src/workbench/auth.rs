@@ -45,9 +45,18 @@ fn status_arguments(id: &str) -> Option<&'static [&'static str]> {
     }
 }
 
+fn profile() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        super::client_folders::folder_path(airk_process::user_folders::KnownFolder::Profile)
+    }
+    #[cfg(not(windows))]
+    airk_process::user_folders::home().ok()
+}
+
 pub(super) fn check(id: &str, executable: &Path) -> Status {
     observe(id, |args| {
-        let directory = airk_process::user_folders::home().ok()?;
+        let directory = profile()?;
         let environment = claude::client_environment(id).ok()?;
         capture(executable, args, &directory, &environment, TIME_LIMIT)
     })
@@ -55,7 +64,7 @@ pub(super) fn check(id: &str, executable: &Path) -> Status {
 
 /// Publish only a bounded numeric release, never arbitrary CLI diagnostics.
 pub(super) fn version(id: &str, executable: &Path) -> Option<String> {
-    let directory = airk_process::user_folders::home().ok()?;
+    let directory = profile()?;
     let output = capture(
         executable,
         &["--version"],

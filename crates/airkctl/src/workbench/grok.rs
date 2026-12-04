@@ -12,9 +12,10 @@ pub(super) const EDIT_MODES: &[EditMode] = &[];
 
 #[cfg(windows)]
 pub(super) fn executable() -> Option<PathBuf> {
-    let home = airk_process::user_folders::home().ok()?;
-    let path = home.join(".grok/bin/grok.exe").canonicalize().ok()?;
-    path.is_file().then_some(path)
+    super::client_folders::executable(
+        airk_process::user_folders::KnownFolder::Profile,
+        ".grok/bin/grok.exe",
+    )
 }
 
 pub(super) fn arguments() -> Vec<String> {

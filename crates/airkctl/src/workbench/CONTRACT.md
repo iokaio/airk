@@ -198,6 +198,11 @@ the picker. Sign-in by subscription or API key is accepted. The picker shows
 the billing route reported by the status command, or says it is unreported.
 It discards raw output, account identifiers and credential values.
 
+The standalone Windows lifecycle fixture uses private temporary folders for
+client discovery and account probe working directories. Its debug-only
+`test-support` override never falls back to the real Windows Known Folders
+or the installed AIRK runtime when the fixture is selected.
+
 Under decision 22, the host uses the CLI's normal profile and the relevant
 vendor credential environment when provided. For the selected vendor only, an explicitly set CLAUDE_CONFIG_DIR, CODEX_HOME or COPILOT_HOME must resolve to an absolute protected directory without redirection or parent traversal. An invalid selection refuses status and launch. It does not launch a login
 flow, copy or persist credentials, or direct clients to a replacement

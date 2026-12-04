@@ -1246,7 +1246,7 @@ fn workbench_hidden_console_fixture() {
     assert!(host.process.0.wait().unwrap().success());
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
 #[test]
 fn standalone_owner_prepares_and_holds_without_starting_an_agent() {
     use std::{
@@ -1254,18 +1254,30 @@ fn standalone_owner_prepares_and_holds_without_starting_an_agent() {
         process::{Command, Stdio},
     };
 
-    let scratch = tempfile::tempdir().unwrap();
-    let executable = scratch
-        .path()
-        .join("npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe");
-    std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
-    std::fs::write(&executable, b"provider executable path fixture").unwrap();
+    let scratch = tempfile::Builder::new()
+        .prefix("airk-workbench-known-folders-")
+        .tempdir()
+        .unwrap();
+    let root = scratch.path();
+    for folder in ["profile", "local", "roaming"] {
+        std::fs::create_dir(root.join(folder)).unwrap();
+    }
     let process = FixtureChild(
         Command::new(env!("CARGO_BIN_EXE_airk"))
             .args(["workbench", "owner-stdio"])
-            .env("APPDATA", scratch.path())
-            .env("LOCALAPPDATA", scratch.path())
-            .env("USERPROFILE", scratch.path())
+            .env_clear()
+            .envs(std::env::vars_os().filter(|(key, _)| {
+                matches!(
+                    key.to_ascii_uppercase().to_str(),
+                    Some("SYSTEMROOT" | "WINDIR")
+                )
+            }))
+            .env("TEMP", std::env::temp_dir())
+            .env("TMP", std::env::temp_dir())
+            .env("AIRK_TEST_WORKBENCH_KNOWN_FOLDERS", root)
+            .env("APPDATA", root.join("roaming"))
+            .env("LOCALAPPDATA", root.join("local"))
+            .env("USERPROFILE", root.join("profile"))
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1274,15 +1286,53 @@ fn standalone_owner_prepares_and_holds_without_starting_an_agent() {
             .unwrap(),
     );
     let mut host = AdmissionClient::bind(process);
+    let before = host.exchange(json!({"capabilities":{}}));
+    let clients = before["clients"].as_array().unwrap();
+    assert_eq!(clients.len(), 5);
+    assert!(clients.iter().all(|client| client["executable"].is_null()));
+
+    let fixtures = [
+        (
+            "claude",
+            "roaming/npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+        ),
+        (
+            "copilot",
+            "roaming/npm/node_modules/@github/copilot/node_modules/@github/copilot-win32-x64/copilot.exe",
+        ),
+        ("grok", "profile/.grok/bin/grok.exe"),
+        ("agy", "local/agy/bin/agy.exe"),
+        ("codex", "local/Programs/OpenAI/Codex/bin/codex.exe"),
+    ];
+    for (_, relative) in fixtures {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"provider executable path fixture").unwrap();
+    }
     let capabilities = host.exchange(json!({"capabilities":{}}));
-    let claude = &capabilities["clients"][0];
+    let clients = capabilities["clients"].as_array().unwrap();
+    assert_eq!(clients.len(), fixtures.len());
+    for (adapter, relative) in fixtures {
+        let client = clients
+            .iter()
+            .find(|client| client["adapter_id"] == adapter)
+            .unwrap();
+        let executable = Path::new(client["executable"].as_str().unwrap());
+        assert_eq!(
+            executable,
+            root.join(relative).canonicalize().unwrap(),
+            "{adapter}"
+        );
+    }
+    let claude = &clients[0];
     assert_eq!(claude["adapter_id"], "claude");
     assert_eq!(claude["available"], true);
     assert_eq!(
         claude["status_label"],
-        "Sign-in and billing route unverified"
+        "Sign-in and billing route unverified Owner permission settings unavailable. Refresh before editing."
     );
     assert_eq!(claude["billing"], "unknown");
+    assert_eq!(claude["edit_modes"], json!(["read_only"]));
     let selected = fixture_claim(host.owner);
     let scope = &selected["captured_scope"];
     let preview_binding = json!({"scope":scope,"publication_vector":{

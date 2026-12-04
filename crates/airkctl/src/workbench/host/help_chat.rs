@@ -47,6 +47,10 @@ pub(super) fn has_api_key(key: Option<&str>) -> bool {
 }
 
 pub(super) fn installed_runtime() -> Option<PathBuf> {
+    #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+    if super::super::client_folders::fixture_active() {
+        return None;
+    }
     let crate::install::Discovery::Verified(installation) = crate::install::discover() else {
         return None;
     };

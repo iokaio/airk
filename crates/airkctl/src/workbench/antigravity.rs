@@ -16,10 +16,10 @@ pub(super) const EDIT_MODES: &[EditMode] = &[];
 
 #[cfg(windows)]
 pub(super) fn executable() -> Option<PathBuf> {
-    use airk_process::user_folders::{KnownFolder, known_folder};
-    let local = known_folder(KnownFolder::LocalAppData).ok()?;
-    let path = local.join("agy/bin/agy.exe").canonicalize().ok()?;
-    path.is_file().then_some(path)
+    super::client_folders::executable(
+        airk_process::user_folders::KnownFolder::LocalAppData,
+        "agy/bin/agy.exe",
+    )
 }
 
 pub(super) fn arguments() -> Vec<String> {

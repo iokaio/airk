@@ -6,7 +6,7 @@ use super::{
     protocol::{EditMode, History},
 };
 #[cfg(windows)]
-use super::{antigravity, grok};
+use super::{antigravity, client_folders, grok};
 use crate::contract::workbench_admission::WorkbenchAdmissionBinding;
 use serde_json::{Value, json};
 use std::{
@@ -135,7 +135,7 @@ pub(super) fn configured_executable(id: &str) -> Option<PathBuf> {
         return matches!(id, "claude" | "codex").then(|| exe.clone());
     }
     use KnownFolder::{LocalAppData, Profile, RoamingAppData};
-    use airk_process::user_folders::{KnownFolder, known_folder};
+    use airk_process::user_folders::KnownFolder;
     let candidates: &[(KnownFolder, &str)] = match id {
         "claude" => &[
             (
@@ -167,14 +167,9 @@ pub(super) fn configured_executable(id: &str) -> Option<PathBuf> {
         "agy" => return antigravity::executable(),
         _ => return None,
     };
-    candidates.iter().find_map(|(base, relative)| {
-        let path = known_folder(*base)
-            .ok()?
-            .join(relative)
-            .canonicalize()
-            .ok()?;
-        path.is_file().then_some(path)
-    })
+    candidates
+        .iter()
+        .find_map(|&(folder, relative)| client_folders::executable(folder, relative))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
