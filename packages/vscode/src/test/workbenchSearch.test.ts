@@ -519,7 +519,8 @@ test('combined 1A partial and missing coverage remains visible from the fixture'
 function frozenPreview(caseIndex = 0, itemId = panelId(88), draft?: any) {
     const vector = packets.cases[caseIndex], expected = vector.expected;
     const request = {
-        schema: 'airk.workbench.turn-request/1', packet_id: panelId(90), read_scope_id: panelHash('51'), destination: draft?.client?.destination ?? 'Verified fixture route',
+        schema: 'airk.workbench.turn-request/1', packet_id: panelId(90),
+        read_scope_id: draft?.scope.selection.scope_identity ?? panelHash('51'), destination: draft?.client?.destination ?? 'Verified fixture route',
         prompt: draft?.prompt ?? vector.prompt ?? 'fixture prompt', history: draft ? draft.history.filter((item: any) => item.kept).map(({ role, text }: any) => ({ role, text })) : expected.history ?? [], skill: draft?.skill ?? expected.skill ?? null,
         context_enabled: vector.context_enabled !== false, attachment_budget_bytes: expected.budget ?? 4096,
         attachment_utf8: expected.attachment ?? '', packet_sha256: expected.sha256,
@@ -527,7 +528,12 @@ function frozenPreview(caseIndex = 0, itemId = panelId(88), draft?: any) {
     return expected.reason ? { schema: 'airk.workbench.turn-result/1', outcome: {
         status: 'blocked', reason: expected.reason, pin_ids: (expected.pin_ids ?? []).map(panelId), required_bytes: expected.required_bytes,
         attachment_budget_bytes: expected.budget, omissions: (expected.omissions ?? []).map((row: any) => ({ item_id: panelId(itemId + row.id), reason: row.reason, secret_rule: row.rule })),
-    } } : { schema: 'airk.workbench.turn-result/1', outcome: { status: 'ready', request,
+    } } : { schema: 'airk.workbench.turn-result/1',
+        preview_binding: draft && { scope: draft.scope, publication_vector: {
+            authority: panelHash('71'), observed_from_unix_ms: 10, observed_to_unix_ms: 20,
+            members: draft.scope.index_ids.map((index_id: string) => ({ index_id, publication: null })),
+        } },
+        outcome: { status: 'ready', request,
         receipt: { packet_id: request.packet_id, draft_revision: panelId(89), destination: request.destination, packet_sha256: request.packet_sha256,
             attachment_bytes: new TextEncoder().encode(request.attachment_utf8).length, attachment_budget_bytes: request.attachment_budget_bytes,
             context_enabled: request.context_enabled, included_item_ids: (expected.included ?? []).map(panelId), omissions: (expected.omissions ?? []).map((row: any) => ({ item_id: panelId(row.id), reason: row.reason, secret_rule: row.rule })) } } };

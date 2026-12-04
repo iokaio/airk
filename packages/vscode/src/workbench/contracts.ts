@@ -3,7 +3,7 @@ import type {
     PermissionReview, PermissionLevel, WorkbenchOwnerEvent,
     AgentEvidence, AgentLocation, AgentCoverage, HistoryEntry,
     EvidenceOrigin, QualifiedOrigin, SelectedScopeObservation, TurnRequest, WorkbenchAdmissionBinding, WorkbenchFeedbackForm,
-    WorkbenchFeedbackKind, WorkbenchFeedbackResult, WorkbenchFeedbackReview, WorkbenchTurnSnapshot, WorkbenchEditMode,
+    WorkbenchFeedbackKind, WorkbenchFeedbackResult, WorkbenchFeedbackReview, WorkbenchPublicationBinding, WorkbenchTurnSnapshot, WorkbenchEditMode,
 } from '../generated/i2';
 
 import { parseReviewMessage, type ReviewMessage, type ReviewProject } from './reviewIntents';
@@ -75,11 +75,11 @@ export interface PreviewProjection {
     readonly request?: TurnRequest;
     readonly receipt: unknown;
     readonly binding?: WorkbenchAdmissionBinding;
+    readonly previewBinding?: WorkbenchPublicationBinding;
     readonly draftRevision?: number;
     readonly clientId?: string;
     readonly askBeforeEditing?: boolean;
     readonly draftDigest?: string;
-    readonly scope?: SelectedScopeObservation;
     readonly blocked?: { readonly reason: string; readonly pinIds: readonly string[]; readonly requiredBytes?: number; readonly budget?: number };
 }
 export interface ComposerState {

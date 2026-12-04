@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import type { SelectedScopeObservation } from '../generated/i2';
+import type { SelectedScopeObservation, WorkbenchPublicationBinding } from '../generated/i2';
 import { WorkbenchOwnerClient, WorkbenchOwnerError } from '../airkctl/workbenchOwner';
 import { AirkctlSession, FrameReader } from '../airkctl/session';
 import { draftFor, initialComposer, nativePreview } from '../workbench/model';
@@ -12,6 +12,10 @@ import { draftFor, initialComposer, nativePreview } from '../workbench/model';
 const hex = (value: string) => value.repeat(32);
 const scope: SelectedScopeObservation = { identity: 'ab'.repeat(32), index_ids: ['idx_' + hex('1')], project_ids: [], member_availability: 'report',
     selection: { catalog_revision: 1, owner: 'window', scope_identity: 'cd'.repeat(32) } };
+const previewBinding: WorkbenchPublicationBinding = { scope, publication_vector: {
+    authority: 'ef'.repeat(32), observed_from_unix_ms: 100, observed_to_unix_ms: 110,
+    members: [{ index_id: scope.index_ids[0], publication: null }],
+} };
 const client = { id: 'claude', label: 'Claude', version: '1', executable: '/fixture/claude', workingDirectory: '/workspace', destination: 'fixture',
     billingMode: 'unknown' as const, editModes: ['automatic' as const], supportsResume: true, capabilitiesVerified: true, permissionRelay: false };
 const binding = { adapter_id: client.id, adapter_version: client.version, destination: client.destination, effective_edit_mode: 'automatic' as const,
@@ -64,7 +68,7 @@ function preparedOutcome() {
     const packetId = (++packetSequence).toString(16).padStart(32, '0'), attachment = '', packet = { schema: 'airk.workbench.turn-request/1' as const, packet_id: packetId,
         read_scope_id: scope.selection.scope_identity, destination: client.destination, prompt: draft.prompt, history: [], skill: null,
         context_enabled: true, attachment_budget_bytes: 4096, attachment_utf8: attachment, packet_sha256: createHash('sha256').update(attachment).digest('hex') };
-    return { status: 'turn_prepared' as const, billing: 'unknown' as const, binding,
+    return { status: 'turn_prepared' as const, billing: 'unknown' as const, binding, preview_binding: previewBinding,
         result: { schema: 'airk.workbench.turn-result/1' as const, outcome: { status: 'ready' as const, request: packet,
             receipt: { packet_id: packetId, draft_revision: 'b'.repeat(32), destination: client.destination, packet_sha256: packet.packet_sha256,
                 attachment_bytes: 0, attachment_budget_bytes: 4096, context_enabled: true, included_item_ids: [], omissions: [] } } } };
@@ -138,12 +142,31 @@ test('an older session without the broker capability receives no Workbench frame
 test('prepared packets are claimed once and binding changes never reach the native Send', async () => {
     const f = factory();
     const prepared = nativePreview(await f.client.prepare(draft, '9'.repeat(32)));
-    await f.client.send(prepared, client, false, scope);
-    await assert.rejects(f.client.send(prepared, client, false, scope), /already consumed/);
-    assert.equal(f.children[0].requests.filter(request => 'workbench_admission_claim' in request).length, 1);
+    await f.client.send(prepared, client, false);
+    await assert.rejects(f.client.send(prepared, client, false), /already consumed/);
+    const claims = f.children[0].requests.filter(request => 'workbench_admission_claim' in request);
+    assert.equal(claims.length, 1);
+    assert.deepEqual(claims[0].workbench_admission_claim.prepared.preview_binding, previewBinding);
+    assert.deepEqual(f.children[0].requests.find(request => 'send' in request).send.packet, prepared.request);
     const refreshed = nativePreview(await f.client.prepare(draft, '8'.repeat(32)));
-    await assert.rejects(f.client.send(refreshed, { ...client, id: 'other' }, false, scope), /binding changed/);
+    await assert.rejects(f.client.send(refreshed, { ...client, id: 'other' }, false), /binding changed/);
     assert.equal(f.children[0].requests.filter(request => 'send' in request).length, 1);
+});
+
+test('a native publication refusal never reaches Send', async t => {
+    const f = factory(request => {
+        if ('workbench_admission_claim' in request) {
+            assert.deepEqual(request.workbench_admission_claim.prepared.preview_binding, previewBinding);
+            assert.equal(request.workbench_admission_claim.prepared.current_binding, undefined);
+            return { status: 'refused', code: 'workbench_publication_changed', retryable: false };
+        }
+        return hostHandler(request);
+    });
+    t.after(() => { f.client.close(); f.session.dispose(); });
+    const preview = nativePreview(await f.client.prepare(draft, hex('9')));
+    await assert.rejects(f.client.send(preview, client, false),
+        error => error instanceof WorkbenchOwnerError && error.code === 'workbench_publication_changed');
+    assert.equal(f.children[0].requests.filter(request => 'send' in request).length, 0);
 });
 
 test('editor Help freezes a fresh guide-only draft and sends without child authority', async t => {
@@ -168,7 +191,7 @@ test('editor Help freezes a fresh guide-only draft and sends without child autho
         askBeforeEditing: true, prompt: 'Where is Help?', clients: [helpClient], selectedClient: client.id,
     }, scope);
     const preview = nativePreview(await f.client.prepare(outgoing, '8'.repeat(32)));
-    await f.client.send(preview, helpClient, true, scope);
+    await f.client.send(preview, helpClient, true);
     const prepare = f.children[0].requests.find(request => 'prepare_turn' in request).prepare_turn;
     assert.deepEqual(prepare.history, { kind: 'fresh' });
     assert.deepEqual(prepare.draft.history, []);
@@ -218,12 +241,12 @@ test('feedback delivery fences composer requests and an admission claim already 
         return hostHandler(request);
     }, 1_000);
     const first = nativePreview(await f.client.prepare(draft, '9'.repeat(32)));
-    await f.client.send(first, client, false, scope);
+    await f.client.send(first, client, false);
     const next = nativePreview(await f.client.prepare(draft, '8'.repeat(32)));
     holdClaim = true;
     const posting = (error: unknown) => error instanceof WorkbenchOwnerError && error.code === 'workbench_feedback_posting'
         && error.retryable && /still posting/.test(error.message);
-    const interrupted = assert.rejects(f.client.send(next, client, false, scope), posting);
+    const interrupted = assert.rejects(f.client.send(next, client, false), posting);
     await claimStarted;
 
     const delivery = f.client.feedbackSubmit('a'.repeat(32));
@@ -233,7 +256,7 @@ test('feedback delivery fences composer requests and an admission claim already 
     for (const request of [
         () => f.client.clients(),
         () => f.client.prepare(draft, '7'.repeat(32)),
-        () => f.client.send(next, client, false, scope),
+        () => f.client.send(next, client, false),
     ]) await assert.rejects(request(), posting);
     owner.reply(claimId, { status: 'workbench_admission_held' });
     await interrupted;
@@ -260,7 +283,7 @@ test('repeated Stop during feedback sends one frame and replies before delivery 
     }, 30_000);
     t.after(() => f.client.close());
     const preview = nativePreview(await f.client.prepare(draft, '9'.repeat(32)));
-    const running = await f.client.send(preview, client, false, scope);
+    const running = await f.client.send(preview, client, false);
     const owner = f.children[0];
     const delivery = f.client.feedbackSubmit('a'.repeat(32));
     const reviewRequestId = owner.requestIds.at(-1)!;
@@ -322,7 +345,7 @@ test('a refreshed prepare evicts earlier preview claims', async () => {
     const f = factory();
     const older = nativePreview(await f.client.prepare(draft, '9'.repeat(32)));
     await f.client.prepare(draft, '8'.repeat(32));
-    await assert.rejects(f.client.send(older, client, false, scope), /already consumed|lost owner/);
+    await assert.rejects(f.client.send(older, client, false), /already consumed|lost owner/);
 });
 
 test('owner loss between claim and send refuses without dispatching Send on the respawned host', async () => {
@@ -332,7 +355,7 @@ test('owner loss between claim and send refuses without dispatching Send on the 
         return hostHandler(request);
     };
     const f = factory(handler), preview = nativePreview(await f.client.prepare(draft, '9'.repeat(32)));
-    const sending = assert.rejects(f.client.send(preview, client, false, scope), /owner changed|lost owner|unavailable/);
+    const sending = assert.rejects(f.client.send(preview, client, false), /owner changed|lost owner|unavailable/);
     await new Promise(resolve => setImmediate(resolve));
     assert.ok(held && owner);
     const oldOwner = owner;
@@ -346,10 +369,10 @@ test('owner loss between claim and send refuses without dispatching Send on the 
 test('owner loss fences stale previews and Stop attempts before a respawn', async () => {
     const f = factory(); const preview = nativePreview(await f.client.prepare(draft, '9'.repeat(32)));
     f.children[0].emit('exit', 1, null);
-    await assert.rejects(f.client.send(preview, client, false, scope), /lost owner/);
+    await assert.rejects(f.client.send(preview, client, false), /lost owner/);
     await assert.rejects(f.client.stop(), /current owner/);
     await f.client.clients(); assert.equal(f.children.length, 2); assert.ok(f.children[0].kills > 0);
-    await assert.rejects(f.client.send(preview, client, false, scope), /lost owner/);
+    await assert.rejects(f.client.send(preview, client, false), /lost owner/);
     await assert.rejects(f.client.stop(), /current owner/);
 });
 
@@ -375,7 +398,7 @@ test('a service restart on the same native session fences the prepared Send', as
         return hostHandler(request);
     });
     const preview = nativePreview(await f.client.prepare(draft, hex('8')));
-    await assert.rejects(f.client.send(preview, client, false, scope),
+    await assert.rejects(f.client.send(preview, client, false),
         error => error instanceof WorkbenchOwnerError && error.code === 'workbench_owner_closed');
     assert.equal(f.children.length, 1);
     assert.equal(f.children[0].requests.filter(request => 'send' in request).length, 0);
@@ -419,7 +442,7 @@ test('editor reads one offered choice and refuses unknown or replayed answers', 
     });
     t.after(() => {f.client.close(); f.session.dispose();});
     const preview = nativePreview(await f.client.prepare(draft, hex('8')));
-    await f.client.send(preview, client, false, scope);
+    await f.client.send(preview, client, false);
     const [a,b] = await Promise.all([f.client.pendingPermissions(),f.client.pendingPermissions()]);
     assert.deepEqual(a,b);
     assert.equal(lastRead,1);

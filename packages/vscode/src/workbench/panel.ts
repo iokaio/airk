@@ -792,7 +792,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 const actual = previewBytes(result), disclosed = receiptAttachmentBytes(result);
                 if (disclosed !== actual) throw new Error(`Native preview receipt reports ${disclosed ?? 'unknown'} attachment bytes, not ${actual}.`);
             }
-            const bound = { ...result, scope: structuredClone(scope), draftRevision: revision, clientId: composer.selectedClient,
+            const bound = { ...result, draftRevision: revision, clientId: composer.selectedClient,
                 askBeforeEditing: composer.askBeforeEditing, permission: composer.permission, draftDigest: this.digestDraft(composer, scope) };
             if (captured !== this.previewGeneration || revision !== this.state.composer.revision) return;
             this.state = { ...this.state, composer: { ...this.state.composer, preview: bound, consumedPacketId: undefined, previewError: undefined } };
@@ -820,8 +820,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         }
         if (previewBytes(preview) !== receiptAttachmentBytes(preview)
             || createHash('sha256').update(preview.request.attachment_utf8, 'utf8').digest('hex') !== preview.request.packet_sha256) throw new Error('The native preview bytes or digest and receipt differ. Send is refused.');
-        const scope = this.selectedScope();
-        if (!scope || !preview.scope || JSON.stringify(scope) !== JSON.stringify(preview.scope)) throw new Error('The native Workbench scope changed after preview. Search and Preview again before Send.');
+        const scope = preview.previewBinding?.scope;
+        const live = record(this.deps.host.windowScope.retryScope());
+        if (!scope || live.scope_identity !== scope.selection.scope_identity)
+            throw new WorkbenchOwnerError('workbench_publication_changed', 'The Workbench scope changed after Preview. Preview again before Send.');
         if (preview.draftRevision !== this.state.composer.revision || preview.clientId !== client.id || preview.askBeforeEditing !== this.state.composer.askBeforeEditing
             || preview.draftDigest !== this.digestDraft(this.state.composer, scope)) throw new Error('The approved preview is stale. Preview again before Send.');
         this.validatePreview(preview, client, editMode, scope);
@@ -831,7 +833,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             preview: undefined, consumedPacketId: preview.request.packet_id, previewError: undefined } };
         this.send();
         try {
-            const turn = await this.nativePort().send(submission.preview, submission.client, submission.askBeforeEditing, scope);
+            const turn = await this.nativePort().send(submission.preview, submission.client, submission.askBeforeEditing);
             if (this.state.composer.submission !== submission) throw new Error('The active Send attempt changed before its receipt.');
             const receipt = turn.receipt;
             const binding = preview.binding;

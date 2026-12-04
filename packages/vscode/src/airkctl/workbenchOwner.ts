@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { appendEvent, emptyTranscript, type OwnerTranscript } from '../workbench/searchProjection';
 import { randomBytes } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type {
     AgentCli, EditMode, PermissionChange, PermissionLevel, PermissionReview, WorkbenchTurnCursor,
-    SelectedScopeObservation, TurnRequest, WorkbenchAdmissionBinding, WorkbenchClientCapability,
+    TurnRequest, WorkbenchAdmissionBinding, WorkbenchClientCapability, WorkbenchPublicationBinding,
     WorkbenchFeedbackDraft, WorkbenchFeedbackForm, WorkbenchFeedbackResult, WorkbenchFeedbackReview,
     WorkbenchOwnerOutcome, WorkbenchOwnerRequest, WorkbenchTurnSnapshot,
 } from '../generated/i2';
@@ -17,7 +18,7 @@ const id = (): string => randomBytes(16).toString('hex');
 const invalid = (message: string): Error => Object.assign(new Error(message), { code: 'workbench_owner_invalid_response' });
 interface PreviewOwner {
     readonly generation: number; readonly conversationId: string; readonly clickId: string;
-    readonly packet: TurnRequest; readonly scope: SelectedScopeObservation; readonly binding: WorkbenchAdmissionBinding;
+    readonly packet: TurnRequest; readonly previewBinding: WorkbenchPublicationBinding; readonly binding: WorkbenchAdmissionBinding;
     readonly adapterId: string; readonly editMode: EditMode; claimed: boolean;
 }
 type PermissionPage = { turn: WorkbenchTurnSnapshot; permissions: PendingPermission[]; transcript:{text:string;gap:boolean} };
@@ -35,6 +36,7 @@ function refusalMessage(code: string): string {
         case 'workbench_help_read_only_unavailable': return 'The selected client could not verify the Help-only tool policy.';
         case 'workbench_help_api_key_required': return 'Claude Help chat requires an Anthropic API key. API usage may be billed.';
         case 'workbench_help_scope_refused': return 'Help chat requires a fresh read-only turn without project context.';
+        case 'workbench_publication_changed': return 'The Workbench scope or an index publication changed after Preview. Preview again before Send.';
         default: return `Workbench owner refused the request: ${code}`;
     }
 }
@@ -170,27 +172,33 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
             throw invalid('Workbench owner did not prepare a turn on the current session.');
         const packet = result.result.outcome.status === 'ready' ? result.result.outcome.request : undefined;
         if (packet) {
+            const previewBinding = result.preview_binding;
+            if (!previewBinding || !isDeepStrictEqual(previewBinding.scope, scope))
+                throw invalid('The native owner did not bind the preview to the selected scope.');
             this.previews.set(packet.packet_id, { generation, conversationId, clickId,
-                packet: structuredClone(packet), scope: structuredClone(scope), binding: structuredClone(result.binding),
+                packet: structuredClone(packet), previewBinding: structuredClone(previewBinding), binding: structuredClone(result.binding),
                 adapterId: draft.client.id, editMode, claimed: false });
         }
-        return { result: result.result, binding: result.binding, billing: result.billing };
+        return { result: result.result, binding: result.binding, preview_binding: result.preview_binding, billing: result.billing };
     }
 
-    async send(preview: PreviewProjection, client: ComposerClient, askBeforeEditing: boolean, scope?: SelectedScopeObservation): Promise<WorkbenchTurnSnapshot> {
+    async send(preview: PreviewProjection, client: ComposerClient, askBeforeEditing: boolean): Promise<WorkbenchTurnSnapshot> {
         this.requireFeedbackIdle();
         if (!preview.request) throw invalid('No frozen native packet is available for Send.');
         const pending = this.previews.get(preview.request.packet_id), channel = this.channel;
         if (!pending || pending.claimed || !channel?.current() || pending.generation !== this.generation || pending.conversationId !== this.conversationId)
             throw invalid('The preview claim was already consumed or belongs to a lost owner.');
-        if (!scope || JSON.stringify(scope) !== JSON.stringify(pending.scope)) throw invalid('The Workbench scope changed after preview.');
+        if (!isDeepStrictEqual(preview.previewBinding, pending.previewBinding))
+            throw new WorkbenchOwnerError('workbench_publication_changed', refusalMessage('workbench_publication_changed'));
         const editMode = composerEditMode(preview.request.skill, askBeforeEditing, preview.permission);
         if (client.id !== pending.adapterId || editMode !== pending.editMode || client.id !== pending.binding.adapter_id
             || editMode !== pending.binding.effective_edit_mode || JSON.stringify(preview.request) !== JSON.stringify(pending.packet)
             || !preview.binding || JSON.stringify(preview.binding) !== JSON.stringify(pending.binding)) throw invalid('The prepared Workbench binding changed before Send.');
         pending.claimed = true;
         const held = await this.request(channel, { workbench_admission_claim: { prepared: {
-            conversation_id: pending.conversationId, click_id: pending.clickId, packet_id: pending.packet.packet_id, current_scope: pending.scope,
+            conversation_id: pending.conversationId, click_id: pending.clickId, packet_id: pending.packet.packet_id,
+            // The broker uses the approved selection to take a fresh native observation.
+            current_scope: pending.previewBinding.scope, preview_binding: pending.previewBinding,
         } } });
         this.requireFeedbackIdle();
         if (held.status !== 'workbench_admission_held') throw invalid('Workbench admission was not held.');

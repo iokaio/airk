@@ -2,7 +2,7 @@
 import type {
     AgentCli, PermissionChange, PermissionLevel, PermissionReview,
     AgentEvidence, SelectedScopeObservation, TurnRequest, WorkbenchFeedbackDraft, WorkbenchFeedbackForm,
-    WorkbenchFeedbackResult, WorkbenchFeedbackReview, WorkbenchTurnSnapshot,
+    WorkbenchFeedbackResult, WorkbenchFeedbackReview, WorkbenchPublicationBinding, WorkbenchTurnSnapshot,
 } from '../generated/i2';
 import { generatedEvidence, indexedRelativePath, type ComposerClient, type ComposerState, type ContextDraft, type DraftHistory, type IndexedRoot, type MissingRoot, type PreviewProjection, type SearchLocation, type SearchState } from './contracts';
 
@@ -19,7 +19,7 @@ export interface WorkbenchNativePort {
     pendingPermissions?(): Promise<{turn: WorkbenchTurnSnapshot; permissions: readonly import('./contracts').PendingPermission[]; transcript?:{text:string;gap:boolean}}>;
     answerPermission?(permissionId: string, choiceId: string): Promise<void>;
     prepare(draft: ComposerDraft, previewedRevision: unknown): Promise<unknown>;
-    send(preview: PreviewProjection, client: ComposerClient, askBeforeEditing: boolean, scope: SelectedScopeObservation): Promise<WorkbenchTurnSnapshot>;
+    send(preview: PreviewProjection, client: ComposerClient, askBeforeEditing: boolean): Promise<WorkbenchTurnSnapshot>;
     stop(turn?: WorkbenchTurnSnapshot): Promise<WorkbenchTurnSnapshot>;
     feedbackForm?(): Promise<WorkbenchFeedbackForm>;
     feedbackPrepare?(draft: WorkbenchFeedbackDraft): Promise<WorkbenchFeedbackReview>;
@@ -58,7 +58,16 @@ export function nativePreview(value: unknown): PreviewProjection {
         const request = turnRequest(outcome.request), receipt = object(outcome.receipt);
         if (!request) throw new Error(`Native Workbench preparation returned an invalid frozen request: ${JSON.stringify(outcome.request)}`);
         if (!Object.keys(receipt).length) throw new Error('Native Workbench preparation omitted its receipt.');
-        return { request, receipt, ...(binding ? { binding: binding as unknown as import('../generated/i2').WorkbenchAdmissionBinding } : {}) };
+        const previewBinding = object(envelope.preview_binding);
+        const scope = object(previewBinding.scope), publication = object(previewBinding.publication_vector);
+        const indexes = scope.index_ids;
+        if (object(scope.selection).scope_identity !== request.read_scope_id || !Array.isArray(indexes)
+            || !Array.isArray(publication.members) || publication.members.length !== indexes.length
+            || !publication.members.every((member, index) => object(member).index_id === indexes[index])) {
+            throw new Error('Native Workbench preparation omitted the complete publication binding.');
+        }
+        return { request, receipt, previewBinding: previewBinding as unknown as WorkbenchPublicationBinding,
+            ...(binding ? { binding: binding as unknown as import('../generated/i2').WorkbenchAdmissionBinding } : {}) };
     }
     const reason = stringValue(outcome.reason);
     if (outcome.status === 'blocked' && reason) {
