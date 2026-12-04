@@ -26,7 +26,8 @@ export function indexedSourceLabel(item: ContextItem): string {
   return origin.source_relative_path + span;
 }
 
-export function selectionCoverage(query: string, coverage: readonly SearchCoverage[], hits: readonly SearchCitation[], current?: SearchCitation) {
+type SelectionHit = Pick<SearchCitation, 'key' | 'indexId' | 'kind' | 'relative' | 'label'>;
+export function selectionCoverage(query: string, coverage: readonly Pick<SearchCoverage, 'indexId' | 'name' | 'state' | 'reasons'>[], hits: readonly SelectionHit[], current?: SelectionHit) {
   const members = coverage.map(row => {
     const hit = current?.indexId === row.indexId && hits.includes(current) ? current : hits.find(item => item.indexId === row.indexId);
     const searched = row.state === 'complete' || row.state === 'partial';
