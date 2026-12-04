@@ -145,3 +145,88 @@ test('Passages keeps the native order and host-memory fallback inside the bookma
     if (stale) throw Error('Selection superseded');
   }, undefined, 'passages'), /Selection superseded/);
 });
+
+
+test('the browser tree reads watch state only for selected indexes and validates each page', async () => {
+  const space=projectObservation(describe(),project), identity='5a'.repeat(32);
+  const [first,second]=indexes, requests=[];
+  const row=(index,watch_state)=>({index_id:index.id,membership:{membership:{project_id:project,index_id:index.id}},watch_state});
+  let fault;
+  const port=browserWorkbenchSearch(space,async ()=>{throw Error('Unexpected unscoped read');},async (id,operation,request)=>{
+    assert.equal(id,project);
+    assert.deepEqual(request.selection.index_ids,[first.id,second.id]);
+    assert.deepEqual(request.selection.project_ids,[project]);
+    const {tool,arguments:args}=request.method.tools_call;
+    assert.equal(tool,'airk_query_scope');
+    assert.equal(args.include_watch,true);
+    assert.equal(args.project_id,project);
+    requests.push(args.cursor ?? null);
+    const firstPage=!args.cursor;
+    const body={schema:'airk.query-scope/1',view:'indexes',catalog_revision:revision,scope_identity:'98'.repeat(32),
+      selection:{selection:{owner:'admin',catalog_revision:revision,scope_identity:identity},identity:'73'.repeat(32),
+        project_ids:[project],index_ids:[first.id,second.id]},
+      items:[firstPage?row(first,'paused'):row(fault==='index'?indexes[2]:second,'not_watching')],cursor:firstPage?'next':null,truncated:firstPage};
+    if(fault==='selection')body.selection.project_ids=['prj_'+'fc'.repeat(16)];
+    if(fault==='generation' && !firstPage)body.selection.identity='fc'.repeat(32);
+    return ok(operation,{status:'tool_result',result:{structuredContent:body}});
+  });
+  assert.deepEqual(await port.treeWatch(unchanged),{[first.id]:'Watch paused',[second.id]:'Not watching'});
+  assert.deepEqual(requests,[null,'next']);
+  fault='index';
+  await assert.rejects(port.treeWatch(unchanged),/unrelated or invalid watch/);
+  fault='selection';
+  await assert.rejects(port.treeWatch(unchanged),/does not match the bookmarked project/);
+  fault='generation';
+  await assert.rejects(port.treeWatch(unchanged),/watch observation changed/);
+});
+
+test('a file search keeps the index, root, path and issuing publication on the native request',async ()=>{
+  const index=indexes[0],space=projectObservation(describe([index]),project),reads=[];
+  const origin={index_id:index.id,source_root_id:index.rootId,source_relative_path:'src/csv.rs',project_ids:[project],publication:index.publication};
+  const tree={label:'CSV writer',index:index.id,root:index.rootId,file:{path:'src/csv.rs',indexedPath:'src/csv.rs',origin}};
+  const port=browserWorkbenchSearch(space,async (operation,request)=>ok(operation,respond(operation,request)),async (id,operation,request)=>{
+    assert.equal(id,project);
+    reads.push(request);
+    return ok(operation,respond(operation,request));
+  });
+  await port.search('date',undefined,unchanged,index.id,'passages',tree);
+  assert.equal(reads.length,1);
+  assert.deepEqual(reads[0].selection.index_ids,[index.id]);
+  const args=reads[0].method.tools_call.arguments;
+  assert.equal(args.exact_path,'src/csv.rs');
+  assert.equal(args.source_root_id,index.rootId);
+  assert.equal(args.origin_publication,index.publication.token);
+  await assert.rejects(port.search('date',undefined,unchanged,indexes[1].id,'passages',tree),/Select the tree item again/);
+  assert.equal(reads.length,1);
+});
+
+
+test('a tree excerpt requires the same file, root and publication as the listing', async ()=>{
+  const index=indexes[0], space=projectObservation(describe([index]),project);
+  const origin={index_id:index.id,source_root_id:index.rootId,source_relative_path:'src/csv.rs',project_ids:[project],publication:index.publication};
+  const file={path:'src/csv.rs',indexedPath:'src/csv.rs',origin};
+  let relative=file.path;
+  const port=browserWorkbenchSearch(space,async ()=>{throw Error('Unexpected unscoped read');},async (id,operation,request)=>{
+    assert.equal(id,project);
+    assert.equal(request.method.tools_call.tool,'airk_read_file');
+    assert.deepEqual(request.selection.index_ids,[index.id]);
+    const args=request.method.tools_call.arguments;
+    assert.equal(args.start_line,1);assert.equal(args.end_line,1);
+    assert.equal(args.origin_publication,file.origin.publication.token);
+    const reply=respond(operation,request);
+    const packet=reply.result.structuredContent;
+    packet.members[0].result.structuredContent.hits[0].text='Verified first line';
+    packet.ranking=[{index_id:index.id,result_pointer:'/members/0/result/structuredContent/hits/0',
+      origin:{index_id:index.id,project_ids:[project],source_relative_path:relative,source_root_id:index.rootId,publication_ref:{member:0}}}];
+    return ok(operation,reply);
+  });
+  const excerpt=await port.treeExcerpt(file,unchanged);
+  assert.equal(excerpt.text,'Verified first line');
+  assert.deepEqual(excerpt.origin,origin);
+  relative='other.rs';
+  await assert.rejects(port.treeExcerpt(file,unchanged),/did not match the listed file/);
+  relative=file.path;
+  const stale={...file,origin:{...origin,publication:indexes[1].publication}};
+  file.origin=stale.origin;
+  await assert.rejects(port.treeExcerpt(file,unchanged),/did not match the listed file/);
+});

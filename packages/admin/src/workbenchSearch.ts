@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Browser Workbench reads use explicit per-request scope for the bookmarked project.
 import type { QualifiedOrigin, WorkbenchSearchScoring } from '../../contracts-gen/i3';
-import { scoredSearch, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
+import { combinedRows, scoredSearch, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
 import { citationRead, defaultCodeSearch, selectedEvidenceIndexes, type EvidenceRequest, type VerifiedRead } from '../../vscode/src/workbench/evidenceReads';
+import { watchLabel, type TreeFile, type TreeSearch } from './browserProjectTree';
 import { call, callProject, type CallResult } from './api';
-import { projectSelection } from './projectSpace';
+import { composerIndexes, projectSelection } from './projectSpace';
 import type { KnownSpace } from './recordBrowser';
 import { browse, parentOf } from './folderPicker';
 import { itemOf } from './catalogRequests';
 import { body, isCatalogId, OPS } from './operations';
-import { returnedSearchScopeMatches, searchBody, type ReturnedScopeBinding } from './SearchScreen';
+import { returnedSearchScopeMatches, sameIds, searchBody, type ReturnedScopeBinding } from './SearchScreen';
 import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCodec';
 import {
   absoluteRoot, array, browseChild, citedText, directFolderPath, fields, passageTitle, projectCode, projectDocuments, projectPassages,
@@ -201,7 +202,7 @@ async function missingFolders(port: BrowserPort, workspace: string, registered: 
   return { missing: [...missing.values()], partial: true };
 }
 
-function contextOrigin(raw: ReturnType<typeof fields>, citation: SearchCitation): QualifiedOrigin | undefined {
+function contextOrigin(raw: ReturnType<typeof fields>, citation: Pick<SearchCitation,'indexId'|'revision'|'rootId'|'relative'|'projects'>): QualifiedOrigin | undefined {
   const entry = fields(array(fields(raw.publication_vector).members)[0]);
   const publication = fields(entry.publication);
   const observed = /^airk-r1:([a-f0-9]{32}):(0|[1-9][0-9]{0,19}):([a-f0-9]{64})$/.exec(citation.revision);
@@ -263,11 +264,12 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       indexIds: selection.index_ids, projectIds: selection.project_ids,
     };
     if (tool === 'airk_query_scope') {
-      const scope = fields(raw.selection);
-      if (raw.schema !== 'airk.query-scope/1' || scope.owner !== 'admin'
-          || !/^[0-9a-f]{64}$/.test(string(scope.scope_identity))
-          || raw.catalog_revision !== selection.expected_catalog_revision
-          || scope.catalog_revision !== selection.expected_catalog_revision) {
+      const selected=fields(raw.selection);
+      if (raw.schema !== 'airk.query-scope/1' || observation.owner !== 'admin'
+          || !/^[0-9a-f]{64}$/.test(string(observation.scope_identity))
+          || !/^[0-9a-f]{64}$/.test(string(raw.scope_identity)) || !/^[0-9a-f]{64}$/.test(string(selected.identity))
+          || !sameIds(selected.project_ids,selection.project_ids,'prj_') || !sameIds(selected.index_ids,selection.index_ids,'idx_')
+          || raw.catalog_revision !== selection.expected_catalog_revision || observation.catalog_revision !== selection.expected_catalog_revision) {
         throw Error('The native query scope does not match the bookmarked project revision.');
       }
       retain({ operation: tool, request, response: reply });
@@ -294,6 +296,37 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
   };
 
   return {
+    async treeWatch(check:CheckCurrent) {
+      const ids=composerIndexes(project).map(row=>row.id).sort();
+      const states: Record<string,string>={};
+      if(!ids.length)return states;
+      const selection=projectSelection(project,ids), cursors=new Set<string>();
+      let cursor:string|undefined, identity:string|undefined;
+      for(let n=0;n<128;n++) {
+        const raw=await read(selection,'airk_query_scope',{view:'indexes',project_id:project.id,include_watch:true,
+          limit:32,max_bytes:32768,...(cursor && {cursor})},check,()=>{});
+        const selected=fields(raw.selection);
+        const observed=JSON.stringify([raw.scope_identity,selected.identity,fields(selected.selection).scope_identity]);
+        if(raw.view!=='indexes' || !Array.isArray(raw.items) || (identity && identity!==observed))
+          throw Error('The project watch observation changed. Refresh the tree.');
+        identity=observed;
+        for(const value of raw.items) {
+          const row=fields(value), index=string(row.index_id), member=fields(fields(row.membership).membership);
+          const label=watchLabel(row.watch_state);
+          if(!ids.includes(index) || member.index_id!==index || member.project_id!==project.id || Object.hasOwn(states,index) || !label)
+            throw Error('The service returned an unrelated or invalid watch observation.');
+          states[index]=label;
+        }
+        if(raw.truncated===false && raw.cursor===null) {
+          if(Object.keys(states).length!==ids.length)throw Error('The service omitted a selected index watch state.');
+          return states;
+        }
+        cursor=string(raw.cursor);
+        if(!cursor || cursors.has(cursor))throw Error('Watch status is incomplete. Refresh the tree.');
+        cursors.add(cursor);
+      }
+      throw Error('The project watch listing exceeded its page limit.');
+    },
     async captureEvidence(check: CheckCurrent) {
       const scope = await catalog(port, project, check);
       if (!scope.indexes.length) throw Error('No readable indexes are available in this project.');
@@ -312,7 +345,8 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       return { indexes, read: readEvidence };
     },
 
-    async search(query: string, workspace: string | undefined, check: CheckCurrent, selectedIndex?: string, kind: 'code' | 'documents' | 'passages' = 'code'): Promise<WorkbenchSearchResult> {
+    async search(query: string, workspace: string | undefined, check: CheckCurrent, selectedIndex?: string, kind: 'code' | 'documents' | 'passages' = 'code', tree?:TreeSearch): Promise<WorkbenchSearchResult> {
+      if(tree && (tree.index!==selectedIndex || kind!=='passages')) throw Error('Select the tree item again.');
       const scope = await catalog(port, project, check, selectedIndex);
       const result: WorkbenchSearchResult = {
         query, citations: [], coverage: [...scope.excluded], missing: [], native: [], notices: [],
@@ -346,10 +380,17 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       const selection = projectSelection(project, scope.indexes.map(index => index.id).sort());
       result.selection = selection;
       if (kind === 'passages') {
-        const raw = await read(selection, 'airk_search', { query, limit: 32, max_bytes: 65536 }, check,
+        const raw = await read(selection, 'airk_search', {query, limit:32, max_bytes:65536,
+          ...(tree?.root && {source_root_id:tree.root}),
+          ...(tree?.file && {exact_path:tree.file.indexedPath,origin_publication:tree.file.origin.publication.token})}, check,
           packet => result.native.push(packet), scoring => { result.scoring = scoring; });
         discloseLimits(raw);
         const projected = projectPassages(raw, scope.indexes, query);
+        if(tree && projected.citations.some(hit=>hit.indexId!==tree.index || hit.projects.length!==1 || hit.projects[0]!==project.id
+          || tree.root && hit.rootId!==tree.root || tree.file && (hit.path!==tree.file.indexedPath
+          || hit.relative!==tree.file.path || hit.revision!==tree.file.origin.publication.token))){
+          throw Error('A passage belongs to a different tree item or publication. Refresh the listing.');
+        }
         // A passage carries its indexed text and citation. Resolve optional names from
         // the same file publication, once per file and only for this search.
         const outlines = new Map<string,SearchCitation[]>();
@@ -401,6 +442,23 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       return result;
     },
 
+    async treeExcerpt(file:TreeFile, check:CheckCurrent) {
+      const {origin}=file;
+      const citation={indexId:origin.index_id,rootId:origin.source_root_id,path:file.indexedPath,relative:file.path,
+        revision:origin.publication.token,projects:origin.project_ids,range:{start:1,end:1}};
+      const input=citationRead({path:citation.path,revision:citation.revision,start:1,end:1});
+      const raw=await read(projectSelection(project,[citation.indexId]),input.tool,
+        {...input.arguments,origin_publication:citation.revision},check,()=>{},undefined,true);
+      const rows=combinedRows(raw);
+      const hit=rows?.length===1 ? rows[0] : undefined;
+      if(!hit || hit.origin.index_id!==citation.indexId || hit.origin.project_ids.length!==1 || hit.origin.project_ids[0]!==project.id
+        || hit.origin.source_root_id!==citation.rootId || hit.origin.source_relative_path!==citation.relative
+        || hit.origin.publication.token!==citation.revision)throw Error('The first line did not match the listed file. Refresh the project.');
+      const content=citedText(raw,citation), verified=contextOrigin(raw,citation);
+      if(!verified || !content || content.truncated)throw Error('The indexed first line is unavailable at this publication. Refresh the project.');
+      const sourceHash=string(fields(hit.row.citation).content_hash);
+      return {origin:verified,text:content.text,sourceHash:/^[a-f0-9]{64}$/.test(sourceHash)?sourceHash:undefined};
+    },
     async open(result: WorkbenchSearchResult, citation: SearchCitation, check: CheckCurrent) {
       if (!result.selection || !result.citations.includes(citation)) throw Error('Search again to open this citation.');
       const selection = projectSelection(project, [citation.indexId]);

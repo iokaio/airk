@@ -137,6 +137,15 @@ export function respond(operation, request, indexed = false) {
   }
   if (operation === 'search.call') {
     const { tool, arguments: args } = (request.method ?? request).tools_call;
+    if(tool==='airk_query_scope' && args.view==='indexes' && args.include_watch===true) {
+      const ids=request.selection.index_ids;
+      const body={schema:'airk.query-scope/1',view:'indexes',catalog_revision:request.selection.expected_catalog_revision,
+        scope_identity:'cd'.repeat(32),selection:{selection:{owner:'admin',scope_identity:scopeIdentity,catalog_revision:request.selection.expected_catalog_revision},
+          project_ids:[project],index_ids:ids,identity:'73'.repeat(32),member_availability:'report'},
+        items:accepted.filter(index=>ids.includes(index.id)).map(index=>({index_id:index.id,watch_state:'not_watching',
+          membership:{membership:{project_id:project,index_id:index.id}}})),truncated:false,cursor:null};
+      return {status:'tool_result',result:{content:[{type:'text',text:JSON.stringify(body)}],structuredContent:body}};
+    }
     const selected = accepted.filter(index => args.index_ids.includes(index.id));
     const body = packet(tool.replace(/^airk_/, ''), selected, args);
     return { status: 'tool_result', result: { content: [{ type: 'text', text: JSON.stringify(body) }], structuredContent: body } };

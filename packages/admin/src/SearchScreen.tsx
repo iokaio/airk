@@ -47,7 +47,7 @@ const scopeQueues = new WeakMap<object, Promise<CallResult | null>>();
 /** Exact owning canonical scope locations, never a scan of arbitrary evidence. */
 export interface ReturnedScopeBinding {scopeIdentity:string;catalogRevision:number;indexIds:readonly string[];projectIds:readonly string[]}
 const nativeIds = (value:unknown,prefix:'idx_'|'prj_'):value is string[] => Array.isArray(value)&&value.length>0&&value.length<=32&&value.every(id=>typeof id==='string'&&isCatalogId(prefix,id))&&new Set(value).size===value.length;
-const sameIds=(left:unknown,right:readonly string[],prefix:'idx_'|'prj_')=>nativeIds(left,prefix)&&left.length===right.length&&left.every(id=>right.includes(id));
+export const sameIds=(left:unknown,right:readonly string[],prefix:'idx_'|'prj_')=>nativeIds(left,prefix)&&left.length===right.length&&left.every(id=>right.includes(id));
 export function returnedSearchScopeMatches(original: unknown, expected: ReturnedScopeBinding, restored=false): boolean {
   if (!isDigest(expected.scopeIdentity)||!Number.isSafeInteger(expected.catalogRevision)||!nativeIds([...expected.indexIds],'idx_')||!nativeIds([...expected.projectIds],'prj_')) return false;
   const sourceMatches=(value:unknown)=>{const source=rec(value);return source.owner==='admin'&&source.scope_identity===expected.scopeIdentity&&source.catalog_revision===expected.catalogRevision;};

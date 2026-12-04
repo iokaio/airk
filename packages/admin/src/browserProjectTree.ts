@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { IndexWatchState } from '../../contracts-gen/i3';
+import type { ProjectTreeNode } from '../../ui/src/workbench/projectTree';
+import { rootWriteAccess, type WriteAccess } from '../../ui/src/workbench/search';
+import type { QualifiedOrigin } from '../../vscode/src/explorerSearch';
+import type { KnownSpace } from './recordBrowser';
+
+export type TreeFile = {path:string; indexedPath:string; origin:QualifiedOrigin};
+export type TreePage = {status:string; files:TreeFile[];cursor?:string;publication?:string;partial?:boolean;problem?:string;loading?:boolean};
+export type TreeSearch = {label:string;index:string;root?:string;file?:TreeFile};
+export type TreeBranch = {index:string;root?:string;file?:TreeFile;label:string;missing:boolean};
+
+const watchLabels:Record<IndexWatchState,string> = {watching:'Watching',paused:'Watch paused',not_watching:'Not watching',unavailable:'Watch unavailable'};
+export function watchLabel(state:unknown) {
+  return typeof state==='string' && Object.hasOwn(watchLabels,state) ? watchLabels[state as IndexWatchState] : undefined;
+}
+
+export function browserTreeNodes(project:KnownSpace, access:WriteAccess, pageFor:(index:string)=>TreePage|undefined, watch:Readonly<Record<string,string>>, opened:ReadonlySet<string>) {
+  const branches=new Map<string,TreeBranch>();
+  const nodes:ProjectTreeNode[]=project.members.map(member=>{
+    branches.set(member.id,{index:member.id,label:member.name,missing:member.state==='missing'});
+    const page=pageFor(member.id);
+    const children=member.roots.map(root=>{
+      const label=root.path.split(/[\\/]/).filter(Boolean).at(-1) || root.path;
+      const id=JSON.stringify([member.id,root.id]);
+      branches.set(id,{index:member.id,root:root.id,label,missing:root.missing || member.state==='missing'});
+      const files=page?.files.filter(file=>file.origin.source_root_id===root.id).map(file=>{
+        const fileId=JSON.stringify([member.id,root.id,file.path,file.origin.publication.token]);
+        branches.set(fileId,{index:member.id,root:root.id,file,label:file.path,missing:false});
+        return {id:fileId,kind:'file' as const,label:file.path,status:'indexed'};
+      });
+      return {id,kind:'root' as const,label,path:root.missing ? undefined : root.path,children:root.missing?[]:files,
+        status:root.missing?'Source unavailable':page?.status,more:!!page?.cursor && !root.missing,
+        partial:root.missing || page?.partial,problem:page?.problem,loading:page?.loading};
+    });
+    // A single root carries the same canonical write badge as the agent panel.
+    const states=new Set(member.roots.filter(root=>!root.missing).map(root=>rootWriteAccess(root.path,access)));
+    const status=states.size===1?[...states][0]:states.has('writable') || states.has('partly writable')?'partly writable':member.state;
+    const path=children.length===1 && !member.roots[0].missing?children[0].path:undefined;
+    const observation=watch[member.id] ?? (member.state==='catalogued' && member.roots.some(root=>!root.missing) ? 'Reading watch status…' : 'Watch unavailable');
+    return {id:member.id,kind:'index',label:member.name,path,status:path?member.state:status,
+      watchLabel:opened.has(member.id) ? observation : undefined,
+      children:opened.has(member.id) ? children : undefined};
+  });
+  return {nodes,branches};
+}

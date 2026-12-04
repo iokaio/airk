@@ -355,7 +355,7 @@ export function passageTitle(hit: SearchCitation, facts: readonly SearchCitation
 }
 
 /** Only text for the exact indexed publication, path and lines reaches the viewer. */
-export function citedText(body: Fields, citation: SearchCitation): { text: string; truncated: boolean } | undefined {
+export function citedText(body: Fields, citation: Pick<SearchCitation,'indexId'|'path'|'revision'|'range'|'hash'>): { text: string; truncated: boolean } | undefined {
   const member = fields(array(body.members)[0]);
   if (member.index_id !== citation.indexId || member.outcome !== 'complete' || member.is_error === true) return undefined;
   const packet = fields(fields(member.result).structuredContent ?? member.result);

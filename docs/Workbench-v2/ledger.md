@@ -729,3 +729,8 @@ The coordinator accepted the six installed editor pairs for boards 01, 04, 05, 0
 The shared UI test harness owner tracks an Edge job-drain follow-up in packages/ui/test/browserHarness.mjs. Two parallel Edge profiles timed out while draining background helpers in the Admin browser suite. Independent review traced the contention to the existing harness. The editor, Admin and shared UI qualification runs use serialized Edge DOM tests. Review closed all five editor shell findings. The signed adoption of native watch state, 0ab1472f5, landed as 65cfa4c86.
 
 One-index source discovery uses an existing scoped read plan with a single query_scope step. The native step, publication and live WindowScope each retain their own identities. The four-transport suite with the added real editor check passed one test with 97 filtered. Index readiness, search coverage, focused Management and this source-read path are security-review files. The seat retains its 42 GiB reservation and the 100 GiB C: free-space floor.
+
+
+### Workbench web · shared project tree
+
+The browser rail uses the shared project tree for index, root and file actions. Its watch observation comes from the project-scoped decision 66 read. File search binds the native request to the selected root, path and publication. Add to context verifies the source and publication before retaining the first indexed line. The board 01 fixture exercises both actions and opens the cited file through the running browser. Security review covers the browser tree projection, read adapter, Workbench and search screen. [Inventory](ui-review-inventory.md)

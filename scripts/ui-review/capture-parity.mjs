@@ -432,6 +432,38 @@ async function qaCase() {
   assert.equal(await read('!!document.querySelector(".wk-case-note")'),false);
 }
 
+// Exercise the actual rail, scoped search and a qualified one-line read before the role journey.
+async function exerciseProjectTree() {
+  const index='[...document.querySelectorAll(".wk-project-tree > details")].find(e=>e.querySelector(":scope > summary [title]")?.textContent.split(" · ")[0]==="Manuscript")';
+  await until(index);
+  await read(index+'.querySelector("summary").click()');
+  const root=index+'.querySelector(":scope > details")';
+  await until(root);
+  await until('/Watching|Watch paused|Not watching|Watch unavailable/.test('+index+'.querySelector("summary").textContent)');
+  assert.equal(await read('document.querySelector("[data-tree-watch-problem]")?.textContent ?? ""'),'');
+  await read(root+'.querySelector("summary").click()');
+  const file='[...'+root+'.querySelectorAll(":scope > details")].find(e=>e.querySelector(":scope > summary [title]")?.textContent==="src/docx_writer.rs")';
+  await until(file);
+  await read(file+'.querySelector("summary").click()');
+  const action=name=>'[...'+file+'.querySelectorAll("button")].find(e=>e.textContent==='+q(name)+')';
+  const button=name=>'[...document.querySelectorAll(".wk-source button")].find(e=>e.textContent==='+q(name)+')';
+  await read(action('Open cited file')+'.click()');
+  await until('document.querySelector(".wk-source details pre")?.textContent.includes("publication")');
+  await read(button('Close source')+'.click()');
+  await read(action('Add to context')+'.click()');
+  await until('document.querySelector(".wk-source details pre")?.textContent.includes("Added the first indexed line")');
+  await read(button('Close source')+'.click()');
+  await read(action('Search within file')+'.click()');
+  await until('document.querySelector("#wb-search-kind:disabled")?.value==="passages"');
+  await input('#wb-query','Cut scene');
+  await read('document.querySelector(".wb-form").requestSubmit()');
+  await until('document.querySelector(".wk-result .wb-locator") || document.querySelector(".wb-search .error")');
+  const paths=await read('[...document.querySelectorAll(".wk-result .wb-locator")].map(e=>e.textContent)');
+  assert.ok(paths.length && paths.every(name=>name.includes("src/docx_writer.rs")),JSON.stringify(paths));
+  await read('[...document.querySelectorAll("button")].find(b=>b.textContent==="Search whole project").click()');
+  await until('document.querySelector("#wb-search-kind:not(:disabled)")');
+}
+
 const scenarios = [
   ['07',()=>runEvidenceBoard('patch','07-developer-review-patch')],
   ['08',()=>runEvidenceBoard('worksheet','08-qa-reopen-old-run')],
@@ -443,15 +475,8 @@ const scenarios = [
   ['13',()=>editorialBoard('wording','draft','13-writer-redline-guide')],
   ['14',()=>editorialBoard('wording','decision','14-writer-approve-wording')],
   ['01', async()=>{await projectPage(manuscript);
-  const catalog='.wk-project-tree > details.wk-tree-node';
-  await click(catalog+'>summary');
-  await click(catalog+' > details.wk-tree-node > summary');
-  await until('document.querySelector(".wk-tree-file")');
-  await click('.wk-tree-file');
-  await until('[...document.querySelectorAll(".wk-source summary")].some(node=>node.textContent==="Indexed file details")');
-  assert.ok(!await read('[...document.querySelectorAll(".wk-source details pre")].some(el=>!el.textContent.includes("publication"))'),'Expected a verified indexed file');
-  await read('[...document.querySelectorAll(".wk-source button")].find(node=>node.textContent==="Close source").click()');
-  await click(catalog+'>summary');
+  await exerciseProjectTree();
+  await projectPage(manuscript);
   await configureClient('claude',1,'Conflict investigation');
   await addSource('Manuscript DOCX','export-contract.docx');
   await addSource('Cut scene','src/docx_writer.rs');

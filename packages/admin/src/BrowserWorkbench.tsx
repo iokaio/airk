@@ -2,12 +2,14 @@
 import { type JSX } from 'preact';
 import type { BrowserPreview } from '../../contracts-gen/i3';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { Destination, TreeEntry } from '../../ui/src/workbench/shell';
-import { evidenceText, type ContextItem } from '../../ui/src/workbench/composeDraft';
+import type { Destination } from '../../ui/src/workbench/shell';
+import { projectTree } from '../../ui/src/workbench/projectTree';
+import { browserTreeNodes, type TreeFile as IndexedFile, type TreePage as FilePage, type TreeSearch } from './browserProjectTree';
+import { contextItem, evidenceText, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { CLAIM_ROLES, indexedSourceLabel, type ClaimRole, type ClaimSelection, type SelectionCoverage } from '../../ui/src/workbench/roleReview';
-import { combinedRows, originArgs, originatingResult, type QualifiedOrigin } from '../../vscode/src/explorerSearch';
+import { combinedRows, originArgs, originatingResult } from '../../vscode/src/explorerSearch';
 import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evidenceReads';
-import { array, fields, relativePath, rootWriteAccess, type WriteAccess } from '../../ui/src/workbench/search';
+import { array, fields, relativePath, type WriteAccess } from '../../ui/src/workbench/search';
 import { browserPath, PICKER, type BrowserRoute } from './browserRoutes';
 import { currentSession, onSessionChange } from './session';
 import { PageVisible } from './pageVisibility';
@@ -58,9 +60,6 @@ const activityFor = (item: Destination): SearchCommand['activity'] => {
   if (item === 'Run activity' || item === 'Change reports') return 'Run activity';
   return 'Search';
 };
-const leafName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) || path;
-type IndexedFile = { path: string; indexedPath: string; origin: QualifiedOrigin };
-type FilePage = { status: string; files: IndexedFile[]; cursor?: string; publication?: string };
 
 export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element; project: KnownSpace; route: Extract<BrowserRoute,{area:'workbench'}>;
   items: ContextItem[]; onContext(item: ContextItem): boolean; updateItem(item: ContextItem): void;
@@ -99,6 +98,10 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
   }
   function showClaim(role: ClaimRole) { setClaimRole(role);setInspect(true); }
   const [pages, setPages] = useState<Record<string, FilePage>>({});
+  const [openedIndexes,setOpenedIndexes] = useState<ReadonlySet<string>>(new Set());
+  const [watch,setWatch] = useState<Record<string,string>>({});
+  const [watchError,setWatchError] = useState('');
+  const treeProject=useRef(project);
   const [source, setSource] = useState<{title:string; text:string}>();
   const sequence = useRef(0), serial = useRef(0), mounted = useRef(false);
   const loads = useRef(new Set<string>());
@@ -117,7 +120,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       serial.current++;
       sequence.current++;
       loads.current.clear();
-      setSelection(undefined);
+      issue(undefined);setOpenedIndexes(new Set());setWatch({});setWatchError('');setSelection(undefined);
       setCaseOpen(false);setCaseActivity(undefined);
       setPages({});
       setSource(undefined);
@@ -140,7 +143,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
     window.addEventListener('keydown', focus);
     return () => window.removeEventListener('keydown', focus);
   }, []);
-  function go(item: Destination, query?: string) {
+  function go(item: Destination, query?: string, tree?:TreeSearch) {
     setPacket(undefined);showReview(false);setCaseOpen(false);
     if (item === 'Indexes') { props.showIndexes(); return; }
     const path = destinationPath(project.id,item);
@@ -153,8 +156,29 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
     const view = item === 'Local records' || item === 'Query records' ? 'records' : item === 'Conversation' ? 'compose' : 'search';
     props.changeRoute({ space: project.id, area:'workbench', view });
     select(item in titles ? item as Location : 'Search');
-    issue({ sequence: ++sequence.current, activity: activityFor(item), query, destination: item });
+    issue({ sequence: ++sequence.current, activity: activityFor(item), query, tree, destination: item });
   }
+  useLayoutEffect(()=>{
+    if(treeProject.current===project)return;
+    treeProject.current=project;
+    serial.current++;sequence.current++;loads.current.clear();
+    if(command?.tree)issue({sequence:sequence.current,activity:'Search',destination:'Search'});
+    setPages({});setSource(undefined);setWatch({});setOpenedIndexes(new Set());
+  },[project]);
+  useEffect(()=>{
+    if(!openedIndexes.size || props.setup || !currentSession())return;
+    const check=currentCheck();
+    let active=true;
+    setWatchError('');
+    void port.treeWatch(check).then(states=>{check();if(active)setWatch(states);}).catch(error=>{
+      try {check();} catch {return;}
+      if(active){
+        setWatch(Object.fromEntries(project.members.map(member=>[member.id,'Watch unavailable'])));
+        setWatchError(error instanceof Error ? error.message : 'Watch status unavailable.');
+      }
+    });
+    return ()=>{active=false;};
+  },[props.scopeKey,port,!!props.setup,openedIndexes.size>0]);
   function currentCheck() {
     const session = currentSession(), generation = serial.current, selectedScope = props.scopeKey;
     return () => {
@@ -167,6 +191,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
     if (loads.current.has(key) || (more && !previous?.cursor)) return;
     const check = currentCheck();
     loads.current.add(key);
+    setPages(prior=>({...prior,[key]:{...previous,files:previous?.files ?? [],status:previous?.status ?? 'Loading indexed files',problem:undefined,loading:true}}));
     try {
       const capture = await port.captureEvidence(check);
       const { payload } = await capture.read({ tool:'airk_list_files',
@@ -181,7 +206,9 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       for (const {row,origin} of rows) {
         const path = relativePath(origin.source_relative_path);
         const indexedPath = relativePath(row.path ?? fields(row.citation).path);
-        if (!path || !indexedPath || origin.index_id !== indexId || !origin.project_ids.includes(project.id)) throw Error('An indexed file has a different origin.');
+        const member=project.members.find(item=>item.id===indexId);
+        if (!path || !indexedPath || origin.index_id!==indexId || origin.project_ids.length!==1 || origin.project_ids[0]!==project.id
+          || !member?.roots.some(root=>!root.missing && root.id===origin.source_root_id)) throw Error('An indexed file has a different origin.');
         files.set(JSON.stringify([origin.source_root_id,path]),{path,indexedPath,origin});
       }
       const cursor = continuationOf(payload);
@@ -193,10 +220,11 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
             || body?.truncated || body?.cursor != null || body?.continuation_unavailable || fields(body?.page).cursor != null;
         });
       const status = cursor ? 'Truncated · more available' : partial ? 'Partial listing · continuation unavailable' : 'Indexed files';
-      setPages(prior=>({...prior,[key]:{files:[...files.values()],publication,cursor,status}}));
+      setPages(prior=>({...prior,[key]:{files:[...files.values()],publication,cursor,status,partial:!!partial}}));
     } catch (cause) {
       try { check(); } catch { return; }
-      setPages(prior=>({...prior,[key]:{files:[],status:cause instanceof Error ? cause.message : 'Index unavailable'}}));
+      const problem=cause instanceof Error ? cause.message : 'Index unavailable';
+      setPages(prior=>({...prior,[key]:{files:[],status:'Listing unavailable',partial:true,problem}}));
     } finally {
       try { check(); loads.current.delete(key); } catch { /* A new scope owns its own pending reads. */ }
     }
@@ -215,20 +243,49 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       if (ticket === sequence.current) setSource({title:file.path,text:cause instanceof Error ? cause.message : 'File unavailable'});
     }
   }
-  const tree: TreeEntry[] = project.members.map(member => {
-    const page = pages[pageKey(member.id)];
-    const states = new Set(member.roots.map(root=>rootWriteAccess(root.path,access)));
-    const state = states.size === 1 ? [...states][0] : states.has('writable') || states.has('partly writable') ? 'partly writable' : 'indexed';
-    return {id:member.id,label:member.name,state,title:member.state,children:member.roots.map(root=>({
-      id:root.id,label:leafName(root.path),title:root.path,state:root.missing ? 'Missing' : rootWriteAccess(root.path,access),
-      expand:root.missing ? undefined : () => void loadFiles(member.id),
-      children:root.missing ? undefined : [
-        ...(page?.files ?? []).filter(file=>file.origin.source_root_id===root.id)
-          .map(file=>({id:'file:'+file.path,label:file.path,open:()=>void openFile(file)})),
-        ...(page ? [{id:'listing-status',label:page.status}] : []),
-        ...(page?.cursor ? [{id:'listing-next',label:'Load more files',open:()=>void loadFiles(member.id,true)}] : []),
-      ],
-    }))};
+  const {nodes,branches} = browserTreeNodes(project,access,index=>pages[pageKey(index)],watch,openedIndexes);
+  const rendered = currentCheck();
+  const branch = (id:string) => {
+    try { rendered(); } catch { return; }
+    return branches.get(id);
+  };
+  async function addFile(file:IndexedFile) {
+    const check=currentCheck(), ticket=++sequence.current;
+    try {
+      const {origin,text,sourceHash}=await port.treeExcerpt(file,check);
+      check();
+      if(ticket!==sequence.current)return;
+      const key=JSON.stringify([origin.index_id,origin.source_root_id,file.path,origin.publication.token,1,1,sourceHash ?? null]);
+      const item=contextItem(key,file.path,origin,text,{first:1,last:1});
+      const kept=props.onContext({...item,sourceHash,excerpt:text});
+      setSource({title:file.path,text:kept?'Added the first indexed line to context.':'Agent chat context holds up to 128 items.'});
+    } catch(error) {
+      try { check(); } catch { return; }
+      if(ticket===sequence.current)setSource({title:file.path,text:error instanceof Error?error.message:'Indexed excerpt unavailable.'});
+    }
+  }
+  const tree = projectTree(nodes,access,{
+    expand(id,more) {
+      const target=branch(id);
+      if(!target)return;
+      if(!target.root)setOpenedIndexes(previous=>new Set(previous).add(target.index));
+      else if(!target.missing)void loadFiles(target.index,more);
+    },
+    open(id) { const file=branch(id)?.file; if(file)void openFile(file); },
+    context(id) { const file=branch(id)?.file; if(file)void addFile(file); },
+    search(id) {
+      const target=branch(id);
+      if (!target) return;
+      if (target.missing) {setSource({title:target.label,text:'This tree item is unavailable in the current project.'});return;}
+      go('Search',undefined,target);
+    },
+    manage(id,screen) {
+      const target=branch(id);
+      if(!target)return;
+      if(screen==='jobs')go('Jobs and logs');
+      else if(props.showExistingIndex)props.showExistingIndex(target.index);
+      else props.showIndexes();
+    },
   });
   const effective = route.view === 'records' && selected !== 'Query records' ? 'Local records'
     : route.view === 'compose' ? 'Conversation' : selected;
@@ -301,7 +358,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       <button onClick={()=>setSource(undefined)}>Close source</button>)}
   </>;
   return <>{workbench.Shell({
-    notice:props.notice,project:project.name,destination,tree,title,subtitle:activeCase ? 'Open the witnessed output and record a decision for this build and fixture.' : visibleSelection ? 'The header search runs locally. See which project indexes were searched.' : activeReview?.subtitle ?? subtitle,projectTools:props.projectTools,link:item=>destinationPath(project.id,item),onNavigate:go,
+    notice:props.notice,project:project.name,destination,tree,title,subtitle:activeCase ? 'Open the witnessed output and record a decision for this build and fixture.' : visibleSelection ? 'The header search runs locally. See which project indexes were searched.' : activeReview?.subtitle ?? subtitle,projectTools:<>{props.projectTools}{watchError && <p role="status" data-tree-watch-problem>{watchError}</p>}</>,link:item=>destinationPath(project.id,item),onNavigate:go,
     switchProject:<a href={PICKER}>Switch workspace</a>,
     search:<input type="search" aria-label="Global project search" placeholder="Search code and documents in every root…"
       ref={globalInput} value={globalQuery} onInput={event=>setGlobalQuery(event.currentTarget.value)}

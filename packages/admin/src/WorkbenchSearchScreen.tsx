@@ -22,7 +22,8 @@ import { indexedSourceLabel, selectionCoverage, type SelectionCoverage } from '.
 
 type Activity = 'Search' | 'Evidence' | 'Context' | 'Brief' | 'Run activity' | 'Records';
 type Curation = 'Context' | 'Brief';
-export type SearchCommand = { sequence: number; activity: Activity; destination: Destination; query?: string };
+import type { TreeSearch } from './browserProjectTree';
+export type SearchCommand = { tree?:TreeSearch; sequence: number; activity: Activity; destination: Destination; query?: string };
 type Viewer = {
   citation: SearchCitation;
   status: 'loading' | 'ready' | 'error';
@@ -51,6 +52,7 @@ export function WorkbenchSearchScreen(props: {
   const localModel = props.command?.destination === 'Local model';
   const [inspectSource,setInspectSource] = useState(false);
   const [query, setQuery] = useState('');
+  const [treeFilter,setTreeFilter] = useState<TreeSearch>();
   const [kind, setKind] = useState<'code' | 'documents' | 'passages'>('code');
   const [workspace, setWorkspace] = useState<string>();
   const [index, setIndex] = useState('');
@@ -92,6 +94,7 @@ export function WorkbenchSearchScreen(props: {
     const reset = () => {
       serial.current++;
       session.current = currentSession();
+      setTreeFilter(undefined);
       setInspectSource(false);
       setHeaderSearch(false);
       setViewer(undefined);
@@ -216,7 +219,10 @@ export function WorkbenchSearchScreen(props: {
     const command = props.command;
     if (!command) return;
     navigate(command.activity);
-    if (command.query) { setQuery(command.query); void search(command.query, props.graphical); }
+    setTreeFilter(command.tree);
+    if(command.tree || treeFilter){serial.current++;setBusy(false);setResult(undefined);setProblem('');setViewer(undefined);}
+    if (command.tree) input.current?.focus();
+    if (command.query) { setQuery(command.query); void search(command.query, props.graphical, command.tree ?? null); }
   }, [props.command]);
   useLayoutEffect(() => {
     if (props.command?.destination === 'Workflow guide' && activity === 'Search') {
@@ -225,7 +231,7 @@ export function WorkbenchSearchScreen(props: {
     }
   }, [props.command,activity]);
 
-  async function search(supplied?: string, fromHeader = false) {
+  async function search(supplied?: string, fromHeader = false, within:TreeSearch|null=treeFilter ?? null) {
     if (busy || !active.current) return;
     const requested = searchQuery(supplied ?? query);
     if (!requested) {
@@ -243,7 +249,7 @@ export function WorkbenchSearchScreen(props: {
     setResult(undefined);
     try {
       setOrdinaryOrder(false);
-      const next = await port.search(requested, workspace, check, index || undefined, kind);
+      const next = await port.search(requested, workspace, check, within?.index ?? (index || undefined), within ? 'passages' : kind, within ?? undefined);
       if (current(ticket)) setResult(next);
     } catch (error) {
       if (current(ticket)) setProblem(error instanceof Error ? error.message : 'Search is unavailable.');
@@ -388,7 +394,7 @@ export function WorkbenchSearchScreen(props: {
       </details>
       <div class="wb-scope">
         <label for="wb-search-index">Read scope</label>
-        <select id="wb-search-index" value={index} onChange={event => {
+        <select id="wb-search-index" value={treeFilter?.index ?? index} disabled={!!treeFilter} onChange={event => {
           setProblem('');
           setIndex(event.currentTarget.value);
         }}>
@@ -438,7 +444,7 @@ export function WorkbenchSearchScreen(props: {
       </details>
     </section> : null;
   const readKind = <><label for="wb-search-kind">Search type</label>
-        <select id="wb-search-kind" value={kind} disabled={busy}
+        <select id="wb-search-kind" value={treeFilter ? 'passages' : kind} disabled={busy || !!treeFilter}
           onChange={event => {
             const value = event.currentTarget.value;
             serial.current++;
@@ -499,6 +505,9 @@ export function WorkbenchSearchScreen(props: {
           <button type="submit" data-help-action="search" aria-disabled={busy || undefined}>{busy ? 'Searching…' : 'Search'}</button>
         </div>{readKind}
       </form>}
+      {treeFilter && <p class="wk-scoring-status">Searching within {treeFilter.label} <button type="button" onClick={()=>{
+        serial.current++;setBusy(false);setTreeFilter(undefined);setIndex('');setResult(undefined);setViewer(undefined);setProblem('');input.current?.focus();
+      }}>Search whole project</button></p>}
       {props.graphical ? <details ref={options} class="wk-search-options"><summary>Search options · scope and search tools</summary>{readKind}{searchOptions}{activityNav}</details> : searchOptions}
       {picker ? <FolderPicker title="Choose a workspace folder" initial={workspace ?? ''} readListing={browseWorkbenchFolders} onPick={chooseWorkspace}
         onClose={() => setPicker(false)} /> : null}

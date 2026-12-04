@@ -432,7 +432,7 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   skip: browserAvailable ? false : 'Edge is unavailable.',
 }, async t => {
   const path = projectBase + '/workbench/search';
-  const reads = [];
+  const reads = [], watchReads=[];
   let currentRevision = revision;
   let refuseCapture = false;
   let held;
@@ -456,6 +456,8 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
       if (refuseCapture) data.page.items = [];
     } else if (operation === 'catalog.detail') {
       data.detail.revision = currentRevision;
+    } else if(operation==='search.call' && args.method.tools_call.tool==='airk_query_scope') {
+      watchReads.push(args);
     } else if (operation === 'search.call') {
       reads.push(args);
       const response = data.result.structuredContent;
@@ -560,13 +562,16 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   assert.equal(reads.at(-1).method.tools_call.arguments.cursor, undefined);
   assert.equal(reads.length, 6);
   await browser.evaluate('document.querySelector(".wk-project-tree > .wk-tree-node > summary").click()');
+  await browser.observed('document.querySelector(".wk-tree-node .wk-tree-node > summary")');
   await browser.evaluate('document.querySelector(".wk-tree-node .wk-tree-node > summary").click()');
   const tree = 'document.querySelector(".wk-project-tree")';
   await browser.observed(tree+'.innerText.includes("Truncated · more available")');
   assert.match(await browser.evaluate(tree+'.innerText'),/first\.rs/);
-  await browser.evaluate(button('Load more files')+'.click()');
+  await browser.evaluate(button('Truncated · load more')+'.click()');
   await browser.observed(tree+'.innerText.includes("Partial listing · continuation unavailable")');
   assert.match(await browser.evaluate(tree+'.innerText'),/first\.rs[\s\S]*second\.rs/);
+  assert.equal(watchReads.length,1);
+  assert.equal(watchReads[0].method.tools_call.arguments.include_watch,true);
   assert.equal(reads.at(-1).method.tools_call.arguments.cursor,'fixture-cursor-7');
   assert.deepEqual(reads.at(-1).selection.index_ids,[indexes[0].id]);
 });

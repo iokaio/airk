@@ -556,3 +556,8 @@ The [paired captures](design/ui-review/parity/README.md) show the running Workbe
 ### Workbench web · witnessed case acceptance
 
 In board 11, the reviewer opens one run, supplies the independently reviewed build and fixture hashes, selects the indexed fixture and names both output checks. The browser shows the native refusal for a different build or missing run. A qualified case saves through the decision 59 project operation. The saved Decision reopens with its recorded author and availability. Reading its note and linked receipt takes separate actions under decision 21. Decision 60 supplies the declared revision, checked output and assertion outcomes. [Browser review](../../packages/admin/src/CaseReview.tsx) · [Board 11 comparison](design/ui-review/parity/11-qa-reopen-receipt-web.png)
+
+
+### Workbench web · project tree
+
+The active-project rail uses the same project tree as Workbench VS Code. Expand an index and its source root to see indexed files. Index and root actions open index management or jobs. Search within a file keeps its index, root, exact path and publication. Opening a file verifies its native origin. Add to context reads and labels the first indexed line. The tree shows native watch status under decision 66, plus missing sources, partial listings and continuations. The existing Refresh project action reloads the catalog and clears tree observations. [Shared tree](../../packages/ui/src/workbench/projectTree.ts) · [Browser adapter](../../packages/admin/src/browserProjectTree.ts)
