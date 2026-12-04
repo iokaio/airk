@@ -7,7 +7,10 @@ use airk_core::agent_assist::{
 use airk_kernel::Kernel;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
-use std::{fs, time::Instant};
+use std::{
+    fs,
+    time::{Duration, Instant},
+};
 
 const CASES: &str = include_str!("../../../fixtures/split/agent_document/contract.json");
 const DOCX: &[u8] = include_bytes!("../../../fixtures/split/agent_document/export.docx");
@@ -94,6 +97,42 @@ fn read_document_real_locators_phrase_and_refusals() -> Result<()> {
     }
     fs::write(root.path().join("export.docx"), b"changed")?;
     expect_code(&kernel, json!({"path":"export.docx"}), "stale")?;
+    Ok(())
+}
+
+#[test]
+fn read_document_refuses_unavailable_publication_and_expired_deadline_without_text() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    fs::write(root.path().join("export.docx"), DOCX)?;
+    let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
+    kernel.configure_vectors(false)?;
+    let arguments = json!({"path": "export.docx"});
+
+    expect_code(&kernel, arguments.clone(), "index_unavailable")?;
+    kernel.index()?;
+    assert!(
+        read(&kernel, arguments.clone())?
+            .locations
+            .iter()
+            .any(|location| !location.text.is_empty())
+    );
+
+    let request = serde_json::from_value(arguments)?;
+    let expired = Instant::now() - Duration::from_secs(1);
+    let error = kernel
+        .read_document(&request, expired)
+        .expect_err("an expired read must return no document reply");
+    let refusal = error
+        .downcast_ref::<AgentToolError>()
+        .context("typed deadline refusal")?;
+    assert_eq!(
+        refusal.body(),
+        json!({"error": {
+            "code": "source_unverified",
+            "message": "Could not verify the live document within the read budget."
+        }})
+    );
     Ok(())
 }
 

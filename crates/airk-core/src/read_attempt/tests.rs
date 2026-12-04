@@ -49,6 +49,13 @@ fn delivered_budget_charges_elapsed_time_and_never_exceeds_sender_cap() -> Resul
 }
 
 #[test]
+fn document_attempt_budget_is_five_seconds() {
+    for tool in ["read_document", "airk_read_document"] {
+        assert_eq!(read_budget_for_tool(tool), Duration::from_secs(5));
+    }
+}
+
+#[test]
 fn answer_attempts_run_to_their_own_ceiling_and_other_tools_keep_125_seconds() -> Result<()> {
     assert_eq!(MAX_READ_BUDGET, Duration::from_millis(125_000));
     assert_eq!(MAX_ANSWER_DEADLINE, Duration::from_millis(600_000));
