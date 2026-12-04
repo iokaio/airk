@@ -94,7 +94,8 @@ pub fn trail_event_visible(
     roots: &[SourceRootId],
     now_ms: u64,
 ) -> bool {
-    !row.retention.expired_at(now_ms)
+    !matches!(row.event, Observation::CaseWitness(_))
+        && !row.retention.expired_at(now_ms)
         && row.index_id == index
         && row
             .event

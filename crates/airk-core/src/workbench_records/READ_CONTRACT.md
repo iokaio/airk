@@ -146,6 +146,12 @@ A lead is an investigation target. Missing open witnesses do not prove
 no open occurred. lead_coverage is complete, partial or unavailable
 for the slice. Never rebind a captured source to the latest publication.
 
+A foreground case witness uses the exact project case route. The generic
+Activity trail and Workbench notices withhold its complete receipt. An
+explicit single-record request admits the live project and both input
+locations before returning case details.
+[Case witness](CASE_WITNESS_CONTRACT.md)
+
 ## read_work
 
 The request has ref {class,id} for an accepted decision, brief,

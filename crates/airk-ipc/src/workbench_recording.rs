@@ -3,7 +3,9 @@
 use airk_core::{
     identity::{Incarnation, Sha256Digest, framed_digest},
     service::WindowLease,
-    workbench_records::{CaseObservation, CaseRefusal, CaseRunDeclaration, Client, WorkbenchId},
+    workbench_records::{
+        CaseObservation, CaseRefusal, CaseRunDeclaration, Client, Retention, WorkbenchId,
+    },
 };
 use serde::{Deserialize, Serialize};
 
@@ -71,20 +73,6 @@ impl ReplyFrame {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
-    BeginCaseWitness {
-        expected_instance: Incarnation,
-        owner_generation: Incarnation,
-        window_id: Incarnation,
-        lease: WindowLease,
-        declaration: Box<CaseRunDeclaration>,
-    },
-    FinishCaseWitness {
-        run_id: WorkbenchId,
-        observed: CaseObservation,
-    },
-    CancelCaseWitness {
-        run_id: WorkbenchId,
-    },
     Open {
         expected_instance: Incarnation,
         owner_generation: Incarnation,
@@ -161,6 +149,20 @@ pub enum Request {
         binding: HostActivityBinding,
         observation: TimedHostActivity,
     },
+    BeginCaseWitness {
+        expected_instance: Incarnation,
+        owner_generation: Incarnation,
+        window_id: Incarnation,
+        lease: WindowLease,
+        declaration: Box<CaseRunDeclaration>,
+    },
+    FinishCaseWitness {
+        run_id: WorkbenchId,
+        observed: CaseObservation,
+    },
+    CancelCaseWitness {
+        run_id: WorkbenchId,
+    },
 }
 
 /// All four values are checked against the authenticated connection's original registration.
@@ -201,19 +203,6 @@ pub const MAX_HOST_STATEMENT_BYTES: usize = 8 * 1024;
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
-    CaseWitnessReserved {
-        run_id: WorkbenchId,
-        session_id: WorkbenchId,
-        build: std::path::PathBuf,
-        fixture: std::path::PathBuf,
-    },
-    CaseWitnessRecorded {
-        run_id: WorkbenchId,
-    },
-    CaseWitnessCancelled {},
-    CaseWitnessRefused {
-        reason: CaseRefusal,
-    },
     Opened {},
     PreparedStaged {},
     Authorized {},
@@ -239,6 +228,21 @@ pub enum Reply {
     },
     HostActivityAccepted {
         capture: Option<airk_core::workbench_records::Capture>,
+    },
+    CaseWitnessReserved {
+        run_id: WorkbenchId,
+        session_id: WorkbenchId,
+        build: std::path::PathBuf,
+        fixture: std::path::PathBuf,
+    },
+    CaseWitnessRecorded {
+        run_id: WorkbenchId,
+        saved_at_ms: u64,
+        retention: Retention,
+    },
+    CaseWitnessCancelled {},
+    CaseWitnessRefused {
+        reason: CaseRefusal,
     },
 }
 

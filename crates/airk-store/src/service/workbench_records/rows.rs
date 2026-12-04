@@ -6,7 +6,7 @@ use airk_core::{
     index_catalog::{IndexId, encoded_size},
     workbench_records::{
         Capture, MAX_EVENT_BYTES, MAX_RECORD_BYTES, RECORD_SCHEMA, RecordClass, RetentionMode,
-        TRAIL_SCHEMA, TrailEvent, WorkRecord, WorkbenchId, payload_digest,
+        TrailEvent, WorkRecord, WorkbenchId, payload_digest,
     },
 };
 use anyhow::{Result, bail, ensure};
@@ -88,7 +88,7 @@ fn verify(bytes: &[u8], digest: &[u8], schema: &str) -> Result<()> {
 
 pub(super) fn insert_event(db: &Connection, row: &TrailEvent) -> Result<()> {
     let bytes = encode(row, MAX_EVENT_BYTES)?;
-    let digest = payload_digest(TRAIL_SCHEMA, &bytes);
+    let digest = payload_digest(row.schema(), &bytes);
     db.execute(
         "INSERT INTO wb_trail_event (index_id, id, session_id, sequence, payload_json, payload_sha256)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -152,13 +152,15 @@ fn event_with(
 }
 
 pub(super) fn decode_event(bytes: &[u8], digest: &[u8]) -> Result<TrailEvent> {
-    verify(bytes, digest, TRAIL_SCHEMA)?;
-    Ok(TrailEvent::decode(bytes)?)
+    let row = TrailEvent::decode(bytes)?;
+    verify(bytes, digest, row.schema())?;
+    Ok(row)
 }
 
 pub(super) fn decode_project_event(bytes: &[u8], digest: &[u8]) -> Result<TrailEvent> {
-    verify(bytes, digest, TRAIL_SCHEMA)?;
-    Ok(TrailEvent::decode_project(bytes)?)
+    let row = TrailEvent::decode_project(bytes)?;
+    verify(bytes, digest, row.schema())?;
+    Ok(row)
 }
 
 pub(super) fn insert_record(db: &Connection, row: &WorkRecord) -> Result<()> {

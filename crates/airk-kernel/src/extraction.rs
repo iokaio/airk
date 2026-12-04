@@ -5,7 +5,7 @@ use airk_core::{
     extraction::AdapterDescriptor,
     identity::{RevisionToken, Sha256Digest, framed_digest},
 };
-pub use airk_ingest::adapters::profile::ExtractionPolicy;
+pub use airk_ingest::{adapters::profile::ExtractionPolicy, docx_main_text_matches};
 use anyhow::{Context, Result};
 use serde::Serialize;
 

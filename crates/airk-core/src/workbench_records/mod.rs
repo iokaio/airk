@@ -84,7 +84,7 @@ where
     Option::<T>::deserialize(d)
 }
 
-fn decode<T: DeserializeOwned>(bytes: &[u8], schema: &str, limit: usize) -> Checked<T> {
+fn encoded_schema(bytes: &[u8], limit: usize) -> Checked<String> {
     #[derive(Deserialize)]
     struct Header {
         schema: String,
@@ -94,7 +94,11 @@ fn decode<T: DeserializeOwned>(bytes: &[u8], schema: &str, limit: usize) -> Chec
     strict_json::require_unique_keys(bytes)?;
     let header: Header =
         serde_json::from_slice(bytes).map_err(|_| FormatRefusal::InvalidPayload)?;
-    if header.schema != schema {
+    Ok(header.schema)
+}
+
+fn decode<T: DeserializeOwned>(bytes: &[u8], schema: &str, limit: usize) -> Checked<T> {
+    if encoded_schema(bytes, limit)? != schema {
         return Err(FormatRefusal::UnknownVersion);
     }
     serde_json::from_slice(bytes).map_err(|_| FormatRefusal::InvalidPayload)

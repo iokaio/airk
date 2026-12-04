@@ -326,6 +326,44 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
         prepare: impl FnOnce(Capture) -> TrailDraft,
         check: impl Fn(&SourceLocator) -> Result<()>,
     ) -> Result<WriteResult<TrailReceipt>> {
+        self.append_admitted(
+            scope,
+            |capture| {
+                let input = prepare(capture);
+                ensure!(
+                    !matches!(
+                        input.event,
+                        airk_core::workbench_records::Observation::CaseWitness(_)
+                    ),
+                    "case witnesses require native case admission",
+                );
+                Ok(input)
+            },
+            check,
+        )
+    }
+
+    pub fn append_case(
+        &self,
+        scope: &RecordScope,
+        input: TrailDraft,
+    ) -> Result<WriteResult<TrailReceipt>> {
+        let airk_core::workbench_records::Observation::CaseWitness(case) = &input.event else {
+            bail!("expected a case witness");
+        };
+        ensure!(
+            scope.roots.contains(&case.build.source_root_id),
+            "case build is outside the admitted roots"
+        );
+        self.append_admitted(scope, |_| Ok(input), |source| scope.locator(source))
+    }
+
+    fn append_admitted(
+        &self,
+        scope: &RecordScope,
+        prepare: impl FnOnce(Capture) -> Result<TrailDraft>,
+        check: impl Fn(&SourceLocator) -> Result<()>,
+    ) -> Result<WriteResult<TrailReceipt>> {
         self.write(|db, now| {
             let policy =
                 effective_policy(db, RecordClass::Activity, self.admission.record_settings())?;
@@ -333,7 +371,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                 return Ok(WriteResult::RecordingOff);
             }
             let capture = policy.capture.context("missing Activity capture policy")?;
-            let input = prepare(capture);
+            let input = prepare(capture)?;
             ensure!(
                 scope.index == input.index_id,
                 "foreign Workbench trail scope"
@@ -399,6 +437,27 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
             return Ok(Lookup::Missing);
         };
         Ok(lookup(rows::event(&db, scope.index, id)?, (self.clock)()?))
+    }
+
+    pub fn case_output_live(&self, id: WorkbenchId) -> Result<bool> {
+        let Some((db, _pin)) = self.connect(false)? else {
+            return Ok(false);
+        };
+        let mut statement = db.prepare("SELECT index_id FROM wb_trail_event WHERE id=?1")?;
+        let mut indexes = statement.query([id.to_string()])?;
+        let now = (self.clock)()?;
+        while let Some(index) = indexes.next()? {
+            let index: String = index.get(0)?;
+            if rows::event(&db, index.parse()?, id)?.is_some_and(|event| {
+                matches!(
+                    event.event,
+                    airk_core::workbench_records::Observation::CaseWitness(_)
+                ) && !event.retention.expired_at(now)
+            }) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Save one disposition and its selected evidence in a single transaction.

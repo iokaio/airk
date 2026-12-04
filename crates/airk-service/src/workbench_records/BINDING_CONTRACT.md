@@ -131,10 +131,15 @@ original deadline. Cancellation and owner or scope loss retire the run.
 An accepted identical finish retry returns its original event and retention;
 different input refuses. A reconnect never claims an unfinished run.
 
-Begin takes the live window ID and lease, selection, owning index and one case
-declaration. The declaration contains the proposed build, whole-fixture
-locator, target format and ordered literal checks. Finish takes only the
-issued run ID and the observed build, fixture and output SHA-256 values.
+The case role uses three requests on its own connection.
+
+| Request | Fields | Accepted reply |
+| --- | --- | --- |
+| `begin_case_witness` | Expected instance, owner generation, live window ID and lease, and declaration with selection, owning index, build, whole-fixture locator, target format and ordered literal checks. | `case_witness_reserved` with run ID, session ID and the admitted build and fixture paths. |
+| `finish_case_witness` | Exact run ID and the observed build, fixture and output SHA-256 values. | `case_witness_recorded` with the run ID, saved time and retention. |
+| `cancel_case_witness` | Exact, uncompleted run ID. | `case_witness_cancelled`. |
+
+A typed `case_witness_refused` carries the reason.
 Only the native runner issues finish after verifying the executable image,
 input, complete output, exit and containment. The owner derives the output
 path, checks both admitted source identities again and directly computes the

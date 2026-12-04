@@ -52,6 +52,7 @@ type Launcher = NativePeer;
 #[cfg(target_os = "linux")]
 type Launcher = Arc<NativePeer>;
 
+mod cases;
 mod children;
 mod hook_policy;
 
@@ -311,6 +312,20 @@ impl Recording {
                         response.unwrap_or_else(Reply::from),
                     ))
                     .await?;
+            }
+            Request::BeginCaseWitness {
+                expected_instance,
+                owner_generation,
+                window_id,
+                lease,
+                declaration,
+            } if expected_instance == instance && owner_generation.as_bytes() != &[0; 16] => {
+                let request = cases::Begin {
+                    window_id,
+                    lease,
+                    declaration: *declaration,
+                };
+                self.case_witness(channel, first.id, peer, request).await?;
             }
             _ => {
                 channel

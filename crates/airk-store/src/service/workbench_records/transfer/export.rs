@@ -15,6 +15,7 @@ pub enum OmissionReason {
     CaptureExcluded,
     Expired,
     OutsideScope,
+    LocalCaseWitness,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -214,6 +215,20 @@ impl Selection {
             );
             if row.has_foreign_evidence() {
                 self.omit_outside_scope()?;
+                continue;
+            }
+            if matches!(
+                row.event,
+                airk_core::workbench_records::Observation::CaseWitness(_)
+            ) {
+                ensure!(
+                    self.items.len() + self.omissions.len() < MAX_ITEMS,
+                    Refusal::BundleLimit
+                );
+                self.omissions.push(Omission {
+                    key: None,
+                    reason: OmissionReason::LocalCaseWitness,
+                });
                 continue;
             }
             let in_scope = row

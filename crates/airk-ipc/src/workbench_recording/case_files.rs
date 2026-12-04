@@ -36,6 +36,10 @@ impl PinnedInput {
         })
     }
 
+    pub fn object_identity(&self) -> Result<airk_process::directory::ObjectIdentity> {
+        Ok(identity(&self.file)?)
+    }
+
     pub fn same_file(&self, other: &Self) -> Result<bool> {
         Ok(identity(&self.file)? == identity(&other.file)?)
     }

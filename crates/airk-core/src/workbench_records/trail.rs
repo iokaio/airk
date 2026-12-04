@@ -5,11 +5,14 @@ use super::*;
 use crate::agent_assist::receipt::{CaptureState, Completion, Runner, Termination};
 
 pub const TRAIL_SCHEMA: &str = "airk.workbench.trail-event/1";
+pub const CASE_TRAIL_SCHEMA: &str = "airk.workbench.trail-event/2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 enum TrailVersion {
     #[serde(rename = "airk.workbench.trail-event/1")]
     V1,
+    #[serde(rename = "airk.workbench.trail-event/2")]
+    V2,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -132,6 +135,7 @@ pub enum Observation {
         counts: Option<TestCounts>,
         failing_names: Vec<String>,
     },
+    CaseWitness(Box<CaseWitness>),
     Gap,
 }
 
@@ -156,6 +160,7 @@ impl Observation {
         match self {
             Self::OutputAssertion { output, .. } => Some(output),
             Self::FileAction { source, .. } => Some(source),
+            Self::CaseWitness(case) => Some(&case.fixture),
             _ => None,
         }
     }
@@ -217,6 +222,17 @@ impl TrailDraft {
         };
         if !witness_ok {
             return Err(FormatRefusal::WitnessStatusMismatch);
+        }
+        if let Observation::CaseWitness(case) = &self.event {
+            require(
+                self.witness.kind == WitnessKind::WorkbenchHost
+                    && self.witness.client.is_none()
+                    && self.witness.observation_id == Some(self.id)
+                    && self.turn_id.is_none()
+                    && self.publication == Some(case.fixture.publication)
+                    && self.gaps.is_empty(),
+            )?;
+            case.validate(self.id, self.index_id)?;
         }
         let has_gap = |kind| self.gaps.iter().any(|g| g.kind == kind);
         require(
@@ -322,7 +338,11 @@ impl TrailEvent {
         input.validate_evidence(capture, evidence_index)?;
         require((1..=MAX_JSON_INTEGER).contains(&sequence))?;
         Ok(Self {
-            schema: TrailVersion::V1,
+            schema: if matches!(input.event, Observation::CaseWitness(_)) {
+                TrailVersion::V2
+            } else {
+                TrailVersion::V1
+            },
             id: input.id,
             index_id: input.index_id,
             session_id: input.session_id,
@@ -341,9 +361,24 @@ impl TrailEvent {
     }
 
     pub fn decode(bytes: &[u8]) -> Checked<Self> {
-        let row: Self = decode(bytes, TRAIL_SCHEMA, MAX_EVENT_BYTES)?;
+        let row = Self::decode_envelope(bytes)?;
         row.validate()?;
         Ok(row)
+    }
+
+    fn decode_envelope(bytes: &[u8]) -> Checked<Self> {
+        let schema = encoded_schema(bytes, MAX_EVENT_BYTES)?;
+        if !matches!(schema.as_str(), TRAIL_SCHEMA | CASE_TRAIL_SCHEMA) {
+            return Err(FormatRefusal::UnknownVersion);
+        }
+        serde_json::from_slice(bytes).map_err(|_| FormatRefusal::InvalidPayload)
+    }
+
+    pub fn schema(&self) -> &'static str {
+        match self.schema {
+            TrailVersion::V1 => TRAIL_SCHEMA,
+            TrailVersion::V2 => CASE_TRAIL_SCHEMA,
+        }
     }
 
     pub fn has_foreign_evidence(&self) -> bool {
@@ -354,7 +389,7 @@ impl TrailEvent {
 
     /// Check a stored project row's structure before applying current disclosure.
     pub fn decode_project(bytes: &[u8]) -> Checked<Self> {
-        let row: Self = decode(bytes, TRAIL_SCHEMA, MAX_EVENT_BYTES)?;
+        let row = Self::decode_envelope(bytes)?;
         let index = row
             .event
             .locator()
@@ -368,7 +403,11 @@ impl TrailEvent {
     }
 
     fn validate_evidence(&self, index: IndexId) -> Checked<()> {
-        require((1..=MAX_JSON_INTEGER).contains(&self.sequence))?;
+        require(
+            (1..=MAX_JSON_INTEGER).contains(&self.sequence)
+                && (self.schema == TrailVersion::V2)
+                    == matches!(self.event, Observation::CaseWitness(_)),
+        )?;
         self.retention.validate(self.saved_at_ms)?;
         self.draft().validate_evidence(self.capture, index)
     }

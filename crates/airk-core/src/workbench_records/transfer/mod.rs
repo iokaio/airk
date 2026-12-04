@@ -279,6 +279,10 @@ impl Item {
             !row.has_foreign_evidence(),
             Refusal::MultiIndexExportUnavailable,
         )?;
+        require(
+            row.schema() == super::TRAIL_SCHEMA,
+            Refusal::UnsupportedPayloadVersion,
+        )?;
         Self::from_native(origin, Kind::TrailEvent, row.id, super::TRAIL_SCHEMA, row)
     }
 

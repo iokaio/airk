@@ -66,6 +66,7 @@ pub enum EventKind {
     OutputAssertion,
     FileAction,
     TestReceipt,
+    CaseWitness,
     Gap,
 }
 
@@ -78,6 +79,7 @@ impl From<&Observation> for EventKind {
             Observation::OutputAssertion { .. } => Self::OutputAssertion,
             Observation::FileAction { .. } => Self::FileAction,
             Observation::TestReceipt { .. } => Self::TestReceipt,
+            Observation::CaseWitness(_) => Self::CaseWitness,
             Observation::Gap => Self::Gap,
         }
     }

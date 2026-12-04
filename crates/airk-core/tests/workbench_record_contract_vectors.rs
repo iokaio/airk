@@ -130,3 +130,31 @@ fn workbench_record_contract_vectors() {
         println!("{}", serde_json::to_string_pretty(&cases).unwrap());
     }
 }
+
+#[test]
+fn case_witness_v2_encoding_and_run_commitments() {
+    use airk_core::workbench_records::{
+        CASE_TRAIL_SCHEMA, Observation, TrailEvent, payload_digest,
+    };
+    let vector = include_str!("fixtures/workbench_records/case-witness-v2.jsonl").trim_end();
+    let row = TrailEvent::decode(vector.as_bytes()).expect("decode retained v2 case witness");
+    assert_eq!(row.schema(), CASE_TRAIL_SCHEMA);
+    assert_eq!(serde_json::to_string(&row).unwrap(), vector);
+    assert_eq!(
+        payload_digest(CASE_TRAIL_SCHEMA, vector.as_bytes()).to_string(),
+        "b98f1e23cec7da7394b0314fca6769923623facf1b5f7dee2113951d064a79dc",
+    );
+    let Observation::CaseWitness(receipt) = &row.event else {
+        panic!("expected the retained case witness")
+    };
+    assert_eq!(
+        receipt.case_id.to_string(),
+        "6b6b4f2a6f54fafe7168312be76216f872c048b94e7b97c21797dac788d2bd9e",
+    );
+    let mut changed: serde_json::Value = serde_json::from_str(vector).unwrap();
+    changed["event"]["output"]["content_sha256"] = serde_json::json!("e".repeat(64));
+    assert!(TrailEvent::decode(&serde_json::to_vec(&changed).unwrap()).is_err());
+    changed = serde_json::from_str(vector).unwrap();
+    changed["witness"]["kind"] = serde_json::json!("typed_receipt");
+    assert!(TrailEvent::decode(&serde_json::to_vec(&changed).unwrap()).is_err());
+}

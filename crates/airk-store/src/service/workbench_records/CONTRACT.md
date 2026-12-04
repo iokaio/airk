@@ -202,7 +202,10 @@ The opaque output locator resolves only under the pinned private Workbench
 record directory, never through an arbitrary filename. A reserved run gets
 a fresh private staging file below a new directory named by its run ID.
 Create both exclusively using the existing no-link and owner-private rules.
-The producer writes the fresh stream, flushes it and publishes at the fixed
+The service holds an exclusive private reservation marker on the original
+connection. Cleanup checks that marker before touching staging or output.
+The existing catalog admission gate serializes the bounded output census
+and reservation. The producer writes the fresh stream, flushes it and publishes at the fixed
 name without replacement. The service verifies that file and appends the
 receipt only after output publication and the Activity admission check.
 There is no visible receipt for staging contents. A crash or refusal after

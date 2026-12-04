@@ -416,6 +416,7 @@ impl WorkbenchTrailNotice {
             Observation::FileAction { .. } => WorkbenchTrailObservationKind::FileAction,
             Observation::TestReceipt { .. } => WorkbenchTrailObservationKind::TestReceipt,
             Observation::Gap => WorkbenchTrailObservationKind::Gap,
+            Observation::CaseWitness(_) => return None,
         };
         Some(Self {
             event_id: row.id,

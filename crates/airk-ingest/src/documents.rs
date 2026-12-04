@@ -698,6 +698,24 @@ pub(crate) fn require_root(xml: &str, expected: &[u8]) -> Result<()> {
     }
 }
 
+/// Check literals against the main DOCX text units before indexing can
+/// split, normalize or truncate them.
+pub fn docx_main_text_matches(bytes: &[u8], literals: [&str; 2]) -> Result<[bool; 2]> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).context("invalid DOCX archive")?;
+    within(
+        archive.len() <= 10_000,
+        "OOXML archive exceeds 10000 entries",
+    )?;
+    let xml = read_part(&mut archive, "word/document.xml")?;
+    require_root(&xml, b"document")?;
+    let paragraphs = ooxml_paragraphs(&xml)?;
+    Ok(literals.map(|literal| {
+        paragraphs
+            .iter()
+            .any(|paragraph| paragraph.contains(literal))
+    }))
+}
+
 fn ooxml_paragraphs(xml: &str) -> Result<Vec<String>> {
     let mut reader = Reader::from_str(xml);
     let mut paragraphs = Vec::new();

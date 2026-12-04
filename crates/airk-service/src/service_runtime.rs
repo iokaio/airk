@@ -23,6 +23,7 @@ mod arbiter;
 mod browser_workbench;
 #[cfg(all(feature = "local-inference", feature = "test-support"))]
 pub use arbiter::evaluation::{EvaluationOwner, EvaluationRestartSettlement, EvaluationResult};
+mod case_receipts;
 pub(crate) mod checkpoint;
 mod configuration;
 mod explorer;
