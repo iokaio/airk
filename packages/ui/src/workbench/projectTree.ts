@@ -15,33 +15,36 @@ export interface ProjectTreeActions {
 }
 
 export function projectTree(nodes: readonly ProjectTreeNode[], access: WriteAccess, actions: ProjectTreeActions): TreeEntry[] {
-  function entry(node: ProjectTreeNode): TreeEntry {
-    const child = (key: string, label: string, open?: () => void): TreeEntry => ({ id: node.id + '/' + key, label, open });
-    const children: TreeEntry[] = (node.children ?? []).map(entry);
+  function entry(node: ProjectTreeNode, label = node.label): TreeEntry {
+    const child = (key: string, label: string, open?: () => void, shortLabel?: string): TreeEntry => ({ id: node.id + '/' + key, label, shortLabel, open, action: !!open });
+    const singleRoot = node.kind === 'index' && node.children?.length === 1 && !node.more && !node.partial;
+    const children: TreeEntry[] = (node.children ?? []).map(item =>
+      entry(item, singleRoot && item.kind === 'root' ? node.label : item.label));
     if (node.loading) children.push(child('loading', 'Loading…'));
     if (node.problem) children.push(child('problem', node.problem), child('retry', 'Retry', () => actions.expand(node.id, !!node.more)));
     if (node.more && !node.loading) children.push(child('more', 'Truncated · load more', () => actions.expand(node.id, true)));
     if (node.kind === 'file') {
       children.push(child('open', 'Open cited file', () => actions.open(node.id)), child('context', 'Add to context', () => actions.context(node.id)));
     }
-    children.push(child('search', 'Search within ' + node.kind, () => actions.search(node.id)));
+    children.push(child('search', 'Search within ' + node.kind, () => actions.search(node.id), 'Search'));
     if (node.kind === 'index' || node.kind === 'root') {
-      children.push(child('manage', 'Manage index', () => actions.manage(node.id, 'indexes')),
-        child('jobs', 'Jobs and logs', () => actions.manage(node.id, 'jobs')));
+      children.push(child('manage', 'Manage index', () => actions.manage(node.id, 'indexes'), 'Manage'),
+        child('jobs', 'Jobs and logs', () => actions.manage(node.id, 'jobs'), 'Jobs'));
     }
-    if (node.kind==='index' && actions.readStatus) {
-      children.unshift(child('readiness',node.readiness ?? 'Check index readiness',()=>actions.readStatus!(node.id)));
-    }
-    if (node.coverage) children.unshift(child('coverage',node.coverage));
-    if (node.watchLabel) children.unshift(child('watch',node.watchLabel));
-    if (node.status && node.path) children.unshift(child('status', node.status));
-    const label = [node.label, node.watchLabel, node.partial && node.path ? node.status : undefined].filter(Boolean).join(' · ');
-    return { id: node.id, label, title: [node.path ?? node.label,node.watchLabel,node.readiness,node.coverage].filter(Boolean).join(' · '),
+    const checkStatus = node.kind === 'index' && actions.readStatus ? () => actions.readStatus!(node.id) : undefined;
+    const status = node.path ? node.status?.replace(/^1 roots$/, '1 root') : undefined;
+    const readiness = node.readiness === 'Readiness unavailable' ? 'Ready?'
+      : node.readiness?.replace(/^Discovery readiness · /, 'Readiness ') ?? (checkStatus ? 'Check readiness' : undefined);
+    const coverage = node.coverage === 'Search coverage · complete' ? 'Cov✓' : node.coverage;
+    const watch = node.watchLabel === 'Watch unavailable' ? 'Watch?' : node.watchLabel === 'Watch paused' ? 'Paused' : node.watchLabel;
+    const detail = [status, watch, coverage, readiness].filter(Boolean).join('\u2009·\u2009');
+    const title = [node.path ?? label, node.watchLabel, status, node.coverage, node.readiness].filter(Boolean).join(' · ');
+    return { id: node.id, label, title, detail, checkStatus, fullName: node.kind === 'root' || node.kind === 'index', notice: node.partial && node.path ? node.status : undefined,
       state: node.path ? rootWriteAccess(node.path, access) : node.status, children,
       expand: node.kind==='index' && actions.readStatus ? ()=>{
         if (!node.children && !node.loading && !node.problem) actions.expand(node.id,false);
         if (!node.readiness) actions.readStatus!(node.id);
       } : node.kind !== 'file' && !node.children && !node.loading && !node.problem ? () => actions.expand(node.id, false) : undefined };
   }
-  return nodes.map(entry);
+  return nodes.map(node => entry(node));
 }

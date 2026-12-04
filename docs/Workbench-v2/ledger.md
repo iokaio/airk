@@ -794,3 +794,7 @@ The installed editor journeys exercised all eight remaining review boards. Board
 ### Editor packaging and save confirmation
 
 The installed update loader and VSIX staging now admit the two review host modules required by the compiled Workbench. The packaging regression stages the built CommonJS dependency graph, checks every inventoried file against the VSCE manifest and packaging allowlist, and opens the sealed stage with the compiled update loader. The save confirmation requires a visible editor panel. One outstanding confirmation blocks a second save across projects and scope changes. Qualification binds the observed run and index together. Security review includes the update loader, VSIX staging, the Workbench panel and its review operation transport.
+
+### Shared project rail
+
+Browser and VS Code now show the full project root name and its access badge on one line. The root tooltip spells out the watch state. Expanding an index with one complete root shows its display name, one status line for roots, watch, coverage and readiness, and links for scoped search, index management and jobs. Partial results and continuation controls remain visible. The 14 editor pairs and web boards 04–07 use the disposable three-index fixture. The editor capture checks each label and badge against the rail width and checks the expanded Exporter actions on board 07. The other ten browser captures retain their existing bytes. [Workbench comparisons](design/ui-review/parity/README.md)

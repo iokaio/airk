@@ -10,7 +10,7 @@ export const WORKBENCH_NAVIGATION = [
 export type Destination = typeof WORKBENCH_NAVIGATION[number][1][number];
 export type WorkbenchTab = 'Conversation' | 'Context' | 'Tool activity';
 export type TreeEntry = { id: string; label: string; state?: string; title?: string; children?: readonly TreeEntry[];
-  expand?(): void; open?(): void };
+  action?: boolean; shortLabel?: string; fullName?: boolean; detail?: string; notice?: string; checkStatus?(): void; expand?(): void; open?(): void };
 type Child<N> = N | string | null;
 type View<N> = (tag: string, attributes: Record<string, unknown> | null, ...children: Child<N>[]) => N;
 type ShellOptions<N> = {
@@ -43,16 +43,20 @@ export function workbenchComponents<N>(h: View<N>) {
     stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
     h('path', { d: iconPaths[id] }));
   function treeNode(node: TreeEntry): N {
-    const name = h('span', { title: node.title ?? node.label }, node.label);
+    const name = h('span', { title: node.title ?? node.label }, node.shortLabel ?? node.label);
     const state = node.state ? badge(node.state==='intended folder'?'intended':node.state, node.state==='writable'||node.state==='intended folder'?'wk-write':'') : null;
     const path = node.state === 'writable' || node.state === 'intended folder' ? 'M3 12l1-4 7-7 3 3-7 7z'
       : node.state === 'read-only' ? 'M3 7h10v7H3zM5 7V4a3 3 0 016 0v3' : 'M3 2h6l4 4v8H3zM9 2v4h4';
     const rootIcon = h('svg', {width:14, height:14, viewBox:'0 0 16 16', fill:'none', stroke:'currentColor', 'stroke-width':1.5},
       h('path', {d:path}));
-    if (node.children || node.expand) return h('details', { class: 'wk-tree-node', key: node.id,
+    const notice = node.notice ? h('small', {class:'wk-tree-notice'}, node.notice) : null;
+    const detail = !node.detail ? null : node.checkStatus
+      ? h('button', {type:'button', class:'wk-tree-status', onClick:node.checkStatus, title:node.title, 'aria-label':'Refresh index readiness · '+node.title}, node.detail)
+      : h('small', {class:'wk-tree-status', title:node.title}, node.detail);
+    if (node.children || node.expand) return h('details', { class: node.fullName ? 'wk-tree-node wk-named-root' : 'wk-tree-node', key: node.id,
       onToggle: (event: Event) => { if ((event.currentTarget as HTMLDetailsElement).open) node.expand?.(); } },
-      h('summary', null, h('span',{class:'wk-root-icon','aria-hidden':'true'},rootIcon),name,state), ...(node.children ?? []).map(treeNode));
-    return node.open ? h('button', { type: 'button', class: 'wk-tree-file', key: node.id, onClick: node.open }, name, state)
+      h('summary', null, h('span',{class:'wk-root-icon','aria-hidden':'true'},rootIcon),name,state,notice), detail, ...(node.children ?? []).map(treeNode));
+    return node.open ? h('button', { type: 'button', class: node.action ? 'wk-tree-file wk-tree-action' : 'wk-tree-file', key: node.id, onClick: node.open, 'aria-label': node.shortLabel ? node.label : undefined }, name, state)
       : h('div', { class: 'wk-tree-leaf', key: node.id }, name, state);
   }
   function Shell(props: ShellOptions<N>): N {

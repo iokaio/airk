@@ -115,9 +115,22 @@ async function run(id) {
     const submit=one('.wb-form button[type=submit]');
     await act(submit+' && !'+submit+'.disabled && '+submit+'.getAttribute("aria-disabled")!=="true"',one('.wb-form')+'.requestSubmit()');
     await until(one('.wb-status')+'?.dataset.query==='+q(query)+' && '+many('.wb-results .wk-result-title')+'.length>0');
+    if (id==='09') {
+      const receipt=await read('document.querySelector("#searchReceipt pre")?.textContent');
+      assert.ok(receipt,'Expected the completed QA native search receipt');
+      const disclosure=await read('({status:document.querySelector(".wb-status").textContent,coverage:[...([...document.querySelectorAll("details")].find(d=>d.querySelector(":scope>summary")?.textContent==="Coverage by index")?.querySelectorAll("li")??[])].map(row=>row.textContent),rows:[...document.querySelectorAll(".wb-results .wb-locator")].map(x=>x.textContent)})');
+      await writeFile(path.join(raw,id+'-search-receipt.json'),JSON.stringify({receipt:JSON.parse(receipt),disclosure},null,2));
+    }
   }
   const result=file=>many('.wb-results .wb-citation')+'.find(el=>el.querySelector(".wb-locator")?.textContent.includes('+q(file)+'))';
   async function retain(file) {
+    // Search has settled before retaining a row. A partial native result may legitimately omit it.
+    if (!await read('!!('+result(file)+')')) {
+      const receipt=await read('document.querySelector("#searchReceipt pre")?.textContent');
+      assert.ok(receipt,'The completed search must expose its native request and result');
+      await writeFile(path.join(raw,id+'-missing-result.json'),receipt);
+      throw Error('The completed search did not return the fixture row '+file);
+    }
     const button='('+result(file)+')?.querySelector(".wk-result-add")';
     await click(button);
     await until('('+button+')?.getAttribute("aria-pressed")==="true"');
@@ -165,6 +178,16 @@ async function run(id) {
         const r=(await ui.workbench(rect))?.value;
         return r && Math.round(r.width)===width && Math.round(r.height)===height ? {x:r.x,y:r.y,width,height,scale:1}:undefined;
       },'reference-size webview');
+      const rail=await read('[...document.querySelectorAll(".wk-project-tree > .wk-named-root > summary")].map(row=>{const name=row.querySelector(":scope>span[title]"),badge=row.querySelector(".wk-badge");return {name:name.textContent,badge:badge?.textContent,fits:name.scrollWidth<=name.clientWidth+1 && (!badge || (name.getBoundingClientRect().right<=badge.getBoundingClientRect().left+1 && badge.getBoundingClientRect().right<=row.closest(".wk-rail").getBoundingClientRect().left+row.closest(".wk-rail").clientWidth+1)),watch:/watch/i.test(name.title)};})');
+      assert.deepEqual(rail.map(row=>row.name).sort(),order.map(n=>titles[n]).sort(),'The rail must show each full index name');
+      assert.ok(rail.every(row=>row.fits && row.badge && row.watch),'Each root needs its complete name, access badge and watch tooltip');
+      if(id==='07'){
+        const exporter=one('.wk-project-tree > .wk-named-root[open]');
+        assert.equal(await read(exporter+'.querySelector(":scope > .wk-named-root > summary > span[title]").textContent'),'Exporter');
+        assert.equal(await read(exporter+'.querySelectorAll(":scope > .wk-tree-status").length'),1);
+        assert.ok(await read('(()=>{const el='+exporter+'.querySelector(":scope > .wk-tree-status");return el.scrollWidth<=el.clientWidth+1;})()'),'The expanded status must fit on one line');
+        assert.equal(await read('new Set([...'+exporter+'.querySelectorAll(":scope > .wk-tree-action")].map(el=>Math.round(el.getBoundingClientRect().top))).size'),1);
+      }
       if(id==='09') {
         const policy=result('export-contract.docx');
         assert.equal(await read('('+policy+')?.querySelector(".wk-result-title")?.textContent'),'Block 14');

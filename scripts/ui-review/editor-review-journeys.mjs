@@ -73,7 +73,7 @@ export async function captureEditorReview({board,manuscript,payout,fixtureRoot,r
   async function publishExporter() {
     const branch=many('.wk-tree-node')+'.find(el=>el.querySelector(":scope>summary")?.innerText.includes("Exporter"))';
     await act(branch,'('+branch+').open=true');
-    const manage='[...('+branch+').querySelectorAll(":scope>button")].find(el=>el.textContent.trim()==="Manage index")';
+    const manage='[...('+branch+').querySelectorAll(":scope>button")].find(el=>el.getAttribute("aria-label")==="Manage index")';
     await click(manage);
     const screen='document.querySelector("#controls h2")?.textContent==="Index Exporter"';
     const button=name=>byText('#controls button',name);

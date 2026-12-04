@@ -12,19 +12,28 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
   { skip: browserAvailable ? false : 'Chromium is required for editor DOM qualification.' }, async () => {
     const browser = await browserHarness();
     try {
+      await browser.call('Emulation.setDeviceMetricsOverride',{width:1680,height:1030,deviceScaleFactor:1,mobile:false});
       const tag = '<script nonce="fixture">';
       const html = workbenchHtml('fixture').replace(tag, tag+'window.acquireVsCodeApi=()=>({postMessage(){}});');
       const { frameTree } = await browser.call('Page.getFrameTree');
       await browser.call('Page.setDocumentContent',{frameId:frameTree.frame.id,html});
       const initial = initialState();
       const state = {...initial,tree:{binding:'fixture',label:'Project',nodes:[{id:'p',kind:'project',label:'Project',
-        children:[{id:'i',kind:'index',label:'Manuscript',watchLabel:'Watch paused'}],status:'Partial · continuation unavailable',partial:true}]}};
+        children:[{id:'i',kind:'index',label:'Manuscript',path:'fixture/root',status:'1 roots',watchLabel:'Watch paused',coverage:'Search coverage · complete',readiness:'Readiness unavailable',children:[{id:'r',kind:'root',label:'source3',path:'fixture/root'}]}],status:'Partial · continuation unavailable',partial:true}]}};
       const present = async composer => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:'+
         JSON.stringify({type:'state',state:{...state,composer}})+'})); true');
       await present(initial.composer);
       await browser.observed('document.querySelector(".wk-project-tree > details > summary")?.innerText.includes("continuation unavailable")');
       await browser.evaluate('document.querySelector(".wk-project-tree > details").open=true');
-      await browser.observed('[...document.querySelectorAll(".wk-project-tree summary")].some(row=>row.innerText.includes("Manuscript · Watch paused"))');
+      const index='document.querySelector(".wk-project-tree .wk-named-root")';
+      const name=index+'?.querySelector(":scope > summary > span[title]")';
+      await browser.observed(name+'?.textContent==="Manuscript" && '+name+'.title.includes("Watch paused")');
+      await browser.evaluate(index+'.open=true');
+      await browser.observed(index+'.querySelector(":scope > .wk-tree-status")?.textContent.replaceAll("\\u2009"," ")==="1 root · Paused · Cov✓ · Ready?"');
+      const width = await browser.evaluate('(()=>{const row='+index+'.querySelector(":scope > .wk-tree-status");return {needed:row.scrollWidth,available:row.clientWidth};})()');
+      assert.ok(width.needed<=width.available+1,'Expanded root status width '+JSON.stringify(width));
+      assert.equal(await browser.evaluate(index+'.querySelector(":scope > .wk-named-root > summary > span[title]").textContent'),'Manuscript');
+      assert.equal(await browser.evaluate(index+'.querySelectorAll(":scope > .wk-tree-action").length'),3);
       const request = {packet_id:'fixture-packet',packet_sha256:'0'.repeat(64),destination:'Reviewed destination',prompt:'Review the contract',
         skill:{name:'Reviewed skill',text:'Cite the contract.'},history:[{role:'user',text:'Previously curated message'}],
         attachment_utf8:'',attachment_budget_bytes:4096,context_enabled:true};
