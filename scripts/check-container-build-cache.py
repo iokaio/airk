@@ -43,7 +43,7 @@ for cache in /usr/local/cargo/registry /usr/local/cargo/git /build/target; do
     printf complete > "$cache/result"
 done
 """, encoding="utf-8", newline="\n")
-        common = """FROM rust:1.98.0-slim-bookworm AS base
+        common = """FROM rust:1.100.1-slim-bookworm AS base
 RUN useradd --create-home --uid 10001 airkbuild && printf original > /unchanged-source && chmod 644 /unchanged-source
 COPY container-build-user.sh verify.sh /
 """

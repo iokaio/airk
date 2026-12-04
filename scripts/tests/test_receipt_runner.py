@@ -68,7 +68,7 @@ class SelectedTests(unittest.TestCase):
                 self.assertFalse(RUNNER.is_test_command(command))
 
     def test_runner_identity_and_global_options_preserve_real_test_execution(self):
-        for command in ([r"C:\tools\cargo.exe", "+1.98.0", "--color", "always", "--config=net.offline=true", "test", "--test", "admin_plane"],
+        for command in ([r"C:\tools\cargo.exe", "+1.100.1", "--color", "always", "--config=net.offline=true", "test", "--test", "admin_plane"],
                         ["/home/human/.cargo/bin/cargo", "-Z", "unstable-options", "nextest", "run", "-E", "test(example)"],
                         ["cargo-nextest", "nextest", "run"], ["nextest", "run"],
                         ["python3.13", "-I", "-B", "-X", "utf8", "-m", "unittest", "discover"],

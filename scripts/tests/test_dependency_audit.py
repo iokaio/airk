@@ -233,7 +233,7 @@ class PolicyToolContracts(unittest.TestCase):
             MODULE.require_pinned_tool("cargo-audit")
         with mock.patch.object(MODULE.shutil, "which", side_effect=lambda name, **_: name), mock.patch.object(MODULE.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "cargo-deny 0.20.2\n", "")) as process:
             MODULE.require_pinned_tool("cargo-deny")
-            self.assertEqual(process.call_args.args[0][:5], ["rustup", "run", "1.98.0", "cargo", "deny"])
+            self.assertEqual(process.call_args.args[0][:5], ["rustup", "run", "1.100.1", "cargo", "deny"])
             self.assertNotIn("--install", process.call_args.args[0])
 
 

@@ -10,7 +10,7 @@ preserves the former pair/dynamic-library/copied-launcher instructions and resul
 
 ## Prerequisites and native layout
 
-Use the repository-pinned Rust 1.98.0, Xcode Command Line Tools, Python 3.11+,
+Use the repository-pinned Rust 1.100.1, Xcode Command Line Tools, Python 3.11+,
 Node.js 24.15.0 and locked extension dependencies. PowerShell 7 runs repository
 hygiene checks. Inspect the existing SDK/compiler with `xcrun --find clang` and
 `xcrun --sdk macosx --show-sdk-path`; do not change global Xcode selection to make

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Local Linux transport validation; no models, VSIX packaging, or image publication.
-FROM rust:1.98.0-slim-bookworm
+FROM rust:1.100.1-slim-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential ca-certificates git \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /build

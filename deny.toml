@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Reviewed with cargo-deny 0.20.2 (MSRV 1.88; AIRK toolchain 1.98).
+# Reviewed with cargo-deny 0.20.2 (MSRV 1.88; AIRK toolchain 1.100.1).
 # This complements scripts/dependency-audit.py and the release license bundle;
 # it does not replace exact-version, expiry and stale-exception enforcement.
 

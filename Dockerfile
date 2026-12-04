@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 FROM node:24.15.0-bookworm-slim AS node-toolchain
-FROM rust:1.98.0-slim-bookworm AS toolchain
+FROM rust:1.100.1-slim-bookworm AS toolchain
 # Node/npm are build tools only; the final runtime stage copies native payloads.
 COPY --from=node-toolchain /usr/local/bin/node /usr/local/bin/node
 COPY --from=node-toolchain /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm

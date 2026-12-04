@@ -18,7 +18,7 @@ class BootstrapTests(unittest.TestCase):
     @staticmethod
     def ready_probe(command):
         if "toolchain" in command:
-            return "1.98.0-x86_64-unknown-linux-gnu (default)"
+            return "1.100.1-x86_64-unknown-linux-gnu (default)"
         if "component" in command:
             return "clippy-x86_64-unknown-linux-gnu\nrustfmt-x86_64-unknown-linux-gnu"
         if "nextest" in command:
@@ -32,7 +32,7 @@ class BootstrapTests(unittest.TestCase):
         with patch.object(MODULE, "dependency_policy_owner", return_value=policy) as owner, \
                 patch.object(MODULE, "npm_command", return_value=["npm"]):
             commands = MODULE.prerequisites(MODULE.pins(), locate=lambda name: name, probe=self.ready_probe)
-            self.assertEqual(commands["cargo"], ["rustup", "run", "1.98.0", "cargo"])
+            self.assertEqual(commands["cargo"], ["rustup", "run", "1.100.1", "cargo"])
             self.assertEqual(calls, list(policy.PINNED_TOOLS))
             owner.assert_called_once_with()
         with patch.object(MODULE, "dependency_policy_owner") as owner:
@@ -52,7 +52,7 @@ class BootstrapTests(unittest.TestCase):
 
     def test_pins_follow_current_native_and_ci_sources(self):
         selected = MODULE.pins()
-        self.assertEqual(selected["rust"], "1.98.0")
+        self.assertEqual(selected["rust"], "1.100.1")
         self.assertEqual(selected["node"], "24.15.0")
         self.assertEqual(selected["nextest"], "0.9.148")
 
@@ -76,7 +76,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertFalse(any("cargo" in command for command in calls))
 
     def test_offline_and_build_only_modes_preserve_argv_and_skip_tests(self):
-        commands = {"cargo": ["rustup", "run", "1.98.0", "cargo"], "npm": ["node", "/space here/npm-cli.js"],
+        commands = {"cargo": ["rustup", "run", "1.100.1", "cargo"], "npm": ["node", "/space here/npm-cli.js"],
                     "pwsh": ["pwsh"], "git": ["git"]}
         args = argparse.Namespace(download=False, no_tests=True, fast=False)
         rows = dict(MODULE.steps(args, commands, Path("/owned space/run")))
@@ -133,7 +133,7 @@ class BootstrapTests(unittest.TestCase):
         for refused in (False, True):
             with self.subTest(refused=refused), tempfile.TemporaryDirectory() as temporary, \
                     patch.object(MODULE, "ROOT", Path(temporary)), \
-                    patch.object(MODULE, "pins", return_value={"rust": "1.98.0"}), \
+                    patch.object(MODULE, "pins", return_value={"rust": "1.100.1"}), \
                     patch.object(MODULE, "prerequisites", return_value={"rustup": ["rustup"], "git": ["git"]}), \
                     patch.object(MODULE.subprocess, "check_output", return_value="fixture"), \
                     patch.object(MODULE.platform, "platform", return_value="fixture platform"), \
@@ -213,7 +213,7 @@ class BootstrapTests(unittest.TestCase):
         for mode, code in (("limited", 0), ("failed", 1), ("unavailable", 2)):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temporary, \
                     patch.object(MODULE, "ROOT", Path(temporary)), \
-                    patch.object(MODULE, "pins", return_value={"rust": "1.98.0"}), \
+                    patch.object(MODULE, "pins", return_value={"rust": "1.100.1"}), \
                     patch.object(MODULE, "prerequisites", return_value={"rustup": ["rustup"], "git": ["git"]}), \
                     patch.object(MODULE.subprocess, "check_output", return_value="fixture\n"), \
                     patch.object(MODULE.platform, "platform", return_value="fixture platform"), \
@@ -242,7 +242,7 @@ class BootstrapTests(unittest.TestCase):
         for policy in (None, {"schema": "airk.dependency-policy-check/1", "all_requested_checks_passed": False}):
             with self.subTest(policy=policy), tempfile.TemporaryDirectory() as temporary, \
                     patch.object(MODULE, "ROOT", Path(temporary)), \
-                    patch.object(MODULE, "pins", return_value={"rust": "1.98.0"}), \
+                    patch.object(MODULE, "pins", return_value={"rust": "1.100.1"}), \
                     patch.object(MODULE, "prerequisites", return_value={"rustup": ["rustup"], "git": ["git"]}), \
                     patch.object(MODULE.subprocess, "check_output", return_value="fixture\n"), \
                     patch.object(MODULE.platform, "platform", return_value="fixture platform"), \
@@ -257,7 +257,7 @@ class BootstrapTests(unittest.TestCase):
 
     def test_failing_step_keeps_a_receipt_and_does_not_start_later_work(self):
         with tempfile.TemporaryDirectory() as temporary, patch.object(MODULE, "ROOT", Path(temporary)), \
-                patch.object(MODULE, "pins", return_value={"rust": "1.98.0"}), \
+                patch.object(MODULE, "pins", return_value={"rust": "1.100.1"}), \
                 patch.object(MODULE, "prerequisites", return_value={"rustup": ["rustup"], "git": ["git"]}), \
                 patch.object(MODULE.subprocess, "check_output", return_value="fixture\n"), \
                 patch.object(MODULE.platform, "platform", return_value="fixture platform"), \
