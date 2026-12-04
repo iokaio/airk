@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as fs from 'node:fs/promises';
-import {HttpConnectionInfo,vscodeCredentialInput,vscodeCredentialInputId,vscodeCredentialInputForId,recognizedHttpUrl} from './serviceHttp';
 import * as path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { applyEdits, findNodeAtLocation, getNodeValue, modify, Node, ParseError, parseTree } from 'jsonc-parser';
@@ -32,71 +31,6 @@ function configurationTree(source: string): Node {
     return tree;
 }
 
-/** Shared strict parser for config edits and secret-resolution origin checks. */
-export function configurationObject(source:string):Record<string,any>{return getNodeValue(configurationTree(source));}
-function matchingCredentialInput(value:unknown,wanted:ReturnType<typeof vscodeCredentialInput>):boolean{
-    if(!value||typeof value!=='object'||Array.isArray(value))return false;const input=value as Record<string,any>;
-    return Object.keys(input).sort().join(',')==='args,command,id,type'&&input.id===wanted.id&&input.type===wanted.type&&input.command===wanted.command&&input.args&&typeof input.args==='object'&&!Array.isArray(input.args)&&Object.keys(input.args).join(',')==='connection_id'&&input.args.connection_id===wanted.args.connection_id;
-}
-export function syncVscodeHttpInput(source:string,info:HttpConnectionInfo,remove=false):string{
-    return syncCredentialInput(source,vscodeCredentialInput(info),remove);
-}
-/** Historical credential disposal never manufactures a live HTTP selection. */
-export function removeVscodeHttpInputForId(source:string,id:string):string{
-    return syncCredentialInput(source,vscodeCredentialInputForId(id),true);
-}
-function syncCredentialInput(source:string,wanted:ReturnType<typeof vscodeCredentialInputForId>,remove:boolean):string{
-    const tree=configurationTree(source),node=findNodeAtLocation(tree,['inputs']);
-    if(node&&node.type!=='array')throw Error('VS Code inputs must be an array; existing configuration preserved.');
-    const inputs:Record<string,unknown>[]=node?getNodeValue(node):[],seen=new Set<string>();
-    for(const input of inputs){if(!input||typeof input!=='object'||Array.isArray(input)||typeof input.id!=='string'||seen.has(input.id))throw Error('Ambiguous VS Code inputs; existing configuration preserved.');seen.add(input.id);}
-    const existing=inputs.find(input=>input.id===wanted.id);
-    if(existing&&!matchingCredentialInput(existing,wanted))throw Error('Conflicting AIRK credential input; existing configuration preserved.');
-    const marker='${input:'+wanted.id+'}',references=JSON.stringify(getNodeValue(tree)).split(marker).length-1;
-    if(!remove&&references!==1)throw Error('AIRK credential input must belong to exactly one HTTP Authorization field.');
-    if(remove){if(!existing||references)return source;}
-    else if(existing)return source;
-    const value=remove?inputs.filter(input=>input.id!==wanted.id):[...inputs,wanted];
-    return applyEdits(source,modify(source,['inputs'],value,{formattingOptions:{insertSpaces:true,tabSize:2,eol:source.includes('\r\n')?'\r\n':'\n'}}));
-}
-/** No caller path is accepted. The host locates this exact workspace file and
- * validates the complete native connection before releasing a credential. */
-function vscodeCredentialReferences(source:string,requireInput=true):{id:string;server:string;url:string}[]{
-    const value=configurationObject(source),servers=value.servers;
-    if(!servers||typeof servers!=='object'||Array.isArray(servers)||requireInput&&!Array.isArray(value.inputs))return [];
-    const seen=new Set<string>();
-    if(requireInput)for(const input of value.inputs){if(!input||typeof input!=='object'||Array.isArray(input)||typeof input.id!=='string'||seen.has(input.id))return [];seen.add(input.id);}
-    const references:{id:string;server:string;url:string}[]=[];
-    for(const [server,entry]of Object.entries(servers) as [string,any][]){
-        if(!entry||typeof entry!=='object'||Array.isArray(entry)||entry.type!=='http'||'command'in entry||'args'in entry)continue;
-        const auth=entry.headers?.Authorization,match=typeof auth==='string'?/^Bearer \$\{input:airkToken_([a-f0-9]{32})\}$/.exec(auth):undefined;if(!match)continue;
-        // A legacy HTTPS entry is still AIRK's; credential release compares the exact current URL.
-        try{recognizedHttpUrl(entry.url);}catch{continue;}
-        const id=match[1],input=vscodeCredentialInputForId(id),marker='${input:'+input.id+'}';
-        if(requireInput){
-            if(JSON.stringify(value).split(marker).length-1!==1)continue;
-            const matches=value.inputs.filter((candidate:any)=>candidate?.id===input.id);
-            if(matches.length!==1||!matchingCredentialInput(matches[0],input))continue;
-        }
-        references.push({id,server,url:entry.url});
-    }
-    return references;
-}
-export function vscodeCredentialConnectionIds(source:string):string[]{return vscodeCredentialReferences(source).map(value=>value.id);}
-export function vscodeCredentialConnectionId(source:string):string|undefined{
-    const references=vscodeCredentialReferences(source);return references.length===1?references[0].id:undefined;
-}
-/** Invalid command inputs must not bypass an owned manual server's disable policy. */
-export function vscodeManualConnectionIds(source:string):string[]{return [...new Set(vscodeCredentialReferences(source,false).map(value=>value.id))];}
-export function vscodeManualConfiguration(source:string,info:HttpConnectionInfo):boolean{
-    return vscodeCredentialReferences(source,false).some(value=>value.id===info.connection_id&&value.url===info.endpoint.url
-        &&value.server==='airk');
-}
-export function vscodeCredentialConfiguration(source:string,info:HttpConnectionInfo):boolean{
-    const references=vscodeCredentialReferences(source).filter(value=>value.id===info.connection_id);
-    return references.length===1&&references[0].url===info.endpoint.url
-        &&references[0].server==='airk';
-}
 /** Insert only missing servers; retain comments, other settings and client approval policy. */
 export function mergeJsonConfig(client: JsonClient, spec: LaunchSpec, source: string, entries: readonly ServerEntry[] = [unifiedEntry(spec)]): string {
     const tree = configurationTree(source);

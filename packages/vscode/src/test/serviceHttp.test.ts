@@ -90,7 +90,18 @@ test('local trust plan C: a legacy https entry URL is recognized only, never a c
 test('HTTP serializers use references, preserve policies and never emit executable launches or tokens',()=>{
     const value=info(),spec:LaunchSpec={command:path.resolve('native/airk'),root:path.resolve('source'),dataDir:path.resolve('data'),collection:'fixture',name:'Fixture',service:{installDir:path.resolve('native'),project:'1'.repeat(64)},http:value};
     const tokenName=credentialEnvironment(value);
-    for(const client of ['codex','claude','vscode'] as const){const source=serializeServers(client,[{key:'airk',command:spec.command,args:[],label:'AIRK',http:value}]);assert.ok(source.includes(value.endpoint.url));assert.ok(source.includes(client==='vscode'?'airkToken_'+value.connection_id:tokenName));assert.ok(!source.includes('credential-'));assert.ok(!source.includes(spec.command));assert.ok(!source.includes('airk1.'));}
+    const entry = { key: 'airk', command: spec.command, args: [], label: 'AIRK', http: value };
+    for (const client of ['codex', 'claude'] as const) {
+        const source = serializeServers(client, [entry]);
+        assert.ok(source.includes(value.endpoint.url));
+        assert.ok(source.includes(tokenName));
+        assert.ok(!source.includes('credential-'));
+        assert.ok(!source.includes(spec.command));
+        assert.ok(!source.includes('airk1.'));
+    }
+    assert.deepEqual(JSON.parse(serializeServers('vscode', [entry])), {
+        servers: { airk: { type: 'http', url: value.endpoint.url, headers: { 'X-AIRK-Response-Mode': 'terse' } } },
+    });
     const source=JSON.stringify({mcpServers:{airk:{type:'http',url:value.endpoint.url,headers:{Authorization:'Bearer ${'+tokenName+'}','X-AIRK-Response-Mode':'full'},disabled:true},other:{command:'preserve'}},policy:'keep'});
     const output=migrateAgentConfig('claude',spec,path.resolve('extension'),source);const parsed=JSON.parse(output);assert.equal(parsed.policy,'keep');assert.equal(parsed.mcpServers.airk.disabled,true);assert.equal(parsed.mcpServers.airk.headers['X-AIRK-Response-Mode'],'full');assert.equal(parsed.mcpServers.other.command,'preserve');assert.deepEqual(JSON.parse(migrateAgentConfig('claude',spec,path.resolve('extension'),output)),parsed);
     const foreign=JSON.parse(source);foreign.mcpServers.airk.url='http://127.0.0.1:60000/mcp';assert.throws(()=>migrateAgentConfig('claude',spec,path.resolve('extension'),JSON.stringify(foreign)),/Unrecognized/);

@@ -449,9 +449,8 @@ per-process AIRK override and `--no-daemon`, so an older shared daemon cannot mi
 the new environment. Existing project files and unrelated client settings remain
 unchanged. Without `--launch`, use the returned provisioning instructions for the
 actual process; saving project JSON does not update an existing process.
-The VS Code `airk.httpCredential` resolver is a separate extension
-mechanism and is not available to headless clients. Neither path writes a raw
-bearer token to project configuration.
+Current VS Code setup uses the loopback endpoint directly. The headless
+launch flow described above kept its bearer out of project configuration.
 
 After an [upgrade rebuild](upgrade-rebuild-fallback.md), old client files and
 credentials remain preserved but their original namespace does not grant access

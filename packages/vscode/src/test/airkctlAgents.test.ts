@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { containerOf, declarations, recognize, remove, removeAll, type Agent, type Scope } from '../airkctl/agents/recognizer';
-import { connectArgv, connectionUrl, defaultFor, inputCredential, retiredStdioWithoutIndex, scopeDefaultArgv, sweepWithoutService, workspaceDefaultEntries, type SweepFileSystem } from '../airkctl/agents';
+import { connectArgv, connectionUrl, defaultFor, retiredStdioWithoutIndex, scopeDefaultArgv, sweepWithoutService, workspaceDefaultEntries, type SweepFileSystem } from '../airkctl/agents';
 
 const repo = path.resolve(__dirname, '../../../..');
 interface ConfigCase {
@@ -90,12 +90,7 @@ test('with a service, only retired stdio entries whose folder has no index are r
     assert.deepEqual(await run(['/w', '/work/proj']), []);
 });
 
-test('credential input and the endpoint URL are strict', async () => {
-    // Local trust plan B: an old entry's input gets the fixed placeholder; airk is never run.
-    const airkctl = { oneShot: async () => { throw new Error('the retired credential helper must not run'); } } as never;
-    assert.equal(await inputCredential(airkctl, { connection_id: '01'.repeat(16) }), 'airk-local-session');
-    await assert.rejects(inputCredential(airkctl, { connection_id: '01'.repeat(16), extra: 1 }), /invalid_http_credential_arguments/);
-    await assert.rejects(inputCredential(airkctl, { connection_id: 'NOT-AN-ID' }), /invalid_http_credential_arguments/);
+test('the endpoint URL is strict', () => {
     assert.equal(connectionUrl({ endpoint: { url: 'http://127.0.0.1:57421/mcp' } }), 'http://127.0.0.1:57421/mcp');
     assert.equal(connectionUrl({ endpoint: { url: 'http://example.com/mcp' } }), undefined);
     assert.equal(connectionUrl({ endpoint: { url: 'https://127.0.0.1:57421/mcp' } }), undefined, 'local trust plan C: a legacy https URL is never the current endpoint');

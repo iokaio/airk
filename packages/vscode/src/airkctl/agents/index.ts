@@ -7,27 +7,10 @@
 //! records what it removed so Explorer can list it.
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import type { Airkctl } from '../index';
 import type { Entry } from '../../generated/i2';
 import type { WorkspaceDefault } from '../../generated/i3';
 import { PROJECT_FILES, removeAll, MAX_BYTES, type Agent, type Removal } from './recognizer';
-const INCARNATION = /^[0-9a-f]{32}$/;
 export type Client = 'claude' | 'codex' | 'vscode';
-
-/** The value `airk.httpCredential` substitutes into a pre-U110 entry's
- * `Bearer ${input:airkToken_<id>}`. Credentials no longer exist (local trust
- * plan B) and the endpoint strips the header unread, so it is a fixed,
- * non-secret placeholder that lets such an entry connect until it is repaired. */
-export const RETIRED_CREDENTIAL_PLACEHOLDER = 'airk-local-session';
-/** `airk.httpCredential` (compatibility only): validate the old input's
- * arguments and answer the placeholder; nothing is read or issued. */
-export async function inputCredential(_airkctl: Airkctl, input: unknown): Promise<string> {
-    const id = input && typeof input === 'object' ? (input as Record<string, unknown>).connection_id : undefined;
-    if (typeof id !== 'string' || !INCARNATION.test(id) || Object.keys(input as object).some(key => key !== 'connection_id')) {
-        throw new Error('invalid_http_credential_arguments');
-    }
-    return RETIRED_CREDENTIAL_PLACEHOLDER;
-}
 
 const projectArgs = (projects: readonly string[]) => projects.flatMap(project => ['--project-folder', project]);
 /** What the `agents` wrappers need of the facade: the window session's JSON command runner. */

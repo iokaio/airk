@@ -266,10 +266,6 @@
         {
           "command": "airk.manageVscodeMcp",
           "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
-        },
-        {
-          "command": "airk.httpCredential",
-          "when": "false"
         }
       ],
       "view/title": [
@@ -362,12 +358,6 @@
         "command": "airk.manageVscodeMcp",
         "category": "AIRK",
         "title": "VS Code / Copilot MCP Controls",
-        "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
-      },
-      {
-        "command": "airk.httpCredential",
-        "title": "Resolve Protected MCP Credential",
-        "category": "AIRK",
         "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
       },
       {

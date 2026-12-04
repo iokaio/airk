@@ -2,11 +2,11 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import {recognizedHttpUrl,validateHttpConnection,type HttpConnectionInfo} from './serviceHttp';
+import {httpUrl,recognizedHttpUrl,validateHttpConnection,type HttpConnectionInfo} from './serviceHttp';
 import { consolidateJson, consolidateToml } from './unifiedAgentConfig';
 import { LaunchSpec, unifiedEntry, httpServerFields, credentialHelperConnectionId, type HttpCredentialHelper } from './model';
 import { launchDescriptorPath } from './explorerAssistanceLaunch';
-import { readJsonConfig, syncVscodeHttpInput,removeVscodeHttpInputForId } from './agentConfig';
+import { readJsonConfig } from './agentConfig';
 import { parse } from 'jsonc-parser';
 
 export type LocalAgent = 'codex' | 'claude' | 'copilot' | 'gemini' | 'antigravity' | 'cursor' | 'roo' | 'junie';
@@ -42,13 +42,14 @@ function ownLauncher(spec: LaunchSpec, command: unknown, verified: readonly stri
 /** `url` is `current` or the legacy HTTPS form of the same loopback endpoint. */
 function sameEndpoint(url: string, current: string): boolean { return url === current || current.startsWith('http://') && url === 'https://' + current.slice('http://'.length); }
 const plainObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
-/** An AIRK-generated HTTP declaration for connection `id`, with either the
- * environment-variable or the credential-helper delivery. The URL is the current
- * `http://127.0.0.1:<port>/mcp` or a legacy `https://` one an older build wrote. Any other field set
- * (a command, a foreign header or token source) is not AIRK's shape. */
+/** A current VS Code endpoint or an owned declaration for the other clients.
+ * VS Code credential markers are only used by the ownership and removal paths. */
 export function airkHttpDeclaration(agent: LocalAgent, fields: Record<string, unknown>, id: string): boolean {
     if (!/^[a-f0-9]{32}$/.test(id) || 'command' in fields || 'args' in fields || 'serverUrl' in fields || typeof fields.url !== 'string') { return false; }
-    try { recognizedHttpUrl(fields.url); } catch { return false; }
+    try {
+        if (agent === 'copilot') { httpUrl(fields.url); }
+        else { recognizedHttpUrl(fields.url); }
+    } catch { return false; }
     const environment = 'AIRK_MCP_TOKEN_' + id.toUpperCase();
     if (agent === 'codex') {
         if (fields.type !== undefined || fields.headers !== undefined || fields.env_http_headers !== undefined || 'headersHelper' in fields) { return false; }
@@ -64,8 +65,8 @@ export function airkHttpDeclaration(agent: LocalAgent, fields: Record<string, un
     if (!plainObject(headers)) { return false; }
     const { ['X-AIRK-Response-Mode']: mode, ...authorization } = headers;
     if (mode !== undefined && mode !== 'terse' && mode !== 'full') { return false; }
-    return isDeepStrictEqual(authorization, { Authorization: agent === 'copilot' ? `Bearer \${input:airkToken_${id}}` : `Bearer \${${environment}}` })
-        || agent === 'copilot' && isDeepStrictEqual(authorization, { Authorization: 'Bearer ${env:' + environment + '}' });
+    if (agent === 'copilot') return Object.keys(authorization).length === 0;
+    return isDeepStrictEqual(authorization, { Authorization: `Bearer \${${environment}}` });
 }
 /** `runtime launch --install-dir <this install> -- …rest`, or just `…rest` for the universal launcher. */
 function forwarded(spec: LaunchSpec, args: string[]): string[] | undefined {
@@ -115,6 +116,7 @@ export function migrateAgentConfig(agent: LocalAgent, spec: LaunchSpec, storage:
             if(spec.http&&family==='unified'&&typeof fields.url==='string'){
                 const candidate=sameEndpoint(fields.url,spec.http.endpoint.url)?spec:previous?.http&&sameEndpoint(fields.url,previous.http.endpoint.url)?previous:undefined;
                 if(candidate?.http&&airkHttpDeclaration(agent,fields,candidate.http.connection_id))return true;
+                if (agent === 'copilot') return false;
                 // A connection the current native owner no longer knows: only
                 // its exact AIRK-generated shape is replaced, never a foreign entry.
                 const stale=httpConfigurationConnectionId(agent,fields);
@@ -130,11 +132,7 @@ export function migrateAgentConfig(agent: LocalAgent, spec: LaunchSpec, storage:
             if(at>=0){if(at!==args.length-2||!path.isAbsolute(args[at+1])||!same(args[at+1],descriptor)&&!verifiedCommand)return false;args.splice(at,2);}
             return matches(fields.command,args);
         }};
-    let result=agent==='codex'?consolidateToml(source,options):consolidateJson(source,agent==='copilot'?'servers':'mcpServers',options);
-    if(agent==='copilot'&&spec.http&&result!==source)result=syncVscodeHttpInput(result,spec.http,remove);
-    else if(agent==='copilot'&&spec.http&&!remove&&result===source)result=syncVscodeHttpInput(result,spec.http);
-    // A replaced stale connection leaves no orphaned credential input.
-    if(agent==='copilot'&&result!==source)for(const id of recognition.staleHttpIds??[])if(/^[a-f0-9]{32}$/.test(id))result=removeVscodeHttpInputForId(result,id);
+    const result=agent==='codex'?consolidateToml(source,options):consolidateJson(source,agent==='copilot'?'servers':'mcpServers',options);
     if(Buffer.byteLength(result)>1_048_576){throw new Error('Updated configuration would exceed 1 MiB; existing file preserved.');}
     return result;
 }
@@ -157,8 +155,7 @@ export function refreshHttpAgentConfig(agent:LocalAgent,source:string,connection
     if(serverKey!=='airk')throw Error('standalone_http_alias_unconfirmed');
     const options={retrievalKey:serverKey,targetKey:serverKey,onlyKey:true,selectedFamily:'unified' as const,entry:{key:serverKey,command:'',args:[],label:'AIRK',http:info},fields:expected,warn:()=>undefined,
         recognizes:(family:string,fields:Record<string,unknown>)=>family==='unified'&&fields.url===url&&airkHttpDeclaration(agent,fields,info.connection_id)};
-    let result=agent==='codex'?consolidateToml(source,options):consolidateJson(source,agent==='copilot'?'servers':'mcpServers',options);
-    if(agent==='copilot')result=syncVscodeHttpInput(result,info);
+    const result=agent==='codex'?consolidateToml(source,options):consolidateJson(source,agent==='copilot'?'servers':'mcpServers',options);
     if(Buffer.byteLength(result)>1_048_576)throw Error('Updated configuration would exceed 1 MiB.');return result;
 }
 

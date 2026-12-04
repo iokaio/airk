@@ -22,6 +22,19 @@ test('owned endpoint acceptance requires exact automatic configuration rewrite a
     }
 });
 
+test('a former VS Code credential entry is refused by the endpoint refresh', () => {
+    const before = connection(), after = structuredClone(before);
+    after.endpoint.url = 'http://127.0.0.1:57422/mcp';
+    const id = before.connection_id;
+    const source = JSON.stringify({
+        servers: { airk: { type: 'http', url: before.endpoint.url, headers: {
+            Authorization: 'Bearer ${input:airkToken_' + id + '}',
+        } } },
+        inputs: [{ id: 'airkToken_' + id, type: 'command', command: 'airk.httpCredential', args: { connection_id: id } }],
+    });
+    assert.throws(() => refreshHttpAgentConfig('copilot', source, after, before.endpoint.url), /Unrecognized airk connection/);
+});
+
 test('installed parity normalizes only declared observation fields without discarding future data or uncertainty',()=>{
     const raw={future:{retained:true},error:{code:'uncertain',retryable:false},allocation:{deadline_ms:900,max_bytes:42},observed_unix_ms:1,delivery_observation:{receipt:{result_digest:'aa',scope_identity:'original'}}};
     const later=structuredClone(raw);later.observed_unix_ms=2;later.allocation.deadline_ms=800;later.delivery_observation.receipt.result_digest='bb';

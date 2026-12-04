@@ -147,11 +147,3 @@ export function validateHttpConnection(input:unknown,expected?:HttpSelection):Ht
 }
 
 export function credentialEnvironment(info:HttpConnectionInfo):string{return 'AIRK_MCP_TOKEN_'+info.connection_id.toUpperCase();}
-
-export function vscodeCredentialInputId(info:HttpConnectionInfo):string{return 'airkToken_'+info.connection_id;}
-export function vscodeCredentialInput(info:HttpConnectionInfo):{id:string;type:'command';command:string;args:{connection_id:string}}{
-    validateHttpConnection(info);return vscodeCredentialInputForId(info.connection_id);
-}
-export function vscodeCredentialInputForId(id:string):{id:string;type:'command';command:string;args:{connection_id:string}}{
-    hex(id,32);return {id:'airkToken_'+id,type:'command',command:'airk.httpCredential',args:{connection_id:id}};
-}

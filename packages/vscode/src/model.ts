@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 import type { VectorStatus } from './vectorModel';
-import { HttpConnectionInfo, credentialEnvironment, validateHttpConnection, vscodeCredentialInput, vscodeCredentialInputId } from './serviceHttp';
+import { HttpConnectionInfo, credentialEnvironment, validateHttpConnection } from './serviceHttp';
 
 export interface LaunchSpec { command: string; root: string; dataDir: string; collection: string; name: string;
     /** Protected native enrollment; command remains the interactive CLI image only. */
@@ -144,7 +144,7 @@ export function httpServerFields(client:Client,info:HttpConnectionInfo,helper?:H
     info=validateHttpConnection(info);const environment=credentialEnvironment(info),url=info.endpoint.url;
     if(client==='codex')return helper?{url,http_headers_helper:credentialHelperCommand(helper,info.connection_id),http_headers:{'X-AIRK-Response-Mode':'terse'}}
         :{url,bearer_token_env_var:environment,http_headers:{'X-AIRK-Response-Mode':'terse'}};
-    if(client==='vscode')return {type:'http',url,headers:{Authorization:`Bearer \${input:${vscodeCredentialInputId(info)}}`,'X-AIRK-Response-Mode':'terse'}};
+    if (client === 'vscode') return { type: 'http', url, headers: { 'X-AIRK-Response-Mode': 'terse' } };
     if(client==='claude')return {type:'http',url,headers:{Authorization:`Bearer \${${environment}}`,'X-AIRK-Response-Mode':'terse'},...(helper?{headersHelper:credentialHelperCommand(helper,info.connection_id)}:{})};
     throw new Error(`http_client_compatibility_unverified: ${client}`);
 }
@@ -156,7 +156,7 @@ export function serializeServers(client: Client, entries: readonly ServerEntry[]
         // clients remain compatibility blockers until their real schema is qualified.
         if(client==='codex')return `[mcp_servers.${name}]\n`+Object.entries(fields).filter(([,value])=>typeof value!=='object').map(([key,value])=>`${key} = ${JSON.stringify(value)}\n`).join('')+
             Object.entries(fields).filter(([,value])=>typeof value==='object').map(([key,value])=>`\n[mcp_servers.${name}.${key}]\n`+Object.entries(value as Record<string,unknown>).map(([name,value])=>`${JSON.stringify(name)} = ${JSON.stringify(value)}\n`).join('')).join('');
-        return JSON.stringify({[client==='vscode'?'servers':'mcpServers']:{[name]:fields},...(client==='vscode'?{inputs:[vscodeCredentialInput(info)]}:{})},null,2)+'\n';
+        return JSON.stringify({[client==='vscode'?'servers':'mcpServers']:{[name]:fields}},null,2)+'\n';
     }
     if (client === 'amazon-q' || client === 'windsurf') {
         // Connection details only: these clients' agent/version-specific schemas differ.

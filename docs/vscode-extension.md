@@ -230,36 +230,13 @@ mode header. Each entry reports a typed status. The
 finding classes, the steps and the statuses are listed in
 [agent setup](agent-integration.md#reconnecting-after-a-replacement).
 
-### Protected VS Code credential input
+### VS Code MCP endpoint
 
-Manual/migrated `.vscode/mcp.json` uses a command input reference such as
-`${input:airkToken_<connection-id>}` and a matching `airk.httpCredential` input
-definition. No raw bearer or caller-selected file path is written to the config.
-The installed AIRK extension resolves only a validated connection ID, checks the
-live native grant/expiry/verifier/private-file ownership and the exact matching
-current workspace file, then reads its protected token. Changed/foreign URLs,
-reused inputs, malformed arguments, lost trust or changed file preimages refuse
-resolution. The built-in HTTP provider supplies the same protected credential
-through the API. Recognized manual configuration owns its policy and suppresses
-a duplicate provider definition.
-
-Since U110 this credential path is retired: `/mcp` takes no token, and
-Connect or `airk agents repair` rewrites entries to the URL-only form. Since
-23 November 2026 (local trust plan B) the credential helpers are removed and
-`airk.httpCredential` answers a fixed placeholder for an old entry. The
-rest of this paragraph is historical. This credential path needs no Code environment reload. It requires the AIRK
-extension and a harness that supports command inputs. Portable/forwarded MCP
-harnesses which reject input variables remain unqualified. Since 1.8.22,
-Codex and Claude Code instead get a one-shot credential helper
-(`http_headers_helper` / `headersHelper` running `airk runtime http-credential
-… --format header-json`), so agents started outside VS Code receive their
-token. Without a helper path that is safe to write, Codex falls back to its
-environment reference. New terminals created by this window can receive
-prepared additive CA/credential values. Existing apps, terminals,
-headless processes and remote/container hosts do not inherit them from a saved
-project file. See [agent setup](agent-integration.md) and [templates](../examples/mcp/README.md).
-Credential-bearing terminal environment collections are nonpersistent: Code must
-not cache the bearer values to disk, including after a later CLI repair.
+The extension and native setup use the loopback HTTP endpoint and the
+`X-AIRK-Response-Mode` header. Use **Connect** or
+`airk agents connect --client vscode` to create a current entry. AIRK
+recognizes its older credential entries when inspecting and removing owned
+configurations. See [agent setup](agent-integration.md#legacy-credential-entries).
 
 ### Loopback HTTP
 

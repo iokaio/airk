@@ -20,7 +20,7 @@ import { AdminOpener, type AdminTarget } from './airkctl/features/adminOpener';
 import { ADMIN_PAGES, type AdminPage } from './explorerContracts';
 import { ACTION_LABELS, guidance, type GuidanceAction } from './airkctl/status/guidance';
 import {
-    agentEndpoint, connectAgent, connectionUrl, inputCredential, listAgents, repairAgents,
+    agentEndpoint, connectAgent, connectionUrl, listAgents, repairAgents,
     agentEntries, agentActionErrors, removableAgentEntry, sameAgentEntry, requireEntryRemoval, removeAgentEntries,
     retiredStdioWithoutIndex, sweepWithoutService, type Client, type RemovedEntry,
 } from './airkctl/agents/index';
@@ -404,7 +404,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         manageWorkspaceTrust: () => vscode.commands.executeCommand('workbench.trust.manage'),
         showExtensionOutput: () => extension.output.show(false),
         // Agent connections through `airk agents …`.
-        httpCredential: input => inputCredential(extension.airkctl, input),
         setupAgent: () => extension.connectAgent(),
         reconnectAgents: () => extension.reconnectAgents(),
         manageVscodeMcp: () => extension.manageVscodeMcp(),
