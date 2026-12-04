@@ -580,6 +580,7 @@ intentionally to withhold permission existence and state.
 | `workbench_admission_capacity` | false | No bounded owner, receipt, event-owner or native job capacity for new work. |
 | `workbench_admission_unavailable` | false | Receipt or send fence cannot be established before dispatch. |
 | `workbench_packet_binding_mismatch` | false | Frozen bytes, 1B digest or authorized scope do not match. |
+| `workbench_send_claim_expired` | false | The approved click expired before dispatch. Preview and confirm a new click. |
 | `workbench_history_binding_mismatch` | false | Resume history cannot use the exact approved vendor/adapter binding. |
 | `workbench_edit_mode_unavailable` | false | Effective edit mode or read-only constraint cannot be upheld, or Ask lacks a relay. |
 | `workbench_route_unavailable` | false | The adapter, vendor destination, executable or capability is unavailable or unapproved. |

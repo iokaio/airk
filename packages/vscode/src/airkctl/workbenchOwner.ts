@@ -42,6 +42,7 @@ function refusalMessage(code: string): string {
         case 'workbench_help_read_only_unavailable': return 'The selected client could not verify the Help-only tool policy.';
         case 'workbench_help_api_key_required': return 'Claude Help chat requires an Anthropic API key. API usage may be billed.';
         case 'workbench_help_scope_refused': return 'Help chat requires a fresh read-only turn without project context.';
+        case 'workbench_send_claim_expired': return 'This Send expired before it started. Preview again.';
         case 'workbench_publication_unverified': return 'Could not confirm the selected indexes are current. Try again.';
         case 'workbench_scope_changed': return 'The Workbench scope changed after Preview. Preview again before Send.';
         default: return `Workbench owner refused the request: ${code}`;

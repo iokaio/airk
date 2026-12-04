@@ -97,14 +97,21 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
             );
             let result = match request.method {
                 ControlMethod::WorkbenchRecordsOwner {
-                    request: airk_core::workbench_records::transfer::owner::Request::ProjectDisposition {
-                        project, request, window: Some(window),
-                    },
+                    request:
+                        airk_core::workbench_records::transfer::owner::Request::ProjectDisposition {
+                            project,
+                            request,
+                            window: Some(window),
+                        },
                 } if command == "/review confirm" => {
                     use airk_core::workbench_records::{
-                        DispositionAction, ProjectDispositionOutcome, RecordClass, RecordReference, RetentionMode,
+                        DispositionAction, ProjectDispositionOutcome, RecordClass, RecordReference,
+                        RetentionMode,
                     };
-                    assert!(matches!(*live.lock().unwrap(), Change::Publication | Change::Unobserved));
+                    assert!(matches!(
+                        *live.lock().unwrap(),
+                        Change::Publication | Change::Unobserved
+                    ));
                     assert_eq!(project.to_string(), PROJECT);
                     assert_eq!(request.index_id.to_string(), INDEX);
                     assert_eq!(window.id, Incarnation::from_bytes([2; 16]));
@@ -113,18 +120,34 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
                     let DispositionAction::Save { evidence, .. } = request.request else {
                         panic!("expected Save on the scoped record owner");
                     };
-                    let [item] = evidence.as_slice() else { panic!("expected one citation") };
+                    let [item] = evidence.as_slice() else {
+                        panic!("expected one citation")
+                    };
                     assert_eq!(item.locator.publication.generation, 1);
-                    assert_eq!(item.locator.content_sha256, Some(Sha256Digest::from_bytes([0xcc; 32])));
+                    assert_eq!(
+                        item.locator.content_sha256,
+                        Some(Sha256Digest::from_bytes([0xcc; 32]))
+                    );
                     assert_eq!(item.locator.source_relative_path, "api/relationship.ts");
                     assert_eq!(item.excerpt.as_deref(), Some("ledger.lookup('settlement')"));
                     let result = serde_json::to_value(ProjectDispositionOutcome::Saved {
-                        id: request.id, saved_at_ms: 1, retention: RetentionMode::UntilRemoved.stamp(1).unwrap(),
-                        capture: None, evidence: vec![RecordReference {
-                            id: item.id, class: RecordClass::SelectedEvidence, locator: Some(item.locator.clone()),
-                        }], evidence_omitted: false,
+                        id: request.id,
+                        saved_at_ms: 1,
+                        retention: RetentionMode::UntilRemoved.stamp(1).unwrap(),
+                        capture: None,
+                        evidence: vec![RecordReference {
+                            id: item.id,
+                            class: RecordClass::SelectedEvidence,
+                            locator: Some(item.locator.clone()),
+                        }],
+                        evidence_omitted: false,
                     })?;
-                    write_message(&mut stream, &ControlResponse::WorkbenchRecords { result }, wait).await?;
+                    write_message(
+                        &mut stream,
+                        &ControlResponse::WorkbenchRecords { result },
+                        wait,
+                    )
+                    .await?;
                     continue;
                 }
                 ControlMethod::ToolsCall {
@@ -471,7 +494,11 @@ fn a_retained_fixture_survives_a_publication_change_only_inside_the_original_sco
         assert!(!binding.includes(&source));
     }
     source.project_ids = vec!["prj_99999999999999999999999999999999".parse().unwrap()];
-    assert!(!search::SearchBinding::read(&selected).unwrap().in_scope(&source));
+    assert!(
+        !search::SearchBinding::read(&selected)
+            .unwrap()
+            .in_scope(&source)
+    );
 }
 
 #[tokio::test]
@@ -601,7 +628,11 @@ fn confirmed_send(chat: &mut Chat, cx: &mut Context, head: &Mutex<Change>, chang
             );
             seen.lock().unwrap().push("send");
             Outcome::Refused {
-                code: "fixture_end_of_delivery".into(),
+                code: if matches!(change, Change::Publication) {
+                    airk_core::workbench_admission::SEND_CLAIM_EXPIRED.into()
+                } else {
+                    "fixture_end_of_delivery".into()
+                },
                 retryable: false,
             }
         }
@@ -617,11 +648,16 @@ fn confirmed_send(chat: &mut Chat, cx: &mut Context, head: &Mutex<Change>, chang
         vec![chat.draft.evidence[0].id]
     );
     let preview = Panels::preview(chat);
-    let labels: Vec<_> = preview.side_lines.iter()
+    let labels: Vec<_> = preview
+        .side_lines
+        .iter()
         .filter_map(|line| line.badge.map(|badge| (badge, line.text.as_str())))
         .collect();
     let expected = match change {
-        Change::Unobserved => vec![("May be out of date · Could not verify", "api/relationship.ts")],
+        Change::Unobserved => vec![(
+            "May be out of date · Could not verify",
+            "api/relationship.ts",
+        )],
         Change::Publication => vec![("May be out of date", "api/relationship.ts")],
         _ => vec![],
     };
@@ -655,7 +691,18 @@ fn confirmed_send(chat: &mut Chat, cx: &mut Context, head: &Mutex<Change>, chang
             "SEND {}",
             challenge_text(chat.confirmation.as_ref().unwrap())
         );
-        assert!(chat.line(cx, confirmation, |_| unreachable!()).is_err());
+        let refusal = chat.line(cx, confirmation, |_| unreachable!()).unwrap_err();
+        if matches!(change, Change::Publication) {
+            assert_eq!(refusal.code, "workbench_send_claim_expired");
+            assert_eq!(
+                refusal.message,
+                "This Send expired before it started. Preview again."
+            );
+            let again = chat
+                .line(cx, "/send".into(), |_| unreachable!())
+                .unwrap_err();
+            assert_eq!(again.code, "workbench_preview_required");
+        }
         assert_eq!(
             *exchanges.lock().unwrap(),
             ["preview", "admission", "admission", "send"]
@@ -665,7 +712,8 @@ fn confirmed_send(chat: &mut Chat, cx: &mut Context, head: &Mutex<Change>, chang
 }
 
 #[tokio::test]
-async fn staged_decision_saves_retained_evidence_and_refuses_a_scope_change() -> anyhow::Result<()> {
+async fn staged_decision_saves_retained_evidence_and_refuses_a_scope_change() -> anyhow::Result<()>
+{
     exercise(Change::Publication, "/review confirm").await?;
     exercise(Change::Unobserved, "/review confirm").await?;
     exercise(Change::Scope, "/review confirm").await

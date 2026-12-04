@@ -685,6 +685,8 @@ The authenticated I2 control has two request bodies under
 | `{transfer:{claim,expires_at_ms}}` | Hold one approved claim for the live `hello.owner_id`. Reply `workbench_admission_held` with no claim content. Reject invalid or elapsed deadlines. Renewal cannot extend them. |
 | `{scope_changed:{owner_generation,conversation_id}}` | Revoke every unconsumed claim for that conversation. Send this before a subsequent transfer or Send once the source scope changes. Reply `workbench_admission_revoked`. |
 
+The broker measures the five-second claim lifetime conservatively from dispatch of the claim request. Its final publication observation reserves at least one second for relay. A deadline produces unobserved source warnings on the frozen packet. The broker preserves confirmed scope refusals and checks the current owner again before relay. The owner independently enforces its expiry and clears expired-click records on scope change or close.
+
 The single host actor checks liveness and consumes the held payload on the
 first eligible Send for its conversation and click, even if the packet then
 fails verification. Transfer and click tombstones remain through owner close.
@@ -705,7 +707,8 @@ incarnation after restart.
 | --- | --- |
 | `workbench_owner_unverified` | The native peer, view generation or owner binding fails. |
 | `workbench_owner_expired` | The bound owner lease expires. |
-| `workbench_packet_binding_mismatch` | The claim is absent, consumed, revoked or expired, or the schema, click, scope, packet or qualified evidence differs. |
+| `workbench_packet_binding_mismatch` | The claim is absent, consumed or revoked, or the schema, click, scope, packet or qualified evidence differs. |
+| `workbench_send_claim_expired` | The held claim for this conversation and click expired before dispatch. A new preview and human confirmation are required. |
 | `workbench_route_unavailable` | The verified adapter, destination or executable binding is unavailable. |
 | `workbench_click_conflict` | A repeated click changes its frozen binding. |
 

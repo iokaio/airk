@@ -20,6 +20,7 @@ pub(super) struct Claims {
     pending: BTreeMap<TurnKey, (Instant, WorkbenchAdmissionClaim)>,
     seen_claims: BTreeSet<Incarnation>,
     seen_clicks: BTreeSet<TurnKey>,
+    expired: BTreeSet<TurnKey>,
 }
 
 impl Claims {
@@ -59,21 +60,43 @@ impl Claims {
     }
 
     pub fn take(&mut self, key: TurnKey, now: Instant) -> Option<WorkbenchAdmissionClaim> {
-        self.pending
-            .remove(&key)
-            .and_then(|(expires, claim)| (now < expires).then_some(claim))
+        let (expires, claim) = self.pending.remove(&key)?;
+        if now < expires {
+            return Some(claim);
+        }
+        self.expired.insert(key);
+        None
+    }
+
+    pub fn was_expired(&self, key: TurnKey) -> bool {
+        self.expired.contains(&key)
+    }
+
+    #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+    pub(super) fn deadline_for_trace(&self, key: TurnKey) -> Option<Instant> {
+        self.pending.get(&key).map(|(deadline, _)| *deadline)
     }
 
     pub fn expire(&mut self, now: Instant) {
-        self.pending.retain(|_, (expires, _)| now < *expires);
+        self.pending.retain(|key, (expires, _)| {
+            if now < *expires {
+                return true;
+            }
+            #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+            super::i4_observation::claim_expired(*key);
+            self.expired.insert(*key);
+            false
+        });
     }
 
     pub fn scope_changed(&mut self, conversation: Incarnation) {
         self.pending.retain(|(bound, _), _| *bound != conversation);
+        self.expired.retain(|(bound, _)| *bound != conversation);
     }
 
     pub fn close(&mut self) {
         self.pending.clear();
+        self.expired.clear();
     }
 }
 

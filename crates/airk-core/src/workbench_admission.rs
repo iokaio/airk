@@ -11,6 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const MAX_CLAIM_TTL_MS: u64 = 5_000;
+pub const SEND_CLAIM_EXPIRED: &str = "workbench_send_claim_expired";
 pub const PUBLICATION_UNVERIFIED: &str = "workbench_publication_unverified";
 pub const WORKBENCH_SCOPE_CHANGED: &str = "workbench_scope_changed";
 

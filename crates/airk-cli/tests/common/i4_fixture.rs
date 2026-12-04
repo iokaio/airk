@@ -257,6 +257,10 @@ pub(crate) struct I4Service {
 }
 
 impl I4Service {
+    pub fn process_id(&self) -> u32 {
+        self.child.id()
+    }
+
     pub fn installation(&self) -> &I4Fixture {
         self.fixture.as_ref().expect("live I4 fixture")
     }

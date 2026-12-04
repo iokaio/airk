@@ -321,10 +321,11 @@ impl Service for FakeService {
         Ok(*self.instance.lock().unwrap())
     }
 
-    fn request(
+    fn request_until(
         &self,
         method: ControlMethod,
         expected: Incarnation,
+        _deadline: Option<std::time::Instant>,
     ) -> Result<ControlResponse, ErrorLine> {
         if let ControlMethod::Events { .. } = method {
             let namespace: Incarnation = "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c".parse().unwrap();
@@ -1188,10 +1189,11 @@ impl Service for ScopeRaceService {
         Ok(E1.parse().unwrap())
     }
 
-    fn request(
+    fn request_until(
         &self,
         method: ControlMethod,
         expected: Incarnation,
+        _deadline: Option<std::time::Instant>,
     ) -> Result<ControlResponse, ErrorLine> {
         assert_eq!(expected.to_string(), E1);
         let reply = match method {

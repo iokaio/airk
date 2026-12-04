@@ -128,6 +128,11 @@ pub fn bind_i4_console_fixture_vendor() -> anyhow::Result<()> {
         .map_err(|_| anyhow::anyhow!("fixture already bound"))
 }
 
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+pub(super) fn i4_console_root() -> Option<&'static Path> {
+    CONSOLE_FIXTURE.get()?.0.parent()?.parent()
+}
+
 #[cfg(windows)]
 pub(super) fn configured_executable(id: &str) -> Option<PathBuf> {
     #[cfg(all(debug_assertions, feature = "test-support"))]

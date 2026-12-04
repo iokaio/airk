@@ -187,6 +187,14 @@ pub(crate) trait Service: Send + Sync {
         &self,
         method: ControlMethod,
         expected: Incarnation,
+    ) -> Result<ControlResponse, ErrorLine> {
+        self.request_until(method, expected, None)
+    }
+    fn request_until(
+        &self,
+        method: ControlMethod,
+        expected: Incarnation,
+        deadline: Option<std::time::Instant>,
     ) -> Result<ControlResponse, ErrorLine>;
 }
 
@@ -461,12 +469,19 @@ impl Service for Pipe {
             other => Err(crate::service::refusal(&other)),
         }
     }
-    fn request(
+    fn request_until(
         &self,
         method: ControlMethod,
         expected: Incarnation,
+        deadline: Option<std::time::Instant>,
     ) -> Result<ControlResponse, ErrorLine> {
-        crate::service::request_fenced(&self.root, method, &self.version, Some(expected))
+        crate::service::request_fenced_until(
+            &self.root,
+            method,
+            &self.version,
+            Some(expected),
+            deadline,
+        )
     }
 }
 

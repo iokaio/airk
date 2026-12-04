@@ -139,6 +139,23 @@ test('an older session without the broker capability receives no Workbench frame
     f.client.close(); f.session.dispose();
 });
 
+test('an expired native Send asks for another preview and consumes its old click', async () => {
+    const f = factory(request => 'send' in request
+        ? { status: 'refused', code: 'workbench_send_claim_expired', retryable: false }
+        : hostHandler(request));
+    try {
+        const preview = nativePreview(await f.client.prepare(draft, '9'.repeat(32)));
+        await assert.rejects(f.client.send(preview, client, false), error =>
+            error instanceof WorkbenchOwnerError && error.code === 'workbench_send_claim_expired'
+            && error.message === 'This Send expired before it started. Preview again.');
+        await assert.rejects(f.client.send(preview, client, false), /already consumed/);
+        assert.equal(f.children[0].requests.filter(request => 'send' in request).length, 1);
+    } finally {
+        f.client.close();
+        f.session.dispose();
+    }
+});
+
 test('prepared packets are claimed once and binding changes never reach the native Send', async () => {
     const f = factory();
     const prepared = nativePreview(await f.client.prepare(draft, '9'.repeat(32)));

@@ -26,6 +26,8 @@ mod claude;
 #[cfg(windows)]
 mod client_folders;
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+mod i4_observation;
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
 pub use claude::bind_i4_console_fixture_vendor;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod codex;
@@ -58,6 +60,9 @@ pub(crate) fn owner_refusal_message(code: &str) -> &str {
             "Could not confirm the selected indexes are current. Try again."
         }
         broker::PROTOCOL => "The Workbench owner sent an invalid or uncorrelated reply.",
+        airk_core::workbench_admission::SEND_CLAIM_EXPIRED => {
+            "This Send expired before it started. Preview again."
+        }
         broker::BUSY => "The Workbench service is busy. Try again.",
         broker::CAPACITY => "The Workbench owner reached its admission limit.",
         codex::IMPORT_TIMEOUT => codex::IMPORT_MESSAGE,

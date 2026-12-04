@@ -82,8 +82,8 @@ fn window_publication_observation_distinguishes_transient_errors_and_confirmed_a
             Ok(airk_core::combined_reads::PublicationObservation::Unpublished),
         ),
     ] {
-        let reply = std::cell::RefCell::new(Some(reply));
-        let request = |_| Ok(reply.borrow_mut().take().unwrap());
+        let reply = serde_json::to_value(reply).unwrap();
+        let request = |_, _| Ok(serde_json::from_value(reply.clone()).unwrap());
         let authority = WindowAuthority {
             instance: id(8),
             window_id: id(9),
@@ -94,10 +94,12 @@ fn window_publication_observation_distinguishes_transient_errors_and_confirmed_a
             root: None,
             request: Some(&request),
         };
-        let actual = authority
-            .publications(&scope)
-            .map(|binding| binding.publication_vector.members[0].state);
-        assert_eq!(actual, expected);
+        for deadline in [None, Some(Instant::now() + Duration::from_secs(1))] {
+            let actual = authority
+                .publications_until(&scope, deadline)
+                .map(|binding| binding.publication_vector.members[0].state);
+            assert_eq!(actual, expected);
+        }
     }
 }
 
@@ -122,8 +124,16 @@ fn frozen(grant: &GrantedScope) -> Box<TurnRequest> {
 
 #[test]
 fn prepared_is_staged_then_authorized_with_the_native_window_before_send() {
-    check_recording_attempt(WorkbenchOwnerKind::VscodePanel, None, false);
-    check_recording_attempt(WorkbenchOwnerKind::TerminalConsole, None, false);
+    check_recording_attempt(
+        WorkbenchOwnerKind::VscodePanel,
+        None,
+        PostClaimRead::Current,
+    );
+    check_recording_attempt(
+        WorkbenchOwnerKind::TerminalConsole,
+        None,
+        PostClaimRead::Current,
+    );
 }
 
 #[test]
@@ -131,12 +141,12 @@ fn recording_scope_refusal_is_typed_and_does_not_cancel_or_replay_send() {
     check_recording_attempt(
         WorkbenchOwnerKind::VscodePanel,
         Some(wire::Code::RecordingScopeStale),
-        false,
+        PostClaimRead::Current,
     );
     check_recording_attempt(
         WorkbenchOwnerKind::TerminalConsole,
         Some(wire::Code::RecordingScopeStale),
-        false,
+        PostClaimRead::Current,
     );
 }
 
@@ -169,13 +179,29 @@ fn unverified_editor_fixture_refuses_recording_before_discovery() {
 
 #[test]
 fn a_failed_observation_after_claim_admits_the_frozen_packet_with_a_warning() {
-    check_recording_attempt(WorkbenchOwnerKind::VscodePanel, None, true);
+    check_recording_attempt(WorkbenchOwnerKind::VscodePanel, None, PostClaimRead::Failed);
+}
+
+#[test]
+fn late_publication_reply_uses_unobserved_warnings_and_relays_before_the_claim_expires() {
+    check_recording_attempt(
+        WorkbenchOwnerKind::TerminalConsole,
+        None,
+        PostClaimRead::Late,
+    );
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PostClaimRead {
+    Current,
+    Failed,
+    Late,
 }
 
 fn check_recording_attempt(
     owner: WorkbenchOwnerKind,
     expected_refusal: Option<wire::Code>,
-    unobserved_after_claim: bool,
+    read: PostClaimRead,
 ) {
     let (grant, scope) = scope();
     let packet = frozen(&grant);
@@ -189,13 +215,23 @@ fn check_recording_attempt(
         }
     }});
     let observation = std::cell::Cell::new(0);
-    let request = |method| {
+    let started = Instant::now();
+    let clock = std::cell::Cell::new(started);
+    let request = |method, cutoff: Option<Instant>| {
         assert!(
             matches!(method, ControlMethod::ToolsCall { tool, .. } if tool == "airk_list_files")
         );
         let count = observation.get() + 1;
         observation.set(count);
-        if unobserved_after_claim && count == 2 {
+        if count == 1 {
+            assert!(cutoff.is_none());
+        } else if read == PostClaimRead::Late {
+            let cutoff = cutoff.expect("Send has a bounded observation");
+            assert_eq!(cutoff.duration_since(started), Duration::from_secs(4));
+            // The service finished, but the reply arrived after the advisory cutoff.
+            clock.set(cutoff + Duration::from_millis(1));
+        }
+        if read == PostClaimRead::Failed && count == 2 {
             return Ok(ControlResponse::ToolCallFailed {
                 message: "fixture read deadline".into(),
             });
@@ -244,7 +280,7 @@ fn check_recording_attempt(
                     assert_eq!(send.click_id, id(13));
                     assert_eq!(send.packet.get(), serialized_packet);
                     order.lock().unwrap().push("send");
-                    if !unobserved_after_claim {
+                    if read == PostClaimRead::Current {
                         return Ok(refused("fixture_vendor_unavailable"));
                     }
                     let turn = serde_json::from_value(serde_json::json!({
@@ -294,7 +330,9 @@ fn check_recording_attempt(
         }))
     };
     assert!(matches!(
-        broker.request(&authority, owner, prepared(), || true),
+        broker
+            .process(&authority, owner, prepared(), &|| true, &|| clock.get())
+            .unwrap(),
         Outcome::WorkbenchAdmissionHeld {}
     ));
     assert_eq!(broker.take_recording_refusal(), expected_refusal);
@@ -311,8 +349,11 @@ fn check_recording_attempt(
             allow_subagents: false,
         }))
     };
-    let sent = broker.request(&authority, owner, send(), || true);
-    if unobserved_after_claim {
+    let sent = broker
+        .process(&authority, owner, send(), &|| true, &|| clock.get())
+        .unwrap_or_else(refused);
+    assert!(clock.get() < started + Duration::from_secs(5));
+    if read != PostClaimRead::Current {
         let Outcome::Turn { turn } = sent else {
             panic!("expected dispatch of the frozen packet")
         };

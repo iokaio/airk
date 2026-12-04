@@ -332,7 +332,14 @@ fn serve(
                     continue;
                 }
                 let id = frame.id;
+                #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+                let observation =
+                    super::i4_observation::OwnerFrame::capture(&frame, &host.claims, now);
                 if let Some(value) = host.request(frame, now) {
+                    #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+                    if let Some(observation) = observation {
+                        observation.finish(&value, &host.claims);
+                    }
                     disconnected = replies.try_send(reply(id, value)).is_err();
                 }
             }
@@ -1336,6 +1343,9 @@ impl<'a> Host<'a> {
         let key = (input.conversation_id, input.click_id);
         let claim = self.claims.take(key, now);
         let submitted = submitted.ok_or(mismatch)?;
+        if claim.is_none() && self.claims.was_expired(key) {
+            return Err(airk_core::workbench_admission::SEND_CLAIM_EXPIRED);
+        }
         let help = help_chat::selected(submitted.skill());
         let mut native = if let Some(claim) = claim {
             let binding = claim.binding;

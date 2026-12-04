@@ -500,6 +500,7 @@ const REFUSALS: &[&str] = &[
     "workbench_admission_capacity",
     "workbench_admission_unavailable",
     "workbench_packet_binding_mismatch",
+    airk_core::workbench_admission::SEND_CLAIM_EXPIRED,
     "workbench_history_binding_mismatch",
     "workbench_edit_mode_unavailable",
     "workbench_route_unavailable",

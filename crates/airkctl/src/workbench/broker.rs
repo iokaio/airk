@@ -47,6 +47,12 @@ pub use terminal::TerminalWorkbenchOwner;
 const DEADLINE: Duration = Duration::from_secs(4);
 // Observation and reap allowance around the host's 10 s + 30 s delivery.
 const FEEDBACK_REPLY_BUDGET: Duration = Duration::from_secs(50);
+const SEND_RELAY_MARGIN: Duration = Duration::from_secs(1);
+
+fn claim_observation_cutoff(held_since: Instant) -> Instant {
+    let ttl = Duration::from_millis(airk_core::workbench_admission::MAX_CLAIM_TTL_MS);
+    held_since + (ttl - SEND_RELAY_MARGIN).min(DEADLINE)
+}
 const MAX_CLICKS: usize = 64;
 const MAX_PENDING_REPLIES: usize = 64;
 pub(crate) const CAPACITY: &str = "workbench_admission_capacity";
@@ -55,8 +61,8 @@ const LOST: &str = "workbench_owner_closed";
 pub(crate) const PROTOCOL: &str = "workbench_protocol_mismatch";
 pub(crate) const BUSY: &str = "workbench_owner_busy";
 type Key = (Incarnation, Incarnation);
-type WindowRequest<'a> =
-    dyn Fn(ControlMethod) -> Result<ControlResponse, crate::contract::ErrorLine> + 'a;
+type WindowRequest<'a> = dyn Fn(ControlMethod, Option<Instant>) -> Result<ControlResponse, crate::contract::ErrorLine>
+    + 'a;
 
 pub(crate) struct WindowAuthority<'a> {
     pub instance: Incarnation,
@@ -74,6 +80,19 @@ impl WindowAuthority<'_> {
         &self,
         scope: &SelectedScopeObservation,
     ) -> Result<WorkbenchPublicationBinding, &'static str> {
+        self.publications_until(scope, None)
+    }
+
+    fn publications_until(
+        &self,
+        scope: &SelectedScopeObservation,
+        cutoff: Option<Instant>,
+    ) -> Result<WorkbenchPublicationBinding, &'static str> {
+        if cutoff.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Err(PUBLICATION_UNVERIFIED);
+        }
+        #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+        let _observation = super::i4_observation::PublicationRead::start();
         let method = ControlMethod::ToolsCall {
             tool: "airk_list_files".into(),
             arguments: WorkbenchPublicationBinding::observation_arguments(scope),
@@ -86,15 +105,20 @@ impl WindowAuthority<'_> {
             read_attempt: None,
         };
         let response = match self.request {
-            Some(request) => request(method),
-            None => crate::service::request_fenced(
+            Some(request) => request(method, cutoff),
+            None => crate::service::request_fenced_until(
                 self.root.ok_or(WORKBENCH_SCOPE_CHANGED)?,
                 method,
                 env!("CARGO_PKG_VERSION"),
                 Some(self.instance),
+                cutoff,
             ),
         }
-        .map_err(|_| PUBLICATION_UNVERIFIED)?;
+        .map_err(|error| match error.code.as_str() {
+            "service_rebind_required" | "service_instance_changed" => WORKBENCH_SCOPE_CHANGED,
+            "service_channel_disconnected" => "service_channel_disconnected",
+            _ => PUBLICATION_UNVERIFIED,
+        })?;
         match response {
             ControlResponse::ToolResult { result } => {
                 WorkbenchPublicationBinding::from_snapshot_read(&result)
@@ -103,6 +127,7 @@ impl WindowAuthority<'_> {
                 if matches!(
                     code.as_str(),
                     "catalog_revision_changed"
+                        | "service_instance_changed"
                         | "scoped_read_unavailable"
                         | "scope_refused"
                         | "window_unknown"
@@ -124,7 +149,7 @@ pub(crate) struct Broker {
     epoch: Option<u64>,
     generation: u64,
     prepared: BTreeMap<Incarnation, Preview>,
-    held: BTreeMap<Key, Preview>,
+    held: BTreeMap<Key, (Preview, Instant)>,
     spent: BTreeSet<Key>,
     recording_refusal: Option<wire::Code>,
     #[cfg(all(test, windows))]
@@ -168,7 +193,7 @@ impl Broker {
         current: impl Fn() -> bool,
     ) -> Outcome {
         self.recording_refusal = None;
-        let result = self.process(authority, kind, request, &current);
+        let result = self.process(authority, kind, request, &current, &Instant::now);
         result.unwrap_or_else(refused)
     }
 
@@ -234,6 +259,7 @@ impl Broker {
         kind: WorkbenchOwnerKind,
         request: Request,
         current: &impl Fn() -> bool,
+        now: &impl Fn() -> Instant,
     ) -> Result<Outcome, &'static str> {
         if !current() {
             return Err(LOST);
@@ -373,6 +399,8 @@ impl Broker {
                         }
                     };
                     let deadline = Instant::now() + DEADLINE;
+                    // The owner may start its claim clock before the Held reply reaches us.
+                    let held_since = now();
                     let held = self.relay(
                         Request::WorkbenchAdmissionClaim(Box::new(
                             WorkbenchAdmissionControl::Prepared {
@@ -397,7 +425,8 @@ impl Broker {
                             self.close();
                             return Err(LOST);
                         }
-                        self.held.insert(key, Preview { packet, binding });
+                        self.held
+                            .insert(key, (Preview { packet, binding }, held_since));
                     }
                     Ok(held)
                 }
@@ -412,7 +441,7 @@ impl Broker {
             },
             Request::Send(request) => {
                 let key = (request.conversation_id, request.click_id);
-                let expected = self.held.remove(&key).ok_or(MISMATCH)?;
+                let (expected, held_since) = self.held.remove(&key).ok_or(MISMATCH)?;
                 let packet: TurnRequest =
                     serde_json::from_str(request.packet.get()).map_err(|_| MISMATCH)?;
                 if Packet::from(&packet) != expected.packet
@@ -424,17 +453,28 @@ impl Broker {
                     self.revoke(key.0, deadline)?;
                     return Err(MISMATCH);
                 }
-                let observed = authority.publications(&expected.binding.scope);
-                let warnings = match observed
-                    .or_else(|code| {
-                        if code == PUBLICATION_UNVERIFIED {
-                            Ok(expected.binding.unobserved())
-                        } else {
-                            Err(code)
-                        }
-                    })
-                    .and_then(|fresh| expected.binding.snapshot_warnings(&fresh))
-                {
+                let cutoff = claim_observation_cutoff(held_since);
+                let observed = if now() >= cutoff {
+                    Err(PUBLICATION_UNVERIFIED)
+                } else {
+                    authority
+                        .publications_until(&expected.binding.scope, Some(cutoff))
+                        .and_then(|binding| expected.binding.snapshot_warnings(&binding))
+                        .and_then(|warnings| {
+                            (now() < cutoff)
+                                .then_some(warnings)
+                                .ok_or(PUBLICATION_UNVERIFIED)
+                        })
+                };
+                let warnings = match observed.or_else(|code| {
+                    if code == PUBLICATION_UNVERIFIED {
+                        expected
+                            .binding
+                            .snapshot_warnings(&expected.binding.unobserved())
+                    } else {
+                        Err(code)
+                    }
+                }) {
                     Ok(warnings) => warnings,
                     Err(code) => {
                         self.revoke(key.0, Instant::now() + DEADLINE)?;

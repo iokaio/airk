@@ -63,10 +63,11 @@ impl Service for QueuedService {
     fn instance(&self) -> Result<Incarnation, ErrorLine> {
         Ok(E1.parse().unwrap())
     }
-    fn request(
+    fn request_until(
         &self,
         method: ControlMethod,
         expected: Incarnation,
+        _deadline: Option<std::time::Instant>,
     ) -> Result<ControlResponse, ErrorLine> {
         Ok(match method {
             ControlMethod::WindowOpen { .. } => {

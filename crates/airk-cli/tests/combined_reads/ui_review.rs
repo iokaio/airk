@@ -66,6 +66,16 @@ fn review_fixture() -> Result<(I4Fixture, Fixture)> {
 
 #[tokio::test]
 async fn console_refuses_stale_passages_after_live_publication_and_catalog_changes() -> Result<()> {
+    exercise_console_revision(false).await
+}
+
+#[tokio::test]
+#[ignore = "diagnoses Send with a delayed publication read in a private Windows I4 install"]
+async fn console_send_after_delayed_post_claim_observation() -> Result<()> {
+    exercise_console_revision(true).await
+}
+
+async fn exercise_console_revision(delay_post_claim_read: bool) -> Result<()> {
     use airk_cli::service_runtime::request;
     use airk_core::{
         catalog_management::{CatalogOperation, CatalogRequest},
@@ -75,7 +85,8 @@ async fn console_refuses_stale_passages_after_live_publication_and_catalog_chang
     let service = install.start()?;
     let installed = service.installation();
     let source = Path::new(&fixture.registrations[2].root);
-    let exchange = fixture.owner.path().join("passage-observations");
+    // Shutdown removes a successful I4 installation. A failed run keeps its complete transcript.
+    let exchange = installed.root.join("passage-observations");
     fs::create_dir(&exchange)?;
     let mut command = Command::new("python");
     command
@@ -89,6 +100,13 @@ async fn console_refuses_stale_passages_after_live_publication_and_catalog_chang
         .arg(&installed.control)
         .arg(source)
         .arg(&exchange);
+    command.env_remove("AIRK_TEST_UI_DELAY_POST_CLAIM_READ");
+    if delay_post_claim_read {
+        command.env(
+            "AIRK_TEST_UI_DELAY_POST_CLAIM_READ",
+            service.process_id().to_string(),
+        );
+    }
     let mut terminal = OwnedProcess::start_with_process_limit(command, 8)?;
     async fn ready(terminal: &mut OwnedProcess, exchange: &Path, stage: &str) -> Result<()> {
         let deadline = Instant::now() + Duration::from_secs(45);
@@ -121,7 +139,10 @@ async fn console_refuses_stale_passages_after_live_publication_and_catalog_chang
         matches!(owner_drops.as_slice(), [row] if row.count == 1 && row.job.is_none() && row.project.is_none()),
         "expected one content-free owner disconnect diagnostic"
     );
-    fs::write(exchange.join("reconnected.done"), b"owner disconnect checked")?;
+    fs::write(
+        exchange.join("reconnected.done"),
+        b"owner disconnect checked",
+    )?;
     ready(&mut terminal, &exchange, "publication").await?;
     let project = fixture.registrations[2].binding;
     let response = request(
@@ -206,6 +227,18 @@ async fn console_refuses_stale_passages_after_live_publication_and_catalog_chang
         "unexpected stale window refusal: {scope_refusal}"
     );
     eprintln!("Console refused the superseded window using {scope_refusal}");
+    for entry in fs::read_dir(&exchange)? {
+        let entry = entry?;
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("admission-")
+        {
+            for line in fs::read_to_string(entry.path())?.lines() {
+                eprintln!("I4 admission {line}");
+            }
+        }
+    }
     service.shutdown()?;
     Ok(())
 }

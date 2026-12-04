@@ -29,6 +29,7 @@ const message = (error: unknown, fallback: string) => error instanceof Error ? e
 
 function workbenchRefusal(code: string): string {
   switch (code) {
+    case 'workbench_send_claim_expired': return 'This Send expired before it started. Preview again.';
     case 'workbench_publication_unverified': return 'Could not confirm the selected indexes are current. Try again.';
     case 'workbench_scope_changed': return 'The Workbench scope changed after Preview. Preview again before Send.';
     case 'workbench_codex_import_timeout': return 'Codex is waiting for its local session import. Wait for it to finish before sending again.';

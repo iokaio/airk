@@ -242,7 +242,7 @@ impl Shared {
             generation: snapshot.scope_generation,
             scope: scope.as_ref(),
             root: self.explicit_root.as_deref(),
-            request: Some(&|method| service.request(method, instance)),
+            request: Some(&|method, deadline| service.request_until(method, instance, deadline)),
         };
         let outcome = broker.request(
             &authority,

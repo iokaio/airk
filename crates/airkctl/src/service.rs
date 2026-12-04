@@ -26,6 +26,16 @@ pub fn request_fenced(
     version: &str,
     expected_instance: Option<airk_core::identity::Incarnation>,
 ) -> Result<ControlResponse, ErrorLine> {
+    request_fenced_until(runtime_dir, method, version, expected_instance, None)
+}
+
+pub(crate) fn request_fenced_until(
+    runtime_dir: &Path,
+    method: ControlMethod,
+    version: &str,
+    expected_instance: Option<airk_core::identity::Incarnation>,
+    deadline: Option<std::time::Instant>,
+) -> Result<ControlResponse, ErrorLine> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -38,12 +48,24 @@ pub fn request_fenced(
             )
         })?;
     runtime
-        .block_on(airk_ipc::control::request_once(
-            runtime_dir,
-            method,
-            version,
-            expected_instance,
-        ))
+        .block_on(async {
+            match deadline {
+                Some(until) => {
+                    airk_ipc::control::request_once_before(
+                        runtime_dir,
+                        method,
+                        version,
+                        expected_instance,
+                        until.into(),
+                    )
+                    .await
+                }
+                None => {
+                    airk_ipc::control::request_once(runtime_dir, method, version, expected_instance)
+                        .await
+                }
+            }
+        })
         .map_err(|error| {
             if error
                 .chain()

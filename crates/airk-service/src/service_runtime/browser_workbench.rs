@@ -1357,6 +1357,9 @@ fn refused(outcome: &WorkbenchOwnerOutcome) -> Rejected {
     match outcome {
         WorkbenchOwnerOutcome::Refused { code, .. } => match code.as_str() {
             "workbench_packet_binding_mismatch" => SHIFTED,
+            airk_core::workbench_admission::SEND_CLAIM_EXPIRED => {
+                airk_core::workbench_admission::SEND_CLAIM_EXPIRED
+            }
             WORKBENCH_SCOPE_CHANGED => WORKBENCH_SCOPE_CHANGED,
             PUBLICATION_UNVERIFIED => PUBLICATION_UNVERIFIED,
             "workbench_route_unavailable" => "workbench_route_unavailable",

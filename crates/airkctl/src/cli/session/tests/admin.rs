@@ -59,10 +59,11 @@ impl Service for BridgeService {
     fn instance(&self) -> Result<Incarnation, ErrorLine> {
         Ok(E1.parse().unwrap())
     }
-    fn request(
+    fn request_until(
         &self,
         method: ControlMethod,
         expected: Incarnation,
+        _deadline: Option<std::time::Instant>,
     ) -> Result<ControlResponse, ErrorLine> {
         assert_eq!(expected, E1.parse().unwrap());
         Ok(match method {

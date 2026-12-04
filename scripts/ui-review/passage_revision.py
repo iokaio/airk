@@ -146,8 +146,23 @@ def exercise(client, control, source, rendezvous):
         assert [source["status"] for source in warning["sources"]] == ["changed"]
         assert not any(row.get("status") == "turn" and row["turn"]["receipt"]["packet_id"] == second["packet_id"]
                        for row in documents()), "A warning dispatched the snapshot"
-        run(confirm_line(), None)
+        consent = confirm_line()
+        service_pid = os.environ.get("AIRK_TEST_UI_DELAY_POST_CLAIM_READ")
+        if service_pid:
+            from concurrent.futures import ThreadPoolExecutor
+            from console_claim_observation import hold_observation
+
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                witness = executor.submit(hold_observation, child, client, rendezvous, int(service_pid))
+                run(consent, None)
+                witness.result(timeout=20)
+        else:
+            run(consent, None)
         sent = await_settlement(second["packet_id"])
+        if service_pid:
+            dispatched = next(row["turn"] for row in documents() if row.get("status") == "turn"
+                              and row["turn"]["receipt"]["packet_id"] == second["packet_id"])
+            assert [w["status"] for w in dispatched["snapshot_warnings"]] == ["could_not_verify"]
         assert sent["receipt"]["packet_sha256"] == second["packet_sha256"]
         assert wire.read_bytes() == second["attachment_utf8"].encode("utf-8")
         run("/preview", None)
@@ -172,7 +187,14 @@ def exercise(client, control, source, rendezvous):
         attached = await_receipt(lambda rows: ready(rows[before_add:]), "The returned passage was not added")
         assert json.loads(attached["attachment_utf8"])["items"] == [recorded, recorded]
         # Fresh Search may replace these retained rows only with a new native reply.
-        refreshed = run("/search", "Indexed passages")
+        before_search = len(documents())
+        run("/search", None)
+        await_receipt(
+            lambda rows: next((row for row in rows[before_search:] if not row.get("isError", True)
+                               and row.get("structuredContent", {}).get("ranking")), None),
+            "Expected the completed fresh Search before changing the catalog",
+        )
+        refreshed = wait_for(child, 120, "Indexed passages", empty_composer=True)
         if "Query: settlement" not in refreshed:
             raise ValueError("The original query was not retained across publication invalidation")
         observe(child, rendezvous, "scope")

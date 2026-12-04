@@ -2657,6 +2657,62 @@ fn native_admission_warns_about_a_changed_member_before_dispatch() {
 }
 
 #[test]
+fn confirmed_snapshot_with_the_same_packet_depends_on_the_remaining_claim_time() {
+    let root = tempfile::tempdir().unwrap();
+    for (delay_ms, expected) in [
+        (0, "fixture_reached_launch"),
+        (
+            MAX_CLAIM_TTL_MS + 1,
+            airk_core::workbench_admission::SEND_CLAIM_EXPIRED,
+        ),
+    ] {
+        let missing_claim = std::cell::Cell::new(false);
+        let admission = |key| {
+            missing_claim.set(true);
+            pending_packet_owner(key)
+        };
+        let mut host = Host::new(OwnerKind::VscodePanel, &admission).unwrap();
+        host.permission_reader = fixture_permission;
+        host.preview_adapter = PreviewAdapter {
+            binding: fixture_preview_binding,
+            launch: |_| Err("fixture_reached_launch"),
+        };
+        hello(&mut host, "vscode_panel");
+        let draft = composed_draft(root.path());
+        let preview = request(&mut host, 9, draft.clone()).unwrap();
+        let packet = &preview["result"]["outcome"]["request"];
+        let mut claim = prepared_claim(&preview, &draft["prepare_turn"]["captured_scope"]);
+        let prepared = &mut claim["workbench_admission_claim"]["prepared"];
+        let member = &mut prepared["current_binding"]["publication_vector"]["members"][0];
+        member["state"] = json!("unpublished");
+        member.as_object_mut().unwrap().remove("publication");
+        assert_eq!(
+            request(&mut host, 10, claim.clone()).unwrap()["sources"][0]["status"],
+            "changed"
+        );
+        claim["workbench_admission_claim"]["prepared"]["send_anyway"] = json!(true);
+        let held_at = Instant::now();
+        assert_eq!(
+            request_at(&mut host, 11, claim, held_at).unwrap()["status"],
+            "workbench_admission_held"
+        );
+        let send_at = held_at + Duration::from_millis(delay_ms);
+        host.tick(send_at);
+        let mut send = start_body(2);
+        send["send"]["packet"] = packet.clone();
+        assert_eq!(
+            request_at(&mut host, 12, send, send_at).unwrap()["code"],
+            expected
+        );
+        assert!(
+            !missing_claim.get(),
+            "An expired click must never fall through to native admission"
+        );
+        assert!(host.turns.is_empty());
+    }
+}
+
+#[test]
 fn refused_refresh_invalidates_the_prior_ready_preview() {
     let root = tempfile::tempdir().unwrap();
     let mut host = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();
