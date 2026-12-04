@@ -101,7 +101,7 @@ fn pending_packet_owner(_: TurnKey) -> Result<Prepared, Refusal> {
 }
 
 fn refusal(code: Refusal) -> Value {
-    json!({"status":"refused","code":code,"retryable":code == airk_core::workbench_admission::PUBLICATION_UNVERIFIED})
+    json!({"status":"refused","code":code,"retryable":false})
 }
 
 fn reply(id: Incarnation, outcome: Value) -> Value {

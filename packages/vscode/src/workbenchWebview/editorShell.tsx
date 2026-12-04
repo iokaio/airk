@@ -236,6 +236,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
   const bytes=c.preview?.request ? measured.encode(c.preview.request.attachment_utf8).length.toLocaleString()+' bytes'
     : included.reduce((sum,row)=>sum+measured.encode(evidenceText(row.evidence)).length,0).toLocaleString()+' source bytes';
   const turn=c.turn, receipt=turn?.receipt, sent=c.submission?.preview;
+  const admissionWarnings=c.admissionWarnings ?? turn?.snapshot_warnings;
   const live=!!turn && !!project && receipt?.read_scope_id===project.binding;
   const sentAgent=c.submission?.client ? agentDisplayName(c.submission.client.id):agentName;
   const readyReply=live && turn.phase==='terminal' && turn.terminal_kind==='completed' && !c.transcript?.gap && c.transcript?.text;
@@ -286,8 +287,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     }}/>,notice:<><Controls ids="notice feedback" />
       {c.previewError && <p role="alert">{c.previewError}</p>}
       {!!c.preview?.snapshotWarnings?.length && <p role="status">{snapshotWarningText(c.preview.snapshotWarnings, indexName)}</p>}
-      {live && !!c.admissionWarnings?.length && <p role="status">{snapshotWarningText(c.admissionWarnings, indexName)}</p>}
-      {!!c.turn?.snapshot_warnings?.length && <p role="status">{snapshotWarningText(c.turn.snapshot_warnings, indexName)}</p>}
+      {live && !!admissionWarnings?.length && <p role="status">{snapshotWarningText(admissionWarnings, indexName)}</p>}
       {c.preview?.blocked && <div role="alert">Send blocked · {c.preview.blocked.reason.replaceAll('_',' ')}
         {c.preview.blocked.requiredBytes!==undefined && <p>{c.preview.blocked.requiredBytes} bytes required · {c.preview.blocked.budget??'unknown'} byte budget</p>}
         {!!c.preview.blocked.pinIds.length && <p>Pinned items · {c.preview.blocked.pinIds.join(', ')}</p>}

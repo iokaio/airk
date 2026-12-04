@@ -179,6 +179,47 @@ async fn compare(f: &Fixture) -> Result<()> {
             .contains("workbench_disposition_out_of_scope"),
         "{outcome:#}"
     );
+    assert_eq!(
+        editor.call(json!({"scope_select":{"selection":input["selection"]}}))?["status"],
+        "scope"
+    );
+    let mut wrong_hash = evidence[0].clone();
+    wrong_hash["locator"]["content_sha256"] = json!("ab".repeat(32));
+    let mut sensitive_excerpt = evidence[0].clone();
+    sensitive_excerpt["excerpt"] = json!("password = a-test-sentinel");
+    for (byte, mut citation, code) in [
+        (96, wrong_hash, "workbench_disposition_snapshot_mismatch"),
+        (97, sensitive_excerpt, "workbench_records_request_failed"),
+    ] {
+        let id = Incarnation::from_bytes([byte; 16]);
+        let mut refused = input.clone();
+        refused["id"] = json!(id);
+        citation["id"] = json!(Incarnation::from_bytes([byte + 20; 16]));
+        refused["request"]["evidence"] = json!([citation]);
+        let denied = surface_closure::browser(
+            f,
+            &endpoint,
+            project,
+            "workbench.record.disposition",
+            refused.clone(),
+        )
+        .await
+        .unwrap_err();
+        assert!(denied.to_string().contains(code), "{denied:#}");
+        let native =
+            editor.call(json!({"project_disposition":{"project":project,"request":refused}}))?;
+        assert_eq!(native["code"], code, "{native}");
+        refused["request"] = json!({"action":"reopen"});
+        let reopened = surface_closure::browser(
+            f,
+            &endpoint,
+            project,
+            "workbench.record.disposition",
+            refused,
+        )
+        .await?;
+        assert_eq!(reopened["status"], "missing", "{reopened}");
+    }
     fixture_pause(f, 1, false).await?;
     let path = Path::new(&f.registrations[1].root).join("api/policy.md");
     let bytes = std::fs::read(&path)?;

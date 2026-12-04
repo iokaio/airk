@@ -80,9 +80,18 @@ async function preview(value: unknown, input: BrowserPrepareTurn, client: Compos
         || bytes.length !== receipt.attachment_bytes || (!input.draft.context_enabled && bytes.length !== 0)
         || !count(receipt.attachment_budget_bytes) || receipt.attachment_bytes > receipt.attachment_budget_bytes
         || !validIds(receipt.included_item_ids) || !validOmissions(receipt.omissions)) throw invalid();
+    const warnings = response.evidence_warnings;
+    if (warnings !== undefined) {
+      if (!Array.isArray(warnings)) throw invalid();
+      const included = new Set(array(receipt.included_item_ids));
+      for (const warning of warnings) {
+        const {item_id, status} = fields(warning);
+        if (!included.delete(item_id) || (status !== 'changed' && status !== 'could_not_verify')) throw invalid();
+      }
+    }
     const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
     if (Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('') !== receipt.packet_sha256) throw invalid();
-  } else if (Object.hasOwn(outcome, 'attachment_utf8') || outcome.status !== 'blocked' || response.click_id !== null || !reasons.includes(string(outcome.reason))
+  } else if (response.evidence_warnings !== undefined || Object.hasOwn(outcome, 'attachment_utf8') || outcome.status !== 'blocked' || response.click_id !== null || !reasons.includes(string(outcome.reason))
       || !validIds(outcome.pin_ids) || !validOmissions(outcome.omissions)
       || !(outcome.required_bytes === null || count(outcome.required_bytes))
       || !(outcome.attachment_budget_bytes === null || count(outcome.attachment_budget_bytes))) throw invalid();

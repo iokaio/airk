@@ -298,6 +298,7 @@ async function run(id) {
       await until(one('.wk-selection')+'?.innerText.includes("settlement date")');
     }
     if(snapshot) {
+      await click(byText('.wk-agent-tabs button','Conversation'));
       const attachment = one('.wk-packet-exact pre');
       const digest = async () => {
         await until('!!'+attachment);
@@ -311,7 +312,10 @@ async function run(id) {
         await click(one('#previewOutgoing'));
         await until('!'+one('#send')+'.disabled');
       };
-      const seen = (hash, label) => one('.wk-shell')+'.innerText.includes('+q('Snapshot evidence fixture '+label+'. Fixture received attachment SHA-256 '+hash)+')';
+      const seen = (hash, label) => many('[role="log"][aria-label="Agent reply"]')
+        + '.some(reply=>reply.getClientRects().length>0 && reply.textContent.includes('
+        + q('Snapshot evidence fixture '+label+'. Fixture received attachment SHA-256 ')
+        + ') && [...reply.querySelectorAll("code[title]")].some(code=>code.title==='+q(hash)+'))';
       await prepare('unchanged');
       const first = await digest();
       await click(one('#send'));

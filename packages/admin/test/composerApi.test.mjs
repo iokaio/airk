@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -55,6 +56,34 @@ test('Help preview reaches the owner as a fresh guide-only turn, and relays a ty
   assert.deepEqual(prepare.draft.skill, skill);
   assert.equal(prepare.draft.context_enabled, false);
   assert.deepEqual(prepare.draft.evidence, []);
+});
+
+test('Preview accepts snapshot warnings only for its included items', async () => {
+  const selection = { expected_catalog_revision: 1, project_ids: [project], index_ids: ['idx_' + '2'.repeat(32)] };
+  const client = { id: 'claude', version: 'fixture', destination: 'Local fixture' };
+  const item = 'aa'.repeat(16), excluded = 'bb'.repeat(16);
+  const attachment = 'Retained excerpt.';
+  const warning = { item_id: item, status: 'changed' };
+  const prepare = warnings => composerApi(project, async (_, operation) => ({ kind: 'ok', envelope: { result:
+    operation === 'workbench.scope' ? {
+      identity: '3'.repeat(64), index_ids: selection.index_ids, project_ids: selection.project_ids,
+      selection: { owner: 'admin', scope_identity: '4'.repeat(64), catalog_revision: 1 },
+    } : {
+      owner_generation: request.owner_generation, click_id: request.click_id, evidence_warnings: warnings,
+      binding: { adapter_id: client.id, adapter_version: client.version, destination: client.destination,
+        turn_kind: 'work', effective_edit_mode: 'automatic', working_directory: '/fixture', intended_write_folder: '/fixture' },
+      outcome: { status: 'ready', attachment_utf8: attachment, receipt: {
+        packet_id: 'ab'.repeat(16), packet_sha256: createHash('sha256').update(attachment).digest('hex'),
+        draft_revision: 'cd'.repeat(16), destination: client.destination, context_enabled: true,
+        attachment_bytes: Buffer.byteLength(attachment), attachment_budget_bytes: 4096, included_item_ids: [item], omissions: [],
+      } },
+    },
+  } })).prepare(selection, request.conversation_id, 'cd'.repeat(16), client, '/fixture', 'automatic',
+    request.owner_generation, { prompt: 'Retained evidence', context: true, evidence: [{id:item}, {id:excluded}] }, () => {});
+  assert.deepEqual((await prepare([warning])).evidence_warnings, [warning]);
+  for (const invalid of [warning, [{...warning, item_id:excluded}], [{...warning, status:'current'}], [warning,warning]]) {
+    await assert.rejects(prepare(invalid), /different or invalid composer observation/);
+  }
 });
 
 test('Send returns the typed snapshot warning before the explicit Send anyway', async () => {
