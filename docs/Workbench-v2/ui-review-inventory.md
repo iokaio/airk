@@ -55,6 +55,25 @@ The following entries have a surviving owner for some or all of their functions.
 | Workbench VS Code | Secondary-panel sessions, Answer, suggestions, Strategies and export | User-started Workbench turns, records, read plans and the shared projector | Persisted sessions, file opening, previews, and shared importers need caller evidence before removal. [Manifest][ex] · [Registration][vrec] |
 | Workbench console | Legacy graphical Explorer or embedded Admin entry | Console commands and native one-shots remain on the shared owners | No graphical contribution registers a console view. [Console][cl] |
 
+### Explorer capability owners in the editor at `889e03901`
+
+The five capability groups in the images2 inventory at `e1caff953` map to the following editor routes. The route manifest also accepts historical links for project overview and indexing repair. [Route manifest](../../packages/vscode/src/explorerRoutes.ts) · [Registered commands and views](../../packages/vscode/package.json)
+
+| Explorer route or workflow | Surviving entry at the integration base |
+| --- | --- |
+| Overview, Indexing / Search scope, Index library and Index sets | Management Workspace selects the live window scope. Management Indexes opens the catalog and source settings. Explorer still handles the v2 missing-index fallback. |
+| Query and evidence tools | Workbench Search runs a scoped query. Evidence exposes native reads, continuation, the original request and response, and export. Evidence lists indexed files, but the editor rail has no file browser. |
+| Saved searches | Explorer Search / Saved Searches retains the editor recipe file picker, import and export. Workbench recipes have a separate host owner. |
+| Code / Symbols, References and Outline, Documents / Facts | Workbench Evidence exposes the native symbol, code-fact, relationship, reference, outline and document-fact reads. |
+| Evidence / Inspector and Checker | Workbench opens a cited result against its originating publication and checks reviewed citations. Explorer also handles saved-state and unsaved-editor disclosures. |
+| Review / Changes, Impact and Tests | Management Impact handles change input, impact reads, covering tests, agent facts and evidence receipts. |
+| Strategies / Library, Studio and Planner | Explorer retains strategy selection, studio import and save, loading workspace plans, previewing Markdown and guarded plan saves. These editor file operations still have callers. |
+| Management / Overview, Activity, Storage, Recovery, Service, Agents, Usage and Logs | Management Workspace, Indexes, Jobs, Service and Agents expose their native operations. Explorer retains links into recovery, update guidance and usage. |
+| Help, walkthrough, activity bar, status bar, selection and suggestions | Workbench v2 has open, search-selection and feedback commands. Management has Help. Explorer and the secondary Workbench still register contributions, routed Help and agent suggestions. |
+| Secondary Workbench answers, source opens and MCP Assistance | The secondary view owns answer navigation. Assistance still queries Explorer status, routes and feature availability. |
+
+Git history records source-open authority in `60469f136`, catalog management in `b2b36eb95` and scored passages in `82ab9506c`. The corresponding retirement rows remain open until the replacement covers the behavior and its actual callers. [Workspace I/O](../../packages/vscode/src/explorerWorkspaceIO.ts) · [Management parity](management-parity.md) · [Retirement inventory](retirement.md)
+
 ## Shared controls and management destinations
 
 | Mock reference and observation | Admin | Workbench web | Workbench VS Code | Workbench console |
