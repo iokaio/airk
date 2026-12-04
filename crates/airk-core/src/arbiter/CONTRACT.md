@@ -2402,26 +2402,22 @@ remaining one Arbiter (change-log entries 56 and 62).
   it: it has no device slot.
 - **Device catalog.** `airk.arbiter.device-catalog/2` has two slots, `focus`
   and `arbiter`; the binding digest is framed with the /2 name.
-- **Configuration.** `airk.arbiter.configuration/5` is configuration/4 with
-  the new model values and an optional `context_retired` (`context_large`).
-  `DeviceConfiguration::migrate_v4` reads exact canonical /4 bytes of this
-  installation bound to the compiled transition's old binding and returns /5
-  under its new binding with the revision bumped: Focus as it was; a
-  `context_compact` selection becomes `arbiter`; a `context_large` selection
-  becomes a disabled Context stage with no model, its enrollments, device
-  policy and precision kept and `context_retired` set. Arbiter is never
-  selected for it. A /3 document that selected the Large CPU profile
-  migrates the same way. `context_retired` requires a disabled Context stage
-  with no model; the next Context configuration clears it.
+- **Configuration.** `airk.arbiter.configuration/5` has the Focus and Arbiter
+  model values and an optional `context_retired` marker. The current decoder
+  authenticates the /5 schema and exact installation, source and device catalog
+  bindings. It refuses configuration/4. A /3 document that selected the Large
+  CPU profile can still produce the retirement marker through its migration.
+  The marker requires a disabled Context stage with no model. The next Context
+  configuration clears it.
 - **Device status.** The Context stage lists one model, `arbiter`. Status
   text names the models "Focus" and "Arbiter".
 - **Answer /3.** `Degradation::Model` keeps its shape; the only valid step
   is to no model (`applied` absent). A decision's model is `arbiter`.
 - **Card rows.** `CardEvidence.same_as` names the earlier row by its
   position in the call (above).
-- **Holds:** `device::migration::tests` (6 tests) on hand-written /4 bytes;
-  the service's retained-fixture tests on the bytes the build before LH
-  wrote; the store's migration test on a real configuration store.
+- **Checks.** Current-configuration tests exercise canonical identity, the
+  exact catalog binding and retirement marker validity. The device store tests
+  refusal of /4 without publication or archiving.
 
 ## Proposed Workbench scoring-only contract
 

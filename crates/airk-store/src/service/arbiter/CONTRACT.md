@@ -72,18 +72,11 @@ Retained archive AND staged configuration files execute one common file.sync_all
 
 initialization_status(original_live_check) shares the original writer fence and returns Some ONLY after positively observing absence of the current configuration FILE and presence of retained v1/v2 state, using the original bounded legacy digest. Any current file exists => None, with later typed parsing/error handled normally; corrupt/current3 is never replaced by a disabled placeholder. Ambiguous legacy configurations refuse. Ordinary absence has no initialization marker and remains read-only disabled/configurable. Native service must additionally prove no actual active/warming/pending work before emitting a disabled initialization placeholder.
 
-## configuration/5 and the configuration/4 migration (step LH, 23 November 2026)
+## Current device configuration
 
-The device store now writes `airk.arbiter.configuration/5`. Ordinary reads
-refuse configuration/4 with its bytes preserved; `inspect_device_binding`
-reports its binding and revision with `configuration4: true`.
-`migrate_v4_checked(transition, check)` runs only when `transition.new` is
-this store's binding, under the writer lock and the configuration lock:
-it decodes the exact /4 bytes through Core `DeviceConfiguration::migrate_v4`
-(which refuses any binding other than `transition.old`), retains them as
-`configuration-v4-<sha256>.retained`, and publishes the /5 document in place.
-A document that is already /5 is returned unchanged. assets/4 receipts keep
-naming `airk.arbiter.configuration/4`: that literal belongs to the assets/4
-format, so receipts of assets already downloaded still decode.
-Holds: `device::tests::configuration4_is_migrated_only_under_the_compiled_transition_and_its_bytes_retained`
-on the retained Large-selected /4 document.
+The device store writes `airk.arbiter.configuration/5`. Management reads
+and diagnostic inspection refuse configuration/4. The refusal leaves the
+existing file intact. Current assets/4 receipts use the established
+`airk.arbiter.configuration/4` provenance label for their own format.
+The store test `configuration4_is_refused_without_publishing_or_archiving_it`
+exercises startup admission and explicit initialization.

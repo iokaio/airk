@@ -13,6 +13,16 @@ fn configuration() -> DeviceConfiguration {
         binding(),
     )
 }
+#[test]
+fn a_retired_marker_needs_a_disabled_stage_with_no_model() -> Result<()> {
+    let mut value = configuration();
+    value.context_retired = Some(RetiredModel::ContextLarge);
+    value.validate()?;
+    value.context.selected_model = Some(SelectedModel::Arbiter);
+    assert!(value.validate().is_err());
+    Ok(())
+}
+
 fn stage(stage: Stage, configuration: &DeviceStageConfiguration) -> DeviceStageStatus {
     let mut value = DeviceStageStatus {
         selected_model: configuration.selected_model,

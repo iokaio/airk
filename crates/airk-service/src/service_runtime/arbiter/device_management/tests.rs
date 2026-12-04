@@ -984,3 +984,31 @@ fn stopped_rows_end_with_the_typed_cause_and_stay_within_the_row_cap() {
         assert!(closed[..kept].iter().all(|kept| *kept == row));
     }
 }
+
+#[cfg(feature = "local-inference")]
+#[test]
+fn a_retired_large_selection_is_reported_with_its_reason() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let owner = super::super::Owner::new(
+        Arc::new(airk_store::service::ServiceLease::acquire(root.path())?),
+        airk_catalog_control::catalog_admission::NativeCatalogAdmission::new(
+            airk_core::identity::Incarnation::from_bytes([81; 16]),
+            airk_core::identity::Incarnation::from_bytes([82; 16]),
+            airk_core::index_catalog::CatalogRevision::INITIAL,
+            1,
+        )?,
+    )?;
+    let mut document = DeviceConfiguration::disabled(
+        Sha256Digest::from_bytes([1; 32]),
+        airk_core::identity::Incarnation::from_bytes([2; 16]),
+        binding()?,
+    );
+    document.context_retired = Some(RetiredModel::ContextLarge);
+    document.validate()?;
+    let status = owner.context.device_stage_status(&document)?;
+    assert_eq!(status.availability, Availability::Disabled);
+    assert_eq!(status.reason, RETIRED_LARGE_REASON);
+    let focus = owner.focus.device_stage_status(&document)?;
+    assert_ne!(focus.reason, RETIRED_LARGE_REASON);
+    Ok(())
+}

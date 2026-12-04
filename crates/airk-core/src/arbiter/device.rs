@@ -7,8 +7,8 @@ use anyhow::Context;
 pub const DEVICE_EXECUTION_SCHEMA: &str = "airk.arbiter.device-execution/1";
 pub const DEVICE_CATALOG_SCHEMA: &str = "airk.arbiter.device-catalog/2";
 pub const DEVICE_CONFIGURATION_SCHEMA: &str = "airk.arbiter.configuration/5";
-/// The configuration before Large was retired. It is read only to migrate it
-/// (`DeviceConfiguration::migrate_v4`); nothing writes it.
+/// Provenance label in the current assets/4 receipt format.
+/// Current device configuration admission requires configuration/5.
 pub const DEVICE_CONFIGURATION_V4_SCHEMA: &str = "airk.arbiter.configuration/4";
 pub const DEVICE_STATUS_SCHEMA: &str = "airk.arbiter.device-status/1";
 
@@ -920,8 +920,6 @@ mod state;
 pub use state::*;
 mod disclosure;
 pub use disclosure::*;
-mod migration;
-pub use migration::{Configuration4Transition, configuration4_binding};
 pub mod capacity;
 
 mod receipt_runtime;

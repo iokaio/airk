@@ -365,31 +365,6 @@ pub(super) fn binding() -> Result<DeviceCatalogBinding> {
 /// The Context stage reason after a migration retired a Large selection.
 #[cfg(feature = "local-inference")]
 pub(super) const RETIRED_LARGE_REASON: &str = "The Large Context model was retired, so this stage was turned off and its selection cleared; its index enrollments are kept. Select Arbiter to use the Context stage again.";
-/// The device-catalog binding of the release that still held the Large Context
-/// model (`device-catalog/1`: slots `focus`, `context_compact`,
-/// `context_large`). configuration/4 documents carry it. It is pinned here as
-/// literals; `retained_tests` checks it against the retained
-/// `fixtures/arbiter/configuration4/binding.json`.
-#[cfg(feature = "local-inference")]
-const CONFIGURATION4_CATALOG: &str =
-    "514233c3512271e9dd0bca1075bd20947f70c44612b847b6aef6fc1907031366";
-#[cfg(feature = "local-inference")]
-const CONFIGURATION4_SOURCE: &str =
-    "c7cf9d32afe55ee2f21531ab1dbc0171bb12a1fb10a4cecb78ef223736cc301c";
-/// The one compiled configuration/4 transition: from the Large-era binding to
-/// `new`, the binding of the compiled catalog.
-#[cfg(feature = "local-inference")]
-pub(super) fn configuration4_transition(
-    new: DeviceCatalogBinding,
-) -> Result<airk_core::arbiter::device::Configuration4Transition> {
-    Ok(airk_core::arbiter::device::Configuration4Transition {
-        old: DeviceCatalogBinding {
-            catalog: CONFIGURATION4_CATALOG.parse()?,
-            source: CONFIGURATION4_SOURCE.parse()?,
-        },
-        new,
-    })
-}
 #[cfg(feature = "local-inference")]
 fn load_policy(
     store: &airk_store::service::arbiter::ConfigurationStore,
@@ -2806,8 +2781,6 @@ fn settled_phase(phase: Availability) -> Availability {
     }
 }
 #[cfg(test)]
-mod retained_tests;
-#[cfg(test)]
 mod tests;
 
 #[cfg(feature = "local-inference")]
@@ -2821,19 +2794,6 @@ impl StageOwner {
             .device(binding.clone())
             .inspect_device_binding()?
         {
-            if observed.configuration4 {
-                // The one compiled transition: configuration/4 under the
-                // catalog that still held Large, to /5 under the current one.
-                let transition = configuration4_transition(binding.clone())?;
-                ensure!(
-                    observed.binding == transition.old,
-                    "configuration4 is bound to a catalog no compiled transition names; no unknown source rebind is authorized"
-                );
-                return self
-                    .configuration
-                    .device(binding)
-                    .migrate_v4_checked(&transition, || catalog_live(self, None));
-            }
             ensure!(
                 observed.binding == binding,
                 "configuration5 requires an exact authenticated compiled catalog transition; no unknown source rebind is authorized"
