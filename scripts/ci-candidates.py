@@ -1,14 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Authenticate and download exact main CI artifacts before release promotion.
-
-Split versions (split_receipts.SPLIT_VERSION and later) produce, per target, one
-native service-pair candidate and, once per producer run, one universal UI-only
-VSIX (`airk-vsix-universal-<source>-<run>-<attempt>`); earlier versions keep the
-per-target native-plus-VSIX catalog. `version=None` selects that historical
-catalog, so pre-split callers (the pinned 1.4.4 repair) keep their exact
-behavior; the CLI passes the checked-in version. A universal VSIX never stands
-in for a target's native evidence.
-"""
+"""Authenticate the current native and universal VSIX release artifacts."""
 import argparse
 from datetime import datetime
 import hashlib
@@ -61,8 +52,9 @@ def split(version):
 
 
 def catalog_args(version):
-    """Keyword arguments selecting `version`'s producer catalog; pre-split call shapes stay unchanged."""
-    return dict(version=version) if split(version) else {}
+    if version is not None and not split(version):
+        raise ValueError("Release requires the current native and universal VSIX catalog")
+    return {"version": version} if version is not None else {}
 
 
 def nominated_branch(environment=None):
@@ -73,11 +65,6 @@ def nominated_branch(environment=None):
     reference = environment.get("GITHUB_WORKFLOW_REF", "")
     workflow = reference.split("@", 1)[0].rsplit("/", 1)[-1]
     return authority.manual_context(environment, workflow)["branch"]
-
-
-def producer_kinds(version):
-    """(per-target artifact kinds, one universal VSIX per producer run) of a version's catalog."""
-    return (("native",), True) if split(version) else (("native", "vsix"), False)
 
 
 def api(path, paginate=False):
@@ -107,11 +94,10 @@ def verify_run(run, commit, workflow, events, success=True, *, branch="main"):
     positive(run["run_attempt"])
 
 
-def select_artifacts(artifacts, commit, run_id, attempt, kinds=("native", "vsix"), targets=TARGETS,
-                     origin_sha=None, origin_branch="main", universal=False):
-    suffix = f"{commit}-{run_id}" + (f"-{attempt}" if attempt is not None else "")
-    expected = {f"airk-{kind}-{target}-{suffix}"
-                for target in targets for kind in kinds}
+def select_artifacts(artifacts, commit, run_id, attempt, *, targets=TARGETS,
+                     origin_sha=None, origin_branch="main", universal=True):
+    suffix = f"{commit}-{run_id}-{attempt}"
+    expected = {f"airk-native-{target}-{suffix}" for target in targets}
     if universal:
         expected.add(UNIVERSAL + suffix)
     selected = {}
@@ -156,6 +142,7 @@ def promotion_name(commit, run_id, attempt):
 
 def attest_pull_request(run_id, head_sha, head_ref, *, version=None):
     """Authenticate a same-repository PR CI run that produced and gated the PR targets."""
+    catalog_args(version)
     run = api(f"actions/runs/{positive(run_id)}")
     if (run.get("head_sha") != head_sha or run.get("head_branch") != head_ref or run.get("event") != "pull_request"
             or run.get("path") != ".github/workflows/ci.yml"
@@ -176,15 +163,15 @@ def attest_pull_request(run_id, head_sha, head_ref, *, version=None):
     if len(sources) != 1:
         raise ValueError("PR producer lacks one unambiguous merge-ref candidate")
     source = sources.pop()
-    kinds, universal = producer_kinds(version)
-    selected = select_artifacts(artifacts, source, run_id, attempt, kinds=kinds, targets=PR_TARGETS,
-                                origin_sha=head_sha, origin_branch=head_ref, universal=universal)
+    selected = select_artifacts(artifacts, source, run_id, attempt, targets=PR_TARGETS,
+                                origin_sha=head_sha, origin_branch=head_ref)
     return dict(run_id=str(run_id), attempt=str(attempt), workflow_id=workflow_id, event="pull_request",
                 head_sha=head_sha, head_ref=head_ref, source_commit=source, artifacts=selected)
 
 
 def promote(commit, tree, scratch, *, version=None):
     """Select the merged PR's tested candidate; a mismatch leaves main to build everything."""
+    catalog_args(version)
     if not re.fullmatch(r"[0-9a-f]{40}", commit) or not re.fullmatch(r"[0-9a-f]{40}", tree or ""):
         raise ValueError("Expected full main commit and tree")
     pulls = [p for p in api(f"commits/{commit}/pulls") if p.get("merged_at") and p.get("merge_commit_sha") == commit
@@ -207,16 +194,17 @@ def promote(commit, tree, scratch, *, version=None):
                 receipt = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
                 if (receipt.get("commit") != producer["source_commit"] or receipt.get("tree") != tree
                         or receipt.get("dirty_checkout") is not False or receipt.get("target") != target
-                        or split(version) and receipt.get("version") != version):
+                        or receipt.get("schema") != contract.NATIVE_CANDIDATE
+                        or version is not None and receipt.get("version") != version):
                     raise ValueError("PR candidate source tree differs from main")
-            if split(version):
-                # The universal VSIX is promoted with the PR targets; its receipt binds the same tree.
-                name = universal_artifact(producer)
-                download(producer["artifacts"][name], scratch / name)
-                receipt = json.loads((scratch / name / "manifest.json").read_text(encoding="utf-8"))
-                if (receipt.get("commit") != producer["source_commit"] or receipt.get("tree") != tree
-                        or receipt.get("target") != "universal" or receipt.get("version") != version):
-                    raise ValueError("PR universal VSIX source tree differs from main")
+            # The universal VSIX is promoted with the PR targets; its receipt binds the same tree.
+            name = universal_artifact(producer)
+            download(producer["artifacts"][name], scratch / name)
+            receipt = json.loads((scratch / name / "manifest.json").read_text(encoding="utf-8"))
+            if (receipt.get("commit") != producer["source_commit"] or receipt.get("tree") != tree
+                    or receipt.get("schema") != contract.VSIX or receipt.get("target") != "universal"
+                    or version is not None and receipt.get("version") != version):
+                raise ValueError("PR universal VSIX source tree differs from main")
             return dict(schema="airk-ci-promotion/1", repository=REPOSITORY, commit=commit, tree=tree,
                         pull_request=positive(pull["number"]), producer=producer)
         except ValueError as error:
@@ -225,6 +213,7 @@ def promote(commit, tree, scratch, *, version=None):
 
 
 def attest(run_id, commit, allow_manual=False, *, version=None, branch="main"):
+    catalog_args(version)
     if branch == authority.CAMPAIGN_BRANCH:
         if not allow_manual or not split(version):
             raise ValueError("Campaign requires an explicit manual split CI producer")
@@ -233,7 +222,7 @@ def attest(run_id, commit, allow_manual=False, *, version=None, branch="main"):
         artifacts = run_artifacts(run_id)
         if any(row.get("name", "").startswith("airk-promotion-") for row in artifacts):
             raise ValueError("Campaign cannot reuse a PR promotion or subset")
-        selected = select_artifacts(artifacts, commit, run_id, attempt, kinds=("native",), universal=True,
+        selected = select_artifacts(artifacts, commit, run_id, attempt,
                                     origin_branch=branch)
         return dict(schema="airk-ci-producer/3", repository=REPOSITORY, workflow_id=run["workflow_id"],
                     commit=commit, qualified_commit=commit, source_branch=branch, run_id=str(run_id),
@@ -254,9 +243,8 @@ def attest(run_id, commit, allow_manual=False, *, version=None, branch="main"):
         names.update(f"Native / {target}" for target in TARGETS)
         names.update(f"Contracts / {os_name}" for os_name in CONTRACT_HOSTS)
         require_jobs(run_id, attempt, names)
-        kinds, universal = producer_kinds(version)
         return dict(schema="airk-ci-producer/1", **base, artifacts=select_artifacts(
-            artifacts, commit, run_id, attempt, kinds=kinds, universal=universal))
+            artifacts, commit, run_id, attempt))
     if run["event"] != "push" or len(promotions) != 1 or promotions[0].get("expired") is not False:
         raise ValueError("Ambiguous, expired or manual promotion record")
     require_jobs(run_id, attempt, {"Required checks", "quick", "plan", *(f"Native / {t}" for t in MAIN_TARGETS)})
@@ -276,8 +264,7 @@ def attest(run_id, commit, allow_manual=False, *, version=None, branch="main"):
     # A promoted split main run builds only the remaining native target; the PR run's
     # universal VSIX is the release's tested extension.
     selected = {**producer["artifacts"],
-                **select_artifacts(artifacts, commit, run_id, attempt, kinds=producer_kinds(version)[0],
-                                   targets=MAIN_TARGETS)}
+                **select_artifacts(artifacts, commit, run_id, attempt, targets=MAIN_TARGETS, universal=False)}
     return dict(schema="airk-ci-producer/2", **base, tree=promotion["tree"],
                 promotion=dict(pull_request=promotion["pull_request"],
                                record=dict(id=positive(record["id"]), digest=record["digest"]),
@@ -321,6 +308,7 @@ def resolve(commit, run_id=None, *, version=None, branch="main"):
 
 def validate_record(record, commit, *, version=None):
     """Check a protected preflight record locally, without claiming live origin."""
+    catalog_args(version)
     if (record.get("schema") not in ("airk-ci-producer/1", "airk-ci-producer/2", "airk-ci-producer/3")
             or record.get("repository") != REPOSITORY or record.get("commit") != commit
             or not re.fullmatch(r"[0-9a-f]{40}", commit)
@@ -335,7 +323,6 @@ def validate_record(record, commit, *, version=None):
     for key in ("run_id", "attempt", "workflow_id"):
         positive(record.get(key))
     artifacts = record.get("artifacts", {})
-    kinds, universal = producer_kinds(version)
     expected = set()
 
     def owner_of(target):
@@ -358,12 +345,9 @@ def validate_record(record, commit, *, version=None):
             raise ValueError("Invalid pinned artifact digest")
 
     for target in TARGETS:
-        for kind in kinds:
-            require(*owner_of(target), f"airk-{kind}-{target}-")
-    if universal:
-        # One universal VSIX, from the run that produced the PR targets (or every target).
-        require(*owner_of(PR_TARGETS[0]), UNIVERSAL)
-    count = len(TARGETS) * len(kinds) + universal
+        require(*owner_of(target), f"airk-native-{target}-")
+    require(*owner_of(PR_TARGETS[0]), UNIVERSAL)
+    count = len(TARGETS) + 1
     if set(artifacts) != expected or len({a["id"] for a in artifacts.values()}) != count:
         raise ValueError(f"Pinned producer lacks exactly {count} unique artifacts")
 
@@ -381,54 +365,6 @@ def verify_record(record, commit, *, version=None):
                      **catalog_args(version), **({"branch": branch} if branch != "main" else {}))
     if current != record:
         raise ValueError("Producer run attempt or artifact identities changed after preflight")
-
-
-def attest_rehearsal(run_id, commit):
-    """Only a complete, non-publishing main rehearsal may supply Marketplace VSIXs."""
-    run_id = positive(run_id)
-    run = api(f"actions/runs/{run_id}")
-    verify_run(run, commit, "extension-release.yml", ("workflow_dispatch",))
-    workflow = api("actions/workflows/extension-release.yml")
-    if run.get("workflow_id") != workflow.get("id"):
-        raise ValueError("Rehearsal workflow identity differs")
-    attempt = positive(run["run_attempt"])
-    jobs = [job for page in api(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", True) for job in page["jobs"]]
-    required = {"preflight": "success", "publish": "skipped", "verify-identity": "skipped"}
-    required.update({f"build ({target})": "success" for target in TARGETS})
-    for name, conclusion in required.items():
-        matches = [job for job in jobs if job["name"] == name]
-        if len(matches) != 1 or matches[0].get("conclusion") != conclusion:
-            raise ValueError(f"Rehearsal job has an unexpected result: {name}")
-    artifacts = [a for page in api(f"actions/runs/{run_id}/artifacts?per_page=100", True) for a in page["artifacts"]]
-    selected = select_artifacts(artifacts, commit, run_id, None, kinds=("vsix",))
-    # Rehearsal artifact names survive retries. Bind each upload to the successful
-    # build job in this attempt so retained files from older attempts cannot pass.
-    for target in TARGETS:
-        job = next(job for job in jobs if job["name"] == f"build ({target})")
-        artifact = next(a for a in artifacts if a["name"] == f"airk-vsix-{target}-{commit}-{run_id}")
-        try:
-            started, created, completed = (datetime.fromisoformat(value.replace("Z", "+00:00"))
-                                          for value in (job["started_at"], artifact["created_at"], job["completed_at"]))
-            if any(value.tzinfo is None for value in (started, created, completed)) or not started <= created <= completed:
-                raise ValueError("Upload outside successful job interval")
-        except (KeyError, TypeError, AttributeError, ValueError) as error:
-            raise ValueError("Rehearsal artifact is not bound to this attempt's build job") from error
-    return dict(schema="airk-extension-rehearsal/1", repository=REPOSITORY, workflow_id=workflow["id"],
-                commit=commit, run_id=str(run_id), attempt=str(attempt),
-                artifacts=selected)
-
-
-def download_rehearsal(record, commit, destination):
-    if record.get("schema") != "airk-extension-rehearsal/1" or record.get("commit") != commit:
-        raise ValueError("Rehearsal record belongs to another commit/schema")
-    if attest_rehearsal(record["run_id"], commit) != record:
-        raise ValueError("Rehearsal attempt or artifacts changed after preflight")
-    if destination.exists():
-        raise ValueError("Rehearsal destination must be fresh")
-    for name, artifact in record["artifacts"].items():
-        download(artifact, destination / name)
-    if attest_rehearsal(record["run_id"], commit) != record:
-        raise ValueError("Rehearsal changed during download")
 
 
 def assembled_bundle(commit, run_id, maximum_attempt, *, branch="main"):
@@ -620,14 +556,13 @@ def download(artifact, destination):
 def release_input_names(commit, run_id, *, version=None):
     """Same-run release inputs: signed (Linux: promoted) packages and a source receipt per target.
 
-    Split versions have no per-target VSIX; the release run emits one channel-promoted
-    universal VSIX (split_receipts.catalog_names `release_inputs`).
+    The release run emits one channel-promoted universal VSIX.
     """
-    kinds, universal = producer_kinds(version)
-    expected = {f"{UNIVERSAL}{commit}-{run_id}"} if universal else set()
+    catalog_args(version)
+    expected = {f"{UNIVERSAL}{commit}-{run_id}"}
     for target in TARGETS:
         prefix = "airk" if target == "x86_64-unknown-linux-gnu" else "airk-signed"
-        expected.update(f"{prefix}-{kind}-{target}-{commit}-{run_id}" for kind in kinds)
+        expected.add(f"{prefix}-native-{target}-{commit}-{run_id}")
         expected.add(f"airk-source-{target}-{commit}-{run_id}")
     if version is not None and publication.current(version, "stable"):
         expected |= publication.portable_inputs(commit, run_id)
@@ -707,17 +642,15 @@ def verify_tag(tag, commit):
     elif record.get("schema") != "airk-github-release/1":
         raise ValueError("Historical release provenance schema differs")
     verify_record(record["producer"], commit, **catalog_args(version))
-    if split(version):
-        # The reviewed split catalog: per-target pair packages (and installers) and one universal VSIX.
-        catalog = publication.catalog_names(version, record.get("channel"), commit, record["producer"],
-                                         dict(run_id=record.get("run_id")))[2]
-        if optional_owner is not None:
-            catalog |= set(optional_owner["assets"])
-        if set(record["assets"]) != catalog:
-            raise ValueError("Release provenance differs from the split release catalog")
-    count = len(catalog) if split(version) else 16
+    # The reviewed split catalog: per-target pair packages (and installers) and one universal VSIX.
+    catalog = publication.catalog_names(version, record.get("channel"), commit, record["producer"],
+                                     dict(run_id=record.get("run_id")))[2]
+    if optional_owner is not None:
+        catalog |= set(optional_owner["assets"])
+    if set(record["assets"]) != catalog:
+        raise ValueError("Release provenance differs from the split release catalog")
     assets = {asset["name"]: asset.get("digest") for asset in release["assets"]}
-    if (len(assets) != len(release["assets"]) or len(record["assets"]) != count
+    if (len(assets) != len(release["assets"]) or len(record["assets"]) != len(catalog)
             or set(assets) != set(record["assets"]) | {"release.json", "release-notes.md", "SHA256SUMS"}
             or any(assets.get(name) != "sha256:" + digest for name, digest in record["assets"].items())):
         raise ValueError("Published asset set differs from verified release provenance")
@@ -726,7 +659,8 @@ def verify_tag(tag, commit):
 
 def download_names(record, kind, target=None, *, version=None):
     """The authenticated artifacts one download selects; selecting none is a failure."""
-    if split(version) and kind == "vsix":
+    catalog_args(version)
+    if kind == "vsix":
         if target:
             raise ValueError("Split versions have one universal VSIX; download it without --target")
         names = [universal_artifact(record)]
@@ -740,7 +674,7 @@ def download_names(record, kind, target=None, *, version=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("resolve", "download", "bundle", "tag", "rehearsal", "rehearsal-download", "promote", "release-inputs", "signed-release", "signed-release-download"))
+    parser.add_argument("command", choices=("resolve", "download", "bundle", "tag", "promote", "release-inputs", "signed-release", "signed-release-download"))
     parser.add_argument("--record", type=Path, default=Path("artifacts/producer.json"))
     parser.add_argument("--target", choices=TARGETS)
     parser.add_argument("--kind", choices=("native", "vsix"), default="native")
@@ -789,19 +723,6 @@ def main():
             raise ValueError("Campaign cannot substitute a main signed producer")
         download_signed_release(record, commit,
                                 args.output, args.version, args.channel, tree=tree, published_only=args.published_only, full_bundle=args.full_bundle)
-    elif args.command == "rehearsal":
-        if branch != "main":
-            raise ValueError("Campaign requires the canonical signed split assembly")
-        record = attest_rehearsal(args.run_id, commit)
-        args.record.parent.mkdir(parents=True, exist_ok=True)
-        args.record.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-        print(f"Verified rehearsal {record['run_id']}, attempt {record['attempt']}, exact commit {commit}")
-    elif args.command == "rehearsal-download":
-        if branch != "main":
-            raise ValueError("Campaign requires the canonical signed split assembly")
-        if args.output is None:
-            parser.error("rehearsal-download requires --output")
-        download_rehearsal(json.loads(args.record.read_text(encoding="utf-8")), commit, args.output)
     elif args.command == "tag":
         verify_tag(os.environ["GITHUB_REF_NAME"], commit)
     elif args.command == "resolve":

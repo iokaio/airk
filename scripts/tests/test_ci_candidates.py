@@ -23,37 +23,7 @@ def run_fixture():
 
 
 def artifacts_fixture():
-    return [dict(id=i + 1, name=f"airk-{kind}-{target}-{COMMIT}-123-1", expired=False,
-                 digest="sha256:" + str(i) * 64,
-                 workflow_run=dict(id=123, head_sha=COMMIT, head_branch="main"))
-            for i, (kind, target) in enumerate((kind, target) for target in candidates.TARGETS for kind in ("native", "vsix"))]
-
-
-def rehearsal_fixture():
-    run = {**run_fixture(), "event": "workflow_dispatch", "path": ".github/workflows/extension-release.yml"}
-    jobs = [dict(name="preflight", conclusion="success"), dict(name="publish", conclusion="skipped"),
-            dict(name="verify-identity", conclusion="skipped")]
-    jobs += [dict(name=f"build ({target})", conclusion="success", started_at="2026-10-16T01:00:00Z",
-                  completed_at="2026-10-16T01:01:00Z") for target in candidates.TARGETS]
-    artifacts = [dict(id=i + 1, name=f"airk-vsix-{target}-{COMMIT}-123", expired=False,
-                      digest="sha256:" + str(i) * 64, created_at="2026-10-16T01:00:50Z",
-                      workflow_run=dict(id=123, head_sha=COMMIT, head_branch="main"))
-                 for i, target in enumerate(candidates.TARGETS)]
-    return run, jobs, artifacts
-
-
-def rehearsal_api(run, jobs, artifacts, workflow_id=42):
-    def respond(path, paginate=False):
-        if path == "actions/runs/123":
-            return run
-        if path == "actions/workflows/extension-release.yml":
-            return dict(id=workflow_id)
-        if path == f"actions/runs/123/attempts/{run['run_attempt']}/jobs?per_page=100":
-            return [dict(jobs=jobs)]
-        if path == "actions/runs/123/artifacts?per_page=100":
-            return [dict(artifacts=artifacts)]
-        raise AssertionError(f"Unexpected API call: {path}")
-    return respond
+    return split_artifacts(SPLIT_PRODUCER)
 
 
 class CandidateTests(unittest.TestCase):
@@ -152,101 +122,6 @@ class CandidateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "expired"):
                 candidates.attest_signed_release(123, COMMIT)
 
-    def test_rehearsal_requires_successful_main_origin_and_all_build_jobs(self):
-        for corruption in (None, "workflow", "branch", "commit", "fork", "event", "running", "failed",
-                           "published", "identity", "missing", "duplicate", "build_failed"):
-            run, jobs, artifacts = rehearsal_fixture()
-            workflow_id = 42
-            if corruption == "workflow":
-                workflow_id = 43
-            elif corruption in ("branch", "commit", "fork", "event", "running", "failed"):
-                key, value = {"branch": ("head_branch", "feature"), "commit": ("head_sha", "b" * 40),
-                              "fork": ("head_repository", {"full_name": "fork/airk"}),
-                              "event": ("event", "pull_request"), "running": ("status", "in_progress"),
-                              "failed": ("conclusion", "failure")}[corruption]
-                run[key] = value
-            elif corruption == "published":
-                jobs[1]["conclusion"] = "success"
-            elif corruption == "identity":
-                jobs[2]["conclusion"] = "success"
-            elif corruption == "missing":
-                jobs.pop()
-            elif corruption == "duplicate":
-                jobs.append(jobs[-1])
-            elif corruption == "build_failed":
-                jobs[-1]["conclusion"] = "failure"
-            with self.subTest(corruption=corruption), \
-                    patch.object(candidates, "api", side_effect=rehearsal_api(run, jobs, artifacts, workflow_id)):
-                if corruption:
-                    with self.assertRaises(ValueError):
-                        candidates.attest_rehearsal(123, COMMIT)
-                else:
-                    record = candidates.attest_rehearsal(123, COMMIT)
-                    self.assertEqual(record["attempt"], "1")
-                    self.assertEqual(len(record["artifacts"]), 4)
-
-    def test_rehearsal_rejects_stale_expired_unbound_or_incomplete_uploads(self):
-        for corruption in ("missing", "duplicate", "expired", "digest", "origin", "old_attempt", "after_job", "no_timezone"):
-            run, jobs, artifacts = rehearsal_fixture()
-            if corruption == "missing":
-                artifacts.pop()
-            elif corruption == "duplicate":
-                artifacts.append(artifacts[0])
-            elif corruption == "expired":
-                artifacts[0]["expired"] = True
-            elif corruption == "digest":
-                artifacts[0]["digest"] = "bad"
-            elif corruption == "origin":
-                artifacts[0]["workflow_run"]["id"] = 456
-            else:
-                artifacts[0]["created_at"] = {"old_attempt": "2026-10-15T01:00:50Z",
-                                              "after_job": "2026-10-16T01:02:00Z",
-                                              "no_timezone": "2026-10-16T01:00:50"}[corruption]
-            with self.subTest(corruption=corruption), \
-                    patch.object(candidates, "api", side_effect=rehearsal_api(run, jobs, artifacts)), \
-                    self.assertRaises(ValueError):
-                candidates.attest_rehearsal(123, COMMIT)
-
-    def test_rehearsal_download_pins_ids_and_rechecks_after_transfer(self):
-        run, jobs, artifacts = rehearsal_fixture()
-        with patch.object(candidates, "api", side_effect=rehearsal_api(run, jobs, artifacts)):
-            record = candidates.attest_rehearsal(123, COMMIT)
-        for change in (None, "before", "during"):
-            changed = {**record, "attempt": "2"}
-            replies = [changed] if change == "before" else [record, changed if change == "during" else record]
-            with self.subTest(change=change), tempfile.TemporaryDirectory() as temporary, \
-                    patch.object(candidates, "attest_rehearsal", side_effect=replies), \
-                    patch.object(candidates, "download") as download:
-                output = Path(temporary) / "release"
-                if change:
-                    with self.assertRaisesRegex(ValueError, "changed"):
-                        candidates.download_rehearsal(record, COMMIT, output)
-                else:
-                    candidates.download_rehearsal(record, COMMIT, output)
-                    for name, artifact in record["artifacts"].items():
-                        download.assert_any_call(artifact, output / name)
-                self.assertEqual(download.call_count, 0 if change == "before" else 4)
-
-    def test_rehearsal_download_rejects_wrong_record_and_existing_destination(self):
-        run, jobs, artifacts = rehearsal_fixture()
-        with patch.object(candidates, "api", side_effect=rehearsal_api(run, jobs, artifacts)):
-            record = candidates.attest_rehearsal(123, COMMIT)
-        for bad in ({**record, "schema": "unknown/1"}, {**record, "commit": "b" * 40}):
-            with patch.object(candidates, "attest_rehearsal") as attest, \
-                    patch.object(candidates, "download") as download, self.assertRaises(ValueError):
-                candidates.download_rehearsal(bad, COMMIT, Path("unused"))
-            attest.assert_not_called()
-            download.assert_not_called()
-        with tempfile.TemporaryDirectory() as temporary, \
-                patch.object(candidates, "attest_rehearsal", return_value=record), \
-                patch.object(candidates, "download") as download:
-            marker = Path(temporary) / "keep.txt"
-            marker.write_text("existing data", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "fresh"):
-                candidates.download_rehearsal(record, COMMIT, Path(temporary))
-            download.assert_not_called()
-            self.assertEqual(marker.read_text(encoding="utf-8"), "existing data")
-
     def test_producer_must_be_exact_successful_main_origin(self):
         valid = run_fixture()
         candidates.verify_run(valid, COMMIT, "ci.yml", ("push",))
@@ -258,7 +133,7 @@ class CandidateTests(unittest.TestCase):
 
     def test_complete_digest_bound_single_attempt_artifacts(self):
         valid = artifacts_fixture()
-        self.assertEqual(len(candidates.select_artifacts(valid, COMMIT, 123, 1)), 8)
+        self.assertEqual(len(candidates.select_artifacts(valid, COMMIT, 123, 1)), 5)
         for corruption in ("missing", "duplicate", "expired", "digest", "attempt", "commit", "run"):
             bad = copy.deepcopy(valid)
             if corruption == "missing":
@@ -384,16 +259,14 @@ def pr_jobs_fixture():
 
 
 def pr_artifacts_fixture():
-    return [dict(id=100 + i, name=f"airk-{kind}-{target}-{MERGE}-777-1", expired=False, digest="sha256:" + str(i) * 64,
-                 workflow_run=dict(id=777, head_sha=HEAD, head_branch="feature"))
-            for i, (kind, target) in enumerate((kind, target) for target in candidates.PR_TARGETS for kind in ("native", "vsix"))]
+    return split_artifacts(SPLIT_PROMOTED - {f"airk-native-{INTEL}-{COMMIT}-123-1"}, 777, HEAD, "feature", 100)
 
 
 def main_artifacts_fixture():
     intel = candidates.MAIN_TARGETS[0]
     return [dict(id=200 + i, name=f"airk-{kind}-{intel}-{COMMIT}-123-1", expired=False, digest="sha256:" + "f" * 64,
                  workflow_run=dict(id=123, head_sha=COMMIT, head_branch="main"))
-            for i, kind in enumerate(("native", "vsix"))] + [
+            for i, kind in enumerate(("native",))] + [
         dict(id=300, name=f"airk-promotion-{COMMIT}-123-1", expired=False, digest="sha256:" + "9" * 64,
              workflow_run=dict(id=123, head_sha=COMMIT, head_branch="main"))]
 
@@ -428,9 +301,10 @@ def promotion_api(pulls=None, pr_run=None, pr_jobs=None, pr_artifacts=None, main
 def receipt_download(tree=TREE, commit=MERGE, dirty=False):
     def write(artifact, destination):
         destination.mkdir(parents=True)
-        target = next(t for t in candidates.PR_TARGETS if any(artifact["id"] == a["id"] and t in a["name"]
-                                                                for a in pr_artifacts_fixture()))
-        receipt = dict(commit=commit, tree=tree, dirty_checkout=dirty, target=target)
+        name = next(a["name"] for a in pr_artifacts_fixture() if a["id"] == artifact["id"])
+        target = "universal" if "universal" in name else next(t for t in candidates.PR_TARGETS if f"-{t}-" in name)
+        schema = "airk-extension-candidate/2" if target == "universal" else "airk-native-candidate/3"
+        receipt = dict(schema=schema, commit=commit, tree=tree, dirty_checkout=dirty, target=target, version=SPLIT)
         (destination / "manifest.json").write_text(json.dumps(receipt), encoding="utf-8")
     return write
 
@@ -490,7 +364,7 @@ class PromotionTests(unittest.TestCase):
         self.assertEqual(record["schema"], "airk-ci-producer/2")
         candidates.validate_record(record, COMMIT)
         self.assertEqual((record["commit"], record["tree"], record["run_id"], record["attempt"]), (COMMIT, TREE, "123", "1"))
-        self.assertEqual(len(record["artifacts"]), 8)
+        self.assertEqual(len(record["artifacts"]), 5)
         self.assertEqual(record["promotion"]["producer"]["source_commit"], MERGE)
         for target in candidates.PR_TARGETS:
             self.assertEqual(candidates.native_artifact(record, target), f"airk-native-{target}-{MERGE}-777-1")
@@ -591,10 +465,10 @@ def split_receipt_download(tree=TREE, vsix_tree=TREE):
         name = next(a["name"] for a in split_artifacts(SPLIT_PROMOTED - {f"airk-native-{INTEL}-{COMMIT}-123-1"},
                                                        777, HEAD, "feature", 100) if a["id"] == artifact["id"])
         if "universal" in name:
-            receipt = dict(commit=MERGE, tree=vsix_tree, target="universal", version=SPLIT)
+            receipt = dict(schema="airk-extension-candidate/2", commit=MERGE, tree=vsix_tree, target="universal", version=SPLIT)
         else:
             target = next(t for t in (LINUX, WINDOWS, ARM) if f"-{t}-" in name)
-            receipt = dict(commit=MERGE, tree=tree, dirty_checkout=False, target=target, version=SPLIT)
+            receipt = dict(schema="airk-native-candidate/3", commit=MERGE, tree=tree, dirty_checkout=False, target=target, version=SPLIT)
         (destination / "manifest.json").write_text(json.dumps(receipt), encoding="utf-8")
     return write
 
@@ -605,17 +479,14 @@ class SplitCatalogTests(unittest.TestCase):
         artifacts = split_artifacts(SPLIT_PRODUCER | {f"airk-vsix-{LINUX}-{COMMIT}-123-1"})
         with patch.object(candidates, "api", side_effect=split_ci_api(artifacts)):
             record = candidates.attest(123, COMMIT, version=SPLIT)
-            with self.assertRaisesRegex(ValueError, "complete artifact platform set"):
-                candidates.attest(123, COMMIT)  # The pre-split catalog needs four platform VSIXs.
+            with self.assertRaisesRegex(ValueError, "current native and universal VSIX catalog"):
+                candidates.attest(123, COMMIT, version="1.8.23")
         self.assertEqual(set(record["artifacts"]), SPLIT_PRODUCER)
         self.assertEqual(candidates.universal_artifact(record), f"airk-vsix-universal-{COMMIT}-123-1")
         candidates.validate_record(record, COMMIT, version=SPLIT)
-        with self.assertRaisesRegex(ValueError, "exactly 8 unique|digest|identity"):
-            candidates.validate_record(record, COMMIT)
         with patch.object(candidates, "attest", return_value=record) as attest:
             candidates.verify_record(record, COMMIT, version=SPLIT)
             attest.assert_called_once_with("123", COMMIT, allow_manual=False, version=SPLIT)
-        self.assertEqual(candidates.catalog_args("1.8.23"), {})
         self.assertEqual(candidates.catalog_args(SPLIT), {"version": SPLIT})
 
     def test_universal_vsix_never_replaces_native_platform_evidence(self):
@@ -686,7 +557,8 @@ class SplitCatalogTests(unittest.TestCase):
         self.assertEqual(candidates.release_input_names(COMMIT, 456, version=SPLIT), SPLIT_RELEASE_INPUTS)
         self.assertEqual(candidates.release_input_names(COMMIT, 456, version=SPLIT), candidates.contract.catalog_names(
             SPLIT, "stable", COMMIT, dict(run_id="123", attempt="1"), dict(run_id="456"))[1])
-        self.assertEqual(len(candidates.release_input_names(COMMIT, 456)), 12)
+        with self.assertRaisesRegex(ValueError, "current native and universal VSIX catalog"):
+            candidates.release_input_names(COMMIT, 456, version="1.8.23")
         run = {**run_fixture(), "id": 456, "event": "workflow_dispatch", "path": ".github/workflows/github-release.yml",
                "status": "in_progress"}
         for case in (None, "per_target_vsix", "missing_source"):
@@ -725,8 +597,8 @@ class SplitCatalogTests(unittest.TestCase):
                          [f"airk-native-{WINDOWS}-{COMMIT}-123-1"])
         with self.assertRaisesRegex(ValueError, "without --target"):
             candidates.download_names(record, "vsix", WINDOWS, version=SPLIT)
-        with self.assertRaisesRegex(ValueError, "no single matching"):
-            candidates.download_names(record, "vsix", WINDOWS)  # Pre-split selection finds no platform VSIX.
+        with self.assertRaisesRegex(ValueError, "current native and universal VSIX catalog"):
+            candidates.download_names(record, "vsix", WINDOWS, version="1.8.23")
 
     def test_split_tag_verifies_exactly_the_split_release_catalog(self):
         producer = dict(schema="airk-ci-producer/1", commit=COMMIT, run_id="123", attempt="1")

@@ -51,15 +51,7 @@ RECORD_FILES = {"release.json", "release-notes.md", "SHA256SUMS"}
 RECORD_BYTES = 1 << 20
 
 
-def installer_names(version):
-    return {platform: standalone.artifact(version, target) for platform, target, *_ in PLATFORMS}
-
-
-def installer_manifest_names(version):
-    return {platform: standalone.manifest(version, target) for platform, target, *_ in PLATFORMS}
-
-
-def release_metadata(release, *, require_installers=False, record=None):
+def release_metadata(release, *, record=None):
     """Accept only complete versioned releases with direct AIRK asset URLs.
 
     `record` is the release's own published release.json bytes; split releases advertise their
@@ -70,38 +62,9 @@ def release_metadata(release, *, require_installers=False, record=None):
     published = datetime.fromisoformat(release["published_at"].replace("Z", "+00:00"))
     if published.tzinfo is None or not isinstance(release["prerelease"], bool):
         raise ValueError(f"{tag}: invalid publication metadata")
-    if receipts.split_version(version):
-        return split_metadata(release, tag, version, published, record)
-    expected = {"release.json", "release-notes.md", "SHA256SUMS"}
-    for platform, target, *_ in PLATFORMS:
-        expected.update((f"airk-{version}-{platform}.vsix", f"airk-{version}-{target}.zip",
-                         f"airk-{version}-{platform}.vsix-manifest.json",
-                         f"airk-{version}-{target}.native-manifest.json"))
-    assets = release["assets"]
-    names = {asset["name"] for asset in assets}
-    installer_assets, installer_manifests = installer_names(version), installer_manifest_names(version)
-    optional = set(installer_assets.values()) | set(installer_manifests.values())
-    if not expected <= names or names - expected - optional or len(names) != len(assets):
-        raise ValueError(f"{tag}: incomplete or unexpected release assets")
-    for platform, name in installer_assets.items():
-        if (name in names) != (installer_manifests[platform] in names):
-            raise ValueError(f"{tag}: incomplete standalone installer assets")
-    if require_installers and standalone.required(version, "preview" if release["prerelease"] else "stable"):
-        if not optional <= names:
-            raise ValueError(f"{tag}: incomplete required standalone installer assets")
-    for asset in assets:
-        expected_url = f"{GITHUB}/releases/download/{tag}/{asset['name']}"
-        if (asset.get("state") != "uploaded"
-                or asset.get("browser_download_url") != expected_url
-                or not re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or "")
-                or not isinstance(asset.get("size"), int) or asset["size"] <= 0):
-            raise ValueError(f"{tag}: invalid asset URL, state, size or digest")
-    by_name = {asset["name"]: asset for asset in assets}
-    installers = {platform: {"url": by_name[name]["browser_download_url"],
-                             "manifest": by_name[installer_manifests[platform]]["browser_download_url"]}
-                  for platform, name in installer_assets.items() if name in by_name}
-    return {"tag": tag, "version": version, "published": published, "installers": installers,
-            "channel": "preview" if release["prerelease"] else "stable"}
+    if not receipts.split_version(version):
+        raise ValueError(f"{tag}: expected the current native and universal VSIX catalog")
+    return split_metadata(release, tag, version, published, record)
 
 
 def checked_assets(tag, assets):
@@ -156,7 +119,7 @@ def split_metadata(release, tag, version, published, record):
     extension = {"url": by_name[vsix]["browser_download_url"],
                  "manifest": by_name[vsix + "-manifest.json"]["browser_download_url"]} if verified else None
     return {"tag": tag, "version": version, "published": published, "installers": installers,
-            "channel": channel, "split": True, "verified": verified, "extension": extension,
+            "channel": channel, "verified": verified, "extension": extension,
             "optional_models": {name: {"url": by_name[name]["browser_download_url"], "bytes": asset["bytes"], "sha256": asset["sha256"]}
                                 for name, asset in owner["assets"].items()} if owner is not None and verified else {}}
 
@@ -175,11 +138,11 @@ def select_releases(catalog, fetch_record=None):
     """Use the most recently published versioned release in each channel."""
     selected = {}
     for release in catalog:
-        if release.get("draft") is not False or not TAG.fullmatch(release.get("tag_name", "")):
+        tag = TAG.fullmatch(release.get("tag_name", ""))
+        if release.get("draft") is not False or not tag or not receipts.split_version(tag[1]):
             continue
-        # An incomplete versioned publication is an error, never a silent fallback.
-        split = receipts.split_version(TAG.fullmatch(release["tag_name"])[1])
-        record = release_metadata(release, record=fetch_record(release) if split and fetch_record else None)
+        # An incomplete current publication is an error.
+        record = release_metadata(release, record=fetch_record(release) if fetch_record else None)
         channel = record["channel"]
         if channel not in selected or record["published"] > selected[channel]["published"]:
             selected[channel] = record
@@ -193,51 +156,7 @@ def render_downloads(records):
         <p>Packaged downloads will appear here after the first GitHub release is published. You can explore the source and build instructions now.</p>
         <a class="text-link" href="{GITHUB}">Explore AIRK on GitHub <span aria-hidden="true">↗</span></a>
       </div>"""
-    sections = []
-    for record in records:
-        if record.get("split"):
-            sections.append(render_split(record))
-            continue
-        tag, version, channel = (record[key] for key in ("tag", "version", "channel"))
-        base = f"{GITHUB}/releases/download/{tag}"
-        cards = []
-        for platform, target, system, architecture, mark in PLATFORMS:
-            installer = record["installers"].get(platform)
-            signing = "Unsigned · extract and run install.sh" if system == "Linux" else (
-                "Signed and notarized · disk image" if system == "macOS" else "Signed · Windows installer")
-            if installer:
-                label = escape(f"Download {channel} CLI and MCP installer for {system} {architecture}")
-                download = f'<a class="button primary" aria-label="{label}" href="{escape(installer["url"], quote=True)}">Download installer <span aria-hidden="true">↓</span></a>'
-                provenance = f'<a class="native-link" href="{escape(installer["manifest"], quote=True)}">Installer build and signing record</a>'
-                if system == "Linux":
-                    signing = 'Unsigned · <a href="https://github.com/iokaio/airk/blob/main/docs/release-verification.md#artifact-attestations">Verify build provenance</a>'
-            else:
-                download = '<span class="button unavailable-download" aria-disabled="true">Installer not published</span>'
-                provenance = ''
-            cards.append(f"""<article class="download-card">
-            <span class="os-mark" aria-hidden="true">{mark}</span>
-            <h4>{system}</h4><p>{architecture}</p>
-            <p class="installer-signing">{signing}</p>
-            {download}
-            {provenance}
-            <a class="native-link" aria-label="Download {channel} portable runtime ZIP for {system} {architecture}" href="{base}/airk-{version}-{target}.zip">Portable runtime ZIP</a>
-          </article>""")
-        date = record["published"].date().isoformat()
-        note = ("Preview builds are for early testing. " if channel == "preview" else "")
-        sections.append(f"""<section class="release-block" aria-labelledby="{channel}-title">
-        <div class="release-heading">
-          <h3 id="{channel}-title"><span class="badge {channel}">{channel.capitalize()}</span> {tag}</h3>
-          <p>Package {version} · Published <time datetime="{date}">{date}</time></p>
-        </div>
-        <div class="download-grid">{''.join(cards)}</div>
-        <div class="release-links">
-          <a href="{GITHUB}/releases/tag/{tag}">Release notes ↗</a>
-          <a href="{base}/SHA256SUMS">SHA-256 checksums ↓</a>
-          <a href="{base}/release.json">Build record ↓</a>
-        </div>
-        <p class="release-note">{note}Standalone installers provide the native CLI and MCP runtime without a VSIX. “Installer not published” means this release has no standalone installer for that platform; its portable runtime ZIP remains available. Package version: {version}.</p>
-      </section>""")
-    return "\n".join(sections)
+    return "\n".join(render_split(record) for record in records)
 
 
 def render_split(record):
@@ -336,7 +255,7 @@ def help_from_vsix(archive, asset, version):
 
 def published_help(release, metadata):
     """Acquire the release's verified universal VSIX, never current checkout topics."""
-    if not metadata.get("split") or not metadata.get("verified"):
+    if not metadata.get("verified"):
         return None
     name = f"airk-{metadata['version']}.vsix"
     asset = next(asset for asset in release["assets"] if asset["name"] == name)

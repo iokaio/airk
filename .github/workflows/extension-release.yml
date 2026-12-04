@@ -153,9 +153,7 @@ jobs:
         with:
           name: airk-signed-producer-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts
-      # Split versions: stage_marketplace_bundle rechecks the complete signed release catalog,
-      # then copies its one airk-<version>.vsix (artifacts/release/universal/) with no native-byte
-      # dependency. Pre-split versions copy four platform VSIXs bound to signed native receipts.
+      # The signed assembly supplies the verified universal VSIX.
       - name: Revalidate and copy the exact signed producer packages without rebuilding
         env:
           GH_TOKEN: ${{ github.token }}
@@ -222,8 +220,7 @@ jobs:
         run: |
           python scripts/release-version.py pending --destination marketplace --channel "$AIRK_CHANNEL" --publish --inventory artifacts/verified-vsix.json --output artifacts/unpublished-vsix.json
           node packages/vscode/scripts/publish.cjs artifacts/unpublished-vsix.json "$AIRK_CHANNEL"
-      # Split versions publish and read back one universal (untargeted) Marketplace package;
-      # pre-split versions read back all four platform packages.
+      # Verify the universal VSIX served by Marketplace.
       - name: Verify every Marketplace download matches the authenticated signed packages
         env:
           AIRK_CHANNEL: ${{ inputs.channel }}

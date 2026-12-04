@@ -96,6 +96,11 @@ def release_set(root, platform, channel="stable", vsix_extra=None, member_change
 
 
 class PublishedSplitRelease(unittest.TestCase):
+    def test_retired_version_is_refused_before_reading_any_packages(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with self.assertRaisesRegex(ValueError, "current native and universal VSIX catalog"):
+                published.verify(Path(temporary), "1.8.23", "win32-x64")
+
     def test_complete_split_releases_pass_for_each_channel_and_platform(self):
         for platform in CASES:
             for channel in ("stable", "preview"):

@@ -16,7 +16,7 @@ jobs:
           persist-credentials: false
       # An independent post-tag check: split versions must publish exactly the split release
       # catalog (split_receipts.catalog_names assets: per-target pair packages and installers,
-      # one universal VSIX); pre-split versions keep their sixteen platform assets.
+      # one universal VSIX).
       - name: Verify the published release and its tested main producer
         env:
           GH_TOKEN: ${{ github.token }}

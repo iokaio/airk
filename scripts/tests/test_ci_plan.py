@@ -304,11 +304,10 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(json.loads((Path(temporary) / "promotion/promotion.json").read_text(encoding="utf-8")), record)
 
     def test_promotion_selects_the_checked_in_versions_producer_catalog(self):
-        # A split checkout promotes the PR's native pairs with its one universal VSIX (split §10.5.4);
-        # a pre-split checkout keeps the historical call shape.
+        # Promotion binds the current checked-in version and refuses a pre-split checkout.
         commit = "a" * 40
         real = plan.candidates()
-        for checked_in, expected in (("1.8.24", {"version": "1.8.24"}), ("1.8.23", {})):
+        for checked_in in ("1.8.24", "1.8.23"):
             with self.subTest(version=checked_in), tempfile.TemporaryDirectory() as temporary, \
                     patch.object(plan.subprocess, "check_output",
                                  side_effect=lambda command, text: commit if command[-1] == "HEAD" else "c" * 40), \
@@ -316,8 +315,14 @@ class PlanTests(unittest.TestCase):
                 module.return_value.checkout_version.return_value = checked_in
                 module.return_value.catalog_args.side_effect = real.catalog_args
                 module.return_value.promote.return_value = dict(pull_request=5, producer=dict(run_id="777"))
-                self.assertTrue(plan.try_promotion(commit, Path(temporary) / "promotion"))
-                module.return_value.promote.assert_called_once_with(commit, "c" * 40, ANY, **expected)
+                output = Path(temporary) / "promotion"
+                if checked_in == "1.8.23":
+                    self.assertFalse(plan.try_promotion(commit, output))
+                    module.return_value.promote.assert_not_called()
+                    self.assertFalse(output.exists())
+                else:
+                    self.assertTrue(plan.try_promotion(commit, output))
+                    module.return_value.promote.assert_called_once_with(commit, "c" * 40, ANY, version=checked_in)
 
 
 if __name__ == "__main__":
