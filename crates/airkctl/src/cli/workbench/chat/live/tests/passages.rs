@@ -156,6 +156,37 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
         assert_eq!(chat.search.passages.len(), 1);
         assert!(chat.search.binding.is_some() && chat.search.cursor.is_some());
         assert_eq!(chat.search.query, "settlement");
+        if command == "/review confirm" {
+            chat.line(&mut cx, "/evidence add 1".into(), |_| unreachable!())
+                .unwrap();
+            for fields in [
+                "new hold",
+                "subject Fixture result",
+                "first Reported",
+                "second Observed",
+                "basis Await both checks",
+                "author Local reviewer",
+                "save",
+            ] {
+                chat.decision(&mut cx, fields).unwrap();
+            }
+            let (armed, decision) = chat.decision.save_action().unwrap();
+            assert!(armed);
+            *head.lock().unwrap() = change;
+            let error = chat
+                .decision(&mut cx, &format!("confirm {decision}"))
+                .unwrap_err();
+            assert_eq!(
+                error.code,
+                if matches!(change, Change::Publication) {
+                    "workbench_publication_changed"
+                } else {
+                    "workbench_scope_changed"
+                }
+            );
+            // The I1 fixture rejects every record mutation, so reaching it fails this test.
+            return;
+        }
         if command == "/send" {
             confirmed_send(&mut chat, &mut cx, &head, change);
             return;
@@ -374,6 +405,12 @@ fn confirmed_send(chat: &mut Chat, cx: &mut Context, head: &Mutex<Change>, chang
 }
 
 #[tokio::test]
+async fn staged_decision_refuses_a_late_publication_or_scope_change() -> anyhow::Result<()> {
+    exercise(Change::Publication, "/review confirm").await?;
+    exercise(Change::Scope, "/review confirm").await
+}
+
+#[tokio::test]
 async fn confirmed_send_distinguishes_unobserved_from_observed_absence() -> anyhow::Result<()> {
     exercise(Change::Unobserved, "/send").await?;
     exercise(Change::Unpublished, "/send").await
@@ -492,4 +529,24 @@ async fn management_return_refuses_released_grant_before_window_or_query_replay(
 async fn management_return_refuses_narrower_grant_before_window_or_query_replay()
 -> anyhow::Result<()> {
     management_return_after_change(false).await
+}
+
+#[test]
+fn transient_member_failure_refuses_the_binding_and_names_the_observed_reason() {
+    let published = observation(Change::None);
+    let mut unavailable = published.clone();
+    unavailable["publication_vector"]["members"][0]["publication"] = Value::Null;
+    unavailable["members"][0]["result"] = json!({"structuredContent":{
+        "error":{"code":"member_deadline_exhausted","message":"private detail"}}});
+    let before = super::super::search::SearchBinding::read(&published).unwrap();
+    let after = super::super::search::SearchBinding::read(&unavailable).unwrap();
+    for reason in [
+        before.verify(&after).unwrap_err(),
+        after.verify(&before).unwrap_err(),
+    ] {
+        assert_eq!(reason.code, "workbench_publication_unverified");
+        assert!(reason.retryable);
+        assert!(reason.message.contains("member deadline exhausted"));
+        assert!(!reason.message.contains("private detail"));
+    }
 }

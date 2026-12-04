@@ -1,0 +1,36 @@
+  AIRK WORKBENCH   Manuscript exports                                                                  No active turn
+   Search   Chat   Sub-agents   Records   Help
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ▌ Review decision
+  Claude Code   Ask before editing   Recording idle   Requests 0
+  Accept wording in Contracts · 3 citations · Recorded by Guide editor
+  Decision 28270f37 · F2 confirms this save. Esc returns to the draft.
+  revision unavailable
+
+  ┌─ Wording review ─────────────────────────────────────────────────────┐  ┌─ Indexed sources and activity ────────┐
+  │ Compatibility guide · section 2                                      │  │ export-contract.docx @ 9f6a4445       │
+  │                                                                      │  │ docs/compatibility.md @ d6f575ca      │
+  │ Earlier wording                                                      │  │ runs/qa-18.md @ 80d08467              │
+  │ All exports omit scenes marked Cut.                                  │  │                                       │
+  │                                                                      │  │ Recorded tool activity                │
+  │ Proposed wording                                                     │  │ Workbench                             │
+  │ The Manuscript DOCX contract requires exports to omit scenes marked  │  │ Command started                       │
+  │ Cut.                                                                 │  │ Workbench · Context sent · 2 items ·  │
+  │                                                                      │  │ export-contract.docx,                 │
+  │ Basis                                                                │  │ docs/compatibility.md                 │
+  │ QA-18 covers Manuscript DOCX. Archive needs a separate fixture and   │  │ Client reported                       │
+  │ result.                                                              │  │ Agent statement recorded              │
+  └──────────────────────────────────────────────────────────────────────┘  │ Workbench                             │
+                                                                            │ Command exited with code 0            │
+                                                                            └───────────────────────────────────────┘
+
+
+
+
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ▌ > Type a prompt or / for commands
+
+   F2  Confirm save   Esc  Back   F3  Full details   F1  Actions   PgUp/PgDn

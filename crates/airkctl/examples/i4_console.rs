@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Run the regular CLI and its attested owner inside a disposable debug I4 installation.
 #[cfg(all(windows, debug_assertions))]
+mod i4_console_fixture;
+
+#[cfg(all(windows, debug_assertions))]
 fn main() -> anyhow::Result<std::process::ExitCode> {
     std::thread::Builder::new()
         .stack_size(8 << 20)
@@ -43,6 +46,13 @@ fn run() -> anyhow::Result<std::process::ExitCode> {
     })?;
     let profile = root.join("tmp").canonicalize()?;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(peer) = i4_console_fixture::Peer::arguments(&args)
+        && root.join("console-role-folders.json").try_exists()?
+    {
+        i4_console_fixture::Peer::verify_profile(&root)?;
+        peer.run(&root)?;
+        return Ok(std::process::ExitCode::SUCCESS);
+    }
     if args == ["--safe-mode", "auth", "status", "--json"] {
         ensure!(temporary == profile, "expected the isolated vendor profile");
         println!(

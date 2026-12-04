@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Capture role journeys on the foreground console of the disposable I4 project."""
+import hashlib
 import json
 import os
 import re
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import uuid
@@ -15,6 +17,7 @@ import win32con
 from console import cells, key, public_scope, wait_for
 from console_theme import capture_width
 from console_case import review_case
+from console_turns import NAMES as TURN_BOARDS, exporter_checks, role_turn
 from console_read_boards import NAMES as READ_BOARDS, run_board
 
 
@@ -23,7 +26,7 @@ def save(view, width, directory, name, source=None, catalog=None):
     target = f"{name}-console-{width}"
     (directory / "raw" / (target + ".txt")).write_text(view, encoding="utf-8")
     if source:
-        name_in_catalog = "Exporter" if name.startswith("06-") else "Manuscript"
+        name_in_catalog = "Exporter" if name.startswith(("06-", "terminal-03-")) else "Manuscript"
         if "Intended write folder: " + name_in_catalog not in view or "This client can write elsewhere." not in view:
             raise ValueError("The reviewed write folder or its boundary warning is missing")
         public = public_scope(view, source, catalog, width, name_in_catalog)
@@ -53,7 +56,7 @@ class Journey:
             key(0, ch)
         wait_for(self.child, self.width, "> " + command[-min(32, len(command)):] if len(command) <= 32 else command[-32:])
         key(win32con.VK_F2)
-        return wait_for(self.child, self.width, marker, heading=heading)
+        return wait_for(self.child, self.width, marker, heading=heading, empty_composer=True)
 
     def confirm_management(self, action, marker):
         # Windows paste supplies a text-bearing Return. The following character
@@ -71,7 +74,7 @@ class Journey:
         return wait_for(self.child, self.width, marker)
 
     def documents(self):
-        return [json.loads(line) for line in self.lane.read_bytes().splitlines() if line]
+        return [json.loads(line) for line in self.lane.read_bytes().split(b"\n")[:-1] if line]
 
     def ranked_hits(self):
         result = next(row["structuredContent"] for row in reversed(self.documents())
@@ -82,10 +85,10 @@ class Journey:
                 value = value[int(part)] if isinstance(value, list) else value[part]
             yield n, value
 
-    def attach(self, query, path):
+    def attach(self, query, path, contains=None):
         self.command("/search " + query, "Query: " + query)
         for n, value in self.ranked_hits():
-            if value["citation"]["path"] == path:
+            if value["citation"]["path"] == path and (contains is None or contains in value["text"]):
                 self.command(f"/evidence add {n}", "Outgoing preview", heading="Outgoing preview")
                 return
         raise ValueError(f"Native ranking for {query!r} is missing {path}")
@@ -99,11 +102,57 @@ def live_console_window(state, environment):
     return re.search(r"^console-window ([a-f0-9]{32})$", observed.stdout, re.MULTILINE).group(1)
 
 
+def permission_frame(run, save):
+    run.command("/draft Review the proposed edit to the compatibility guide.", "Outgoing preview")
+    run.attach("All exports","docs/compatibility.md")
+    screen=run.command("/send","Type SEND")
+    challenge=re.search(r"Type SEND ([0-9a-f]{8})",screen).group(1)
+    run.command("SEND "+challenge,"Requests 1")
+    frame=run.command("/permission","Inside the intended write folder",heading="Permissions")
+    assert "compatibility.md" in frame and "Ask before editing" in frame
+    assert "Intended write folder: Manuscript" in frame and "This client can write elsewhere." in frame
+    save(frame)
+    event=next(e for doc in reversed(run.documents()) if isinstance(doc,dict) for e in doc.get("events",[])
+               if e["kind"]=="permission_request")
+    deny=next(opt["choice_id"] for opt in event["options"] if "deny" in opt["choice_id"].lower())
+    run.command("/permission "+event["permission_id"]+" "+deny,"Permission answer relayed.")
+    run.command("/activity","Turn settled")
+
+
+def publish_exporter(client,state,exporter,environment):
+    root = Path(exporter).resolve(strict=True)
+    assert root.name == "source3"
+    log = (root / "reviews/exporter-tests.txt").read_text(encoding="utf-8")
+    assert "6 passed · exit 0" in log and log.count(" ... ok") == 6
+    for path in ("src/csv.rs","reviews/candidate-v2.rs"):
+        assert hashlib.sha256((root / path).read_bytes()).hexdigest() in log
+    binding = os.environ["AIRK_UI_REVIEW_EXPORTER_REGISTRATION"]
+    assert re.fullmatch(r"[0-9a-f]{64}", binding)
+    def owner(*args):
+        result = subprocess.run([client,"--service-runtime-dir",state,"--service-project",binding,
+                                 "--output","json",*args],env=environment,check=True,
+                                capture_output=True,timeout=12)
+        return json.loads(result.stdout)
+    owner("index","resume")
+    job = owner("index")["job"]
+    assert job["project"] == binding and job["kind"] == "index"
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        current = owner("jobs","get",job["id"])["job"]
+        assert current["id"] == job["id"] and current["project"] == binding
+        if current["state"] == "succeeded":
+            return
+        if current["state"] in {"failed","canceled"}:
+            raise RuntimeError("Exporter publication failed")
+        time.sleep(.1)
+    raise TimeoutError("Exporter publication is unfinished")
+
+
 def exercise(client, state, catalog, boards, roots, indexes, directory, width):
 
     for board in boards:
-        qa = board in {"09", "11"}
-        payout = board in {"04", "05", "06"}
+        qa = board in {"02", "03", "08", "09", "10", "11"}
+        payout = board in {"04", "05", "06", "07", "T03"}
         project = "prj_" + ("71" if payout else "70") * 16
         source = roots[3 if payout else 1]
         command = [client, "--service-runtime-dir", state, "--root", source, "workbench", "--project", project,
@@ -120,6 +169,60 @@ def exercise(client, state, catalog, boards, roots, indexes, directory, width):
         run = Journey(child, width, lane)
         try:
             intro = wait_for(child, width, "Intended write folder")
+            ready = 2 if board == "04" else 3
+            assert f"Index coverage: {ready} of 3 published" in intro, "Unexpected starting publication vector"
+            if board.startswith("T"):
+                if board == "T03":
+                    frame = run_board(run, "06")
+                    save(frame,width,directory,"terminal-03-outgoing-preview",source,catalog)
+                elif board == "T04":
+                    permission_frame(run, lambda view: save(view,width,directory,"terminal-04-permission"))
+                elif board == "T05":
+                    frame=run.command("/subagents","No sub-agents started.",heading="Sub-agents")
+                    assert "Allow sub-agents: Off" in frame
+                    save(frame,width,directory,"terminal-05-subagents")
+                    run.command("/mode full","Requested Full access",heading="Permissions")
+                    review=next(doc for doc in reversed(run.documents()) if isinstance(doc,dict) and "acknowledgement_required" in doc)
+                    assert review["acknowledgement_required"] and review["warning"]
+                    run.command("/mode acknowledge unreviewed","Read /mode and its current warning")
+                    run.command("/mode acknowledge "+review["policy"]["settings_revision"],"Requested Full access",heading="Permissions")
+                    accepted=next(doc for doc in reversed(run.documents()) if isinstance(doc,dict) and "acknowledgement_required" in doc)
+                    assert accepted["policy"]["full_access_acknowledged"] and not accepted["acknowledgement_required"]
+                    run.command("/mode revoke","Requested Full access",heading="Permissions")
+                    run.command("/mode ask","Requested Ask before editing",heading="Permissions")
+                    run.command("/scoring","Local scoring",heading="Local scoring")
+                    status=next(doc for doc in reversed(run.documents()) if isinstance(doc,dict) and "search_enabled" in doc)
+                    assert not status["search_enabled"], "The fresh installation enabled scoring automatically"
+                elif board == "T07":
+                    key(win32con.VK_F1)
+                    wait_for(child,width,"Type to filter",heading="Commands")
+                    for ch in "search":
+                        key(0,ch)
+                    frame=wait_for(child,width,"> search",heading="Commands")
+                    assert "/search" in frame
+                    save(frame,width,directory,"terminal-07-command-palette")
+                key(win32con.VK_F10)
+                if child.wait(timeout=12):
+                    raise RuntimeError("Console exited unsuccessfully")
+                continue
+            if board == "07":
+                exporter_checks(run)
+                key(win32con.VK_F10)
+                if child.wait(timeout=12):
+                    raise RuntimeError("Exporter check turn did not close")
+                publish_exporter(client, state, source, environment)
+                lane = directory / "raw" / f"review-{board}-{width}.jsonl"
+                with lane.open("wb") as stream:
+                    child = subprocess.Popen(command, stdout=stream, env=environment)
+                run = Journey(child, width, lane)
+                reopened = wait_for(child, width, "Intended write folder")
+                assert "Index coverage: 3 of 3 published" in reopened, "Exporter publication unavailable after indexing"
+            if board in TURN_BOARDS:
+                role_turn(run, board, lambda view, name: save(view, width, directory, name))
+                key(win32con.VK_F10)
+                if child.wait(timeout=12):
+                    raise RuntimeError("Console exited unsuccessfully")
+                continue
             if board == "11":
                 review_case(run, lambda view: save(view, width, directory, "11-qa-reopen-receipt"))
                 key(win32con.VK_F10)
@@ -204,7 +307,7 @@ def main():
         raise ValueError("Role console requires the paired disposable I4 fixture")
     roots, indexes = sys.argv[5:11], sys.argv[11:17]
     boards = selection.split(",")
-    if not boards or set(boards) - ({"01", "09", "11"} | READ_BOARDS.keys()):
+    if not boards or set(boards) - ({"01", "09", "11", "T03", "T04", "T05", "T07"} | READ_BOARDS.keys() | TURN_BOARDS.keys()):
         raise ValueError("Select a supported console board")
     if len(sys.argv) == 19:
         output = Path(sys.argv[17])
@@ -226,10 +329,19 @@ def main():
             output = parent / ("boards-" + uuid.uuid4().hex)
             output.mkdir()
             (output / "raw").mkdir()
+        # Every child at both widths consumes the same capture driver bytes.
+        driver = output / "raw" / "driver"
+        driver.mkdir()
+        hashes = {}
+        for script in ("console_boards.py","console_turns.py","console.py","console_theme.py","console_case.py","console_read_boards.py"):
+            copy = driver / script
+            shutil.copyfile(Path(__file__).with_name(script),copy)
+            hashes[script]=hashlib.sha256(copy.read_bytes()).hexdigest()
+        (driver / "sha256.json").write_text(json.dumps(hashes,sort_keys=True),encoding="utf-8")
         print(output, flush=True)
         for width in (120, 80):
             for board in boards:
-                capture_width([sys.executable, "-B", __file__, *sys.argv[1:4], board,
+                capture_width([sys.executable, "-B", str(driver / "console_boards.py"), *sys.argv[1:4], board,
                                *sys.argv[5:], str(output), str(width)], output, width)
 
 

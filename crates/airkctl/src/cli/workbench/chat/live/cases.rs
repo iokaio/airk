@@ -50,7 +50,7 @@ fn input(message: &str) -> ErrorLine {
     owner_error("workbench_case_input_required", message)
 }
 
-fn address(arg: &str) -> Result<(IndexId, WorkbenchId), ErrorLine> {
+pub(super) fn address(arg: &str) -> Result<(IndexId, WorkbenchId), ErrorLine> {
     let (index, id) = arg
         .split_once(' ')
         .ok_or_else(|| input("Enter the index and record ID."))?;

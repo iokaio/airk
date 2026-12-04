@@ -222,6 +222,13 @@ impl Recorder {
     }
 
     fn spawn(generation: Incarnation, opening: Open) -> Option<Self> {
+        #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+        if airk_process::user_folders::i4_fixture_root().is_some() {
+            // The I4 reader is scoped to its owning thread. Transfer its actual
+            // observation to the recorder; the normal live peer proof still runs.
+            let observed = crate::install::discover();
+            return Self::spawn_with_discovery(generation, opening, move || observed);
+        }
         Self::spawn_with_discovery(generation, opening, crate::install::discover)
     }
 

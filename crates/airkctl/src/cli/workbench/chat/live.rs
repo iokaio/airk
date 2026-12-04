@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The foreground terminal owns the reviewed preview and the human Send.
 
+mod activity;
 mod cases;
+mod decisions;
 mod index_setup;
 mod link;
 mod permissions;
@@ -89,6 +91,7 @@ const COMMANDS: &str = concat!(
     "/stop [child-id]    Stop an active turn or child\n",
     "/records [cursor]   Browse saved Workbench records\n",
     "/record <class> <id>  Reopen a saved record\n",
+    "/turn-activity [cursor]   Read the current turn's recorded outline and agent reply\n",
     "/trail [cursor]     Read retained scoped activity\n",
     "/clients            List installed client capabilities\n",
     "/skills [agent [install|update|remove|restore skill revision]]   Manage personal AIRK skills\n",
@@ -100,6 +103,12 @@ const COMMANDS: &str = concat!(
     "/help-chat <question>  Preview a read-only Help chat turn\n",
     "/feedback           Review a public issue before posting\n",
     "/scoring [on]       Inspect local scoring or review a download\n",
+    "/worksheet <present source> <absent source> | <present> | <absent>   Check indexed output excerpts\n",
+    "/review new <approval|patch|hold|wording> [evidence number]   Start a local role decision\n",
+    "/review subject|first|second|basis|author <text>   Edit a review field\n",
+    "/review save|confirm <decision ID>   Review and confirm a scoped save\n",
+    "/review reopen <index> <decision ID>   Reopen its receipt and citations\n",
+    "/review note|citation [number]   Read a single reopened detail\n",
     "/case open <index> <run>   Open a witnessed QA run\n",
     "/case check <evidence number> <build SHA> <fixture SHA> | <present> | <absent>   Qualify the selected case\n",
     "/case accept <decision ID> <author> | <note>   Accept this case after qualification\n",
@@ -141,6 +150,8 @@ struct Chat {
     pending: BTreeMap<Incarnation, WorkbenchOwnerEvent>,
     children: BTreeMap<Incarnation, WorkbenchChildSnapshot>,
     cases: cases::CaseReview,
+    turn_activity: Option<activity::TurnActivity>,
+    decision: decisions::DecisionReview,
     search: search::SearchPage,
     screen: Option<EvidenceDraft>,
     working_directory: String,
@@ -234,6 +245,8 @@ impl Chat {
             pending: BTreeMap::new(),
             children: BTreeMap::new(),
             cases: cases::CaseReview::default(),
+            turn_activity: None,
+            decision: Default::default(),
             search: search::SearchPage::default(),
             screen: None,
             working_directory,
@@ -277,6 +290,13 @@ impl Chat {
             let (events, observed) = capture(cx, |cx| self.read_active(cx));
             observed.map_err(|error| unknown_if_active(error, self.active.is_some()))?;
             append_activity(&mut activity, &events);
+            if !events.is_empty() {
+                match (view, panels.label) {
+                    ("Permissions", "Permission request") => panels = Panels::permissions(self),
+                    ("Sub-agents", "Sub-agents") => panels = Panels::children(self),
+                    _ => {}
+                }
+            }
             let palette = filter.as_deref().map(Panels::palette);
             let display = palette.as_ref().unwrap_or(&panels);
             selected = selected.min(display.choices.len().saturating_sub(1));
@@ -417,6 +437,31 @@ impl Chat {
                 scroll = 0;
                 continue;
             }
+            let key = if view == "Review decision"
+                && input.is_empty()
+                && !raw
+                && let Some((armed, decision)) = self.decision.save_action()
+            {
+                match key {
+                    Input::Character('s' | 'S') if !armed => {
+                        input = "/review save".into();
+                        Input::Command
+                    }
+                    Input::Command if armed => {
+                        input = format!("/review confirm {decision}");
+                        Input::Command
+                    }
+                    Input::Clear if armed => {
+                        self.decision.cancel_save();
+                        panels = self.decision.panels(self.turn_activity.as_ref());
+                        continue;
+                    }
+                    Input::Enter if armed => continue,
+                    other => other,
+                }
+            } else {
+                key
+            };
             if view == "QA case review"
                 && !raw
                 && input.is_empty()
@@ -541,7 +586,7 @@ impl Chat {
                 }
                 Input::Preview | Input::Command if self.scoring_confirmation.is_some() => {
                     panels = Panels::default();
-                    let answer = std::mem::take(&mut input);
+                    let answer = scoring_choice(&key, std::mem::take(&mut input));
                     let (text, result) = capture(cx, |cx| self.line(cx, answer, feedback::run));
                     result?;
                     view = "Local scoring";
@@ -608,6 +653,8 @@ impl Chat {
                         }
                         _ => {}
                     }
+                    let permission_list = command.trim() == "/permission";
+                    let children_list = command.trim() == "/subagents";
                     let mut next = "Activity";
                     let (text, result) = capture(cx, |cx| match key {
                         Input::Preview => {
@@ -640,12 +687,15 @@ impl Chat {
                                 Some("/permission" | "/mode") => "Permissions",
                                 Some("/subagents") => "Sub-agents",
                                 Some("/records" | "/record") => "Records",
+                                Some("/worksheet" | "/review") => "Review decision",
                                 Some("/case") => "QA case review",
+                                Some("/turn-activity") => "Turn activity",
                                 Some("/trail") => "Trail",
                                 Some("/find" | "/read-document" | "/related" | "/excerpt") => {
                                     "Evidence"
                                 }
                                 Some("/help") => "Help",
+                                Some("/scoring") => "Local scoring",
                                 _ => "Activity",
                             };
                             self.line(cx, command, feedback::run)
@@ -675,7 +725,14 @@ impl Chat {
                                 Panels::search(&self.search)
                             }
                             "Outgoing preview" if terminal::color_mode() => Panels::preview(self),
+                            "Turn activity" => self
+                                .turn_activity
+                                .as_ref()
+                                .map_or_else(Panels::default, activity::TurnActivity::panels),
+                            "Review decision" => self.decision.panels(self.turn_activity.as_ref()),
                             "QA case review" => self.cases.panel(),
+                            "Permissions" if permission_list => Panels::permissions(self),
+                            "Sub-agents" if children_list => Panels::children(self),
                             "Clients" => Panels::clients(&text),
                             "Draft evidence" => Panels::evidence(self),
                             _ => Panels::default(),
@@ -929,6 +986,7 @@ impl Chat {
                     native_arguments(serde_json::json!({"ref":{"class":class,"id":id}}))?,
                 )
             }
+            "/turn-activity" => self.turn_activity(cx, arg),
             "/trail" => {
                 let arguments = if arg.is_empty() {
                     Map::new()
@@ -948,6 +1006,8 @@ impl Chat {
                 Ok(())
             }
             "/scoring" if arg.is_empty() => self.scoring(cx),
+            "/worksheet" => self.worksheet(cx, arg),
+            "/review" => self.decision(cx, arg),
             "/case" => self.case_action(cx, arg),
             "/record-action" => self.record_owner(cx, arg),
             "/subagents" if matches!(arg, "on" | "off") => self.child_policy(cx, arg == "on"),
@@ -1217,6 +1277,7 @@ impl Chat {
 
     fn draft_edited(&mut self, cx: &mut Context) -> Result<(), ErrorLine> {
         self.cases = Default::default();
+        self.decision = Default::default();
         self.review = None;
         if self.active.is_some() {
             return console_write(writeln!(
@@ -1412,8 +1473,8 @@ impl Chat {
                 conversation_id: self.conversation,
                 click_id: click,
                 packet: request,
-                adapter_id: review.binding.adapter_id,
-                history: review.binding.history,
+                adapter_id: review.binding.adapter_id.clone(),
+                history: review.binding.history.clone(),
                 turn_kind: review.binding.turn_kind,
                 edit_mode: review.binding.effective_edit_mode,
                 allow_subagents: review.allow_subagents,
@@ -1435,6 +1496,7 @@ impl Chat {
             let warning = send_warning(&turn.snapshot_warnings, &review.read_binding);
             console_write(writeln!(cx.io.stderr, "{warning}"))?;
         }
+        self.turn_activity = Some(activity::TurnActivity::begin(self, &review, &turn)?);
         if let Some(code) = recording_gap {
             if cx.output == Output::Json {
                 check_output(json_line(
@@ -1553,12 +1615,21 @@ impl Chat {
             return Err(owner_lost());
         };
         self.check_turn(turn)?;
+        if let Some(activity) = &mut self.turn_activity {
+            activity.observe(turn)?;
+            if *gap {
+                activity.output("\nSome Workbench events are unavailable.\n");
+            }
+        }
         if *gap {
             self.pending.clear();
             console_write(writeln!(
                 cx.io.stderr,
                 "Some Workbench events are unavailable."
             ))?;
+        }
+        if let Some(active) = &mut self.active {
+            active.recorded = turn.recording_address.is_some();
         }
         let settled = matches!(
             turn.phase,
@@ -1572,6 +1643,11 @@ impl Chat {
         }
         for event in events {
             match event {
+                WorkbenchOwnerEvent::Output { text, .. } => {
+                    if let Some(activity) = &mut self.turn_activity {
+                        activity.output(text);
+                    }
+                }
                 WorkbenchOwnerEvent::PermissionRequest { permission_id, .. } => {
                     self.pending.insert(*permission_id, event.clone());
                 }
@@ -1608,7 +1684,9 @@ impl Chat {
             return Err(owner_lost());
         }
         self.search.invalidate();
+        self.turn_activity = None;
         self.cases = Default::default();
+        self.decision = Default::default();
         self.folder_name = self.scope.folder_name(&self.working_directory);
         self.screen = None;
         self.review = None;
@@ -1815,6 +1893,14 @@ fn capture<R>(cx: &mut Context, action: impl FnOnce(&mut Context) -> R) -> (Stri
     });
     diagnostics.extend_from_slice(&data);
     (String::from_utf8_lossy(&diagnostics).into_owned(), result)
+}
+
+fn scoring_choice(key: &Input, answer: String) -> String {
+    if matches!(key, Input::Command) {
+        answer
+    } else {
+        String::new()
+    }
 }
 
 fn append_activity(activity: &mut String, text: &str) {

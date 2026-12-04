@@ -1,0 +1,36 @@
+  AIRK WORKBENCH   Manuscript exports                                                                  No active turn
+   Search   Chat   Sub-agents   Records   Help
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ▌ Review decision
+  Codex   Ask before editing   Recording idle   Requests 0
+  Save hold decision in QA exports · 2 citations · Recorded by QA reviewer
+  Decision cabb9364 · F2 confirms this save. Esc returns to the draft.
+  revision unavailable
+
+  ┌─ Hold sign-off ──────────────────────────────────────────────────────┐  ┌─ Indexed sources and activity ────────┐
+  │ Two-scene export · patched build c41d7a0                             │  │ runs/qa-17.md @ b8b249ce              │
+  │                                                                      │  │ runs/retest-exit-zero.md @ b8b249ce   │
+  │ Reported outcome                                                     │  │                                       │
+  │ The report says BLUE HARBOR is present and AMBER LANTERN is absent.  │  │ Recorded tool activity                │
+  │                                                                      │  │ Workbench                             │
+  │ Observed evidence                                                    │  │ Command started                       │
+  │ The indexed report records exit 0 and a read. Neither sentinel has   │  │ Workbench · Context sent · 2 items ·  │
+  │ an attached observation.                                             │  │ runs/qa-17.md,                        │
+  │                                                                      │  │ runs/retest-exit-zero.md              │
+  │ Basis                                                                │  │ Client reported                       │
+  │ Hold sign-off until the generated output, build, fixture and both    │  │ Agent statement recorded              │
+  │ checks are witnessed.                                                │  │ Workbench                             │
+  └──────────────────────────────────────────────────────────────────────┘  │ Command exited with code 0            │
+                                                                            └───────────────────────────────────────┘
+
+
+
+
+
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ▌ > Type a prompt or / for commands
+
+   F2  Confirm save   Esc  Back   F3  Full details   F1  Actions   PgUp/PgDn

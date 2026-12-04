@@ -1,0 +1,36 @@
+  AIRK WORKBENCH   Manuscript exports                          No active turn
+   Search   Chat   Sub-agents   Records   Help
+───────────────────────────────────────────────────────────────────────────────
+
+  ▌ Review decision
+  Codex   Ask before editing   Recording idle   Requests 0
+  Indexed worksheet · Selected output only
+  revision unavailable
+
+  ┌─ Output worksheet ──────────────────────────────────────────────────────┐
+  │ Expected present · BLUE HARBOR                                          │
+  │ Found · Passed                                                          │
+  │                                                                         │
+  │ Expected absent · AMBER LANTERN                                         │
+  │ Found · Failed                                                          │
+  └─────────────────────────────────────────────────────────────────────────┘
+  ┌─ Citations and details ─────────────────────────────────────────────────┐
+  │ out/manuscript-old.docx @ b8b249ce                                      │
+  │ Only the selected output passages were inspected.                       │
+  │                                                                         │
+  │ Reviewer scope                                                          │
+  │ Archive uses a separate format. QA-17 did not check it.                 │
+  └─────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+───────────────────────────────────────────────────────────────────────────────
+  ▌ > Type a prompt or / for commands
+
+   F2  Run   F3  Full receipt   F1  Actions   PgUp/PgDn

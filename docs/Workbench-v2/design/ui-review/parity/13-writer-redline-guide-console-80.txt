@@ -1,0 +1,36 @@
+  AIRK WORKBENCH   Manuscript exports                          No active turn
+   Search   Chat   Sub-agents   Records   Help
+───────────────────────────────────────────────────────────────────────────────
+
+  ▌ Review decision
+  Claude Code   Ask before editing   Recording idle   Requests 0
+  Local review draft
+  revision unavailable
+  Rows 1–23 of 29 · PgUp/PgDn
+  ┌─ Wording review ────────────────────────────────────────────────────────┐
+  │ Compatibility guide · section 2                                         │
+  │                                                                         │
+  │ Earlier wording                                                         │
+  │ All exports omit scenes marked Cut.                                     │
+  │                                                                         │
+  │ Proposed wording                                                        │
+  │ The Manuscript DOCX contract requires exports to omit scenes marked     │
+  │ Cut.                                                                    │
+  │                                                                         │
+  │ Basis                                                                   │
+  │ QA-18 covers Manuscript DOCX. Archive needs a separate fixture and      │
+  │ result.                                                                 │
+  └─────────────────────────────────────────────────────────────────────────┘
+  ┌─ Indexed sources and activity ──────────────────────────────────────────┐
+  │ export-contract.docx @ 9f6a4445                                         │
+  │ docs/compatibility.md @ d6f575ca                                        │
+  │ runs/qa-18.md @ 80d08467                                                │
+  │                                                                         │
+  │ Recorded tool activity                                                  │
+  │ Workbench                                                               │
+  │ Command started                                                         │
+  │ Workbench · Context sent · 2 items · export-contract.docx,              │
+───────────────────────────────────────────────────────────────────────────────
+  ▌ > Type a prompt or / for commands
+
+   S  Save decision   F2  Run   F3  Full details   F1  Actions   PgUp/PgDn

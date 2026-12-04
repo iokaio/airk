@@ -233,6 +233,31 @@ mod tests {
             ("Commands", "", "Requests 2"),
             ("Help", "", "Requests 2"),
             ("Local scoring", "", "Requests 2"),
+            (
+                "Local scoring",
+                "Model download · 1234 bytes · GPU",
+                "1234 bytes",
+            ),
+            (
+                "Permissions",
+                "Write guide.md · Outside the intended write folder",
+                "guide.md",
+            ),
+            (
+                "Permissions",
+                "Intended write folder: Manuscript\nThis client can write elsewhere.",
+                "This client can write elsewhere.",
+            ),
+            (
+                "Turn activity",
+                "Revision unavailable · More recorded activity",
+                "More recorded activity",
+            ),
+            (
+                "Review decision",
+                "Save hold decision · 2 citations",
+                "2 citations",
+            ),
         ] {
             let mut screen = Screen::new(title, "scope", "Panel", &body);
             screen.status = Some(Status {

@@ -58,6 +58,10 @@ pub(in super::super) struct Screen<'a> {
 }
 
 impl<'a> Screen<'a> {
+    pub(super) fn primary_first(&self) -> bool {
+        matches!(self.title, "Review decision" | "Permissions")
+    }
+
     pub fn new(title: &'a str, scope: &'a str, label: &'a str, text: &'a str) -> Self {
         Self {
             status: None,
@@ -204,8 +208,13 @@ pub(super) fn frame(
                 split,
             )
         } else {
-            let mut stack = panel(side, room, plain);
-            stack.extend(panel(&screen.main, room, plain));
+            let (first, second) = if screen.primary_first() {
+                (&screen.main, side)
+            } else {
+                (side, &screen.main)
+            };
+            let mut stack = panel(first, room, plain);
+            stack.extend(panel(second, room, plain));
             (stack, Vec::new(), 0)
         }
     } else {
@@ -226,9 +235,8 @@ pub(super) fn frame(
             "[Search]   Chat   Sub-agents   Records   Help"
         }
         "Sub-agents" => "Search   Chat   [Sub-agents]   Records   Help",
-        "Accept this case" | "QA case review" | "Records" | "Trail" => {
-            "Search   Chat   Sub-agents   [Records]   Help"
-        }
+        "Review decision" | "Turn activity" | "Accept this case" | "QA case review" | "Records"
+        | "Trail" => "Search   Chat   Sub-agents   [Records]   Help",
         "Commands" | "Help" => "Search   Chat   Sub-agents   Records   [Help]",
         _ => "Search   [Chat]   Sub-agents   Records   Help",
     };

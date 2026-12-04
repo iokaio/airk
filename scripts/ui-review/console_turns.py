@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Confirm an indexed packet and inspect the actual local role turn and recording."""
+import json
+import re
+
+import win32con
+from console import key, wait_for
+
+NAMES = {
+    "02": "02-architect-compare-remedies",
+    "03": "03-architect-record-recommendation",
+    "07": "07-developer-review-patch",
+    "08": "08-qa-reopen-old-run",
+    "10": "10-qa-hold-signoff",
+    "13": "13-writer-redline-guide",
+    "14": "14-writer-approve-wording",
+}
+
+FLOWS = {
+    "07": ("Developer", "Review the indexed exporter log against the v2 candidate and the workbook.", [
+        ("settlement date", "Payments.xlsx"), ("write_payout_row_v2", "reviews/candidate-v2.rs"),
+        ("Exporter test log", "reviews/exporter-tests.txt")]),
+    "02": ("Conflict investigation", "Compare the remedies and identify who can decide.", [
+        ("omits scenes marked Cut", "export-contract.docx"), ("Cut scene", "src/docx_writer.rs")]),
+    "13": ("Writer", "Revise the guide's claim and show its source.", [
+        ("omits scenes marked Cut", "export-contract.docx"), ("All exports", "docs/compatibility.md")]),
+    "08": ("Qa", "Inspect the earlier two-scene worksheet and the exported DOCX.", [
+        ("QA-17", "runs/qa-17.md"), ("BLUE HARBOR", "out/manuscript-old.docx"),
+        ("AMBER LANTERN", "out/manuscript-old.docx")]),
+    "10": ("Qa", "Compare the patched retest report with its recorded activity.", [
+        ("QA-17", "runs/qa-17.md"), ("sentinel", "runs/retest-exit-zero.md")]),
+}
+
+
+def send_turn(run, board, skill, prompt, sources):
+    run.command("/skill select " + skill, "Outgoing preview", heading="Outgoing preview")
+    run.command("/draft " + prompt, "Outgoing preview", heading="Outgoing preview")
+    for query, path in sources:
+        run.attach(query, path, query if board == "08" and path.endswith(".docx") else None)
+    run.command("/preview", "Local omissions: 0", heading="Outgoing preview")
+    prepared = next(doc["result"]["outcome"] for doc in reversed(run.documents())
+                    if isinstance(doc, dict) and doc.get("status") == "turn_prepared")
+    attachment = json.loads(prepared["request"]["attachment_utf8"])
+    if {row["origin"]["source_relative_path"] for row in attachment["items"]} != {path for _, path in sources}:
+        raise AssertionError("The reviewed role packet omitted its source")
+    screen = run.command("/send", "Type SEND")
+    challenge = re.search(r"Type SEND ([0-9a-f]{8})", screen).group(1)
+    run.command("SEND " + challenge, "Turn settled")
+    settled = next(doc["turn"] for doc in reversed(run.documents()) if isinstance(doc, dict)
+                   and isinstance(doc.get("turn"), dict) and doc["turn"]["phase"] == "terminal")
+    assert settled["terminal_kind"] == "completed", "The offline role turn did not complete"
+    assert settled["receipt"]["packet_sha256"] == prepared["receipt"]["packet_sha256"]
+    assert settled["recording_address"], "The completed turn has no native recording address"
+    activity = run.command("/turn-activity", "Command exited")
+    page = next(doc for doc in reversed(run.documents()) if isinstance(doc,dict) and "disclosures" in doc)
+    assert page["click"] == settled["receipt"]["click_id"] and page["session"] == settled["recording_address"]["session_id"]
+    rows = [item["row"] for item in page["events"]]
+    assert [(row["event"]["kind"], row["witness"]["kind"]) for row in rows] == [
+        ("command_launch", "workbench_host"), ("agent_statement", "client_stream"), ("command_exit", "workbench_host")]
+    assert all(row["turn_id"] == page["click"] for row in rows)
+    assert "Context sent" in activity and "Agent statement recorded" in activity
+    return activity
+
+
+def exporter_checks(run):
+    skill, _, sources = FLOWS["07"]
+    return send_turn(run, "07", skill, "Review the v2 candidate against the workbook definition and run the exporter checks.", sources[:2])
+
+
+def role_turn(run, board, save):
+    flow = {"03": "02", "14": "13"}.get(board, board)
+    activity = send_turn(run,board,*FLOWS[flow])
+    if board == "02":
+        save(activity, "terminal-06-records-and-trail")
+    if board == "08":
+        frame=run.command("/worksheet 2 3 | BLUE HARBOR | AMBER LANTERN | Archive uses a separate format. QA-17 did not check it.", "Found · Failed")
+        assert "Found · Passed" in frame and "manuscript-old.docx" in frame
+        save(frame, NAMES[board])
+        return
+    if flow == "02":
+        run.attach("QA-17", "runs/qa-17.md")
+        run.attach("AMBER LANTERN", "out/manuscript-old.docx", "AMBER LANTERN")
+        args = ("approval", "How should Manuscript DOCX handle Cut scenes?",
+                "Restore omission. Filter Cut scenes and verify the patched writer against the two-scene fixture.",
+                "Revise the contract to permit inclusion. This needs product-owner approval.",
+                "Awaiting owner. The current contract governs. QA-17 documents the earlier discrepancy.",
+                "Architecture reviewer")
+    elif flow == "07":
+        args = ("patch", "Payout CSV · writer v2",
+                "The v2 candidate uses the bank posting date from the Payouts worksheet.",
+                "6 passed on the v1 writer. The indexed test log identifies the tested writer and the separate candidate.",
+                "Consumer check open. Run reads_v1_payout against candidate output before changing the importer.",
+                "Exporter reviewer")
+    elif flow == "13":
+        run.attach("QA-18", "runs/qa-18.md")
+        args = ("wording", "Compatibility guide · section 2",
+                "All exports omit scenes marked Cut.",
+                "The Manuscript DOCX contract requires exports to omit scenes marked Cut.",
+                "QA-18 covers Manuscript DOCX. Archive needs a separate fixture and result.",
+                "Guide editor")
+    else:
+        args = ("hold", "Two-scene export · patched build c41d7a0",
+                "The report says BLUE HARBOR is present and AMBER LANTERN is absent.",
+                "The indexed report records exit 0 and a read. Neither sentinel has an attached observation.",
+                "Hold sign-off until the generated output, build, fixture and both checks are witnessed.",
+                "QA reviewer")
+    kind, *fields = args
+    owner_number = 2 if board == "07" else 1
+    run.command(f"/review new {kind} {owner_number}", "Local review draft")
+    for name, value in zip(("subject", "first", "second", "basis", "author"), fields):
+        run.command("/review " + name + " " + value, "Local review draft")
+    # Observing the reviewed native payload also verifies that the final field was applied.
+    run.command("/review", "Local review draft")
+    pending = next(doc for doc in reversed(run.documents()) if isinstance(doc,dict) and doc.get("author") == fields[-1])
+    assert len(pending["citations"]) >= 2 and fields[-2] in pending["text"]
+    if board in {"03", "07", "10", "14"}:
+        key(0,"s")
+        frame = wait_for(run.child,run.width,"F2 confirms this save.")
+        assert pending["decision_id"][:8] in frame
+        save(frame, NAMES[board])
+        key(win32con.VK_RETURN,"\r")
+        key(0,"x")
+        wait_for(run.child,run.width,"> x")
+        assert not any(isinstance(row,dict) and row.get("status") == "saved" and row.get("id") == pending["decision_id"] for row in run.documents())
+        key(win32con.VK_BACK)
+        wait_for(run.child,run.width,"Type a prompt or / for commands")
+        key(win32con.VK_F2)
+        wait_for(run.child,run.width,"Saved decision")
+        full = next(doc for doc in reversed(run.documents()) if isinstance(doc,dict) and doc.get("status") == "saved")
+        assert full["id"] == pending["decision_id"] and len(full["evidence"]) == len(pending["citations"])
+        frame = run.command("/review reopen " + pending["index_id"] + " " + full["id"], "Open the saved note")
+        assert fields[-2] not in frame and fields[0] not in frame
+        run.command("/review note", fields[0])
+        note = next(doc for doc in reversed(run.documents()) if isinstance(doc,dict) and doc.get("status") == "note_detail")
+        assert note["text"] == pending["text"]
+    else:
+        save(wait_for(run.child, run.width, fields[0]), NAMES[board])

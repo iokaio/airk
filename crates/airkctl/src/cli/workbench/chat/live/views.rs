@@ -22,6 +22,24 @@ pub(super) struct Choice {
     pub command: String,
 }
 
+fn permission_target<'a>(path: Option<&'a str>, root: Option<&str>) -> &'a str {
+    path.map(|path| {
+        root.and_then(|root| std::path::Path::new(path).strip_prefix(root).ok())
+            .filter(|p| !p.as_os_str().is_empty())
+            .and_then(|p| p.to_str())
+            .unwrap_or(path)
+    })
+    .unwrap_or("Target unavailable")
+}
+
+fn permission_boundary(outside: Option<bool>) -> &'static str {
+    match outside {
+        Some(true) => "Outside the intended write folder",
+        Some(false) => "Inside the intended write folder",
+        None => "Target scope unknown",
+    }
+}
+
 impl Panels {
     pub fn screen<'a>(
         &'a self,
@@ -70,6 +88,112 @@ impl Panels {
             let _ = write!(out, "\n{}", item.detail);
         }
         out
+    }
+
+    pub fn permissions(chat: &Chat) -> Self {
+        use super::WorkbenchOwnerEvent::PermissionRequest;
+        let mut choices = Vec::new();
+        let multiple = chat.pending.len() > 1;
+        for event in chat.pending.values() {
+            if let PermissionRequest {
+                permission_id,
+                action,
+                target_path,
+                target_root,
+                outside_write_root,
+                options,
+                ..
+            } = event
+            {
+                let name = permission_target(target_path.as_deref(), target_root.as_deref());
+                let boundary = permission_boundary(*outside_write_root);
+                for opt in options {
+                    choices.push(Choice {
+                        label: opt.label.clone(),
+                        detail: if multiple {
+                            format!("Selected request\n{action} · {name}\n{boundary}")
+                        } else {
+                            String::new()
+                        },
+                        command: format!("/permission {permission_id} {}", opt.choice_id),
+                    });
+                }
+            }
+        }
+        Self {
+            label: "Permission request",
+            body: if chat.pending.is_empty() {
+                "No current permission requests.".into()
+            } else {
+                "Choose a response for the request.".into()
+            },
+            side: Some((
+                "Permission level",
+                chat.permission
+                    .as_ref()
+                    .map(|review| {
+                        format!(
+                            "{}\nRevision {:.8}",
+                            super::permissions::summary(review),
+                            review.policy.settings_revision
+                        )
+                    })
+                    .unwrap_or_else(|| "Permission unavailable.".into()),
+            )),
+            choices,
+            footer: Some("Up/Down Select  Enter Stage answer  F2 Run  F3 Full result  F1 Actions"),
+        }
+    }
+
+    pub fn children(chat: &Chat) -> Self {
+        use crate::contract::workbench_agent::ChildDisplayState;
+        let choices: Vec<_> = chat
+            .children
+            .values()
+            .map(|child| {
+                let state = match ChildDisplayState::for_child(child) {
+                    ChildDisplayState::Working => "Working",
+                    ChildDisplayState::NeedsYou => "Needs you",
+                    ChildDisplayState::Done => "Done",
+                    ChildDisplayState::Blocked => "Blocked",
+                    ChildDisplayState::Idle => "Idle",
+                };
+                Choice {
+                    label: format!("{} · {state}", super::agent_name(&child.adapter_id)),
+                    detail: format!(
+                        "Selected sub-agent\n{} · {state}\nParent turn {:.8}",
+                        child.child_id,
+                        child.parent_click_id.to_string()
+                    ),
+                    command: if matches!(
+                        child.stop_status,
+                        super::WorkbenchStopStatus::Running | super::WorkbenchStopStatus::Stopping
+                    ) {
+                        format!("/stop {}", child.child_id)
+                    } else {
+                        "/subagents".into()
+                    },
+                }
+            })
+            .collect();
+        Self {
+            label: "Sub-agents",
+            body: if choices.is_empty() {
+                "No sub-agents started.".into()
+            } else {
+                format!("{} observed sub-agents", choices.len())
+            },
+            side: Some((
+                "Parent and admission",
+                format!(
+                    "Parent client: {}\nAllow sub-agents: {}\nOnly the selected client can start a child during its admitted turn.",
+                    super::agent_name(&chat.adapter),
+                    if chat.allow_subagents { "On" } else { "Off" }
+                ),
+            )),
+            choices,
+            footer: Some("Up/Down Select  Enter Stage action  F2 Run  F3 Full result  F1 Actions"),
+        }
     }
 
     pub fn palette(filter: &str) -> Self {
@@ -354,6 +478,56 @@ impl Chat {
     ) -> String {
         // The status header owns permission, recording, requests and Send confirmation.
         let mut out = String::new();
+        if view == "Local scoring"
+            && let Some(offer) = self
+                .scoring_confirmation
+                .as_ref()
+                .and_then(|status| status.download.as_ref())
+        {
+            let _ = write!(
+                out,
+                "Download {} · {} bytes · {} · May use the GPU\nType Download and press F2 to confirm.",
+                offer.model, offer.bytes, offer.adapter
+            );
+        }
+        if view == "Review decision" {
+            out.push_str(&self.decision.status);
+            if let Some(activity) = &self.turn_activity
+                && !activity.notices.is_empty()
+            {
+                let _ = write!(out, "\n{}", activity.notices);
+            }
+        }
+        if view == "Permissions" && !self.pending.is_empty() {
+            let _ = write!(
+                out,
+                "Pending permission decisions: {}\n{}",
+                self.pending.len(),
+                self.write_boundary(Some(&self.working_directory), self.edit_mode())
+            );
+            for event in self.pending.values() {
+                if let super::WorkbenchOwnerEvent::PermissionRequest {
+                    action,
+                    target_path,
+                    target_root,
+                    outside_write_root,
+                    ..
+                } = event
+                {
+                    let target = permission_target(target_path.as_deref(), target_root.as_deref());
+                    let _ = write!(
+                        out,
+                        "\n{action} · {target} · {}",
+                        permission_boundary(*outside_write_root)
+                    );
+                }
+            }
+        }
+        if view == "Turn activity"
+            && let Some(activity) = &self.turn_activity
+        {
+            out.push_str(&activity.notices);
+        }
         if view == "Projects and scope"
             && let Some(current) = current
         {

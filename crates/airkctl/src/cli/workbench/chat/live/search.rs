@@ -10,10 +10,12 @@ use airk_core::{
 use serde_json::Value;
 use std::fmt::Write;
 
+#[derive(Clone)]
 pub(super) struct SearchBinding {
     pub scope: SelectedScopeObservation,
     publications: PublicationVector,
     names: std::collections::BTreeMap<String, String>,
+    unavailable: std::collections::BTreeMap<String, String>,
 }
 
 impl SearchBinding {
@@ -42,22 +44,50 @@ impl SearchBinding {
                 ))
             })
             .collect();
+        let mut unavailable = std::collections::BTreeMap::new();
+        for member in body["members"].as_array().into_iter().flatten() {
+            let Some(index) = member["index_id"].as_str() else {
+                continue;
+            };
+            let reason = member["cutoff"].as_str().or_else(|| {
+                let result = &member["result"];
+                result.get("structuredContent").unwrap_or(result)["error"]["code"].as_str()
+            });
+            if let Some(code) = reason.filter(|code| {
+                code.len() <= 96
+                    && code
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            }) {
+                unavailable.insert(index.to_owned(), code.replace('_', " "));
+            }
+        }
         Some(Self {
             scope,
             publications,
             names,
+            unavailable,
         })
+    }
+
+    pub fn name(&self, index: airk_core::index_catalog::IndexId) -> String {
+        let id = index.to_string();
+        self.names.get(&id).cloned().unwrap_or(id)
     }
 
     pub fn require_observed(&self) -> Result<(), super::ErrorLine> {
         if let Some(index) = self.publications.first_unobserved() {
             let id = index.to_string();
             let name = self.names.get(&id).unwrap_or(&id);
+            let mut message = format!("Could not confirm {name} is current. Try again.");
+            if let Some(reason) = self.unavailable.get(&id) {
+                let _ = write!(message, " Index observation reported {reason}.");
+            }
             return Err(super::ErrorLine::new(
                 super::ExitClass::Refused,
                 airk_core::workbench_admission::PUBLICATION_UNVERIFIED,
                 true,
-                &format!("Could not confirm {name} is current. Try again."),
+                &message,
             ));
         }
         Ok(())

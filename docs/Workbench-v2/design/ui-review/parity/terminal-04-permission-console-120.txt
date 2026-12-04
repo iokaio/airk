@@ -1,0 +1,36 @@
+  AIRK WORKBENCH   Manuscript exports                                                                     Active turn
+   Search   Chat   Sub-agents   Records   Help
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ▌ Permissions
+  Claude Code   Ask before editing   Recording active   Requests 1
+  Pending permission decisions: 1
+  Intended write folder: Manuscript
+  This client can write elsewhere.
+  Write · docs\compatibility.md · Inside the intended write folder
+
+  ┌─ Permission request ─────────────────────────────────────────────────┐  ┌─ Permission level ────────────────────┐
+  │ Choose a response for the request.                                   │  │ Requested Ask before editing (this    │
+  │ Showing 1–2 of 2 · Up/Down selects                                   │  │ draft). Effective Ask before editing. │
+  │▌> 1  Deny                                                            │  │ Revision absent                       │
+  │   2  Allow once                                                      │  └───────────────────────────────────────┘
+  └──────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ▌ > Type a prompt or / for commands
+
+   ↑↓  Select   Enter  Stage answer   F2  Run   F3  Full result   F1  Actions

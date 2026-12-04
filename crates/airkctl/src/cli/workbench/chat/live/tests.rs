@@ -174,6 +174,8 @@ fn console_with_active_turn(
         pending: BTreeMap::new(),
         children: BTreeMap::new(),
         cases: cases::CaseReview::default(),
+        turn_activity: None,
+        decision: Default::default(),
         search: search::SearchPage::default(),
         screen: None,
         working_directory: root.display().to_string(),
@@ -477,5 +479,14 @@ fn write_folder_uses_the_verified_capability_and_native_name() {
     assert_eq!(
         chat.write_boundary(path, Some(EditMode::Automatic)),
         "Writes to: Exporter"
+    );
+}
+
+#[test]
+fn scoring_download_requires_run_after_entering_the_offer_answer() {
+    assert!(scoring_choice(&Input::Preview, "Download".into()).is_empty());
+    assert_eq!(
+        scoring_choice(&Input::Command, "Download".into()),
+        "Download"
     );
 }

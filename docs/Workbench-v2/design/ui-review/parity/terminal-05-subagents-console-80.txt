@@ -1,0 +1,36 @@
+  AIRK WORKBENCH   Manuscript exports                          No active turn
+   Search   Chat   Sub-agents   Records   Help
+───────────────────────────────────────────────────────────────────────────────
+
+  ▌ Sub-agents
+  Claude Code   Ask before editing   Recording idle   Requests 0
+
+  ┌─ Parent and admission ──────────────────────────────────────────────────┐
+  │ Parent client: Claude Code                                              │
+  │ Allow sub-agents: Off                                                   │
+  │ Only the selected client can start a child during its admitted turn.    │
+  └─────────────────────────────────────────────────────────────────────────┘
+  ┌─ Sub-agents ────────────────────────────────────────────────────────────┐
+  │ No sub-agents started.                                                  │
+  └─────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+───────────────────────────────────────────────────────────────────────────────
+  ▌ > Type a prompt or / for commands
+
+   ↑↓  Select   Enter  Stage action   F2  Run   F3  Full result   F1  Actions

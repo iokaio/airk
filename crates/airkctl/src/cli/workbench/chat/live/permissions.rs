@@ -49,7 +49,7 @@ pub(super) fn query(
     )?)
 }
 
-pub(super) fn label(review: &PermissionReview) -> String {
+pub(super) fn summary(review: &PermissionReview) -> String {
     use airk_core::agent_assist::settings::workbench_permissions::PermissionSource;
     let label = |level| match level {
         Level::FullAccess => "Full access",
@@ -61,11 +61,18 @@ pub(super) fn label(review: &PermissionReview) -> String {
         PermissionSource::Saved => "saved for this agent",
         PermissionSource::Factory => "factory default",
     };
-    let mut text = format!(
-        "Requested {} ({}). Effective {}. Settings revision {}.\n",
+    format!(
+        "Requested {} ({}). Effective {}.",
         label(review.requested.level),
         source,
-        review.effective.map(label).unwrap_or("unavailable"),
+        review.effective.map(label).unwrap_or("unavailable")
+    )
+}
+
+pub(super) fn label(review: &PermissionReview) -> String {
+    let mut text = format!(
+        "{} Settings revision {}.\n",
+        summary(review),
         review.policy.settings_revision
     );
     if review.acknowledgement_required {

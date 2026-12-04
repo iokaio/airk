@@ -316,7 +316,8 @@ fn shell(screen: &Screen<'_>, grid: &mut [Row], cols: usize) {
     let active = match title {
         "Search" | "Evidence" | "Index management" => "Search",
         "Sub-agents" => "Sub-agents",
-        "Accept this case" | "QA case review" | "Records" | "Trail" => "Records",
+        "Review decision" | "Turn activity" | "Accept this case" | "QA case review" | "Records"
+        | "Trail" => "Records",
         "Commands" | "Help" => "Help",
         _ => "Chat",
     };
@@ -551,8 +552,12 @@ pub(super) fn frame(
     let (mut left, right) = if wide {
         (main, side)
     } else {
-        let mut stacked = side;
-        stacked.extend(main);
+        let (mut stacked, second) = if screen.primary_first() {
+            (main, side)
+        } else {
+            (side, main)
+        };
+        stacked.extend(second);
         (stacked, Vec::new())
     };
     if let Some(inspect) = &screen.detail

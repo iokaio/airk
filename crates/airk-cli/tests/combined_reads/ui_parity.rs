@@ -200,16 +200,26 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
             None
         };
         if console {
-            let published: &[(usize, &str)] = if unpublished_payments {
-                &[(3, "src/csv.rs"), (4, "tests/payout.rs")]
-            } else if case.is_some() {
-                &[(0, "export-contract.docx"), (1, "src/docx_writer.rs"), (2, "fixtures/two-scene.fixture.json")]
-            } else {
-                &[]
-            };
-            // Observe each required publication before entering a timed W4 journey.
-            // Payments stays genuinely unpublished for management; case review uses all three manuscript members.
-            for &(n, file) in published {
+            let folders = [1, 3].map(|n| Path::new(&fixture.registrations[slot(n)].root).canonicalize()).into_iter().collect::<std::io::Result<Vec<_>>>()?;
+            fs::write(installed.root.join("console-role-folders.json"), serde_json::to_vec(&folders)?)?;
+            if boards == "07" {
+                let python = PathBuf::from(std::env::var_os("AIRK_TEST_UI_PYTHON").context("select the test interpreter")?).canonicalize()?;
+                ensure!(python.file_name().is_some_and(|n| n.eq_ignore_ascii_case("python.exe")), "expected the test interpreter");
+                let digest = airk_cli::runtime_pair::digest_file(&python)?;
+                fs::write(installed.root.join("console-test-python.json"), serde_json::to_vec(&(python, digest))?)?;
+            }
+            let payout = |board: &str| matches!(board, "04" | "05" | "06" | "07" | "T03");
+            let mut published = Vec::new();
+            if boards.is_empty() || boards.split(',').any(|board| !payout(board)) {
+                published.extend([(0, "export-contract.docx"), (1, "src/docx_writer.rs"), (2, "fixtures/two-scene.fixture.json")]);
+            }
+            if boards.is_empty() || boards.split(',').any(payout) {
+                published.extend([(3, "src/csv.rs"), (4, "tests/payout.rs")]);
+                if !unpublished_payments { published.push((5, "Payments.xlsx")); }
+            }
+            // Read every expected publication before entering its project. Board 04
+            // deliberately keeps Payments unavailable until ordinary index management.
+            for (n, file) in published {
                 let info = common::block_on(workbench_cli(
                     &fixture,
                     Some(&fixture.indexes[slot(n)].to_string()),
@@ -235,6 +245,7 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
                 .arg(boards)
                 .env("AIRK_UI_REVIEW_CASE", serde_json::to_string(&case)?)
                 .env("AIRK_UI_REVIEW_CONSOLE_OBSERVER", std::env::current_exe()?)
+                .env("AIRK_UI_REVIEW_EXPORTER_REGISTRATION", fixture.registrations[slot(3)].binding.to_string())
                 .args((0..SOURCES.len()).map(|source| &fixture.registrations[slot(source)].root))
                 .args((0..SOURCES.len()).map(|source| fixture.indexes[slot(source)].to_string()))
                 .status()?;

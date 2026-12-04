@@ -1,0 +1,36 @@
+  AIRK WORKBENCH   Manuscript exports                          No active turn
+   Search   Chat   Sub-agents   Records   Help
+───────────────────────────────────────────────────────────────────────────────
+
+  ▌ Review decision
+  Codex   Ask before editing   Recording idle   Requests 0
+  Save hold decision in QA exports · 2 citations · Recorded by QA reviewer
+  Decision 60db1ee1 · F2 confirms this save. Esc returns to the draft.
+  revision unavailable
+  Rows 1–22 of 28 · PgUp/PgDn
+  ┌─ Hold sign-off ─────────────────────────────────────────────────────────┐
+  │ Two-scene export · patched build c41d7a0                                │
+  │                                                                         │
+  │ Reported outcome                                                        │
+  │ The report says BLUE HARBOR is present and AMBER LANTERN is absent.     │
+  │                                                                         │
+  │ Observed evidence                                                       │
+  │ The indexed report records exit 0 and a read. Neither sentinel has an   │
+  │ attached observation.                                                   │
+  │                                                                         │
+  │ Basis                                                                   │
+  │ Hold sign-off until the generated output, build, fixture and both       │
+  │ checks are witnessed.                                                   │
+  └─────────────────────────────────────────────────────────────────────────┘
+  ┌─ Indexed sources and activity ──────────────────────────────────────────┐
+  │ runs/qa-17.md @ b8b249ce                                                │
+  │ runs/retest-exit-zero.md @ b8b249ce                                     │
+  │                                                                         │
+  │ Recorded tool activity                                                  │
+  │ Workbench                                                               │
+  │ Command started                                                         │
+  │ Workbench · Context sent · 2 items · runs/qa-17.md,                     │
+───────────────────────────────────────────────────────────────────────────────
+  ▌ > Type a prompt or / for commands
+
+   F2  Confirm save   Esc  Back   F3  Full details   F1  Actions   PgUp/PgDn

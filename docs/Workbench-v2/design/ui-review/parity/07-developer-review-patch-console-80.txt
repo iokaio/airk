@@ -1,0 +1,36 @@
+  AIRK WORKBENCH   Payout CSV                                  No active turn
+   Search   Chat   Sub-agents   Records   Help
+───────────────────────────────────────────────────────────────────────────────
+
+  ▌ Review decision
+  Claude Code   Ask before editing   Recording idle   Requests 0
+  Offer patch in Exporter · 3 citations · Recorded by Exporter reviewer
+  Decision 9bbd8fc4 · F2 confirms this save. Esc returns to the draft.
+  revision unavailable
+  Rows 1–22 of 29 · PgUp/PgDn
+  ┌─ Offer patch ───────────────────────────────────────────────────────────┐
+  │ Payout CSV · writer v2                                                  │
+  │                                                                         │
+  │ Candidate                                                               │
+  │ The v2 candidate uses the bank posting date from the Payouts worksheet. │
+  │                                                                         │
+  │ Verification                                                            │
+  │ 6 passed on the v1 writer. The indexed test log identifies the tested   │
+  │ writer and the separate candidate.                                      │
+  │                                                                         │
+  │ Basis                                                                   │
+  │ Consumer check open. Run reads_v1_payout against candidate output       │
+  │ before changing the importer.                                           │
+  └─────────────────────────────────────────────────────────────────────────┘
+  ┌─ Indexed sources and activity ──────────────────────────────────────────┐
+  │ Payments.xlsx @ 2365e00e                                                │
+  │ reviews/candidate-v2.rs @ 7f7caec1                                      │
+  │ reviews/exporter-tests.txt @ 7f7caec1                                   │
+  │                                                                         │
+  │ Recorded tool activity                                                  │
+  │ Workbench                                                               │
+  │ Command started                                                         │
+───────────────────────────────────────────────────────────────────────────────
+  ▌ > Type a prompt or / for commands
+
+   F2  Confirm save   Esc  Back   F3  Full details   F1  Actions   PgUp/PgDn

@@ -69,7 +69,7 @@ def public_scope(raw, source, catalog_root, width, expected_name):
         screen.Close()
 
 
-def wait_for(child, width, marker, *, heading=None):
+def wait_for(child, width, marker, *, heading=None, empty_composer=False):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         frame = cells(width, 36)
@@ -81,7 +81,8 @@ def wait_for(child, width, marker, *, heading=None):
                     len(rows) > 4 and rows[4].strip() == "▌ " + heading)
             )
         )
-        if title_matches and marker in frame:
+        cleared = not empty_composer or any("▌ > Type a prompt or / for commands" in row for row in rows)
+        if title_matches and marker in frame and cleared:
             return frame
         if child.poll() is not None:
             raise RuntimeError(f"Console exited with {child.returncode}: {frame}")
