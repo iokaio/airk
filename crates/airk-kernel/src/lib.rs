@@ -843,21 +843,7 @@ impl Kernel {
         lines: impl Iterator<Item = (usize, &'a str)>,
         max_bytes: usize,
     ) -> Result<SearchResponse> {
-        let mut remaining = max_bytes;
-        let mut text = String::new();
-        let mut truncated = false;
-        for (number, line) in lines {
-            if number < start_line || number > end_line {
-                continue;
-            }
-            let (part, cut) = truncate_utf8(line, remaining);
-            remaining -= part.len();
-            text.push_str(&part);
-            if cut {
-                truncated = true;
-                break;
-            }
-        }
+        let (text, truncated) = Self::indexed_range_text(start_line, end_line, lines, max_bytes);
         Ok(SearchResponse {
             focus: None,
             publication,
@@ -879,6 +865,29 @@ impl Kernel {
                 truncated,
             }],
         })
+    }
+
+    /// Project the canonical indexed line range without changing its UTF-8 bytes.
+    fn indexed_range_text<'a>(
+        start_line: usize,
+        end_line: usize,
+        lines: impl Iterator<Item = (usize, &'a str)>,
+        max_bytes: usize,
+    ) -> (String, bool) {
+        let mut remaining = max_bytes;
+        let mut text = String::new();
+        for (number, line) in lines {
+            if number < start_line || number > end_line {
+                continue;
+            }
+            let (part, cut) = truncate_utf8(line, remaining);
+            remaining -= part.len();
+            text.push_str(&part);
+            if cut {
+                return (text, true);
+            }
+        }
+        (text, false)
     }
 
     pub fn file_info(&self, path: &str) -> Result<FileInfo> {

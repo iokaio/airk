@@ -384,7 +384,8 @@ async fn response_inner(
     {
         return tools_call::failed(&error);
     }
-    let explicit_subset = tools_call::uses_combined_arguments(&call.tool, &arguments);
+    let explicit_subset = tools_call::uses_combined_arguments(&call.tool, &arguments)
+        || airk_core::tool_names::operation(&call.tool) == airk_core::agent_assist::document::TOOL;
     if index_ids.len() == 1 && !explicit_subset {
         arguments = match tools_call::single_index_arguments(arguments) {
             Ok(arguments) => arguments,

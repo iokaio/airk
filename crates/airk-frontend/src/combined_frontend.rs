@@ -39,6 +39,7 @@ use std::{
 mod agent;
 mod answer;
 mod cursor;
+mod document;
 mod member_runner;
 
 // A canonical body is bounded separately from its public MCP presentation.
@@ -1812,6 +1813,11 @@ impl<S: Session> Backend<S> {
                 .execute_answer(args, selected, before, admission.context)
                 .await;
         }
+        if tool == airk_core::agent_assist::document::NATIVE_TOOL {
+            return self
+                .execute_document(args, selected, before, &admission.context)
+                .await;
+        }
         if airk_core::combined_reads::agent_evidence::AgentCodeOperation::from_tool(tool).is_some()
         {
             return self
@@ -2490,9 +2496,6 @@ impl<S: Session> RemoteTools for Backend<S> {
     }
     fn query_concurrency(&self) -> usize {
         airk_host::service_resource_policy::query_concurrency(&self.control)
-    }
-    fn uses_response_mode(&self, tool: &str) -> bool {
-        !matches!(tool, "airk_query_scope" | "query_scope")
     }
     fn client(&self, client: airk_core::usage::ClientFamily) {
         if let Ok(mut current) = self.client.lock() {

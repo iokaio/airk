@@ -109,8 +109,7 @@ impl RemoteTools for OpenBackend {
     }
     /// The list tool takes only its cursor and workspace.
     fn uses_response_mode(&self, tool: &str) -> bool {
-        // query_scope's schema takes no response_mode (as on every backend).
-        !matches!(tool, "query_scope" | "airk_query_scope")
+        airk_mcp::remote::takes_response_mode(tool)
             && tool != airk_mcp::open::LIST_SCOPES
             && !airk_mcp::workbench_reads::is_read(tool)
     }
@@ -217,6 +216,8 @@ mod tests {
         assert!(!backend.uses_response_mode("list_scopes"));
         assert!(backend.uses_response_mode("search_passages"));
         assert!(!backend.uses_response_mode("query_scope"));
+        assert!(!backend.uses_response_mode("read_document"));
+        assert!(!backend.uses_response_mode("airk_read_document"));
         Ok(())
     }
 

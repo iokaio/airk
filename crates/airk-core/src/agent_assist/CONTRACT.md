@@ -545,6 +545,7 @@ operation needs no rename-table row. [Workbench decision 64](../../../../docs/Wo
 | Field | Meaning |
 | --- | --- |
 | `path` | Required exact canonical indexed path, 1 to 4,096 UTF-8 bytes. Relative to the index namespace, including a registered root alias when the index uses one. |
+| `index` | Optional native index ID or unambiguous index name within the admitted selection. It only narrows that selection. |
 | `section` | Optional indexed heading, 1 to 512 UTF-8 bytes. An exact heading or its full indexed heading path selects its section, ending at the next heading of equal or higher level. Multiple identical matches require a more specific heading path. |
 | `page` | Optional positive native document page number. |
 | `sheet` | Optional exact indexed worksheet name, 1 to 256 UTF-8 bytes. |
@@ -587,8 +588,8 @@ value has no continuation beyond the text the index retained.
 Use the same live window scope admission as `find_code` and keep it
 through delivery. Resolve the path exactly in the authorized selection
 before loading document text. In a multi-index scope admit the unique
-matching indexed document. An ambiguous match requires an index
-selection through the surface's existing scope control. Enforce the
+matching indexed document. An ambiguous match asks the caller to retry
+with `index`. A selector outside the admitted selection is `scope_refused`. Enforce the
 virtual path and original source root restrictions and make no
 out-of-scope existence checks. Pin the current publication across native
 reads. Confirm the live source digest using the native guarded
@@ -619,7 +620,7 @@ stable messages that disclose no other source roots or file content.
 | --- | --- |
 | `invalid_input` | Invalid request, incompatible or ambiguous selector, or malformed continuation. |
 | `scope_refused` | The path or read falls outside the admitted live scope, or that authority changes. |
-| `originating_index_required` | The same path matches multiple selected indexes. |
+| `originating_index_required` | The same path matches multiple selected indexes, or the index name is ambiguous. The message names `index` and asks for the native ID. |
 | `index_unavailable` | The current publication is unavailable or its native read cannot be verified. |
 | `not_indexed` | An admissible document path has no indexed document in the eligible publication. |
 | `stale` | The live source is missing or differs from indexed bytes, or the continuation's publication, scope or selectors no longer match. |

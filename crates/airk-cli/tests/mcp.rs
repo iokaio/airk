@@ -172,6 +172,7 @@ fn assert_local_mcp_catalog_names(tools: &[Value]) {
     let expected = [
         "airk_help",
         "find_code",
+        "read_document",
         "read_work",
         "related_code",
         "trail_query",

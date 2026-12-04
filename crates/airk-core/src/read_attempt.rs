@@ -7,6 +7,8 @@ use std::time::Duration;
 /// The read attempt of every tool except Answer: the 120 s operation plus 5 s
 /// for delivery. Transports mint at most this for a non-Answer tool.
 pub const MAX_READ_BUDGET: Duration = Duration::from_secs(125);
+/// The original operation deadline, including scope admission, for an exact document read.
+pub const DOCUMENT_READ_BUDGET: Duration = Duration::from_secs(5);
 /// Answer /3's operation ceiling (`arbiter::answer_loop::MAX_DEADLINE_MS`).
 pub const MAX_ANSWER_DEADLINE: Duration =
     Duration::from_millis(crate::arbiter::answer_loop::MAX_DEADLINE_MS);
@@ -29,6 +31,8 @@ pub fn is_answer_tool(tool: &str) -> bool {
 pub fn read_budget_for_tool(tool: &str) -> Duration {
     if is_answer_tool(tool) {
         MAX_ANSWER_READ_BUDGET
+    } else if crate::tool_names::operation(tool) == crate::tool_names::READ_DOCUMENT {
+        DOCUMENT_READ_BUDGET
     } else {
         MAX_READ_BUDGET
     }

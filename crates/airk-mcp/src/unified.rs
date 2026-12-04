@@ -12,7 +12,7 @@ mod scoped_tests;
 
 mod context;
 
-pub const GUIDANCE: &str = "find_code returns where a name or phrase is defined, used and tested, as ranges to read. related_code returns what belongs with a target or a described change: callers, callees, configuration, covering tests and the command that runs only those; purpose=trace gives the call path. Both are checked against the working files. Typed retries are safe; never replay uncertain work.";
+pub const GUIDANCE: &str = "find_code returns where a name or phrase is defined, used and tested, as ranges to read. related_code returns what belongs with a target or a described change: callers, callees, configuration, covering tests and the command that runs only those; purpose=trace gives the call path. Both are checked against the working files. read_document returns indexed text from one current document with its original locations and revision. Typed retries are safe; never replay uncertain work.";
 
 const UI_NAMES: &[(&str, &str)] = &[
     ("draft_search", "airk_explorer_suggest_search"),
@@ -638,7 +638,7 @@ impl RemoteTools for Unified {
         false
     }
     fn uses_response_mode(&self, tool: &str) -> bool {
-        if matches!(tool, "query_scope" | "airk_query_scope") {
+        if !crate::remote::takes_response_mode(tool) {
             return false;
         }
         crate::local::tools()

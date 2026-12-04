@@ -1,7 +1,8 @@
 # Workbench read tools · Decision 8
 
 The public loopback catalog has five advertised operations:
-find_code, related_code, airk_help, trail_query and read_work.
+find_code, related_code, airk_help, trail_query, read_work and read_document.
+The exact document reader follows the [agent document contract](../../../airk-core/src/agent_assist/CONTRACT.md).
 The two new catalog names map to airk_trail_query and airk_read_work
 at the existing native tool owner. Alternate spellings route to the
 same operations. Human-facing native operations retain their own

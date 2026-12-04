@@ -44,7 +44,7 @@ pub fn catalog_name(mcp: &str) -> &str {
         .map_or(mcp, |(catalog, _)| catalog)
 }
 
-/// The public tools an MCP client sees and may call: the two agent tools
+/// The public tools an MCP client sees and may call: the original two agent tools
 /// (`agent_assist/CONTRACT.md` decision A13). The user's decision on
 /// question 22 of `docs/arbiter/back-to-rust.md` section 6.10 (28 November
 /// 2026) dropped the seven earlier retrieval tools from MCP outright. Every
@@ -53,14 +53,19 @@ pub fn catalog_name(mcp: &str) -> &str {
 /// public or its native name.
 ///
 /// The user approved a third, `airk_help`, for Phase 5 (question 29): it answers how AIRK works
-/// from the bundled help documents and retrieves no code.
-pub const MCP_TOOLS: [&str; 5] = [
+/// from the bundled help documents and retrieves no code. Workbench decision 64 adds
+/// bounded indexed text for one named document.
+pub const MCP_TOOLS: [&str; 6] = [
     "find_code",
     "related_code",
     "airk_help",
     "trail_query",
     "read_work",
+    READ_DOCUMENT,
 ];
+
+/// Exact indexed document read, with the same public and operation spelling.
+pub const READ_DOCUMENT: &str = "read_document";
 
 /// Whether an MCP client may see and call `name`: one of [`MCP_TOOLS`], or
 /// the native `airk_*` name of one. An old public name selects nothing.
@@ -136,7 +141,7 @@ mod tests {
             "owner": "airk-core::tool_names::RENAMED_PUBLIC_TOOLS",
             "renamed": renamed,
             "mcp_tools": MCP_TOOLS,
-            "mcp_decision": "Workbench v2 decision 8: five advertised tools. Find and Related retain their names, Help retains airk_help, and Workbench adds trail_query and read_work.",
+            "mcp_decision": "Workbench v2 decisions 8 and 64: six advertised tools. Find and Related retain their names, Help retains airk_help, and Workbench adds trail_query, read_work and read_document.",
         });
         let text = serde_json::to_string_pretty(&value).unwrap() + "\n";
         if std::env::var_os("AIRK_WRITE_PUBLIC_TOOL_NAMES").as_deref()
@@ -170,7 +175,8 @@ mod tests {
                 "related_code",
                 "airk_help",
                 "trail_query",
-                "read_work"
+                "read_work",
+                "read_document"
             ]
         );
     }

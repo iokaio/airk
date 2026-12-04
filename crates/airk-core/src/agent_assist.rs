@@ -14,6 +14,7 @@ pub use prompt::{
     history_receipt_selector, readiness_version, secret_marker, valid_history_path,
     valid_history_ref, valid_release_tag, version_tag,
 };
+pub mod document;
 pub mod locate;
 pub mod map;
 pub mod receipt;

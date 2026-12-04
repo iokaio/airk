@@ -32,6 +32,11 @@ pub enum AgentToolErrorCode {
     ScopeRefused,
     IndexUnavailable,
     OriginatingIndexRequired,
+    NotIndexed,
+    Stale,
+    UnsupportedFormat,
+    UseFileTools,
+    SourceUnverified,
 }
 
 impl AgentToolErrorCode {
@@ -41,6 +46,11 @@ impl AgentToolErrorCode {
             Self::ScopeRefused => "scope_refused",
             Self::IndexUnavailable => "index_unavailable",
             Self::OriginatingIndexRequired => "originating_index_required",
+            Self::NotIndexed => "not_indexed",
+            Self::Stale => "stale",
+            Self::UnsupportedFormat => "unsupported_format",
+            Self::UseFileTools => "use_file_tools",
+            Self::SourceUnverified => "source_unverified",
         }
     }
 }

@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 // The two agent tools (Phase 4, decisions A9 to A12).
 mod combined;
+mod document;
 mod find;
 mod live;
 mod map;

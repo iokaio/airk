@@ -1541,6 +1541,37 @@ impl AirkServer {
     }
 
     #[tool(
+        name = "airk_read_document",
+        description = "Read indexed text from one current Word, Excel, PDF or other supported document. Supply its exact indexed path, optionally an index within scope, a section, page, sheet, cell range or phrase. The reply keeps original locators, the revision, byte and time limits, and any continuation.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn read_document(
+        &self,
+        Parameters(request): Parameters<airk_core::agent_assist::document::DocumentRequest>,
+    ) -> CallToolResult {
+        use airk_core::agent_assist::document::TIME_LIMIT;
+        let deadline = std::time::Instant::now() + TIME_LIMIT;
+        let deadline = self
+            .read_attempt
+            .as_ref()
+            .map_or(deadline, |attempt| deadline.min(attempt.deadline()));
+        self.execute_verification_aware(
+            UsageOperation::ReadDocument,
+            ResponseArgs {
+                response_mode: Some(response::ResponseMode::Full),
+                ..Default::default()
+            },
+            true,
+            move |kernel| kernel.read_document(&request, deadline),
+        )
+        .await
+    }
+
+    #[tool(
         name = "airk_outline",
         description = "Use when you know one file and need to find where something is in it. Takes one exact path; returns its imports, definitions and document headings with line locations, in file order, paged by cursor. Compact by default; compact=false adds full facts and IDs. A large file can take several pages; airk_symbols with path finds one definition in it directly. Then, if useful: airk_read_file on a listed range.",
         annotations(

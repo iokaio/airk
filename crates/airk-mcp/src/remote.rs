@@ -26,6 +26,14 @@ mod scoped_tests;
 /// The native 64 KiB logical reply bound is not this encoded transport bound.
 pub(crate) const PUBLIC_TOOL_ENVELOPE_BYTES: usize = 1024 * 1024;
 
+/// The two native read contracts with a fixed projection take no display-mode argument.
+pub fn takes_response_mode(tool: &str) -> bool {
+    !matches!(
+        airk_core::tool_names::operation(tool),
+        "query_scope" | "read_document"
+    )
+}
+
 pub type RemoteFuture<'a> =
     Pin<Box<dyn Future<Output = anyhow::Result<serde_json::Value>> + Send + 'a>>;
 pub type ReadyFuture<'a> = Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + 'a>>;
@@ -106,7 +114,7 @@ pub trait RemoteTools: Send + Sync + 'static {
         true
     }
     fn uses_response_mode(&self, tool: &str) -> bool {
-        !matches!(tool, "query_scope" | "airk_query_scope")
+        takes_response_mode(tool)
     }
     fn client(&self, _client: airk_core::usage::ClientFamily) {}
     fn call(

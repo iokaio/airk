@@ -262,7 +262,11 @@ pub(super) async fn selection_read(
             .map_err(SelectionRead::Failed)?;
     }
     let (backend, arguments) = match grant.selection.index_ids.as_slice() {
-        [index_id] if !uses_combined_arguments(&tool, &arguments) => {
+        [index_id]
+            if !uses_combined_arguments(&tool, &arguments)
+                && airk_core::tool_names::operation(&tool)
+                    != airk_core::agent_assist::document::TOOL =>
+        {
             if matches!(
                 airk_core::tool_names::operation(&tool),
                 "status" | "diagnostics"

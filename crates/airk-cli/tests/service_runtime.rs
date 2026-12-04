@@ -1991,6 +1991,7 @@ fn assert_local_agent_catalog_names(tools: &[serde_json::Value]) -> Result<()> {
     let expected = [
         "airk_help",
         "find_code",
+        "read_document",
         "read_work",
         "related_code",
         "trail_query",

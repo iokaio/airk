@@ -327,6 +327,7 @@ pub fn validate_native_arguments(
                 "relationship hops must be1..3"
             );
         }
+        "read_document" => typed!(airk_core::agent_assist::document::DocumentRequest).validate()?,
         "find_code" | "related_code" => {
             agent_code_arguments(tool, args)?;
         }

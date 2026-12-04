@@ -92,6 +92,7 @@ pub enum UsageOperation {
     /// `airk_find_code` and `airk_related_code`, the two agent tools (decisions A9 and A10).
     FindCode,
     RelatedCode,
+    ReadDocument,
     /// `airk_session_map` (agent assistance decision A8).
     SessionMap,
 }
