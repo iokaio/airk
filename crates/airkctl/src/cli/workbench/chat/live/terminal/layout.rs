@@ -45,6 +45,7 @@ impl Status<'_> {
 
 pub(in super::super) struct Screen<'a> {
     pub status: Option<Status<'a>>,
+    pub qualified_case: Option<(&'a str, &'a [String; 2])>,
     pub published: Option<(usize, usize)>,
     pub results: Option<(&'a super::super::search::SearchPage, usize)>,
     pub title: &'a str,
@@ -60,6 +61,7 @@ impl<'a> Screen<'a> {
     pub fn new(title: &'a str, scope: &'a str, label: &'a str, text: &'a str) -> Self {
         Self {
             status: None,
+            qualified_case: None,
             published: None,
             results: None,
             title,
@@ -224,7 +226,9 @@ pub(super) fn frame(
             "[Search]   Chat   Sub-agents   Records   Help"
         }
         "Sub-agents" => "Search   Chat   [Sub-agents]   Records   Help",
-        "QA case review" | "Records" | "Trail" => "Search   Chat   Sub-agents   [Records]   Help",
+        "Accept this case" | "QA case review" | "Records" | "Trail" => {
+            "Search   Chat   Sub-agents   [Records]   Help"
+        }
         "Commands" | "Help" => "Search   Chat   Sub-agents   Records   [Help]",
         _ => "Search   [Chat]   Sub-agents   Records   Help",
     };

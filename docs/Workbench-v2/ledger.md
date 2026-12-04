@@ -957,3 +957,14 @@ An early serialized Admin run on the case branch failed the agent-profile DOM ob
 The replacement case commit on `db36e785f` retains the reviewed Board 11 capture pair. A fresh disposable I4 run completed both widths in 62.80 seconds without retry. The signed Send fix distinguishes failed member observations from confirmed absence, and the stale-passage test still exercises its deliberate publication and catalog changes. Scoped Clippy and 42 console tests passed (462 filtered). Serialized Edge passed 285 Admin, 246 shared UI and 1,151 editor tests. Repository checks passed for 12,476 public files. Decision 68 records the native member observation contract.
 
 The mechanical replay on `a245106de` passed scoped Clippy, all 42 selected console tests (463 filtered), and the disposable Board 11 at both widths in 63.82 seconds. Serialized Edge passed 286 Admin, 246 shared and 1,157 editor tests. Repository checks covered 12,477 public files. The approved implementation and public frame bytes are identical to `25c78f403`.
+
+
+
+
+### Board 11 acceptance action
+
+The qualified case shows both typed observation outcomes, the short run ID and the output basename. F3 retains the complete witness and native qualification result. A opens the decision note for a fresh decision ID under the visible Local QA attribution. Escape returns without saving. A text-bearing Enter leaves the note pending. F2 runs the same admission and save path as the typed `/case accept` command. The form rechecks the live grant and publications before admitting the save.
+
+The signed replacement of the case action on `25c78f403` completed the disposable I4 Board 11 journey at 120 and 80 columns in 69.43 seconds. It qualified the native witness, confirmed the note and reopened the decision. Scoped Clippy passed in 31.93 seconds, the matched build in 11.46 seconds and 42 console cases in 24.387 seconds (462 filtered). Serialized Edge passed 285 Admin, 246 shared UI and 1,151 editor tests. Repository checks passed for 12,476 public files. Public frame bytes are the previously reviewed pair. Fresh private captures and the run receipt are in `temp/wb-console-visual/boards-case-pair-second`.
+
+The action replay on `dd055b74b` passed scoped Clippy, 42 selected console tests (463 filtered), Edge 286/246/1,157, and check-repo on 12,477 public files. Its overlapping Edge and Board 11 run stopped at 120 columns after two retryable `workbench_publication_unverified` refusals for Contracts. A dedicated Board 11 run after Edge exited passed at both widths in 70.66 seconds with the same native budgets and assertions. The earlier refused trace remains in `boards-case-reviewed-2/raw`. The implementation and published Board 11 assets preserve `3714589bc`.

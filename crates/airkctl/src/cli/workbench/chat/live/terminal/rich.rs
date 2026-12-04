@@ -171,6 +171,50 @@ fn region(region: &Region<'_>, cols: usize, coverage: Option<(bool, bool)>) -> V
     rows
 }
 
+fn qualified_case_rows(
+    title: &str,
+    metadata: &str,
+    literals: &[String; 2],
+    cols: usize,
+) -> Vec<Row> {
+    let mut rows = vec![rule(cols, '┌', '┐', title)];
+    let mut states = box_row(cols, NORMAL);
+    let x = states.badge(2, "Qualified", GOOD);
+    if x + "Both observations recorded".len() + 4 >= cols {
+        rows.push(states);
+        states = box_row(cols, NORMAL);
+        states.badge(2, "Both observations recorded", GOOD);
+    } else {
+        states.badge(x, "Both observations recorded", GOOD);
+    }
+    rows.push(states);
+    for line in wrapped(metadata, cols - 4) {
+        let mut row = box_row(cols, NORMAL);
+        row.put(2, &line, NORMAL, cols - 2);
+        rows.push(row);
+    }
+    for (i, (expect, result)) in [("Expected present", "Found"), ("Expected absent", "Absent")]
+        .into_iter()
+        .enumerate()
+    {
+        for part in wrapped(&literals[i], cols - 4) {
+            let mut row = box_row(cols, NORMAL);
+            row.put(2, &part, NORMAL, cols - 2);
+            rows.push(row);
+        }
+        let mut row = box_row(cols, NORMAL);
+        let x = row.put(2, expect, DIM, cols - 2);
+        row.badge(x + 2, result, GOOD);
+        rows.push(row);
+    }
+    let mut action = box_row(cols, TAB);
+    action.text(1, "▌", GOOD);
+    action.text(3, "A  Accept this case", TAB);
+    rows.push(action);
+    rows.push(rule(cols, '└', '┘', ""));
+    rows
+}
+
 fn search_rows(page: &SearchPage, selected: usize, cols: usize, wide: bool) -> Vec<Row> {
     let mut rows = vec![rule(cols, '┌', '┐', "Indexed passages")];
     let limit = 2.min(page.passages.len());
@@ -272,7 +316,7 @@ fn shell(screen: &Screen<'_>, grid: &mut [Row], cols: usize) {
     let active = match title {
         "Search" | "Evidence" | "Index management" => "Search",
         "Sub-agents" => "Sub-agents",
-        "QA case review" | "Records" | "Trail" => "Records",
+        "Accept this case" | "QA case review" | "Records" | "Trail" => "Records",
         "Commands" | "Help" => "Help",
         _ => "Chat",
     };
@@ -419,6 +463,8 @@ fn composer(grid: &mut [Row], screen: &Screen<'_>, input: &str, cols: usize) {
     if input.is_empty() {
         let placeholder = if screen.title == "Commands" {
             "Filter commands"
+        } else if screen.title == "Accept this case" {
+            "Type the decision note"
         } else {
             "Type a prompt or / for commands"
         };
@@ -484,6 +530,9 @@ pub(super) fn frame(
     let right_x = left_width + 4;
     let main = match screen.results {
         Some((page, idx)) => search_rows(page, idx, left_width, wide),
+        None if let Some((metadata, literals)) = screen.qualified_case => {
+            qualified_case_rows(screen.main.label, metadata, literals, left_width)
+        }
         None => region(&screen.main, left_width, None),
     };
     let coverage = screen

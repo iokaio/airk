@@ -16,19 +16,31 @@ use airk_core::{
 #[derive(Default)]
 pub(super) struct CaseReview {
     opened: Option<(IndexId, WorkbenchId, Box<CaseWitness>)>,
-    qualified: Option<(CaseSelection, SearchBinding)>,
+    qualified: Option<Qualification>,
     saved: Option<(IndexId, WorkbenchId, WorkbenchId)>,
     body: String,
     detail: String,
 }
 
+struct Qualification {
+    case: CaseSelection,
+    binding: SearchBinding,
+    literals: [String; 2],
+}
+
 impl CaseReview {
+    pub(super) fn qualified_view(&self) -> Option<(&str, &[String; 2])> {
+        self.qualified
+            .as_ref()
+            .map(|q| (self.body.as_str(), &q.literals))
+    }
+
     pub fn panel(&self) -> Panels {
         Panels {
             label: "Case decision",
-            body: self.body.clone(),
-            side: Some(("Native receipt", self.detail.clone())),
-            footer: Some("F2 Run   F3 Full result   F1 Actions   PgUp/PgDn"),
+            body: self.qualified.as_ref().map_or_else(|| self.body.clone(), |q| format!("Qualified · Both observations recorded\n{}\n\n{} · Expected present · Found\n{} · Expected absent · Absent\n\nA  Accept this case", self.body, q.literals[0], q.literals[1])),
+            side: Some((if self.opened.is_some() || self.detail.starts_with("Output inspected") { "Typed receipt · Manuscript DOCX" } else { "Case details" }, self.detail.clone())),
+            footer: Some(if self.qualified.is_some() { "A Accept case  F3 Full result  F1 Actions  PgUp/PgDn" } else { "F2 Run  F3 Full result  F1 Actions  PgUp/PgDn" }),
             ..Default::default()
         }
     }
@@ -129,9 +141,10 @@ impl Chat {
                 if author.trim().is_empty() || text.trim().is_empty() {
                     return Err(input("Enter the author and note."));
                 }
-                let (case, binding) = self.cases.qualified.take().ok_or_else(|| {
-                    input("Check the build, fixture and both assertions before accepting.")
-                })?;
+                let Qualification { case, binding, .. } =
+                    self.cases.qualified.take().ok_or_else(|| {
+                        input("Check the build, fixture and both assertions before accepting.")
+                    })?;
                 binding.verify_scope(&self.scope.search_binding()?)?;
                 let (index, run, _) = self
                     .cases
@@ -192,8 +205,8 @@ impl Chat {
                 ..
             } => {
                 self.cases.detail = format!(
-                    "Output inspected\n{}\nSHA-256 {:.12}\nExit code {}",
-                    receipt.output.locator,
+                    "Output inspected\nRun {:.8} · output.docx\nSHA-256 {:.12}\nExit code {}",
+                    run_id.to_string(),
                     receipt.output.content_sha256.to_string(),
                     receipt.exit_code
                 );
@@ -322,19 +335,25 @@ impl Chat {
                 ));
             }
             self.cases.body = format!(
-                "Qualified · Manuscript DOCX\nBuild: {} @ {:.12}\nFixture: {} @ {:.12}\n\n{present} · Expected present · Found\n{absent} · Expected absent · Absent\n\nAccept this case\n/case accept <decision ID> <author> | <note>",
+                "Build: {} @ {:.12}\nFixture: {} @ {:.12}",
                 case.build.relative_path,
                 build_sha.to_string(),
                 case.fixture.source_relative_path,
                 fixture_sha.to_string()
             );
             self.cases.detail = format!(
-                "Output inspected\n{}\nSHA-256 {:.12}\nExit code {}\nScope: this build, fixture and format",
-                witness.output.locator,
+                "Output inspected\nRun {:.8} · output.docx\nSHA-256 {:.12}\nExit code {}\nScope: this build, fixture and format",
+                run.to_string(),
                 witness.output.content_sha256.to_string(),
                 witness.exit_code
             );
-            self.cases.qualified = Some((case, binding));
+            self.cases.qualified = Some(Qualification {
+                case,
+                binding,
+                literals: [present.into(), absent.into()],
+            });
+            let raw = serde_json::to_string_pretty(witness).map_err(|_| super::output_error())?;
+            super::console_write(writeln!(cx.io.stderr, "{raw}"))?;
         } else {
             self.cases.body = result_message(&result);
         }

@@ -267,6 +267,7 @@ impl Chat {
         let mut selected = 0usize;
         let mut raw = false;
         let mut filter: Option<String> = None;
+        let mut case_note = None;
         let mut activity = String::new();
         let mut scroll = 0;
         let mut follow = true;
@@ -298,6 +299,19 @@ impl Chat {
             };
             screen.disclosures = self.disclosures(view, selected, observed_binding.as_ref());
             screen.status = Some(self.terminal_status());
+            if filter.is_none() && !raw && view == "QA case review" {
+                screen.qualified_case = self.cases.qualified_view();
+            }
+            if view == "Accept this case"
+                && let Some(decision) = case_note
+            {
+                screen.disclosures = format!(
+                    "Decision {decision} · Recorded by Local QA\n{}",
+                    self.cases
+                        .qualified_view()
+                        .map_or("", |(metadata, _)| metadata)
+                );
+            }
             if view == "Projects and scope" && !raw && filter.is_none() {
                 screen.published = observed_binding
                     .as_ref()
@@ -348,6 +362,7 @@ impl Chat {
                         return Err(error);
                     }
                     self.reset_scope_state()?;
+                    case_note = None;
                     if cx.output == Output::Json {
                         check_output(json_line(cx, &error))?;
                     }
@@ -401,6 +416,50 @@ impl Chat {
                 }
                 scroll = 0;
                 continue;
+            }
+            if view == "QA case review"
+                && !raw
+                && input.is_empty()
+                && self.cases.qualified_view().is_some()
+                && matches!(key, Input::Character('a' | 'A'))
+            {
+                case_note = Some(id()?);
+                view = "Accept this case";
+                panels = Panels {
+                    label: "Decision note",
+                    body:
+                        "Describe what this case establishes. F2 saves the note and linked receipt."
+                            .into(),
+                    footer: Some("F2 Confirm acceptance  Esc Cancel  PgUp/PgDn  F10 Exit"),
+                    ..Default::default()
+                };
+                scroll = 0;
+                continue;
+            }
+            if let Some(decision) = case_note {
+                match &key {
+                    Input::Clear => {
+                        input.clear();
+                        case_note = None;
+                        panels = self.cases.panel();
+                        view = "QA case review";
+                        scroll = 0;
+                        continue;
+                    }
+                    Input::Command if input.trim().is_empty() => continue,
+                    Input::Command => {
+                        input = format!("/case accept {decision} Local QA | {}", input.trim());
+                        case_note = None;
+                    }
+                    Input::Character(_)
+                    | Input::Backspace
+                    | Input::PageUp
+                    | Input::PageDown
+                    | Input::Quit => {}
+                    #[cfg(any(unix, test))]
+                    Input::Paste { .. } => {}
+                    _ => continue,
+                }
             }
             let key = match key {
                 Input::Enter if input.is_empty() && !raw && !panels.choices.is_empty() => {

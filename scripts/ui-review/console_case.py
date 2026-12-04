@@ -2,9 +2,12 @@
 """Exercise native case qualification, acceptance and explicit detail in the I4 console."""
 import json
 import os
+import re
 import uuid
 
+import win32con
 
+from console import key, wait_for
 
 def review_case(run, capture):
     fixture = json.loads(os.environ["AIRK_UI_REVIEW_CASE"])
@@ -22,16 +25,39 @@ def review_case(run, capture):
     qualify("e" * 64, "differs from the reviewed build.")
     run.command(f"/case accept {decision} Local QA | {note}", "before accepting.")
     view = qualify(fixture["build"], "Accept this case")
-    for label in ("BLUE HARBOR", "Found", "AMBER LANTERN", "Absent", "Output inspected"):
+    for label in ("BLUE HARBOR", "Found", "AMBER LANTERN", "Absent", "Output inspected", "Qualified",
+                  "Both observations recorded", "Typed receipt · Manuscript DOCX", "Accept case", "output.docx"):
         if label not in view:
             raise AssertionError(f"Missing witnessed case disclosure: {label}")
     if not any(row.get("status") == "case_qualified" and row["run_id"] == run_id
                for row in run.documents() if isinstance(row, dict)):
         raise AssertionError("The native owner did not qualify the expected run")
+    if "case-outputs/" in view or run_id in view:
+        raise AssertionError("The overview must show the short run ID and output basename")
     capture(view)
-    run.command(f"/case accept {decision} Local QA | {note}", "Case accepted")
+    key(win32con.VK_F3)
+    wait_for(run.child, run.width, "Full result")
+    key(win32con.VK_F3)
+    wait_for(run.child, run.width, "Both observations recorded")
+    key(0, "A")
+    form = wait_for(run.child, run.width, "Confirm acceptance", heading="Accept this case")
+    decision = re.search(r"Decision ([0-9a-f]{32})", form).group(1)
+    for ch in note:
+        key(0, ch)
+    key(win32con.VK_RETURN, "\r")
+    key(0, "x")
+    wait_for(run.child, run.width, "open.x", heading="Accept this case")
+    if any(isinstance(row, dict) and row.get("status") == "case_accepted" for row in run.documents()):
+        raise AssertionError("Text-bearing Return saved a case")
+    key(win32con.VK_BACK)
+    key(win32con.VK_F2)
+    wait_for(run.child, run.width, "Case accepted")
+    # The documented typed alternative reuses this stable decision ID and exact note.
+    if run.width == 120:
+        qualify(fixture["build"], "Accept this case")
+        run.command(f"/case accept {decision} Local QA | {note}", "Case accepted")
     view = run.command(f"/case reopen {index} {decision}", "Recorded by Local QA")
-    if note in view or "Output inspected" in view:
+    if "Archive" in view or "Output inspected" in view:
         raise AssertionError("Reopen disclosed an unrequested detail")
     run.command("/case note", "Archive remains open.")
     view = run.command("/case receipt", "Output inspected")
