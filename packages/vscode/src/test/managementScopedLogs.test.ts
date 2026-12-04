@@ -39,7 +39,11 @@ test('management captures the Rust-emitted log and retry cases under the active 
     const identity = { serviceInstance: 'fixture-only' };
     let current = selected;
     const watchers = new Set<() => void>();
+    const binding='ab'.repeat(32), scopeIdentity='cd'.repeat(32);
+    const target={project:selected.project_ids[0],index:selected.index_ids[0],revision:1,identity:scopeIdentity};
     const windowScope = { managementSelection: () => current,
+        searchScopeSummary:()=>({active:true,scopeIdentity}),
+        searchScopeChoices:()=>({revision:1,namespace:selected.namespace,indexes:[{id:target.index,name:'Selected',backing:{binding}}]}),
         onDidChange(listener: () => void) {
             watchers.add(listener);
             return { dispose: () => watchers.delete(listener) };
@@ -47,7 +51,7 @@ test('management captures the Rust-emitted log and retry cases under the active 
     const grant = { httpStatus: 200, body: JSON.stringify({
         schema: 'airk-admin/1', ok: true, operation: 'search.select_scope', result: { status: 'admin_scope_granted' },
     }) };
-    const responses = [...fixture.cases];
+    const responses = [fixture.cases[0],...fixture.cases];
     const received = deferred();
     const release = deferred();
     const session = {
@@ -67,8 +71,17 @@ test('management captures the Rust-emitted log and retry cases under the active 
         },
     };
     const native = new Native({ airkctl: { state: { kind: 'ready' }, session } as unknown as Airkctl,
-        host: { windowScope } as unknown as AirkctlExplorerHost });
+        host: { windowScope,trusted:()=>true } as unknown as AirkctlExplorerHost });
     try {
+        for (const foreign of [{...target,revision:2},{...target,identity:'other-window'},{...target,index:'idx_'+'ff'.repeat(16)},{...target,project:'prj_'+'ff'.repeat(16)}]) {
+            await assert.rejects(native.readFocused('jobs',foreign),/no longer in this window/);
+        }
+        assert.equal(calls.length,0);
+        await native.readFocused('jobs',target);
+        assert.deepEqual(calls.splice(0),[
+            {operation:'search.select_scope',body:{admin_scope_grant:{selection:selected}}},
+            {operation,body:{scoped_logs:{request:{project:binding,limit:32}}}},
+        ]);
         for (const entry of fixture.cases) {
             const observed = await native.call('jobs', operation, entry.body);
             assert.deepEqual(calls.splice(0), [

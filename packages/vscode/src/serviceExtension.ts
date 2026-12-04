@@ -366,10 +366,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
     const extension = new SplitExtension(context); active = extension;
     context.subscriptions.push(extension);
     const explorerOpen = (route?: unknown) => extension.explorerController().then(explorer => explorer.open(typeof route === 'string' ? route : undefined));
-    const workbenchVscode = registerWorkbenchVscode(context, extension.host, extension.airkctl, extension.output);
-    context.subscriptions.push(workbenchVscode);
-    context.subscriptions.push(registerManagementVscode(context, extension.host, extension.airkctl,
-        () => workbenchVscode.openFeedback(), workbenchVscode.addScreenEvidence));
+    const management = registerManagementVscode(context, extension.host, extension.airkctl,
+        () => workbenchVscode.openFeedback(), (origin,text,label) => workbenchVscode.addScreenEvidence(origin,text,label));
+    const workbenchVscode = registerWorkbenchVscode(context, extension.host, extension.airkctl, extension.output, management.focusIndex);
+    context.subscriptions.push(workbenchVscode,management);
     const workbench = new WorkbenchView(context, extension.host);
     extension.host.bindWorkbench(workbench);
     context.subscriptions.push(workbench, vscode.window.registerWebviewViewProvider('airk.workbench', workbench, { webviewOptions: { retainContextWhenHidden: true } }));

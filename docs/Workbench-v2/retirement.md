@@ -6,6 +6,13 @@ The baseline is integration `9f8c2e365ed4eba47b3343d2ce6ec145e7dddb72`. SCOPE la
 
 The table identifies the final surviving owner. A target can be present in the tree before its packet qualifies it. A packet receipt covers only its own rows. For example, Explorer's Search scope route also creates index sets and edits catalog descriptions. Its callers stay until CATALOG covers those tasks. The old export screens still own source collection for some legacy views even though EXPORTS has delivered the common renderer. See the [Phase 4 exit criteria](implementation-plan.md#phase-4--complete-the-release-scope-and-retire-the-old-ui).
 
+## Editor entry points on 4 December 2026
+
+| Entry | Current owner and evidence | Disposition |
+| --- | --- | --- |
+| Activity Bar, walkthrough, status bar and Workbench open command | The packaged Workbench panel opens the shared shell. Its project rail reads the live window and opens cited files, search, context and focused Management. The six accepted editor pairs exercise that panel in an isolated installation. | Keep the Workbench entry points. |
+| Explorer webview and secondary-panel Workbench | The extension still registers the secondary Workbench view, binds it to the host and calls the Explorer controller for Assistance snapshots and the suggestions inbox. Historical route links, saved state and answer workflows have live callers. [Extension activation](../../packages/vscode/src/serviceExtension.ts) · [Editor capability inventory](ui-review-inventory.md) | Keep both registrations and their commands until their remaining callers have tested replacements. |
+
 ## Preserve inventory
 
 | Row | Existing view, entry or behavior | Surviving owner | Required packet or receipt | Disposition at the baseline |

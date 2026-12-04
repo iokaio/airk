@@ -5,7 +5,7 @@ import { workbenchComponents, type Destination, type WorkbenchTab } from '../../
 import { agentDisplayName, conversationRoots, roleSurfaceComponents, type RoleRoot } from '../../../ui/src/workbench/roleSurface';
 import { ROLE_GUIDES } from '../../../ui/src/workbench/search';
 import { projectTree } from '../../../ui/src/workbench/projectTree';
-import { CLAIM_ROLES, indexedSourceLabel, roleReviewComponents, type ClaimRole, type ClaimSelection } from '../../../ui/src/workbench/roleReview';
+import { CLAIM_ROLES, indexedSourceLabel, roleReviewComponents, selectionCoverage, type ClaimRole, type ClaimSelection } from '../../../ui/src/workbench/roleReview';
 import { evidenceText, type ContextItem } from '../../../ui/src/workbench/composeDraft';
 import type { ContextDraft, SearchState } from '../workbench/contracts';
 import '../../../ui/src/workbench/shell.css';
@@ -13,7 +13,7 @@ import '../../../ui/src/workbench/shell.css';
 const element = (tag: string, props: Record<string, unknown> | null, ...children: ComponentChildren[]) => h(tag, props, ...children);
 const { Shell, Card, Source, Agent, badge } = workbenchComponents<ComponentChildren>(element);
 const { Boundaries, Composer, Summary, SearchForm, SearchResult, OmissionRecord, PacketSummary } = roleSurfaceComponents<ComponentChildren>(element);
-const { ContextItems, Claims, Packet } = roleReviewComponents<ComponentChildren>(element);
+const { ContextItems, Claims, Packet, Selection, LocalSearch } = roleReviewComponents<ComponentChildren>(element);
 const lookup = (id: string) => document.getElementById(id)!;
 export { agentDisplayName };
 const leaf = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
@@ -61,11 +61,12 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
   const [searchKind, chooseKind] = useState<'passages'|'code'>('passages');
   const [term, setTerm] = useState(state.query);
   useLayoutEffect(() => setTerm(state.query), [state.query]);
-  function search(value: string) {
+  const [headerSearch, setHeaderSearch] = useState(false);
+  function search(value: string, fromHeader = false) {
     if (!value.trim()) return;
-    setTerm(value); navigate('Search'); inspectContext(undefined); showPreview(false);
+    setHeaderSearch(fromHeader && !node); setTerm(value); navigate('Search'); inspectContext(undefined); showPreview(false);
     send(node ? {type:'tree.search', id:node, query:value} :
-      {type:'search', query:value, ...(searchKind === 'passages' && {kind:'passages'})});
+      {type:'search', query:value, ...((fromHeader || searchKind === 'passages') && {kind:'passages'})});
   }
   const [preview, showPreview] = useState(false);
   const packetId = state.composer.preview?.request?.packet_id;
@@ -95,6 +96,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     const screen = commandScreens[next];
     if (screen) { send({type:'management.open',screen}); return; }
     navigate(next); showPreview(false);
+    setHeaderSearch(false);
     if (next === 'Conversation') setTab('Conversation');
   }
   const tools = <><Controls ids="help openFeedback" /><button onClick={()=>send({type:'tree.refresh'})}>Refresh project tree</button></>;
@@ -105,10 +107,10 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
   const agentName=client ? agentDisplayName(client.id) : '';
   const single=projectNodes.length===1 && projectNodes[0].children && !projectNodes[0].partial && !projectNodes[0].more && !projectNodes[0].problem;
   const tree = projectTree(single ? projectNodes[0].children! : projectNodes,access,{
-    expand:(id,more)=>send({type:'tree.expand',id,more}),
+    expand:(id,more)=>send({type:'tree.expand',id,more}),readStatus:id=>send({type:'tree.status',id}),
     search:id=>{selectNode(id);navigate('Search');query.current?.focus();},
     open:id=>send({type:'open',id}),context:id=>send({type:'context',id}),
-    manage:(_,screen)=>send({type:'management.open',screen}),
+    manage:(id,screen)=>send({type:'tree.manage',id,screen}),
   });
   const title = destination === 'Conflicts' ? 'Resolve conflicting claims' : destination === 'Workflow guide' ? 'Choose a role and a starting question'
     : destination === 'Search' ? role ? 'Search the index and add results to the context' : 'Search the project'
@@ -119,10 +121,18 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
   const activeClaim = items.find(row => row.key === claims[claimRole] && !row.evidence.removed);
   const context = ContextItems(items, row=>{ setTab('Context'); inspectContext(row.key); },rootName);
   const packet = preview && c.preview?.request;
+  const hits = state.results.map(row=>({key:row.id,indexId:row.indexId,kind:row.role,relative:row.origin.source_relative_path,label:row.name}));
+  const selection = headerSearch && destination === 'Search' && state.initialized && !state.busy && !state.error
+    ? selectionCoverage(state.query,state.coverage.map(row=>({...row,state:row.coverage})),hits,hits.find(row=>row.key===source?.id)) : undefined;
   const task = packet ? Packet(packet.prompt,packet.attachment_utf8,packet.packet_sha256,new TextEncoder().encode(packet.attachment_utf8).length,
     packet.attachment_budget_bytes,Array.isArray((c.preview?.receipt as {included_item_ids?:unknown[]})?.included_item_ids)
       ? (c.preview!.receipt as {included_item_ids:unknown[]}).included_item_ids.length : 0,
     (index,root)=>state.roots.find(row=>row.id===index)?.name ?? root,()=>{showPreview(false);setTab('Context');})
+    : selection ? <>{Selection({observation:selection,project:state.tree?.label ?? 'Project',busy:state.busy,
+      search:()=>search(state.query,true),open:id=>send({type:'open',id,target:'source'}),
+      setup:index=>send({type:'index.setup',indexId:index})})}
+      <details class="wk-card wk-search-options"><summary>Search options · scope and search tools</summary>
+        <button type="button" onClick={()=>setHeaderSearch(false)}>Search the index and add results to context</button></details></>
     : destination === 'Conflicts' ? Card((state.tree?.label ?? 'Project')+' / unresolved claims',Claims({items, roles:claims, statements, origin:item=>rootName(item)+' · '+indexedSourceLabel(item), selected:claimRole,inspect}))
     : destination === 'Workflow guide' ? Card('Choose a role',<div>{ROLE_GUIDES.map(row=><section key={row.role}><h3>{row.role}</h3><p>{row.question}</p>
       <button onClick={()=>{setRole(row.role);navigate(row.role==='Architect'?'Conflicts':'Search');setTerm(row.query);send({type:'search',kind:'passages',query:row.query});}}>Use {row.role} search</button></section>)}</div>)
@@ -195,18 +205,18 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     active:tab, select:next=>{setTab(next);showPreview(false);},curate:<button type="button" class="wk-curate" aria-expanded={curating} onClick={()=>setCurating(!curating)}>Curate messages</button>,
     body:<>{curating && <section><h3>Curate messages</h3><Controls ids="historySummary history" /></section>}
       {packet?PacketSummary(packet,agentName,client?.billingMode):tab==='Context'?contextView:tab==='Tool activity'?<><h3>Tool activity</h3><p>{c.turn?.phase ?? 'No recorded turn'}</p><Controls ids="approvalPanel" /></>
-      :Summary(agentName,c.skillName||role,c.contextEnabled?included.length+' selected items':'Excluded',c.preview?.request?bytes:'Preview to measure the attachment',!c.turn)}</>,
+      :selection?LocalSearch(selection):Summary(agentName,c.skillName||role,c.contextEnabled?included.length+' selected items':'Excluded',c.preview?.request?bytes:'Preview to measure the attachment',!c.turn)}</>,
     composer:Composer({prompt:<Controls ids="prompt feedbackPosting" />,context:<Controls ids="sendContext" />,bytes,
       edit:()=>setTab('Context'),attach:()=>{navigate('Search');requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('.wb-search-input input')?.focus());},
       instructions,folder:<div class="wk-composer-scope"><span>{c.helpChat?'Read only':access.enforced?'Edits go to':'Intended folder'} · <strong title={access.folder}>{writeName||'Choose a folder'}</strong></span>
       <label title="Sub-agents are off for editor turns"><input type="checkbox" disabled/> Allow sub-agents</label></div>,
       permission:level,boundary:client && !c.helpChat && !access.enforced?'This client can write elsewhere.':'',actions:<Controls ids="turnActions"/>}),
     status:<span>Native CLI permissions · {c.turn?.phase ?? 'Recording starts with Send · No turn recorded'}</span>});
-  return <>{Shell({project:state.tree?.label ?? 'Select a workspace',destination,title:packet?'Review the evidence going to the agent':title,
-    subtitle:packet?'Inspect the frozen attachment and its digest before choosing Send.':destination==='Conflicts'?'Compare the governing passage, the implementation and the recorded reproduction.':guide?.question ?? 'Find indexed code and documents, inspect a source and choose evidence for the next message.',
+  return <>{Shell({project:state.tree?.label ?? 'Select a workspace',destination,title:packet?'Review the evidence going to the agent':selection?'Find the definition behind the code':title,
+    subtitle:packet?'Inspect the frozen attachment and its digest before choosing Send.':selection?'The header search runs locally. See which project indexes were searched.':destination==='Conflicts'?'Compare the governing passage, the implementation and the recorded reproduction.':guide?.question ?? 'Find indexed code and documents, inspect a source and choose evidence for the next message.',
     tree,projectTools:tools,onNavigate:go,switchProject:<button onClick={()=>go('Workspaces')}>Switch project</button>,
-    search:<input ref={query} aria-label="Search the project" placeholder={node?'Search within selected node':'Search the project'} onKeyDown={e=>{
-      if(e.key==='Enter') search(e.currentTarget.value);
+    search:<input ref={query} aria-label={node?'Search within selected node':'Global project search'} placeholder={node?'Search within selected node':'Search the project'} onKeyDown={e=>{
+      if(e.key==='Enter') search(e.currentTarget.value,true);
     }}/>,notice:<><Controls ids="notice feedback" />
       {c.previewError && <p role="alert">{c.previewError}</p>}
       {c.preview?.blocked && <div role="alert">Send blocked · {c.preview.blocked.reason.replaceAll('_',' ')}

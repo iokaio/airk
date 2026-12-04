@@ -8,7 +8,7 @@ import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import {
     MANAGEMENT_VIEW_ID, MANAGEMENT_OPERATIONS, MAX_MANAGEMENT_COPY_BYTES, MUTATING_OPERATIONS, exportManagement,
     parseManagementMessage, reviewedScoringStatus, type ScoringChange, type ManagementExportFormat,
-    type ManagementMessage, type ManagementScreen, type ManagementState, type NativeObservation,
+    type ManagementMessage, type IndexFocus, type ManagementScreen, type ManagementState, type NativeObservation,
 } from './contracts';
 import { agentManagementConfirmation, isAgentManagementMessage } from '../airkctl/agents/management';
 import { ManagementNative } from './native';
@@ -25,6 +25,8 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
     private readonly surfaces = new Set<vscode.Webview>();
     private readonly actionObservations = new Map<ManagementScreen, NativeObservation[]>();
     private editor?: vscode.WebviewPanel;
+    private focused?: IndexFocus;
+    private focusExpired=false;
     private disposed = false;
     private generation = 0;
     private scoringChangeInProgress = false;
@@ -39,7 +41,11 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         this.state = { ...this.state, ready: this.native.readiness(), workspaceFolders: (vscode.workspace.workspaceFolders ?? [])
             .filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath) };
         this.workspaceSubscription = this.native.onWorkspaceChange(() => {
-            if (this.state.screen === 'workspace' && this.reconcileWorkspace()) this.sendAll();
+            if (this.focused && !this.native.focusedRegistration(this.focused)) {
+                this.generation++;this.focusExpired=true;
+                this.state={...this.state,focusedIndex:'Unavailable',observations:[],busy:false,error:'The window scope changed. Select the index again in the Workbench.'};
+                this.sendAll();
+            } else if (this.state.screen === 'workspace' && this.reconcileWorkspace()) this.sendAll();
         });
     }
 
@@ -47,8 +53,16 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         this.attach(view);
     }
 
-    async open(screen: ManagementScreen = 'indexes'): Promise<void> {
+    async openFocused(screen:'indexes'|'jobs',target:IndexFocus): Promise<void> {
+        if (!this.native.focusedRegistration(target)) throw Error('Select an index in the current Workbench scope.');
+        await this.open(screen,target);
+    }
+
+    async open(screen: ManagementScreen = 'indexes', target?:IndexFocus): Promise<void> {
         if (this.disposed) throw new Error('AIRK Management (v2) is closed.');
+        this.focused=target;this.focusExpired=false;
+        this.state={...this.state,screen,focusedIndex:target?this.native.focusedRegistration(target)?.name:undefined,
+            observations:[],workspaceChoices:[],workspaceFolders:[],workspaceRevision:undefined,busy:false,error:undefined};
         if (!this.editor) {
             const panel = vscode.window.createWebviewPanel(MANAGEMENT_VIEW_ID, 'AIRK Management (v2)', vscode.ViewColumn.Active, {
                 enableScripts: true, enableCommandUris: false, retainContextWhenHidden: true, localResourceRoots: [],
@@ -81,6 +95,27 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
 
     private async receive(message: ManagementMessage): Promise<void> {
         if (message.type === 'ready') { this.sendAll(); return; }
+        if (this.focused) {
+            const target=this.focused, registration=this.native.focusedRegistration(target);
+            if (message.type==='focus.return') { await vscode.commands.executeCommand('airk.workbench2.open'); return; }
+            if (this.focusExpired || !registration) return;
+            if (message.type==='screen' && (message.screen==='indexes'||message.screen==='jobs')) await this.select(message.screen);
+            if (message.type==='refresh') await this.read();
+            if ((message.type==='focus.resume'||message.type==='focus.reindex') && this.state.screen==='indexes' && !this.state.busy) {
+                const operation=message.type==='focus.resume'?'indexes.pause':'jobs.enqueue';
+                const input=message.type==='focus.resume'?{pause:{project:registration.binding,paused:false}}:{enqueue:{project:registration.binding,kind:'index'}};
+                const generation=++this.generation;
+                this.state={...this.state,busy:true};this.sendAll();
+                try {
+                    const answer=await vscode.window.showWarningMessage('Run '+operation+' for '+registration.name+'?',{modal:true,detail:JSON.stringify(input)},'Run exact request');
+                    if(answer!=='Run exact request'||this.disposed||generation!==this.generation||this.focused!==target||!this.native.focusedRegistration(target)) return;
+                    const observation=await this.native.call('indexes',operation,input);
+                    if(!this.disposed && generation===this.generation && this.focused===target && this.native.focusedRegistration(target))
+                        this.state={...this.state,observations:[...this.state.observations,observation]};
+                } finally {if(!this.disposed && generation===this.generation){this.state={...this.state,busy:false};this.sendAll();}}
+            }
+            return;
+        }
         if (message.type === 'screen') { await this.select(message.screen); return; }
         if (message.type === 'refresh') { await this.read(); return; }
         if (message.type === 'copy') { await this.copy(message.selected, message.format); return; }
@@ -258,7 +293,7 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
 
     private async select(screen: ManagementScreen): Promise<void> {
         this.generation++;
-        this.state = { ...this.state, screen, error: undefined, observations: this.actionObservations.get(screen) ?? [], busy: false };
+        this.state = { ...this.state, screen, error: undefined, observations: this.focused ? [] : this.actionObservations.get(screen) ?? [], busy: false };
         this.sendAll(); await this.read();
     }
 
@@ -274,6 +309,13 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
             this.sendAll(); return;
         }
         try {
+            if (this.focused) {
+                const target=this.focused,screen=this.state.screen;
+                if(screen!=='indexes' && screen!=='jobs') throw Error('Choose Indexes or Jobs for this index.');
+                const observation=await this.native.readFocused(screen,target);
+                if(generation!==this.generation || this.disposed || this.focused!==target || !this.native.focusedRegistration(target)) return;
+                this.state={...this.state,busy:false,observations:[observation]};this.sendAll();return;
+            }
             const result = await this.native.read(this.state.screen);
             if (generation !== this.generation || this.disposed) return;
             this.state = { ...this.state, busy: false, observations: [...result.observations, ...(this.actionObservations.get(this.state.screen) ?? [])], workspaceChoices: result.workspaceChoices,
@@ -305,7 +347,7 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         if (this.disposed) return;
         const held = this.actionObservations.get(observation.screen) ?? [];
         this.actionObservations.set(observation.screen, [...held, observation]);
-        if (observation.screen === this.state.screen) {
+        if (!this.focused && observation.screen === this.state.screen) {
             this.state = { ...this.state, observations: [...this.state.observations, observation], ready: this.native.readiness() };
         }
     }

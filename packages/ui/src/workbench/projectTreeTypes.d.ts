@@ -6,6 +6,8 @@ export interface ProjectTreeNode {
   label: string;
   status?: string;
   watchLabel?: string;
+  readiness?: string;
+  coverage?: string;
   path?: string;
   children?: ProjectTreeNode[];
   more?: boolean;

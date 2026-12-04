@@ -37,6 +37,7 @@ export interface WorkbenchSearchDependencies {
     readonly session: AirkctlSession;
     readonly host: AirkctlExplorerHost;
     readonly output: Pick<vscode.OutputChannel, 'appendLine'>;
+    readonly focusIndex?: (screen:'indexes'|'jobs',target:import('../management/contracts').IndexFocus)=>Promise<void>;
     readonly openIndexing?: (root: string) => Thenable<unknown> | Promise<unknown>;
     readonly native?: WorkbenchNativePort;
     readonly exportEvidence?: (pages: WorkbenchExportPage[], current: () => boolean) => Promise<void>;
@@ -402,8 +403,17 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private async receive(message: WebviewMessage): Promise<void> {
         if (message.type === 'tree.overview') { await this.tree.prepareOverview(); return; }
         if (message.type === 'tree.refresh') { this.tree.clear(); this.send(); await this.tree.prepareOverview(); return; }
+        if (message.type === 'tree.status') { await this.tree.readStatus(message.id); return; }
         if (message.type === 'tree.expand') { await this.tree.expand(message.id,message.more); return; }
         if (message.type === 'tree.search') { await this.searchNode(message.id,message.query); return; }
+        if (message.type === 'tree.manage' || message.type === 'index.setup') {
+            if (message.type==='index.setup' && !this.state.coverage.some(row=>row.indexId===message.indexId &&
+                row.coverage!=='partial' && row.coverage!=='complete')) throw Error('Choose an unavailable index from the current search.');
+            const target=this.tree.managementTarget(message.type==='tree.manage'?{id:message.id}:{index:message.indexId});
+            if (!this.deps.focusIndex) throw Error('The index Management view is unavailable.');
+            await this.deps.focusIndex(message.type==='tree.manage'?message.screen:'indexes',target);
+            return;
+        }
         if (message.type === 'management.open') {
             await vscode.commands.executeCommand('airk.management2.' + message.screen);
             return;
@@ -855,7 +865,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.state = { ...this.state, busy: false, initialized: true, error: message }; this.send();
     }
     private send(): void {
-        void this.panel?.webview.postMessage({ type: 'state', state: { ...this.state, tree:this.tree.snapshot(), exportReady: !!this.state.searchRead && !!this.deps.exportEvidence } });
+        void this.panel?.webview.postMessage({ type: 'state', state: { ...this.state, tree:this.tree.forDisplay(this.state), exportReady: !!this.state.searchRead && !!this.deps.exportEvidence } });
     }
     private cancelRead(): void { this.activeTransport?.close(); this.activeTransport = undefined; }
     private cancelPreview(): void { this.previewGeneration++; }

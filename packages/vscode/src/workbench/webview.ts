@@ -16,7 +16,7 @@ const releaseOptions = activityInstructions.map(row =>
 export const workbenchHtml = (nonce: string): string => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'none'; img-src 'none';">
 <title>AIRK Workbench</title><style nonce="${nonce}">${EDITOR_STYLE}
-body{padding:0;margin:0} .wk-packet code{background:transparent;color:inherit} [hidden]{display:none!important}
+body{padding:0;margin:0} .wk-packet code{background:transparent;color:inherit}.wk-selection-query code,.wk-source code{background:transparent} [hidden]{display:none!important}
 .wk-shell :focus-visible{outline:2px solid var(--vscode-focusBorder,currentColor);outline-offset:2px}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 @media(forced-colors:active){.wk-shell :is(button,input,select,textarea,.wk-card){border:1px solid ButtonText}.wk-shell :focus-visible{outline:2px solid Highlight}}

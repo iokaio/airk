@@ -963,6 +963,33 @@ async fn exercise_published_evidence(
                     window.indexes.len());
             }
         }
+        // A one-index window keeps its frozen direct discovery route. The editor
+        // asks the existing plan owner for one bounded, explicitly scoped source page.
+        let index = fixture.indexes[2];
+        let step = json!({"id":"sources","tool":"query_scope","args":{
+            "view":"sources","project_id":full.project,"index_id":index,"limit":32,"max_bytes":16384
+        }});
+        let selection = json!({"project_ids":[full.project],"index_ids":[index],"member_availability":"report"});
+        let request = json!({"schema":"airk.parse.request/1","mode":"execute","verification":"off",
+            "project_ids":[full.project],"index_ids":[index],"member_availability":"report",
+            "plan":{"steps":[step], "budgets":{"calls":1,"fanout":1,"seconds":15,"max_bytes":32768},
+                "output":{"view":"raw","max_bytes":32768}},"response_mode":"full"});
+        let grant = full.editor.call(json!({"scope_select":{"selection":full.selection}}))?;
+        ensure!(grant["scope_identity"].is_string(), "editor did not issue a grant");
+        let reply = full.editor.call(json!({"invoke":{"argv":["tools","call","airk_parse","--args",request.to_string(),"--output","json"],"deadline_ms":30000}}))?;
+        let envelope: Value = serde_json::from_str(reply["stdout"].as_str().context("editor source-plan stdout")?)?;
+        let body = &envelope["structuredContent"];
+        ensure!(body["schema"] == "airk.workbench.result/1" && body["executed"] == true && body["steps"][0]["status"] == "complete"
+            && body["plan"]["query_scope"] == selection, "singleton source plan refused: {body}");
+        let result = &body["steps"][0]["result"];
+        let page = result.get("structuredContent").unwrap_or(result);
+        ensure!(page["schema"] == "airk.query-scope/1" && page["view"] == "sources"
+            && page["selection"]["selection"]["owner"] == "window"
+            && page["selection"]["selection"]["scope_identity"] == grant["scope_identity"]
+            && page["scope_identity"].is_string() && page["scope_identity"] == body["plan"]["scope_identity"]
+            && page["items"].as_array().is_some_and(|rows| !rows.is_empty() && rows.iter().all(|row|
+                row["project_id"] == json!(full.project) && row["index_id"] == json!(index) && row["source_root_id"].is_string())),
+            "singleton source page lost its grant or membership: {page}");
         for (paused, state) in [(false, "not_watching"), (true, "paused")] {
             let changed = service.request(ControlMethod::Pause {
                 project: fixture.registrations[2].binding, paused,

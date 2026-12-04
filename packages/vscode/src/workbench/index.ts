@@ -4,7 +4,7 @@ import { visit } from 'jsonc-parser';
 import type { ProjectDispositionRequest } from '../generated/i2';
 import type { Airkctl } from '../airkctl';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
-import { WorkbenchSearchPanel } from './panel';
+import { WorkbenchSearchPanel, type WorkbenchSearchDependencies } from './panel';
 import { chooseWorkbenchExport } from './export';
 import { AirkctlToolSession } from '../airkctl/tools';
 import { normalizeSelection } from './evidenceReads';
@@ -15,8 +15,9 @@ export interface WorkbenchVscodeRegistration extends vscode.Disposable {
     addScreenEvidence(origin: import('../generated/i2').ScreenContextOrigin, text: string, label: string): Promise<void>;
 }
 
-export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: AirkctlExplorerHost, airkctl: Airkctl, output: vscode.OutputChannel): WorkbenchVscodeRegistration {
-    const panel = new WorkbenchSearchPanel(context, { host, session: airkctl.session, output,
+export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: AirkctlExplorerHost, airkctl: Airkctl, output: vscode.OutputChannel,
+    focusIndex?: WorkbenchSearchDependencies['focusIndex']): WorkbenchVscodeRegistration {
+    const panel = new WorkbenchSearchPanel(context, { host, session: airkctl.session, output, focusIndex,
         exportEvidence: (pages, current) => chooseWorkbenchExport(airkctl, 'evidence', pages, current) });
     const open = () => panel.open();
     const searchSelection = async () => {

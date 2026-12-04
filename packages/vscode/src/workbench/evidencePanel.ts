@@ -108,7 +108,7 @@ type TreeNode = import('../../../ui/src/workbench/projectTreeTypes').ProjectTree
 type Binding = { scope_identity: string; window_scope_selection: import('../generated/i2').WindowSelection };
 type Branch = {
     node: TreeNode; project: string; index?: string; root?: string; path?: string; prefix?: string; citation?: SearchLocation;
-    cursor?: string; publication?: string; transport?: AirkctlToolSession;
+    cursor?: string; publication?: string; transport?: AirkctlToolSession; statusTransport?: AirkctlToolSession;
 };
 const object = (v: unknown): EvidenceInput => v && typeof v === 'object' && !Array.isArray(v) ? v as EvidenceInput : {};
 const records = (v: unknown): EvidenceInput[] => Array.isArray(v) ? v.map(object) : [];
@@ -122,6 +122,33 @@ function indexWatchLabel(state: unknown): string {
         throw Error('The scoped index read returned no recognized watch state.');
     }
     return watchLabels[state as keyof typeof watchLabels];
+}
+
+async function sourcePage(transport: ToolTransport, binding: Binding, project: string, index: string, cursor?: string): Promise<EvidenceInput> {
+    const singleton = binding.window_scope_selection.index_ids.length === 1;
+    const args = {view:'sources',project_id:project,index_id:index,limit:32,max_bytes:singleton ? 16384 : 32768,...(cursor && {cursor})};
+    if (!singleton) return (await readEditorEvidence(transport,{tool:'airk_query_scope',arguments:args},{})).payload;
+
+    // Explicit plan selection reaches scoped discovery on a one-index window. The
+    // direct call on that window is the frozen single-index configuration summary.
+    const queryScope = {project_ids:[project],index_ids:[index],member_availability:'report'};
+    const result = await transport.request('tools/call',{name:'airk_parse',arguments:{
+        schema:'airk.parse.request/1',mode:'execute',verification:'off',response_mode:'full',...queryScope,
+        plan:{steps:[{id:'sources',tool:'query_scope',args}],budgets:{calls:1,fanout:1,seconds:15,max_bytes:32768},
+            output:{view:'raw',max_bytes:32768}},
+    }},30000);
+    const body = evidencePayload(result) ?? {}, plan = object(body.plan), selected = object(plan.query_scope);
+    const steps = records(body.steps), step = steps[0], page = evidencePayload(step?.result);
+    const only = (ids:unknown, id:string) => Array.isArray(ids) && ids.length === 1 && ids[0] === id;
+    if (body.schema!=='airk.workbench.result/1' || body.executed!==true || steps.length!==1 ||
+        step.id!=='sources' || step.tool!=='query_scope' || step.status!=='complete' || !only(selected.project_ids,project) ||
+        !only(selected.index_ids,index) || selected.member_availability!=='report' || !page ||
+        typeof plan.scope_identity!=='string' || page.scope_identity!==plan.scope_identity ||
+        (body.status!=='complete' && !(body.status==='partial' && page.truncated===true)) ||
+        (body.truncated===true && page.truncated!==true)) {
+        throw Error('The native source plan did not return its complete scoped page.');
+    }
+    return page;
 }
 
 export class WindowProjectTree {
@@ -140,7 +167,7 @@ export class WindowProjectTree {
     clear() {
         this.binding = undefined;
         this.overview = undefined;
-        for (const branch of this.entries.values()) branch.transport?.close();
+        for (const branch of this.entries.values()) {branch.transport?.close();branch.statusTransport?.close();}
         this.entries.clear();
         this.sourcePages.clear();
         this.projects = [];
@@ -163,6 +190,52 @@ export class WindowProjectTree {
             }
         }
         return {binding:key,label:this.projects.map(p=>p.label).join(', ') || 'Select a project',nodes:this.projects};
+    }
+
+    forDisplay(state: SearchState): TreeState | undefined {
+        const tree=this.snapshot(), scope=this.deps.scope(), stamp=state.scope?.selection;
+        if (!tree || !scope || !stamp || stamp.owner!=='window' || stamp.scope_identity!==scope.scope_identity ||
+            stamp.catalog_revision!==scope.window_scope_selection.expected_catalog_revision) return tree;
+        const coverage=new Map(state.coverage.map(row=>[row.indexId,'Search coverage · '+row.coverage+
+            (row.reasons.length?' · '+row.reasons.map(reason=>reason==='index_unavailable'?'No current index publication':reason.replaceAll('_',' ')).join(', '):'')]));
+        const missing=new Set(state.missing?.map(row=>displayPath(row.root)));
+        const nodes=(rows:TreeNode[]):TreeNode[]=>rows.map(node=>{
+            const branch=this.entries.get(node.id);
+            return {...node,coverage:branch?.path && missing.has(branch.path) ? 'Missing index' : branch?.index ? coverage.get(branch.index) : undefined,
+                ...(node.children && {children:nodes(node.children)})};
+        });
+        return {...tree,nodes:nodes(tree.nodes)};
+    }
+
+    async readStatus(id:string) {
+        const branch=this.branch(id), scope=this.deps.scope()!;
+        if (branch.node.kind!=='index' || !branch.index || branch.statusTransport) return;
+        const transport=this.deps.transport(scope.window_scope_selection);
+        branch.statusTransport=transport;
+        try {
+            const {payload}=await readEditorEvidence(transport,{tool:'airk_status',arguments:{max_bytes:32768}},
+                {project_ids:[branch.project],index_ids:[branch.index],member_availability:'report'});
+            if (this.branch(id)!==branch) return;
+            const selection=object(payload.selection), stamp=object(selection.selection), members=records(payload.members);
+            const only=(ids:unknown,expected:string)=>Array.isArray(ids)&&ids.length===1&&ids[0]===expected;
+            const member=members[0], body=evidencePayload(member?.result);
+            const observation=object(body?.scope_observation), inner=object(observation.selection), origins=records(observation.members);
+            const native=object(body?.discovery_readiness).state;
+            const known=['pending','partial','paused','ready','failed'];
+            branch.node.readiness=payload.schema==='airk.combined-read/1' &&
+                stamp.owner==='window' && stamp.scope_identity===scope.scope_identity && stamp.catalog_revision===scope.window_scope_selection.expected_catalog_revision &&
+                only(selection.index_ids,branch.index) && only(selection.project_ids,branch.project) && members.length===1 &&
+                member.index_id===branch.index && member.outcome==='complete' && member.is_error!==true &&
+                inner.owner===stamp.owner && inner.scope_identity===stamp.scope_identity && inner.catalog_revision===stamp.catalog_revision &&
+                origins.length===1 && origins[0].index_id===branch.index && records(origins[0].memberships).some(row=>row.project_id===branch.project) &&
+                typeof native==='string' && known.includes(native)
+                ? 'Discovery readiness · '+native : 'Readiness unavailable';
+        } catch {
+            if(this.entries.get(id)===branch) branch.node.readiness='Readiness unavailable';
+        } finally {
+            transport.close();
+            if(this.entries.get(id)===branch){branch.statusTransport=undefined;this.deps.changed();}
+        }
     }
 
     /** Load the visible rail labels. Additional index pages and every file page are user-expanded. */
@@ -204,10 +277,13 @@ export class WindowProjectTree {
         this.deps.changed();
         try {
             const selection = {project_ids:[branch.project],index_ids:branch.index ? [branch.index] : scope.window_scope_selection.index_ids,member_availability:'report'};
-            const {payload} = await readEditorEvidence(transport,node.kind==='root'
-                ? {tool:'airk_list_files',arguments:{prefix:branch.prefix ?? '',limit:32,max_bytes:32768,...(more ? {cursor:branch.cursor} : {})}}
-                : {tool:'airk_query_scope',arguments:{view:node.kind==='project'?'indexes':'sources',project_id:branch.project,
-                    ...(branch.index ? {index_id:branch.index} : {include_watch:true}),limit:32,max_bytes:32768,...(more ? {cursor:branch.cursor} : {})}},selection);
+            const cursor = more ? branch.cursor : undefined;
+            const page = {limit:32,max_bytes:32768,...(cursor && {cursor})};
+            const payload = node.kind==='index' && branch.index
+                ? await sourcePage(transport,scope,branch.project,branch.index,cursor)
+                : (await readEditorEvidence(transport,node.kind==='root'
+                    ? {tool:'airk_list_files',arguments:{prefix:branch.prefix ?? '',...page}}
+                    : {tool:'airk_query_scope',arguments:{view:'indexes',project_id:branch.project,include_watch:true,...page}},selection)).payload;
             if (this.branch(id)!==branch) return;
             const stamp = object(object(payload.selection).selection);
             if (stamp.owner!=='window' || stamp.scope_identity!==scope.scope_identity || stamp.catalog_revision!==scope.window_scope_selection.expected_catalog_revision)
@@ -304,8 +380,7 @@ export class WindowProjectTree {
                     do {
                         if (!current() || JSON.stringify(this.deps.scope())!==key) throw Error('The workspace changed during source discovery.');
                         if (++pages>64) throw Error('Source discovery reached its page limit. Narrow the selected indexes and search again.');
-                        const {payload}=await readEditorEvidence(transport,{tool:'airk_query_scope',arguments:{
-                            view:'sources',project_id:project,index_id:id,limit:32,max_bytes:32768,...(cursor && {cursor})}}, {});
+                        const payload=await sourcePage(transport,bound,project,id,cursor);
                         const stamp=object(object(payload.selection).selection);
                         if (payload.schema!=='airk.query-scope/1' || payload.view!=='sources' || !current() || JSON.stringify(this.deps.scope())!==key || stamp.owner!=='window' || stamp.scope_identity!==bound.scope_identity ||
                             stamp.catalog_revision!==bound.window_scope_selection.expected_catalog_revision || !Array.isArray(payload.items)) {
@@ -326,6 +401,15 @@ export class WindowProjectTree {
             result.push({id,name:typeof index?.name==='string'?index.name:id,root:displayPath(backing.root),collection:backing.collection,sources});
         }
         return result;
+    }
+
+    managementTarget(selector: {id:string} | {index:string}) {
+        const entry = 'id' in selector ? this.branch(selector.id) : [...this.entries.values()].find(branch=>
+            branch.node.kind==='index' && branch.index===selector.index);
+        if (!entry?.index || !['index','root'].includes(entry.node.kind)) throw Error('Select an index in the current project tree.');
+        this.branch(entry.node.id);
+        const scope=this.deps.scope()!;
+        return {index:entry.index,project:entry.project,identity:scope.scope_identity,revision:scope.window_scope_selection.expected_catalog_revision};
     }
 
     selection(id: string) {

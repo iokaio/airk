@@ -83,7 +83,11 @@ export interface ManagementReadiness {
     readonly service: string;
 }
 export interface ReviewedWorkspace { readonly namespace: string; readonly revision: number }
+export interface IndexFocus {
+    readonly index: string; readonly project: string; readonly identity: string; readonly revision: number;
+}
 export interface ManagementState {
+    readonly focusedIndex?: string;
     readonly screen: ManagementScreen;
     readonly ready: ManagementReadiness;
     readonly busy: boolean;
@@ -115,6 +119,7 @@ export type AgentManagementMessage =
     | { readonly type: 'agent-silence'; readonly action: 'list' | 'add' | 'remove'; readonly project?: string };
 
 export type ManagementMessage =
+    | { readonly type: 'focus.resume' | 'focus.reindex' | 'focus.return' }
     | AgentManagementMessage
     | { readonly type: 'ready' }
     | { readonly type: 'screen'; readonly screen: ManagementScreen }
@@ -152,6 +157,8 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
     }
     if (!Object.keys(row).every(key => ['type', 'screen', 'operation', 'body', 'indexIds', 'projectIds', 'client', 'project',
         'recordClass', 'expectedRevision', 'capture', 'retention', 'enabled', 'topic', 'selected', 'setting', 'action', 'profileSha256', 'format', 'reviewed'].includes(key))) return undefined;
+    if (row.type === 'focus.resume' || row.type === 'focus.reindex' || row.type === 'focus.return')
+        return Object.keys(row).length === 1 ? {type:row.type} : undefined;
     if (row.type === 'ready' || row.type === 'refresh' || row.type === 'service-command' || row.type === 'open-guides' || row.type === 'feedback' || row.type === 'recipes') return Object.keys(row).length === 1 ? { type: row.type } : undefined;
     if (row.type === 'screen') { const screen = screenOf(row.screen); return screen && Object.keys(row).length === 2 ? { type: 'screen', screen } : undefined; }
     if (row.type === 'native') {

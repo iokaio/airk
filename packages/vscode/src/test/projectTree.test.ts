@@ -9,13 +9,15 @@ import { WindowProjectTree } from '../workbench/evidencePanel';
 test('Workbench actions admit only reviewed fields, screens and opaque handles', () => {
     const id='ab'.repeat(16);
     for (const message of [{type:'tree.overview'},{type:'tree.refresh'},{type:'tree.expand',id,more:true},
-        {type:'tree.search',id,query:'date'},{type:'management.open',screen:'indexes'},
+        {type:'tree.search',id,query:'date'},{type:'management.open',screen:'indexes'},{type:'tree.manage',id,screen:'jobs'},
+        {type:'tree.status',id},{type:'index.setup',indexId:'idx_'+'11'.repeat(16)},
         {type:'search',kind:'passages',query:'date'},{type:'open',id,target:'source'}]) {
         assert.deepEqual(parseWebviewMessage(message),message);
         assert.equal(parseWebviewMessage({...message,index_ids:['foreign']}),undefined);
     }
     for (const message of [{type:'tree.expand',id,more:1},{type:'tree.search',id:'../file',query:'x'},
-        {type:'tree.search',id,query:' '},{type:'management.open',screen:'arbitrary.command'},
+        {type:'tree.search',id,query:' '},{type:'tree.manage',id,screen:'service'},{type:'index.setup',indexId:'arbitrary'},
+        {type:'tree.status',id:'not-a-handle'},{type:'management.open',screen:'arbitrary.command'},
         {type:'search',query:'x',kind:'unknown'},{type:'open',id,target:'disk'}]) {
         assert.equal(parseWebviewMessage(message),undefined);
     }
@@ -31,8 +33,17 @@ test('tree pages keep exact continuations, member cutoffs and the issuing live r
     const tree=new WindowProjectTree({
         scope:()=>({scope_identity:identity,window_scope_selection:{namespace:'neutral',index_ids:[index],project_ids:[project],expected_catalog_revision:revision}}),
         names:()=>({revision,projects:[{id:project,name:'Project'}],indexes:[]}),changed() {},
-        transport:()=>({close(){},async request(_method:string, params:{arguments:Record<string,unknown>}){
+        transport:()=>({close(){},async request(_method:string, params:{name:string;arguments:Record<string,any>}){
             requests++;
+            if(params.name==='airk_parse'){
+                const {project_ids,index_ids,member_availability,plan}=params.arguments;
+                assert.deepEqual(project_ids,[project]);assert.deepEqual(index_ids,[index]);
+                assert.equal(plan.budgets.calls,1);assert.equal(plan.steps.length,1);
+                const result={...answer(plan.steps[0].args),scope_identity:'plan-snapshot'};
+                return {content:[],structuredContent:{schema:'airk.workbench.result/1',executed:true,status:'complete',
+                    plan:{query_scope:{project_ids,index_ids,member_availability},scope_identity:'plan-snapshot'},
+                    steps:[{id:'sources',tool:'query_scope',status:'complete',result}]}};
+            }
             return {content:[],structuredContent:answer(params.arguments)};
         }}) as unknown as AirkctlToolSession,
     });
@@ -52,6 +63,25 @@ test('tree pages keep exact continuations, member cutoffs and the issuing live r
     assert.equal(p.status,'Partial · continuation unavailable');
     const i=p.children![0];
     assert.equal(i.watchLabel,'Watch paused');
+    const status = (identity:string) => ({schema:'airk.combined-read/1',selection:selection(),members:[{
+        index_id:index,outcome:'complete',is_error:false,result:{discovery_readiness:{state:'ready'},
+            scope_observation:{selection:{...selection().selection,scope_identity:identity},members:[{index_id:index,memberships:[{project_id:project}]}]}}}]});
+    answer=args=>{
+        assert.deepEqual(args.index_ids,[index]);assert.deepEqual(args.project_ids,[project]);assert.equal(args.max_bytes,32768);
+        return status(identity);
+    };
+    await tree.readStatus(i.id);
+    assert.equal(i.readiness,'Discovery readiness · ready');
+    answer=()=>status('different-window');
+    await tree.readStatus(i.id);
+    assert.equal(i.readiness,'Readiness unavailable');
+    answer=()=>({error:{code:'whole_index_scope_required'}});
+    await tree.readStatus(i.id);
+    assert.equal(i.readiness,'Readiness unavailable');
+    assert.deepEqual(tree.managementTarget({index}),{index,project,identity,revision});
+    const seen={scope:selection(),coverage:[{indexId:index,name:'Manuscript',coverage:'partial',reasons:['byte_limit']}]};
+    const shown=tree.forDisplay(seen as unknown as import('../workbench/contracts').SearchState)!;
+    assert.equal(shown.nodes[0].children?.[0].coverage,'Search coverage · partial · byte limit');
     answer=args=>{
         assert.equal(Object.hasOwn(args,'include_watch'),false);
         return catalog([{project_id:project,index_id:index,source_root_id:root,original_root:path.resolve('/fixture'),aliases:[]}],'sources');
@@ -69,7 +99,8 @@ test('tree pages keep exact continuations, member cutoffs and the issuing live r
     const current=tree.snapshot()!.nodes[0];
     assert.notEqual(current.id,p.id);
     await assert.rejects(tree.expand(source.id,true),/no longer current/);
-    assert.equal(requests,4);
+    assert.equal(requests,7);
+    await assert.rejects(tree.readStatus(i.id),/no longer current/);
     for (const watch_state of [undefined, null, 'unexpected', 'constructor']) {
         answer=()=>catalog([{...indexRow,watch_state}],'indexes');
         await tree.expand(current.id,false);

@@ -44,10 +44,13 @@ test('source discovery binds the nested native WindowScope and caches only its c
         namespace:'fixture',index_ids:[index],project_ids:[project],expected_catalog_revision:revision} });
     const tree = new WindowProjectTree({scope, names:()=>({revision, projects:[],indexes:[{id:index,backing:{root:roots[0].root,collection:'fixture'}}]}),
         transport:()=>{throw Error('unexpected tree expansion');}, changed:()=>{}});
-    const transport = {closed:false, async request() {
+    const transport = {closed:false, async request(_method:string, raw:unknown) {
         calls++;
-        return {content:[],structuredContent:{schema:'airk.query-scope/1',view:'sources',items:[{index_id:index,project_id:project}],
-            selection:{...selectedScope,selection:{...selectedScope.selection,catalog_revision:reportedRevision}}}};
+        assert.equal((raw as {name:string}).name,'airk_parse');
+        return {content:[],structuredContent:{schema:'airk.workbench.result/1',executed:true,status:'complete',
+            plan:{query_scope:{index_ids:[index],project_ids:[project],member_availability:'report'},scope_identity:'snapshot'},
+            steps:[{id:'sources',tool:'query_scope',status:'complete',result:{schema:'airk.query-scope/1',view:'sources',scope_identity:'snapshot',
+                items:[{index_id:index,project_id:project}],selection:{...selectedScope,selection:{...selectedScope.selection,catalog_revision:reportedRevision}}}}]}};
     }, close() {}};
     const read = () => tree.passageIndexes(transport,[index],new Map([[index,new Set([project])]]),()=>true);
     assert.equal((await read())[0].sources.length,1);
@@ -149,7 +152,10 @@ test('tree search sends exact native node filters and refuses foreign hits befor
         const source=tool==='airk_search' && !widenedFile?other:root;
         const location={index_id:index,source_root_id:source,source_relative_path:file,project_ids:[project],publication:{token:'revision'}};
         const scope={selection:selection.selection,members:[{index_id:index,source_root_ids:[root,other],memberships:[{project_id:project}]}]};
-        const body=tool==='airk_query_scope'?{schema:'airk.query-scope/1',view:args.view,selection,items:args.view==='indexes'?
+        const body=tool==='airk_parse'?{schema:'airk.workbench.result/1',executed:true,status:'complete',
+            plan:{query_scope:{project_ids:[project],index_ids:[index],member_availability:'report'},scope_identity:'snapshot'},
+            steps:[{id:'sources',tool:'query_scope',status:'complete',result:{schema:'airk.query-scope/1',view:'sources',selection,scope_identity:'snapshot',
+                items:[{index_id:index,project_id:project,source_root_id:root,original_root:roots[0].root,aliases:[]}]}}]}:tool==='airk_query_scope'?{schema:'airk.query-scope/1',view:args.view,selection,items:args.view==='indexes'?
             [{index_id:index,watch_state:'unavailable',membership:{membership:{index_id:index,project_id:project}}}]:
             [{index_id:index,project_id:project,source_root_id:root,original_root:roots[0].root,aliases:[]}]}:
             {schema:'airk.combined-read/1',selection,publication_vector:{members:[{index_id:index,publication:{token:'revision'}}]},

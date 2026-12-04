@@ -21,10 +21,10 @@ const COMMANDS: Readonly<Record<string, ManagementScreen>> = {
 
 /** Registers the distinct native management view and its real command entry points. */
 export function registerManagementVscode(context: vscode.ExtensionContext, host: AirkctlExplorerHost, airkctl: Airkctl,
-    openFeedback: () => Promise<void>, addScreenEvidence: ScreenEvidenceSink): vscode.Disposable {
+    openFeedback: () => Promise<void>, addScreenEvidence: ScreenEvidenceSink) {
     const controller = new ManagementController(context, host, airkctl, openFeedback);
     const help = new WorkbenchHelpPanel(context, airkctl);
-    return vscode.Disposable.from(
+    const registration = vscode.Disposable.from(
         help,
         controller,
         registerImpactManagement(host, airkctl, addScreenEvidence),
@@ -33,4 +33,5 @@ export function registerManagementVscode(context: vscode.ExtensionContext, host:
         vscode.commands.registerCommand('airk.management2.readScoringStatus', () => controller.readScoringStatus()),
         ...Object.entries(COMMANDS).map(([command, screen]) => vscode.commands.registerCommand(command, () => screen === 'help' ? help.open() : controller.open(screen))),
     );
+    return Object.assign(registration,{focusIndex:controller.openFocused.bind(controller)});
 }

@@ -105,6 +105,36 @@ export class ManagementNative implements vscode.Disposable {
         }
     }
 
+    focusedRegistration(target: import('./contracts').IndexFocus) {
+        const owner=this.deps.host.windowScope, selection=owner.managementSelection(), summary=owner.searchScopeSummary();
+        const choices=owner.searchScopeChoices();
+        if (!this.deps.host.trusted() || !selection || !summary.active || summary.outOfDate || choices?.outOfDate ||
+            summary.scopeIdentity!==target.identity || selection.expected_catalog_revision!==target.revision ||
+            choices?.revision!==target.revision || choices.namespace!==selection.namespace || !selection.index_ids.includes(target.index) || !selection.project_ids.includes(target.project)) return;
+        const index=choices.indexes.find(row=>row.id===target.index), binding=record(index?.backing)?.binding;
+        if (typeof binding==='string' && /^[0-9a-f]{64}$/.test(binding)) return {binding,name:String(index?.name ?? target.index),selection};
+    }
+
+    async readFocused(screen: 'indexes'|'jobs', target: import('./contracts').IndexFocus): Promise<NativeObservation> {
+        const registration=this.focusedRegistration(target);
+        if (!registration) throw Error('The selected index is no longer in this window scope.');
+        if (screen==='jobs') return this.call(screen,'logs.project_recent',{scoped_logs:{request:{project:registration.binding,limit:32}}});
+        const owner=this.deps.host.windowScope;
+        const session=new AirkctlToolSession(this.deps.airkctl.session,{window:true,requireWindowScope:registration.selection},{
+            windowReadScope:()=>owner.retryScope(),windowReadFailed:code=>owner.refused(code)});
+        const request={name:'airk_status',arguments:{index_ids:[target.index],project_ids:[target.project],
+            member_availability:'report',response_mode:'full',max_bytes:32768}};
+        try {
+            const response=await session.request('tools/call',request,30000);
+            if (!this.focusedRegistration(target)) throw Error('The selected index changed during the status read.');
+            return this.observation(screen,request.name,request,response,null,record(response)?.isError!==true);
+        } catch(error) {
+            if (!this.focusedRegistration(target)) throw Error('The selected index changed during the status read.');
+            return this.observation(screen,request.name,request,error instanceof ToolCallError ? error.result : null,null,false,
+                error instanceof Error?error.message:String(error));
+        } finally { session.close(); }
+    }
+
     async runActivity(session: string, cursor?: string): Promise<NativeObservation> {
         const request = { name: 'trail_query', arguments: { session, capture: 'outline', response_mode: 'full', ...(cursor ? { cursor } : {}) } };
         const screen = 'records';

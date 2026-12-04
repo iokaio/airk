@@ -166,7 +166,10 @@ export type EvidenceMessage =
 export type WebviewMessage =
     | EvidenceMessage
     | { readonly type: 'management.open'; readonly screen: ManagementDestination }
+    | { readonly type: 'tree.manage'; readonly id: string; readonly screen: 'indexes' | 'jobs' }
+    | { readonly type: 'index.setup'; readonly indexId: string }
     | { readonly type: 'tree.refresh' | 'tree.overview' }
+    | { readonly type: 'tree.status'; readonly id: string }
     | { readonly type: 'tree.expand'; readonly id: string; readonly more: boolean }
     | { readonly type: 'tree.search'; readonly id: string; readonly query: string }
     | { readonly type: 'impact.open' }
@@ -225,6 +228,14 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
         case 'management.open':
             return keys.length === 2 && destinations.includes(row.screen as ManagementDestination)
                 ? { type: row.type, screen: row.screen as ManagementDestination } : undefined;
+        case 'tree.status':
+            return keys.length===2 && typeof row.id==='string' && /^[a-f0-9]{32}$/.test(row.id) ? {type:row.type,id:row.id} : undefined;
+        case 'tree.manage':
+            return keys.length===3 && typeof row.id==='string' && /^[a-f0-9]{32}$/.test(row.id) && (row.screen==='indexes'||row.screen==='jobs')
+                ? {type:row.type,id:row.id,screen:row.screen} : undefined;
+        case 'index.setup':
+            return keys.length===2 && typeof row.indexId==='string' && /^idx_[a-f0-9]{32}$/.test(row.indexId)
+                ? {type:row.type,indexId:row.indexId} : undefined;
         case 'tree.overview': case 'tree.refresh': return keys.length === 1 ? { type: row.type } : undefined;
         case 'tree.expand': case 'tree.search': {
             if (keys.length !== 3 || typeof row.id !== 'string' || !/^[a-f0-9]{32}$/.test(row.id)) return undefined;

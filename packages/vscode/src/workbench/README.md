@@ -1,6 +1,6 @@
 # VS Code-native Workbench search
 
-The editor panel ships the shared Workbench shell inside the VSIX and reads evidence through the window’s `airk session` I2 helper. The project tree requests watch state on each scoped index page. Each index shows the observed state alongside its canonical root badge.
+The editor panel ships the shared Workbench shell inside the VSIX and reads evidence through the window’s `airk session` I2 helper. The project tree requests watch state on each scoped index page. Each index shows the observed state alongside its canonical root badge. Expanding an index reads discovery readiness for that member. When the grant permits only part of an index, the tree shows readiness as unavailable. Search coverage belongs to its issuing window and catalog revision. The exact index and registration follow a Management link, and the Jobs view reads the scoped project log.
 
 Search uses one combined `airk_find_code` request over the indexed roots that belong to this workspace. Missing workspace child folders, member coverage, local context and local brief pins are panel state. Opening a result reuses VS Code's editor so a dirty buffer is not replaced. Search, capability listing, and Preview never start an agent CLI. Help opens the bundled guide before a project is selected.
 

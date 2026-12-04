@@ -59,7 +59,7 @@ const selectedIds = () => [...document.querySelectorAll('input[data-observation]
 function navigate(screen) { vscode.postMessage({ type: 'screen', screen }); }
 function renderNavigation() {
     const root = $('navigation'); root.replaceChildren();
-    for (const screen of screens) { const item = button(screen.title, () => navigate(screen.id)); item.setAttribute('aria-current', state.screen === screen.id ? 'page' : 'false'); root.append(item); }
+    for (const screen of screens.filter(row=>!state.focusedIndex || row.id==='indexes' || row.id==='jobs')) { const item = button(screen.title, () => navigate(screen.id)); item.setAttribute('aria-current', state.screen === screen.id ? 'page' : 'false'); root.append(item); }
 }
 function renderReadiness() {
     const root = $('readiness'); root.replaceChildren(
@@ -128,6 +128,16 @@ ${agentControlsScript}
 const settingViews = ${json(PROJECT_SETTING_VIEWS)};
 ${catalogControls}
 function addScreenControls(root) {
+    if (state.focusedIndex) {
+        const card=text('section','','card');
+        card.append(text('h2',(state.screen==='jobs'?'Jobs and logs for ':'Index ')+state.focusedIndex),
+            button('Return to Workbench',()=>vscode.postMessage({type:'focus.return'})));
+        for (const [label,type] of state.screen==='jobs'?[['Read scoped project logs','refresh']]:
+            [['Read scoped status','refresh'],['Resume indexing','focus.resume'],['Queue reindex','focus.reindex']]) {
+            const action=button(label,()=>vscode.postMessage({type}));action.disabled=state.busy || !!state.error;card.append(action);
+        }
+        root.append(card);return;
+    }
     const actions = text('div', '', 'actions');
     actions.append(button('Refresh', refresh), button('Copy complete JSON', () => vscode.postMessage({ type: 'copy', selected: [] }), true),
         button('Save complete JSON', () => vscode.postMessage({ type: 'save', selected: [] }), true),
