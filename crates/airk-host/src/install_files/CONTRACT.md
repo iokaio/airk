@@ -62,14 +62,11 @@ include the service, installer, the `airk` binary and integration tests;
 
 S1.4 also inverted `user_paths` → `runtime_install`.
 
-- `user_paths::UserPaths::discover(channel, probe)` takes an
-  `InstallationProbe`, which carries two functions:
-  - `saved_control`: the claimed layout's control root;
-  - `universal_selection`: the universal launcher's configured target.
-- The installer supplies `runtime_install::INSTALLATION_PROBE` and the
-  convenience `runtime_install::discover_user_paths(channel)`.
-- `user_paths` itself has no production dependency on any other `airk-cli`
-  module.
+- `user_paths::UserPaths::discover(channel)` resolves the current placement paths.
+  Historical layouts serve predecessor discovery and removal. Explicit data
+  relocation uses its existing native registry receipt.
+- `user_paths` uses `airk-process::user_folders` for native path resolution.
+  The installer owns launcher, placement and removal decisions.
 
 ## Conformance applicability
 

@@ -35,23 +35,10 @@ impl Channel {
     }
 }
 
-/// Installation facts that path discovery consults but does not own. The
-/// installer supplies them (`runtime_install::INSTALLATION_PROBE`), so this
-/// module depends on no installer or launcher module.
-#[derive(Clone, Copy)]
-pub struct InstallationProbe {
-    /// Control root recorded by the claimed state layout of an installation root.
-    pub saved_control: fn(&Path) -> Result<PathBuf>,
-    /// The installation selected by the universal launcher in a launcher
-    /// directory, or `None` when that directory has no launcher configuration.
-    pub universal_selection: fn(&Path) -> Result<Option<PathBuf>>,
-}
-
 #[derive(Serialize)]
 pub struct UserPaths {
     pub channel: Channel,
-    /// Existing ownership records contain absolute paths. Reuse those locations
-    /// until an explicit owned handover; never silently create a second service.
+    /// Indicates an explicitly requested historical layout for removal discovery.
     pub legacy_locations: bool,
     pub install: PathBuf,
     /// Unversioned directory of the universal launcher that agent configurations name.
@@ -191,9 +178,9 @@ pub(crate) fn is_default_install(install: &Path) -> Result<bool> {
 }
 
 impl UserPaths {
-    pub fn discover(channel: Channel, probe: InstallationProbe) -> Result<Self> {
+    pub fn discover(channel: Channel) -> Result<Self> {
         let mut paths = Self::historical(channel)?;
-        paths.select_layout(probe)?;
+        paths.select_layout()?;
         Ok(paths)
     }
 
@@ -260,21 +247,8 @@ impl UserPaths {
         }
     }
 
-    pub fn select_layout(&mut self, probe: InstallationProbe) -> Result<()> {
+    pub fn select_layout(&mut self) -> Result<()> {
         let install = self.install.with_file_name(self.channel.leaf("runtime"));
-        // Preserve existing ownership locations. If both layouts exist, a
-        // verified universal launcher already selecting the new installation
-        // takes precedence over leftovers from an older one.
-        let new_selected = self.install.try_exists()?
-            && install.try_exists()?
-            && match (probe.universal_selection)(&self.launcher)? {
-                Some(selected) => selected == install.canonicalize()?,
-                None => false,
-            };
-        if self.install.try_exists()? && !new_selected {
-            self.select_migrated_data(probe.saved_control)?;
-            return Ok(());
-        }
         self.install = checked(install)?;
         self.configuration = checked(
             self.configuration
@@ -293,29 +267,6 @@ impl UserPaths {
         Ok(())
     }
 
-    pub fn select_migrated_data(
-        &mut self,
-        saved_control: fn(&Path) -> Result<PathBuf>,
-    ) -> Result<()> {
-        if !self.install.join("runtime-layout.json").try_exists()? {
-            return Ok(());
-        }
-        let control = saved_control(&self.install)?;
-        let migration = airk_store::service::registry::data_relocation::require_settled(&control);
-        if migration.is_err() {
-            // Installation resumes its exact journal; discovery never starts a second root.
-            return Ok(());
-        }
-        let destination = self.data.with_file_name(self.channel.leaf("index-v1"));
-        if airk_store::service::registry::data_relocation::selected(
-            &control,
-            &canonical_location(&self.data)?,
-            &canonical_location(&destination)?,
-        )? {
-            self.data = checked(destination)?;
-        }
-        Ok(())
-    }
 }
 
 #[cfg(any(test, feature = "test-support"))]

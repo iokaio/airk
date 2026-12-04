@@ -5,7 +5,7 @@
 //! agents connect with `airk agents connect`, which writes the endpoint
 //! URL only.
 use airk_core::identity::{Sha256Digest, framed_digest};
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
     io::{self, IsTerminal, Write},
@@ -74,18 +74,62 @@ pub fn reconnect_instruction(client_references: &Value, installed_cli: Option<&P
     )
 }
 
-/// The expected manifest digest comes from an explicitly trusted distributor or
-/// user, never from hashing the same untrusted payload and trusting its result.
-///
-/// Before 1.9.0 an installed predecessor is replaced, never upgraded in place,
-/// through the same boundary as `runtime replace-installation`. The returned
-/// receipt carries its `client_references`.
+struct ReviewedReplacement<'a> {
+    root: &'a Path,
+    operation: String,
+    required: bool,
+    observation: Value,
+}
+
+impl<'a> ReviewedReplacement<'a> {
+    fn new(root: &'a Path, approved: &str) -> Result<Self> {
+        let operation = match crate::runtime_install::pending_replacement_operation(root, approved)? {
+            Some(operation) => operation,
+            None => framed_digest(
+                b"airk/standalone-reinstall/1",
+                &[airk_kernel::service_broker::new_instance_id()?.as_bytes()],
+            )
+            .to_string(),
+        };
+        let (required, observation) =
+            crate::runtime_install::replacement_plan(root, approved, Some(&operation), None)?;
+        Ok(Self {
+            root,
+            operation,
+            required,
+            observation,
+        })
+    }
+
+    fn apply(&self, approved: &str) -> Result<Value> {
+        let expected = self.observation["expected_predecessor"]
+            .as_str()
+            .context("replacement plan did not disclose its predecessor identity")?;
+        crate::runtime_install::replacement::apply_expected(
+            self.root,
+            approved,
+            Some(&self.operation),
+            None,
+            Some(expected),
+        )
+    }
+}
+
+fn historical_installation() -> Result<PathBuf> {
+    Ok(
+        airk_host::user_paths::UserPaths::historical(crate::runtime_install::RuntimeChannel::Stable)?
+            .install,
+    )
+}
+
+/// Install the exact reviewed payload after settling any owned predecessor.
+/// The predecessor's receipt remains available for agent reconnection.
 pub async fn install_payload(
     install: &Path,
+    default_placement: bool,
     source: &Path,
     approved: &str,
     yes: bool,
-    rebuild: bool,
     prompt: &mut impl SetupPrompt,
 ) -> Result<Option<Value>> {
     approved.parse::<Sha256Digest>()?;
@@ -94,129 +138,66 @@ pub async fn install_payload(
             == crate::runtime_pair::current_executable_sha256()?,
         "run setup using the reviewed payload's own AIRK executable before installing it"
     );
-    let operation_id =
-        match crate::runtime_install::pending_replacement_operation(install, approved)? {
-            Some(operation) => operation,
-            None => framed_digest(
-                b"airk/standalone-reinstall/1",
-                &[airk_kernel::service_broker::new_instance_id()?.as_bytes()],
-            )
-            .to_string(),
-        };
-    let (replace, plan) =
-        crate::runtime_install::replacement_plan(install, approved, Some(&operation_id), None)?;
-    let replaced = if replace {
-        ensure!(
-            !rebuild,
-            "this version replaces the earlier AIRK installation instead of upgrading it; --rebuild-indexes does not apply"
-        );
-        confirm(
-            prompt,
-            yes,
-            &format!(
-                "AIRK {} replaces the earlier installation instead of upgrading it. These AIRK folders are removed, including their saved indexes; your source folders are not touched: {}. Agents that use these executables or this endpoint must be reconnected afterwards: {}",
-                env!("CARGO_PKG_VERSION"),
-                plan["locations"],
-                plan["client_references"]
-            ),
-        )?;
-        let receipt = crate::runtime_install::replace_installation(
-            install,
-            approved,
-            Some(&operation_id),
-            None,
-        )?;
-        if let Some(residue) = receipt["residue"]
-            .as_array()
-            .filter(|residue| !residue.is_empty())
-        {
-            prompt.message(&format!(
-                "Replacement left residue to review: {}",
-                Value::Array(residue.clone())
-            ))?;
-        }
-        Some(receipt)
-    } else {
-        None
-    };
-    let prior = if install.join("selected.json").try_exists()? {
-        Some(crate::runtime_install::selected(install)?.0)
-    } else {
-        None
-    };
-    if prior
+    let destination = ReviewedReplacement::new(install, approved)?;
+    let historical_root = default_placement.then(historical_installation).transpose()?;
+    let historical = historical_root
+        .as_deref()
+        .filter(|root| *root != install)
+        .map(|root| ReviewedReplacement::new(root, approved))
+        .transpose()?
+        .filter(|plan| plan.required);
+    ensure!(
+        historical.is_none() || !destination.required,
+        "replacement_required: complete separate owned removals of both existing AIRK installations before setup"
+    );
+    let prior = historical
         .as_ref()
-        .is_some_and(|selection| selection.active == approved)
-    {
-        ensure!(
-            !rebuild,
-            "early rebuilding requires a distinct reviewed upgrade candidate"
-        );
-        crate::runtime_install::stage(
-            source,
-            install,
-            approved,
-            crate::runtime_install::VerificationBasis::TrustedDistribution,
-        )?;
+        .or(destination.required.then_some(&destination));
+    let message = if let Some(prior) = prior {
+        format!(
+            "Install the reviewed AIRK payload at {} after removing the earlier installation and its owned local data at {}? Source files stay in place. Reconnect agents using these previous references afterwards: {}",
+            install.display(),
+            prior.observation["locations"],
+            prior.observation["client_references"]
+        )
+    } else {
+        format!("Install the reviewed AIRK payload {approved} at {}?", install.display())
+    };
+    confirm(prompt, yes, &message)?;
+    let mut replaced = historical
+        .as_ref()
+        .map(|plan| plan.apply(approved))
+        .transpose()?;
+    let receipt = destination.apply(approved)?;
+    if receipt["plan"]["reason"] == "installation_already_replaced" {
         return Ok(replaced);
     }
-    confirm(
-        prompt,
-        yes,
-        &format!(
-            "Install the reviewed AIRK payload {approved} at {}? Source files and existing indexes stay under native ownership.",
-            install.display()
-        ),
-    )?;
-    if replaced.is_none() {
-        // Consume fresh-install admission after confirmation and before staging.
-        let receipt = crate::runtime_install::replace_installation(
-            install,
-            approved,
-            Some(&operation_id),
-            None,
-        )?;
-        if receipt["plan"]["reason"] == "installation_already_replaced" {
-            return Ok(None);
-        }
+    if destination.required {
+        replaced = Some(receipt);
     }
-    let rebuild = if prior.is_some() && !yes && !rebuild {
-        match prompt.answer("Upgrade: [1] migrate existing indexes, [2] rebuild from saved sources (previous state preserved). Choice [1]:")?.as_str() {
-            ""|"1"=>false,"2"=>true,_=>bail!("select migration or rebuilding; no runtime was staged"),
-        }
-    } else {
-        rebuild
-    };
-    ensure!(
-        !rebuild || prior.is_some(),
-        "rebuilding requires an installed predecessor"
-    );
+    if let Some(residue) = replaced
+        .as_ref()
+        .and_then(|receipt| receipt["residue"].as_array())
+        .filter(|residue| !residue.is_empty())
+    {
+        prompt.message(&format!(
+            "Replacement left residue to review: {}",
+            Value::Array(residue.clone())
+        ))?;
+    }
+
     crate::runtime_install::stage(
         source,
         install,
         approved,
         crate::runtime_install::VerificationBasis::TrustedDistribution,
     )?;
-    match prior {
-        Some(prior) if rebuild => {
-            crate::runtime_install::activate_rebuilding_reviewed(install, approved, &prior.active)
-                .await?;
-        }
-        Some(prior) => {
-            crate::runtime_install::activate_reviewed(install, approved, &prior.active).await?;
-        }
-        None => {
-            crate::runtime_install::activate(install, approved).await?;
-            // A fresh installation starts at login and survives a reboot. A
-            // refusal (OS policy, unqualified adapter) keeps the on-demand
-            // service and is reported; it never fails the installation.
-            match crate::runtime_commands::install_login_startup(install).await {
-                Ok(_) => prompt.message("AIRK starts automatically when you sign in.")?,
-                Err(error) => prompt.message(&format!(
-                    "AIRK could not register login startup, so the service starts on demand: {error:#}"
-                ))?,
-            }
-        }
+    crate::runtime_install::activate_fresh(install, approved).await?;
+    match crate::runtime_commands::install_login_startup(install).await {
+        Ok(_) => prompt.message("AIRK starts automatically when you sign in.")?,
+        Err(error) => prompt.message(&format!(
+            "AIRK could not register login startup, so the service starts on demand: {error:#}"
+        ))?,
     }
     Ok(replaced)
 }

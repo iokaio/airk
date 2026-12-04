@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Through 1.9.0 inclusive, installation removes the owned predecessor instead
-//! of upgrading in place. Explicit same-build installation also requires full
-//! removal at every version. It stops that installation's
+//! Installing a payload removes the owned predecessor, even for the same build.
+//! Replacement stops that installation's
 //! processes, moves its AIRK-owned folders aside and removes them, and the
 //! caller then installs fresh. No index is created until the user asks for one.
 //! Source folders are never touched: only AIRK's own locations are removed.
@@ -10,12 +9,9 @@
 //! the owned login registration is removed, then the owned user trust is retired
 //! through its receipt, and only then are processes stopped and folders moved.
 //! The plan names every client reference the removal breaks (executables, the
-//! old endpoint and its CA) so an agent owner can capture and rewrite agent
-//! configurations before `--apply`.
+//! old endpoint and its CA) so the user can reconnect their agents after setup.
 use super::*;
 
-/// In-place upgrades require both installed and candidate to exceed this version.
-const REPLACEMENT_THROUGH: (u64, u64, u64) = (1, 9, 0);
 const MAX_RECORD: u64 = 1024 * 1024;
 
 mod operation;
@@ -25,12 +21,6 @@ use operation::Operation;
 
 pub(super) fn pending_operation(install: &Path, candidate: &str) -> Result<Option<String>> {
     Operation::pending(install, candidate)
-}
-
-fn version(value: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = value.split('.').map(|part| part.parse::<u64>().ok());
-    let parsed = (parts.next()??, parts.next()??, parts.next()??);
-    parts.next().is_none().then_some(parsed)
 }
 
 fn record(path: &Path) -> Option<serde_json::Value> {
@@ -103,61 +93,16 @@ fn installed(install: &Path) -> Result<(Option<String>, Option<String>)> {
     Ok((Some(active), version))
 }
 
-/// The decision, kept pure so every case is testable on any host.
-fn decide(
-    present: bool,
-    active: Option<&str>,
-    installed_version: Option<&str>,
-    candidate_sha256: &str,
-    _candidate_staged: bool,
-    candidate_version: &str,
-) -> (bool, &'static str) {
+/// Reconnect to the current image without opening a replacement operation.
+fn decide_install(present: bool, same_image: bool, explicit_install: bool) -> (bool, &'static str) {
     if !present {
         return (false, "no_installation");
     }
-    if active == Some(candidate_sha256) {
-        // Matching an editor's ordinary reconnect is not an installation.
+    if same_image && !explicit_install {
         return (false, "same_runtime");
     }
-    let modern = |value: Option<&str>| {
-        value
-            .and_then(version)
-            .is_some_and(|v| v > REPLACEMENT_THROUGH)
-    };
-    if modern(installed_version) && modern(Some(candidate_version)) {
-        return (false, "ordinary_upgrade");
-    }
+    // This reason is part of the existing durable replacement receipt.
     (true, "replace_before_1_9_0")
-}
-
-// Separate explicit installer admission from an editor's ordinary reconnect.
-fn decide_install(
-    present: bool,
-    active: Option<&str>,
-    installed_version: Option<&str>,
-    candidate_sha256: &str,
-    candidate_staged: bool,
-    candidate_version: &str,
-    reinstall: bool,
-) -> (bool, &'static str) {
-    if reinstall
-        && present
-        && (active == Some(candidate_sha256)
-            || version(candidate_version).is_none_or(|v| v <= REPLACEMENT_THROUGH)
-            || installed_version
-                .and_then(version)
-                .is_none_or(|v| v <= REPLACEMENT_THROUGH))
-    {
-        return (true, "replace_before_1_9_0");
-    }
-    decide(
-        present,
-        active,
-        installed_version,
-        candidate_sha256,
-        candidate_staged,
-        candidate_version,
-    )
 }
 
 /// AIRK's own identity records for a state, logs or control folder that the
@@ -629,14 +574,9 @@ fn plan_for_operation_at(
     } else {
         installed(install)?
     };
-    let staged = install.join("runtimes").join(candidate_sha256).is_dir();
     let (required, reason) = decide_install(
         !locations.is_empty(),
-        active.as_deref(),
-        installed_version.as_deref(),
-        candidate_sha256,
-        staged,
-        candidate_version,
+        active.as_deref() == Some(candidate_sha256),
         operation_id.is_some(),
     );
     let index_locations = if required {

@@ -402,64 +402,6 @@ fn replacement_refuses_default_named_locations_owned_by_another_installation() -
 }
 
 #[test]
-fn explicit_reinstall_replaces_the_identical_pre_release_runtime_but_reconnect_does_not() {
-    let candidate = "a".repeat(64);
-    assert!(
-        !decide_install(
-            true,
-            Some(&candidate),
-            Some(CANDIDATE),
-            &candidate,
-            true,
-            CANDIDATE,
-            false
-        )
-        .0
-    );
-    assert!(
-        decide_install(
-            true,
-            Some(&candidate),
-            Some(CANDIDATE),
-            &candidate,
-            true,
-            CANDIDATE,
-            true
-        )
-        .0
-    );
-}
-
-#[test]
-fn explicit_same_build_reinstall_requires_full_uninstall_after_one_nine_too() {
-    let candidate = "a".repeat(64);
-    assert!(
-        decide_install(
-            true,
-            Some(&candidate),
-            Some("1.9.1"),
-            &candidate,
-            true,
-            "1.9.1",
-            true
-        )
-        .0
-    );
-    assert!(
-        !decide_install(
-            true,
-            Some(&candidate),
-            Some("1.9.1"),
-            &candidate,
-            true,
-            "1.9.1",
-            false
-        )
-        .0
-    );
-}
-
-#[test]
 fn completed_installation_and_its_generation_cannot_uninstall_their_successor_again() -> Result<()>
 {
     let owner = tempfile::tempdir()?;
@@ -1113,18 +1055,21 @@ fn explicit_reinstall_cleans_existing_storage_when_another_registered_root_is_mi
 }
 
 #[test]
-fn version_one_nine_zero_is_still_an_empty_replacement_boundary() {
-    assert!(
-        decide(
-            true,
-            Some(&"a".repeat(64)),
-            Some("1.9.0"),
-            &"b".repeat(64),
-            false,
-            "1.9.0"
-        )
-        .0
-    );
+fn a_new_version_still_replaces_an_existing_installation() -> Result<()> {
+    let owner = tempfile::tempdir()?;
+    let (install, _) = installation(&owner.path().canonicalize()?, "airk-install")?;
+    let inventory = install
+        .join("runtimes")
+        .join("a".repeat(64))
+        .join("airk-install.json");
+    fs::write(
+        inventory,
+        serde_json::to_vec(&serde_json::json!({"schema":1,"version":"1.9.1","files":{}}))?,
+    )?;
+    let plan = plan_for(&install, &"b".repeat(64), "1.9.2")?;
+    assert!(plan.required);
+    assert_eq!(plan.installed_version.as_deref(), Some("1.9.1"));
+    Ok(())
 }
 
 #[test]
@@ -1251,66 +1196,36 @@ fn replacement_includes_registered_custom_storage_and_preserves_all_source_roots
 
 #[test]
 fn replacement_decision_covers_every_installed_state() {
-    let candidate = "b".repeat(64);
-    let other = "a".repeat(64);
-    // Nothing installed.
     assert_eq!(
-        decide(false, None, None, &candidate, false, CANDIDATE),
+        decide_install(false, false, true),
         (false, "no_installation")
     );
-    // Ordinary reconnect of the selected build preserves state.
-    assert!(
-        !decide(
-            true,
-            Some(&candidate),
-            Some(CANDIDATE),
-            &candidate,
-            false,
-            CANDIDATE
-        )
-        .0
-    );
-    assert!(decide(true, None, None, &candidate, true, CANDIDATE).0);
-    // Any different runtime before 1.9.0 is replaced, including newer 1.8.x,
-    // unreadable records and leftovers without a selection.
-    for installed in [
-        Some("1.5.3"),
-        Some("1.8.11"),
-        Some("1.8.18"),
-        Some("1.8.99"),
-        Some("2.0.0"),
-        Some("not-a-version"),
-        None,
-    ] {
-        assert_eq!(
-            decide(true, Some(&other), installed, &candidate, false, CANDIDATE),
-            (true, "replace_before_1_9_0")
-        );
+    assert_eq!(decide_install(true, true, false), (false, "same_runtime"));
+    assert!(decide_install(true, true, true).0);
+    assert!(decide_install(true, false, false).0);
+    assert!(decide_install(true, false, true).0);
+}
+
+#[tokio::test]
+async fn fresh_activation_refuses_an_existing_selection_without_mutating_it() -> Result<()> {
+    let owner = tempfile::tempdir()?;
+    let base = owner.path().canonicalize()?;
+    let leaf = "airk-install";
+    local_ipc::prepare_root(&base.join(leaf))?;
+    let (install, _) = installation(&base, leaf)?;
+    // Activation preflights may create the installation lock. Exclude that
+    // one expected change from the comparison.
+    drop(install_lock(&install)?);
+    let original = file_snapshot(&base)?;
+    for candidate in ["a".repeat(64), "b".repeat(64)] {
+        let error = activate_fresh(&install, &candidate)
+            .await
+            .err()
+            .context("fresh activation accepted an existing installation")?;
+        assert!(error.to_string().contains("replacement_required"), "{error:#}");
+        assert_eq!(file_snapshot(&base)?, original);
     }
-    assert!(decide(true, None, None, &candidate, false, CANDIDATE).0);
-    // Ordinary upgrades start only after 1.9.0 on both sides.
-    assert_eq!(
-        decide(
-            true,
-            Some(&other),
-            Some("1.9.1"),
-            &candidate,
-            false,
-            "1.9.2"
-        ),
-        (false, "ordinary_upgrade")
-    );
-    assert!(
-        decide(
-            true,
-            Some(&other),
-            Some("1.8.19"),
-            &candidate,
-            false,
-            "1.9.0"
-        )
-        .0
-    );
+    Ok(())
 }
 
 fn installation(base: &Path, install_leaf: &str) -> Result<(PathBuf, PathBuf)> {

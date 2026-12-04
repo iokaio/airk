@@ -8,7 +8,7 @@
 //! root is the record's `locations.state`, `service-login` (always the
 //! record's state) and `record-error` for that control root. The
 //! `service-foreground` role (tests, development, an explicit control folder)
-//! adopts nothing and keeps the pre-split selection unchanged.
+//! resolves logs from its explicit control location.
 //!
 //! State is the control root itself (`airk service start` and
 //! `service-login` start the service at `locations.state`). Index data roots
@@ -53,7 +53,7 @@ pub(crate) fn belongs(control: &Path, installed: Installed) -> Option<Installed>
 }
 
 /// Pure: the log folder of `control`: the adopted installation's `logs` when
-/// `control` is its state folder, else `None` (the pre-split selection).
+/// `control` is its state folder, else `None`.
 pub(crate) fn logs_for(control: &Path, adopted: Option<&Installed>) -> Option<PathBuf> {
     adopted
         .filter(|installed| installed.state == control)
@@ -72,8 +72,8 @@ pub fn adopt(installed: Installed) -> Result<()> {
 
 /// Adopt this user's installation (`setup_role::installed_locations`, read by
 /// the caller) when its state folder is `control` (`service-detached`,
-/// `record-error`). No installation, or another one, leaves the pre-split
-/// selection; an unreadable installation is the caller's error.
+/// `record-error`). Other control roots keep their explicit location. The caller
+/// handles unreadable installation metadata.
 pub fn adopt_for_control(control: &Path, installation: Option<Locations>) -> Result<bool> {
     let Some(locations) = installation else {
         return Ok(false);

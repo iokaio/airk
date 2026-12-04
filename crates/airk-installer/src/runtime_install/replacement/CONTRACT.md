@@ -2,6 +2,13 @@
 
 Owner: `airk-installer::runtime_install::replacement`.
 
+An explicit install starts with fresh state, including a reinstall of the
+identical build. Default placement uses the current layout. Setup inspects the
+prior layout only to plan and resume removal of authenticated AIRK locations.
+It applies the exact predecessor identity shown in the plan under the
+replacement lock. Original source files stay in place. Reconnect operations
+on the selected runtime leave it running with its existing state.
+
 Decision recorded 15 November 2026 before dependent implementation. Existing
 replacement admission, expected-predecessor, source/read-only preservation,
 receipt and directory/image identity rules remain unchanged. Exact-handle

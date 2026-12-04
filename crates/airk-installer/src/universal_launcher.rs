@@ -120,7 +120,7 @@ fn owner_only(path: &Path) -> Result<()> {
 
 /// The install root selected by the universal launcher in `directory`, or
 /// `None` when that directory has no launcher configuration. Supplied to user
-/// path discovery through `runtime_install::INSTALLATION_PROBE`.
+/// predecessor discovery when planning removal.
 pub(crate) fn configured_selection(directory: &Path) -> Result<Option<PathBuf>> {
     if !directory.join(CONFIG).try_exists()? {
         return Ok(None);

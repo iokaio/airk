@@ -37,7 +37,6 @@ mod setup;
 pub use setup::{SetupAdmission, SetupCancellation, installed_control_cooperative};
 pub mod clean_break_background;
 mod clean_break_cleanup;
-mod data_migration;
 pub mod http_cleanup;
 pub mod inventory;
 pub mod launcher_repair;
@@ -57,9 +56,8 @@ pub mod lifecycle;
 pub mod macos_login;
 pub mod payload_repair;
 pub mod replacement;
-/// The pre-1.9.0 replacement boundary shared by `runtime replace-installation`
-/// and standalone `airk setup`: the complete plan, including its client
-/// references, and whether this candidate requires replacing the installation.
+/// Plan the verified removal shared by runtime replacement and standalone setup.
+/// The plan reports affected client references and whether removal is required.
 pub fn replacement_plan(
     install: &Path,
     candidate_sha256: &str,
@@ -701,20 +699,9 @@ pub fn installed_metadata_control(root: &Path) -> Result<PathBuf> {
     layout::control(root)
 }
 
-pub(crate) fn saved_control_root(root: &Path) -> Result<PathBuf> {
-    airk_host::install_layout::saved_control(root)
-}
-
-/// Installer-owned facts consulted by user path discovery.
-pub(crate) const INSTALLATION_PROBE: airk_host::user_paths::InstallationProbe =
-    airk_host::user_paths::InstallationProbe {
-        saved_control: saved_control_root,
-        universal_selection: crate::universal_launcher::configured_selection,
-    };
-
-/// Native user paths for `channel`, with this installer's layout facts.
+/// Resolve current placement paths for this channel.
 pub fn discover_user_paths(channel: RuntimeChannel) -> Result<airk_host::user_paths::UserPaths> {
-    airk_host::user_paths::UserPaths::discover(channel, INSTALLATION_PROBE)
+    airk_host::user_paths::UserPaths::discover(channel)
 }
 
 #[derive(Subcommand)]
@@ -2782,6 +2769,17 @@ async fn activate_with_expected(
     expected: Option<&str>,
 ) -> Result<Selection> {
     let _lock = install_lock(root)?;
+    activate_locked(root, identity, expected).await
+}
+
+/// Activate a freshly staged installation while holding the selection lock.
+pub async fn activate_fresh(root: &Path, identity: &str) -> Result<Selection> {
+    let _lock = install_lock(root)?;
+    activation::require_fresh_start(root, identity)?;
+    activate_locked(root, identity, None).await
+}
+
+async fn activate_locked(root: &Path, identity: &str, expected: Option<&str>) -> Result<Selection> {
     if activation::rebuild::pending(root)? || activation::rebuild::repair_pending(root, identity)? {
         let predecessor = activation::rebuild::activation_predecessor(root, expected)?;
         return activation::rebuild::activate(root, identity, &predecessor).await;

@@ -69,7 +69,18 @@ fn standalone_bootstrap_requires_a_distributor_pin_and_preserves_scope_modes() -
         assert!(standalone.install_only && standalone.yes);
         assert_eq!(standalone.approved_sha256, Some(digest.parse()?));
         assert!(Cli::try_parse_from(["airk", "setup", "--install-only"]).is_err());
-        assert!(Cli::try_parse_from(["airk", "setup", "--rebuild-indexes"]).is_err());
+        assert!(
+            Cli::try_parse_from([
+                "airk",
+                "setup",
+                "--runtime-source",
+                "payload",
+                "--approved-sha256",
+                digest.as_str(),
+                "--rebuild-indexes",
+            ])
+            .is_err()
+        );
         assert!(Cli::try_parse_from(["airk", "setup", "--storage", "data"]).is_err());
         assert!(Cli::try_parse_from(["airk", "setup", "--watch"]).is_err());
         assert!(

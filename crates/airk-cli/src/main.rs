@@ -117,9 +117,6 @@ struct StandaloneSetupArgs {
     /// Distributor-pinned install-manifest digest; never inferred from the same payload.
     #[arg(long, requires = "runtime_source")]
     approved_sha256: Option<airk_core::identity::Sha256Digest>,
-    /// Choose the native early rebuild option when upgrading an installed predecessor.
-    #[arg(long, requires = "runtime_source")]
-    rebuild_indexes: bool,
     /// Install the reviewed native payload only (setup no longer enrolls a client; kept so
     /// earlier invocations still parse).
     #[arg(long, requires = "runtime_source")]
@@ -356,10 +353,10 @@ async fn run_setup(cli: &Cli, options: &StandaloneSetupArgs, io: &CliIo) -> Resu
     {
         airk_cli::standalone_setup::install_payload(
             &install,
+            cli.service_install_dir.is_none(),
             source,
             &approved.to_string(),
             options.yes,
-            options.rebuild_indexes,
             &mut terminal,
         )
         .await?

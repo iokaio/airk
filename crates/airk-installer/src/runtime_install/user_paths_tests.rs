@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `user_paths` layout and discovery tests that use the installer's
-//! `INSTALLATION_PROBE` and universal launcher. Moved from `user_paths::tests`
-//! (split step 2b) so `user_paths` compiles its tests below the installer.
+//! Native path selection and predecessor discovery fixtures.
 use airk_host::user_paths::tests::fixture_paths;
 use airk_host::user_paths::{Channel, UserPaths, home, xdg};
 use anyhow::{Result, ensure};
@@ -9,12 +7,11 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 #[test]
-fn fresh_layout_separates_formats_from_runtime_and_preserves_existing_ownership_paths() -> Result<()>
-{
+fn fresh_layout_separates_formats_and_ignores_historical_paths() -> Result<()> {
     let owner = tempfile::tempdir()?;
     for channel in [Channel::Stable, Channel::Preview] {
         let mut fresh = fixture_paths(owner.path(), channel);
-        fresh.select_layout(crate::runtime_install::INSTALLATION_PROBE)?;
+        fresh.select_layout()?;
         assert!(!fresh.legacy_locations);
         assert_eq!(
             fresh.install.file_name().unwrap(),
@@ -32,14 +29,16 @@ fn fresh_layout_separates_formats_from_runtime_and_preserves_existing_ownership_
         assert!(!fresh.install.exists() && !fresh.data.exists());
         let mut existing = fixture_paths(owner.path(), channel);
         std::fs::create_dir(&existing.install)?;
-        let before = serde_json::to_value(&existing)?;
-        existing.select_layout(crate::runtime_install::INSTALLATION_PROBE)?;
-        assert_eq!(serde_json::to_value(existing)?, before);
+        let predecessor = existing.install.clone();
+        existing.select_layout()?;
+        assert_eq!(existing.install, fresh.install);
+        assert_eq!(existing.data, fresh.data);
+        assert!(predecessor.is_dir());
     }
     Ok(())
 }
 #[test]
-fn selected_new_layout_is_not_shadowed_by_old_install_leftovers() -> Result<()> {
+fn a_launcher_pointing_to_an_old_layout_does_not_select_live_paths() -> Result<()> {
     let owner = tempfile::tempdir()?;
     let mut paths = fixture_paths(owner.path(), Channel::Stable);
     std::fs::create_dir(&paths.install)?;
@@ -54,11 +53,11 @@ fn selected_new_layout_is_not_shadowed_by_old_install_leftovers() -> Result<()> 
         paths.launcher.join(crate::universal_launcher::CONFIG),
         serde_json::to_vec(&crate::universal_launcher::Pointer {
             schema: 1,
-            install: new_install.canonicalize()?,
+            install: paths.install.canonicalize()?,
             launcher_sha256: airk_host::runtime_pair::digest_file(&executable)?,
         })?,
     )?;
-    paths.select_layout(crate::runtime_install::INSTALLATION_PROBE)?;
+    paths.select_layout()?;
     assert!(!paths.legacy_locations);
     assert_eq!(paths.install, new_install);
     assert_eq!(paths.data, owner.path().join("data/index-v1"));
@@ -83,9 +82,8 @@ fn xdg_absolute_policy_and_separate_channels_do_not_create_directories() -> Resu
         owner.path()
     );
     assert!(!fake_home.exists());
-    let stable = UserPaths::discover(Channel::Stable, crate::runtime_install::INSTALLATION_PROBE)?;
-    let preview =
-        UserPaths::discover(Channel::Preview, crate::runtime_install::INSTALLATION_PROBE)?;
+    let stable = UserPaths::discover(Channel::Stable)?;
+    let preview = UserPaths::discover(Channel::Preview)?;
     for (left, right) in [
         (stable.install, preview.install),
         (stable.configuration, preview.configuration),
@@ -107,10 +105,7 @@ fn native_user_home_child_fixture() -> Result<()> {
         let expected: serde_json::Value =
             serde_json::from_str(&std::env::var("AIRK_NATIVE_PATHS_FIXTURE")?)?;
         assert_eq!(
-            serde_json::to_value(UserPaths::discover(
-                Channel::Stable,
-                crate::runtime_install::INSTALLATION_PROBE
-            )?)?,
+            serde_json::to_value(UserPaths::discover(Channel::Stable)?)?,
             expected
         );
     }
@@ -131,10 +126,7 @@ fn native_home_ignores_inherited_workspace_home_overrides() -> Result<()> {
         .env("AIRK_NATIVE_HOME_FIXTURE", home()?)
         .env(
             "AIRK_NATIVE_PATHS_FIXTURE",
-            serde_json::to_string(&UserPaths::discover(
-                Channel::Stable,
-                crate::runtime_install::INSTALLATION_PROBE,
-            )?)?,
+            serde_json::to_string(&UserPaths::discover(Channel::Stable)?)?,
         )
         .env("HOME", &fake)
         .env("USERPROFILE", &fake)

@@ -210,6 +210,20 @@ pub fn pending(root: &Path) -> Result<Option<Intent>> {
     checkpoint::reattach_legacy_rollback(root, &mut intent)?;
     Ok(Some(intent))
 }
+
+/// Caller holds the installation lock. An exact pending first activation can resume.
+pub(super) fn require_fresh_start(root: &Path, candidate: &str) -> Result<()> {
+    ensure!(
+        selection(root)?.is_none()
+            && !state_contract::required(root)?
+            && !rebuild::pending(root)?
+            && !rebuild::repair_pending(root, candidate)?
+            && pending(root)?.is_none_or(|intent| intent.prior.is_none()),
+        "replacement_required: clean up the original installation before activating a new one"
+    );
+    Ok(())
+}
+
 pub fn require_settled(root: &Path) -> Result<()> {
     ensure!(
         pending(root)?.is_none(),
@@ -682,20 +696,10 @@ pub(super) async fn resume(root: &Path) -> Result<()> {
         }
         return complete_selected(root, &intent).await;
     }
-    if committed && data_migration::needed(root)? {
-        migrate_selected(root, &intent, &main, &approval).await?;
-    }
     match probe(root, &intent, &approval, &main).await {
         Ok(_) => {
             if !committed {
                 replace_json(root, "selected.json", &intent.selected())?;
-            }
-            // Directory migration follows verified candidate health and durable
-            // selection. A partial layout must resume with the matching runtime,
-            // rather than automatically rolling back to an older metadata reader.
-            if data_migration::needed(root)? {
-                migrate_selected(root, &intent, &main, &approval).await?;
-                probe(root, &intent, &approval, &main).await?;
             }
             // Drain and require the existing catalog; an in-place upgrade of
             // a registry without one is refused (catalog_upgrade_unsupported).
@@ -787,23 +791,6 @@ mod setup_tests {
         assert!(!root.join("bootstrap.json").exists());
         Ok(())
     }
-}
-
-async fn migrate_selected(
-    root: &Path,
-    intent: &Intent,
-    main: &Path,
-    approval: &Approval,
-) -> Result<()> {
-    let owner = manager(root, intent)?;
-    if intent.manager {
-        owner.stop()?;
-    }
-    // The matching runtime may itself be resuming this installation. Its
-    // authenticated shutdown drains owned workers without terminating the caller.
-    drain(root, main, approval).await?;
-    owner.require_stopped_for_maintenance()?;
-    data_migration::run(root)
 }
 
 /// Called under the installer lock, before any drain, launcher repair or start.
