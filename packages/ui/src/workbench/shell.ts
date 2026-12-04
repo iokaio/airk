@@ -83,8 +83,8 @@ export function workbenchComponents<N>(h: View<N>) {
   function Card(title: string, content: N, eyebrow?: string): N {
     return h('section', { class: 'wk-card wk-task' }, eyebrow ? label(eyebrow) : null, h('h2', null, title), content);
   }
-  function Source(title: string, detail: N, actions?: N, status?: string): N {
-    return h('section', { class: 'wk-card wk-source' }, h('div',{class:'wk-source-head'},label('Current source'),status ? badge(status) : null),
+  function Source(title: string, detail: N, actions?: N, status?: string, heading = 'Current source'): N {
+    return h('section', { class: 'wk-card wk-source' }, h('div',{class:'wk-source-head'},label(heading),status ? badge(status) : null),
       h('h2', null, title), detail, actions ?? null);
   }
   function Agent(options: { picker: N; boundaries: N; active: WorkbenchTab; select(tab: WorkbenchTab): void;

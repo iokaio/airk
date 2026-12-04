@@ -539,3 +539,16 @@ The [paired captures](design/ui-review/parity/README.md) show the live project, 
 | 04 · Search while one index has no publication | [Implemented](../../packages/admin/src/CatalogProjectSettings.tsx). The existing index settings support Resume indexing and Queue reindex. | [Implemented](../../packages/admin/src/WorkbenchSearchScreen.tsx). A header query shows the searched members, returned citations, partial coverage, truncation and indexing entry. Returning from setup preserves the query. | [Partial][author-editor]. The editor selection and its comparison pair have separate qualification. | [Not applicable][author-cli]. The console has no graphical header or paired source card. |
 
 The web fixture submits the header query before Payments spec has a publication, requests indexing for that existing member and repeats the query after publication. The native passage read reports an unavailable member as a failed read. The page preserves that reason and the truncated-result notice. [Board 04 comparison](design/ui-review/parity/04-developer-search-selection-web.png)
+
+### Exporter review and QA evidence
+
+| Mock | Admin | Workbench web | Workbench VS Code | Workbench console |
+| --- | --- | --- | --- | --- |
+| 07 · Review exporter patch | [Not applicable][author-admin], project review flow. | [Implemented][run-web]. The client reports the indexed six-test log and the tested writer hash. The reviewer saves the v2 candidate and open importer check with three qualified citations. | [Partial][author-editor]. The editor can use the native disposition operation. Editor visuals are tracked separately. | [Implemented][author-cli]. The native disposition saves and reopens the patch review. |
+| 08 · Reopen earlier QA worksheet | [Not applicable][author-admin], project review flow. | [Implemented][run-view]. The worksheet checks two literals against retained passages of the same indexed DOCX publication and opens those passages for inspection. | [Partial][author-editor]. The indexed evidence is available. Editor visuals are tracked separately. | [Not applicable][author-cli], graphical worksheet. |
+| 10 · Hold QA sign-off | [Not applicable][author-admin], project review flow. | [Implemented][run-web]. The reviewer compares the client statement and indexed activity and saves the hold with its open follow-up and citations. | [Partial][author-editor]. The native disposition is available. Editor visuals are tracked separately. | [Implemented][author-cli]. The native disposition saves and reopens the hold. |
+
+[run-web]: ../../packages/admin/src/RunEvidenceReview.tsx
+[run-view]: ../../packages/ui/src/workbench/runReview.ts
+
+The [paired captures](design/ui-review/parity/README.md) show the running Workbench. The [recording follow-up](known-issues.md) covers native qualification of Python unittest and successful pytest counts.

@@ -26,7 +26,12 @@ const SOURCES: &[(&str, &str, &[&str])] = &[
     (
         "exporter",
         "Exporter",
-        &["docs/export.md", "src/csv.rs", "reviews/candidate-v2.rs"],
+        &[
+            "docs/export.md",
+            "src/csv.rs",
+            "reviews/candidate-v2.rs",
+            "checks/test_csv_export.py",
+        ],
     ),
     ("importer", "Importer", &["tests/payout.rs"]),
     (
@@ -40,16 +45,26 @@ const SOURCES: &[(&str, &str, &[&str])] = &[
 #[ignore = "captures the accepted role boards with the private Windows I4 fixture"]
 fn capture_graphical_role_boards() -> Result<()> {
     let requested = std::env::var("AIRK_UI_REVIEW_BOARDS").unwrap_or_default();
-    if requested.is_empty() || requested.split(',').any(|id| id == "04") {
-        capture_role_fixture(true)?;
+    let boards: Vec<_> = requested.split(',').filter(|id| !id.is_empty()).collect();
+    // Each live indexing journey changes the service catalog. Keep the other
+    // project's recording grant on its own stable service and publication.
+    for publishing in ["04", "07"] {
+        if boards.is_empty() || boards.contains(&publishing) {
+            capture_role_fixture(publishing == "04", publishing)?;
+        }
     }
-    if requested.is_empty() || requested.split(',').any(|id| id != "04") {
-        capture_role_fixture(false)?;
+    let steady: Vec<_> = boards
+        .iter()
+        .copied()
+        .filter(|id| !matches!(*id, "04" | "07"))
+        .collect();
+    if boards.is_empty() || !steady.is_empty() {
+        capture_role_fixture(false, &steady.join(","))?;
     }
     Ok(())
 }
 
-fn capture_role_fixture(unpublished_payments: bool) -> Result<()> {
+fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> {
     // The combined-reads fixture leaves slot 1 unpublished when requested.
     let slot = |source| match (unpublished_payments, source) {
         (true, 1) => 5,
@@ -123,6 +138,13 @@ fn capture_role_fixture(unpublished_payments: bool) -> Result<()> {
         let installed = service.installation();
         let mut helpers = Vec::new();
         for (n, (id, _)) in projects.iter().enumerate() {
+            if !boards.is_empty()
+                && !boards
+                    .split(',')
+                    .any(|id| matches!(id, "04" | "05" | "06" | "07") == (n == 1))
+            {
+                continue;
+            }
             let mut command = super::scope_host::fixture_command_for(&installed.airkctl);
             command
                 .env("AIRK_TEST_UI_PARITY_PERMISSIONS", "1")
@@ -171,10 +193,7 @@ fn capture_role_fixture(unpublished_payments: bool) -> Result<()> {
             .arg(projects[1].0)
             .arg(fixture.owner.path())
             .arg(installed.control.parent().context("fixture install")?)
-            .env(
-                "AIRK_UI_REVIEW_UNPUBLISHED",
-                if unpublished_payments { "1" } else { "0" },
-            )
+            .env("AIRK_UI_REVIEW_BOARDS", boards)
             .env("AIRK_UI_REVIEW_ENTRY", entry)
             .status()?;
         ensure!(status.success(), "Role capture failed with {status}");

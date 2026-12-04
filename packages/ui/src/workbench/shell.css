@@ -280,3 +280,19 @@
 .wk-selection {border-top:4px solid var(--wk-purple)}
 .wk-selection .wk-badge.wk-write {background:#e0f3e9;color:#19624a}
 .wk-shell .wk-selection .wk-source-actions>button.wk-primary {color:white;background:var(--wk-purple);padding:7px 14px}
+
+
+.wk-run-review .wk-review-choice p {font-size:15px}
+.wk-run-review .wk-review-choice details {margin-top:9px}
+.wk-run-review .wk-run-log {overflow-wrap:anywhere}
+.wk-run-review .wk-worksheet {margin:24px 0}
+.wk-worksheet code,.wk-worksheet li>strong {font-weight:600}
+.wk-worksheet li p {margin:5px 0}
+.wk-run-links {display:flex;gap:8px;flex-wrap:wrap}
+
+.wk-run-review .wk-review-choices {margin:20px 0 8px}
+.wk-run-review .wk-review-note p {margin:5px 0}
+.wk-run-review .wk-review-controls {padding-top:12px}
+.wk-run-review .wk-review-choice h3,.wk-run-review .wk-review-note h3 {font-size:20px}
+.wk-run-review[data-flow="worksheet"] {border-top:1px solid var(--wk-edge);min-height:585px}
+@media(min-width:1101px){.wk-columns:has(.wk-review-work:not([hidden]) .wk-run-review[data-flow="worksheet"]){grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)}}

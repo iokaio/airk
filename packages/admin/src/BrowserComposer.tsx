@@ -10,6 +10,7 @@ import { ComposerContext } from './ComposerContext';
 import { workbench } from './graphicalWorkbench';
 import { TurnActivity } from './TurnActivity';
 import { freezeContext, turnState, type FrozenContext } from '../../ui/src/workbench/turnActivity';
+import { reportRoot } from '../../ui/src/workbench/runReview';
 import { agentDisplayName, conversationRoots } from '../../ui/src/workbench/roleSurface';
 import type { WriteAccess } from '../../ui/src/workbench/search';
 import type { WorkbenchTab } from '../../ui/src/workbench/shell';
@@ -98,6 +99,7 @@ function Preview(props: { history: HistoryDraft[]; value: BrowserPreview; client
 
 export function BrowserComposer(props: {
   scopeKey?: string; project: KnownSpace; conversationId?: string; visible: boolean; items: ContextItem[]; onContext(item: ContextItem): void;
+  reportTurn?(report?: import('../../ui/src/workbench/runReview').TurnReport):void;
   localSelection?: import('../../ui/src/workbench/roleReview').SelectionCoverage;
   reportAccess?(value:WriteAccess):void; attachSource?():void; reviewSummary?:string;
   inspectPacket?(value: BrowserPreview | undefined, prompt?: string):void; packetOpen?:boolean; editSelection?:number;
@@ -109,6 +111,7 @@ export function BrowserComposer(props: {
   const [history, setHistory] = useState<HistoryDraft[]>([]);
   const sentPrompt = useRef('');
   const sentAgent = useRef('Agent');
+  const sentFolder = useRef<string>();
   const sentPacket = useRef<FrozenContext>();
   const historyScope = useRef<string>();
   const selectedScope = props.scopeKey ?? JSON.stringify([project.id,project.namespace,project.revision,project.state,project.members,project.truncated]);
@@ -172,6 +175,14 @@ export function BrowserComposer(props: {
     setHistory(prior=>[...prior,...entries].slice(-32));
   },[address,phase,transcript.text]);
 
+  useLayoutEffect(() => {
+    const turn = transcript.turn;
+    const completed = turn?.phase==='terminal' && turn.terminal_kind==='completed' && !transcript.gap && address && turn.receipt.click_id===address.click_id
+      && turn.receipt.conversation_id===address.conversation_id && historyScope.current===selectedScope && transcript.text;
+    props.reportTurn?.(completed ? {scope:selectedScope,click:address.click_id,text:transcript.text,agent:sentAgent.current,root:reportRoot(project.members,sentFolder.current)} : undefined);
+    return () => props.reportTurn?.(undefined);
+  },[phase,address,transcript.turn,transcript.gap,transcript.text,selectedScope,project.members,props.reportTurn]);
+
   function invalidate() {
     revision.current++;
     setPreview(undefined);
@@ -188,6 +199,7 @@ export function BrowserComposer(props: {
     setCurating(false);
     historyScope.current = undefined;
     sentPacket.current = undefined;
+    sentFolder.current = undefined;
     setRecordedClick(undefined);
     sentPrompt.current = '';
     setTranscript(emptyTranscript);
@@ -329,6 +341,7 @@ export function BrowserComposer(props: {
       owner_generation: preview.owner_generation, conversation_id: conversation, click_id: preview.click_id,
     };
     const frozen = freezeContext(preview, exact);
+    const workingDirectory = preview.binding.working_directory;
     const sendingEpoch = scopeEpoch.current;
     invalidate();
     void action(async () => {
@@ -340,6 +353,7 @@ export function BrowserComposer(props: {
       const sameScope = sendingEpoch === scopeEpoch.current && selectedScope === liveScope.current;
       historyScope.current = sameScope ? selectedScope : undefined;
       sentPacket.current = sameScope ? frozen : undefined;
+      sentFolder.current = sameScope ? workingDirectory : undefined;
       sentPrompt.current = sameScope ? prompt : '';
       sentAgent.current = agentDisplayName(client.id);
       setRecordedClick(undefined);

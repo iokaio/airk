@@ -26,3 +26,6 @@ From **Conflicts**, select **Compare remedies** to prepare a recommendation. Fro
 The `roleSurface.ts` renderers accept host-supplied search controls, indexed result titles, selected roots and native turn controls. They supply the compact search field, result rows, agent boundaries, screen summary and composer markup. `conversationRoots` uses the canonical source paths to name the intended folder and classify each read root.
 
 The project tree projects host-supplied nodes into the shared shell. Hosts bind opaque node actions and lazy pages to the current scope and publication. Root badges use the same write-access projection as the conversation panel.
+
+
+The graphical run-review components present indexed logs, candidate files, worksheet observations and review dispositions. Positive sentinel matches describe the selected output passage. The Client reported badge requires a completed reply in the same project and working root with an explicit `Run log: <source-relative path> · SHA-256 <file hash>` reference. Other files retain their Indexed source label. The browser host owns draft selection and dispatches saves to the same native project disposition operation as the CLI and editor.

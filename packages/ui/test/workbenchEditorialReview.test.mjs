@@ -133,3 +133,49 @@ test('turn activity refuses a private case witness attributed to its click', () 
     message: 'The trail returned an unrecognized activity.',
   });
 });
+
+
+const runBuild=await build({entryPoints:[fileURLToPath(new URL('../src/workbench/runReview.ts',import.meta.url))],bundle:true,platform:'node',format:'esm',write:false});
+const {logAttribution,worksheetCheck,worksheetPassages,reportRoot,activityExcerpt}=await import('data:text/javascript;base64,'+Buffer.from(runBuild.outputFiles[0].contents).toString('base64'));
+test('an indexed log needs a client report naming the same path and file digest together for client attribution',()=>{
+  const file='reviews/test-run.txt', digest='a'.repeat(64);
+  const log={sourceHash:digest,evidence:{origin:{index_id:'i',source_root_id:'r',source_relative_path:file}}};
+  const withText=text=>logAttribution(log,{text,root:{index:'i',root:'r'}});
+  assert.equal(withText('Run log: '+file+' · SHA-256 '+digest),'Client reported');
+  for(const text of [file,digest,file+'\nAnother file · '+digest,'old/'+file+' '+digest,file+' '+digest+'0',
+    'I did not run this log: '+file+' · SHA-256 '+digest, 'Run log: '+file+' · SHA-256 '+digest+' was supplied by another process']){
+    assert.equal(withText(text),'Indexed source');
+  }
+  assert.equal(logAttribution({...log,sourceHash:undefined},{text:file+' '+digest}),'Indexed source');
+  assert.equal(logAttribution(log),'Indexed source');
+  assert.equal(logAttribution(log,{text:file+' '+digest,root:{index:'other',root:'r'}}),'Indexed source');
+});
+test('finding a sentinel can prove inclusion, while a selected passage cannot prove its absence from the output',()=>{
+  const text=['BLUE HARBOR appears.','AMBER LANTERN appears.'];
+  assert.equal(worksheetCheck(text,'BLUE HARBOR','present').state,'Passed');
+  assert.equal(worksheetCheck(text,'AMBER LANTERN','absent').state,'Failed');
+  for(const expectation of ['present','absent'])assert.equal(worksheetCheck(text,'OTHER',expectation).state,'Unverified');
+  assert.equal(worksheetCheck(text,'','present').state,'Unverified');
+});
+
+
+test('a report names a root only for a single matching live working directory',()=>{
+  const member={id:'i',roots:[{id:'r',path:'C:\\Fixture',missing:false}]};
+  assert.deepEqual(reportRoot([member],'c:/fixture'),{index:'i',root:'r'});
+  assert.equal(reportRoot([member,{...member,id:'j'}],'C:/Fixture'),undefined);
+  assert.equal(reportRoot([member],'C:/Elsewhere'),undefined);
+});
+test('worksheet excerpts keep the same indexed root, file and publication',()=>{
+  const origin={index_id:'i',source_root_id:'root',source_relative_path:'output.docx',publication:{token:'old'}};
+  const item=(change={},removed=false)=>({evidence:{origin:{...origin,...change},removed}});
+  const first=item(),second=item();
+  assert.deepEqual(worksheetPassages(first,[first,second,item({publication:{token:'new'}}),item({source_root_id:'other'}),
+    item({index_id:'other'}),item({source_relative_path:'other.docx'}),item({},true)]),[first,second]);
+});
+
+test('recorded activity keeps the actual command, exit, reported read and missing observations in view',()=>{
+  const log=['# Earlier run','Command: export sample.','Exit status: 0.','Client reported a read of out/sample.docx.',
+    'Agent statement: The strings match.','Sentinel observations attached: none.'];
+  assert.equal(activityExcerpt(log.join('\n')),[log[1],log[2],log[3],log[5]].join('\n'));
+  assert.equal(activityExcerpt('Unstructured log\nwith two lines'),'Unstructured log\nwith two lines');
+});

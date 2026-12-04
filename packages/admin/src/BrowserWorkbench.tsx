@@ -12,6 +12,8 @@ import { browserPath, PICKER, type BrowserRoute } from './browserRoutes';
 import { currentSession, onSessionChange } from './session';
 import { PageVisible } from './pageVisibility';
 import { BrowserComposer } from './BrowserComposer';
+import { RunEvidenceReview } from './RunEvidenceReview';
+import { runLabels, type RunFlow, type TurnReport } from '../../ui/src/workbench/runReview';
 import { EditorialReview } from './EditorialReview';
 import { reviewLabels, type ReviewFlow, type ReviewStep } from '../../ui/src/workbench/editorialReview';
 import { WorkbenchSearchScreen, type SearchCommand } from './WorkbenchSearchScreen';
@@ -72,10 +74,15 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
   const [selection, setSelection] = useState<SelectionCoverage>();
   const [role, setRole] = useState('');
   const [review,setReview] = useState<{flow:ReviewFlow;step:ReviewStep}>();
+  const [runFlow,setRunFlow] = useState<RunFlow>();
+  const [turnReport,setTurnReport] = useState<TurnReport>();
   const [reviewVisible,showReview] = useState(false);
   const [reviewOwner,setReviewOwner] = useState('');
   function openReview(flow:ReviewFlow, step:ReviewStep) {
-    setPacket(undefined);setReview({flow,step});showReview(true);
+    setPacket(undefined);setRunFlow(undefined);setReview({flow,step});showReview(true);
+  }
+  function openRun(flow:RunFlow) {
+    setPacket(undefined);setReview(undefined);setRunFlow(flow);showReview(true);
   }
   const [claims, assignClaims] = useState<ClaimSelection>({});
   const [claimRole, setClaimRole] = useState<ClaimRole>('policy');
@@ -111,7 +118,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       setPages({});
       setSource(undefined);
       setPacket(undefined);
-      setReview(undefined);setReviewOwner('');
+      setReview(undefined);setReviewOwner('');setRunFlow(undefined);setTurnReport(undefined);
       showReview(false);
       assignClaims({});
       setStatements({});
@@ -222,8 +229,9 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
   const effective = route.view === 'records' && selected !== 'Query records' ? 'Local records'
     : route.view === 'compose' ? 'Conversation' : selected;
   const [pageTitle,subtitle] = packet ? ['Review the evidence going to the agent','Inspect the frozen attachment and its digest before choosing Send.'] : titles[effective];
-  const activeReview = !packet && reviewVisible && review && route.view==='search' && !props.setup ? reviewLabels(review.flow,review.step) : undefined;
-  const destination = activeReview && review ? (review.flow==='wording' && review.step==='decision' ? 'Change reports' : 'Conflicts') : effective;
+  const activeRun = !packet && reviewVisible && runFlow && route.view==='search' && !props.setup ? runLabels[runFlow] : undefined;
+  const activeReview = activeRun ?? (!packet && reviewVisible && review && route.view==='search' && !props.setup ? reviewLabels(review.flow,review.step) : undefined);
+  const destination = activeRun?.rail ?? (activeReview && review ? (review.flow==='wording' && review.step==='decision' ? 'Change reports' : 'Conflicts') : effective);
   const ownerName = reviewOwner.split(' · ')[0].trim();
   const visibleSelection = !activeReview && !packet && effective === 'Search' && !props.setup ? selection : undefined;
   const title = visibleSelection ? 'Find the definition behind the code' : activeReview ? activeReview.page + (review?.flow==='architecture' && review.step==='decision' && ownerName ? ' for '+ownerName : '') : !packet && effective==='Search' && role ? 'Search the index and add results to the context' : pageTitle;
@@ -242,6 +250,8 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
               <p>{omission.reason==='user_removed' ? 'Removed from this turn' : omission.reason==='budget' ? 'Outside the attachment budget' : 'Sensitive content redacted · '+(omission.secret_rule ?? 'redacted').replaceAll('_',' ')}</p>
               {item && omission.reason==='user_removed' && <button type="button" onClick={()=>props.updateItem({...item,evidence:{...item.evidence,removed:false}})}>Restore removed item</button>}</div>;
           })}</section></>}
+      {runFlow && <div class="wk-review-work" hidden={!activeRun}><RunEvidenceReview key={props.scopeKey+runFlow} flow={runFlow} project={project} items={props.items}
+        report={turnReport?.scope===props.scopeKey?turnReport:undefined} add={props.onContext} update={props.updateItem} search={()=>go('Search')}/></div>}
       {review && <div class="wk-review-work" hidden={!activeReview}><EditorialReview key={props.scopeKey+review.flow} project={project} flow={review.flow}
         step={review.step} ownerChanged={setReviewOwner} items={props.items} update={props.updateItem} add={props.onContext} search={()=>go('Search')}
         next={()=>openReview(review.flow,'decision')}/></div>}
@@ -249,6 +259,9 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
         <WorkbenchSearchScreen project={project} graphical role={role} command={command} chatItems={props.items} onRole={setRole}
           removeFromChat={item=>props.updateItem({...item,evidence:{...item.evidence,removed:true}})} onIndexFolder={props.showIndexes}
           onIndexLibrary={props.showIndexes} onExistingIndex={props.showExistingIndex} reportSelection={setSelection} onChatContext={props.onContext}/>
+        {role==='Developer' && <button type="button" class="wk-review-launch" data-run-open="patch" onClick={()=>openRun('patch')}>Review exporter patch →</button>}
+        {role==='QA' && <div class="wk-run-links"><button type="button" data-run-open="worksheet" onClick={()=>openRun('worksheet')}>Reopen earlier worksheet</button>
+          <button type="button" data-run-open="hold" onClick={()=>openRun('hold')}>Review retest activity</button></div>}
         {role==='Writer' && <button type="button" class="wk-review-launch" onClick={()=>openReview('wording',review?.flow==='wording'?review.step:'draft')}>Review guide wording →</button>}
       </PageVisible.Provider></div>
       {!activeReview && !packet && selected === 'Conflicts' && !props.setup && <>{workbench.Card(project.name + ' / unresolved claims',
@@ -285,7 +298,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       ref={globalInput} value={globalQuery} onInput={event=>setGlobalQuery(event.currentTarget.value)}
       onKeyDown={event=>{if(event.key==='Enter' && globalQuery.trim())go('Search',globalQuery.trim());}}/>,
     content,conversation:<div hidden={!valid || !!props.setup}><BrowserComposer key={route.view==='compose' ? route.record ?? 'current' : 'current'}
-      localSelection={visibleSelection} reviewSummary={activeReview && reviewOwner ? (review?.flow==='architecture'?'Decision owner · ':'Evidence note · ')+reviewOwner : undefined}
+      reportTurn={setTurnReport} localSelection={visibleSelection} reviewSummary={review && activeReview && reviewOwner ? (review?.flow==='architecture'?'Decision owner · ':'Evidence note · ')+reviewOwner : undefined}
       editSelection={editSelection} scopeKey={props.scopeKey} project={project} reportAccess={setAccess} inspectPacket={(value,prompt)=>setPacket(value?{value,prompt:prompt??''}:undefined)} packetOpen={!!packet} attachSource={()=>go('Search')} conversationId={route.view==='compose'?route.record:undefined} visible={valid && !props.setup} items={props.items} onContext={props.updateItem}/></div>,
   })}</>;
 }

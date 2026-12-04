@@ -16,7 +16,7 @@ export function TurnActivity({project,address,refresh,controls,packet}:{
   project:KnownSpace; address:BrowserTurnAddress; refresh:string; controls:ComponentChildren; packet?:FrozenContext;
 }){
   const block = useRef<HTMLElement>(null);
-  const follow = useRef<number>();
+  const follow = useRef(false);
   const [sent,setSent] = useState<string>();
   const [page,setPage]=useState<ReturnType<typeof turnActivityPage>>();
   const [notice,setNotice]=useState('');
@@ -61,15 +61,27 @@ export function TurnActivity({project,address,refresh,controls,packet}:{
   useLayoutEffect(() => {
     const body = block.current?.closest<HTMLElement>('.wk-agent-body');
     if (!body) return;
-    if (!page && !notice) {
-      const previouslyAtEnd = body.scrollHeight - body.clientHeight - body.scrollTop < 4;
-      if (previouslyAtEnd || !refresh.startsWith('0/')) follow.current = body.scrollTop;
-    } else if (follow.current === body.scrollTop && block.current) {
-      const hidden = block.current.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;
+    follow.current = !refresh.startsWith('0/') || body.scrollHeight - body.clientHeight - body.scrollTop < 4;
+    // A person scrolling back to read the conversation takes control immediately.
+    const stopFollowing = () => { follow.current = false; };
+    const inputs = ['wheel', 'touchmove', 'pointerdown', 'keydown'];
+    for (const event of inputs) body.addEventListener(event, stopFollowing, { passive: true });
+    return () => { for (const event of inputs) body.removeEventListener(event, stopFollowing); };
+  }, [refresh]);
+  useLayoutEffect(() => {
+    const activity = block.current, body = activity?.closest<HTMLElement>('.wk-agent-body');
+    if (!activity || !body || (!page && !notice)) return;
+    const showActivity = () => {
+      if (!follow.current) return;
+      const hidden = activity.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;
       if (hidden > 0) body.scrollTop += Math.ceil(hidden);
-      follow.current = undefined;
-    }
-  }, [page,notice,refresh]);
+    };
+    showActivity();
+    const observer = new ResizeObserver(showActivity);
+    observer.observe(body);
+    observer.observe(activity.parentElement ?? activity);
+    return () => observer.disconnect();
+  }, [page, notice, refresh]);
   const pending=!page && !notice;
   const line = (id:string, witness:string, summary:string, revision?:string) =>
     <li key={id}><span class="wk-witness" data-witness={witness}>{witness}</span>

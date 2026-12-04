@@ -10,6 +10,7 @@ export type ContextItem = {
   title: string;
   evidence: EvidenceDraft;
   excerpt?: string;
+  sourceHash?: string;
 };
 
 export function browserId(): string {

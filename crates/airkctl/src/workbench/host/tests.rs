@@ -1145,23 +1145,7 @@ fn claude_fixture_subprocess() {
             serde_json::from_str(blocks.last().unwrap()["text"].as_str().unwrap()).unwrap();
         assert_eq!(packet["schema"], "airk.workbench.attachment/1");
         let items = packet["items"].as_array().unwrap();
-        assert!(
-            items
-                .iter()
-                .any(
-                    |item| item["origin"]["source_relative_path"] == "export-contract.docx"
-                        && !item["text"].as_str().unwrap_or_default().is_empty()
-                )
-        );
-        match blocks[0]["text"].as_str().unwrap() {
-            "Compare the remedies and identify who can decide." => {
-                "I recommend restoring omission. The writer currently includes every scene. The alternative changes the contract and needs the product owner's approval."
-            }
-            "Revise the guide's claim and show its source." => {
-                "Section 4 requires Manuscript DOCX exports to omit Cut scenes. State the contract requirement and cite the observed run separately. Archive still needs its own evidence."
-            }
-            other => panic!("Unexpected role fixture prompt: {other}"),
-        }
+        role_review_reply(blocks[0]["text"].as_str().unwrap(), items)
     } else if role == "scope-owner-child" {
         assert_eq!(
             prompt["message"]["content"][0]["text"],
@@ -1173,7 +1157,7 @@ fn claude_fixture_subprocess() {
                 .canonicalize()
                 .unwrap()
         );
-        ""
+        String::new()
     } else {
         assert_eq!(prompt["message"]["content"][0]["text"], "fixture prompt");
         let attachment = prompt["message"]["content"][1]["text"].as_str().unwrap();
@@ -1183,7 +1167,7 @@ fn claude_fixture_subprocess() {
                 .2
                 .attachment_bytes()
         );
-        attachment
+        attachment.to_owned()
     };
     if role == "lost-ack" {
         return;
@@ -1217,13 +1201,13 @@ fn claude_fixture_subprocess() {
         }),
     );
     send(json!({"type":"user","isReplay":true,"uuid":prompt["uuid"],"session_id":session}));
-    let delta = |text| {
+    let delta = |text: &str| {
         json!({"type":"stream_event","session_id":session,"event":{
             "type":"content_block_delta","delta":{"type":"text_delta","text":text},
         }})
     };
     if role == "role-review-child" {
-        send(delta(attachment));
+        send(delta(&attachment));
         send(json!({"type":"result","session_id":session,"is_error":false}));
         return;
     }
@@ -1233,7 +1217,7 @@ fn claude_fixture_subprocess() {
         Some(child)
     } else {
         send(delta(if role == "preview-echo" {
-            attachment
+            &attachment
         } else if role == "scope-owner-child" {
             "fixture cwd verified"
         } else {
@@ -1818,6 +1802,97 @@ fn fixture_preview_binding(
     })
 }
 
+fn role_review_reply(prompt: &str, items: &[Value]) -> String {
+    let carries = |path: &str| {
+        items.iter().any(|item| {
+            item["origin"]["source_relative_path"] == path
+                && !item["text"].as_str().unwrap_or_default().is_empty()
+        })
+    };
+    match prompt {
+        "Compare the remedies and identify who can decide." => {
+            assert!(carries("export-contract.docx"));
+            "I recommend restoring omission. The writer currently includes every scene. The alternative changes the contract and needs the product owner's approval.".into()
+        }
+        "Revise the guide's claim and show its source." => {
+            assert!(carries("export-contract.docx"));
+            "Section 4 requires Manuscript DOCX exports to omit Cut scenes. State the contract requirement and cite the observed run separately. Archive still needs its own evidence.".into()
+        }
+        "Review the v2 candidate against the workbook definition and run the exporter checks." => {
+            assert!(carries("Payments.xlsx") && carries("reviews/candidate-v2.rs"));
+            exporter_test_log()
+        }
+        "Inspect the earlier two-scene worksheet and the exported DOCX." => {
+            assert!(carries("runs/qa-17.md") && carries("out/manuscript-old.docx"));
+            "The earlier worksheet records BLUE HARBOR and AMBER LANTERN in the DOCX. The earlier output includes the Cut scene. Archive has a separate format and was outside this check.".into()
+        }
+        "Compare the patched retest report with its recorded activity." => {
+            assert!(carries("runs/retest-exit-zero.md"));
+            "The retest report says BLUE HARBOR is present and AMBER LANTERN is absent. The activity lists exit 0 and a read of the patched DOCX, with no sentinel observations attached.".into()
+        }
+        other => panic!("Unexpected role fixture prompt: {other}"),
+    }
+}
+
+fn exporter_test_log() -> String {
+    use sha2::{Digest, Sha256};
+    let root = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let registered = PathBuf::from(std::env::var_os("AIRK_TEST_ROLE_ROOT").unwrap())
+        .canonicalize()
+        .unwrap();
+    assert_eq!(root, registered);
+    let input = root.join("checks/test_csv_export.py");
+    assert_eq!(
+        std::fs::read(&input).unwrap(),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/workbench-v2/workspace/exporter/checks/test_csv_export.py"
+        ))
+    );
+    let python = PathBuf::from(std::env::var_os("AIRK_TEST_UI_PYTHON").unwrap());
+    assert!(python.is_absolute());
+    let digest = |file: &str| {
+        format!(
+            "{:x}",
+            Sha256::digest(std::fs::read(root.join(file)).unwrap())
+        )
+    };
+    let writer = digest("src/csv.rs");
+    let candidate = digest("reviews/candidate-v2.rs");
+    let result = Command::new(python)
+        .current_dir(&root)
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .args(["-m", "unittest", "discover", "-s", "checks", "-v"])
+        .output()
+        .unwrap();
+    let output = String::from_utf8(result.stderr)
+        .unwrap()
+        .replace("\r\n", "\n");
+    let exit = result.status.code().unwrap();
+    assert_eq!(exit, 0, "{output}");
+    let passed = output
+        .lines()
+        .filter(|line| line.ends_with(" ... ok"))
+        .count();
+    assert_eq!(passed, 6, "{output}");
+    assert!(
+        output
+            .lines()
+            .any(|line| line.starts_with("Ran 6 tests in "))
+    );
+    assert_eq!(writer, digest("src/csv.rs"));
+    assert_eq!(candidate, digest("reviews/candidate-v2.rs"));
+    let log = format!(
+        "Exporter test log\nCommand: python -m unittest discover -s checks -v\nExit {exit} · {passed} passed\nTested src/csv.rs SHA-256 {writer}\nCandidate reviews/candidate-v2.rs SHA-256 {candidate}\n\n{output}"
+    );
+    let relative = "reviews/exporter-tests.txt";
+    std::fs::write(root.join(relative), log).unwrap();
+    format!(
+        "The v2 candidate uses the bank posting date. The six exporter checks passed on the v1 writer. They did not exercise the candidate or the importer.\nRun log: {relative} · SHA-256 {}",
+        digest(relative)
+    )
+}
+
 #[test]
 #[ignore = "launched by the live Scope management fixture"]
 fn scope_owner_subprocess() -> anyhow::Result<()> {
@@ -1911,7 +1986,19 @@ fn scope_owner_subprocess() -> anyhow::Result<()> {
             } else {
                 "scope-owner-child"
             };
-            Ok(prepare(Path::new(&binding.working_directory), scenario).launch)
+            let mut launch = prepare(Path::new(&binding.working_directory), scenario).launch;
+            if scenario == "role-review-child"
+                && let Ok(python) = std::env::var("AIRK_TEST_UI_PYTHON")
+                && let Ok(folder) = std::env::var("AIRK_TEST_SCOPE_BROWSER_FOLDER")
+            {
+                launch
+                    .environment
+                    .insert("AIRK_TEST_UI_PYTHON".into(), python);
+                launch
+                    .environment
+                    .insert("AIRK_TEST_ROLE_ROOT".into(), folder);
+            }
+            Ok(launch)
         },
     };
     let Some(root) = browser_root else {

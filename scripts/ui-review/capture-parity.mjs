@@ -191,13 +191,7 @@ async function editorialBoard(flow,stage,code) {
   await click('.wk-review-editor button');
   if(deciding)await click('[data-review-action=draft]');
   await input('[data-help-action=message]',architect?'Ask about the governing passage.':'Check the scope of the guide sentence.');
-  const activity = selector('[aria-label="Recorded tool activity"]');
-  const previousRefresh = await read(activity + '?.dataset.turnRefresh');
-  await click('[data-help-action=check-turn]');
-  await until(activity+'.dataset.turnRefresh !== '+q(previousRefresh)+' && '+activity+'.getAttribute("aria-busy") === "false" && '+ activity + '?.textContent.includes("Command started") && ' + activity
-    + '.textContent.includes("Agent statement recorded") && /Command (exited|ended)/.test(' + activity + '.textContent)');
-  assert.deepEqual(await read('[...'+activity+'.querySelectorAll(".wk-witness")].map(label=>label.textContent)'),
-    ['Workbench','Workbench','Client reported','Workbench']);
+  const activity = await refreshWitnessedActivity();
   assert.ok(await read(activity+'.innerText.includes('+q(expectedContext)+')'),'The displayed Context sent row must match the frozen packet');
   assert.equal(await read(activity+'.querySelectorAll("li small").length'),0);
   const route=architect || !deciding?'Conflicts':'Change reports';
@@ -244,7 +238,14 @@ async function searchSelection() {
   assert.match(coverage,/Index setup · Payments spec/);
   await capture('04-developer-search-selection-web');
   await read('[...document.querySelectorAll(".wk-selection button")].find(x=>x.textContent==="Index setup · Payments spec").click()');
-  const panel='[...document.querySelectorAll("h2,h3")].find(x=>x.textContent==="Index Payments spec")?.closest(".panel")';
+  await publishFixtureIndex('Payments spec');
+  await until('document.querySelector("#wb-query")?.value==="settlement date"');
+  await read(selector(header)+'.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');
+  await until('document.querySelector(".wk-selection")?.innerText.includes("3 of 3 indexes searched")');
+  assert.ok(await read('document.querySelector(".wk-result .wb-locator") && [...document.querySelectorAll(".wb-locator")].some(x=>x.textContent.includes("Payments.xlsx"))'));
+}
+async function publishFixtureIndex(name) {
+  const panel='[...document.querySelectorAll("h2,h3")].find(x=>x.textContent==='+q('Index '+name)+')?.closest(".panel")';
   await until(panel);
   await read('[...'+panel+'.querySelectorAll("button")].find(x=>x.textContent==="Settings").click()');
   const receipt='[...'+panel+'.querySelectorAll("details")].find(x=>x.querySelector(":scope>summary")?.textContent==="Original request and response")';
@@ -265,12 +266,110 @@ async function searchSelection() {
   await read('[...'+panel+'.querySelectorAll("button")].find(x=>x.textContent==="Progress").click()');
   await until(panel+'?.querySelector(".progress-panel .summary dd")?.textContent.includes("Idle")');
   await click('[data-help-action=return-to-project]');
-  await until('document.querySelector("#wb-query")?.value==="settlement date"');
-  await read(selector(header)+'.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');
-  await until('document.querySelector(".wk-selection")?.innerText.includes("3 of 3 indexes searched")');
-  assert.ok(await read('document.querySelector(".wk-result .wb-locator") && [...document.querySelectorAll(".wb-locator")].some(x=>x.textContent.includes("Payments.xlsx"))'));
+}
+async function indexedSource(name,query,file,kind) {
+  await until(selector('#wb-search-index')+' && !'+selector('#wb-search-kind')+'.disabled');
+  const index=await read('[...document.querySelector("#wb-search-index").options].find(row=>row.textContent==='+q(name)+').value');
+  if(await read(selector('#wb-search-index')+'.value')!==index) await input('#wb-search-index',index,'change');
+  await addSource(query,file,kind);
+}
+async function reviewSource(field,filename) {
+  const select='[data-run-field='+field+']';
+  const option=await read('[...'+selector(select)+'.options].filter(x=>x.textContent.includes('+q(filename)+')).at(-1)?.value');
+  assert.ok(option,'Missing review evidence '+filename);
+  await input(select,option,'change');
+}
+async function refreshWitnessedActivity() {
+  const activity = selector('[aria-label="Recorded tool activity"]');
+  const previousRefresh = await read(activity + '?.dataset.turnRefresh');
+  await click('[data-help-action=check-turn]');
+  await until(activity+'.dataset.turnRefresh !== '+q(previousRefresh)+' && '+activity+'.getAttribute("aria-busy") === "false" && '+ activity + '?.textContent.includes("Command started") && ' + activity
+    + '.textContent.includes("Agent statement recorded") && /Command (exited|ended)/.test(' + activity + '.textContent)');
+  assert.deepEqual(await read('[...'+activity+'.querySelectorAll(".wk-witness")].map(label=>label.textContent)'),
+    ['Workbench','Workbench','Client reported','Workbench']);
+  return activity;
+}
+
+async function runEvidenceBoard(flow,code) {
+  const patch=flow==='patch', worksheet=flow==='worksheet';
+  await projectPage(patch?payout:manuscript);
+  await configureClient(patch?'claude':'codex',patch?3:2,patch?'Developer':'Qa');
+  await useRole(patch?'Developer':'QA');
+  if(patch) {
+    await indexedSource('Payments spec','settlement date','Payments.xlsx');
+    await indexedSource('Exporter','write_payout_row_v2','reviews/candidate-v2.rs','code');
+  } else {
+    await indexedSource('QA exports','QA-17','runs/qa-17.md');
+    if(worksheet){
+      await indexedSource('QA exports','BLUE HARBOR','out/manuscript-old.docx');
+      await indexedSource('QA exports','AMBER LANTERN','out/manuscript-old.docx');
+    }
+    else await indexedSource('QA exports','sentinel','runs/retest-exit-zero.md');
+  }
+  const prompt=patch?'Review the v2 candidate against the workbook definition and run the exporter checks.':worksheet
+    ?'Inspect the earlier two-scene worksheet and the exported DOCX.':'Compare the patched retest report with its recorded activity.';
+  await input('[data-help-action=message]',prompt);
+  await click('[data-help-action=prepare-turn]');
+  await until(selector('[aria-label="Attachment text"]')+'?.textContent');
+  await click('[data-help-action=send-turn]');
+  await until(selector('[aria-label="Current turn"]')+'?.textContent.includes("Completed") || '+selector('[aria-label="Current turn"]')+'?.textContent.includes("Failed")');
+  const report=await read(selector('[aria-label="Agent reply"]')+'?.textContent');
+  assert.ok(report && report.includes(patch?'six exporter checks':worksheet?'BLUE HARBOR':'exit 0'),'Expected the isolated client reply for '+flow);
+  if(patch) {
+    const actual=await readFile(path.join(fixtureRoot,'source3/reviews/exporter-tests.txt'),'utf8');
+    assert.ok(report.includes(createHash('sha256').update(actual).digest('hex')));
+    assert.equal(actual.match(/ \.\.\. ok$/gm)?.length,6);
+    await navigation('Indexes');
+    const row='[...document.querySelectorAll("[aria-label=\\"Index setup\\"] li")].find(row=>row.querySelector("strong")?.textContent==="Exporter")';
+    await until(row);
+    await read('[...'+row+'.querySelectorAll("button")].find(x=>x.textContent.trim()==="Open").click()');
+    await publishFixtureIndex('Exporter');
+    await indexedSource('Exporter','Exporter test log','reviews/exporter-tests.txt');
+    await indexedSource('Exporter','write_payout_row_v2','reviews/candidate-v2.rs','code');
+  }
+  await click('[data-run-open='+flow+']');
+  await click('.wk-run-review .wk-review-controls .wk-link');
+  const sources=patch?{source:'Payments.xlsx',candidate:'reviews/candidate-v2.rs',log:'reviews/exporter-tests.txt'}
+    :{source:'runs/qa-17.md',log:worksheet?'out/manuscript-old.docx':'runs/retest-exit-zero.md'};
+  for (const [field,file] of Object.entries(sources)) await reviewSource(field,file);
+  const draft=patch?{title:'Payout CSV · writer v2',scope:'The tests covered the v1 writer. Review the candidate against the Payouts worksheet and retain the three-column v1 shape.',
+    followup:'Run reads_v1_payout against the candidate output. Importer compatibility is open.',author:'Exporter reviewer'}
+    :worksheet?{title:'QA worksheet / Manuscript DOCX',scope:'Earlier build b83e219 · two-scene fixture · QA-17',
+      present:'BLUE HARBOR',presentLabel:'Active scene',absent:'AMBER LANTERN',absentLabel:'Cut scene',followupLabel:'Archive format',followup:'Archive uses a separate export format and has no result in this worksheet.'}
+    :{title:'Two-scene export · patched build c41d7a0',scope:'The indexed activity reports exit 0 and a read. Attached sentinel observations are missing.',
+      followup:'Capture the build, fixture and both sentinel observations from the generated DOCX. QA-17 describes the earlier output.',author:'QA reviewer'};
+  for (const [field,value] of Object.entries(draft))await input('[data-run-field='+field+']',value);
+  await click('.wk-review-editor button');
+  await input('[data-help-action=message]',patch?'Ask about the importer check.':worksheet?'Compare the governing passage with this worksheet.':'Capture the build, fixture and both sentinel observations from the generated DOCX.');
+  const body=await read('document.querySelector(".wk-run-review").innerText');
+  if(patch){assert.ok(body.includes('Client reported') && body.includes('6 passed') && body.includes('Candidate') && body.includes('Consumer check open'),body);assert.ok(!body.includes('Typed receipt'));}
+  if(worksheet){assert.ok(body.includes('Passed') && body.includes('Failed'),body);await click('[data-run-action=worksheet]');await until('document.querySelector(".wk-inspector")?.innerText.includes("AMBER LANTERN")');
+    await click('[data-run-action=worksheet]');}
+  if(!worksheet)assert.equal(await read(selector('[data-run-action='+flow+']')+'.disabled'),false);
+  await refreshWitnessedActivity();
+  await capture(code+'-web',true);
+  if(!worksheet){
+    await click('[data-run-action='+flow+']');
+    await until('document.querySelector(".wk-run-review [role=status]")');
+    const status=await read('document.querySelector(".wk-run-review [role=status]").textContent');
+    const match=/^Saved (\S+) with ([1-9]\d*) citations\./.exec(status);
+    assert.ok(match,status);
+    assert.equal(Number(match[2]),patch?3:2);
+    await navigation('Local records');
+    const form='[aria-label="Project dispositions"]';
+    await until(selector(form));
+    await read('{const node=[...'+selector(form)+'.querySelectorAll("input")].find(el=>el.parentElement.textContent.includes("Saved record ID"));node.value='+q(match[1])+';node.dispatchEvent(new Event("input",{bubbles:true}));}');
+    await read('[...'+selector(form)+'.querySelectorAll("button")].find(el=>el.textContent==="Reopen disposition").click()');
+    await until(selector(form)+'?.innerText.includes("Show note text")');
+    assert.ok(!await read(selector(form)+'.innerText.includes('+q(draft.followup)+')'));
+    await read('[...'+selector(form)+'.querySelectorAll("label")].find(el=>el.textContent.includes("Show note text")).querySelector("input").click()');
+    await until(selector(form)+'?.innerText.includes('+q(draft.followup)+')');
+  }
 }
 const scenarios = [
+  ['07',()=>runEvidenceBoard('patch','07-developer-review-patch')],
+  ['08',()=>runEvidenceBoard('worksheet','08-qa-reopen-old-run')],
+  ['10',()=>runEvidenceBoard('hold','10-qa-hold-signoff')],
   ['04',searchSelection],
   ['02',()=>editorialBoard('architecture','draft','02-architect-compare-remedies')],
   ['03',()=>editorialBoard('architecture','decision','03-architect-record-recommendation')],
@@ -362,7 +461,7 @@ try {
   await browser.call('Page.navigate',{url:entry.href});
   await until('location.pathname.startsWith("/admin/spaces/")');
   for (const [id,run] of scenarios) {
-    if ((id==='04') === (process.env.AIRK_UI_REVIEW_UNPUBLISHED==='1') && (!requested.size || requested.has(id))) await run();
+    if (requested.size ? requested.has(id) : !['04','07'].includes(id)) await run();
   }
 } catch (error) {
   const performanceRows=await read('performance.getEntriesByType("resource").filter(entry=>entry.name.includes("/call/")).slice(-30).map(entry=>({operation:new URL(entry.name).pathname.split("/call/").at(-1),status:entry.responseStatus,bytes:entry.transferSize,start:Math.round(entry.startTime),duration:Math.round(entry.duration)}))');

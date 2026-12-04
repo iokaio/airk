@@ -36,3 +36,5 @@ For decisions 62, 63 and 65, the role fixture installs the matched library test 
 
 
 Board 04 uses a separate I4 project fixture with two published indexes and one registered index that has never published. The Edge driver submits the query from the header, opens a returned source, and captures the service’s per-index coverage. It then opens the existing Payments spec index, requests indexing through Settings and returns to the retained query. The other payout boards use the fully published fixture.
+
+For boards 07, 08 and 10, set AIRK_TEST_UI_PYTHON to an absolute path to the local Python interpreter. The isolated fixture client runs the repository's six exporter checks in its own registered root after the browser sends the workbook and candidate. Board 07 uses its own disposable service because indexing the resulting log changes the catalog. The driver checks the published hash against the client report and verifies the saved review by reopening it. The QA worksheet selects both actual DOCX passages, and the retest review saves and reopens its hold with the two scoped citations.

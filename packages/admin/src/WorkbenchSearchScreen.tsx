@@ -271,7 +271,7 @@ export function WorkbenchSearchScreen(props: {
         if (collect && next.content && next.origin && props.onChatContext) {
           const item = contextItem(retainedKey(citation),citation.title,next.origin,next.content.text,
             {first:citation.range.start,last:citation.range.end});
-          if (props.onChatContext({...item,excerpt:citation.excerpt})) setKept(previous=>({...previous,Context:[...previous.Context.filter(row=>row.key!==citation.key),citation]}));
+          if (props.onChatContext({...item,excerpt:citation.excerpt,sourceHash:citation.hash})) setKept(previous=>({...previous,Context:[...previous.Context.filter(row=>row.key!==citation.key),citation]}));
           else setChatNote('Agent chat context holds up to 128 items.');
         }
       }
@@ -284,7 +284,7 @@ export function WorkbenchSearchScreen(props: {
     if (!viewer?.origin || viewer.text === undefined || !props.onChatContext) return;
     const { citation, text, origin } = viewer;
     const kept = props.onChatContext({...contextItem(retainedKey(citation), citation.title, origin, text,
-      { first: citation.range.start, last: citation.range.end }, pinned),excerpt:citation.excerpt});
+      { first: citation.range.start, last: citation.range.end }, pinned),excerpt:citation.excerpt,sourceHash:citation.hash});
     if (kept && props.graphical) {
       const target: Curation = pinned ? 'Brief' : 'Context';
       setKept(previous=>({...previous,[target]:[...previous[target].filter(row=>retainedKey(row)!==retainedKey(citation)),citation]}));
