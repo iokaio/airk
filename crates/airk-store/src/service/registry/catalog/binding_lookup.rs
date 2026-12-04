@@ -2,7 +2,13 @@
 //! Exact owning binding lookup for native observations; never a library walk.
 use super::{ServiceRegistry, operations::index_record, state, validate_existing};
 use airk_core::{
-    index_catalog::{CatalogRevision, IndexDefinition, SourceImportState},
+    combined_reads::query_scope::IndexWatchState,
+    identity::Incarnation,
+    index_catalog::{
+        CatalogRevision, IndexDefinition, IndexId, MAX_SELECTION, QueryProjectId,
+        SourceImportState, unique_bounded,
+    },
+    scoped_reads::ScopeReadRefused,
     service::ProjectBinding,
     source_policy::{SourcePolicy, SourceRoot},
 };
@@ -56,6 +62,62 @@ impl ServiceRegistry {
         }
         read.commit()?;
         Ok(result)
+    }
+
+    /// The caller supplies only the indexes admitted to this page by its live grant.
+    /// Recheck the catalog identity and the named Project's own whole-root atoms
+    /// in one saved read. Do not load watch roots, traversal or failure details.
+    pub fn catalog_index_watch_states(
+        &self,
+        namespace: Incarnation,
+        revision: CatalogRevision,
+        project: QueryProjectId,
+        indexes: &[IndexId],
+    ) -> Result<Vec<IndexWatchState>> {
+        unique_bounded(indexes, MAX_SELECTION)?;
+        let read = self.connection.unchecked_transaction()?;
+        let catalog = state(&read)?;
+        ensure!(
+            catalog.activated
+                && catalog.authority_contract == 1
+                && catalog.namespace == namespace
+                && catalog.revision == revision,
+            ScopeReadRefused
+        );
+        let mut statement = read.prepare(
+            "SELECT p.paused, w.enabled, w.roots_observed
+             FROM project_index_memberships m
+             JOIN index_definitions i ON i.id=m.index_id AND i.tombstone=0
+             LEFT JOIN projects p ON p.binding=i.active_registration
+                 AND p.binding=i.legacy_binding AND p.registered=1
+                 AND EXISTS (SELECT 1 FROM index_sources s WHERE s.index_id=i.id AND s.enabled=1)
+                 AND NOT EXISTS (
+                     SELECT 1 FROM index_sources s WHERE s.index_id=i.id AND s.enabled=1
+                     AND NOT EXISTS (
+                         SELECT 1 FROM project_index_scopes a
+                         WHERE a.project_id=m.project_id AND a.index_id=i.id AND a.source_id=s.id
+                             AND a.kind='subtree' AND a.path=''))
+             LEFT JOIN service_watch w ON w.project=p.binding
+             WHERE m.project_id=?1 AND m.index_id=?2",
+        )?;
+        let mut states = Vec::with_capacity(indexes.len());
+        for index in indexes {
+            let (paused, enabled, observed): (Option<bool>, Option<bool>, Option<bool>) = statement
+                .query_row([project.to_string(), index.to_string()], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })
+                .optional()?
+                .ok_or(ScopeReadRefused)?;
+            states.push(match (paused, enabled, observed) {
+                (Some(true), Some(_), Some(true)) => IndexWatchState::Paused,
+                (Some(false), Some(true), Some(true)) => IndexWatchState::Watching,
+                (Some(false), Some(false), Some(true)) => IndexWatchState::NotWatching,
+                _ => IndexWatchState::Unavailable,
+            });
+        }
+        drop(statement);
+        read.commit()?;
+        Ok(states)
     }
 
     /// Current native backing only. Administrative inactive/tombstoned entries

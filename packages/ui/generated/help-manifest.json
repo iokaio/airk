@@ -5719,6 +5719,10 @@
             "minLength": 1,
             "type": "string"
           },
+          "include_watch": {
+            "description": "On the indexes view, request a content-free watch state for each admitted index.",
+            "type": "boolean"
+          },
           "index_id": {
             "pattern": "^idx_[0-9a-f]{32}$",
             "type": "string"
@@ -9942,6 +9946,10 @@
             "minLength": 1,
             "type": "string"
           },
+          "include_watch": {
+            "description": "On the indexes view, request a content-free watch state for each admitted index.",
+            "type": "boolean"
+          },
           "index_id": {
             "pattern": "^idx_[0-9a-f]{32}$",
             "type": "string"
@@ -13337,6 +13345,10 @@
               "minLength": 1,
               "type": "string"
             },
+            "include_watch": {
+              "description": "On the indexes view, request a content-free watch state for each admitted index.",
+              "type": "boolean"
+            },
             "index_id": {
               "pattern": "^idx_[0-9a-f]{32}$",
               "type": "string"
@@ -16550,6 +16562,10 @@
               "maxLength": 32768,
               "minLength": 1,
               "type": "string"
+            },
+            "include_watch": {
+              "description": "On the indexes view, request a content-free watch state for each admitted index.",
+              "type": "boolean"
             },
             "index_id": {
               "pattern": "^idx_[0-9a-f]{32}$",

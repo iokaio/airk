@@ -2,6 +2,14 @@
 
 Owner: `airk-store::service::registry`.
 
+For decision 66, `catalog_index_watch_states` observes only the index IDs admitted
+to the current discovery page. In one saved transaction it checks the namespace
+and catalog revision and requires the named Project to cover every enabled root
+with a whole-root subtree atom. A project with a narrower scope, an inactive
+registration, a missing watch row or an unobserved configuration yields
+`unavailable`. For an observed configuration, `projects.paused` takes precedence
+over watch enablement. The read loads only the state flags.
+
 Decision recorded 15 November 2026 before dependent replacement behavior.
 `open_saved` remains read-only: no initialization, migration, recovery, receipt
 pruning, or service ownership acquisition. A hot SQLite rollback journal may

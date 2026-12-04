@@ -5,6 +5,14 @@ connections and dispatches them to their native owning components. The I1
 request/response formats remain owned by `airk-ipc` and Core; this contract
 records the service lifetime obligations at the connection delivery boundary.
 
+## Scoped watch discovery
+
+The scoped index discovery owner handles opt-in watch reads for a single index
+as well as a multi-index selection. On the indexes view, an absent or false
+flag keeps the original single-index route. A malformed flag or a flag on
+another view reaches the same closed decoder on each transport and returns
+`invalid_input` before query submission.
+
 ## Project node search
 
 The existing search request carries optional `exact_path` and `source_root_id`

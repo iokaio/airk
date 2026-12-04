@@ -227,6 +227,23 @@ fn explicit_subset_controls_use_native_combined_owner_even_for_one_index() {
 }
 
 #[test]
+fn singleton_watch_discovery_routes_opt_in_and_invalid_requests_to_the_scoped_owner() {
+    for (args, combined) in [
+        (json!({"view":"indexes"}), false),
+        (json!({"view":"indexes","include_watch":false}), false),
+        (json!({"view":"indexes","include_watch":true}), true),
+        (json!({"view":"indexes","include_watch":null}), true),
+        (json!({"view":"indexes","include_watch":"true"}), true),
+        (json!({"view":"indexes","include_watch":""}), true),
+        (json!({"view":"projects","include_watch":false}), true),
+    ] {
+        let args = args.as_object().unwrap();
+        assert_eq!(uses_combined_arguments("airk_query_scope", args), combined);
+        assert!(!uses_combined_arguments("airk_status", args));
+    }
+}
+
+#[test]
 fn answer_parents_run_to_their_own_ceiling_and_other_tools_keep_125_seconds() {
     let host_clock = if cfg!(windows) {
         airk_core::read_attempt::ReadClock::WindowsPerformanceCounter

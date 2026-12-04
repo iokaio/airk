@@ -325,6 +325,11 @@ export type Incarnation = string;
 
 export type IndexId = string;
 
+/**
+ * Content-free observation for an admitted Project's index.
+ */
+export type IndexWatchState = "watching" | "paused" | "not_watching" | "unavailable";
+
 export type Installation = {
     airk_version?: string | null;
     install_id?: string | null;

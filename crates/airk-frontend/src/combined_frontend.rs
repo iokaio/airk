@@ -117,6 +117,7 @@ struct Member<A, C> {
 
 #[derive(Clone)]
 struct Snapshot<A, C> {
+    namespace: Incarnation,
     revision: CatalogRevision,
     resolved: ResolvedSelection,
     projects: Vec<QueryProject>,
@@ -698,6 +699,7 @@ fn read_selection_snapshot(
         ],
     );
     Ok(Snapshot {
+        namespace: window.namespace,
         revision,
         resolved,
         projects,
@@ -791,6 +793,7 @@ fn read_open_snapshot(
         ],
     );
     Ok(Snapshot {
+        namespace,
         revision,
         resolved,
         projects: Vec::new(),
@@ -1073,10 +1076,19 @@ impl<S: Session> Backend<S> {
         selected: &QuerySelection,
         before: Snapshot<S::Authority, S::Child>,
         deadline: Instant,
+        observed_time: fn() -> u64,
     ) -> Result<Value> {
         use airk_mcp::combined::{QueryScopeArgs, QueryScopeView};
-        let args: QueryScopeArgs = serde_json::from_value(Value::Object(args))?;
-        args.validate()?;
+        let args = match serde_json::from_value::<QueryScopeArgs>(Value::Object(args)) {
+            Ok(args) if args.validate().is_ok() => args,
+            _ => {
+                return Ok(failure(
+                    "invalid_input",
+                    Some(false),
+                    &self.selection.requested(),
+                ));
+            }
+        };
         if args.view == QueryScopeView::Recommendations {
             let selected_scope = airk_core::combined_reads::recommendations::select(
                 &before.resolved,
@@ -1093,7 +1105,7 @@ impl<S: Session> Backend<S> {
                 &before.projects,
                 &indexes,
                 args.situation.unwrap_or_default(),
-                now_ms(),
+                observed_time(),
             )?;
             body["catalog_revision"] = json!(before.revision);
             body["scope_identity"] = json!(before.identity);
@@ -1123,6 +1135,8 @@ impl<S: Session> Backend<S> {
             QueryScopeView::Recommendations => unreachable!("handled above"),
         };
         let mut records = Vec::new();
+        let include_watch = args.include_watch == Some(true);
+        let mut watch_indexes = Vec::new();
         match args.view {
             QueryScopeView::Projects => {
                 for project in &before.projects {
@@ -1152,6 +1166,9 @@ impl<S: Session> Backend<S> {
                         .iter()
                         .find(|item| item.membership.project_id == project_id)
                     {
+                        if include_watch {
+                            watch_indexes.push(member.index.id);
+                        }
                         records.push(json!({"index_id":member.index.id,"name":member.index.name,"definition_revision":member.index.definition_revision,"source_revision":member.index.source_revision,"membership":membership,"default":before.projects.iter().find(|project|project.id==project_id).is_some_and(|project|project.default_indexes.contains(&member.index.id))}));
                     }
                 }
@@ -1185,7 +1202,11 @@ impl<S: Session> Backend<S> {
             QueryScopeView::Recommendations => unreachable!("handled above"),
         }
         let identity = framed_digest(
-            b"airk/query-scope-page/1",
+            if include_watch {
+                b"airk/query-scope-watch-page/1"
+            } else {
+                b"airk/query-scope-page/1"
+            },
             &[&serde_json::to_vec(&(
                 view,
                 args.project_id,
@@ -1206,6 +1227,22 @@ impl<S: Session> Backend<S> {
         } else {
             0
         };
+        if include_watch && !watch_indexes.is_empty() {
+            let end = watch_indexes.len().min(offset + args.limit());
+            let indexes = watch_indexes[offset..end].to_vec();
+            let project = args.project_id.ok_or(ScopeReadRefused)?;
+            let (namespace, revision) = (before.namespace, before.revision);
+            let control = self.control.clone();
+            let states = tokio::task::spawn_blocking(move || {
+                ServiceRegistry::with_saved_before(&control, Some(deadline), None, |registry| {
+                    registry.catalog_index_watch_states(namespace, revision, project, &indexes)
+                })
+            })
+            .await??;
+            for (record, state) in records[offset..end].iter_mut().zip(states) {
+                record["watch_state"] = json!(state);
+            }
+        }
         let mut page = Vec::new();
         let mut next = offset;
         let mut body;
@@ -1220,7 +1257,7 @@ impl<S: Session> Backend<S> {
             } else {
                 None
             };
-            body = json!({"schema":"airk.query-scope/1","mode":mode,"view":view,"grant":grant,"catalog_revision":before.revision,"scope_identity":before.identity,"selection":before.resolved.observation()?,"observed_unix_ms":now_ms(),"items":page,"count":records.len(),"count_precision":"exact_selected_scope","truncated":next<records.len(),"cursor":cursor});
+            body = json!({"schema":"airk.query-scope/1","mode":mode,"view":view,"grant":grant,"catalog_revision":before.revision,"scope_identity":before.identity,"selection":before.resolved.observation()?,"observed_unix_ms":observed_time(),"items":page,"count":records.len(),"count_precision":"exact_selected_scope","truncated":next<records.len(),"cursor":cursor});
             if next == records.len() || page.len() == args.limit() {
                 break;
             }
@@ -2717,7 +2754,10 @@ impl<S: Session> Backend<S> {
                 ))?);
             }
             let result = match native.as_str() {
-                "airk_query_scope" => self.discover(args, &selected, before, deadline).await,
+                "airk_query_scope" => {
+                    self.discover(args, &selected, before, deadline, now_ms)
+                        .await
+                }
                 "airk_parse" => {
                     self.parse(
                         args,

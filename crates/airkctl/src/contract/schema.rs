@@ -49,6 +49,7 @@ pub fn document() -> serde_json::Value {
     root::<airk_core::agent_manual::AgentManualEntry>(&mut generator, &mut roots);
     root::<airk_core::agent_manual::AgentConfigRefusal>(&mut generator, &mut roots);
     root::<airk_core::combined_reads::agent_evidence::AgentEvidence>(&mut generator, &mut roots);
+    root::<airk_core::combined_reads::query_scope::IndexWatchState>(&mut generator, &mut roots);
     root::<airk_core::service_events::workbench::WorkbenchTrailReadRequest>(
         &mut generator,
         &mut roots,

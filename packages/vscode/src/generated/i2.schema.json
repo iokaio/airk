@@ -1279,6 +1279,16 @@
       "pattern": "^idx_[0-9a-f]{32}$",
       "type": "string"
     },
+    "IndexWatchState": {
+      "description": "Content-free observation for an admitted Project's index.",
+      "enum": [
+        "watching",
+        "paused",
+        "not_watching",
+        "unavailable"
+      ],
+      "type": "string"
+    },
     "Installation": {
       "properties": {
         "airk_version": {
@@ -6774,6 +6784,7 @@
     "AgentManualEntry",
     "AgentConfigRefusal",
     "AgentEvidence",
+    "IndexWatchState",
     "WorkbenchTrailReadRequest",
     "WorkbenchTrailReadOutcome",
     "WorkbenchOwnerEvent",

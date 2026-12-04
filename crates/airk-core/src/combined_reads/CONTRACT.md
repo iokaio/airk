@@ -6,6 +6,18 @@ catalog expansion and active caller state remain with their service/client
 owners. See [combined reads](../../../../docs/combined-reads.md) for the full
 result, provenance, budget and delivery contract.
 
+## Watch state on scoped index discovery
+
+On the `query_scope` indexes view, `include_watch: true` adds a single
+`watch_state` to each returned index. The values are `watching`, `paused`,
+`not_watching` and `unavailable`. Absence or false preserves the existing
+encoding and cursor identity. A cursor for the watch projection belongs only
+to that projection. A present flag must be a boolean and requires the indexes
+view. A decode or validation failure returns `invalid_input` with
+`query_submitted: false` and no items. The native read uses the live
+grant, named Project and exact catalog revision and rechecks them at delivery.
+The result adds no paths or diagnostic details.
+
 ## Workbench agent-code evidence
 
 A combined `find_code` or `related_code` success or required-member failure

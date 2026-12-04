@@ -391,6 +391,7 @@ fn expired_projection_fixture() -> Result<(
     }
     let identity = resolved.identity()?;
     let before = Snapshot {
+        namespace: backend.selection.window_selection.namespace,
         revision: CatalogRevision::INITIAL,
         resolved,
         projects: vec![],
@@ -668,6 +669,212 @@ async fn open_combined_session_has_no_project_and_echoes_only_its_scope() -> Res
         backend.selection.discovery_grant(),
         ("open_scope", Value::Null)
     );
+    Ok(())
+}
+
+#[test]
+fn scoped_watch_reads_the_live_registration_and_refuses_a_changed_catalog() -> Result<()> {
+    use airk_core::combined_reads::query_scope::IndexWatchState::*;
+    use airk_core::service_watch::WatchFailure;
+    use airk_store::service::ProjectLease;
+
+    let owner = tempfile::tempdir()?;
+    let base = owner.path().canonicalize()?;
+    let control = base.join("control");
+    let namespace = Incarnation::from_bytes([44; 16]);
+    let project = QueryProjectId::from_identity(Incarnation::from_bytes([60; 16]));
+    let mut registry = airk_host::catalog_test_fixture::authority_one(&control, namespace)?;
+    let admit = |registry: &mut ServiceRegistry, name: &str, seed: u8| -> Result<_> {
+        let root = base.join(name);
+        std::fs::create_dir(&root)?;
+        let registration = airk_host::service_registration::prepare(
+            &root,
+            &base.join(format!("{name}-data")),
+            name,
+        )?;
+        airk_host::catalog_test_fixture::reviewed_index(
+            registry,
+            &registration,
+            vec![airk_core::catalog_setup::SetupSource {
+                canonical_path: registration.root.clone(),
+                aliases: vec![],
+                owner: true,
+            }],
+            seed,
+        )?;
+        let index = registry
+            .catalog_index_for_binding(registration.binding)?
+            .context("fixture index")?;
+        Ok((registration.binding, index.id))
+    };
+    let (binding, index) = admit(&mut registry, "contracts", 60)?;
+    let revision = registry.catalog_state()?.context("catalog")?.revision;
+    let observe = |registry: &ServiceRegistry| {
+        registry.catalog_index_watch_states(namespace, revision, project, &[index])
+    };
+
+    // Simulate an admitted registration whose observer has not supplied a row.
+    let db = rusqlite::Connection::open(control.join("service-1.4.sqlite3"))?;
+    assert_eq!(
+        db.execute(
+            "DELETE FROM service_watch WHERE project=?1",
+            [binding.to_string()]
+        )?,
+        1
+    );
+    drop(db);
+    assert_eq!(observe(&registry)?, [Unavailable]);
+    let mut lease = ProjectLease::acquire(&control, binding)?;
+    registry.admit_worker(&mut lease)?;
+    registry.configure_watch(binding, true)?;
+    registry.record_watch_roots(&lease, &[])?;
+    assert_eq!(observe(&registry)?, [Watching]);
+    registry.pause(binding, true)?;
+    assert_eq!(
+        observe(&registry)?,
+        [Paused],
+        "observed and enabled while paused"
+    );
+    registry.invalidate_watch_roots(&lease)?;
+    let watch = registry.watch(binding)?;
+    assert!(watch.observation.enabled && !watch.observation.configuration_observed);
+    assert_eq!(
+        watch.observation.failure,
+        Some(WatchFailure::MetadataUnavailable)
+    );
+    assert_eq!(
+        observe(&registry)?,
+        [Unavailable],
+        "metadata failure takes precedence over pause"
+    );
+    registry.pause(binding, false)?;
+    registry.record_watch_roots(&lease, &[])?;
+    registry.configure_watch(binding, false)?;
+    assert_eq!(observe(&registry)?, [NotWatching]);
+
+    let (_, foreign) = admit(&mut registry, "manuscript", 120)?;
+    let current = registry
+        .catalog_state()?
+        .context("changed catalog")?
+        .revision;
+    assert_ne!(revision, current);
+    assert!(observe(&registry).unwrap_err().is::<ScopeReadRefused>());
+    assert!(
+        registry
+            .catalog_index_watch_states(namespace, current, project, &[foreign])
+            .unwrap_err()
+            .is::<ScopeReadRefused>()
+    );
+    Ok(())
+}
+
+/// Exercise the native page and delivery receipt with a fixed observation time.
+/// Record the base once and verify the candidate against the same saved catalog.
+#[tokio::test]
+#[ignore = "requires the same isolated catalog across the base and candidate builds"]
+async fn unflagged_index_page_matches_the_base_bytes() -> Result<()> {
+    use std::io::Write;
+    let base = PathBuf::from(
+        std::env::var_os("AIRK_SCOPE_WIRE_DIR").context("private fixture directory")?,
+    )
+    .canonicalize()?;
+    let record = match std::env::var("AIRK_SCOPE_WIRE_MODE")?.as_str() {
+        "record-base" => true,
+        "verify-candidate" => false,
+        _ => anyhow::bail!("choose record-base or verify-candidate"),
+    };
+    let control = base.join("control");
+    let root = base.join("source");
+    let namespace = Incarnation::from_bytes([44; 16]);
+    let project = QueryProjectId::from_identity(Incarnation::from_bytes([60; 16]));
+    if record {
+        std::fs::create_dir(&root)?;
+        let mut registry = airk_host::catalog_test_fixture::authority_one(&control, namespace)?;
+        let registration =
+            airk_host::service_registration::prepare(&root, &base.join("data"), "contracts")?;
+        airk_host::catalog_test_fixture::reviewed_index(
+            &mut registry,
+            &registration,
+            vec![airk_core::catalog_setup::SetupSource {
+                canonical_path: registration.root.clone(),
+                aliases: vec![],
+                owner: true,
+            }],
+            60,
+        )?;
+    }
+    let mut registry = ServiceRegistry::open_saved(&control)?;
+    let revision = registry.catalog_state()?.context("catalog")?.revision;
+    let detail =
+        registry.catalog_detail(&CatalogEntity::Project { id: project }, Some(revision))?;
+    let Some(CatalogItem::Project(definition)) = detail.item else {
+        anyhow::bail!("fixture Project missing");
+    };
+    assert_eq!(definition.default_indexes.len(), 1);
+    let indexes = definition.default_indexes;
+    drop(registry);
+    let mut backend = selection_fixture();
+    backend.control = control;
+    backend.selection.window_selection = WindowScopeSelection {
+        namespace,
+        expected_catalog_revision: revision,
+        project_ids: vec![project],
+        index_ids: indexes.clone(),
+    };
+    backend.selection.selection_ref.catalog_revision = revision;
+    backend.selection.issue = Arc::new(move |scope, identity, result_digest, _, _| {
+        Ok(CombinedDeliveryReceipt {
+            schema: 1,
+            service_instance: scope.service_instance,
+            namespace,
+            catalog_revision: scope.catalog_revision,
+            scope_identity: identity,
+            result_digest,
+        })
+    });
+    let selected = backend.request_selection(&mut Map::new())?;
+    let baseline = base.join("unflagged-indexes.native.json");
+    for explicit_false in [false, true] {
+        if record && explicit_false {
+            break;
+        }
+        let mut args = json!({"view":"indexes","project_id":project,"limit":1});
+        if explicit_false {
+            args["include_watch"] = json!(false);
+        }
+        let before = backend
+            .selection
+            .snapshot(&backend.control, &selected)
+            .await?;
+        let reply = backend
+            .discover(
+                args.as_object().unwrap().clone(),
+                &selected,
+                before,
+                Instant::now() + Duration::from_secs(10),
+                || 1_800_000_000_000,
+            )
+            .await?;
+        assert_eq!(
+            reply["structuredContent"]["items"][0]["index_id"],
+            json!(indexes[0])
+        );
+        assert!(
+            reply["structuredContent"]["items"][0]
+                .get("watch_state")
+                .is_none()
+        );
+        let bytes = serde_json::to_vec(&reply)?;
+        if record {
+            std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&baseline)?
+                .write_all(&bytes)?;
+        } else {
+            assert_eq!(std::fs::read(&baseline)?, bytes);
+        }
+    }
     Ok(())
 }
 

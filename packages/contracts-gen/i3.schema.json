@@ -2032,6 +2032,16 @@
       "pattern": "^idx_[0-9a-f]{32}$",
       "type": "string"
     },
+    "IndexWatchState": {
+      "description": "Content-free observation for an admitted Project's index.",
+      "enum": [
+        "watching",
+        "paused",
+        "not_watching",
+        "unavailable"
+      ],
+      "type": "string"
+    },
     "KeyMode": {
       "oneOf": [
         {
@@ -6189,7 +6199,8 @@
     "SettingsApply",
     "WorkspaceScopeDefaultRequest",
     "WorkspaceScopeDefaultsResult",
-    "AgentEvidence"
+    "AgentEvidence",
+    "IndexWatchState"
   ],
   "title": "airk admin I3 contract"
 }

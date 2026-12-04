@@ -14,6 +14,16 @@ pub enum QueryScopeView {
     Recommendations,
 }
 
+/// Content-free observation for an admitted Project's index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IndexWatchState {
+    Watching,
+    Paused,
+    NotWatching,
+    Unavailable,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QueryScopeArgs {
@@ -42,6 +52,12 @@ pub struct QueryScopeArgs {
         deserialize_with = "present"
     )]
     pub index_id: Option<IndexId>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub include_watch: Option<bool>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -79,6 +95,10 @@ impl QueryScopeArgs {
                     self.project_id.is_none() && self.index_id.is_none() && self.cursor.is_none(),
             },
             "query_scope view requires its exact Project/index selectors"
+        );
+        ensure!(
+            self.include_watch.is_none() || self.view == QueryScopeView::Indexes,
+            "include_watch requires the indexes view"
         );
         if self.view == QueryScopeView::Recommendations {
             ensure!(
@@ -130,6 +150,7 @@ pub fn schema() -> Value {
         "situation":{"type":"string","enum":["keep","reuse","focused_task","shared_dependencies","different_lifecycles","overlap","irrelevant_path","never_index_path"]},
         "project_id":{"type":"string","pattern":"^prj_[0-9a-f]{32}$"},
         "index_id":{"type":"string","pattern":"^idx_[0-9a-f]{32}$"},
+        "include_watch":{"type":"boolean","description":"On the indexes view, request a content-free watch state for each admitted index."},
         "cursor":{"type":"string","minLength":1,"maxLength":32768},
         "limit":{"type":"integer","minimum":1,"maximum":32,"default":16},
         "max_bytes":{"type":"integer","minimum":1,"maximum":65536,"default":16384}
@@ -277,6 +298,32 @@ mod installed_tests {
             }],
         }
     }
+    #[test]
+    fn watch_flag_is_optional_and_strictly_boolean_on_the_indexes_view() -> Result<()> {
+        let project = QueryProjectId::from_identity(Incarnation::from_bytes([3; 16]));
+        let base = json!({"view":"indexes","project_id":project});
+        let omitted: QueryScopeArgs = serde_json::from_value(base.clone())?;
+        omitted.validate()?;
+        assert_eq!(serde_json::to_value(omitted)?, base);
+        for flag in [true, false] {
+            let mut input = base.clone();
+            input["include_watch"] = json!(flag);
+            let accepted: QueryScopeArgs = serde_json::from_value(input.clone())?;
+            accepted.validate()?;
+            assert_eq!(accepted.include_watch, Some(flag));
+            assert_eq!(serde_json::to_value(accepted)?, input);
+            let elsewhere: QueryScopeArgs =
+                serde_json::from_value(json!({"view":"projects","include_watch":flag}))?;
+            assert!(elsewhere.validate().is_err());
+        }
+        for flag in [Value::Null, json!(0), json!("true"), json!([])] {
+            let mut malformed = base.clone();
+            malformed["include_watch"] = flag;
+            assert!(serde_json::from_value::<QueryScopeArgs>(malformed).is_err());
+        }
+        Ok(())
+    }
+
     #[test]
     fn installed_discovery_preserves_frozen_selection_without_inventing_catalog_rows() -> Result<()>
     {

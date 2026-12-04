@@ -386,6 +386,11 @@ pub(super) fn uses_combined_arguments(tool: &str, arguments: &Map<String, Value>
     ["project_ids", "index_ids", "member_availability"]
         .iter()
         .any(|key| arguments.contains_key(*key))
+        || (airk_core::tool_names::operation(tool) == "query_scope"
+            && arguments.get("include_watch").is_some_and(|flag| {
+                flag.as_bool() != Some(false)
+                    || arguments.get("view").and_then(Value::as_str) != Some("indexes")
+            }))
         || (airk_core::tool_names::operation(tool) == "search"
             && (arguments.contains_key("exact_path") || arguments.contains_key("source_root_id")))
 }

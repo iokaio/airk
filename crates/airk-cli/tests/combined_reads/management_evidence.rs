@@ -463,6 +463,16 @@ fn management_evidence_reads_the_same_owned_i4_publication() -> Result<()> {
         )?;
         kernel.configure_vectors(true)?;
     }
+    // Settle one whole-index observation before launching the disposable service.
+    {
+        let binding = fixture.registrations[2].binding;
+        let namespace = ServiceRegistry::saved_namespace_before(&fixture.control, None, None)?;
+        let mut registry = ServiceRegistry::open(&fixture.control, namespace)?;
+        let mut lease = airk_store::service::ProjectLease::acquire(&fixture.control, binding)?;
+        registry.admit_worker(&mut lease)?;
+        registry.configure_watch(binding, false)?;
+        registry.record_watch_roots(&lease, &[])?;
+    }
     let service = installation.start()?;
     let exercise = common::block_on(async {
         publish_evidence(&fixture).await?;
@@ -937,6 +947,34 @@ async fn exercise_published_evidence(
                 })),
             "whole-index incoming graph did not contain the written call candidate"
         );
+        for window in [&mut full, &mut comparison] {
+            for args in [
+                json!({"view":"indexes","project_id":window.project,"include_watch":null}),
+                json!({"view":"indexes","project_id":window.project,"include_watch":0}),
+                json!({"view":"indexes","project_id":window.project,"include_watch":"true"}),
+                json!({"view":"indexes","project_id":window.project,"include_watch":""}),
+                json!({"view":"projects","include_watch":false}),
+                json!({"view":"projects","include_watch":true}),
+            ] {
+                let refusal = window.observe("query_scope", args.clone()).await?;
+                ensure!(refusal["error"]["code"] == "invalid_input"
+                        && refusal["error"]["query_submitted"] == false && refusal.get("items").is_none(),
+                    "invalid watch request on {} indexes submitted or returned items for {args}: {refusal}",
+                    window.indexes.len());
+            }
+        }
+        for (paused, state) in [(false, "not_watching"), (true, "paused")] {
+            let changed = service.request(ControlMethod::Pause {
+                project: fixture.registrations[2].binding, paused,
+            })?;
+            ensure!(matches!(changed, ControlResponse::Registered { project } if project.paused == paused),
+                "fixture pause did not reach the native registration");
+            let reply = full.observe("query_scope",
+                json!({"view":"indexes", "project_id":full.project, "include_watch":true})).await?;
+            let rows = reply["items"].as_array().context("whole-index page")?;
+            ensure!(rows.len() == 1 && rows[0]["index_id"] == json!(fixture.indexes[2])
+                && rows[0]["watch_state"] == state, "whole-index watch state differs: {rows:?}");
+        }
         for operation in ["status", "diagnostics"] {
             let result = full.observe(operation, json!({})).await?;
             ensure!(
@@ -948,6 +986,32 @@ async fn exercise_published_evidence(
     }
     .await;
     comparison.receipts.append(&mut full.receipts);
+    let scope_change = async {
+        let original_args = json!({"view":"indexes","project_id":comparison.project,"limit":1,"include_watch":true});
+        let previous = comparison.observe("query_scope", original_args.clone()).await?;
+        let previous_cursor = previous["cursor"].as_str().context("three-index watch continuation")?;
+        let mut replacement = comparison.native.selection.clone();
+        replacement.index_ids = vec![fixture.indexes[2]];
+        replacement.project_ids = vec![fixture.projects[2]];
+        let granted = service.request(ControlMethod::WindowScopeGrant {
+            window_id: comparison.native.window_id, lease: comparison.native.lease.clone(), selection: replacement,
+        })?;
+        ensure!(matches!(granted, ControlResponse::WindowScopeGranted { scope_identity, .. }
+            if scope_identity != comparison.native.scope_identity), "the real window scope did not change");
+        let mut stale = original_args;
+        stale["cursor"] = json!(previous_cursor);
+        let ControlResponse::ToolResult { result } = service.request(ControlMethod::ToolsCall {
+            tool: "airk_query_scope".into(), selection:comparison.native.tool_selection(),
+            arguments:stale.as_object().unwrap().clone(), usage_client:airk_core::usage::ClientFamily::Cli,
+            response_mode:ToolResponseMode::Full, read_attempt:None,
+        })? else { anyhow::bail!("changed-scope read did not reach the native owner"); };
+        let refused = body(&result)?;
+        ensure!(matches!(refused["error"]["code"].as_str(), Some("combined_scope_expired" | "scoped_read_unavailable"))
+            && refused.get("items").is_none(),
+            "old Project and cursor produced data after the window changed");
+        comparison.receipts.push(json!({"case":"watch-window-replaced","arguments":stale,"native":result}));
+        Ok(())
+    }.await;
     comparison.retain()?;
     let close_comparison =
         pipe::close_window(&service.installation().control, &comparison.native).await;
@@ -955,6 +1019,7 @@ async fn exercise_published_evidence(
     refused
         .and(result)
         .and(full_result)
+        .and(scope_change)
         .and(close_comparison)
         .and(close_full)
 }
@@ -1086,6 +1151,10 @@ async fn run_roster(
             "query_scope",
             json!({"view":"indexes","project_id":comparison.project,"limit":2}),
         ),
+        (
+            "query_scope",
+            json!({"view":"indexes","project_id":comparison.project,"limit":2,"include_watch":true}),
+        ),
     ] {
         let mut args = args;
         if matches!(
@@ -1106,6 +1175,28 @@ async fn run_roster(
         }
         match comparison.observe(operation, args.clone()).await {
             Ok(result) => {
+                if operation == "query_scope" {
+                    let rows = result["items"].as_array().context("scoped indexes")?;
+                    ensure!(rows.len() == 2, "the three-index fixture must paginate");
+                    for row in rows {
+                        let index = serde_json::from_value(row["index_id"].clone())?;
+                        ensure!(
+                            comparison.indexes.contains(&index),
+                            "foreign index on the page"
+                        );
+                        if args["include_watch"] == true {
+                            ensure!(
+                                row["watch_state"] == "unavailable",
+                                "partial Project scope must conceal the backing watch state: {row}"
+                            );
+                        } else {
+                            ensure!(
+                                row.get("watch_state").is_none(),
+                                "unrequested watch disclosure"
+                            );
+                        }
+                    }
+                }
                 if operation == "find_code" {
                     probe_publication =
                         result["publication_vector"]["members"][0]["publication"]["token"]
@@ -1121,8 +1212,28 @@ async fn run_roster(
                 {
                     let mut next = args;
                     next["cursor"] = json!(cursor);
-                    if let Err(error) = comparison.observe(operation, next).await {
-                        failures.push(format!("{operation} continuation: {error:#}"));
+                    match comparison.observe(operation, next.clone()).await {
+                        Ok(last) if operation == "query_scope" => {
+                            let rows =
+                                last["items"].as_array().context("last scoped index page")?;
+                            ensure!(
+                                rows.len() == 1 && last["truncated"] == false,
+                                "missing final index"
+                            );
+                            if next["include_watch"] == true {
+                                ensure!(
+                                    rows[0]["watch_state"] == "unavailable",
+                                    "final Project index scope is partial"
+                                );
+                            } else {
+                                ensure!(
+                                    rows[0].get("watch_state").is_none(),
+                                    "unrequested watch disclosure on final page"
+                                );
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(error) => failures.push(format!("{operation} continuation: {error:#}")),
                     }
                 }
             }
