@@ -1343,7 +1343,7 @@ impl<'a> Host<'a> {
         let key = (input.conversation_id, input.click_id);
         let claim = self.claims.take(key, now);
         let submitted = submitted.ok_or(mismatch)?;
-        if claim.is_none() && self.claims.was_expired(key) {
+        if claim.is_none() && self.claims.take_expired(key) {
             return Err(airk_core::workbench_admission::SEND_CLAIM_EXPIRED);
         }
         let help = help_chat::selected(submitted.skill());

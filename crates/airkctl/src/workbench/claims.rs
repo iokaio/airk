@@ -14,13 +14,17 @@ pub(super) type TurnKey = (Incarnation, Incarnation);
 pub(super) type Refusal = &'static str;
 pub(super) const BINDING_MISMATCH: Refusal = "workbench_packet_binding_mismatch";
 const MAX_CLAIMS: usize = 64;
+pub(super) const MAX_CLICKS: usize = 64;
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Default)]
 pub(super) struct Claims {
     pending: BTreeMap<TurnKey, (Instant, WorkbenchAdmissionClaim)>,
     seen_claims: BTreeSet<Incarnation>,
     seen_clicks: BTreeSet<TurnKey>,
-    expired: BTreeSet<TurnKey>,
+    expired: BTreeSet<(Instant, TurnKey)>,
 }
 
 impl Claims {
@@ -64,12 +68,17 @@ impl Claims {
         if now < expires {
             return Some(claim);
         }
-        self.expired.insert(key);
+        remember_expiry(&mut self.expired, expires, key);
         None
     }
 
-    pub fn was_expired(&self, key: TurnKey) -> bool {
-        self.expired.contains(&key)
+    pub fn take_expired(&mut self, key: TurnKey) -> bool {
+        let entry = self
+            .expired
+            .iter()
+            .find(|(_, click)| *click == key)
+            .copied();
+        entry.is_some_and(|entry| self.expired.remove(&entry))
     }
 
     #[cfg(all(windows, debug_assertions, feature = "test-support"))]
@@ -84,19 +93,27 @@ impl Claims {
             }
             #[cfg(all(windows, debug_assertions, feature = "test-support"))]
             super::i4_observation::claim_expired(*key);
-            self.expired.insert(*key);
+            remember_expiry(&mut self.expired, *expires, *key);
             false
         });
     }
 
     pub fn scope_changed(&mut self, conversation: Incarnation) {
         self.pending.retain(|(bound, _), _| *bound != conversation);
-        self.expired.retain(|(bound, _)| *bound != conversation);
+        self.expired
+            .retain(|(_, (bound, _))| *bound != conversation);
     }
 
     pub fn close(&mut self) {
         self.pending.clear();
         self.expired.clear();
+    }
+}
+
+fn remember_expiry(expired: &mut BTreeSet<(Instant, TurnKey)>, deadline: Instant, key: TurnKey) {
+    expired.insert((deadline, key));
+    if expired.len() > MAX_CLICKS {
+        expired.pop_first();
     }
 }
 

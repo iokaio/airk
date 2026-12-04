@@ -2701,13 +2701,20 @@ fn confirmed_snapshot_with_the_same_packet_depends_on_the_remaining_claim_time()
         let mut send = start_body(2);
         send["send"]["packet"] = packet.clone();
         assert_eq!(
-            request_at(&mut host, 12, send, send_at).unwrap()["code"],
+            request_at(&mut host, 12, send.clone(), send_at).unwrap()["code"],
             expected
         );
         assert!(
             !missing_claim.get(),
             "An expired click must never fall through to native admission"
         );
+        if delay_ms > MAX_CLAIM_TTL_MS {
+            assert_eq!(
+                request_at(&mut host, 13, send, send_at).unwrap()["code"],
+                BINDING_MISMATCH
+            );
+            assert!(missing_claim.get(), "The expiry is reported only once");
+        }
         assert!(host.turns.is_empty());
     }
 }

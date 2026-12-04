@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native ownership of one Workbench host, its W4 grant, and recording authorization.
+use super::claims::MAX_CLICKS;
 use crate::contract::{
     MAX_REQUEST_FRAME_BYTES, MAX_RESPONSE_FRAME_BYTES,
     workbench_admission::{
@@ -53,7 +54,6 @@ fn claim_observation_cutoff(held_since: Instant) -> Instant {
     let ttl = Duration::from_millis(airk_core::workbench_admission::MAX_CLAIM_TTL_MS);
     held_since + (ttl - SEND_RELAY_MARGIN).min(DEADLINE)
 }
-const MAX_CLICKS: usize = 64;
 const MAX_PENDING_REPLIES: usize = 64;
 pub(crate) const CAPACITY: &str = "workbench_admission_capacity";
 const MISMATCH: &str = "workbench_packet_binding_mismatch";
