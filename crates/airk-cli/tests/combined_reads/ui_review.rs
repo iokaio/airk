@@ -65,6 +65,61 @@ fn review_fixture() -> Result<(I4Fixture, Fixture)> {
 }
 
 #[tokio::test]
+async fn native_window_list_files_supplies_workbench_publication_binding() -> Result<()> {
+    use airk_core::{service::ToolResponseMode, workbench_admission::WorkbenchPublicationBinding};
+
+    let (install, fixture) = review_fixture()?;
+    let service = install.start()?;
+    let index = fixture.indexes[2];
+    let project = fixture.projects[2];
+    let window = pipe::open_window(
+        &fixture.control,
+        "Workbench publication read",
+        vec![index],
+        vec![project],
+    )
+    .await?;
+    let response = airk_cli::service_runtime::request_for_instance(
+        &fixture.control,
+        ControlMethod::ToolsCall {
+            tool: "airk_list_files".into(),
+            arguments: serde_json::from_value(json!({
+                "index_ids": [index], "project_ids": [project],
+                "limit_per_index": 1, "member_availability": "report"
+            }))?,
+            selection: window.tool_selection(),
+            response_mode: ToolResponseMode::Full,
+            usage_client: airk_core::usage::ClientFamily::Workbench,
+            read_attempt: None,
+        },
+        window.service_instance,
+    )
+    .await;
+    pipe::close_window(&fixture.control, &window).await?;
+    let response = response?;
+    let ControlResponse::ToolResult { result } = response else {
+        anyhow::bail!(
+            "native publication read was refused: {}",
+            serde_json::to_string(&response)?
+        );
+    };
+    let binding = WorkbenchPublicationBinding::from_snapshot_read(&result)
+        .map_err(|code| anyhow::anyhow!("native publication read failed: {code}: {result}"))?;
+    assert_eq!(binding.scope.selection, window.source());
+    assert_eq!(binding.scope.index_ids, [index]);
+    assert_eq!(binding.scope.project_ids, [project]);
+    let [member] = binding.publication_vector.members.as_slice() else {
+        anyhow::bail!("expected the selected index publication");
+    };
+    assert_eq!(member.index_id, index);
+    assert!(
+        member.current().is_some(),
+        "selected index has no current publication"
+    );
+    service.shutdown()
+}
+
+#[tokio::test]
 async fn console_refuses_stale_passages_after_live_publication_and_catalog_changes() -> Result<()> {
     exercise_console_revision(false).await
 }

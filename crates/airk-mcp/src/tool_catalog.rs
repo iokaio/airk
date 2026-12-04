@@ -98,6 +98,19 @@ pub(crate) fn argument_objects(
     }
 }
 
+/// Project a backend tool name onto the public MCP surface.
+pub(crate) fn public_mcp_name(name: &str) -> Option<&str> {
+    use airk_core::tool_names::{MCP_TOOLS, mcp_name, public_name_of_native};
+
+    let projected = mcp_name(public_name_of_native(name).unwrap_or(name));
+    MCP_TOOLS.contains(&projected).then_some(projected)
+}
+
+pub(crate) fn public_mcp_tool(mut tool: Tool) -> Option<Tool> {
+    tool.name = public_mcp_name(&tool.name)?.to_owned().into();
+    Some(agent_view(tool))
+}
+
 pub(crate) fn agent_view(mut tool: Tool) -> Tool {
     argument_objects(Arc::make_mut(&mut tool.input_schema), hide_connection_scope);
     tool

@@ -461,7 +461,7 @@ async fn actual_combined_mcp_and_public_routes_preserve_complete_native_results(
     )?;
     for tool in ["index_status", "airk_status", "parse", "airk_parse"] {
         let reply = client.call_tool(CallToolRequestParams::new(tool)).await?;
-        if !airk_core::tool_names::on_mcp(tool) {
+        if !airk_core::tool_names::MCP_TOOLS.contains(&tool) {
             // Status and Parse are CLI operations only (27 November 2026):
             // MCP refuses them before the owner runs.
             assert_eq!(

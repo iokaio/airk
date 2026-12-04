@@ -28,9 +28,8 @@ pub const RENAMED_PUBLIC_TOOLS: [(&str, &str); 9] = [
 /// `help` reads as the client's own. The catalog, CLI and Explorer keep `help`.
 pub const MCP_ALIASES: [(&str, &str); 1] = [("help", "airk_help")];
 
-/// Project the public name from a native or operator catalog entry.
+/// Apply the MCP spelling alias to a catalog name. Native dispatch names stay unchanged.
 pub fn mcp_name(catalog: &str) -> &str {
-    let catalog = public_name_of_native(catalog).unwrap_or(catalog);
     MCP_ALIASES
         .iter()
         .find(|(name, _)| *name == catalog)
@@ -68,9 +67,10 @@ pub const MCP_TOOLS: [&str; 6] = [
 /// Exact indexed document read, with the same public and operation spelling.
 pub const READ_DOCUMENT: &str = "read_document";
 
-/// Whether an MCP client may call this exact spelling from the public catalog.
+/// Whether an operation represented by this catalog or native name has a public MCP tool.
 pub fn on_mcp(name: &str) -> bool {
     MCP_TOOLS.contains(&name)
+        || public_name_of_native(name).is_some_and(|public| MCP_TOOLS.contains(&public))
 }
 
 /// The operation a native, public or operation spelling names. A renamed
@@ -236,12 +236,17 @@ mod tests {
         ] {
             assert!(on_mcp(public), "{public}");
         }
-        for gone in [
+        for native in [
             "airk_find_code",
             "airk_read_document",
             "airk_read_work",
             "airk_related_code",
             "airk_trail_query",
+        ] {
+            assert!(on_mcp(native), "{native}");
+            assert_eq!(mcp_name(native), native);
+        }
+        for gone in [
             "capabilities",
             "changes",
             "code_facts",

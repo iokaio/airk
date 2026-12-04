@@ -687,6 +687,7 @@ impl ServerHandler for Bridge {
         self.backend
             .catalog()
             .into_iter()
+            .filter_map(crate::tool_catalog::public_mcp_tool)
             .find(|tool| tool.name == name)
     }
     async fn list_tools(
@@ -701,16 +702,7 @@ impl ServerHandler for Bridge {
                 .backend
                 .catalog()
                 .into_iter()
-                .filter(|tool| {
-                    airk_core::tool_names::on_mcp(airk_core::tool_names::mcp_name(&tool.name))
-                })
-                .map(|tool| {
-                    let mut tool = crate::tool_catalog::agent_view(tool);
-                    tool.name = airk_core::tool_names::mcp_name(&tool.name)
-                        .to_owned()
-                        .into();
-                    tool
-                })
+                .filter_map(crate::tool_catalog::public_mcp_tool)
                 .collect(),
             ..Default::default()
         })
@@ -720,7 +712,7 @@ impl ServerHandler for Bridge {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        if !airk_core::tool_names::on_mcp(&request.name) {
+        if !airk_core::tool_names::MCP_TOOLS.contains(&request.name.as_ref()) {
             let refused = crate::unified::failure(
                 "UNKNOWN_TOOL",
                 "Use the tools/list catalog. Other AIRK operations are available through airk.",
@@ -735,7 +727,9 @@ impl ServerHandler for Bridge {
             .backend
             .catalog()
             .into_iter()
-            .find(|tool| airk_core::tool_names::mcp_name(&tool.name) == request.name.as_ref())
+            .find(|tool| {
+                crate::tool_catalog::public_mcp_name(&tool.name) == Some(request.name.as_ref())
+            })
             .map_or_else(
                 || {
                     airk_core::tool_names::catalog_name(&request.name)
@@ -2069,7 +2063,7 @@ mod tests {
         .enumerate()
         {
             backend.limit.store(limit, Ordering::SeqCst);
-            if !airk_core::tool_names::on_mcp(tool) {
+            if !airk_core::tool_names::MCP_TOOLS.contains(&tool) {
                 // MCP offers only the core retrieval tools (27 November 2026).
                 let refused = client.call_tool(CallToolRequestParams::new(tool)).await?;
                 assert_eq!(

@@ -93,14 +93,7 @@ pub fn local_catalog() -> Vec<Tool> {
 pub fn agent_catalog() -> Vec<Tool> {
     local_catalog()
         .into_iter()
-        .filter(|tool| airk_core::tool_names::on_mcp(airk_core::tool_names::mcp_name(&tool.name)))
-        .map(|tool| {
-            let mut tool = crate::tool_catalog::agent_view(tool);
-            tool.name = airk_core::tool_names::mcp_name(&tool.name)
-                .to_owned()
-                .into();
-            tool
-        })
+        .filter_map(crate::tool_catalog::public_mcp_tool)
         .collect()
 }
 
