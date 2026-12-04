@@ -115,20 +115,14 @@ class ArchiveContracts(unittest.TestCase):
                     package.validate_runtime(root, version, "aarch64-apple-darwin", source)
 
     def test_signed_packaging_reuses_ci_metadata_without_invoking_rust(self):
-        # Reviewed pairs: a pre-split version reuses /2 metadata, a split version only /3.
-        for checked_in, schema, other in (("1.8.23", "airk-native-candidate/2", "airk-native-candidate/3"),
-                                          ("1.8.24", "airk-native-candidate/3", "airk-native-candidate/2")):
-            with self.subTest(version=checked_in):
-                self.check_signed_packaging_metadata(checked_in, schema, other)
-
-    def check_signed_packaging_metadata(self, checked_in, schema, other):
+        checked_in = "1.8.24"
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             for name in ("Cargo.lock", "rust-toolchain.toml"):
                 (root / name).write_bytes((package.ROOT / name).read_bytes())
             (root / "Cargo.toml").write_text(f'[workspace.package]\nversion = "{checked_in}"\n', encoding="utf-8")
             target = "x86_64-pc-windows-msvc"
-            receipt = {"schema": schema, "target": target,
+            receipt = {"schema": "airk-native-candidate/3", "target": target,
                        "version": checked_in, "tree": "a" * 40, "dirty_checkout": False,
                        "signed_distribution": False, "rustc": "rustc fixture\nhost: " + target,
                        "cargo": "cargo fixture", "cargo_lock_sha256": package.sha256(root / "Cargo.lock"),
@@ -138,8 +132,12 @@ class ArchiveContracts(unittest.TestCase):
                 self.assertEqual(command, ("git", "rev-parse", "HEAD^{tree}"))
                 return "a" * 40
             with patch.object(package, "ROOT", root), patch.object(package, "capture", side_effect=git_only):
-                for mutation in (None, "version", "target", "tree", "cargo_lock_sha256", "rustc", "schema"):
-                    bad = {**receipt, **({mutation: other if mutation == "schema" else "wrong"} if mutation else {})}
+                for schema in ("airk-native-candidate/1", "airk-native-candidate/2", "airk-native-candidate/4"):
+                    path.write_text(json.dumps({**receipt, "schema": schema}), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "requires airk-native-candidate/3"):
+                        package.source_packaging_metadata(path, target, True)
+                for mutation in (None, "version", "target", "tree", "cargo_lock_sha256", "rustc"):
+                    bad = {**receipt, **({mutation: "wrong"} if mutation else {})}
                     path.write_text(json.dumps(bad), encoding="utf-8")
                     if mutation:
                         with self.assertRaises(ValueError):
@@ -503,7 +501,7 @@ class LocalSigningAdmission(unittest.TestCase):
                         argv.append("--local-artifact-signing")
                     with patch.object(sys, "argv", argv), \
                             patch.object(package, "source_packaging_metadata", return_value={"version": "1.8.24", "rustc": "rustc fixture"}), \
-                            patch.object(package, "runtime_builder", return_value=SimpleNamespace(source_identity=lambda: "fixture")), \
+                            patch.object(package, "runtime_builder", return_value=SimpleNamespace(source_identity=lambda: "fixture", split_pair_version=lambda version: True)), \
                             patch.object(package, "validate_runtime", return_value=({}, ("airksvc.exe", "airk.exe"))), \
                             patch.object(package, "capture", return_value="a" * 40), \
                             patch.object(package.importlib.util, "spec_from_file_location", return_value=specification), \

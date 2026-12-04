@@ -317,9 +317,9 @@ def source_packaging_metadata(path, target, signed):
     specification = importlib.util.spec_from_file_location("airk_split_receipts", Path(__file__).with_name("split_receipts.py"))
     receipts = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(receipts)
-    schema = "airk-native-candidate/3" if receipts.split_version(version) else "airk-native-candidate/2"
-    if (not signed or receipt.get("schema") != schema
-            or receipt.get("version") != version or receipt.get("target") != target
+    if not receipts.split_version(version) or receipt.get("schema") != receipts.NATIVE_CANDIDATE:
+        raise ValueError(f"Source packaging metadata requires {receipts.NATIVE_CANDIDATE}")
+    if (not signed or receipt.get("version") != version or receipt.get("target") != target
             or receipt.get("dirty_checkout") is not False or receipt.get("signed_distribution") is not False
             or receipt.get("cargo_lock_sha256") != sha256(ROOT / "Cargo.lock")
             or receipt.get("toolchain_file_sha256") != sha256(ROOT / "rust-toolchain.toml")
@@ -357,6 +357,8 @@ def main():
         metadata = json.loads(capture("cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"))
         version = next(p["version"] for p in metadata["packages"] if p["name"] == "airk-cli")
     builder = runtime_builder()
+    if not builder.split_pair_version(version):
+        parser.error("Native candidate packaging requires the current service and CLI pair")
     cuda = cuda_from_args(args, builder)
     runtime = args.runtime_dir.resolve(strict=True)
     if runtime.is_symlink() or not runtime.is_dir():
@@ -372,7 +374,6 @@ def main():
         runtime, signing = (signer.read_verified_pair(*arguments, allow_local=True, **({"cuda": cuda} if cuda is not None else {})) if args.local_artifact_signing
                             else signer.read_verified_pair(*arguments, **({"cuda": cuda} if cuda is not None else {})))
         files, executables = validate_runtime(runtime, version, args.target, builder.source_identity(), **({"cuda": cuda} if cuda is not None else {}))
-    executable = executables[0]
     output = (args.output or ROOT / "artifacts" / "native" / args.target).resolve()
     if not output.is_relative_to((ROOT / "artifacts").resolve()) or output == (ROOT / "artifacts").resolve():
         raise SystemExit("Candidate output must be a fresh subdirectory of artifacts/")
@@ -392,38 +393,24 @@ def main():
             with zipped.open(name) as source, destination.open("xb") as output_file:
                 shutil.copyfileobj(source, output_file, length=1_048_576)
     operating_system = "windows" if "windows" in args.target else "macos" if "apple" in args.target else "linux"
-    split = builder.split_pair_version(version)
     for name in executables:
         (smoke / name).chmod(0o755)
         identity = "airk" if name.endswith("/airk-launcher-image") else Path(name).stem
         if capture(*builder.version_command(smoke, name, version)) != identity + " " + version:
             raise SystemExit("Archived executable version differs")
     service = builder.service_executable(operating_system, version)
-    self_test = ([str(smoke / service), "__airk_role", "setup-interim", "runtime", "self-test"] if split
-                 else [str(smoke / executable), "runtime", "self-test"])
-    result = json.loads(capture(*self_test))
+    result = json.loads(capture(str(smoke / service), "__airk_role", "setup-interim", "runtime", "self-test"))
     if result.get("self_test") != "passed" or result.get("version") != version:
         raise SystemExit("Archived native service pair self-test failed")
     catalog = json.loads((ROOT / "crates/airk-retrieval/src/model_catalog.json").read_text(encoding="utf-8"))
     embedded = builder.verify_embedded_models(smoke, operating_system, version)
-    model_smoke = builder.verify_model_smoke(smoke, operating_system, version) if builder.single_image_version(version) else None
-    if split:
-        # The split service answers `model-catalog` only over its control endpoint (no running
-        # service here), so the offline smoke selects the profile; the source catalog names its manifest.
-        selected = model_smoke["profile"]
-        profile = next((p for p in catalog["profiles"] if p["id"] == selected), None)
-        if profile is None:
-            raise SystemExit("Archived inference probe selected a profile outside the source catalog")
-        bundled_model = {"manifest": profile["manifest"]}
-    else:
-        model_report = json.loads(capture(str(smoke / executable), "model-catalog"))
-        selected = model_report.get("selection", {}).get("profile_id")
-        profile = next((p for p in catalog["profiles"] if p["id"] == selected), None)
-        if profile is None or model_report.get("bundled_model", {}).get("manifest") != profile["manifest"]:
-            raise SystemExit("Archived model metadata differs from source catalog")
-        bundled_model = model_report["bundled_model"]
-    if model_smoke is not None and model_smoke["profile"] != selected:
-        raise SystemExit("Archived inference probe selected a different CPU model profile")
+    # The offline smoke selects the profile; the source catalog supplies its manifest.
+    model_smoke = builder.verify_model_smoke(smoke, operating_system, version)
+    selected = model_smoke["profile"]
+    profile = next((p for p in catalog["profiles"] if p["id"] == selected), None)
+    if profile is None:
+        raise SystemExit("Archived inference probe selected a profile outside the source catalog")
+    bundled_model = {"manifest": profile["manifest"]}
     if cuda is not None:
         builder.reverify_cuda_inputs(cuda)
         builder.verify_cuda_staged(cuda, runtime)
@@ -442,18 +429,7 @@ def main():
         "bundled_model": bundled_model, "embedded_models": embedded,
         "signed_distribution": signing is not None, "signing": signing,
     }
-    if split:
-        receipt = split_candidate(common, files, executables, runtime, model_smoke)
-    else:
-        # Pre-split /2 keeps its original key order (its manifest bytes are digested downstream).
-        order = ("version", "bundled_model", "embedded_models", "source", "install_manifest_sha256", "target",
-                 "vsix_target", "commit", "tree", "dirty_checkout", "cargo_lock_sha256", "toolchain_file_sha256",
-                 "rustc", "cargo", "archive", "archive_sha256", "payload", "signed_distribution", "signing")
-        values = {**common, "vsix_target": TARGETS[args.target]}
-        receipt = {"schema": "airk-native-candidate/2", **{key: values[key] for key in order},
-                   "qualification": "native CLI candidate; installed editor and oldest OS not qualified"}
-        if model_smoke is not None:
-            receipt["embedded_model_smoke"] = model_smoke
+    receipt = split_candidate(common, files, executables, runtime, model_smoke)
     (publish / "manifest.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     (publish / "SHA256SUMS").write_text(
         sha256(archive) + "  " + archive.name + "\n" +
