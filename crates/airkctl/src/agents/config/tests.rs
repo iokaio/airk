@@ -768,7 +768,7 @@ fn legacy_static_token_and_placeholder_helper_are_listed_and_repaired() {
 #[test]
 fn legacy_user_entries_are_recognized_by_key_or_credential_marker() {
     let source = format!(
-        "{{\n  \"mcpServers\": {{\n    \"custom\": {{ \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\", \"headersHelper\": \"/opt/airk/bin/airk agents credential --connection-id {A} --format header-json\" }},\n    \"airk\": {{ \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\" }},\n    \"loopback\": {{ \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\" }},\n    \"remote\": {{ \"type\": \"http\", \"url\": \"https://example.com/mcp\", \"headers\": {{ \"Authorization\": \"Bearer x\" }} }}\n  }}\n}}\n"
+        "{{\n  \"mcpServers\": {{\n    \"custom\": {{ \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\", \"headersHelper\": \"C:/AIRK/bin/airkctl.exe agents credential --connection-id {A} --format header-json\" }},\n    \"airk\": {{ \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\" }},\n    \"loopback\": {{ \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\" }},\n    \"remote\": {{ \"type\": \"http\", \"url\": \"https://example.com/mcp\", \"headers\": {{ \"Authorization\": \"Bearer x\" }} }}\n  }}\n}}\n"
     );
     let live = observed(Some(OLD_URL));
     let report =
@@ -885,10 +885,10 @@ fn legacy_vscode_input_is_dropped_with_its_authorization() {
 #[test]
 fn legacy_helper_ids_are_read_only_from_the_u92_form() {
     let ok =
-        format!("/opt/airk/bin/airk agents credential --connection-id {A} --format header-json");
+        format!("/opt/airk/bin/airkctl agents credential --connection-id {A} --format header-json");
     assert_eq!(recognize::helper_connection(&ok), Some(id(A)));
     let quoted = format!(
-        "\"C:\\Program Files\\AIRK\\airk.exe\" agents credential --connection-id {A} --format header-json"
+        "\"C:\\Program Files\\AIRK\\airkctl.exe\" agents credential --connection-id {A} --format header-json"
     );
     assert_eq!(recognize::helper_connection(&quoted), Some(id(A)));
     for other in [
@@ -897,7 +897,8 @@ fn legacy_helper_ids_are_read_only_from_the_u92_form() {
         ),
         "/opt/airk/bin/airk agents credential --connection-id <connection-id> --format header-json"
             .to_string(),
-        format!("airk agents credential --connection-id {A} --format header-json"),
+        format!("airkctl agents credential --connection-id {A} --format header-json"),
+        format!("/opt/airk/bin/airk agents credential --connection-id {A} --format header-json"),
         format!(
             "/opt/airk/bin/airk agents credential --connection-id {} --format header-json",
             A.to_uppercase()

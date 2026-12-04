@@ -169,7 +169,7 @@
       "agent": "claude",
       "scope": "project",
       "file": "/work/proj/.mcp.json",
-      "source": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {\n        \"Authorization\": \"Bearer ${AIRK_MCP_TOKEN_0123456789ABCDEF0123456789ABCDEF}\",\n        \"X-AIRK-Response-Mode\": \"terse\"\n      },\n      \"headersHelper\": \"/opt/airk/bin/airk agents credential --connection-id 0123456789abcdef0123456789abcdef --format header-json\"\n    },\n    \"other\": { \"type\": \"http\", \"url\": \"https://example.com/mcp\" }\n  }\n}\n",
+      "source": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {\n        \"Authorization\": \"Bearer ${AIRK_MCP_TOKEN_0123456789ABCDEF0123456789ABCDEF}\",\n        \"X-AIRK-Response-Mode\": \"terse\"\n      },\n      \"headersHelper\": \"C:/AIRK/bin/airkctl.exe agents credential --connection-id 0123456789abcdef0123456789abcdef --format header-json\"\n    },\n    \"other\": { \"type\": \"http\", \"url\": \"https://example.com/mcp\" }\n  }\n}\n",
       "observations": {
         "endpointUrl": "http://127.0.0.1:4433/mcp",
         "paths": {},
@@ -329,7 +329,7 @@
       "agent": "claude",
       "scope": "project",
       "file": "/work/proj/.mcp.json",
-      "source": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {\n        \"Authorization\": \"Bearer ${AIRK_MCP_TOKEN_0123456789ABCDEF0123456789ABCDEF}\",\n        \"X-AIRK-Response-Mode\": \"terse\"\n      },\n      \"headersHelper\": \"/opt/airk/bin/airk agents credential --connection-id 0123456789abcdef0123456789abcdef --format header-json\"\n    },\n    \"other\": { \"type\": \"http\", \"url\": \"https://example.com/mcp\" }\n  }\n}\n",
+      "source": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {\n        \"Authorization\": \"Bearer ${AIRK_MCP_TOKEN_0123456789ABCDEF0123456789ABCDEF}\",\n        \"X-AIRK-Response-Mode\": \"terse\"\n      },\n      \"headersHelper\": \"C:/AIRK/bin/airkctl.exe agents credential --connection-id 0123456789abcdef0123456789abcdef --format header-json\"\n    },\n    \"other\": { \"type\": \"http\", \"url\": \"https://example.com/mcp\" }\n  }\n}\n",
       "observations": {
         "endpointUrl": null,
         "paths": {},
@@ -683,7 +683,7 @@
       "agent": "claude",
       "scope": "user",
       "file": "/home/u/.claude.json",
-      "source": "{\n  \"numStartups\": 3,\n  \"projects\": {\n    \"/work/proj\": {\n      \"mcpServers\": {\n        \"airk\": { \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\", \"headers\": { \"Authorization\": \"Bearer ${AIRK_MCP_TOKEN_0123456789ABCDEF0123456789ABCDEF}\" }, \"headersHelper\": \"/opt/airk/bin/airk agents credential --connection-id 0123456789abcdef0123456789abcdef --format header-json\" }\n      }\n    }\n  },\n  \"mcpServers\": {\n    \"airk\": { \"command\": \"/opt/airk/airk-launcher\", \"args\": [\"--root\", \"/work/proj\", \"mcp\"] },\n    \"mine\": { \"command\": \"node\", \"args\": [\"m.js\"] }\n  }\n}\n",
+      "source": "{\n  \"numStartups\": 3,\n  \"projects\": {\n    \"/work/proj\": {\n      \"mcpServers\": {\n        \"airk\": { \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\", \"headers\": { \"Authorization\": \"Bearer ${AIRK_MCP_TOKEN_0123456789ABCDEF0123456789ABCDEF}\" }, \"headersHelper\": \"C:/AIRK/bin/airkctl.exe agents credential --connection-id 0123456789abcdef0123456789abcdef --format header-json\" }\n      }\n    }\n  },\n  \"mcpServers\": {\n    \"airk\": { \"command\": \"/opt/airk/airk-launcher\", \"args\": [\"--root\", \"/work/proj\", \"mcp\"] },\n    \"mine\": { \"command\": \"node\", \"args\": [\"m.js\"] }\n  }\n}\n",
       "observations": {
         "endpointUrl": "http://127.0.0.1:5544/mcp",
         "paths": {},
@@ -734,7 +734,7 @@
       "agent": "claude",
       "scope": "user",
       "file": "/home/u/.claude.json",
-      "source": "{\n  \"numStartups\": 3,\n  \"projects\": {\n    \"/work/proj\": {\n      \"mcpServers\": {\n        \"airk\": { \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\", \"headers\": { \"Authorization\": \"Bearer ${AIRK_MCP_TOKEN_0123456789ABCDEF0123456789ABCDEF}\" }, \"headersHelper\": \"/opt/airk/bin/airk agents credential --connection-id 0123456789abcdef0123456789abcdef --format header-json\" }\n      }\n    }\n  },\n  \"mcpServers\": {\n    \"airk\": { \"command\": \"/opt/airk/airk-launcher\", \"args\": [\"--root\", \"/work/proj\", \"mcp\"] },\n    \"mine\": { \"command\": \"node\", \"args\": [\"m.js\"] }\n  }\n}\n",
+      "source": "{\n  \"numStartups\": 3,\n  \"projects\": {\n    \"/work/proj\": {\n      \"mcpServers\": {\n        \"airk\": { \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\", \"headers\": { \"Authorization\": \"Bearer ${AIRK_MCP_TOKEN_0123456789ABCDEF0123456789ABCDEF}\" }, \"headersHelper\": \"C:/AIRK/bin/airkctl.exe agents credential --connection-id 0123456789abcdef0123456789abcdef --format header-json\" }\n      }\n    }\n  },\n  \"mcpServers\": {\n    \"airk\": { \"command\": \"/opt/airk/airk-launcher\", \"args\": [\"--root\", \"/work/proj\", \"mcp\"] },\n    \"mine\": { \"command\": \"node\", \"args\": [\"m.js\"] }\n  }\n}\n",
       "observations": {
         "endpointUrl": null,
         "paths": {},
@@ -844,7 +844,7 @@
       "agent": "codex",
       "scope": "project",
       "file": "/work/proj/.codex/config.toml",
-      "source": "# Codex project settings\nmodel = \"gpt-5\"\n\n[mcp_servers.docs]\ncommand = \"npx\"\nargs = [\"docs-mcp\"]\nenabled = false\n\n# AIRK\n[mcp_servers.airk]\nurl = \"http://127.0.0.1:4433/mcp\"\nhttp_headers_helper = \"/opt/airk/bin/airk agents credential --connection-id 0123456789abcdef0123456789abcdef --format header-json\"\nenabled_tools = [\"search\", \"read_file\"] # policy\n\n[mcp_servers.airk.http_headers]\n\"X-AIRK-Response-Mode\" = \"terse\"\n",
+      "source": "# Codex project settings\nmodel = \"gpt-5\"\n\n[mcp_servers.docs]\ncommand = \"npx\"\nargs = [\"docs-mcp\"]\nenabled = false\n\n# AIRK\n[mcp_servers.airk]\nurl = \"http://127.0.0.1:4433/mcp\"\nhttp_headers_helper = \"C:/AIRK/bin/airkctl.exe agents credential --connection-id 0123456789abcdef0123456789abcdef --format header-json\"\nenabled_tools = [\"search\", \"read_file\"] # policy\n\n[mcp_servers.airk.http_headers]\n\"X-AIRK-Response-Mode\" = \"terse\"\n",
       "observations": {
         "endpointUrl": "http://127.0.0.1:4433/mcp",
         "paths": {},
