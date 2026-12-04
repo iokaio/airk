@@ -688,3 +688,12 @@ selection, records `cli_alias_path_check_skipped` in the original receipt,
 and leaves existing alias files alone during an in-place upgrade. Current
 ownership, compatibility, payload, root, and recovery checks still apply.
 Resume reads the original request and refuses a new opt-out switch.
+
+## Disposable runtime replacement tests
+
+In Windows debug builds with `test-i4-fixture`, the replacement test selects
+an owner-private fixture before service startup reads an install pointer. The
+admitted control path must be the fixture's exact `state/control` directory.
+Pointer lookup uses the fixture's `install-pointer/current.json`, and a fixture
+record can name only its own program directory. The test checks the foreground
+process's recorded pointer class and retains stderr from detached starts.

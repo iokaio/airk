@@ -122,6 +122,7 @@ fn replacement_installation_flags_are_enforced_and_fresh_admission_replays_witho
     Ok(())
 }
 
+#[cfg(any(not(windows), all(debug_assertions, feature = "test-i4-fixture")))]
 #[test]
 fn same_build_cli_replacement_removes_saved_indexes_and_reactivation_starts_empty() -> Result<()> {
     use airk_store::service::registry::ServiceRegistry;
@@ -130,9 +131,12 @@ fn same_build_cli_replacement_removes_saved_indexes_and_reactivation_starts_empt
     owner.disable_cleanup(true);
     source_owner.disable_cleanup(true);
     let owner_path = owner.path().canonicalize()?;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    let owner_path = common::replacement_runtime_fixture_root(&owner_path)?;
     let source = source_owner.path().canonicalize()?;
     struct StopOnDrop<'a> {
         install: std::path::PathBuf,
+        fixture_owner: &'a Path,
         owner: &'a mut tempfile::TempDir,
         source: &'a mut tempfile::TempDir,
         predecessor: Option<common::FixtureForeground>,
@@ -140,7 +144,7 @@ fn same_build_cli_replacement_removes_saved_indexes_and_reactivation_starts_empt
     }
     impl Drop for StopOnDrop<'_> {
         fn drop(&mut self) {
-            let stopped = common::shutdown_installed_fixture(&self.install, self.owner.path());
+            let stopped = common::shutdown_installed_fixture(&self.install, self.fixture_owner);
             let child = self
                 .predecessor
                 .as_mut()
@@ -184,12 +188,15 @@ fn same_build_cli_replacement_removes_saved_indexes_and_reactivation_starts_empt
     }
     let mut cleanup = StopOnDrop {
         install: owner_path.join("install"),
+        fixture_owner: &owner_path,
         owner: &mut owner,
         source: &mut source_owner,
         predecessor: None,
         passed: false,
     };
     let (install, control, _) = common::installed_runtime_fixture(&owner_path)?;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    common::assert_runtime_fixture_pointer(&owner_path, &control)?;
     let old_namespace = ServiceRegistry::open_saved(&control)?.incarnation()?;
     let selection: Value = serde_json::from_slice(&fs::read(install.join("selected.json"))?)?;
     let digest = selection["active"].as_str().context("selected digest")?;
@@ -300,6 +307,20 @@ fn same_build_cli_replacement_removes_saved_indexes_and_reactivation_starts_empt
             digest,
         ],
     )?;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    {
+        common::assert_runtime_fixture_pointer(&owner_path, &state.join("control"))?;
+        let captures = fs::read_dir(&owner_path)?
+            .collect::<std::io::Result<Vec<_>>>()?
+            .into_iter()
+            .filter(|entry| {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                name.starts_with("service-foreground-") && name.ends_with(".stderr")
+            })
+            .count();
+        ensure!(captures >= 2, "replacement fixture did not retain detached stderr");
+    }
     let (new_namespace, fresh_resources) =
         common::observe_empty_installed_fixture(&install, &owner_path, "fresh-after-reinstall")?;
     let mut cold = serde_json::to_value(cold_resources)?;

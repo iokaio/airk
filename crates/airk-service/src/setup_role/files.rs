@@ -214,6 +214,13 @@ fn read_installation_at_pointer(detect_predecessor: bool) -> Result<Option<Insta
 
 fn read_record(pointer: &InstallPointer, detect_predecessor: bool) -> Result<InstallRecord> {
     let program = PathBuf::from(&pointer.program);
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if let Some(root) = airk_process::user_folders::i4_fixture_root() {
+        ensure!(
+            program == root.join("program"),
+            "fixture install record is outside the fixture program directory"
+        );
+    }
     no_links(&program)?;
     let bytes = read_bounded(&program.join(&pointer.record), MAX_RECORD_BYTES, true)?;
     let record = InstallRecord::decode(&bytes, pointer).or_else(|refusal| {

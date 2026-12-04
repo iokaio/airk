@@ -188,6 +188,34 @@ pub fn spawn_detached(
     })
 }
 
+/// A disposable Windows service keeps its stderr in the fixture directory.
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub fn spawn_detached_fixture(
+    executable: &std::path::Path,
+    args: &[std::ffi::OsString],
+    stderr: std::fs::File,
+) -> io::Result<DetachedChild> {
+    use std::{
+        os::windows::process::CommandExt,
+        process::{Command, Stdio},
+    };
+    use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+
+    let mut command = Command::new(executable);
+    command
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(stderr));
+    let child = crate::bounded_command::spawn(&mut command)?;
+    let pid = child.id();
+    Ok(DetachedChild {
+        handle: child.into(),
+        pid,
+    })
+}
+
 /// Start the child in a new session (`setsid` before exec), as the service's
 /// on-demand start does on Unix.
 #[cfg(unix)]

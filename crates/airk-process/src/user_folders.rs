@@ -198,13 +198,25 @@ pub fn select_i4_fixture_root<T>(
     root: &Path,
     validate: impl FnOnce(&Path) -> Result<T>,
 ) -> Result<T> {
+    ensure!(i4_fixture_root().is_none(), "I4 fixture already selected");
+    let (local, validated) = validate_i4_fixture_root(root, validate)?;
+    I4_FIXTURE_ROOT
+        .set(local)
+        .map_err(|_| anyhow::anyhow!("I4 fixture already selected"))?;
+    Ok(validated)
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+fn validate_i4_fixture_root<T>(
+    root: &Path,
+    validate: impl FnOnce(&Path) -> Result<T>,
+) -> Result<(PathBuf, T)> {
     use std::{
         os::windows::ffi::OsStrExt,
         path::{Component, Prefix},
     };
     use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
 
-    ensure!(i4_fixture_root().is_none(), "I4 fixture already selected");
     let canonical = canonical_location(root)?;
     let local_app_data = canonical_location(&raw_known_folder(KnownFolder::LocalAppData)?)?;
     let native = canonical_location(&local_app_data.join("AIRK"))?;
@@ -247,10 +259,23 @@ pub fn select_i4_fixture_root<T>(
             .context("I4 fixture root must be a local Windows drive path")?,
     );
     let validated = validate(&local)?;
-    I4_FIXTURE_ROOT
-        .set(local)
-        .map_err(|_| anyhow::anyhow!("I4 fixture already selected"))?;
-    Ok(validated)
+    Ok((local, validated))
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub const RUNTIME_FIXTURE_ROOT_ENV: &str = "AIRK_TEST_RUNTIME_FIXTURE_ROOT";
+
+/// Admit the control folder of the disposable standalone runtime layout.
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub fn checked_runtime_fixture_root(root: &Path, control: &Path) -> Result<PathBuf> {
+    let (root, ()) = validate_i4_fixture_root(root, |local| {
+        ensure!(
+            control.canonicalize()? == local.canonicalize()?.join("state/control"),
+            "runtime fixture control is outside its private layout"
+        );
+        Ok(())
+    })?;
+    Ok(root)
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]

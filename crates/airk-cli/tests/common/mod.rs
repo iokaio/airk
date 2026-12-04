@@ -279,6 +279,35 @@ pub fn native_command() -> Command {
     }
 }
 
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub fn replacement_runtime_fixture_root(owner: &Path) -> anyhow::Result<PathBuf> {
+    let root = owner.join(reviewed::REPLACEMENT_RUNTIME_FIXTURE);
+    airk_cli::local_ipc::create_root(&root)?;
+    airk_cli::local_ipc::create_root(&root.join("install-pointer"))?;
+    Ok(root)
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub fn assert_runtime_fixture_pointer(owner: &Path, control: &Path) -> anyhow::Result<()> {
+    let observation: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(owner.join("runtime-fixture-pointer.json"))?)?;
+    let normalized_owner = owner
+        .to_str()
+        .and_then(|path| path.strip_prefix(r"\\?\"))
+        .context("replacement fixture needs an ordinary absolute drive path")?;
+    let expected_pointer = Path::new(normalized_owner)
+        .join("install-pointer")
+        .join("current.json");
+    let expected_control = control.canonicalize()?;
+    anyhow::ensure!(
+        observation["class"] == "disposable_runtime"
+            && observation["pointer"].as_str().map(Path::new) == Some(expected_pointer.as_path())
+            && observation["control"].as_str().map(Path::new) == Some(expected_control.as_path()),
+        "service did not prove its private install-pointer and control paths: {observation}"
+    );
+    Ok(())
+}
+
 /// Uses the same sealed private payload and actual native Genesis activation as
 /// reviewed evidence fixtures, without constructing a background fixture owner.
 pub fn installed_runtime_fixture(owner: &Path) -> anyhow::Result<(PathBuf, PathBuf, PathBuf)> {

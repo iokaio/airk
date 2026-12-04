@@ -28,6 +28,38 @@ pub(super) fn admit(root: &Path, control: &Path) -> Result<[File; 2]> {
     Ok(files)
 }
 
+pub(super) fn admit_runtime(root: &Path, control: &Path) -> Result<()> {
+    use airk_process::user_folders::{
+        checked_runtime_fixture_root, install_pointer, select_i4_fixture_root,
+    };
+
+    let root = checked_runtime_fixture_root(root, control)?;
+    select_i4_fixture_root(&root, |root| {
+        require_existing_root(root)?;
+        require_existing_root(control)?;
+        require_existing_root(&root.join("install-pointer"))?;
+        Ok(())
+    })?;
+    let pointer = install_pointer()?;
+    ensure!(
+        pointer == root.join("install-pointer/current.json"),
+        "runtime fixture cannot use the real-profile install pointer"
+    );
+    let observation = serde_json::to_vec(&serde_json::json!({
+        "class": "disposable_runtime",
+        "pointer": pointer,
+        "control": control.canonicalize()?,
+    }))?;
+    airk_ipc::private_record::write_private(
+        &root,
+        "runtime-fixture-pointer.json",
+        &observation,
+        16 * 1024,
+        true,
+    )?;
+    Ok(())
+}
+
 fn validate_installation(root: &Path, control: &Path) -> Result<([File; 2], Locations)> {
     require_existing_root(root)?;
     let pointer_folder = root.join("install-pointer");

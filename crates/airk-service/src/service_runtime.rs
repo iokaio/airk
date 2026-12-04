@@ -1712,6 +1712,13 @@ fn acquire_single_instance(root: &Path) -> Result<airk_store::service::ServiceLe
 }
 
 pub async fn serve_with_idle(root: &Path, idle_grace: Option<Duration>) -> Result<()> {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if airk_process::user_folders::i4_fixture_root().is_none()
+        && let Some(fixture) =
+            std::env::var_os(airk_process::user_folders::RUNTIME_FIXTURE_ROOT_ENV)
+    {
+        i4_fixture::admit_runtime(Path::new(&fixture), root)?;
+    }
     serve_with_admission(root, idle_grace, None).await
 }
 

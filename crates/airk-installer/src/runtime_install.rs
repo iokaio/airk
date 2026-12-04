@@ -2122,7 +2122,16 @@ async fn start_with_observation_clock(
         );
     }
     bootstrap(root, "starting", None, None)?;
-    #[cfg(windows)]
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    let launched = match fixture_service_stderr(root, control)? {
+        Some(stderr) => airk_process::detached::spawn_detached_fixture(
+            &service_executable,
+            &arguments,
+            stderr,
+        ),
+        None => airk_host::native_process::spawn_detached(&service_executable, &arguments),
+    };
+    #[cfg(all(windows, not(all(debug_assertions, feature = "test-i4-fixture"))))]
     let launched = airk_host::native_process::spawn_detached(&service_executable, &arguments);
     #[cfg(not(windows))]
     let launched = airk_host::native_process::spawn(&mut command);
@@ -2841,6 +2850,28 @@ fn predecessor_install_roster() -> Result<(Vec<PathBuf>, Vec<airk_core::install_
     roots.sort();
     roots.dedup();
     Ok((roots, left))
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+fn fixture_service_stderr(install: &Path, control: &Path) -> Result<Option<File>> {
+    use airk_process::user_folders::{RUNTIME_FIXTURE_ROOT_ENV, checked_runtime_fixture_root};
+
+    let Some(requested) = std::env::var_os(RUNTIME_FIXTURE_ROOT_ENV) else {
+        return Ok(None);
+    };
+    let root = checked_runtime_fixture_root(Path::new(&requested), control)?;
+    ensure!(
+        install.canonicalize()? == root.canonicalize()?.join("install"),
+        "runtime fixture executable is outside its private installation"
+    );
+    local_ipc::require_existing_root(&root)?;
+    local_ipc::require_existing_root(&root.join("install-pointer"))?;
+    let (stderr, _) = tempfile::Builder::new()
+        .prefix("service-foreground-")
+        .suffix(".stderr")
+        .tempfile_in(&root)?
+        .keep()?;
+    Ok(Some(stderr))
 }
 
 #[cfg(any(test, feature = "test-support"))]

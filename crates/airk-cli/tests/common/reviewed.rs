@@ -73,6 +73,9 @@ fn git_configuration(owner: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub(crate) const REPLACEMENT_RUNTIME_FIXTURE: &str = "replacement-runtime";
+
 fn command(executable: &Path, owner: &Path) -> Command {
     let mut value = Command::new(executable);
     // The managed child hosts the HTTP frontend and project workers. Let the
@@ -82,6 +85,15 @@ fn command(executable: &Path, owner: &Path) -> Command {
         .env_remove("AIRK_USAGE_MODE")
         .env("AIRK_MCP_RESPONSE_MODE", "full");
     git_environment(&mut value, owner);
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    {
+        use airk_process::user_folders::RUNTIME_FIXTURE_ROOT_ENV;
+        if owner.file_name() == Some(std::ffi::OsStr::new(REPLACEMENT_RUNTIME_FIXTURE)) {
+            value.env(RUNTIME_FIXTURE_ROOT_ENV, owner);
+        } else {
+            value.env_remove(RUNTIME_FIXTURE_ROOT_ENV);
+        }
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
