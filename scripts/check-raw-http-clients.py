@@ -43,13 +43,13 @@ clients, transport = load("check-service-clients"), load("http_fixture")
 READ_NAMES = clients.HTTPS_API_READ_NAMES
 NONREAD_MCP_NAMES = {"draft_search", "draft_strategy", "draft_plan", "suggest_view"}
 # Every case names the fixture index (U110); the escape stays refused inside it.
-SCOPE_CASE = ("search", {"query": "rawexamplemarker", "mode": "lexical", "response_mode": "full"})
+SCOPE_CASE = ("search_passages", {"query": "rawexamplemarker", "mode": "lexical", "response_mode": "full"})
 CASES = (
     ("query_scope", {"view": "projects"}, False),
-    ("list_files", {"response_mode": "full"}, False),
-    ("search", {"query": "rawexamplemarker", "mode": "lexical", "response_mode": "full"}, False),
-    ("read_file", {"path": "fixture.py", "start_line": 1, "end_line": 2, "response_mode": "full"}, False),
-    ("read_file", {"path": "../other/secret.py", "start_line": 1, "end_line": 2, "response_mode": "full"}, True),
+    ("list_indexed_files", {"response_mode": "full"}, False),
+    ("search_passages", {"query": "rawexamplemarker", "mode": "lexical", "response_mode": "full"}, False),
+    ("read_indexed_range", {"path": "fixture.py", "start_line": 1, "end_line": 2, "response_mode": "full"}, False),
+    ("read_indexed_range", {"path": "../other/secret.py", "start_line": 1, "end_line": 2, "response_mode": "full"}, True),
 )
 
 
@@ -177,7 +177,7 @@ def verify_case_reply(tool, arguments, negative, envelope, index, secret):
     if secret in json.dumps(envelope, ensure_ascii=False):
         raise AssertionError("Outside-source bytes escaped the fixture scope")
     if negative:
-        if tool != "read_file" or not arguments.get("path", "").startswith("../"):
+        if tool != "read_indexed_range" or not arguments.get("path", "").startswith("../"):
             raise AssertionError("Unknown negative fixture intent")
         for leaf in leaves:
             path_refusal(leaf)
@@ -187,7 +187,7 @@ def verify_case_reply(tool, arguments, negative, envelope, index, secret):
         if tool == "query_scope":
             if any(leaf.get("schema") != "airk.query-scope/1" for leaf in leaves):
                 raise AssertionError("Native query_scope body differs")
-        elif tool == "list_files":
+        elif tool == "list_indexed_files":
             if not any(row.get("path") == "fixture.py" or (isinstance(row.get("files"), list) and "fixture.py" in row["files"])
                        for leaf in leaves for row in objects(leaf)):
                 raise AssertionError("Fixture inventory is not ready")
@@ -195,7 +195,7 @@ def verify_case_reply(tool, arguments, negative, envelope, index, secret):
             hits = [row for leaf in leaves for row in objects(leaf)
                     if isinstance(row.get("citation"), dict) and row["citation"].get("path") == "fixture.py"
                     and isinstance(row.get("text"), str)]
-            if not any("rawexamplemarker" in row["text"] and (tool != "read_file" or "return 42" in row["text"]) for row in hits):
+            if not any("rawexamplemarker" in row["text"] and (tool != "read_indexed_range" or "return 42" in row["text"]) for row in hits):
                 raise AssertionError("Fixture source evidence is not ready")
     return int(outer_error)
 
