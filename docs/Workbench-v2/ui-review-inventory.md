@@ -550,10 +550,10 @@ The retrieval owner can evaluate whether the governing symbol should rank for th
 
 | Mock | Admin | Workbench web | Workbench VS Code | Workbench console |
 | --- | --- | --- | --- | --- |
-| 02 · Compare remedies | [Not applicable][author-admin], project Workbench flow | [Implemented][author-cards]. The remedies, owner and governing citation appear beside the reply and its scoped, witnessed activity (decisions 62, 63 and 65). | [Partial][author-editor]. Shared cards are available for editor adoption. | [Not applicable][author-cli], graphical comparison layout. |
-| 03 · Save recommendation | [Not applicable][author-admin], project Workbench flow | [Implemented][author-web]. The prepared recommendation shows Awaiting owner and saves the rationale, alternatives, author, owner, citations and revision notes under decisions 57 and 58. | [Partial][author-editor]. The record operation is available. | [Implemented][author-cli]. The scoped record operation saves the same recommendation. |
-| 13 · Redline guide | [Not applicable][author-admin], project Workbench flow | [Implemented][author-cards]. The redline selects Conflicts and shows the actual guide passage, its proposed replacement and the scoped turn activity. | [Partial][author-editor]. Shared cards are available for editor adoption. | [Not applicable][author-cli], graphical redline layout. |
-| 14 · Accept wording | [Not applicable][author-admin], project Workbench flow | [Implemented][author-web]. Change reports opens the governing citation. A complete draft shows its approval state and the reviewer’s open follow-up. Saving retains the sentence, note and citations. | [Partial][author-editor]. The record operation is available. | [Implemented][author-cli]. The scoped record operation saves the same editorial disposition. |
+| 02 · Compare remedies | [Not applicable][author-admin], project Workbench flow | [Implemented][author-cards]. The remedies, owner and governing citation appear beside the reply and its scoped, witnessed activity (decisions 62, 63 and 65). | [Implemented][author-editor]. Both remedies, their work and the decision owner appear beside the recorded reply. | [Not applicable][author-cli], graphical comparison layout. |
+| 03 · Save recommendation | [Not applicable][author-admin], project Workbench flow | [Implemented][author-web]. The prepared recommendation shows Awaiting owner and saves the rationale, alternatives, author, owner, citations and revision notes under decisions 57 and 58. | [Implemented][author-editor]. The host confirms the recommendation and the reviewer reopens its saved text. | [Implemented][author-cli]. The scoped record operation saves the same recommendation. |
+| 13 · Redline guide | [Not applicable][author-admin], project Workbench flow | [Implemented][author-cards]. The redline selects Conflicts and shows the actual guide passage, its proposed replacement and the scoped turn activity. | [Implemented][author-editor]. Writer search opens the redline with its guide passage, proposed wording and witnessed reply. | [Not applicable][author-cli], graphical redline layout. |
+| 14 · Accept wording | [Not applicable][author-admin], project Workbench flow | [Implemented][author-web]. Change reports opens the governing citation. A complete draft shows its approval state and the reviewer’s open follow-up. Saving retains the sentence, note and citations. | [Implemented][author-editor]. The reviewer accepts the wording and reopens its citations and revision notes. | [Implemented][author-cli]. The scoped record operation saves the same editorial disposition. |
 
 [author-admin]: ../../packages/admin/src/browserRoutes.ts
 [author-cards]: ../../packages/ui/src/workbench/editorialReview.ts
@@ -561,7 +561,7 @@ The retrieval owner can evaluate whether the governing symbol should rank for th
 [author-editor]: ../../packages/vscode/src/workbench/README.md
 [author-cli]: cli-map.md
 
-The [paired captures](design/ui-review/parity/README.md) show the live project, selected client, source and review material. A separate seat owns editor visual qualification.
+The [paired captures](design/ui-review/parity/README.md) show the live project, selected client, source and review material. The editor pairs use the same project and recorded activity.
 
 
 ### Developer header search before publication
@@ -576,18 +576,18 @@ The web fixture submits the header query before Payments spec has a publication,
 
 | Mock | Admin | Workbench web | Workbench VS Code | Workbench console |
 | --- | --- | --- | --- | --- |
-| 07 · Review exporter patch | [Not applicable][author-admin], project review flow. | [Implemented][run-web]. The client reports the indexed six-test log and the tested writer hash. The reviewer saves the v2 candidate and open importer check with three qualified citations. | [Partial][author-editor]. The editor can use the native disposition operation. Editor visuals are tracked separately. | [Implemented][author-cli]. The native disposition saves and reopens the patch review. |
-| 08 · Reopen earlier QA worksheet | [Not applicable][author-admin], project review flow. | [Implemented][run-view]. The worksheet checks two literals against retained passages of the same indexed DOCX publication and opens those passages for inspection. | [Partial][author-editor]. The indexed evidence is available. Editor visuals are tracked separately. | [Not applicable][author-cli], graphical worksheet. |
-| 10 · Hold QA sign-off | [Not applicable][author-admin], project review flow. | [Implemented][run-web]. The reviewer compares the client statement and indexed activity and saves the hold with its open follow-up and citations. | [Partial][author-editor]. The native disposition is available. Editor visuals are tracked separately. | [Implemented][author-cli]. The native disposition saves and reopens the hold. |
+| 07 · Review exporter patch | [Not applicable][author-admin], project review flow. | [Implemented][run-web]. The client reports the indexed six-test log and the tested writer hash. The reviewer saves the v2 candidate and open importer check with three qualified citations. | [Implemented][author-editor]. The local client runs six checks. The indexed log and candidate are included in the saved patch review. | [Implemented][author-cli]. The native disposition saves and reopens the patch review. |
+| 08 · Reopen earlier QA worksheet | [Not applicable][author-admin], project review flow. | [Implemented][run-view]. The worksheet checks two literals against retained passages of the same indexed DOCX publication and opens those passages for inspection. | [Implemented][author-editor]. The earlier worksheet opens both retained passages from the indexed DOCX. | [Not applicable][author-cli], graphical worksheet. |
+| 10 · Hold QA sign-off | [Not applicable][author-admin], project review flow. | [Implemented][run-web]. The reviewer compares the client statement and indexed activity and saves the hold with its open follow-up and citations. | [Implemented][author-editor]. The reviewer saves the hold and reopens the cited note through Local records. | [Implemented][author-cli]. The native disposition saves and reopens the hold. |
 
 [run-web]: ../../packages/admin/src/RunEvidenceReview.tsx
 [run-view]: ../../packages/ui/src/workbench/runReview.ts
 
 The [paired captures](design/ui-review/parity/README.md) show the running Workbench. The [recording follow-up](known-issues.md) covers native qualification of Python unittest and successful pytest counts.
 
-### Workbench web · witnessed case acceptance
+### Witnessed case acceptance in the browser and editor
 
-In board 11, the reviewer opens one run, supplies the independently reviewed build and fixture hashes, selects the indexed fixture and names both output checks. The browser shows the native refusal for a different build or missing run. A qualified case saves through the decision 59 project operation. The saved Decision reopens with its recorded author and availability. Reading its note and linked receipt takes separate actions under decision 21. Decision 60 supplies the declared revision, checked output and assertion outcomes. [Browser review](../../packages/admin/src/CaseReview.tsx) · [Board 11 comparison](design/ui-review/parity/11-qa-reopen-receipt-web.png)
+In board 11, the reviewer opens one run, supplies the independently reviewed build and fixture hashes, selects the indexed fixture and names both output checks. The browser shows the native refusal for a different build or missing run. A qualified case saves through the decision 59 project operation. The saved Decision reopens with its recorded author and availability. Reading its note and linked receipt takes separate actions under decision 21. Decision 60 supplies the declared revision, checked output and assertion outcomes. [Browser review](../../packages/admin/src/CaseReview.tsx) · [Web comparison](design/ui-review/parity/11-qa-reopen-receipt-web.png) · [VS Code comparison](design/ui-review/parity/11-qa-reopen-receipt-vscode.png)
 
 
 ### Workbench web · project tree

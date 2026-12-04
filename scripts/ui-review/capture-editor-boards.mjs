@@ -6,6 +6,7 @@ import path from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import uiHelpers from '../editor-ui.cjs';
 import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJob.mjs';
+import { captureEditorReview, reviewBoards } from './editor-review-journeys.mjs';
 import { projectFixtureLabels } from './projection.mjs';
 
 const [manuscript, payout, fixture, control, session, ...roots] = process.argv.slice(2);
@@ -37,7 +38,7 @@ process.env.AIRK_TEST_UI_EDITOR_CONTROL = await realpath(control);
 const requested = (process.env.AIRK_UI_REVIEW_BOARDS || '01,09').split(',');
 const unpublished = process.env.AIRK_UI_REVIEW_UNPUBLISHED === '1';
 const boardIds = new Set(requested.filter(id => (id === '04') === unpublished));
-const boards = {
+const boards = { ...reviewBoards,
   '01':{name:'01-architect-open-conflict',folder:1,agent:'claude',activity:'Conflict investigation'},
   '04':{name:'04-developer-search-selection',folder:3,agent:'claude',activity:'Developer',role:'Developer',query:'settlement date',
     sources:[['write_payout_row','src/csv.rs','code']]},
@@ -64,7 +65,7 @@ async function run(id) {
   const profile = path.join(batch,'private-'+id);
   await mkdir(path.join(profile,'User'),{recursive:true});
   await writeFile(path.join(profile,'User/settings.json'),JSON.stringify({
-    'airk.runtime.nativeExecution':id==='04', 'update.mode':'none','telemetry.telemetryLevel':'off',
+    'window.dialogStyle':'custom', 'airk.runtime.nativeExecution':id==='04' || id==='07', 'update.mode':'none','telemetry.telemetryLevel':'off',
     'extensions.autoUpdate':false,'extensions.autoCheckUpdates':false,'workbench.startupEditor':'none',
     'workbench.tips.enabled':false,'workbench.activityBar.location':'hidden','workbench.statusBar.visible':false,
     'chat.disableAIFeatures':true,'security.workspace.trust.enabled':true,
@@ -77,6 +78,11 @@ async function run(id) {
   const workspace=path.join(profile,projectName+'.code-workspace');
   await writeFile(workspace,JSON.stringify({folders:order.map(n=>({name:titles[n],path:roots[n]}))}));
   process.env.AIRK_TEST_UI_EDITOR_PROJECT=payoutProject?payout:manuscript;
+  if (reviewBoards[id]) {
+    process.env.AIRK_TEST_UI_EDITOR_RECORDING='1';
+    // The isolated role child uses the registered working root from this existing fixture input.
+    process.env.AIRK_TEST_SCOPE_BROWSER_FOLDER=roots[selected];
+  } else {delete process.env.AIRK_TEST_UI_EDITOR_RECORDING;delete process.env.AIRK_TEST_SCOPE_BROWSER_FOLDER;}
   const args=['--new-window','--user-data-dir',profile,'--extensions-dir',path.join(profile,'extensions'),
     '--shared-data-dir',path.join(profile,'shared'),'--extensionDevelopmentPath='+development,
     '--disable-updates','--disable-telemetry','--disable-gpu','--skip-welcome','--skip-release-notes',
@@ -149,7 +155,42 @@ async function run(id) {
     await input(one('#permissionLevel'),'ask_before_editing','change');
     await until(one('.wk-permissions > summary')+'.textContent.includes("Ask before editing")');
     await click(one('.wk-permissions > summary'));
-    if(id==='01'){
+    async function photograph(recorded) {
+      const file=name+'-vscode';
+      const rect='[...document.querySelectorAll("iframe.webview")].map(el=>el.getBoundingClientRect()).find(r=>r.width>0&&r.height>0)?.toJSON()';
+      const inset=await eventually(async()=>(await ui.workbench(rect))?.value,'editor panel viewport');
+      await host.client.call('Emulation.setDeviceMetricsOverride',{width:width+Math.round(width-inset.width),
+        height:height+Math.round(height-inset.height),deviceScaleFactor:1,mobile:false});
+      const clip=await eventually(async()=>{
+        const r=(await ui.workbench(rect))?.value;
+        return r && Math.round(r.width)===width && Math.round(r.height)===height ? {x:r.x,y:r.y,width,height,scale:1}:undefined;
+      },'reference-size webview');
+      if(id==='09') {
+        const policy=result('export-contract.docx');
+        assert.equal(await read('('+policy+')?.querySelector(".wk-result-title")?.textContent'),'Block 14');
+        assert.ok(await read('document.querySelector(".wb-results")?.parentElement.innerText.includes("Truncated · results are incomplete")'),
+          'The QA search must disclose native truncation');
+        assert.ok(await read('(()=>{const source=document.querySelector(".wk-source"), list=document.querySelector(".wb-results");return !!source && !!list && !!(list.compareDocumentPosition(source)&Node.DOCUMENT_POSITION_FOLLOWING) && list.scrollHeight<=list.clientHeight+1;})()'),
+          'The selected source must follow the results in the page scroll area');
+      }
+      const snap=async dest=>{const shot=await host.client.call('Page.captureScreenshot',{format:'png',clip});await writeFile(dest,Buffer.from(shot.data,'base64'));};
+      await snap(path.join(raw,file+'.png'));
+      const outlines=await read('[...document.querySelectorAll("details")].find(el=>el.querySelector(":scope>summary")?.textContent==="Indexed source outlines")?.querySelector("pre")?.textContent');
+      if(outlines)await writeFile(path.join(raw,file+'-source-outlines.json'),outlines);
+      const labels=[{directory:fixture,label:'fixture'},{directory:path.dirname(control),label:'installation'},
+        {directory:process.env.AIRK_TEST_WB_SCOPE_HOST_IMAGE,label:'vendor-fixture.exe'}];
+      const frame=await ui.document(panel,'document.title');
+      const visible=await frame.client.evaluate(frame.context,'('+projectFixtureLabels.toString()+')('+q(labels)+')');
+      const chrome=await ui.workbench('document.body.innerText');
+      await writeFile(path.join(raw,file+'-public-display.txt'),visible+'\n'+chrome.value);
+      if(recorded){
+        for(const label of ['Context sent','Command started','Agent statement recorded','Command exited']) assert.ok(visible.includes(label),'The recorded editor capture omitted '+label);
+      }
+      await snap(prefix+'.png');
+    }
+    if(reviewBoards[id]) {
+      await captureEditorReview({board,manuscript,payout,fixtureRoot:fixture,read,until,click,input,act,one,many,byText,search,result,ui,eventually,photograph});
+    } else if(id==='01'){
       for(const [term,file] of [['Manuscript DOCX','export-contract.docx'],['Cut scene','src/docx_writer.rs'],['BLUE HARBOR','runs/qa-17.md']]){
         await search(term);await retain(file);
       }
@@ -222,34 +263,7 @@ async function run(id) {
         } else await click(byText('.wk-agent-tabs button','Context'));
       }
     }
-    const file=name+'-vscode';
-    const rect='[...document.querySelectorAll("iframe.webview")].map(el=>el.getBoundingClientRect()).find(r=>r.width>0&&r.height>0)?.toJSON()';
-    const inset=await eventually(async()=>(await ui.workbench(rect))?.value,'editor panel viewport');
-    await host.client.call('Emulation.setDeviceMetricsOverride',{width:width+Math.round(width-inset.width),
-      height:height+Math.round(height-inset.height),deviceScaleFactor:1,mobile:false});
-    const clip=await eventually(async()=>{
-      const r=(await ui.workbench(rect))?.value;
-      return r && Math.round(r.width)===width && Math.round(r.height)===height ? {x:r.x,y:r.y,width,height,scale:1}:undefined;
-    },'reference-size webview');
-    if(id==='09') {
-      const policy=result('export-contract.docx');
-      assert.equal(await read('('+policy+')?.querySelector(".wk-result-title")?.textContent'),'Block 14');
-      assert.ok(await read('document.querySelector(".wb-results")?.parentElement.innerText.includes("Truncated · results are incomplete")'),
-        'The QA search must disclose native truncation');
-      assert.ok(await read('(()=>{const source=document.querySelector(".wk-source"), list=document.querySelector(".wb-results");return !!source && !!list && !!(list.compareDocumentPosition(source)&Node.DOCUMENT_POSITION_FOLLOWING) && list.scrollHeight<=list.clientHeight+1;})()'),
-        'The selected source must follow the results in the page scroll area');
-    }
-    const snap=async dest=>{const shot=await host.client.call('Page.captureScreenshot',{format:'png',clip});await writeFile(dest,Buffer.from(shot.data,'base64'));};
-    await snap(path.join(raw,file+'.png'));
-    const outlines=await read('[...document.querySelectorAll("details")].find(el=>el.querySelector(":scope>summary")?.textContent==="Indexed source outlines")?.querySelector("pre")?.textContent');
-    if(outlines)await writeFile(path.join(raw,file+'-source-outlines.json'),outlines);
-    const labels=[{directory:fixture,label:'fixture'},{directory:path.dirname(control),label:'installation'},
-      {directory:process.env.AIRK_TEST_WB_SCOPE_HOST_IMAGE,label:'vendor-fixture.exe'}];
-    const frame=await ui.document(panel,'document.title');
-    const visible=await frame.client.evaluate(frame.context,'('+projectFixtureLabels.toString()+')('+q(labels)+')');
-    const chrome=await ui.workbench('document.body.innerText');
-    await writeFile(path.join(raw,file+'-public-display.txt'),visible+'\n'+chrome.value);
-    await snap(prefix+'.png');
+    if (!reviewBoards[id]) await photograph(false);
     if(id==='04'){
       await click(byText('.wk-selection button','Index setup · Payments spec'));
       const managed='document.querySelector("#controls h2")?.textContent==="Index Payments spec"';
@@ -262,9 +276,9 @@ async function run(id) {
       await click(byText('[aria-label="Local omission record"] button','Restore removed item'));
       await until('!'+one('.wk-packet')+' && '+many('.wk-context-item')+'.length===3 && '+one('#send')+'.disabled');
     }
-    console.log('Captured '+file);
+    console.log('Captured '+name+'-vscode');
   } catch(error) {
-    const observed=ui ? {receipts:ui.diagnostics(),dispatches:ui.dispatchReceipts()} : undefined;
+    const observed=ui ? {receipts:ui.diagnostics(),dispatches:ui.dispatchReceipts(),visible:await read('document.querySelector(".wk-shell")?.innerText.slice(0,14000)').catch(()=>undefined)} : undefined;
     await writeFile(path.join(raw,id+'-diagnostic.json'),JSON.stringify({step,error:String(error),observed},null,2));
     console.error('Editor role journey stopped at '+step);
     throw error;

@@ -182,6 +182,8 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
                 .args((0..SOURCES.len()).map(|source| &fixture.registrations[slot(source)].root))
                 .env("AIRK_TEST_WB_SCOPE_HOST_IMAGE", &installed.airkctl)
                 .env("AIRK_TEST_UI_EDITOR_OWNER_SOURCE", &client)
+                .env("AIRK_UI_REVIEW_BOARDS", boards)
+                .env("AIRK_UI_REVIEW_CASE", serde_json::to_string(&case)?)
                 .env("AIRK_UI_REVIEW_UNPUBLISHED", if unpublished_payments { "1" } else { "0" })
                 .status()?;
             ensure!(status.success(), "Editor role capture failed with {status}");

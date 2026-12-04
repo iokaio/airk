@@ -65,3 +65,5 @@ For terminal restoration, pass the matching `airkctl` library test executable to
 
 
 For the installed console search journeys, select board 04 in its own capture batch to use the unpublished Payments spec. Boards 05, 06 and 12 can share a steady fixture with all three indexes published. Each board and width receives a separate ConPTY. Board 06 trims the native writer excerpt by UTF-8 offsets, removes the consumer test, prepares the turn and verifies the attachment against the native receipt.
+
+The eight role-review captures use `editor-review-journeys.mjs` and the same `review-board-journeys.mjs` as the browser. Boards 02, 03, 07, 08, 10, 13 and 14 start the isolated client from the editor and require the native recording witnesses. Board 11 opens the independent build and output witness, exercises the mismatched build and accepts only the qualified case. Use the board 11 witness prerequisites above and the complete VS Code `npm run compile` output. The trusted editor dialog confirms each save. Board 07 publishes the fixture's local exporter test log through focused Management before inspecting it. The remaining captures run on a separate stable publication.
