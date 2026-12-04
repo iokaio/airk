@@ -26,3 +26,7 @@ the current native review. When native feedback flags a duplicate risk, the
 editor shows the warning and requires a fresh click before submitting that
 exact review again. Closing the panel ends the owner connection. The native
 per-user record protects the review across panel disposal and reloads.
+
+Conflicts opens the claim comparison and **Compare remedies**. Change reports opens the patch review. Run activity opens the QA hold review. The QA and Writer search screens also open the earlier worksheet, witnessed case and guide wording. Local records opens project dispositions. The rail's **Open Management Impact** action opens the separate administrative view.
+
+The webview sends a closed review intent with context item IDs. The extension reconstructs source locations from its retained indexed evidence and supplies the live Window grant to the native record operation. A trusted confirmation displays the destination, author, note and sources for saves. Accepting a case requires the previously inspected native run and its qualified build, fixture and assertions. Recorded activity uses the native turn's index and session address, and the host checks the turn and grant again after the outline read.

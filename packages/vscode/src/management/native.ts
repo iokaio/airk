@@ -136,7 +136,7 @@ export class ManagementNative implements vscode.Disposable {
     }
 
     async runActivity(session: string, cursor?: string): Promise<NativeObservation> {
-        const request = { name: 'trail_query', arguments: { session, capture: 'outline', response_mode: 'full', ...(cursor ? { cursor } : {}) } };
+        const request = { name: 'trail_query', arguments: { session, capture: 'outline', ...(cursor ? { cursor } : {}) } };
         const screen = 'records';
         const scope = this.deps.host.windowScope;
         const selection = scope.identity();

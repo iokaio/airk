@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, render, type ComponentChildren } from 'preact';
+import { h, render, type ComponentChildren, type JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { workbenchComponents, type Destination, type WorkbenchTab } from '../../../ui/src/workbench/shell';
 import { agentDisplayName, conversationRoots, roleSurfaceComponents, type RoleRoot } from '../../../ui/src/workbench/roleSurface';
+import { EditorReview, reviewTitle, type ReviewView } from './editorReviews';
+import { editorialComponents } from '../../../ui/src/workbench/editorialReview';
+import { contextSentSummary, recordedActivity, useActivityViewport, turnState } from '../../../ui/src/workbench/turnActivity';
+import { reportRoot } from '../../../ui/src/workbench/runReview';
 import { ROLE_GUIDES } from '../../../ui/src/workbench/search';
 import { projectTree } from '../../../ui/src/workbench/projectTree';
 import { CLAIM_ROLES, indexedSourceLabel, roleReviewComponents, selectionCoverage, type ClaimRole, type ClaimSelection } from '../../../ui/src/workbench/roleReview';
@@ -11,6 +15,7 @@ import type { ContextDraft, SearchState } from '../workbench/contracts';
 import '../../../ui/src/workbench/shell.css';
 
 const element = (tag: string, props: Record<string, unknown> | null, ...children: ComponentChildren[]) => h(tag, props, ...children);
+const { ConversationMessage } = editorialComponents<ComponentChildren>(element);
 const { Shell, Card, Source, Agent, badge } = workbenchComponents<ComponentChildren>(element);
 const { Boundaries, Composer, Summary, SearchForm, SearchResult, OmissionRecord, PacketSummary } = roleSurfaceComponents<ComponentChildren>(element);
 const { ContextItems, Claims, Packet, Selection, LocalSearch } = roleReviewComponents<ComponentChildren>(element);
@@ -20,8 +25,7 @@ const leaf = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? pat
 type Send = (message: Record<string, unknown>) => void;
 const commandScreens: Partial<Record<Destination, string>> = {
   Indexes:'indexes', Agents:'agents', Assignments:'agents', 'Policy settings':'agents', Service:'service', 'Jobs and logs':'jobs',
-  Workspaces:'workspace', 'Workbench Help':'help', 'Local model':'scoring', 'Local records':'records', 'Query records':'records',
-  'Run activity':'impact', 'Change reports':'impact',
+  Workspaces:'workspace', 'Workbench Help':'help', 'Local model':'scoring', 'Query records':'records',
 };
 
 // Keep the validated forms connected while a different tab is visible. Their listeners,
@@ -40,15 +44,35 @@ function Controls({ ids }: { ids: string }) {
 }
 
 function asItem(item: ContextDraft): ContextItem {
-  return { key:item.id, title:item.label, evidence:{id:item.nativeId, origin:item.origin, lines:item.lines,
+  return { key:item.id, title:item.label, sourceHash:item.sourceHash, evidence:{id:item.nativeId, origin:item.origin, lines:item.lines,
     original_text:item.originalText, edit:item.edit === 'edited' ? {replace:item.text} : item.edit === 'trimmed'
       ? {trim:{start:item.trimStart!,end:item.trimEnd!}} : 'original', pinned:item.pinned, removed:item.removed} };
+}
+
+function EditorTurnActivity({activity, phase, summary, send}:{
+  activity?:SearchState['turnActivity']; phase:string; summary?:string; send:Send;
+}) {
+  const refresh=(activity?.version ?? 0)+'/'+phase;
+  const block=useActivityViewport({useRef,useLayoutEffect},refresh,activity?.page,activity?.notice);
+  return recordedActivity(element,{ref:block,refresh,page:activity?.page,notice:activity?.notice,sent:summary,
+    controls:<button class="wk-link" onClick={()=>send({type:'turn.activity'})}>Refresh</button>});
 }
 
 function Editor({ state, send }: { state: SearchState; send: Send }) {
   const [destination, navigate] = useState<Destination>('Search');
   const [tab, setTab] = useState<WorkbenchTab>('Conversation');
   const [role, setRole] = useState('');
+  const [review, setReview] = useState<ReviewView>();
+  const [reviewOpen, showReview] = useState(false);
+  const [projectId, selectProject] = useState('');
+  const [reviewOwner, setReviewOwner] = useState('');
+  const [caseActivity, setCaseActivity] = useState<JSX.Element>();
+  const projects=state.reviewProjects ?? [], project=projects.find(row=>row.id===projectId) ?? projects[0];
+  function openReview(view:ReviewView) {
+    setHeaderSearch(false); showPreview(false); setReview(view); showReview(true); setTab('Conversation');
+    navigate(view.page==='records'?'Local records':view.page==='case'?'Change reports':view.page==='run'
+      ? view.flow==='patch'?'Change reports':'Run activity' : view.flow==='wording'&&view.step==='decision'?'Change reports':'Conflicts');
+  }
   const [curating, setCurating] = useState(false);
   useLayoutEffect(()=>{if(state.tree?.binding) send({type:'tree.overview'});},[state.tree?.binding]);
   const [claimRole, setClaimRole] = useState<ClaimRole>('policy');
@@ -64,7 +88,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
   const [headerSearch, setHeaderSearch] = useState(false);
   function search(value: string, fromHeader = false) {
     if (!value.trim()) return;
-    setHeaderSearch(fromHeader && !node); setTerm(value); navigate('Search'); inspectContext(undefined); showPreview(false);
+    showReview(false); setHeaderSearch(fromHeader && !node); setTerm(value); navigate('Search'); inspectContext(undefined); showPreview(false);
     send(node ? {type:'tree.search', id:node, query:value} :
       {type:'search', query:value, ...((fromHeader || searchKind === 'passages') && {kind:'passages'})});
   }
@@ -73,6 +97,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
   useLayoutEffect(() => { showPreview(!!packetId); }, [packetId]);
   const query = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
+    setReviewOwner(''); setCaseActivity(undefined); selectProject('');
     selectNode(undefined); setClaims({}); setStatements({}); inspectContext(undefined); showClaimInspection(false); showPreview(false);
   }, [state.tree?.binding]);
   useLayoutEffect(() => {
@@ -93,13 +118,17 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     return 'screen_context' in origin ? 'From this screen' : state.roots.find(root => root.id === origin.index_id)?.name ?? origin.index_id;
   };
   function go(next: Destination) {
+    if (next==='Change reports') {openReview({page:'run',flow:'patch'});return;}
+    if (next==='Run activity') {openReview({page:'run',flow:'hold'});return;}
+    if (next==='Local records') {openReview({page:'records'});return;}
+    showReview(false);
     const screen = commandScreens[next];
     if (screen) { send({type:'management.open',screen}); return; }
     navigate(next); showPreview(false);
     setHeaderSearch(false);
     if (next === 'Conversation') setTab('Conversation');
   }
-  const tools = <><Controls ids="help openFeedback" /><button onClick={()=>send({type:'tree.refresh'})}>Refresh project tree</button></>;
+  const tools = <><Controls ids="help openFeedback" /><button onClick={()=>send({type:'tree.refresh'})}>Refresh project tree</button><button onClick={()=>send({type:'impact.open'})}>Open Management Impact</button></>;
   const projectNodes=state.tree?.nodes ?? [];
   const roots:RoleRoot[] = projectNodes.flatMap(project=>(project.children ?? []).flatMap(index=>(index.children ?? [])
     .filter(root=>root.kind==='root' && root.path).map(root=>({id:root.id,name:index.children?.length===1 && !index.more?index.label:root.label,path:root.path!}))));
@@ -124,6 +153,13 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
   const hits = state.results.map(row=>({key:row.id,indexId:row.indexId,kind:row.role,relative:row.origin.source_relative_path,label:row.name}));
   const selection = headerSearch && destination === 'Search' && state.initialized && !state.busy && !state.error
     ? selectionCoverage(state.query,state.coverage.map(row=>({...row,state:row.coverage})),hits,hits.find(row=>row.key===source?.id)) : undefined;
+  const activeReview=reviewOpen && !packet && review ? review : undefined;
+  const reviewLabels=activeReview && reviewTitle(activeReview);
+  const reviewControls=role==='Writer' ? <button type="button" class="wk-review-launch" onClick={()=>openReview({page:'editorial',flow:'wording',step:'draft'})}>Review guide wording →</button>
+    : role==='Developer' ? <button type="button" class="wk-review-launch" data-run-open="patch" onClick={()=>openReview({page:'run',flow:'patch'})}>Review exporter patch →</button>
+    : role==='QA' ? <><div class="wk-run-links"><button data-run-open="worksheet" onClick={()=>openReview({page:'run',flow:'worksheet'})}>Reopen earlier worksheet</button>
+      <button data-run-open="hold" onClick={()=>openReview({page:'run',flow:'hold'})}>Review retest activity</button></div>
+      <button class="wk-review-launch" data-case-action="launch" onClick={()=>openReview({page:'case'})}>Review a witnessed case →</button></> : null;
   const task = packet ? Packet(packet.prompt,packet.attachment_utf8,packet.packet_sha256,new TextEncoder().encode(packet.attachment_utf8).length,
     packet.attachment_budget_bytes,Array.isArray((c.preview?.receipt as {included_item_ids?:unknown[]})?.included_item_ids)
       ? (c.preview!.receipt as {included_item_ids:unknown[]}).included_item_ids.length : 0,
@@ -196,6 +232,24 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
   const measured=new TextEncoder();
   const bytes=c.preview?.request ? measured.encode(c.preview.request.attachment_utf8).length.toLocaleString()+' bytes'
     : included.reduce((sum,row)=>sum+measured.encode(evidenceText(row.evidence)).length,0).toLocaleString()+' source bytes';
+  const turn=c.turn, receipt=turn?.receipt, sent=c.submission?.preview;
+  const live=!!turn && !!project && receipt?.read_scope_id===project.binding;
+  const sentAgent=c.submission?.client ? agentDisplayName(c.submission.client.id):agentName;
+  const readyReply=live && turn.phase==='terminal' && turn.terminal_kind==='completed' && !c.transcript?.gap && c.transcript?.text;
+  const report=readyReply && project ? {scope:project.binding,click:turn!.receipt.click_id,text:readyReply,agent:sentAgent,
+    root:reportRoot(project.members,c.submission?.client.workingDirectory)}:undefined;
+  const activity=live && state.turnActivity?.click===receipt?.click_id ? state.turnActivity:undefined;
+  const includedIds=(sent?.receipt as {included_item_ids?:unknown})?.included_item_ids;
+  const summary=live && sent?.request && receipt?.packet_sha256===sent.request.packet_sha256 && receipt.packet_id===sent.request.packet_id
+    && Array.isArray(includedIds) && (turn!.phase==='acknowledged'||turn!.phase==='streaming'||turn!.phase==='waiting_for_approval'||turn!.terminal_kind==='completed')
+    ? contextSentSummary(sent.request.attachment_utf8,includedIds.length):undefined;
+  useLayoutEffect(()=>{if(live) send({type:'turn.activity'});},[project?.binding,receipt?.click_id,turn?.phase,turn?.terminal_kind]);
+  const conversation=live && turn && <section aria-label="Current turn"><h2 class="wk-sr">Current turn</h2><p role="status">{turnState(turn)}</p>
+    {c.transcript?.gap && <p role="status">Some earlier reply output is unavailable.</p>}
+    {tab==='Conversation' && sent?.request && ConversationMessage('user',sent.request.prompt,sentAgent)}
+    {tab==='Conversation' && ConversationMessage('assistant',c.transcript?.text ?? '',sentAgent)}
+    <EditorTurnActivity activity={activity} phase={turn.phase} summary={summary} send={send} />
+    <Controls ids="approvalPanel" /></section>;
   const permission=<details class="wk-permissions"><summary>{level}</summary><Controls ids="permissionSettings askMode" /></details>;
   const instructions=<details><summary>Client, folder and instructions</summary><Controls ids="clientTools instructions" /></details>;
   const contextView=<><h3>Context for the next message</h3><p>{included.length} items added from search · {bytes}</p>{context}
@@ -204,16 +258,25 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     boundaries:Boundaries({permission,access,roots,client:!!client,help:c.helpChat}),
     active:tab, select:next=>{setTab(next);showPreview(false);},curate:<button type="button" class="wk-curate" aria-expanded={curating} onClick={()=>setCurating(!curating)}>Curate messages</button>,
     body:<>{curating && <section><h3>Curate messages</h3><Controls ids="historySummary history" /></section>}
-      {packet?PacketSummary(packet,agentName,client?.billingMode):tab==='Context'?contextView:tab==='Tool activity'?<><h3>Tool activity</h3><p>{c.turn?.phase ?? 'No recorded turn'}</p><Controls ids="approvalPanel" /></>
+      {activeReview?.page==='case' && tab==='Tool activity' && caseActivity ? caseActivity : packet?PacketSummary(packet,agentName,client?.billingMode):tab==='Context'?contextView:conversation?conversation:tab==='Tool activity'?<><h3>Tool activity</h3><p>{c.turn?.phase ?? 'No recorded turn'}</p><Controls ids="approvalPanel" /></>
       :selection?LocalSearch(selection):Summary(agentName,c.skillName||role,c.contextEnabled?included.length+' selected items':'Excluded',c.preview?.request?bytes:'Preview to measure the attachment',!c.turn)}</>,
     composer:Composer({prompt:<Controls ids="prompt feedbackPosting" />,context:<Controls ids="sendContext" />,bytes,
       edit:()=>setTab('Context'),attach:()=>{navigate('Search');requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('.wb-search-input input')?.focus());},
       instructions,folder:<div class="wk-composer-scope"><span>{c.helpChat?'Read only':access.enforced?'Edits go to':'Intended folder'} · <strong title={access.folder}>{writeName||'Choose a folder'}</strong></span>
       <label title="Sub-agents are off for editor turns"><input type="checkbox" disabled/> Allow sub-agents</label></div>,
       permission:level,boundary:client && !c.helpChat && !access.enforced?'This client can write elsewhere.':'',actions:<Controls ids="turnActions"/>}),
-    status:<span>Native CLI permissions · {c.turn?.phase ?? 'Recording starts with Send · No turn recorded'}</span>});
-  return <>{Shell({project:state.tree?.label ?? 'Select a workspace',destination,title:packet?'Review the evidence going to the agent':selection?'Find the definition behind the code':title,
-    subtitle:packet?'Inspect the frozen attachment and its digest before choosing Send.':selection?'The header search runs locally. See which project indexes were searched.':destination==='Conflicts'?'Compare the governing passage, the implementation and the recorded reproduction.':guide?.question ?? 'Find indexed code and documents, inspect a source and choose evidence for the next message.',
+    status:<span>Native CLI permissions · {turn?(turn.recording_address?'Recorded activity':'Recording unavailable')+' · '+turnState(turn): 'Recording starts with Send · No turn recorded'}</span>});
+  const reviewScreen=review && project && <div class="wk-review-work" hidden={!activeReview}>
+    {projects.length>1 && <label>Project <select value={project.id} onChange={event=>{selectProject(event.currentTarget.value);setCaseActivity(undefined);}}>
+      {projects.map(row=><option value={row.id}>{row.name}</option>)}</select></label>}
+    <EditorReview key={project.binding+project.id+review.page+(review.page==='editorial'||review.page==='run'?review.flow:'')} view={review}
+      project={project} items={items} report={report || undefined} send={message=>send({...message})} search={()=>go('Search')}
+      owner={setReviewOwner} activity={setCaseActivity} next={()=>{if(review.page==='editorial')openReview({...review,step:'decision'});}}
+      add={item=>{if(!items.some(row=>row.key===item.key && !row.evidence.removed))return false;setTab('Context');return true;}}
+      update={item=>send({type:'composer.item',id:item.key,action:item.evidence.removed?'remove':'pin'})}/>
+  </div>;
+  return <>{Shell({project:state.tree?.label ?? 'Select a workspace',destination,title:packet?'Review the evidence going to the agent':reviewLabels?reviewLabels.page+(activeReview?.page==='editorial' && activeReview.flow==='architecture' && activeReview.step==='decision' && reviewOwner?' for '+reviewOwner.split(' · ')[0]:''):selection?'Find the definition behind the code':title,
+    subtitle:packet?'Inspect the frozen attachment and its digest before choosing Send.':reviewLabels?reviewLabels.subtitle:selection?'The header search runs locally. See which project indexes were searched.':destination==='Conflicts'?'Compare the governing passage, the implementation and the recorded reproduction.':guide?.question ?? 'Find indexed code and documents, inspect a source and choose evidence for the next message.',
     tree,projectTools:tools,onNavigate:go,switchProject:<button onClick={()=>go('Workspaces')}>Switch project</button>,
     search:<input ref={query} aria-label={node?'Search within selected node':'Global project search'} placeholder={node?'Search within selected node':'Search the project'} onKeyDown={e=>{
       if(e.key==='Enter') search(e.currentTarget.value,true);
@@ -223,7 +286,9 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
         {c.preview.blocked.requiredBytes!==undefined && <p>{c.preview.blocked.requiredBytes} bytes required · {c.preview.blocked.budget??'unknown'} byte budget</p>}
         {!!c.preview.blocked.pinIds.length && <p>Pinned items · {c.preview.blocked.pinIds.join(', ')}</p>}
         {OmissionRecord((c.preview.receipt as {omissions?:unknown})?.omissions,items,rootName,row=>send({type:'composer.item',id:row.key,action:'restore'}))}</div>}{state.tree?.problem && <p role="status">{state.tree.problem}</p>}</>,
-    content:<>{task}{current}</>,conversation:agent,footer:null})}
+    content:<>{reviewScreen}{activeReview ? !project && <p role="status">Choose a project in the current window scope.</p> :
+      <>{task}{!packet && !selection && destination==='Search' && reviewControls}{current}
+      {!packet && destination==='Conflicts' && <button class="wk-review-launch" onClick={()=>openReview({page:'editorial',flow:'architecture',step:'draft'})}>Compare remedies →</button>}</>}</>,conversation:agent,footer:null})}
   </>;
 }
 

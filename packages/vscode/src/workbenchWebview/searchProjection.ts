@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { absoluteRoot, array, fields, passageTitle, projectDocuments, projectPassages, relativePath, rootKey, string,
     type SearchCitation, type SearchIndex, type SourceFolder, type SourceScope } from '../../../ui/src/workbench/search';
+export { appendEvent, emptyTranscript } from '../../../ui/src/workbench/turnTranscript';
+export { turnActivityPage } from '../../../ui/src/workbench/turnActivity';
+export { confirmedDisposition } from '../../../ui/src/workbench/disposition';
 import type { PassageIndex, ReadOutline } from '../workbench/searchProjection';
 import type { SearchLocation, SearchState } from '../workbench/contracts';
 

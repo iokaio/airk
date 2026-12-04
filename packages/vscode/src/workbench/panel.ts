@@ -20,6 +20,9 @@ import {
     receiptAttachmentBytes, initialState, projectScoredCode, projectSearch, withQuery, type WorkbenchNativePort,
 } from './model';
 import { indexedRelativePath, parseWebviewMessage, type ComposerState, type ContextDraft, type IndexedRoot, type MissingRoot, type SearchState, type WebviewMessage } from './contracts';
+import { turnActivityPage } from './searchProjection';
+import { evidencePayload } from './evidenceReads';
+import { ScopedReviewOperations } from './reviewOperations';
 import { freshNonce, workbenchHtml } from './webview';
 
 const MAX_SELECTION = 32;
@@ -66,6 +69,16 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         }),
         changed: () => this.send(),
     });
+    private readonly reviews = new ScopedReviewOperations({
+        current: projectId => {
+            const selection=this.deps.host.windowScope.managementSelection?.();
+            const project=this.tree.reviewProjects().find(row=>row.id===projectId);
+            if (!vscode.workspace.isTrusted || !this.deps.host.trusted() || !selection || !project) return;
+            return {selection,project,items:this.state.composer.items};
+        },
+        confirm: async (title,detail) => await vscode.window.showWarningMessage(title,{modal:true,detail},'Confirm save')==='Confirm save',
+        call: (project,request) => this.deps.session.projectDisposition(project,request),
+    });
     private disposed = false;
     private generation = 0;
     private activeTransport?: AirkctlToolSession;
@@ -75,6 +88,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
 
     private previewGeneration = 0;
     private feedbackGeneration = 0;
+    private activityGeneration = 0;
     private native?: WorkbenchNativePort;
     private readonly listeners: vscode.Disposable[] = [];
 
@@ -141,7 +155,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const current = JSON.stringify(this.deps.host.windowScope.retryScope());
             if (current === scope) return;
             scope = current;
-            this.tree.clear(); this.feedbackGeneration++; this.closeNative();
+            this.tree.clear(); this.reviews.clear(); this.feedbackGeneration++; this.closeNative();
             this.generation++;
             clearTimeout(this.scoringTimer);
             this.cancelRead(); this.cancelPreview(); this.evidenceTools.cancel();
@@ -152,7 +166,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.listeners.push(panel.webview.onDidReceiveMessage(raw => { const message = parseWebviewMessage(raw); if (!message) { this.error('The Workbench request is invalid or exceeds its byte limit.'); return; } void this.receive(message).catch(error => this.error(error instanceof Error ? error.message : String(error))); }),
             panel.onDidDispose(() => {
                 if (this.panel === panel) {
-                    this.tree.clear(); this.panel = undefined; this.generation++; this.feedbackGeneration++; clearTimeout(this.scoringTimer); this.cancelRead(); this.evidenceTools.cancel(); this.closeNative();
+                    this.tree.clear(); this.reviews.clear(); this.panel = undefined; this.generation++; this.feedbackGeneration++; clearTimeout(this.scoringTimer); this.cancelRead(); this.evidenceTools.cancel(); this.closeNative();
                     this.state = { ...initialState(), generation: this.generation, query: this.state.query };
                     for (const listener of this.listeners.splice(0)) listener.dispose();
                 }
@@ -401,6 +415,19 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
 
     private async receive(message: WebviewMessage): Promise<void> {
+        if (message.type==='turn.activity') { await this.readTurnActivity(); return; }
+        if (message.type==='review.call') {
+            const panel=this.panel, scope=this.deps.host.windowScope.identity();
+            if (!panel || !scope) return;
+            const deliver=(value:object)=>{
+                if (this.panel===panel && vscode.workspace.isTrusted && scope===this.deps.host.windowScope.identity()) {
+                    void panel.webview.postMessage({type:'review.result',ticket:message.ticket,scope:message.scope,...value});
+                }
+            };
+            try { deliver({result:await this.reviews.perform(message)}); }
+            catch (error) { deliver({error:error instanceof Error?error.message:'The record request failed.'}); }
+            return;
+        }
         if (message.type === 'tree.overview') { await this.tree.prepareOverview(); return; }
         if (message.type === 'tree.refresh') { this.tree.clear(); this.send(); await this.tree.prepareOverview(); return; }
         if (message.type === 'tree.status') { await this.tree.readStatus(message.id); return; }
@@ -574,7 +601,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         let item = this.state.composer.items.find(value => value.id === id);
         if (!item) {
             const observed = await this.readContextText(result);
-            item = { id, nativeId: randomBytes(16).toString('hex'), label: result.name, origin: result.origin,
+            item = { id, nativeId: randomBytes(16).toString('hex'), label: result.name, origin: result.origin, sourceHash: result.contentHash,
                 lines: { first: result.startLine, last: result.endLine }, originalText: observed.text,
                 text: observed.text, edit: 'original', removed: false, pinned: pin, truncated: observed.truncated || result.truncated, revision: result.origin.publication.token };
         } else {
@@ -674,13 +701,51 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.composer({ clients, permission: next, askBeforeEditing: next.effective === 'ask_before_editing' });
     }
 
+    private async readTurnActivity(): Promise<void> {
+        const turn=this.state.composer.turn, owner=this.deps.host.windowScope, panel=this.panel;
+        const live=owner.managementSelection?.(), address=turn?.recording_address;
+        if (!turn || !live || !panel) return;
+        const click=turn.receipt.click_id, scope=owner.identity(), version=++this.activityGeneration;
+        const current=()=>{
+            const now=this.state.composer.turn;
+            return version===this.activityGeneration && vscode.workspace.isTrusted && this.panel===panel && scope===owner.identity() && !!now
+                && now.receipt.owner_id===turn.receipt.owner_id && now.receipt.conversation_id===turn.receipt.conversation_id
+                && now.receipt.click_id===click && now.receipt.read_scope_id===owner.searchScopeSummary().scopeIdentity
+                && now.recording_address?.session_id===address?.session_id && now.recording_address?.index_id===address?.index_id;
+        };
+        if (!current()) return;
+        if (!address || !live.index_ids.includes(address.index_id)) {
+            this.state={...this.state,turnActivity:{click,version,notice:'Recording is off or unavailable in the current scope.'}};this.send();return;
+        }
+        const session=new AirkctlToolSession(this.deps.session,{window:true,requireWindowScope:live},{
+            windowReadScope:()=>owner.retryScope(),windowReadFailed:code=>owner.refused(code),
+        });
+        try {
+            const response=await session.request('tools/call',{name:'trail_query',arguments:{
+                session:address.session_id,recording_index:address.index_id,capture:'outline'}},30000);
+            const body=evidencePayload(response);
+            if (!body || body.schema!=='airk.workbench.trail-query/1' || record(response).isError) throw Error('The trail read was unavailable.');
+            const page=turnActivityPage(turn,body.result);
+            if (!current()) return;
+            const latest=(await this.nativePort().pendingPermissions?.())?.turn;
+            if (!current()) return;
+            if (!latest || latest.receipt.read_scope_id!==turn.receipt.read_scope_id || latest.receipt.owner_id!==turn.receipt.owner_id
+                || latest.receipt.click_id!==click || latest.receipt.conversation_id!==turn.receipt.conversation_id
+                || latest.recording_address?.index_id!==address.index_id || latest.recording_address?.session_id!==address.session_id) {
+                throw Error('The recorded turn changed during the trail read.');
+            }
+            this.state={...this.state,turnActivity:{click,version,page}};this.send();
+        } catch(error) {
+            if(current()) {this.state={...this.state,turnActivity:{click,version,notice:error instanceof Error?error.message:'Recording unavailable.'}};this.send();}
+        } finally {session.close();}
+    }
     private async refreshPermissions(): Promise<void> {
         clearTimeout(this.permissionTimer);
         const native = this.nativePort(), captured = this.state.composer.turn;
         if (!native.pendingPermissions || !captured) return;
         const result = await native.pendingPermissions();
         if (this.disposed || this.state.composer.turn?.receipt.click_id !== captured.receipt.click_id) return;
-        this.state = { ...this.state, composer: { ...this.state.composer, turn: result.turn, pendingPermissions: result.permissions } };
+        this.state = { ...this.state, composer: { ...this.state.composer, turn: result.turn, transcript:result.transcript, pendingPermissions: result.permissions } };
         this.send();
         clearTimeout(this.permissionTimer);
         if (result.turn.phase !== 'terminal' && result.turn.phase !== 'uncertain' && this.panel) {
@@ -774,7 +839,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 || receipt.intended_write_folder !== (binding ? binding.intended_write_folder : client.workingDirectory) || receipt.packet_id !== preview.request.packet_id
                 || receipt.packet_sha256 !== preview.request.packet_sha256 || receipt.read_scope_id !== preview.request.read_scope_id)
                 throw new Error('The Workbench admission receipt differs from the approved packet/client binding.');
-            this.state = { ...this.state, composer: { ...this.state.composer, sending: false, turn, pendingPermissions: [] } }; this.send();
+            this.state = { ...this.state, composer: { ...this.state.composer, sending: false, turn, transcript:undefined, pendingPermissions: [] } }; this.send();
             if (this.panel && this.nativePort().pendingPermissions) void this.refreshPermissions().catch(error => this.error(error instanceof Error ? error.message : String(error)));
         } catch (error) {
             this.state = { ...this.state, composer: { ...this.state.composer, sending: false, previewError: error instanceof Error ? error.message : String(error), submission } }; this.send();
@@ -865,7 +930,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.state = { ...this.state, busy: false, initialized: true, error: message }; this.send();
     }
     private send(): void {
-        void this.panel?.webview.postMessage({ type: 'state', state: { ...this.state, tree:this.tree.forDisplay(this.state), exportReady: !!this.state.searchRead && !!this.deps.exportEvidence } });
+        void this.panel?.webview.postMessage({ type: 'state', state: { ...this.state, tree:this.tree.forDisplay(this.state), reviewProjects:this.tree.reviewProjects(), exportReady: !!this.state.searchRead && !!this.deps.exportEvidence } });
     }
     private cancelRead(): void { this.activeTransport?.close(); this.activeTransport = undefined; }
     private cancelPreview(): void { this.previewGeneration++; }
@@ -916,7 +981,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         native?.close?.();
         this.native = this.deps.native;
     }
-    dispose(): void { if (this.disposed) return; this.disposed = true; this.tree.clear(); this.generation++; this.feedbackGeneration++; this.cancelRead(); this.evidenceTools.cancel(); this.closeNative(); for (const listener of this.listeners.splice(0)) listener.dispose(); this.panel?.dispose(); this.panel = undefined; }
+    dispose(): void { if (this.disposed) return; this.disposed = true; this.tree.clear(); this.reviews.clear(); this.generation++; this.feedbackGeneration++; this.cancelRead(); this.evidenceTools.cancel(); this.closeNative(); for (const listener of this.listeners.splice(0)) listener.dispose(); this.panel?.dispose(); this.panel = undefined; }
 }
 
 const WORKBENCH2_VIEW_TYPE_CONST = 'airk.workbench2';

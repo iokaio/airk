@@ -93,6 +93,8 @@
     {"kind":"vscode_screen","id":"airk.workbench2","topic":"workbench-start","section":"open-workbench-in-the-editor"},
     {"kind":"vscode_action","id":"help","topic":"workbench-open-help","section":"find-a-guide-before-setup"},
     {"kind":"vscode_action","id":"search","topic":"workbench-search","section":"search-and-open-a-source"},
+    {"kind":"vscode_action","id":"review.call","topic":"workbench-read-record","section":"check-record-access-and-provenance"},
+    {"kind":"vscode_action","id":"turn.activity","topic":"workbench-run-activity","section":"read-and-continue-a-trail"},
     {"kind":"vscode_action","id":"management.open","topic":"workbench-search","section":"search-and-open-a-source"},
     {"kind":"vscode_action","id":"index.setup","topic":"workbench-manage-indexes","section":"manage-the-selected-indexes"},
     {"kind":"vscode_action","id":"tree.manage","topic":"workbench-manage-indexes","section":"manage-the-selected-indexes"},

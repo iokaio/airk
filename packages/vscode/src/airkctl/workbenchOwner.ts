@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { appendEvent, emptyTranscript, type OwnerTranscript } from '../workbench/searchProjection';
 import { randomBytes } from 'node:crypto';
 import type {
     AgentCli, EditMode, PermissionChange, PermissionLevel, PermissionReview, WorkbenchTurnCursor,
@@ -19,8 +20,8 @@ interface PreviewOwner {
     readonly packet: TurnRequest; readonly scope: SelectedScopeObservation; readonly binding: WorkbenchAdmissionBinding;
     readonly adapterId: string; readonly editMode: EditMode; claimed: boolean;
 }
-type PermissionPage = { turn: WorkbenchTurnSnapshot; permissions: PendingPermission[] };
-interface ActiveAttempt { reading?: Promise<PermissionPage>; cursor?: WorkbenchTurnCursor; pending?: Map<string, PendingPermission>; readonly generation: number; turn?: WorkbenchTurnSnapshot; readonly conversationId: string; readonly clickId: string; stopping?: Promise<WorkbenchTurnSnapshot> }
+type PermissionPage = { turn: WorkbenchTurnSnapshot; permissions: PendingPermission[]; transcript:{text:string;gap:boolean} };
+interface ActiveAttempt { transcript?:OwnerTranscript; reading?: Promise<PermissionPage>; cursor?: WorkbenchTurnCursor; pending?: Map<string, PendingPermission>; readonly generation: number; turn?: WorkbenchTurnSnapshot; readonly conversationId: string; readonly clickId: string; stopping?: Promise<WorkbenchTurnSnapshot> }
 export class WorkbenchOwnerError extends Error {
     constructor(readonly code: string, message: string, readonly retryable = false) { super(message); this.name = 'WorkbenchOwnerError'; }
 }
@@ -108,20 +109,23 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
             || reply.turn.receipt.owner_id !== ownerId || reply.turn.receipt.conversation_id !== conversationId
             || reply.turn.receipt.click_id !== clickId) throw invalid('Permission read crossed a turn.');
         const pending = active.pending ??= new Map();
-        if (reply.gap) pending.clear();
+        let transcript=active.transcript ?? emptyTranscript;
+        if (reply.gap) { pending.clear(); transcript={...transcript,gap:true}; }
         let sequence = active.cursor?.sequence ?? 0;
         for (const event of reply.events) {
             if (event.cursor.sequence <= sequence || event.cursor.owner_id !== ownerId || event.cursor.conversation_id !== conversationId || event.cursor.click_id !== clickId) {
                 pending.clear(); throw invalid('Permission event crossed a turn.');
             }
             sequence = event.cursor.sequence;
+            transcript=appendEvent(transcript,event);
             if (event.kind === 'permission_request') pending.set(event.permission_id, event);
             if (event.kind === 'permission_resolved') pending.delete(event.permission_id);
         }
         if (reply.turn.phase === 'terminal' || reply.turn.phase === 'uncertain') pending.clear();
         active.cursor = reply.next_cursor ?? active.cursor;
         active.turn = reply.turn;
-        return { turn: reply.turn, permissions: [...pending.values()] };
+        active.transcript=transcript;
+        return { turn: reply.turn, permissions: [...pending.values()], transcript:{text:transcript.text,gap:transcript.gap} };
     }
 
     async answerPermission(permissionId: string, choiceId: string): Promise<void> {

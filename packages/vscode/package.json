@@ -58,6 +58,8 @@
     "out/workbench/evidenceReads.js",
     "out/workbench/evidenceWebview.js",
     "out/workbench/searchProjection.js",
+    "out/workbench/reviewIntents.js",
+    "out/workbench/reviewOperations.js",
     "out/management/catalog.js",
     "out/management/index.js",
     "out/management/panel.js",

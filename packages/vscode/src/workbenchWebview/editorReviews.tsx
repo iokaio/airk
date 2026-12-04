@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: Apache-2.0
+import { Fragment, h, type ComponentChildren, type JSX } from 'preact';
+import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { ProjectDispositionRequest, ProjectDispositionOutcome } from '../../../contracts-gen/i3';
+import { createCaseReview } from '../../../ui/src/workbench/caseScreen';
+import { browserId, type ContextItem } from '../../../ui/src/workbench/composeDraft';
+import { createProjectDispositions } from '../../../ui/src/workbench/dispositionScreen';
+import { createEditorialReview } from '../../../ui/src/workbench/editorialScreen';
+import { reviewLabels, type ReviewFlow, type ReviewStep } from '../../../ui/src/workbench/editorialReview';
+import { reviewPresentation, type ReviewHost } from '../../../ui/src/workbench/reviewHost';
+import { createRunEvidenceReview } from '../../../ui/src/workbench/runEvidenceScreen';
+import { runLabels, type RunFlow, type TurnReport } from '../../../ui/src/workbench/runReview';
+import type { ReviewIntent, ReviewMessage, ReviewProject } from '../workbench/reviewIntents';
+
+export type ReviewView = {page:'editorial';flow:ReviewFlow;step:ReviewStep} | {page:'run';flow:RunFlow} | {page:'case'} | {page:'records'};
+export function reviewTitle(view: ReviewView) {
+    if (view.page==='editorial') return reviewLabels(view.flow,view.step);
+    if (view.page==='run') return runLabels[view.flow];
+    return view.page==='case' ? {page:'Reopen the receipt and sign off the tested case',subtitle:'Open the witnessed output and record a decision for this build and fixture.'}
+        : {page:'Review project dispositions',subtitle:'Save, reopen and inspect records in the selected project.'};
+}
+
+type Send=(message:ReviewMessage)=>void;
+function intentFor(req:ProjectDispositionRequest['request'],items:readonly ContextItem[]): ReviewIntent {
+    switch(req.action) {
+        case 'save': return {action:req.action,author:req.author,text:req.text,disposition:req.disposition,items:req.evidence.map(item=>item.id)};
+        case 'read_case_run': return {action:req.action,run:req.run_id};
+        case 'reopen': case 'reopen_case': return {action:req.action};
+        case 'read_detail': case 'read_case_detail': return {action:req.action,record:req.record_id};
+        case 'qualify_case': case 'accept_case': {
+            const locator=req.case.fixture;
+            const item=items.find(item=>{
+                const origin=item.evidence.origin;
+                return !item.evidence.removed && 'index_id' in origin && origin.index_id===locator.index_id
+                    && origin.source_root_id===locator.source_root_id && origin.source_relative_path===locator.source_relative_path
+                    && origin.publication.token===locator.publication;
+            });
+            const [first,last]=req.case.assertions;
+            if (!item || !locator.content_sha256 || first?.expect!=='present' || last?.expect!=='absent') throw Error('Select the indexed fixture and both assertions.');
+            const inputs={source:item.evidence.id,build:req.case.build.artifact_sha256,fixture:locator.content_sha256,
+                present:first.literal_sha256,absent:last.literal_sha256};
+            return req.action==='accept_case' ? {action:req.action,run:req.run_id,inputs,author:req.author,text:req.text}
+                : {action:req.action,run:req.run_id,inputs};
+        }
+    }
+}
+
+const element=(tag:string,props:Record<string,unknown>|null,...children:ComponentChildren[])=>h(tag,props,...children);
+function editorReviewHost(project: ReviewProject, items:()=>readonly ContextItem[], send:Send) {
+    const pending=new Map<string,{resolve(value:ProjectDispositionOutcome):void;reject(reason:Error):void}>();
+    const listeners=new Set<()=>void>();
+    const host:ReviewHost<JSX.Element,ReviewProject>={
+        h:element, fragment:(...children)=>h(Fragment,null,...children), component:(view,props)=>h(view,props),
+        hooks:{useState,useRef,useLayoutEffect},workbench:reviewPresentation<JSX.Element>(element),
+        composerIndexes:project=>project.members,
+        projectSelection:(project,indexes)=>({namespace:project.namespace,expected_catalog_revision:project.revision,project_ids:[project.id],index_ids:indexes}),
+        onSessionChange:listener=>{listeners.add(listener);return ()=>listeners.delete(listener);},
+        projectDisposition:(id,request)=>{
+            if (id!==project.id) throw Error('The project changed.');
+            const ticket=browserId(), intent=intentFor(request.request,items());
+            return new Promise((resolve,reject)=>{
+                pending.set(ticket,{resolve,reject});
+                send({type:'review.call',ticket,scope:project.binding,project:id,index:request.index_id,id:request.id,intent});
+            });
+        },
+    };
+    function receive(event:MessageEvent) {
+        const row=event.data;
+        if (row?.type!=='review.result' || row.scope!==project.binding) return;
+        const call=pending.get(row.ticket);
+        if (!call) return;
+        pending.delete(row.ticket);
+        if (typeof row.error==='string') call.reject(Error(row.error)); else call.resolve(row.result);
+    }
+    return {editorial:createEditorialReview(host),run:createRunEvidenceReview(host),case:createCaseReview(host),records:createProjectDispositions(host),
+        listen:()=>{window.addEventListener('message',receive);return ()=>{
+            window.removeEventListener('message',receive);
+            for (const call of pending.values()) call.reject(Error('The review closed.'));
+            pending.clear();
+            for (const listener of listeners) listener();
+            listeners.clear();
+        };}};
+}
+
+export function EditorReview(props:{view:ReviewView; project:ReviewProject; items:ContextItem[]; send:Send; search():void;
+    owner(name:string):void; activity(value:JSX.Element|undefined):void; next():void;
+    add(item:ContextItem):boolean; update(item:ContextItem):void; report?:TurnReport}) {
+    const items=useRef(props.items); items.current=props.items;
+    const views=useMemo(()=>editorReviewHost(props.project,()=>items.current,props.send),[props.project.id,props.project.binding]);
+    useLayoutEffect(views.listen,[views]);
+    const common={project:props.project,items:props.items,search:props.search,add:props.add,update:props.update};
+    if (props.view.page==='editorial') return h(views.editorial,{...common,flow:props.view.flow,step:props.view.step,next:props.next,ownerChanged:props.owner});
+    if (props.view.page==='run') return h(views.run,{...common,flow:props.view.flow,report:props.report});
+    if (props.view.page==='case') return h(views.case,{...common,report:props.activity});
+    return h(views.records,{project:props.project,items:props.items});
+}

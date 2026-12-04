@@ -204,10 +204,13 @@ function sharedAdminStylePlugin() {
 
 const EDITOR_INPUTS = {
     instructions: ['../ui/src/workbench/instructions.ts', '../ui/src/helpMarkdown.ts', '../ui/generated/help-manifest.json'],
-    projection: ['src/workbenchWebview/searchProjection.ts', '../ui/src/workbench/search.ts'],
+    projection: ['src/workbenchWebview/searchProjection.ts', '../ui/src/workbench/search.ts', '../ui/src/workbench/disposition.ts', '../ui/src/workbench/turnTranscript.ts',
+        '../ui/src/workbench/turnActivity.ts', '../ui/src/workbench/roleReview.ts', '../ui/src/workbench/composeDraft.ts'],
     browser: ['src/workbenchWebview/editorShell.tsx', '../ui/src/workbench/shell.ts', '../ui/src/workbench/shell.css',
         '../ui/src/workbench/search.ts', '../ui/src/workbench/roleSurface.ts', '../ui/src/workbench/roleReview.ts',
-        '../ui/src/workbench/composeDraft.ts', '../ui/src/workbench/projectTree.ts', /^node_modules\/preact\//],
+        '../ui/src/workbench/composeDraft.ts', '../ui/src/workbench/projectTree.ts', 'src/workbenchWebview/editorReviews.tsx',
+        ...['reviewHost','disposition','dispositionScreen','caseReview','caseScreen','turnActivity','runReview','runEvidenceScreen','editorialReview','editorialScreen','digestText']
+            .map(name=>'../ui/src/workbench/'+name+'.ts'), /^node_modules\/preact\//],
     host: ['src/workbench/webview.ts'],
 };
 const EDITOR_HOST_MARKERS = ['class ServiceClient','class NativeControlTransport','class NativeSession','class IntentJournal',

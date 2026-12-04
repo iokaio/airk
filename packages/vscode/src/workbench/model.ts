@@ -16,7 +16,7 @@ export interface WorkbenchNativePort {
     clients(): Promise<readonly ComposerClient[]>;
     permission?(agent: AgentCli, draft?: PermissionLevel): Promise<PermissionReview>;
     updatePermission?(review: PermissionReview, change: PermissionChange): Promise<PermissionReview>;
-    pendingPermissions?(): Promise<{turn: WorkbenchTurnSnapshot; permissions: readonly import('./contracts').PendingPermission[]}>;
+    pendingPermissions?(): Promise<{turn: WorkbenchTurnSnapshot; permissions: readonly import('./contracts').PendingPermission[]; transcript?:{text:string;gap:boolean}}>;
     answerPermission?(permissionId: string, choiceId: string): Promise<void>;
     prepare(draft: ComposerDraft, previewedRevision: unknown): Promise<unknown>;
     send(preview: PreviewProjection, client: ComposerClient, askBeforeEditing: boolean, scope: SelectedScopeObservation): Promise<WorkbenchTurnSnapshot>;

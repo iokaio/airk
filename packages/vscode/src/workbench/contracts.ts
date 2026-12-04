@@ -6,6 +6,7 @@ import type {
     WorkbenchFeedbackKind, WorkbenchFeedbackResult, WorkbenchFeedbackReview, WorkbenchTurnSnapshot, WorkbenchEditMode,
 } from '../generated/i2';
 
+import { parseReviewMessage, type ReviewMessage, type ReviewProject } from './reviewIntents';
 import { evidenceRequest, type EvidenceObservation, type EvidenceRequest, type checkEvidenceCitations } from './evidenceReads';
 
 export const WORKBENCH2_VIEW_TYPE = 'airk.workbench2';
@@ -36,6 +37,7 @@ export interface CoverageRow { readonly indexId: string; readonly name: string; 
 export interface ContextDraft {
     readonly id: string;
     readonly nativeId: string;
+    readonly sourceHash?: string;
     readonly label: string;
     readonly origin: EvidenceOrigin;
     readonly lines: { readonly first: number; readonly last: number } | null;
@@ -101,6 +103,7 @@ export interface ComposerState {
     readonly sending: boolean;
     readonly submission?: { readonly preview: PreviewProjection; readonly client: ComposerClient; readonly askBeforeEditing: boolean };
     readonly turn?: WorkbenchTurnSnapshot;
+    readonly transcript?: {text:string;gap:boolean};
 }
 export interface FeedbackState {
     readonly open: boolean;
@@ -124,8 +127,11 @@ export interface TreeState {
     readonly nodes: import('../../../ui/src/workbench/projectTreeTypes').ProjectTreeNode[];
     readonly problem?: string;
 }
+export interface ActivityProjection {rows:{id:string;witness:string;summary:string;gaps:string[];revision?:string}[];notices:string[]}
 export interface SearchState {
+    readonly turnActivity?: {click:string; version:number; page?:ActivityProjection; notice?:string};
     readonly tree?: TreeState;
+    readonly reviewProjects?: readonly ReviewProject[];
     readonly titleReads?: readonly EvidenceObservation[];
     readonly outlineNotes?: readonly string[];
     readonly searchLimitNote?: string;
@@ -164,6 +170,7 @@ export type EvidenceMessage =
     | { readonly type: 'evidence.next' }
     | { readonly type: 'evidence.export'; readonly target: 'evidence' | 'source' };
 export type WebviewMessage =
+    | ReviewMessage
     | EvidenceMessage
     | { readonly type: 'management.open'; readonly screen: ManagementDestination }
     | { readonly type: 'tree.manage'; readonly id: string; readonly screen: 'indexes' | 'jobs' }
@@ -172,6 +179,7 @@ export type WebviewMessage =
     | { readonly type: 'tree.status'; readonly id: string }
     | { readonly type: 'tree.expand'; readonly id: string; readonly more: boolean }
     | { readonly type: 'tree.search'; readonly id: string; readonly query: string }
+    | { readonly type: 'turn.activity' }
     | { readonly type: 'impact.open' }
     | { readonly type: 'ready' }
     | { readonly type: 'help' }
@@ -225,6 +233,7 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
     if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
     const row = value as Record<string, unknown>, keys = Object.keys(row);
     switch (row.type) {
+        case 'review.call': return parseReviewMessage(row);
         case 'management.open':
             return keys.length === 2 && destinations.includes(row.screen as ManagementDestination)
                 ? { type: row.type, screen: row.screen as ManagementDestination } : undefined;
@@ -236,7 +245,7 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
         case 'index.setup':
             return keys.length===2 && typeof row.indexId==='string' && /^idx_[a-f0-9]{32}$/.test(row.indexId)
                 ? {type:row.type,indexId:row.indexId} : undefined;
-        case 'tree.overview': case 'tree.refresh': return keys.length === 1 ? { type: row.type } : undefined;
+        case 'turn.activity': case 'tree.overview': case 'tree.refresh': return keys.length === 1 ? { type: row.type } : undefined;
         case 'tree.expand': case 'tree.search': {
             if (keys.length !== 3 || typeof row.id !== 'string' || !/^[a-f0-9]{32}$/.test(row.id)) return undefined;
             if (row.type === 'tree.expand') return typeof row.more === 'boolean' ? { type: row.type, id: row.id, more: row.more } : undefined;

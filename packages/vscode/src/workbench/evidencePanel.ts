@@ -192,6 +192,28 @@ export class WindowProjectTree {
         return {binding:key,label:this.projects.map(p=>p.label).join(', ') || 'Select a project',nodes:this.projects};
     }
 
+    reviewProjects(): import('./reviewIntents').ReviewProject[] {
+        const tree=this.snapshot(), scope=this.deps.scope();
+        if (!tree || !scope) return [];
+        const grant=scope.window_scope_selection;
+        return this.projects.flatMap(node=>{
+            const project=this.entries.get(node.id);
+            if (!project || !grant.project_ids.includes(project.project)) return [];
+            const members=(node.children ?? []).flatMap(child=>{
+                const entry=this.entries.get(child.id);
+                if (child.kind!=='index' || !entry?.index || !grant.index_ids.includes(entry.index)) return [];
+                const roots=(child.children ?? []).flatMap(root=>{
+                    const source=this.entries.get(root.id);
+                    return source?.root && source.path && source.index===entry.index && source.project===project.project
+                        ? [{id:source.root,path:source.path,missing:false}] : [];
+                });
+                return roots.length ? [{id:entry.index,name:child.label,roots}] : [];
+            });
+            return [{id:project.project,name:node.label,binding:scope.scope_identity,namespace:grant.namespace,
+                revision:grant.expected_catalog_revision,members}];
+        });
+    }
+
     forDisplay(state: SearchState): TreeState | undefined {
         const tree=this.snapshot(), scope=this.deps.scope(), stamp=state.scope?.selection;
         if (!tree || !scope || !stamp || stamp.owner!=='window' || stamp.scope_identity!==scope.scope_identity ||
