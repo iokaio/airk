@@ -64,6 +64,52 @@ fn capture_graphical_role_boards() -> Result<()> {
     Ok(())
 }
 
+fn validate_editor_snapshot(fixture: &Fixture, member: usize, mut command: Command) -> Result<()> {
+    use std::time::{Duration, Instant};
+
+    let exchange = fixture.owner.path().join("snapshot-send");
+    fs::create_dir(&exchange)?;
+    command.env("AIRK_TEST_UI_SNAPSHOT_SYNC", &exchange);
+    let mut process = OwnedProcess::start_with_process_limit(command, 48)?;
+    common::block_on(async {
+        let deadline = Instant::now() + Duration::from_secs(115);
+        let mut poll = tokio::time::interval(Duration::from_millis(40));
+        while !exchange.join("preview-ready").try_exists()? {
+            ensure!(
+                process.child.try_wait()?.is_none(),
+                "Editor exited before previewing"
+            );
+            ensure!(
+                Instant::now() < deadline,
+                "Editor preview deadline exhausted"
+            );
+            poll.tick().await;
+        }
+        let path = Path::new(&fixture.registrations[member].root).join("src/csv.rs");
+        let original = fs::read(&path)?;
+        let mut changed = original.clone();
+        changed.extend_from_slice(b"\n// Published after the reviewed preview.\n");
+        fs::write(&path, changed)?;
+        let indexed = super::management_evidence::publish_job(
+            fixture,
+            member,
+            airk_core::service::JobKind::Index,
+            [0x96; 16],
+        )
+        .await;
+        fs::write(path, original)?;
+        indexed?;
+        fs::write(exchange.join("published"), b"indexed")?;
+        Ok::<_, anyhow::Error>(())
+    })?;
+    let status = process.child.wait()?;
+    ensure!(
+        status.success() && exchange.join("verified").is_file(),
+        "Editor snapshot Send fixture failed with {status}"
+    );
+    Ok(())
+}
+
 fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> {
     // The combined-reads fixture leaves slot 1 unpublished when requested.
     let slot = |source| match (unpublished_payments, source) {
@@ -157,9 +203,16 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
                     } else {
                         info
                     };
-                    let body = member.get("content").filter(|row| row.is_object()).unwrap_or(&member);
-                    ensure!(body.pointer("/read/publication/token").or(body.pointer("/publication/token")).is_some_and(Value::is_string),
-                        "expected the indexed fixture file and its publication");
+                    let body = member
+                        .get("content")
+                        .filter(|row| row.is_object())
+                        .unwrap_or(&member);
+                    ensure!(
+                        body.pointer("/read/publication/token")
+                            .or(body.pointer("/publication/token"))
+                            .is_some_and(Value::is_string),
+                        "expected the indexed fixture file and its publication"
+                    );
                 }
             }
             let status = Command::new("python")
@@ -191,7 +244,8 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
             None
         };
         if std::env::var_os("AIRK_TEST_UI_EDITOR_BOARDS").is_some() {
-            let status = Command::new(&node)
+            let mut command = Command::new(&node);
+            command
                 .creation_flags(0x0800_0000)
                 .current_dir(&repo)
                 .arg("scripts/ui-review/capture-editor-boards.mjs")
@@ -205,9 +259,16 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
                 .env("AIRK_TEST_UI_EDITOR_OWNER_SOURCE", &client)
                 .env("AIRK_UI_REVIEW_BOARDS", boards)
                 .env("AIRK_UI_REVIEW_CASE", serde_json::to_string(&case)?)
-                .env("AIRK_UI_REVIEW_UNPUBLISHED", if unpublished_payments { "1" } else { "0" })
-                .status()?;
-            ensure!(status.success(), "Editor role capture failed with {status}");
+                .env(
+                    "AIRK_UI_REVIEW_UNPUBLISHED",
+                    if unpublished_payments { "1" } else { "0" },
+                );
+            if std::env::var_os("AIRK_TEST_UI_SNAPSHOT_SEND").is_some() && boards == "06" {
+                validate_editor_snapshot(&fixture, slot(3), command)?;
+            } else {
+                let status = command.status()?;
+                ensure!(status.success(), "Editor role capture failed with {status}");
+            }
             return Ok(());
         }
         let mut helpers = Vec::new();
@@ -327,22 +388,32 @@ fn editor_role_session() -> Result<()> {
 #[ignore = "read-only observation for the disposable console index management journey"]
 fn console_management_window() -> Result<()> {
     let control = PathBuf::from(
-        std::env::var_os("AIRK_UI_REVIEW_WINDOW_CONTROL").context("missing disposable console control root")?,
-    ).canonicalize()?;
+        std::env::var_os("AIRK_UI_REVIEW_WINDOW_CONTROL")
+            .context("missing disposable console control root")?,
+    )
+    .canonicalize()?;
     ensure!(
         control.starts_with(std::env::temp_dir().canonicalize()?)
-            && control.ends_with("i4/state") && control.join("service-1.4.sqlite3").is_file(),
+            && control.ends_with("i4/state")
+            && control.join("service-1.4.sqlite3").is_file(),
         "expected disposable I4 under the capture TEMP"
     );
     let reply = common::block_on(airk_cli::service_runtime::request(
-        &control, ControlMethod::AssistanceWindows {},
+        &control,
+        ControlMethod::AssistanceWindows {},
     ))?;
     let ControlResponse::AssistanceWindows { windows } = reply else {
         anyhow::bail!("could not observe private fixture windows");
     };
-    let ids: Vec<_> = windows.iter().filter(|w| w.label == "Workbench terminal")
-        .map(|w| w.window_id).collect();
-    ensure!(ids.len() == 1, "expected exactly one live Workbench terminal");
+    let ids: Vec<_> = windows
+        .iter()
+        .filter(|w| w.label == "Workbench terminal")
+        .map(|w| w.window_id)
+        .collect();
+    ensure!(
+        ids.len() == 1,
+        "expected exactly one live Workbench terminal"
+    );
     println!("console-window {}", ids[0]);
     Ok(())
 }

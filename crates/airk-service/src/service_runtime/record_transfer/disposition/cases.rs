@@ -22,9 +22,10 @@ pub(super) fn run(
     let outcome = match request.request {
         DispositionAction::QualifyCase { run_id, case } => {
             match qualified(repo, owner, context, run_id, &case) {
-                Ok((receipt, _held)) => Outcome::CaseQualified {
+                Ok((receipt, held)) => Outcome::CaseQualified {
                     run_id,
                     case_id: receipt.case_id,
+                    fixture_status: held.fixture_warning(),
                 },
                 Err(refusal) => unavailable(refusal),
             }
@@ -35,7 +36,7 @@ pub(super) fn run(
             author,
             text,
         } => {
-            let (receipt, _held) = match qualified(repo, owner, context, run_id, &case) {
+            let (receipt, held) = match qualified(repo, owner, context, run_id, &case) {
                 Ok(qualified) => qualified,
                 Err(refusal) => return Ok(unavailable(refusal)),
             };
@@ -47,6 +48,7 @@ pub(super) fn run(
                     saved_at_ms: saved.saved_at_ms,
                     retention: saved.retention,
                     evidence,
+                    fixture_status: held.fixture_warning(),
                 },
                 WriteResult::RecordingOff => Outcome::RecordingOff,
             }
@@ -85,15 +87,20 @@ pub(super) fn run(
                 DispositionAction::ReadCaseDetail { .. } => unavailable(CaseRefusal::OutOfScope),
                 _ => {
                     let availability = stored.evidence.and_then(|(run, witness)| {
-                        context.check(run, &witness, &witness.selection()).map(drop)
+                        context.check(run, &witness, &witness.selection())
                     });
+                    let fixture_status = availability
+                        .as_ref()
+                        .ok()
+                        .and_then(|case| case.fixture_warning());
                     Outcome::CaseFound {
                         id: stored.decision.id,
                         recorded_by: decided_by,
                         saved_at_ms: stored.decision.saved_at_ms,
                         retention: stored.decision.retention,
                         evidence_id: stored.evidence_id,
-                        availability: CaseAvailability::from(availability),
+                        availability: CaseAvailability::from(availability.map(drop)),
+                        fixture_status,
                     }
                 }
             }
@@ -127,19 +134,22 @@ fn qualified(
 }
 
 fn detail(context: &Qualification<'_>, run_id: WorkbenchId, witness: CaseWitness) -> Outcome {
-    let availability = context
-        .check(run_id, &witness, &witness.selection())
-        .map(drop);
+    let availability = context.check(run_id, &witness, &witness.selection());
     if matches!(
         availability,
         Err(CaseRefusal::OutOfScope | CaseRefusal::CustodyUnavailable)
     ) {
-        return unavailable(availability.expect_err("detail unavailable"));
+        return unavailable(availability.err().expect("detail unavailable"));
     }
+    let fixture_status = availability
+        .as_ref()
+        .ok()
+        .and_then(|case| case.fixture_warning());
     Outcome::CaseRunDetail {
         run_id,
         receipt: Box::new(witness),
-        availability: CaseAvailability::from(availability),
+        availability: CaseAvailability::from(availability.map(drop)),
+        fixture_status,
     }
 }
 

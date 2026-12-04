@@ -331,6 +331,9 @@ pub enum WorkbenchOwnerOutcome {
         billing: WorkbenchBilling,
     },
     WorkbenchAdmissionHeld {},
+    SnapshotWarning {
+        sources: Vec<crate::workbench_admission::WorkbenchSnapshotWarning>,
+    },
     WorkbenchAdmissionRevoked {},
     Turn {
         turn: Box<WorkbenchTurnSnapshot>,

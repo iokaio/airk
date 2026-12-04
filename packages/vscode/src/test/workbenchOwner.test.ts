@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import type { SelectedScopeObservation, WorkbenchPublicationBinding } from '../generated/i2';
-import { WorkbenchOwnerClient, WorkbenchOwnerError } from '../airkctl/workbenchOwner';
+import { WorkbenchOwnerClient, WorkbenchOwnerError, WorkbenchSnapshotWarningError } from '../airkctl/workbenchOwner';
 import { AirkctlSession, FrameReader } from '../airkctl/session';
 import { draftFor, initialComposer, nativePreview } from '../workbench/model';
 
@@ -153,31 +153,29 @@ test('prepared packets are claimed once and binding changes never reach the nati
     assert.equal(f.children[0].requests.filter(request => 'send' in request).length, 1);
 });
 
-test('a native publication refusal never reaches Send', async t => {
-    const f = factory(request => {
-        if ('workbench_admission_claim' in request) {
-            assert.deepEqual(request.workbench_admission_claim.prepared.preview_binding, previewBinding);
-            assert.equal(request.workbench_admission_claim.prepared.current_binding, undefined);
-            return { status: 'refused', code: 'workbench_publication_changed', retryable: false };
-        }
-        return hostHandler(request);
+for (const status of ['changed', 'could_not_verify'] as const) {
+    test(`a native ${status} warning offers the same preview for Send anyway`, async t => {
+        const sources = scope.index_ids.map(index_id => ({index_id, status}));
+        const f = factory(request => {
+            if ('workbench_admission_claim' in request) {
+                const claim = request.workbench_admission_claim.prepared;
+                assert.deepEqual(claim.preview_binding, previewBinding);
+                assert.equal(claim.current_binding, undefined);
+                if (!claim.send_anyway) return { status: 'snapshot_warning', sources };
+            }
+            return hostHandler(request);
+        });
+        t.after(() => { f.client.close(); f.session.dispose(); });
+        const preview = nativePreview(await f.client.prepare(draft, hex('9')));
+        await assert.rejects(f.client.send(preview, client, false),
+            error => error instanceof WorkbenchSnapshotWarningError && (assert.deepEqual(error.sources, sources), true));
+        assert.equal(f.children[0].requests.filter(request => 'send' in request).length, 0);
+        await f.client.send({...preview, snapshotWarnings: sources}, client, false);
+        const sends = f.children[0].requests.filter(request => 'send' in request);
+        assert.equal(sends.length, 1);
+        assert.deepEqual(sends[0].send.packet, preview.request);
     });
-    t.after(() => { f.client.close(); f.session.dispose(); });
-    const preview = nativePreview(await f.client.prepare(draft, hex('9')));
-    await assert.rejects(f.client.send(preview, client, false),
-        error => error instanceof WorkbenchOwnerError && error.code === 'workbench_publication_changed');
-    assert.equal(f.children[0].requests.filter(request => 'send' in request).length, 0);
-});
-
-test('a retryable publication observation refusal reaches the editor before Send', async t => {
-    const f = factory(request => 'workbench_admission_claim' in request
-        ? { status: 'refused', code: 'workbench_publication_unverified', retryable: true } : hostHandler(request));
-    t.after(() => { f.client.close(); f.session.dispose(); });
-    const preview = nativePreview(await f.client.prepare(draft, hex('9')));
-    await assert.rejects(f.client.send(preview, client, false), error => error instanceof WorkbenchOwnerError
-        && error.code === 'workbench_publication_unverified' && error.retryable && error.message.includes('Try again'));
-    assert.equal(f.children[0].requests.filter(request => 'send' in request).length, 0);
-});
+}
 
 test('editor Help freezes a fresh guide-only draft and sends without child authority', async t => {
     const helpClient = { ...client, editModes: ['read_only' as const] };

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Project-admitted disposition citations. Other records keep their single-index scope.
 use super::*;
+use airk_core::workbench_records::SnapshotStatus;
 
 /// The service checks the current project, source predicate and publication on
 /// the existing live scope. The callback runs inside the record transaction.
@@ -45,7 +46,7 @@ impl DispositionScope<'_> {
                 Ok((*scope).clone())
             }
             Self::Project { check, .. } => {
-                check(source)?;
+                snapshot_status(check(source))?;
                 Ok(RecordScope::new(source.index_id, [source.source_root_id]))
             }
         }
@@ -77,10 +78,18 @@ impl DispositionScope<'_> {
     }
 }
 
+fn snapshot_status(
+    checked: std::result::Result<(), CitationUnavailable>,
+) -> std::result::Result<SnapshotStatus, CitationUnavailable> {
+    checked
+        .map(|()| SnapshotStatus::Current)
+        .or_else(|reason| reason.snapshot_status().ok_or(reason))
+}
+
 /// Unavailable citations expose only the note's opaque reference and a reason.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ProjectCitation {
-    Available(Box<WorkRecord>),
+    Available(Box<WorkRecord>, SnapshotStatus),
     Unavailable {
         id: WorkbenchId,
         reason: CitationUnavailable,
@@ -124,18 +133,19 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
             let locator = reference
                 .locator
                 .context("missing project disposition locator")?;
-            let evidence = match check(&locator) {
+            let evidence = match snapshot_status(check(&locator)) {
                 Err(reason) => ProjectCitation::Unavailable {
                     id: reference.id,
                     reason,
                 },
-                Ok(()) => match lookup(rows::record(&tx, locator.index_id, reference.id)?, now) {
+                Ok(status) => match lookup(rows::record(&tx, locator.index_id, reference.id)?, now)
+                {
                     Lookup::Found(row) => {
                         ensure!(
                             matches!(&row.body,RecordBody::SelectedEvidence { source, .. } if source == &locator),
                             "disposition locator mismatch"
                         );
-                        ProjectCitation::Available(Box::new(row))
+                        ProjectCitation::Available(Box::new(row), status)
                     }
                     Lookup::Expired => ProjectCitation::Unavailable {
                         id: reference.id,

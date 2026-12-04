@@ -34,6 +34,8 @@ pub struct BrowserPrepareTurn {
 pub struct BrowserConfirmTurn {
     pub conversation_id: Incarnation,
     pub click_id: Incarnation,
+    #[serde(default)]
+    pub send_anyway: bool,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]
@@ -132,6 +134,9 @@ pub enum BrowserTurnConfirmation {
     },
     Refused {
         code: &'static str,
+    },
+    SnapshotWarning {
+        sources: Vec<airk_core::workbench_admission::WorkbenchSnapshotWarning>,
     },
     Unknown,
 }

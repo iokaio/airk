@@ -40,8 +40,8 @@ export class ScopedReviewOperations {
             || !context.project.members.some(member=>member.id===origin.index_id && member.roots.some(root=>root.id===origin.source_root_id))) {
             throw Error('The selected citation is no longer in the live project context.');
         }
-        return {id,locator:{index_id:origin.index_id,source_root_id:origin.source_root_id,source_relative_path:origin.source_relative_path,
-            publication:origin.publication.token,lines:item.lines,content_sha256:null}};
+        return {id,excerpt:item.text,locator:{index_id:origin.index_id,source_root_id:origin.source_root_id,source_relative_path:origin.source_relative_path,
+            publication:origin.publication.token,lines:item.lines,content_sha256:item.sourceHash??null}};
     }
 
     private checkedCase(message:ReviewMessage, context:ReviewContext, run:string, inputs:CaseInputs): CaseSelection {

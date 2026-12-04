@@ -203,7 +203,7 @@ async fn retained_helper_connection_is_project_pinned_and_eof_revokes_it() -> Re
         Ok::<_, anyhow::Error>(())
     };
     let (relay, host, page) = tokio::time::timeout(HELPER_FRAME_DEADLINE, async {
-        tokio::join!(drive(service, Weak::new(), &helper, jobs), fake, page)
+        tokio::join!(drive(service, &helper, jobs), fake, page)
     })
     .await?;
     relay?;
@@ -333,11 +333,13 @@ fn browser_required_publication_distinguishes_confirmed_absence_from_an_unverifi
         "publication_vector":{"authority":"55".repeat(32),"observed_from_unix_ms":1,"observed_to_unix_ms":2,
             "members":[{"index_id":index,"state":"unpublished"}]},
         "error":{"code":"member_unavailable","failed_members":[index]}}});
-    assert_eq!(observed_binding(&result, &scope), Err(PUBLICATION_CHANGED));
+    let absent = observed_binding(&result, &scope).unwrap();
+    assert!(absent.snapshot_warnings(&absent).unwrap().is_empty());
     result["structuredContent"]["publication_vector"]["members"][0]["state"] = json!("unobserved");
+    let unobserved = observed_binding(&result, &scope).unwrap();
     assert_eq!(
-        observed_binding(&result, &scope),
-        Err(PUBLICATION_UNVERIFIED)
+        absent.snapshot_warnings(&unobserved).unwrap()[0].status,
+        airk_core::workbench_records::SnapshotStatus::CouldNotVerify
     );
 }
 

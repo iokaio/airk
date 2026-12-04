@@ -63,7 +63,7 @@ impl SearchBinding {
         Ok(())
     }
 
-    pub fn verify(&self, current: &Self) -> Result<(), super::ErrorLine> {
+    pub fn verify_scope(&self, current: &Self) -> Result<(), super::ErrorLine> {
         if self.scope != current.scope
             || self.publications.authority != current.publications.authority
         {
@@ -72,6 +72,11 @@ impl SearchBinding {
                 "The search scope changed. Search again.",
             ));
         }
+        Ok(())
+    }
+
+    pub fn verify(&self, current: &Self) -> Result<(), super::ErrorLine> {
+        self.verify_scope(current)?;
         if self.publications.members != current.publications.members {
             current.require_observed()?;
             self.require_observed()?;

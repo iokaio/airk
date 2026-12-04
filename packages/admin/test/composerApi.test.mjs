@@ -57,16 +57,19 @@ test('Help preview reaches the owner as a fresh guide-only turn, and relays a ty
   assert.deepEqual(prepare.draft.evidence, []);
 });
 
-test('Send returns the typed retryable refusal for a publication it could not verify', async () => {
+test('Send returns the typed snapshot warning before the explicit Send anyway', async () => {
   const calls = [];
-  const code = 'workbench_publication_unverified';
+  const warning = {status:'snapshot_warning', sources:[{index_id:'idx_'+'23'.repeat(16),status:'could_not_verify'}]};
+  const turn = {status:'turn', phase:'admitted', stop_status:'not_started'};
   const api = composerApi(project, async (...args) => {
     calls.push(args);
-    return {kind:'failed', envelope:{error:{code, class:'refused', retryable:true}}};
+    return {kind:'ok', envelope:{result:args[2].send_anyway ? turn : warning}};
   });
   const address = {conversation_id:request.conversation_id,click_id:request.click_id};
-  assert.deepEqual(await api.send(address), {status:'refused',code});
-  assert.deepEqual(calls, [[project, 'workbench.admission.claim', address]]);
+  assert.deepEqual(await api.send(address), warning);
+  assert.deepEqual(await api.send(address, true), turn);
+  assert.deepEqual(calls, [[project, 'workbench.admission.claim', address],
+    [project, 'workbench.admission.claim', {...address, send_anyway:true}]]);
 });
 
 test('the browser API sends a Deny choice to the project exactly once', async () => {

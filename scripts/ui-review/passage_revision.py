@@ -96,9 +96,22 @@ def exercise(client, control, source, rendezvous):
         confirm = confirm_line()
         observe(child, rendezvous, "publication")
         run(confirm, None)
-        await_receipt(lambda rows: any(row.get("code") == "workbench_publication_changed" for row in rows),
-                      "The native Send did not refuse the superseded publication")
-        run("/excerpt 1", "Search before selecting a passage")
+        warning = await_receipt(
+            lambda rows: next((row for row in rows if row.get("status") == "snapshot_warning"), None),
+            "The console did not warn about the changed snapshot",
+        )
+        assert [source["status"] for source in warning["sources"]] == ["changed"]
+        assert not any(row.get("status") == "turn" and row["turn"]["receipt"]["packet_id"] == second["packet_id"]
+                       for row in documents()), "A warning dispatched the snapshot"
+        run(confirm_line(), "Turn settled")
+        sent = await_receipt(
+            lambda rows: next((row["turn"] for row in rows if row.get("status") == "turn"
+                               and row["turn"]["receipt"]["packet_id"] == second["packet_id"]), None),
+            "Send anyway did not admit the frozen snapshot",
+        )
+        assert sent["receipt"]["packet_sha256"] == second["packet_sha256"]
+        assert wire.read_bytes() == second["attachment_utf8"].encode("utf-8")
+        run("/excerpt 1", "Search again")
         run("/evidence add 1", "Search before selecting a passage")
         # A fresh canonical search can reuse only the retained query after invalidation.
         refreshed = run("/search", "Indexed passages")
@@ -110,14 +123,10 @@ def exercise(client, control, source, rendezvous):
         rows = [json.loads(line) for line in lane_path.read_text(encoding="utf-8").splitlines() if line]
         failures = [row["code"] for row in rows if "code" in row and row.get("status") != "recording_gap"]
         expected = ["workbench_publication_changed", "workbench_search_unavailable",
-                    "workbench_search_unavailable", "scoped_read_unavailable",
-                    "workbench_search_unavailable"]
+                    "scoped_read_unavailable", "workbench_search_unavailable"]
         if failures != expected:
             raise ValueError("Unexpected refusal codes " + repr(failures))
-        if any(row.get("status") == "turn" and row["turn"]["receipt"]["packet_id"] == second["packet_id"]
-               for row in rows):
-            raise ValueError("The refused Send admitted a turn")
-        (rendezvous / "scope-refusal.txt").write_text(failures[3], encoding="utf-8")
+        (rendezvous / "scope-refusal.txt").write_text(failures[2], encoding="utf-8")
         key(win32con.VK_F10)
         if child.wait(timeout=10):
             raise RuntimeError("The console failed to close")

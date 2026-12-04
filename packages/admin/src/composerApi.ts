@@ -150,8 +150,9 @@ export function composerApi(project: string, invoke: ComposerCall) {
       check();
       return observed;
     },
-    async send(address: BrowserTurnAddress): Promise<BrowserTurnConfirmation> {
-      const request: BrowserConfirmTurn = { conversation_id: address.conversation_id, click_id: address.click_id };
+    async send(address: BrowserTurnAddress, sendAnyway = false): Promise<BrowserTurnConfirmation> {
+      const request: BrowserConfirmTurn = { conversation_id: address.conversation_id, click_id: address.click_id,
+        ...(sendAnyway ? {send_anyway: true} : {}) };
       const reply = await invoke(project, 'workbench.admission.claim', request);
       if (reply.kind === 'transport' || reply.kind === 'no_session') return { status: 'unknown' };
       if (reply.kind === 'failed') return reply.envelope.error.class === 'unavailable' ? { status: 'unknown' }
@@ -159,6 +160,12 @@ export function composerApi(project: string, invoke: ComposerCall) {
       const result = browserResult(reply);
       const row = fields(result);
       if (row.status === 'unknown' || (row.status === 'refused' && typeof row.code === 'string')
+          || (row.status === 'snapshot_warning' && Array.isArray(row.sources) && row.sources.length > 0
+              && row.sources.every(source => {
+                const warning = fields(source);
+                return /^idx_[0-9a-f]{32}$/.test(string(warning.index_id))
+                  && (warning.status === 'changed' || warning.status === 'could_not_verify');
+              }))
           || (row.status === 'turn' && phases.some(phase => phase === row.phase) && stops.some(stop => stop === row.stop_status))) {
         return result as BrowserTurnConfirmation;
       }

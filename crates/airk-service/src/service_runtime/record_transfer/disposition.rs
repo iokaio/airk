@@ -254,17 +254,33 @@ fn run(
             };
             let evidence = evidence
                 .into_iter()
-                .map(|item| RecordDraft {
-                    id: item.id,
-                    index_id: item.locator.index_id,
-                    body: RecordBody::SelectedEvidence {
-                        source: item.locator,
-                        excerpt: None,
-                        excerpt_state: ExcerptState::LocationOnly,
-                        witnesses: Vec::new(),
-                    },
+                .map(|item| {
+                    if let Some(text) = &item.excerpt {
+                        anyhow::ensure!(
+                            airk_core::workbench_packet::detect_secret_source(
+                                &item.locator.source_relative_path,
+                                text
+                            )
+                            .is_none(),
+                            "disposition evidence contains sensitive material"
+                        );
+                    }
+                    Ok(RecordDraft {
+                        id: item.id,
+                        index_id: item.locator.index_id,
+                        body: RecordBody::SelectedEvidence {
+                            source: item.locator,
+                            excerpt_state: if item.excerpt.is_some() {
+                                ExcerptState::EditedExcerpt
+                            } else {
+                                ExcerptState::LocationOnly
+                            },
+                            excerpt: item.excerpt,
+                            witnesses: Vec::new(),
+                        },
+                    })
                 })
-                .collect();
+                .collect::<Result<_>>()?;
             Ok(
                 match repo.save_disposition(
                     DispositionScope::Project {
@@ -314,7 +330,7 @@ fn run(
             let mut citations = Vec::with_capacity(opened.citations.len());
             for item in opened.citations {
                 match item {
-                    ProjectCitation::Available(row) => {
+                    ProjectCitation::Available(row, snapshot_status) => {
                         let RecordBody::SelectedEvidence {
                             source,
                             excerpt_state,
@@ -330,11 +346,13 @@ fn run(
                                 locator: source,
                                 excerpt_state,
                                 excerpt,
+                                snapshot_status,
                             });
                         }
                         citations.push(DispositionCitation::Available {
                             id: row.id,
                             locator: source,
+                            snapshot_status,
                         });
                     }
                     ProjectCitation::Unavailable { id, reason } => {

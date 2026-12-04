@@ -170,7 +170,7 @@ const WORKBENCH_REPLIES: Readonly<Record<string, readonly string[]>> = {
     project_disposition: ['project_disposition'],
     review_skills: ['skills_reviewed'], change_skill: ['skills_reviewed'],
     review_permission: ['permission_reviewed'], update_permission: ['permission_reviewed'],
-    prepare_turn: ['turn_prepared'], workbench_admission_claim: ['workbench_admission_held', 'workbench_admission_revoked'],
+    prepare_turn: ['turn_prepared'], workbench_admission_claim: ['workbench_admission_held', 'workbench_admission_revoked', 'snapshot_warning'],
     send: ['turn'], read: ['turn_read'], stop: ['turn', 'child'],
     decide_permission: ['permission_relayed'], close_owner: ['owner_closed'],
     feedback_form: ['feedback_form'], feedback_prepare: ['feedback_prepared'],

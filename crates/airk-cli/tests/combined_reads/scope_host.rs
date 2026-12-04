@@ -498,9 +498,9 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
     );
     std::fs::write(&path, original)?;
     published?;
-    let (status, refused) = confirmed?;
-    assert!(status >= 400, "{refused}");
-    assert_eq!(refused["error"]["code"], "workbench_publication_changed");
+    let (status, confirmed) = confirmed?;
+    assert_eq!(status, 200, "{confirmed}");
+    assert_eq!(confirmed["result"]["status"], "turn");
 
     let after = workbench_session(&mut editor, "airk_list_files", &arguments)?;
     assert_eq!(after["selection"], before["selection"]);
@@ -524,30 +524,74 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
         }
     }
 
-    let click = &browser_preview["click_id"];
-    let (status, refused) = browser
-        .call(
-            "workbench.admission.claim",
-            json!({"conversation_id":id(42),"click_id":before_claim["click_id"]}),
-        )
+    let change = json!([{"index_id":indexes[1],"status":"changed"}]);
+    let waiting = json!({"conversation_id":id(42),"click_id":before_claim["click_id"]});
+    let warning = browser
+        .ok("workbench.admission.claim", waiting.clone())
         .await?;
-    assert!(status >= 400, "{refused}");
-    assert_eq!(refused["error"]["code"], "workbench_publication_changed");
-    let (_, missing) = browser.call("workbench.turn.read", json!({
-        "owner_generation":browser_preview["owner_generation"],"conversation_id":id(38),"click_id":click,
-    })).await?;
+    assert_eq!(
+        warning,
+        json!({"status":"snapshot_warning","sources":change})
+    );
+    let browser_address = json!({"owner_generation":before_claim["owner_generation"],
+        "conversation_id":id(42),"click_id":before_claim["click_id"]});
+    let (_, missing) = browser
+        .call("workbench.turn.read", browser_address.clone())
+        .await?;
     assert_eq!(missing["error"]["code"], "workbench_turn_not_found");
+    let mut proceed = waiting;
+    proceed["send_anyway"] = json!(true);
+    assert_eq!(
+        browser.ok("workbench.admission.claim", proceed).await?["status"],
+        "turn"
+    );
+    let sent = browser
+        .ok("workbench.turn.read", browser_address.clone())
+        .await?;
+    let attachment = before_claim["outcome"]["attachment_utf8"]
+        .as_str()
+        .context("frozen snapshot")?;
+    assert_eq!(
+        sent["turn"]["receipt"]["packet_id"],
+        before_claim["outcome"]["receipt"]["packet_id"]
+    );
+    assert_eq!(
+        sent["turn"]["receipt"]["packet_sha256"],
+        format!("{:x}", Sha256::digest(attachment.as_bytes()))
+    );
+    browser.ok("workbench.turn.stop", browser_address).await?;
 
-    let early = editor.call(editor_claim(&editor_early, &scope, id(43), id(44)))?;
-    assert_eq!(early["code"], "workbench_publication_changed");
+    let early_claim = editor_claim(&editor_early, &scope, id(43), id(44));
+    let early = editor.call(early_claim.clone())?;
+    assert_eq!(early, json!({"status":"snapshot_warning","sources":change}));
+    assert_eq!(
+        editor.call(json!({"read":{"conversation_id":id(43),"click_id":id(44)}}))?["code"],
+        "workbench_turn_not_found"
+    );
+    let mut proceed = early_claim;
+    proceed["workbench_admission_claim"]["prepared"]["send_anyway"] = json!(true);
+    assert_eq!(editor.call(proceed)?["status"], "workbench_admission_held");
+    let early_packet = &editor_early["result"]["outcome"]["request"];
+    let sent = editor.call(editor_send(early_packet, id(43), id(44)))?;
+    assert_eq!(sent["status"], "turn");
+    assert_eq!(
+        sent["turn"]["receipt"]["packet_id"],
+        early_packet["packet_id"]
+    );
+    assert_eq!(
+        sent["turn"]["receipt"]["packet_sha256"],
+        early_packet["packet_sha256"]
+    );
     let late = editor.call(editor_send(
         &editor_late["result"]["outcome"]["request"],
         id(39),
         id(40),
     ))?;
-    assert_eq!(late["code"], "workbench_publication_changed");
-    let unknown = editor.call(json!({"read":{"conversation_id":id(39),"click_id":id(40)}}))?;
-    assert_eq!(unknown["code"], "workbench_turn_not_found");
+    assert_eq!(late["status"], "turn", "{late}");
+    assert_eq!(
+        late["turn"]["receipt"]["packet_id"],
+        editor_late["result"]["outcome"]["request"]["packet_id"]
+    );
     editor.call(json!({"close_owner":{}}))?;
     f.assert_sources_unchanged()
 }

@@ -146,24 +146,24 @@ defines output custody and retention.
 
 The resident record owner runs the same qualification for preview and save
 against an independently selected case declaration and one exact run ID.
-The preview is explanatory. On save, the service repeats scope, publication,
-identity and output checks with the Decision write under the same admitted
-selection. Compare the requested build, indexed fixture, format and required
-assertion specifications to the receipt. Check the original native envelope
-and its framed digest, recompute case and check IDs, verify the current
-indexed fixture bytes and original private output bytes, and require every
-required assertion to have passed. One exact local persisted witness is
+The preview is explanatory. On save, the service repeats scope, witnessed
+identity and output checks under the same admitted selection. Compare the
+requested build, fixture, format and assertions to the receipt. Verify the
+original envelope and framed digest, case and check IDs, and original private
+output bytes. Require every required assertion to have passed. Under
+decision 69, observe the current fixture separately and report `changed`
+or `could_not_verify` when applicable. One exact local persisted witness is
 required. No lookup falls back to a recent run, matching file name or
 assertion from another execution.
 
 | Unavailable reason | Meaning |
 | --- | --- |
 | `out_of_scope` | The granted window/project/index or path predicates do not cover the receipt and its build and fixture. Refuse before disclosing evidence. |
-| `stale` | The grant, request selection, catalog or expected publication is stale, or the receipt's original publication cannot be verified after checking the live fixture for changes. A fresh request is required. |
+| `stale` | The grant, request selection or catalog is stale, or the requested fixture publication differs from the witnessed publication. |
 | `custody_unavailable` | The platform or selected native file/process checks cannot prove custody before launch. |
 | `no_witnessed_run` | No exact locally witnessed row is available, including missing, expired, retired, incomplete or recording-off runs. A launch or exit receipt by itself does not count. |
-| `build_mismatch` | The reviewed build identity or reopened build bytes disagree with the witnessed executable identity. |
-| `fixture_changed` | The selected fixture location disagrees or the admitted file is missing or has different current bytes. A changed fixture with a superseding publication reports this reason once the request itself has a live selection. |
+| `build_mismatch` | The requested build differs from the witnessed executable identity or the producer detected a build mismatch. |
+| `fixture_changed` | The requested fixture differs from the witnessed fixture or the producer detected changed fixture identity or bytes. |
 | `format_mismatch` | The requested target format differs from the witnessed format. |
 | `assertions_mismatch` | The required assertion specifications differ from the witnessed checks. |
 | `output_not_from_run` | The output is missing, its native locator or bytes disagree, or the asserted association fails integrity checks. |
@@ -172,9 +172,8 @@ assertion from another execution.
 Admit the live scope and request identity first. After resolving the exact
 row, check the build, fixture, fixture publication, format, requirements,
 output and outcomes in that order. Reopen checks the same frozen association
-against a newly admitted live scope. A changed fixture leaves the original
-Decision visible with an unavailable evidence reason. It does not extend,
-rewrite or silently redirect that Decision.
+against a newly admitted live scope. A later fixture change leaves the
+original Decision and receipt visible with a freshness warning.
 
 The [service contract](../../../airk-service/src/workbench_records/CONTRACT.md#project-case-acceptance-decisions-59-and-60)
 defines linking and the transport envelope. The person may accept only the

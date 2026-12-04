@@ -354,19 +354,22 @@ After the person confirms the displayed binding and preview, send
 reads the current vector through the live W4 grant. The browser service
 reads through the admitted project selection. The private host requires the
 exact retained preview binding and compares it with the fresh observation.
-Scope, authority, index IDs and every member publication must match.
-While holding the claim, the native relay repeats the observation after
-recording authorization. It compares the same binding immediately before
-the Send write to the private agent host. A publication change before that
-handoff revokes the claim. Once the relay hands off the frozen bytes, later
-publications belong to the next preview. Observation interval timestamps
-may advance. A missing or changed binding
-refuses with `workbench_publication_changed` before staging a claim. If any selected
-member is unobserved, preparation, admission and the final handoff refuse with
-retryable `workbench_publication_unverified`. The user may retry with a fresh preview. The
-native window broker can supply its retained preview for clients that omit
-the additive echo field. An absent or superseded packet ID yields
+Scope, selection authority and index identities must match. A scope change
+returns `workbench_scope_changed`. A substituted binding or packet returns
 `workbench_packet_binding_mismatch`.
+
+Decision 69 compares the member publications at confirmation. When changed
+or unobserved members exist, the host returns `snapshot_warning` with
+the affected index IDs and their `changed` or `could_not_verify` status.
+The preview remains ready and admission has not reserved the click. The
+person can confirm the same preview with `send_anyway` or prepare a fresh
+preview. The native window broker supplies its retained preview when the
+console submits a confirmation without an echo. Observation timestamps
+describe the read interval.
+
+The relay checks selection authority through the final handoff.
+Publication observations describe the confirmation point. A later publication
+during recording authorization or relay leaves the reviewed snapshot intact.
 
 On success the host builds the private 1C claim from the retained packet and
 route, reserves the click and consumes the preview. The claim expires at the

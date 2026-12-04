@@ -2,7 +2,7 @@
 import type { CaseSelection, DispositionAction, ProjectDispositionOutcome } from '../../../contracts-gen/i3';
 import { caseReason, reviewedCase, validSha, type ReviewedInputs } from './caseReview';
 import { browserId, type ContextItem } from './composeDraft';
-import { dispositionMessage, recordId } from './disposition';
+import { dispositionMessage, recordId, snapshotNotice } from './disposition';
 import { indexedSourceLabel } from './roleReview';
 import type { ReviewHost, SaveAttempt } from './reviewHost';
 type Run = Extract<ProjectDispositionOutcome, {
@@ -136,6 +136,7 @@ export function createCaseReview<N, Project extends {
                     return;
                 if (result.status === 'case_qualified' && result.case_id === receipt.receipt.case_id) {
                     setQualified({ selection, inputs });
+                    setMessage(snapshotNotice(result.fixture_status) ?? '');
                     setEditing(false);
                 }
                 else
@@ -156,7 +157,7 @@ export function createCaseReview<N, Project extends {
                     return;
                 if (result.status === 'case_accepted' && result.case_id === receipt.receipt.case_id) {
                     setRecord(result.id);
-                    setMessage('Case accepted · Decision ' + result.id);
+                    setMessage(['Case accepted · Decision ' + result.id, snapshotNotice(result.fixture_status)].filter(Boolean).join(' · '));
                 }
                 else {
                     setQualified(undefined);
@@ -238,6 +239,7 @@ export function createCaseReview<N, Project extends {
                         "Recorded by ",
                         summary.recorded_by),
                     h("p", null, summary.availability.status === 'qualified' ? 'Qualified receipt' : caseReason[summary.availability.reason]),
+                    snapshotNotice(summary.fixture_status) && h("p", { role: "status" }, snapshotNotice(summary.fixture_status)),
                     h("button", { disabled: busy, onClick: () => showDetail(summary.id) }, "Show saved note"),
                     h("button", { disabled: busy, onClick: () => showDetail(summary.evidence_id) }, "Open linked receipt"),
                     (savedNote !== undefined || receipt) && h("button", { onClick: () => { invalidate(); setSavedNote(undefined); setReceipt(undefined); } }, "Hide detail"),
@@ -258,7 +260,8 @@ export function createCaseReview<N, Project extends {
                             witness.build.declared_revision && fragment(" \u00B7 Declared revision ",
                                 witness.build.declared_revision)),
                         !summary && !!note && h("p", null, note)),
-                    receipt?.availability.status === 'unavailable' && h("p", { role: "status" }, caseReason[receipt.availability.reason])),
+                    receipt?.availability.status === 'unavailable' && h("p", { role: "status" }, caseReason[receipt.availability.reason]),
+                    snapshotNotice(receipt?.fixture_status) && h("p", { role: "status" }, snapshotNotice(receipt?.fixture_status))),
                 !summary && h("div", { class: "wk-review-controls" },
                     h("button", { type: "button", class: "wk-primary", "data-case-action": "accept", disabled: busy || !qualified || !fixture || !author.trim() || !note.trim(), onClick: accept }, "Accept this case"),
                     qualified && h("span", { class: "wk-badge wk-review-status" }, "Both observations recorded")),

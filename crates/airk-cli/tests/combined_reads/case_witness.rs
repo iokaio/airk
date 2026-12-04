@@ -290,23 +290,31 @@ async fn journey(f: &Fixture, client: &Path, pointer: &Path, build: &Path) -> Re
         browser(reopen.clone()).await?["availability"]["reason"],
         "output_not_from_run"
     );
-    fs::write(&fixture_path, b"fixture changed after case acceptance")?;
-    let original_build = fs::read(build)?;
-    fs::write(build, b"build changed after case acceptance")?;
-    let changed = browser(reopen.clone()).await?;
-    assert_eq!(
-        changed["availability"]["reason"], "build_mismatch",
-        "{changed}"
-    );
-    fs::write(build, original_build)?;
-    let changed = browser(reopen.clone()).await?;
-    assert_eq!(
-        changed["availability"]["reason"], "fixture_changed",
-        "{changed}"
-    );
-    assert_eq!(changed["recorded_by"], "Local QA");
-    fs::write(fixture_path, fixture_bytes)?;
     fs::write(&output, original_output)?;
+    fs::write(&fixture_path, b"fixture changed after case acceptance")?;
+    let changed = browser(reopen.clone()).await?;
+    assert_eq!(changed["availability"]["status"], "qualified");
+    assert_eq!(changed["fixture_status"], "changed", "{changed}");
+    assert_eq!(changed["recorded_by"], "Local QA");
+    let retained = browser(linked_detail.clone()).await?;
+    assert_eq!(retained["receipt"], detailed["receipt"]);
+    assert_eq!(retained["fixture_status"], "changed");
+
+    let mut accept_changed = request(json!({
+        "action":"accept_case","run_id":run_id,"case":case,
+        "author":"Local QA","text":"Accept the exact witnessed fixture."
+    }));
+    accept_changed["id"] = json!(Incarnation::from_bytes([98; 16]));
+    let accepted = browser(accept_changed.clone()).await?;
+    assert_eq!(accepted["status"], "case_accepted", "{accepted}");
+    assert_eq!(accepted["fixture_status"], "changed");
+    assert_eq!(accepted["case_id"], detailed["receipt"]["case_id"]);
+    assert_eq!(native_result(f, project, &accept_changed)?, accepted);
+    assert_eq!(
+        editor.call(json!({"project_disposition":{"project":project,"request":accept_changed}}))?["result"],
+        accepted
+    );
+    fs::write(fixture_path, fixture_bytes)?;
 
     let database_path = f.control.join("workbench-records/records.sqlite3");
     airk_ipc::endpoint::require_owner_private(&database_path)?;

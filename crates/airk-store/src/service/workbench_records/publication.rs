@@ -119,7 +119,7 @@ impl DispositionPublication {
                     || range.last as usize > file.indexed_lines
             })
         {
-            return Err(CitationUnavailable::StalePublication);
+            return Err(CitationUnavailable::InvalidSnapshot);
         }
         Ok(())
     }

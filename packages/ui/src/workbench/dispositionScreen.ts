@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Disposition, ProjectDispositionOutcome, ProjectDispositionRequest } from '../../../contracts-gen/i3';
 import type { ContextItem } from './composeDraft';
-import { dispositionEvidence, dispositionLabels, dispositionMessage, recordId } from './disposition';
+import { dispositionEvidence, dispositionLabels, dispositionMessage, recordId, snapshotNotice } from './disposition';
 import { saveProjectReview, type ReviewHost } from './reviewHost';
 type Summary = Extract<ProjectDispositionOutcome, {
     status: 'found';
@@ -22,10 +22,12 @@ export function createProjectDispositions<N, Project extends {
         const generation = useRef(0);
         const [visible, setVisible] = useState(false);
         const [text, setText] = useState('');
+        const [notice, setNotice] = useState<string>();
         function collapse() {
             generation.current++;
             setVisible(false);
             setText('');
+            setNotice(undefined);
         }
         useLayoutEffect(() => {
             window.addEventListener('pagehide', collapse);
@@ -48,8 +50,10 @@ export function createProjectDispositions<N, Project extends {
                     return;
                 if (detail.status === 'note_detail')
                     setText(detail.text);
-                else if (detail.status === 'evidence_detail')
+                else if (detail.status === 'evidence_detail') {
                     setText(detail.excerpt ?? 'Only the source location was recorded.');
+                    setNotice(snapshotNotice(detail.snapshot_status));
+                }
                 else
                     setText('The saved detail is unavailable.');
             }
@@ -63,7 +67,8 @@ export function createProjectDispositions<N, Project extends {
                 h("input", { type: "checkbox", checked: visible, onChange: event => void toggle(event.currentTarget.checked) }),
                 " ",
                 label),
-            visible && h("p", null, text));
+            visible && h("p", null, text),
+            visible && notice && h("span", { role: "status" }, notice));
     }
     function ProjectDispositions({ project, items }: {
         project: Project;
@@ -180,6 +185,7 @@ export function createProjectDispositions<N, Project extends {
                     ? fragment(citation.locator.source_relative_path,
                         " \u00B7 ",
                         citation.locator.publication,
+                        snapshotNotice(citation.snapshot_status) && h("span", { role: "status" }, snapshotNotice(citation.snapshot_status)),
                         component(CitationDetail, { id: citation.id, label: "Show citation details", read: read }))
                     : fragment("Unavailable citation \u00B7 ",
                         citation.reason.replaceAll('_', ' ')))))),

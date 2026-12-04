@@ -7,6 +7,7 @@ import { EditorReview, reviewTitle, type ReviewView } from './editorReviews';
 import { editorialComponents } from '../../../ui/src/workbench/editorialReview';
 import { contextSentSummary, recordedActivity, useActivityViewport, turnState } from '../../../ui/src/workbench/turnActivity';
 import { reportRoot } from '../../../ui/src/workbench/runReview';
+import { snapshotWarningText } from '../../../ui/src/workbench/disposition';
 import { ROLE_GUIDES } from '../../../ui/src/workbench/search';
 import { projectTree } from '../../../ui/src/workbench/projectTree';
 import { CLAIM_ROLES, indexedSourceLabel, roleReviewComponents, selectionCoverage, type ClaimRole, type ClaimSelection } from '../../../ui/src/workbench/roleReview';
@@ -282,6 +283,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
       if(e.key==='Enter') search(e.currentTarget.value,true);
     }}/>,notice:<><Controls ids="notice feedback" />
       {c.previewError && <p role="alert">{c.previewError}</p>}
+      {!!c.preview?.snapshotWarnings?.length && <p role="status">{snapshotWarningText(c.preview.snapshotWarnings)}</p>}
       {c.preview?.blocked && <div role="alert">Send blocked · {c.preview.blocked.reason.replaceAll('_',' ')}
         {c.preview.blocked.requiredBytes!==undefined && <p>{c.preview.blocked.requiredBytes} bytes required · {c.preview.blocked.budget??'unknown'} byte budget</p>}
         {!!c.preview.blocked.pinIds.length && <p>Pinned items · {c.preview.blocked.pinIds.join(', ')}</p>}

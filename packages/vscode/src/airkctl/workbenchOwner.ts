@@ -6,7 +6,7 @@ import type {
     AgentCli, EditMode, PermissionChange, PermissionLevel, PermissionReview, WorkbenchTurnCursor,
     TurnRequest, WorkbenchAdmissionBinding, WorkbenchClientCapability, WorkbenchPublicationBinding,
     WorkbenchFeedbackDraft, WorkbenchFeedbackForm, WorkbenchFeedbackResult, WorkbenchFeedbackReview,
-    WorkbenchOwnerOutcome, WorkbenchOwnerRequest, WorkbenchTurnSnapshot,
+    WorkbenchOwnerOutcome, WorkbenchOwnerRequest, WorkbenchSnapshotWarning, WorkbenchTurnSnapshot,
 } from '../generated/i2';
 import { composerEditMode, type WorkbenchNativePort, type ComposerDraft } from '../workbench/model';
 import type { ComposerClient, PendingPermission, PreviewProjection } from '../workbench/contracts';
@@ -27,6 +27,12 @@ export class WorkbenchOwnerError extends Error {
     constructor(readonly code: string, message: string, readonly retryable = false) { super(message); this.name = 'WorkbenchOwnerError'; }
 }
 
+export class WorkbenchSnapshotWarningError extends Error {
+    constructor(readonly sources: readonly WorkbenchSnapshotWarning[]) {
+        super('The frozen preview has a source warning.');
+    }
+}
+
 function refusalMessage(code: string): string {
     switch (code) {
         case 'workbench_client_not_signed_in': return 'The selected client is not signed in. Use its login command in the client list.';
@@ -37,7 +43,7 @@ function refusalMessage(code: string): string {
         case 'workbench_help_api_key_required': return 'Claude Help chat requires an Anthropic API key. API usage may be billed.';
         case 'workbench_help_scope_refused': return 'Help chat requires a fresh read-only turn without project context.';
         case 'workbench_publication_unverified': return 'Could not confirm the selected indexes are current. Try again.';
-        case 'workbench_publication_changed': return 'The Workbench scope or an index publication changed after Preview. Preview again before Send.';
+        case 'workbench_scope_changed': return 'The Workbench scope changed after Preview. Preview again before Send.';
         default: return `Workbench owner refused the request: ${code}`;
     }
 }
@@ -190,7 +196,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         if (!pending || pending.claimed || !channel?.current() || pending.generation !== this.generation || pending.conversationId !== this.conversationId)
             throw invalid('The preview claim was already consumed or belongs to a lost owner.');
         if (!isDeepStrictEqual(preview.previewBinding, pending.previewBinding))
-            throw new WorkbenchOwnerError('workbench_publication_changed', refusalMessage('workbench_publication_changed'));
+            throw new WorkbenchOwnerError('workbench_packet_binding_mismatch', 'The native preview binding differs from the approved packet.');
         const editMode = composerEditMode(preview.request.skill, askBeforeEditing, preview.permission);
         if (client.id !== pending.adapterId || editMode !== pending.editMode || client.id !== pending.binding.adapter_id
             || editMode !== pending.binding.effective_edit_mode || JSON.stringify(preview.request) !== JSON.stringify(pending.packet)
@@ -200,7 +206,12 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
             conversation_id: pending.conversationId, click_id: pending.clickId, packet_id: pending.packet.packet_id,
             // The broker uses the approved selection to take a fresh native observation.
             current_scope: pending.previewBinding.scope, preview_binding: pending.previewBinding,
+            ...(preview.snapshotWarnings?.length ? {send_anyway: true} : {}),
         } } });
+        if (held.status === 'snapshot_warning') {
+            pending.claimed = false;
+            throw new WorkbenchSnapshotWarningError(held.sources);
+        }
         this.requireFeedbackIdle();
         if (held.status !== 'workbench_admission_held') throw invalid('Workbench admission was not held.');
         if (channel !== this.channel || !channel.current() || pending.generation !== this.generation)

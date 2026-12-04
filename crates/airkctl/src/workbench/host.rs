@@ -1150,26 +1150,25 @@ impl<'a> Host<'a> {
                 current_scope,
                 preview_binding,
                 current_binding,
+                send_anyway,
             } => {
                 let current_binding = current_binding
                     .as_deref()
                     .filter(|binding| binding.scope == *current_scope);
                 let claim = self.previews.claim(
                     self.owner_id,
-                    conversation_id,
-                    click_id,
+                    (conversation_id, click_id),
                     packet_id,
                     preview_binding.as_deref(),
                     current_binding,
-                );
-                if matches!(
-                    claim,
-                    Err(airk_core::workbench_admission::PUBLICATION_CHANGED
-                        | airk_core::workbench_admission::PUBLICATION_UNVERIFIED)
-                ) {
-                    self.previews.remove(conversation_id);
-                }
-                let claim = claim?;
+                    send_anyway,
+                )?;
+                let claim = match claim {
+                    preview::Prepared::Held(claim) => *claim,
+                    preview::Prepared::Warn(sources) => {
+                        return outcome(WorkbenchOwnerOutcome::SnapshotWarning { sources });
+                    }
+                };
                 let recording_claim = self.recorder().and_then(|_| recording::prepared(&claim));
                 self.claims.hold(
                     claim,

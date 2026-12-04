@@ -541,6 +541,10 @@
         },
         "conversation_id": {
           "$ref": "#/$defs/Incarnation"
+        },
+        "send_anyway": {
+          "default": false,
+          "type": "boolean"
         }
       },
       "required": [
@@ -1102,6 +1106,25 @@
         },
         {
           "properties": {
+            "sources": {
+              "items": {
+                "$ref": "#/$defs/WorkbenchSnapshotWarning"
+              },
+              "type": "array"
+            },
+            "status": {
+              "const": "snapshot_warning",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "sources"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "status": {
               "const": "unknown",
               "type": "string"
@@ -1375,6 +1398,7 @@
         "out_of_scope",
         "publication_unavailable",
         "stale_publication",
+        "invalid_snapshot",
         "missing",
         "expired"
       ],
@@ -1605,6 +1629,10 @@
             "locator": {
               "$ref": "#/$defs/SourceLocator"
             },
+            "snapshot_status": {
+              "$ref": "#/$defs/SnapshotStatus",
+              "default": "current"
+            },
             "status": {
               "const": "available",
               "type": "string"
@@ -1643,6 +1671,12 @@
     "DispositionEvidence": {
       "additionalProperties": false,
       "properties": {
+        "excerpt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "$ref": "#/$defs/WorkbenchId",
           "description": "Stable caller identity for an idempotent save."
@@ -2606,6 +2640,16 @@
             "case_id": {
               "$ref": "#/$defs/Sha256Digest"
             },
+            "fixture_status": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SnapshotStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "run_id": {
               "$ref": "#/$defs/WorkbenchId"
             },
@@ -2647,6 +2691,16 @@
             "evidence": {
               "$ref": "#/$defs/RecordReference"
             },
+            "fixture_status": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SnapshotStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "id": {
               "$ref": "#/$defs/WorkbenchId"
             },
@@ -2686,6 +2740,16 @@
             "evidence_id": {
               "$ref": "#/$defs/WorkbenchId"
             },
+            "fixture_status": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SnapshotStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "id": {
               "$ref": "#/$defs/WorkbenchId"
             },
@@ -2721,6 +2785,16 @@
           "properties": {
             "availability": {
               "$ref": "#/$defs/CaseAvailability"
+            },
+            "fixture_status": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SnapshotStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "receipt": {
               "$ref": "#/$defs/CaseWitness"
@@ -2908,6 +2982,10 @@
             },
             "locator": {
               "$ref": "#/$defs/SourceLocator"
+            },
+            "snapshot_status": {
+              "$ref": "#/$defs/SnapshotStatus",
+              "default": "current"
             },
             "status": {
               "const": "evidence_detail",
@@ -4396,6 +4474,14 @@
       ],
       "type": "string"
     },
+    "SnapshotStatus": {
+      "enum": [
+        "current",
+        "changed",
+        "could_not_verify"
+      ],
+      "type": "string"
+    },
     "SourceLocator": {
       "additionalProperties": false,
       "properties": {
@@ -5657,6 +5743,22 @@
           "type": "object"
         }
       ]
+    },
+    "WorkbenchSnapshotWarning": {
+      "additionalProperties": false,
+      "properties": {
+        "index_id": {
+          "$ref": "#/$defs/IndexId"
+        },
+        "status": {
+          "$ref": "#/$defs/SnapshotStatus"
+        }
+      },
+      "required": [
+        "index_id",
+        "status"
+      ],
+      "type": "object"
     },
     "WorkbenchStopStatus": {
       "enum": [

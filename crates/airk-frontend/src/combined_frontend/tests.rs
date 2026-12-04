@@ -1137,8 +1137,9 @@ async fn held_member_deadline_keeps_the_publication_unverified_until_observed() 
         evidence::RevisionEnvelope,
         identity::RevisionToken,
         workbench_admission::{
-            PUBLICATION_CHANGED, PUBLICATION_UNVERIFIED, WorkbenchPublicationBinding,
+            PUBLICATION_UNVERIFIED, WorkbenchPublicationBinding, WorkbenchSnapshotWarning,
         },
+        workbench_records::SnapshotStatus,
     };
     use airk_kernel::combined_reads::{CompositionRequest, MemberInput, compose};
     let (_, _, snapshot, _) = expired_projection_fixture()?;
@@ -1182,7 +1183,8 @@ async fn held_member_deadline_keeps_the_publication_unverified_until_observed() 
         })
         .collect();
     let first = serde_json::to_value(compose(&request, inputs.clone())?)?;
-    let read = |body: Value| WorkbenchPublicationBinding::from_read(&native_envelope(body));
+    let read =
+        |body: Value| WorkbenchPublicationBinding::from_snapshot_read(&native_envelope(body));
     let preview = read(first.clone()).expect("Complete native observations");
     let allocation = request.budgets.allocate(&request.selection)?[0];
     let wait = Duration::from_millis(allocation.deadline_ms);
@@ -1200,7 +1202,13 @@ async fn held_member_deadline_keeps_the_publication_unverified_until_observed() 
         during["publication_vector"]["members"][0]["state"],
         "unobserved"
     );
-    assert_eq!(read(during).unwrap_err(), PUBLICATION_UNVERIFIED);
+    assert_eq!(
+        preview.snapshot_warnings(&read(during).unwrap()).unwrap(),
+        [WorkbenchSnapshotWarning {
+            index_id: inputs[0].index_id,
+            status: SnapshotStatus::CouldNotVerify
+        }]
+    );
     let mut required = request.clone();
     required.selection.member_availability = airk_core::combined_reads::MemberAvailability::Require;
     let required_preview =
@@ -1215,26 +1223,49 @@ async fn held_member_deadline_keeps_the_publication_unverified_until_observed() 
         "unpublished"
     );
     assert_eq!(
-        read(absent.clone()).and_then(|next| required_preview.require_current(&next)),
-        Err(PUBLICATION_CHANGED)
+        required_preview
+            .snapshot_warnings(&read(absent.clone()).unwrap())
+            .unwrap(),
+        [WorkbenchSnapshotWarning {
+            index_id: index,
+            status: SnapshotStatus::Changed
+        }]
     );
     let mut inconsistent = absent;
     inconsistent["error"]["failed_members"] = json!([]);
     assert_eq!(read(inconsistent), Err(PUBLICATION_UNVERIFIED));
     unavailable[0].result = json!({"error":{"code":"member_deadline_exhausted"}});
     assert_eq!(
-        read(serde_json::to_value(compose(&required, unavailable)?)?),
-        Err(PUBLICATION_UNVERIFIED)
+        required_preview
+            .snapshot_warnings(
+                &read(serde_json::to_value(compose(&required, unavailable)?)?).unwrap()
+            )
+            .unwrap(),
+        [WorkbenchSnapshotWarning {
+            index_id: index,
+            status: SnapshotStatus::CouldNotVerify
+        }]
     );
     let mut missing = inputs.clone();
     missing[0].result = json!({"publication":null,"hits":[]});
     let actual = read(serde_json::to_value(compose(&request, missing)?)?).unwrap();
-    assert_eq!(preview.require_current(&actual), Err(PUBLICATION_CHANGED));
+    assert_eq!(
+        preview.snapshot_warnings(&actual).unwrap(),
+        [WorkbenchSnapshotWarning {
+            index_id: index,
+            status: SnapshotStatus::Changed
+        }]
+    );
     let after = serde_json::to_value(compose(&request, inputs)?)?;
     assert_eq!(
         first["publication_vector"]["members"],
         after["publication_vector"]["members"]
     );
-    assert_eq!(preview.require_current(&read(after).unwrap()), Ok(()));
+    assert!(
+        preview
+            .snapshot_warnings(&read(after).unwrap())
+            .unwrap()
+            .is_empty()
+    );
     Ok(())
 }

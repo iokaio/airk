@@ -3,7 +3,9 @@
 use crate::{
     combined_reads::{PublicationVector, QualifiedOrigin, SelectedScopeObservation},
     identity::Incarnation,
+    index_catalog::IndexId,
     workbench_packet::TurnRequest,
+    workbench_records::SnapshotStatus,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -11,6 +13,14 @@ use serde::{Deserialize, Serialize};
 pub const MAX_CLAIM_TTL_MS: u64 = 5_000;
 pub const PUBLICATION_UNVERIFIED: &str = "workbench_publication_unverified";
 pub const PUBLICATION_CHANGED: &str = "workbench_publication_changed";
+pub const WORKBENCH_SCOPE_CHANGED: &str = "workbench_scope_changed";
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchSnapshotWarning {
+    pub index_id: IndexId,
+    pub status: SnapshotStatus,
+}
 
 /// The whole selection and member publications observed for a Workbench preview.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, JsonSchema)]
@@ -18,16 +28,6 @@ pub const PUBLICATION_CHANGED: &str = "workbench_publication_changed";
 pub struct WorkbenchPublicationBinding {
     pub scope: SelectedScopeObservation,
     pub publication_vector: PublicationVector,
-}
-
-impl PublicationVector {
-    pub fn require_observed(&self) -> Result<(), &'static str> {
-        if self.first_unobserved().is_some() {
-            Err(PUBLICATION_UNVERIFIED)
-        } else {
-            Ok(())
-        }
-    }
 }
 
 impl WorkbenchPublicationBinding {
@@ -47,8 +47,8 @@ impl WorkbenchPublicationBinding {
         ])
     }
 
-    /// Decode a complete combined read observation, including text-mode delivery.
-    pub fn from_read(result: &serde_json::Value) -> Result<Self, &'static str> {
+    /// Decode the scope and publication observation, including explicit failed members.
+    pub fn from_snapshot_read(result: &serde_json::Value) -> Result<Self, &'static str> {
         let text_body;
         let body = if let Some(body) = result
             .get("structuredContent")
@@ -75,7 +75,7 @@ impl WorkbenchPublicationBinding {
                     | "scope_refused"
                     | "catalog_revision_changed"
                     | "combined_scope_expired",
-                ) => PUBLICATION_CHANGED,
+                ) => WORKBENCH_SCOPE_CHANGED,
                 _ => PUBLICATION_UNVERIFIED,
             });
         }
@@ -86,39 +86,31 @@ impl WorkbenchPublicationBinding {
                 .map_err(|_| PUBLICATION_UNVERIFIED)?,
         };
         if !binding.is_complete() {
-            return Err(PUBLICATION_CHANGED);
+            return Err(WORKBENCH_SCOPE_CHANGED);
         }
-        binding.publication_vector.require_observed()?;
         if body["partial"] == true {
-            // A list-files read can positively observe an unindexed collection.
-            // Only that explicit absence is admissible in a partial read.
             let rows = body["members"].as_array().ok_or(PUBLICATION_UNVERIFIED)?;
             if rows.len() != binding.publication_vector.members.len() {
                 return Err(PUBLICATION_UNVERIFIED);
             }
-            let mut absent = Vec::new();
+            let mut failed = Vec::new();
             for (row, member) in rows.iter().zip(&binding.publication_vector.members) {
                 if row["index_id"] != serde_json::json!(member.index_id) {
                     return Err(PUBLICATION_UNVERIFIED);
                 }
                 match row["outcome"].as_str() {
                     Some("complete") if row["is_error"] != true => {}
-                    Some("failed")
-                        if row["is_error"] == true
-                            && member.state
-                                == crate::combined_reads::PublicationObservation::Unpublished =>
-                    {
-                        absent.push(member.index_id)
+                    Some("failed") if row["is_error"] == true && member.current().is_none() => {
+                        failed.push(member.index_id)
                     }
                     _ => return Err(PUBLICATION_UNVERIFIED),
                 }
             }
-            if required_member_failure {
-                if absent.is_empty() || body["error"]["failed_members"] != serde_json::json!(absent)
-                {
-                    return Err(PUBLICATION_UNVERIFIED);
-                }
-                return Err(PUBLICATION_CHANGED);
+            if required_member_failure
+                && (failed.is_empty()
+                    || body["error"]["failed_members"] != serde_json::json!(failed))
+            {
+                return Err(PUBLICATION_UNVERIFIED);
             }
         }
         Ok(binding)
@@ -134,21 +126,50 @@ impl WorkbenchPublicationBinding {
                 .eq(self.scope.index_ids.iter().copied())
     }
 
-    /// Observation timestamps describe the status read interval, not publication identity.
-    pub fn require_current(&self, current: &Self) -> Result<(), &'static str> {
+    pub fn unobserved(&self) -> Self {
+        use crate::combined_reads::PublicationObservation;
+        let mut binding = self.clone();
+        for member in &mut binding.publication_vector.members {
+            member.state = PublicationObservation::Unobserved;
+            member.publication = None;
+        }
+        binding
+    }
+
+    pub fn snapshot_warnings(
+        &self,
+        current: &Self,
+    ) -> Result<Vec<WorkbenchSnapshotWarning>, &'static str> {
+        use crate::combined_reads::PublicationObservation;
+
         if self.scope != current.scope
             || !self.is_complete()
             || !current.is_complete()
             || self.publication_vector.authority != current.publication_vector.authority
         {
-            return Err(PUBLICATION_CHANGED);
+            return Err(WORKBENCH_SCOPE_CHANGED);
         }
-        self.publication_vector.require_observed()?;
-        current.publication_vector.require_observed()?;
-        if self.publication_vector.members != current.publication_vector.members {
-            return Err(PUBLICATION_CHANGED);
-        }
-        Ok(())
+        Ok(self
+            .publication_vector
+            .members
+            .iter()
+            .zip(&current.publication_vector.members)
+            .filter_map(|(previous, live)| {
+                let status = if previous.state == PublicationObservation::Unobserved
+                    || live.state == PublicationObservation::Unobserved
+                {
+                    SnapshotStatus::CouldNotVerify
+                } else if previous != live {
+                    SnapshotStatus::Changed
+                } else {
+                    return None;
+                };
+                Some(WorkbenchSnapshotWarning {
+                    index_id: live.index_id,
+                    status,
+                })
+            })
+            .collect())
     }
 
     pub fn contains_origin(&self, origin: &QualifiedOrigin) -> bool {
@@ -257,6 +278,8 @@ pub enum WorkbenchAdmissionControl {
         preview_binding: Option<Box<WorkbenchPublicationBinding>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         current_binding: Option<Box<WorkbenchPublicationBinding>>,
+        #[serde(default)]
+        send_anyway: bool,
     },
     ScopeChanged {
         owner_generation: Incarnation,

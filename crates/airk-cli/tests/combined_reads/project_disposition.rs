@@ -175,19 +175,58 @@ async fn compare(f: &Fixture) -> Result<()> {
             .contains("workbench_disposition_out_of_scope"),
         "{outcome:#}"
     );
-    let mut stale = input;
-    stale["request"]["evidence"][1]["locator"]["publication"] =
-        evidence[0]["locator"]["publication"].clone();
-    let outcome =
-        surface_closure::browser(f, &endpoint, project, "workbench.record.disposition", stale)
-            .await
-            .unwrap_err();
-    assert!(
-        outcome
-            .to_string()
-            .contains("workbench_disposition_stale_publication"),
-        "{outcome:#}"
-    );
+    let path = Path::new(&f.registrations[1].root).join("api/policy.md");
+    let bytes = std::fs::read(&path)?;
+    let mut changed = bytes.clone();
+    changed.extend_from_slice(b"\nNew revision after selection.\n");
+    std::fs::write(&path, changed)?;
+    let published =
+        super::management_evidence::publish_job(f, 1, airk_core::service::JobKind::Index, [92; 16])
+            .await;
+    std::fs::write(path, bytes)?;
+    published?;
+
+    let mut snapshot = input.clone();
+    snapshot["id"] = json!(Incarnation::from_bytes([76; 16]));
+    let mut saved_evidence = evidence.clone();
+    for (ordinal, citation) in saved_evidence.iter_mut().enumerate() {
+        citation["id"] = json!(Incarnation::from_bytes([80 + ordinal as u8; 16]));
+    }
+    let excerpt = "Retained café excerpt.\n";
+    saved_evidence[1]["excerpt"] = json!(excerpt);
+    snapshot["request"]["evidence"] = json!(saved_evidence);
+    let saved = surface_closure::browser(
+        f,
+        &endpoint,
+        project,
+        "workbench.record.disposition",
+        snapshot.clone(),
+    )
+    .await?;
+    assert_eq!(saved["status"], "saved");
+    assert_eq!(saved["evidence"][1]["locator"], evidence[1]["locator"]);
+    snapshot["request"] = json!({"action":"reopen"});
+    let summary = surface_closure::browser(
+        f,
+        &endpoint,
+        project,
+        "workbench.record.disposition",
+        snapshot.clone(),
+    )
+    .await?;
+    assert_eq!(summary["citations"][1]["snapshot_status"], "changed");
+    snapshot["request"] = json!({"action":"read_detail","record_id":saved_evidence[1]["id"]});
+    let opened = surface_closure::browser(
+        f,
+        &endpoint,
+        project,
+        "workbench.record.disposition",
+        snapshot,
+    )
+    .await?;
+    assert_eq!(opened["excerpt"], excerpt);
+    assert_eq!(opened["snapshot_status"], "changed");
+    assert_eq!(opened["locator"], evidence[1]["locator"]);
     Ok(())
 }
 

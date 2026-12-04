@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The private owner retains the same ready preview used to create its claim.
 use super::{
-    claims::{BINDING_MISMATCH, Refusal},
+    claims::{BINDING_MISMATCH, Refusal, TurnKey},
     claude,
     protocol::{TurnKind, new_id},
 };
 use crate::contract::{
     workbench_admission::{
-        AdmissionClaimSchema, PUBLICATION_CHANGED, WorkbenchAdmissionBinding,
-        WorkbenchAdmissionClaim, WorkbenchPublicationBinding,
+        AdmissionClaimSchema, WORKBENCH_SCOPE_CHANGED, WorkbenchAdmissionBinding,
+        WorkbenchAdmissionClaim, WorkbenchPublicationBinding, WorkbenchSnapshotWarning,
     },
     workbench_owner::WorkbenchPrepareTurn,
 };
@@ -55,6 +55,11 @@ pub(super) fn binding(input: &WorkbenchPrepareTurn) -> Result<WorkbenchAdmission
 #[derive(Default)]
 pub(super) struct Previews(BTreeMap<Incarnation, Ready>);
 
+pub(super) enum Prepared {
+    Held(Box<WorkbenchAdmissionClaim>),
+    Warn(Vec<WorkbenchSnapshotWarning>),
+}
+
 struct Ready {
     selection: WorkbenchPublicationBinding,
     binding: WorkbenchAdmissionBinding,
@@ -76,18 +81,16 @@ impl Previews {
         {
             return Err(BINDING_MISMATCH);
         }
-        let selection = input.preview_binding.ok_or(PUBLICATION_CHANGED)?;
+        let selection = input.preview_binding.ok_or(BINDING_MISMATCH)?;
         if selection.scope != input.captured_scope || !selection.is_complete() {
-            return Err(PUBLICATION_CHANGED);
+            return Err(WORKBENCH_SCOPE_CHANGED);
         }
-        selection.publication_vector.require_observed()?;
         let result = freeze_turn(&input.draft, input.viewed_revision, new_id()?);
         if let TurnOutcome::Ready { request, .. } = &result.outcome {
             if self.0.len() >= MAX_PREVIEWS {
                 return Err("workbench_admission_capacity");
             }
             let mut origins = Vec::new();
-            let mut stale_origin = false;
             request
                 .validate_with_origins(|origin| {
                     let scope = &input.captured_scope;
@@ -96,11 +99,8 @@ impl Previews {
                             .project_ids
                             .iter()
                             .all(|id| scope.project_ids.contains(id))
+                        || !selection.contains_origin(origin)
                     {
-                        return false;
-                    }
-                    if !selection.contains_origin(origin) {
-                        stale_origin = true;
                         return false;
                     }
                     if !origins.contains(origin) {
@@ -108,13 +108,7 @@ impl Previews {
                     }
                     true
                 })
-                .map_err(|_| {
-                    if stale_origin {
-                        PUBLICATION_CHANGED
-                    } else {
-                        BINDING_MISMATCH
-                    }
-                })?;
+                .map_err(|_| BINDING_MISMATCH)?;
             self.0.insert(
                 input.conversation_id,
                 Ready {
@@ -131,23 +125,26 @@ impl Previews {
     pub fn claim(
         &self,
         owner: Incarnation,
-        conversation: Incarnation,
-        click: Incarnation,
+        (conversation, click): TurnKey,
         packet_id: Incarnation,
         preview_binding: Option<&WorkbenchPublicationBinding>,
         current_binding: Option<&WorkbenchPublicationBinding>,
-    ) -> Result<WorkbenchAdmissionClaim, Refusal> {
+        send_anyway: bool,
+    ) -> Result<Prepared, Refusal> {
         let ready = self
             .0
             .get(&conversation)
             .filter(|ready| ready.packet.packet_id() == packet_id)
             .ok_or(BINDING_MISMATCH)?;
-        let current = current_binding.ok_or(PUBLICATION_CHANGED)?;
+        let current = current_binding.ok_or(WORKBENCH_SCOPE_CHANGED)?;
         if preview_binding != Some(&ready.selection) {
-            return Err(PUBLICATION_CHANGED);
+            return Err(BINDING_MISMATCH);
         }
-        ready.selection.require_current(current)?;
-        Ok(WorkbenchAdmissionClaim {
+        let warnings = ready.selection.snapshot_warnings(current)?;
+        if !warnings.is_empty() && !send_anyway {
+            return Ok(Prepared::Warn(warnings));
+        }
+        Ok(Prepared::Held(Box::new(WorkbenchAdmissionClaim {
             schema: AdmissionClaimSchema::V1,
             claim_id: new_id()?,
             conversation_id: conversation,
@@ -158,7 +155,7 @@ impl Previews {
             current_scope: current.scope.clone(),
             qualified_origins: ready.origins.clone(),
             binding: ready.binding.clone(),
-        })
+        })))
     }
 
     pub fn remove(&mut self, conversation: Incarnation) {

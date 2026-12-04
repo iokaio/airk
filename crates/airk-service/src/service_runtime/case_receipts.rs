@@ -9,7 +9,7 @@ use airk_core::{
     index_catalog::{IndexDefinition, IndexId, QueryProjectId, SourceRootId, relative_path},
     workbench_records::{
         AssertionOutcome, CASE_BUILD_LIMIT, CASE_FIXTURE_LIMIT, CASE_OUTPUT_LIMIT, CaseRefusal,
-        CaseSelection, CaseWitness, Observation, TrailEvent, WorkbenchId,
+        CaseSelection, CaseWitness, Observation, SnapshotStatus, TrailEvent, WorkbenchId,
     },
 };
 use airk_ipc::{
@@ -215,15 +215,11 @@ impl Qualification<'_> {
         {
             return Err(CaseRefusal::FixtureChanged);
         }
-        let held = checked_inputs(
-            self.listing,
-            self.resolved,
-            self.project,
-            self.index,
-            &witnessed,
-        )?;
         if witness.fixture.publication != requested.fixture.publication {
             return Err(CaseRefusal::Stale);
+        }
+        if witness.fixture.lines != requested.fixture.lines {
+            return Err(CaseRefusal::FixtureChanged);
         }
         if witness.format != requested.format {
             return Err(CaseRefusal::FormatMismatch);
@@ -248,15 +244,51 @@ impl Qualification<'_> {
             return Err(CaseRefusal::AssertionFailed);
         }
         Ok(QualifiedCase {
-            _inputs: held,
+            fixture_status: self.fixture_status(&witnessed)?,
             _output: output,
         })
+    }
+
+    fn fixture_status(&self, case: &CaseSelection) -> Result<SnapshotStatus, CaseRefusal> {
+        let (_, root) =
+            scoped_sources(self.listing, self.resolved, self.project, self.index, case)?;
+        let path = Path::new(&root.canonical_path).join(&case.fixture.source_relative_path);
+        let file = match PinnedInput::open(&path, false) {
+            Ok(file) => file,
+            Err(error) if not_found(&error) => return Ok(SnapshotStatus::Changed),
+            Err(_) => return Ok(SnapshotStatus::CouldNotVerify),
+        };
+        match file.sha256(CASE_FIXTURE_LIMIT) {
+            Ok(digest) if Some(digest) == case.fixture.content_sha256 => {}
+            Ok(_) => return Ok(SnapshotStatus::Changed),
+            Err(_) => return Ok(SnapshotStatus::CouldNotVerify),
+        }
+        let backing = &index_definition(self.listing, self.index)?.backing;
+        let (root, virtual_path) =
+            DispositionPublication::locate(backing, std::iter::once(root), &case.fixture)
+                .map_err(|_| CaseRefusal::OutOfScope)?;
+        let Ok(publication) = DispositionPublication::open(backing) else {
+            return Ok(SnapshotStatus::CouldNotVerify);
+        };
+        match publication.check(&virtual_path, root, &case.fixture) {
+            Ok(()) => Ok(SnapshotStatus::Current),
+            Err(CitationUnavailable::OutOfScope) => Err(CaseRefusal::OutOfScope),
+            Err(reason) => Ok(reason
+                .snapshot_status()
+                .unwrap_or(SnapshotStatus::CouldNotVerify)),
+        }
     }
 }
 
 pub(super) struct QualifiedCase {
-    _inputs: CheckedInputs,
+    fixture_status: SnapshotStatus,
     _output: HeldOutput,
+}
+
+impl QualifiedCase {
+    pub fn fixture_warning(&self) -> Option<SnapshotStatus> {
+        (self.fixture_status != SnapshotStatus::Current).then_some(self.fixture_status)
+    }
 }
 
 pub(super) struct HeldOutput {

@@ -104,6 +104,7 @@ struct Review {
     read_binding: search::SearchBinding,
     binding: WorkbenchAdmissionBinding,
     allow_subagents: bool,
+    send_anyway: bool,
 }
 
 struct Active {
@@ -318,7 +319,12 @@ impl Chat {
             {
                 let current = self.scope.search_binding();
                 let changed = observed_binding.as_ref().and_then(|old| match &current {
-                    Ok(new) => old.verify(new).err(),
+                    Ok(new) => old.verify_scope(new).err(),
+                    Err(err)
+                        if err.code == airk_core::workbench_admission::PUBLICATION_UNVERIFIED =>
+                    {
+                        None
+                    }
                     Err(err) => Some(err.clone()),
                 });
                 observed_binding = current.ok();
@@ -1144,7 +1150,6 @@ impl Chat {
             ));
         }
         let read_binding = self.scope.search_binding()?;
-        read_binding.require_observed()?;
         let captured_scope = &read_binding.scope;
         self.draft.read_scope_id = captured_scope.selection.scope_identity;
         let help = is_help_draft(&self.draft);
@@ -1224,6 +1229,7 @@ impl Chat {
                     read_binding,
                     binding: *binding,
                     allow_subagents,
+                    send_anyway: false,
                 });
                 Ok(())
             }
@@ -1253,9 +1259,6 @@ impl Chat {
                 "Review a native preview before Send.",
             )
         })?;
-        let current = self.scope.search_binding()?;
-        review.read_binding.verify(&current)?;
-        current.require_observed()?;
         let click = id()?;
         let packet = review.packet.packet_id();
         let request = to_raw_value(&review.packet).map_err(|_| owner_lost())?;
@@ -1264,12 +1267,53 @@ impl Chat {
                 conversation_id: self.conversation,
                 click_id: click,
                 packet_id: packet,
-                current_scope: Box::new(current.scope),
+                current_scope: Box::new(review.read_binding.scope.clone()),
                 preview_binding: None,
                 current_binding: None,
+                send_anyway: review.send_anyway,
             }));
-        if !matches!(self.exchange(claim)?, Outcome::WorkbenchAdmissionHeld {}) {
-            return Err(owner_lost());
+        match self.exchange(claim)? {
+            Outcome::WorkbenchAdmissionHeld {} => {}
+            Outcome::SnapshotWarning { sources } => {
+                self.review = Some(Review {
+                    send_anyway: true,
+                    ..review
+                });
+                if cx.output == Output::Json {
+                    return check_output(json_line(
+                        cx,
+                        &serde_json::json!({
+                            "status":"snapshot_warning","sources":sources
+                        }),
+                    ));
+                }
+                let changed = sources
+                    .iter()
+                    .filter(|source| {
+                        source.status == airk_core::workbench_records::SnapshotStatus::Changed
+                    })
+                    .count();
+                if changed != 0 {
+                    console_write(writeln!(
+                        cx.io.stderr,
+                        "{changed} sources changed since this preview."
+                    ))?;
+                }
+                for source in sources.iter().filter(|source| {
+                    source.status == airk_core::workbench_records::SnapshotStatus::CouldNotVerify
+                }) {
+                    console_write(writeln!(
+                        cx.io.stderr,
+                        "Could not verify {}.",
+                        source.index_id
+                    ))?;
+                }
+                return console_write(writeln!(
+                    cx.io.stderr,
+                    "/send to send anyway, or /preview to refresh preview."
+                ));
+            }
+            _ => return Err(owner_lost()),
         }
         let recording_gap = self.owner.take_recording_refusal();
         let Outcome::Turn { turn } = self

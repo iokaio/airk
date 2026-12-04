@@ -4,7 +4,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import type { AirkctlSession } from '../airkctl/session';
 import type { WorkbenchExportPage } from '../generated/i3';
-import { WorkbenchOwnerClient, WorkbenchOwnerError } from '../airkctl/workbenchOwner';
+import { WorkbenchOwnerClient, WorkbenchOwnerError, WorkbenchSnapshotWarningError } from '../airkctl/workbenchOwner';
+import { canonical } from '../workbenchRender';
 import { AirkctlToolSession } from '../airkctl/tools';
 import { citationRead, defaultCodeSearch, type EvidenceRequest } from './evidenceReads';
 import { readEditorEvidence, WindowProjectTree, WorkbenchEvidenceController } from './evidencePanel';
@@ -823,11 +824,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const scope = preview.previewBinding?.scope;
         const live = record(this.deps.host.windowScope.retryScope());
         if (!scope || live.scope_identity !== scope.selection.scope_identity)
-            throw new WorkbenchOwnerError('workbench_publication_changed', 'The Workbench scope changed after Preview. Preview again before Send.');
+            throw new WorkbenchOwnerError('workbench_scope_changed', 'The Workbench scope changed after Preview. Preview again before Send.');
         if (preview.draftRevision !== this.state.composer.revision || preview.clientId !== client.id || preview.askBeforeEditing !== this.state.composer.askBeforeEditing
-            || preview.draftDigest !== this.digestDraft(this.state.composer, scope)) throw new Error('The approved preview is stale. Preview again before Send.');
+            || preview.draftDigest !== this.digestDraft(this.state.composer, scope))
+            throw new WorkbenchOwnerError('workbench_packet_binding_mismatch', 'The approved draft changed. Preview again before Send.');
         this.validatePreview(preview, client, editMode, scope);
         if (this.state.composer.consumedPacketId === preview.request.packet_id) throw new Error('That preview was already consumed. Preview again before Send.');
+        const generation = this.previewGeneration;
         const submission = { preview, client, askBeforeEditing: this.state.composer.askBeforeEditing };
         this.state = { ...this.state, composer: { ...this.state.composer, sending: true, submission,
             preview: undefined, consumedPacketId: preview.request.packet_id, previewError: undefined } };
@@ -845,6 +848,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.state = { ...this.state, composer: { ...this.state.composer, sending: false, turn, transcript:undefined, pendingPermissions: [] } }; this.send();
             if (this.panel && this.nativePort().pendingPermissions) void this.refreshPermissions().catch(error => this.error(error instanceof Error ? error.message : String(error)));
         } catch (error) {
+            if (error instanceof WorkbenchSnapshotWarningError) {
+                const current = !this.disposed && generation === this.previewGeneration && this.state.composer.revision === preview.draftRevision;
+                this.state = { ...this.state, composer: { ...this.state.composer, sending: false, submission: undefined,
+                    consumedPacketId: undefined, preview: current ? {...preview, snapshotWarnings: error.sources} : undefined } };
+                this.send();
+                return;
+            }
             this.state = { ...this.state, composer: { ...this.state.composer, sending: false, previewError: error instanceof Error ? error.message : String(error), submission } }; this.send();
         }
     }
@@ -938,8 +948,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private cancelRead(): void { this.activeTransport?.close(); this.activeTransport = undefined; }
     private cancelPreview(): void { this.previewGeneration++; }
     private digestDraft(composer: ComposerState, scope: import('../generated/i2').SelectedScopeObservation): string {
-        const bytes = new TextEncoder().encode(JSON.stringify(draftFor(composer, scope)));
-        return createHash('sha256').update(bytes).digest('hex');
+        return createHash('sha256').update(canonical(draftFor(composer, scope)), 'utf8').digest('hex');
     }
     private validatePreview(preview: NonNullable<ComposerState['preview']>, client: import('./contracts').ComposerClient, editMode: import('../generated/i2').EditMode, scope: import('../generated/i2').SelectedScopeObservation): void {
         const request = preview.request!, receipt = record(preview.receipt);

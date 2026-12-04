@@ -40,11 +40,10 @@ in the receipt. Pin the turn kind and history mode, including the approved
 vendor session ID on resume. Revalidate that binding before vendor dispatch. The admission owner supplies
 the approved 1B request, the captured and current 1A publication bindings,
 and the exact qualified origins from the native reads. The host compares both
-bindings during prepared admission, including the scope observation and the
-publication vector for every selected index. A verified change, including the loss of
-a previously observed publication, invalidates the preview with `workbench_publication_changed`.
-An unobserved member refuses admission with retryable `workbench_publication_unverified`.
-The user can prepare another preview after the index responds. Compare the whole
+bindings during prepared admission. A scope or authority change refuses with
+`workbench_scope_changed`. Under decision 69, an index whose publication
+changed or could not be checked produces a typed snapshot warning. The person
+can send the same preview or refresh it. Compare the whole
 submitted request to the approved preview and validate its canonical attachment,
 digest, scope, origins, destination and working folder before reserving the turn. Standalone
 open requires a verified owner handoff to supply that context.

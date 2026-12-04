@@ -75,7 +75,7 @@ fn one_project_note_retains_three_indexes_and_rechecks_removed_member() {
     assert_eq!(opened.citations.len(), 3);
     for (actual, expected) in opened.citations.iter().zip(&evidence) {
         assert!(
-            matches!(actual,ProjectCitation::Available(row) if row.id==expected.id && row.index_id==expected.index_id)
+            matches!(actual,ProjectCitation::Available(row, airk_core::workbench_records::SnapshotStatus::Current) if row.id==expected.id && row.index_id==expected.index_id)
         );
     }
     let removed = check(
@@ -98,10 +98,10 @@ fn one_project_note_retains_three_indexes_and_rechecks_removed_member() {
 }
 
 #[test]
-fn foreign_or_stale_member_refuses_every_row_in_a_project_save() {
+fn foreign_or_mismatched_member_refuses_every_row_in_a_project_save() {
     for reason in [
         CitationUnavailable::OutOfScope,
-        CitationUnavailable::StalePublication,
+        CitationUnavailable::InvalidSnapshot,
     ] {
         let (_temp, control) = installation();
         let repo = bind_fixture(&control);
@@ -312,12 +312,15 @@ fn disabled_recording_retry(reason: CitationUnavailable) {
         owner: &owner,
         check: &check_now,
     };
-    assert_eq!(
-        repo.save_disposition(current, note.clone(), vec![original])
-            .unwrap_err()
-            .downcast_ref::<CitationUnavailable>(),
-        Some(&reason)
-    );
+    let same = repo.save_disposition(current, note.clone(), vec![original]);
+    if reason == CitationUnavailable::OutOfScope {
+        assert_eq!(
+            same.unwrap_err().downcast_ref::<CitationUnavailable>(),
+            Some(&reason)
+        );
+    } else {
+        accepted(same.unwrap());
+    }
     // Same note, evidence ID and admitted replacement. The original receipt is outside the live selection.
     assert!(
         repo.save_disposition(current, note.clone(), vec![replacement])

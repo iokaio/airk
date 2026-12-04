@@ -54,37 +54,32 @@ fn window_publication_observation_distinguishes_transient_errors_and_confirmed_a
     uncertain["structuredContent"]["publication_vector"]["members"][0]["state"] =
         serde_json::json!("unobserved");
     let lease = WindowLease::from_bytes([12; 32]);
-    for (reply, code, retry) in [
+    for (reply, expected) in [
         (
             ControlResponse::ToolCallFailed {
                 message: "deadline".into(),
             },
-            PUBLICATION_UNVERIFIED,
-            true,
+            Err(PUBLICATION_UNVERIFIED),
         ),
         (
             ControlResponse::Failure {
                 code: "registry_busy".into(),
             },
-            PUBLICATION_UNVERIFIED,
-            true,
+            Err(PUBLICATION_UNVERIFIED),
         ),
         (
             ControlResponse::ToolResult { result: uncertain },
-            PUBLICATION_UNVERIFIED,
-            true,
+            Ok(airk_core::combined_reads::PublicationObservation::Unobserved),
         ),
         (
             ControlResponse::Failure {
                 code: "scope_refused".into(),
             },
-            PUBLICATION_CHANGED,
-            false,
+            Err(WORKBENCH_SCOPE_CHANGED),
         ),
         (
             ControlResponse::ToolResult { result: absence },
-            PUBLICATION_CHANGED,
-            false,
+            Ok(airk_core::combined_reads::PublicationObservation::Unpublished),
         ),
     ] {
         let reply = std::cell::RefCell::new(Some(reply));
@@ -99,9 +94,10 @@ fn window_publication_observation_distinguishes_transient_errors_and_confirmed_a
             root: None,
             request: Some(&request),
         };
-        let actual = authority.publications(&scope).unwrap_err();
-        assert_eq!(actual, code);
-        assert!(matches!(refused(actual), Outcome::Refused{retryable,..} if retryable == retry));
+        let actual = authority
+            .publications(&scope)
+            .map(|binding| binding.publication_vector.members[0].state);
+        assert_eq!(actual, expected);
     }
 }
 
@@ -210,7 +206,7 @@ fn check_recording_attempt(owner: WorkbenchOwnerKind, expected_refusal: Option<w
         id(11),
         Preview {
             packet: coords,
-            binding: WorkbenchPublicationBinding::from_read(&result).unwrap(),
+            binding: WorkbenchPublicationBinding::from_snapshot_read(&result).unwrap(),
         },
     );
     broker.fixture = Some(Fixture {
@@ -260,6 +256,7 @@ fn check_recording_attempt(owner: WorkbenchOwnerKind, expected_refusal: Option<w
             current_scope: Box::new(scope.clone()),
             preview_binding: None,
             current_binding: None,
+            send_anyway: false,
         }))
     };
     assert!(matches!(

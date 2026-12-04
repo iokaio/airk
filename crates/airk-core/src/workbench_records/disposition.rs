@@ -14,6 +14,8 @@ pub struct DispositionEvidence {
     /// Stable caller identity for an idempotent save.
     pub id: WorkbenchId,
     pub locator: SourceLocator,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excerpt: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -78,6 +80,8 @@ pub enum ProjectDispositionOutcome {
     CaseQualified {
         run_id: WorkbenchId,
         case_id: crate::identity::Sha256Digest,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fixture_status: Option<SnapshotStatus>,
     },
     CaseUnavailable {
         reason: CaseRefusal,
@@ -89,6 +93,8 @@ pub enum ProjectDispositionOutcome {
         saved_at_ms: u64,
         retention: Retention,
         evidence: RecordReference,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fixture_status: Option<SnapshotStatus>,
     },
     CaseFound {
         id: WorkbenchId,
@@ -97,11 +103,15 @@ pub enum ProjectDispositionOutcome {
         retention: Retention,
         evidence_id: WorkbenchId,
         availability: CaseAvailability,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fixture_status: Option<SnapshotStatus>,
     },
     CaseRunDetail {
         run_id: WorkbenchId,
         receipt: Box<CaseWitness>,
         availability: CaseAvailability,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fixture_status: Option<SnapshotStatus>,
     },
     Saved {
         id: WorkbenchId,
@@ -131,6 +141,8 @@ pub enum ProjectDispositionOutcome {
         locator: SourceLocator,
         excerpt_state: ExcerptState,
         excerpt: Option<String>,
+        #[serde(default)]
+        snapshot_status: SnapshotStatus,
     },
 }
 
@@ -140,11 +152,22 @@ pub enum DispositionCitation {
     Available {
         id: WorkbenchId,
         locator: SourceLocator,
+        #[serde(default)]
+        snapshot_status: SnapshotStatus,
     },
     Unavailable {
         id: WorkbenchId,
         reason: CitationRefusal,
     },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SnapshotStatus {
+    #[default]
+    Current,
+    Changed,
+    CouldNotVerify,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -153,16 +176,26 @@ pub enum CitationRefusal {
     OutOfScope,
     PublicationUnavailable,
     StalePublication,
+    InvalidSnapshot,
     Missing,
     Expired,
 }
 
 impl CitationRefusal {
+    pub const fn snapshot_status(self) -> Option<SnapshotStatus> {
+        match self {
+            Self::PublicationUnavailable => Some(SnapshotStatus::CouldNotVerify),
+            Self::StalePublication => Some(SnapshotStatus::Changed),
+            _ => None,
+        }
+    }
+
     pub const fn code(self) -> &'static str {
         match self {
             Self::OutOfScope => "workbench_disposition_out_of_scope",
             Self::PublicationUnavailable => "workbench_disposition_publication_unavailable",
             Self::StalePublication => "workbench_disposition_stale_publication",
+            Self::InvalidSnapshot => "workbench_disposition_snapshot_mismatch",
             Self::Missing => "workbench_disposition_citation_missing",
             Self::Expired => "workbench_disposition_citation_expired",
         }

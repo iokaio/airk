@@ -3,7 +3,7 @@
 use crate::contract::{
     MAX_REQUEST_FRAME_BYTES, MAX_RESPONSE_FRAME_BYTES,
     workbench_admission::{
-        PUBLICATION_CHANGED, PUBLICATION_UNVERIFIED, WorkbenchAdmissionControl,
+        PUBLICATION_UNVERIFIED, WORKBENCH_SCOPE_CHANGED, WorkbenchAdmissionControl,
         WorkbenchPublicationBinding,
     },
     workbench_owner::{
@@ -84,7 +84,7 @@ impl WindowAuthority<'_> {
         let response = match self.request {
             Some(request) => request(method),
             None => crate::service::request_fenced(
-                self.root.ok_or(PUBLICATION_CHANGED)?,
+                self.root.ok_or(WORKBENCH_SCOPE_CHANGED)?,
                 method,
                 env!("CARGO_PKG_VERSION"),
                 Some(self.instance),
@@ -93,7 +93,7 @@ impl WindowAuthority<'_> {
         .map_err(|_| PUBLICATION_UNVERIFIED)?;
         match response {
             ControlResponse::ToolResult { result } => {
-                WorkbenchPublicationBinding::from_read(&result)
+                WorkbenchPublicationBinding::from_snapshot_read(&result)
             }
             ControlResponse::Failure { code }
                 if matches!(
@@ -106,7 +106,7 @@ impl WindowAuthority<'_> {
                         | "window_scope_not_granted"
                 ) =>
             {
-                Err(PUBLICATION_CHANGED)
+                Err(WORKBENCH_SCOPE_CHANGED)
             }
             _ => Err(PUBLICATION_UNVERIFIED),
         }
@@ -296,7 +296,7 @@ impl Broker {
                         .and_then(|binding| {
                             (binding.scope == request.captured_scope)
                                 .then_some(binding)
-                                .ok_or(PUBLICATION_CHANGED)
+                                .ok_or(WORKBENCH_SCOPE_CHANGED)
                         }) {
                         Ok(binding) => binding,
                         Err(code) => {
@@ -327,6 +327,7 @@ impl Broker {
                     current_scope,
                     preview_binding,
                     current_binding: _,
+                    send_anyway,
                 } => {
                     let key = (conversation_id, click_id);
                     let owner = self.owner.ok_or(LOST)?;
@@ -342,12 +343,16 @@ impl Broker {
                         || !authority
                             .scope
                             .is_some_and(|grant| grant.matches(&current_scope))
-                        || preview_binding
-                            .as_deref()
-                            .is_some_and(|echo| echo != &preview.binding)
                     {
                         self.revoke(conversation_id, deadline)?;
-                        return Err(PUBLICATION_CHANGED);
+                        return Err(WORKBENCH_SCOPE_CHANGED);
+                    }
+                    if preview_binding
+                        .as_deref()
+                        .is_some_and(|echo| echo != &preview.binding)
+                    {
+                        self.revoke(conversation_id, deadline)?;
+                        return Err(MISMATCH);
                     }
                     if self.spent.len() >= MAX_CLICKS {
                         return Err("workbench_admission_capacity");
@@ -355,15 +360,14 @@ impl Broker {
                     let coordinates = prepared_authorization(key, preview.packet)?;
                     let packet = preview.packet;
                     let binding = preview.binding.clone();
-                    self.prepared.remove(&conversation_id);
                     let observed = match authority.publications(&current_scope) {
                         Ok(binding) => binding,
+                        Err(PUBLICATION_UNVERIFIED) => binding.unobserved(),
                         Err(code) => {
                             self.revoke(conversation_id, Instant::now() + DEADLINE)?;
                             return Err(code);
                         }
                     };
-                    self.spent.insert(key);
                     let held = self.relay(
                         Request::WorkbenchAdmissionClaim(Box::new(
                             WorkbenchAdmissionControl::Prepared {
@@ -373,11 +377,14 @@ impl Broker {
                                 current_scope: Box::new(observed.scope.clone()),
                                 preview_binding: Some(Box::new(binding.clone())),
                                 current_binding: Some(Box::new(observed)),
+                                send_anyway,
                             },
                         )),
                         deadline,
                     )?;
                     if matches!(held, Outcome::WorkbenchAdmissionHeld {}) {
+                        self.prepared.remove(&conversation_id);
+                        self.spent.insert(key);
                         self.recording_refusal = self
                             .authorize(authority, owner, coordinates, deadline)
                             .err();
@@ -412,12 +419,12 @@ impl Broker {
                     self.revoke(key.0, deadline)?;
                     return Err(MISMATCH);
                 }
-                if let Err(code) = authority
+                if !authority
                     .publications(&expected.binding.scope)
-                    .and_then(|fresh| expected.binding.require_current(&fresh))
+                    .is_ok_and(|fresh| expected.binding.snapshot_warnings(&fresh).is_ok())
                 {
                     self.revoke(key.0, Instant::now() + DEADLINE)?;
-                    return Err(code);
+                    return Err(WORKBENCH_SCOPE_CHANGED);
                 }
                 if !current() {
                     self.close();

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Real VS Code development host, product panel, and I4-framed session. No live installation discovery.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -62,6 +63,7 @@ const one = css => 'document.querySelector('+q(css)+')';
 const many = css => '[...document.querySelectorAll('+q(css)+')]';
 async function run(id) {
   const board=boards[id], name=board.name, prefix=path.join(batch,name+'-vscode');
+  const snapshot = id === '06' && process.env.AIRK_TEST_UI_SNAPSHOT_SYNC;
   const profile = path.join(batch,'private-'+id);
   await mkdir(path.join(profile,'User'),{recursive:true});
   await writeFile(path.join(profile,'User/settings.json'),JSON.stringify({
@@ -78,7 +80,7 @@ async function run(id) {
   const workspace=path.join(profile,projectName+'.code-workspace');
   await writeFile(workspace,JSON.stringify({folders:order.map(n=>({name:titles[n],path:roots[n]}))}));
   process.env.AIRK_TEST_UI_EDITOR_PROJECT=payoutProject?payout:manuscript;
-  if (reviewBoards[id]) {
+  if (reviewBoards[id] || snapshot) {
     process.env.AIRK_TEST_UI_EDITOR_RECORDING='1';
     // The isolated role child uses the registered working root from this existing fixture input.
     process.env.AIRK_TEST_SCOPE_BROWSER_FOLDER=roots[selected];
@@ -295,7 +297,42 @@ async function run(id) {
       await ui.dispatch(managed,'!!('+back+')','(()=>{('+back+').click();return true})()');
       await until(one('.wk-selection')+'?.innerText.includes("settlement date")');
     }
-    if(id==='06'){
+    if(snapshot) {
+      const attachment = one('.wk-packet-exact pre');
+      const digest = async () => {
+        await until('!!'+attachment);
+        const bytes = await read(attachment+'.textContent');
+        assert.ok(bytes.includes('Payments.xlsx'), 'the preview holds the selected evidence');
+        return createHash('sha256').update(bytes,'utf8').digest('hex');
+      };
+      const prepare = async label => {
+        await input(one('#prompt'),'Snapshot evidence fixture '+label+'.','change');
+        await until(one('#send')+'.disabled');
+        await click(one('#previewOutgoing'));
+        await until('!'+one('#send')+'.disabled');
+      };
+      const seen = (hash, label) => one('.wk-shell')+'.innerText.includes('+q('Snapshot evidence fixture '+label+'. Fixture received attachment SHA-256 '+hash)+')';
+      await prepare('unchanged');
+      const first = await digest();
+      await click(one('#send'));
+      await until(seen(first, 'unchanged'));
+
+      await prepare('republished');
+      const frozen = await digest();
+      await writeFile(path.join(snapshot,'preview-ready'),'reviewed');
+      await eventually(() => readFile(path.join(snapshot,'published'),'utf8').catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+      }), 'the replacement publication');
+      await click(one('#send'));
+      await until(one('#send')+'.textContent==="Send anyway"');
+      await until(one('.wk-shell')+'.innerText.includes("1 source changed since this preview")');
+      assert.ok(await read(one('#previewOutgoing')+'.textContent==="Refresh preview"'));
+      assert.equal(await digest(),frozen);
+      assert.equal(await read(seen(frozen, 'republished')), false, 'warning alone dispatches nothing');
+      await click(one('#send'));
+      await until(seen(frozen, 'republished'));
+      await writeFile(path.join(snapshot,'verified'), JSON.stringify({first,frozen}));
+    } else if(id==='06'){
       await click(byText('[aria-label="Local omission record"] button','Restore removed item'));
       await until('!'+one('.wk-packet')+' && '+many('.wk-context-item')+'.length===3 && '+one('#send')+'.disabled');
     }

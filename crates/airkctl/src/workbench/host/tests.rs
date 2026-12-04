@@ -1145,7 +1145,20 @@ fn claude_fixture_subprocess() {
             serde_json::from_str(blocks.last().unwrap()["text"].as_str().unwrap()).unwrap();
         assert_eq!(packet["schema"], "airk.workbench.attachment/1");
         let items = packet["items"].as_array().unwrap();
-        role_review_reply(blocks[0]["text"].as_str().unwrap(), items)
+        let text = blocks[0]["text"].as_str().unwrap();
+        if matches!(
+            text,
+            "Snapshot evidence fixture unchanged." | "Snapshot evidence fixture republished."
+        ) {
+            use sha2::{Digest, Sha256};
+            let received = blocks.last().unwrap()["text"].as_str().unwrap();
+            format!(
+                "{text} Fixture received attachment SHA-256 {:x}",
+                Sha256::digest(received.as_bytes())
+            )
+        } else {
+            role_review_reply(text, items)
+        }
     } else if role == "scope-owner-child" {
         assert_eq!(
             prompt["message"]["content"][0]["text"],
@@ -2490,7 +2503,7 @@ fn blocked_prepare_and_scope_change_discard_old_previews_without_a_launch() {
     changed_scope["selection"]["catalog_revision"] = json!(2);
     assert_eq!(
         request(&mut host, 10, prepared_claim(&first, &changed_scope)).unwrap()["code"],
-        "workbench_publication_changed"
+        "workbench_scope_changed"
     );
     let mut stale = draft.clone();
     stale["prepare_turn"]["viewed_revision"] = json!(identity(92));
@@ -2529,11 +2542,11 @@ fn blocked_prepare_and_scope_change_discard_old_previews_without_a_launch() {
 }
 
 #[test]
-fn unverified_and_unpublished_at_admission_have_distinct_refusals() {
+fn unverified_and_unpublished_at_admission_have_distinct_warnings() {
     let root = tempfile::tempdir().unwrap();
-    for (state, expected, retryable) in [
-        ("unobserved", "workbench_publication_unverified", true),
-        ("unpublished", "workbench_publication_changed", false),
+    for (state, expected) in [
+        ("unobserved", "could_not_verify"),
+        ("unpublished", "changed"),
     ] {
         let mut host = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();
         host.permission_reader = fixture_permission;
@@ -2551,15 +2564,23 @@ fn unverified_and_unpublished_at_admission_have_distinct_refusals() {
             ["members"][0];
         member["state"] = json!(state);
         member.as_object_mut().unwrap().remove("publication");
-        let refusal = request(&mut host, 10, claim).unwrap();
-        assert_eq!(refusal["code"], expected);
-        assert_eq!(refusal["retryable"], retryable);
+        let warning = request(&mut host, 10, claim.clone()).unwrap();
+        assert_eq!(warning["status"], "snapshot_warning");
+        assert_eq!(
+            warning["sources"],
+            json!([{"index_id":scope["index_ids"][0],"status":expected}])
+        );
+        claim["workbench_admission_claim"]["prepared"]["send_anyway"] = json!(true);
+        assert_eq!(
+            request(&mut host, 11, claim).unwrap()["status"],
+            "workbench_admission_held"
+        );
         assert!(host.turns.is_empty());
     }
 }
 
 #[test]
-fn native_admission_refuses_a_changed_member_without_dispatch() {
+fn native_admission_warns_about_a_changed_member_before_dispatch() {
     use airk_core::{evidence::RevisionEnvelope, identity::RevisionToken};
 
     let root = tempfile::tempdir().unwrap();
@@ -2588,9 +2609,11 @@ fn native_admission_refuses_a_changed_member_without_dispatch() {
     let mut claim = prepared_claim(&preview, scope);
     claim["workbench_admission_claim"]["prepared"]["current_binding"]["publication_vector"]["members"]
         [0]["publication"] = json!(published);
+    let warning = request(&mut host, 10, claim).unwrap();
+    assert_eq!(warning["status"], "snapshot_warning");
     assert_eq!(
-        request(&mut host, 10, claim).unwrap()["code"],
-        "workbench_publication_changed"
+        warning["sources"],
+        json!([{"index_id":scope["index_ids"][0],"status":"changed"}])
     );
     let mut send = start_body(2);
     send["send"]["packet"] = preview["result"]["outcome"]["request"].clone();

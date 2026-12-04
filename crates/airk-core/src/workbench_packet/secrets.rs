@@ -45,12 +45,7 @@ pub(super) fn detect(origin: &EvidenceOrigin, text: &str) -> Option<SecretRule> 
         return detect_secret_text(text);
     };
     let path = origin.source_relative_path.to_ascii_lowercase();
-    let filename = path.rsplit('/').next().unwrap_or_default();
-    if SENSITIVE_NAMES.contains(&filename)
-        || filename.starts_with(".env.")
-        || filename.ends_with(".pem")
-        || filename.ends_with(".key")
-    {
+    if sensitive_path(&path) {
         return Some(SecretRule::SensitivePath);
     }
     let fields = [
@@ -59,6 +54,23 @@ pub(super) fn detect(origin: &EvidenceOrigin, text: &str) -> Option<SecretRule> 
         origin.publication.collection.to_ascii_lowercase(),
     ];
     detect_fields(&fields)
+}
+
+fn sensitive_path(path: &str) -> bool {
+    let filename = path.rsplit('/').next().unwrap_or_default();
+    SENSITIVE_NAMES.contains(&filename)
+        || filename.starts_with(".env.")
+        || filename.ends_with(".pem")
+        || filename.ends_with(".key")
+}
+
+/// Screen a retained excerpt when its record has a source-relative locator.
+pub fn detect_secret_source(path: &str, text: &str) -> Option<SecretRule> {
+    let path = path.to_ascii_lowercase();
+    if sensitive_path(&path) {
+        return Some(SecretRule::SensitivePath);
+    }
+    detect_fields(&[text.to_ascii_lowercase(), path])
 }
 
 /// Apply the 1B text rules to already bounded text without an indexed origin.

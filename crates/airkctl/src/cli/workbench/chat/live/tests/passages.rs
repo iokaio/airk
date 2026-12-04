@@ -282,9 +282,32 @@ fn confirmed_send(chat: &mut Chat, cx: &mut Context, head: &Mutex<Change>, chang
             }
         }
         Request::WorkbenchAdmissionClaim(claim) => {
-            assert!(matches!(*claim, WorkbenchAdmissionControl::Prepared { .. }));
+            use airk_core::{
+                workbench_admission::WorkbenchSnapshotWarning, workbench_records::SnapshotStatus,
+            };
+            let WorkbenchAdmissionControl::Prepared {
+                send_anyway,
+                current_scope,
+                ..
+            } = *claim
+            else {
+                panic!("expected prepared admission");
+            };
             seen.lock().unwrap().push("admission");
-            Outcome::WorkbenchAdmissionHeld {}
+            match change {
+                Change::None => Outcome::WorkbenchAdmissionHeld {},
+                _ if send_anyway => Outcome::WorkbenchAdmissionHeld {},
+                _ => Outcome::SnapshotWarning {
+                    sources: vec![WorkbenchSnapshotWarning {
+                        index_id: current_scope.index_ids[0],
+                        status: if matches!(change, Change::Unobserved) {
+                            SnapshotStatus::CouldNotVerify
+                        } else {
+                            SnapshotStatus::Changed
+                        },
+                    }],
+                },
+            }
         }
         Request::Send(turn) => {
             assert_eq!(prepared_bytes.as_deref(), Some(turn.packet.get()));
@@ -324,49 +347,29 @@ fn confirmed_send(chat: &mut Chat, cx: &mut Context, head: &Mutex<Change>, chang
         .verify(&chat.scope.search_binding().unwrap())
         .unwrap();
     *head.lock().unwrap() = change;
-    let error = chat.line(cx, confirmation, |_| unreachable!()).unwrap_err();
-    assert!(chat.review.is_none() && chat.confirmation.is_none() && chat.active.is_none());
-    match change {
-        Change::Publication => {
-            assert_eq!(error.code, "workbench_publication_changed");
-            assert_eq!(*exchanges.lock().unwrap(), ["preview"]);
-            let stale = chat
-                .line(cx, "/preview".into(), |_| unreachable!())
-                .unwrap_err();
-            assert_eq!(stale.code, "workbench_publication_changed");
-            assert!(chat.review.is_none());
-            chat.draft.context_enabled = false;
-            chat.line(cx, "/preview".into(), |_| unreachable!())
-                .unwrap();
-            assert!(
-                chat.review
-                    .as_ref()
-                    .unwrap()
-                    .receipt
-                    .included_item_ids
-                    .is_empty()
-            );
-        }
-        Change::None => {
-            assert_eq!(*exchanges.lock().unwrap(), ["preview", "admission", "send"]);
-        }
-        Change::Unobserved => {
-            assert_eq!(error.code, "workbench_publication_unverified");
-            assert!(
-                error.retryable
-                    && error
-                        .message
-                        .contains("Could not confirm Contracts is current")
-            );
-            assert_eq!(*exchanges.lock().unwrap(), ["preview"]);
-        }
-        Change::Unpublished => {
-            assert_eq!(error.code, "workbench_publication_changed");
-            assert!(!error.retryable && error.message.contains("unpublished"));
-            assert_eq!(*exchanges.lock().unwrap(), ["preview"]);
-        }
-        Change::Scope => unreachable!(),
+    let first = chat.line(cx, confirmation, |_| unreachable!());
+    if matches!(change, Change::None) {
+        assert!(
+            first.is_err(),
+            "the mock vendor ends delivery with a fixture refusal"
+        );
+        assert_eq!(*exchanges.lock().unwrap(), ["preview", "admission", "send"]);
+    } else {
+        first.unwrap();
+        assert!(chat.review.as_ref().unwrap().send_anyway);
+        assert_eq!(*exchanges.lock().unwrap(), ["preview", "admission"]);
+        chat.line(cx, "/send".into(), |_| unreachable!()).unwrap();
+        let confirmation = format!(
+            "SEND {}",
+            challenge_text(chat.confirmation.as_ref().unwrap())
+        );
+        assert!(chat.line(cx, confirmation, |_| unreachable!()).is_err());
+        assert_eq!(
+            *exchanges.lock().unwrap(),
+            ["preview", "admission", "admission", "send"]
+        );
     }
+    assert!(chat.review.is_none() && chat.confirmation.is_none() && chat.active.is_none());
 }
 
 #[tokio::test]
@@ -376,8 +379,8 @@ async fn confirmed_send_distinguishes_unobserved_from_observed_absence() -> anyh
 }
 
 #[tokio::test]
-async fn confirmed_send_refuses_a_member_republished_after_the_keyboard_check() -> anyhow::Result<()>
-{
+async fn confirmed_send_warns_about_a_member_republished_after_the_keyboard_check()
+-> anyhow::Result<()> {
     exercise(Change::Publication, "/send").await
 }
 

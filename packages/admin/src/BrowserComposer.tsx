@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { BrowserPreview, BrowserTurnAddress, EditMode, HistoryDraft, PermissionChange, PermissionLevel, PermissionReview, Omission, VisibleSkill } from '../../contracts-gen/i3';
+import type { BrowserPreview, BrowserTurnAddress, EditMode, HistoryDraft, PermissionChange, PermissionLevel, PermissionReview, Omission, VisibleSkill, WorkbenchSnapshotWarning } from '../../contracts-gen/i3';
 import { browserId, evidenceText, textBytes, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import type { KnownSpace } from './recordBrowser';
 import { activityInstructions, baseInstruction, visibleInstruction } from '../../ui/src/workbench/instructions';
@@ -17,6 +17,7 @@ import type { WorkbenchTab } from '../../ui/src/workbench/shell';
 import { composerApi, type ComposerClient } from './composerApi';
 import { appendEvent, emptyTranscript, streamTurn, WorkbenchStreamGap } from './composeEvents';
 import { composerIndexes, projectSelection } from './projectSpace';
+import { snapshotWarningText } from '../../ui/src/workbench/disposition';
 
 const MODE_LABELS: Record<EditMode, string> = {
   full_access: 'Full access',
@@ -29,7 +30,7 @@ const message = (error: unknown, fallback: string) => error instanceof Error ? e
 function workbenchRefusal(code: string): string {
   switch (code) {
     case 'workbench_publication_unverified': return 'Could not confirm the selected indexes are current. Try again.';
-    case 'workbench_publication_changed': return 'An index publication changed after Preview. Preview again before Send.';
+    case 'workbench_scope_changed': return 'The Workbench scope changed after Preview. Preview again before Send.';
     case 'workbench_codex_import_timeout': return 'Codex is waiting for its local session import. Wait for it to finish before sending again.';
     case 'workbench_codex_startup_unavailable': return 'Codex did not finish starting. Check the CLI before sending again.';
     case 'workbench_client_not_signed_in': return 'The selected client is not signed in. Use its login command in the client list.';
@@ -149,6 +150,7 @@ export function BrowserComposer(props: {
   const [problem, setProblem] = useState('');
   const [hint, setHint] = useState('');
   const [preview, setPreview] = useState<BrowserPreview>();
+  const [snapshotWarnings, setSnapshotWarnings] = useState<WorkbenchSnapshotWarning[]>([]);
   const [address, setAddress] = useState<BrowserTurnAddress>();
   const [transcript, setTranscript] = useState(emptyTranscript);
   const [recordedClick,setRecordedClick] = useState<string>();
@@ -188,6 +190,7 @@ export function BrowserComposer(props: {
   function invalidate() {
     revision.current++;
     setPreview(undefined);
+    setSnapshotWarnings([]);
     props.inspectPacket?.(undefined);
   }
   const priorScope = useRef(selectedScope);
@@ -344,13 +347,17 @@ export function BrowserComposer(props: {
     };
     const frozen = freezeContext(preview, exact);
     const workingDirectory = preview.binding.working_directory;
-    const sendingEpoch = scopeEpoch.current;
-    invalidate();
+    const sendingEpoch = scopeEpoch.current, sendingRevision = revision.current;
     void action(async () => {
       setHint('');
       let sent;
-      try { sent = await api.send(exact); } catch { sent = { status: 'unknown' as const }; }
+      try { sent = await api.send(exact, snapshotWarnings.length > 0); } catch { sent = { status: 'unknown' as const }; }
       if (!mounted.current) return;
+      if (sent.status === 'snapshot_warning') {
+        if (sendingRevision === revision.current && sendingEpoch === scopeEpoch.current) setSnapshotWarnings(sent.sources);
+        return;
+      }
+      if (sendingRevision === revision.current) invalidate();
       if (sent.status === 'refused') { setProblem(workbenchRefusal(sent.code)); return; }
       const sameScope = sendingEpoch === scopeEpoch.current && selectedScope === liveScope.current;
       historyScope.current = sameScope ? selectedScope : undefined;
@@ -540,10 +547,11 @@ export function BrowserComposer(props: {
     actions: <>
     {keptHistory.length > 0 && <p class="wk-history-count">Curated history · {keptHistory.length} messages · {historyBytes.toLocaleString()} bytes</p>}
     {historyBytes > 16_384 && <p role="alert">Curated history exceeds 16,384 bytes. Exclude messages before preparing this turn.</p>}
+    {snapshotWarnings.length > 0 && <p role="status">{snapshotWarningText(snapshotWarnings)}</p>}
     <div class="wb-actions wk-send-row">
       <button type="button" disabled={busy || inFlight} onClick={()=>{setPrompt(previous=>previous?previous+'\n\nCompare the available options and cite the evidence for each.':'Compare the available options and cite the evidence for each.');invalidate();}}>Propose Options</button>
-      <button type="button" class="secondary" disabled={!ready || busy || checkingClients || inFlight} data-help-action="prepare-turn" onClick={prepare}>Preview outgoing turn</button>
-      <button type="button" disabled={(!helpChat && permission?.acknowledgement_required) || preview?.outcome.status !== 'ready' || !ready || busy || checkingClients || inFlight} data-help-action="send-turn" onClick={send}>Send</button>
+      <button type="button" class="secondary" disabled={!ready || busy || checkingClients || inFlight} data-help-action="prepare-turn" onClick={prepare}>{snapshotWarnings.length ? 'Refresh preview' : 'Preview outgoing turn'}</button>
+      <button type="button" disabled={(!helpChat && permission?.acknowledgement_required) || preview?.outcome.status !== 'ready' || !ready || busy || checkingClients || inFlight} data-help-action="send-turn" onClick={send}>{snapshotWarnings.length ? 'Send anyway' : 'Send'}</button>
     </div></>,
   });
   return <div class="wb-compose" id="project-chat">{workbench.Agent({

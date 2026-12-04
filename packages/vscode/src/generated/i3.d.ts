@@ -130,6 +130,7 @@ export type BlockReason = "stale_preview" | "invalid_draft" | "oversized_pins" |
 export type BrowserConfirmTurn = {
     click_id: Incarnation;
     conversation_id: Incarnation;
+    send_anyway?: boolean;
 };
 
 export type BrowserFeedbackRequest = {
@@ -254,6 +255,9 @@ export type BrowserTurnConfirmation = {
     code: string;
     status: "refused";
 } | {
+    sources: Array<WorkbenchSnapshotWarning>;
+    status: "snapshot_warning";
+} | {
     status: "unknown";
 };
 
@@ -320,7 +324,7 @@ export type CaseWitness = {
     project_id: string;
 };
 
-export type CitationRefusal = "out_of_scope" | "publication_unavailable" | "stale_publication" | "missing" | "expired";
+export type CitationRefusal = "out_of_scope" | "publication_unavailable" | "stale_publication" | "invalid_snapshot" | "missing" | "expired";
 
 /**
  * How a destructive row's typed text is checked (U98). The service reads
@@ -369,6 +373,7 @@ export type DispositionAction = {
 export type DispositionCitation = {
     id: WorkbenchId;
     locator: SourceLocator;
+    snapshot_status?: SnapshotStatus;
     status: "available";
 } | {
     id: WorkbenchId;
@@ -377,6 +382,7 @@ export type DispositionCitation = {
 };
 
 export type DispositionEvidence = {
+    excerpt?: string | null;
     /**
      * Stable caller identity for an idempotent save.
      */
@@ -643,6 +649,7 @@ export type PreparedMutationCall = {
 
 export type ProjectDispositionOutcome = {
     case_id: Sha256Digest;
+    fixture_status?: SnapshotStatus | null;
     run_id: WorkbenchId;
     status: "case_qualified";
 } | {
@@ -651,6 +658,7 @@ export type ProjectDispositionOutcome = {
 } | {
     case_id: Sha256Digest;
     evidence: RecordReference;
+    fixture_status?: SnapshotStatus | null;
     id: WorkbenchId;
     retention: Retention;
     run_id: WorkbenchId;
@@ -659,6 +667,7 @@ export type ProjectDispositionOutcome = {
 } | {
     availability: CaseAvailability;
     evidence_id: WorkbenchId;
+    fixture_status?: SnapshotStatus | null;
     id: WorkbenchId;
     recorded_by: string;
     retention: Retention;
@@ -666,6 +675,7 @@ export type ProjectDispositionOutcome = {
     status: "case_found";
 } | {
     availability: CaseAvailability;
+    fixture_status?: SnapshotStatus | null;
     receipt: CaseWitness;
     run_id: WorkbenchId;
     status: "case_run_detail";
@@ -700,6 +710,7 @@ export type ProjectDispositionOutcome = {
     excerpt_state: ExcerptState;
     id: WorkbenchId;
     locator: SourceLocator;
+    snapshot_status?: SnapshotStatus;
     status: "evidence_detail";
 };
 
@@ -1167,6 +1178,8 @@ export type SkillRow = {
 
 export type SkillStatus = "absent" | "current" | "outdated" | "locally_modified" | "unmanaged" | "removed" | "unavailable";
 
+export type SnapshotStatus = "current" | "changed" | "could_not_verify";
+
 export type SourceLocator = {
     content_sha256: Sha256Digest | null;
     index_id: IndexId;
@@ -1476,6 +1489,11 @@ export type WorkbenchSearchScoring = {
     reason: ReadRefusal;
     scope: ScopeSelectionObservation;
     state: "ordinary";
+};
+
+export type WorkbenchSnapshotWarning = {
+    index_id: IndexId;
+    status: SnapshotStatus;
 };
 
 export type WorkbenchStopStatus = "not_started" | "running" | "stopping" | "stopped" | "stop_unconfirmed";
