@@ -14,7 +14,7 @@
   │ Found · Failed                                                          │
   └─────────────────────────────────────────────────────────────────────────┘
   ┌─ Citations and details ─────────────────────────────────────────────────┐
-  │ out/manuscript-old.docx @ 33ae7649                                      │
+  │ out/manuscript-old.docx @ 14d03b9f                                      │
   │ Only the selected output passages were inspected.                       │
   │                                                                         │
   │ Reviewer scope                                                          │

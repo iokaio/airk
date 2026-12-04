@@ -21,9 +21,9 @@
   │ result.                                                                 │
   └─────────────────────────────────────────────────────────────────────────┘
   ┌─ Indexed sources and turn ──────────────────────────────────────────────┐
-  │ export-contract.docx @ 7abf5906                                         │
-  │ docs/compatibility.md @ 86ab36be                                        │
-  │ runs/qa-18.md @ c33bd61b                                                │
+  │ export-contract.docx @ cfd78286                                         │
+  │ docs/compatibility.md @ 203128b1                                        │
+  │ runs/qa-18.md @ 676e7fbc                                                │
   │ Sent with this turn · 2 items · export-contract.docx, compatibility.md  │
   │ (from the packet receipt)                                               │
   │ Recorded tool activity                                                  │

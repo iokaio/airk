@@ -5,24 +5,24 @@
   ▌ Find evidence   Query: settlement date
   Claude Code   Ask before editing   Recording idle   Requests 0
   Coverage: partial · Showing 2–3 of 3 · Results truncated · Selected
-  revision 6d147afb · Excerpt truncated
+  revision 485a1058 · Excerpt truncated
   Rows 1–23 of 61 · PgUp/PgDn
   ┌─ Search scope ──────────────────────────────────────────────────────────┐
   │  PARTIAL COVERAGE   TRUNCATED                                           │
-  │ Payments spec · unavailable                                             │
+  │ Payments spec · unpublished                                             │
   │ read failed                                                             │
   │ Opens index management for Payments spec                                │
   │ /index-setup 1                                                          │
-  │ Exporter @ 6d147afb · complete                                          │
-  │ Importer @ 909e9388 · complete                                          │
+  │ Exporter @ 485a1058 · complete                                          │
+  │ Importer @ d6d5d627 · complete                                          │
   └─────────────────────────────────────────────────────────────────────────┘
   ┌─ Indexed passages ──────────────────────────────────────────────────────┐
   │▌> 2  Exporter  src/csv.rs:1–39                                          │
-  │▌  Indexed revision 6d147afb · Code  TRUNCATED                           │
+  │▌  Indexed revision 485a1058 · Code  TRUNCATED                           │
   │▌  // SPDX-License-Identifier: Apache-2.0…                               │
   ├─────────────────────────────────────────────────────────────────────────┤
   │   3  Exporter  checks/test_csv_export.py:27–47                          │
-  │   Indexed revision 6d147afb · Code  TRUNCATED                           │
+  │   Indexed revision 485a1058 · Code  TRUNCATED                           │
   │   def test_settlement_uses_submission_date(self):…                      │
   ├─────────────────────────────────────────────────────────────────────────┤
   │ Showing 2 of 3 results · More results available                         │

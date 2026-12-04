@@ -5,13 +5,13 @@
   ▌ Review decision
   Codex   Ask before editing   Recording idle   Requests 0
   Save recommendation in Contracts · 4 citations · Recorded by Architecture reviewer
-  Decision 52a4af38 · F2 confirms this save. Esc returns to the draft.
+  Decision 2bba08b1 · F2 confirms this save. Esc returns to the draft.
 
   ┌─ Recommendation ───────────────────────────────────────────┐  ┌─ Indexed sources and turn ──────────────────────┐
-  │ How should Manuscript DOCX handle Cut scenes?              │  │ export-contract.docx @ 1360d82a                 │
-  │  Recommended  Restore omission. Filter Cut scenes and      │  │ src/docx_writer.rs @ e1e8ddcc                   │
-  │ verify the patched writer against the two-scene fixture.   │  │ runs/qa-17.md @ 15a954b3                        │
-  │  Alternative  Revise the contract to permit inclusion.     │  │ out/manuscript-old.docx @ 15a954b3              │
+  │ How should Manuscript DOCX handle Cut scenes?              │  │ export-contract.docx @ 7f636df6                 │
+  │  Recommended  Restore omission. Filter Cut scenes and      │  │ src/docx_writer.rs @ f9481dad                   │
+  │ verify the patched writer against the two-scene fixture.   │  │ runs/qa-17.md @ 59a140c7                        │
+  │  Alternative  Revise the contract to permit inclusion.     │  │ out/manuscript-old.docx @ 59a140c7              │
   │ This needs product-owner approval.                         │  │ Sent with this turn · 2 items ·                 │
   │  Decision pending  Awaiting owner. The current contract    │  │ export-contract.docx, docx_writer.rs (from the  │
   │ governs. QA-17 documents the earlier discrepancy.          │  │ packet receipt)                                 │

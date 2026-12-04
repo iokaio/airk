@@ -6,7 +6,7 @@
   Codex   Ask before editing   Recording idle   Requests 0
   Save recommendation in Contracts · 4 citations · Recorded by Architecture
   reviewer
-  Decision 59ca8da5 · F2 confirms this save. Esc returns to the draft.
+  Decision 5276f828 · F2 confirms this save. Esc returns to the draft.
   Rows 1–22 of 23 · PgUp/PgDn
   ┌─ Recommendation ────────────────────────────────────────────────────────┐
   │ How should Manuscript DOCX handle Cut scenes?                           │
@@ -19,10 +19,10 @@
   │  Awaiting owner  Owner approval required                                │
   └─────────────────────────────────────────────────────────────────────────┘
   ┌─ Indexed sources and turn ──────────────────────────────────────────────┐
-  │ export-contract.docx @ 1360d82a                                         │
-  │ src/docx_writer.rs @ e1e8ddcc                                           │
-  │ runs/qa-17.md @ 15a954b3                                                │
-  │ out/manuscript-old.docx @ 15a954b3                                      │
+  │ export-contract.docx @ 7f636df6                                         │
+  │ src/docx_writer.rs @ f9481dad                                           │
+  │ runs/qa-17.md @ 59a140c7                                                │
+  │ out/manuscript-old.docx @ 59a140c7                                      │
   │ Sent with this turn · 2 items · export-contract.docx, docx_writer.rs    │
   │ (from the packet receipt)                                               │
   │ Recorded tool activity                                                  │

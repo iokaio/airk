@@ -5,11 +5,11 @@
   ▌ Review decision
   Codex   Ask before editing   Recording idle   Requests 0
   Save hold decision in QA exports · 2 citations · Recorded by QA reviewer
-  Decision 692137d9 · F2 confirms this save. Esc returns to the draft.
+  Decision 6a02d862 · F2 confirms this save. Esc returns to the draft.
 
   ┌─ Hold sign-off ────────────────────────────────────────────┐  ┌─ Indexed sources and turn ──────────────────────┐
-  │ Two-scene export · patched build c41d7a0                   │  │ runs/qa-17.md @ 33ae7649                        │
-  │                                                            │  │ runs/retest-exit-zero.md @ 33ae7649             │
+  │ Two-scene export · patched build c41d7a0                   │  │ runs/qa-17.md @ 14d03b9f                        │
+  │                                                            │  │ runs/retest-exit-zero.md @ 14d03b9f             │
   │ Reported outcome                                           │  │ Sent with this turn · 2 items · qa-17.md,       │
   │ The report says BLUE HARBOR is present and AMBER LANTERN   │  │ retest-exit-zero.md (from the packet receipt)   │
   │ is absent.                                                 │  │ Recorded tool activity                          │

@@ -32,17 +32,30 @@ FLOWS = {
 }
 
 
+def reviewed_attachment(events, sources, prompt):
+    latest = events[-1] if events else None
+    if not isinstance(latest, dict) or latest.get("status") != "turn_prepared":
+        raise AssertionError("The last native operation did not prepare the displayed packet")
+    prepared = latest["result"]["outcome"]
+    if prepared["status"] != "ready":
+        raise AssertionError("The displayed role packet is not ready")
+    request, receipt = prepared["request"], prepared["receipt"]
+    attachment = json.loads(request["attachment_utf8"])
+    paths = [row["origin"]["source_relative_path"] for row in attachment["items"]]
+    if (paths != [path for _, path in sources] or request["prompt"] != prompt or receipt["omissions"]
+            or len(receipt["included_item_ids"]) != len(sources)
+            or request["packet_id"] != receipt["packet_id"] or request["packet_sha256"] != receipt["packet_sha256"]):
+        raise AssertionError("The displayed role packet differs from the requested evidence or prompt")
+    return prepared
+
+
 def send_turn(run, board, skill, prompt, sources):
     run.command("/skill select " + skill, "Outgoing preview", heading="Outgoing preview")
     run.command("/draft " + prompt, "Outgoing preview", heading="Outgoing preview")
     for query, path in sources:
         run.attach(query, path, query if board == "08" and path.endswith(".docx") else None)
-    run.command("/preview", "Local omissions: 0", heading="Outgoing preview")
-    prepared = next(doc["result"]["outcome"] for doc in reversed(run.documents())
-                    if isinstance(doc, dict) and doc.get("status") == "turn_prepared")
-    attachment = json.loads(prepared["request"]["attachment_utf8"])
-    if {row["origin"]["source_relative_path"] for row in attachment["items"]} != {path for _, path in sources}:
-        raise AssertionError("The reviewed role packet omitted its source")
+    wait_for(run.child, run.width, "Local omissions: 0", heading="Outgoing preview", empty_composer=True)
+    prepared = reviewed_attachment(run.documents(), sources, prompt)
     screen = run.command("/send", "Type SEND")
     challenge = re.search(r"Type SEND ([0-9a-f]{8})", screen).group(1)
     run.command("SEND " + challenge, "Turn settled")

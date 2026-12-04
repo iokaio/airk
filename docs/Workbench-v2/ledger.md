@@ -1058,3 +1058,28 @@ The regression reproduces the retained 09-80 refusal, including the observation 
 Admin passed 286 tests and skipped two. The file-level teardown in `packages/admin/test/browserReview.dom.test.mjs:12` failed on the profile lockfile with `EBUSY`. Edge PID 75684 acknowledged Browser.close. Owner PID 109316 reported seven job processes at close, drained the job and exited with code zero. No process still referenced the profile at inspection. The Windows Edge harness follow-up owns this recurrence.
 
 Shared UI passed 251 tests with one skipped, and the complete VS Code suite passed 1,157 with two skipped. Both ran serially under Edge after the Admin run.
+
+### Console gallery on the reviewed snapshot stack
+
+Board 08 at 80 columns started with all three members unverified. Its saved viewport showed Contracts, Manuscript and QA exports each as “Could not verify” and zero published out of three. The capture driver had assumed all three statuses would be available before the role journey began. The driver now requires exactly one disclosure for each expected name, checks the revision format, checks confirmed absence against the fixture's actual missing index, and requires both displayed totals to agree with the individual rows. The private `gallery-intro-disclosures` check exercised that retained frame and the fully published Start frame. Four inconsistent totals, substituted names or false absence variants failed the check. This change is confined to capture tooling.
+
+During the 120-column writer journey, the two evidence additions produced a ready preview for the exact prompt, contract and compatibility guide. The capture driver then requested another Prepare without a draft edit. That new operation returned the native `scoped_read_unavailable` refusal. The session ended without Send or a published frame. The driver now reads the latest native operation and the visible preview from the last evidence addition, checks the ordered citations including duplicates, the prompt, the omission count and the packet ID and digest, then issues the ordinary separately confirmed Send. A retained-transcript check accepted the exact preview and rejected the subsequent refusal, reordered evidence, a changed prompt and an empty transcript. The product still performs its own admission at Send.
+
+All 14 role boards and seven terminal screens were captured in Edge-idle disposable I4 runs at `b31bdbb92`. Each width has a visible-cell transcript and a PNG checked by OCR. The 120- and 80-column frames are paired in the [console gallery](design/ui-review/parity/README.md#foreground-console). On Board 11, later publication of the fixture left both original observations and the acceptance available with their recorded revisions and a freshness warning.
+
+| Private batch | Frames | Files | Live I4 time |
+| --- | --- | ---: | ---: |
+| `outer-selection` | 01, 09, Start and Search | 16 | 142.82 s |
+| `outer-read` | 05, 06, 12, outgoing preview, permissions, sub-agents and palette | 28 | 398.48 s |
+| `outer-case` | 11, including native acceptance and reopen | 4 | 86.23 s |
+| `gallery-qa` | 08 and 10 | 8 | 199.62 s |
+| `resumed-architect` | 02, 03 and recorded activity | 12 | 236.08 s |
+| `fresh-writer` | 13 and 14 | 8 | 205.36 s |
+| `resumed-missing` | 04 and the missing-index handoff | 4 | 50.79 s |
+| `resumed-export` | 07, including the two exporter turns | 4 | 175.83 s |
+
+After Orca restarted, the worktree and target had no matching Cargo, compiler, test, disposable service or Edge processes, and no recent partial compiler outputs. The interrupted architect batch had zero completed frames and no passing receipt. Both boards were restarted in a fresh install. The completed QA batch retained its independent I4 and audit receipts.
+
+The final file audit matched all 84 source and destination hashes. Both widths have 21 PNG/text pairs at 1,440 × 864 and 960 × 864 pixels. Every PNG contains only image chunks. Five-crate all-target Clippy passed in 12.07 seconds. The complete serialized Edge suites passed 286 Admin tests (two skipped), 251 shared UI tests (one skipped) and 1,157 VS Code tests (two skipped). Repository checks passed for 12,537 public files and the whitespace check passed.
+
+The final 67-test native run passed 66 and failed one in 82.342 seconds (2,413 filtered). `console_refuses_stale_passages_after_live_publication_and_catalog_changes` completed its first post-reconnect Send and obtained the changed-source warning after real publication. The subsequent confirmed Send anyway returned `workbench_packet_binding_mismatch`. The final native case witness passed. The same 67 tests passed in the earlier `outer-status` run at this product revision. The coordinator assigned the new failure to a separate diagnosis. The failing run and its service journal remain private. Its original harness dropped the scoped command transcript when it returned the test failure.

@@ -5,7 +5,7 @@
   ▌ Review decision
   Claude Code   Ask before editing   Recording idle   Requests 0
   Offer patch in Exporter · 3 citations · Recorded by Exporter reviewer
-  Decision 772648f0 · F2 confirms this save. Esc returns to the draft.
+  Decision fc971250 · F2 confirms this save. Esc returns to the draft.
   Rows 1–23 of 26 · PgUp/PgDn
   ┌─ Offer patch ───────────────────────────────────────────────────────────┐
   │ Payout CSV · writer v2                                                  │
@@ -22,9 +22,9 @@
   │ before changing the importer.                                           │
   └─────────────────────────────────────────────────────────────────────────┘
   ┌─ Indexed sources and turn ──────────────────────────────────────────────┐
-  │ Payments.xlsx @ 1b36b880                                                │
-  │ reviews/candidate-v2.rs @ f8fdf12c                                      │
-  │ reviews/exporter-tests.txt @ f8fdf12c                                   │
+  │ Payments.xlsx @ 49d41c68                                                │
+  │ reviews/candidate-v2.rs @ 77f8fdec                                      │
+  │ reviews/exporter-tests.txt @ 77f8fdec                                   │
   │ Sent with this turn · 3 items · Payments.xlsx, candidate-v2.rs,         │
   │ exporter-tests.txt (from the packet receipt)                            │
   │ Recorded tool activity                                                  │

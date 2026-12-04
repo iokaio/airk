@@ -9,9 +9,9 @@
   ┌─ Project and client ─────────────────────────────────────────────────┐  ┌─ Index coverage ──────────────────────┐
   │ Project: Manuscript exports                                          │  │  COMPLETE                             │
   │ Intended write folder: Manuscript                                    │  │ 3 ready · 3 selected indexes          │
-  │ This client can write elsewhere.                                     │  │ Contracts @ 7bce98c2                  │
-  │ Client: Claude Code                                                  │  │ Manuscript @ 67dc54a3                 │
-  │ Edit mode: Ask before editing                                        │  │ QA exports @ c4b36e5b                 │
+  │ This client can write elsewhere.                                     │  │ Contracts @ 783093e0                  │
+  │ Client: Claude Code                                                  │  │ Manuscript @ 6edea5a1                 │
+  │ Edit mode: Ask before editing                                        │  │ QA exports @ 4f7683b7                 │
   │ Allow sub-agents: Off                                                │  └───────────────────────────────────────┘
   │ Requested Ask before editing (this draft). Effective Ask before      │
   │ editing. Settings revision absent.                                   │

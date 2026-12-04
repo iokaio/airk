@@ -4,7 +4,7 @@
 
   ▌ Draft evidence
   Claude Code   Ask before editing   Recording idle   Requests 0
-  Selected evidence 3 of 3 · Indexed revision 67dc54a3
+  Selected evidence 3 of 3 · Indexed revision 82e0b8d8
   Destination: Claude Code configured account · 3081 / 4096 attachment bytes
   · 0 omitted
   Rows 1–22 of 37 · PgUp/PgDn
@@ -26,7 +26,7 @@
   │   2  Selected · src/docx_writer.rs                                      │
   │▌> 3  Selected · docs/compatibility.md                                   │
   └─────────────────────────────────────────────────────────────────────────┘
-  ┌─ Evidence b2090c69 ─────────────────────────────────────────────────────┐
+  ┌─ Evidence 22415f44 ─────────────────────────────────────────────────────┐
   │ # Compatibility guide                                                   │
   │                                                                         │
   │ Harbor Ledger tells readers what an export is expected to do.           │

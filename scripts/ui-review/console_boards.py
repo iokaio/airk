@@ -148,6 +148,27 @@ def publish_exporter(client,state,exporter,environment):
     raise TimeoutError("Exporter publication is unfinished")
 
 
+def check_start_coverage(frame, payout, missing_payments):
+    names = ("Payments spec", "Exporter", "Importer") if payout else ("Contracts", "Manuscript", "QA exports")
+    published = 0
+    for name in names:
+        prefix = re.escape(name) + r"(?: @ ([0-9a-f]{8})\b| · (unpublished|could not verify)\b)"
+        rows = re.findall(prefix, frame, re.IGNORECASE)
+        if len(rows) != 1:
+            raise AssertionError(f"Expected one publication disclosure for {name}")
+        revision, state = rows[0]
+        expected_missing = missing_payments and name == "Payments spec"
+        if revision:
+            if expected_missing:
+                raise AssertionError("Unpublished fixture member showed a revision")
+            published += 1
+        elif state.casefold() == "unpublished" and not expected_missing:
+            raise AssertionError(f"Published fixture member {name} was reported unpublished")
+    if (f"Index coverage: {published} of 3 published" not in frame
+            or f"{published} ready · 3 selected indexes" not in frame):
+        raise AssertionError("Coverage totals did not match the three member disclosures")
+
+
 def exercise(client, state, catalog, boards, roots, indexes, directory, width):
 
     for board in boards:
@@ -169,8 +190,7 @@ def exercise(client, state, catalog, boards, roots, indexes, directory, width):
         run = Journey(child, width, lane)
         try:
             intro = wait_for(child, width, "Intended write folder")
-            ready = 2 if board == "04" else 3
-            assert f"Index coverage: {ready} of 3 published" in intro, "Unexpected starting publication vector"
+            check_start_coverage(intro, payout, board == "04")
             if board.startswith("T"):
                 if board == "T03":
                     frame = run_board(run, "06")

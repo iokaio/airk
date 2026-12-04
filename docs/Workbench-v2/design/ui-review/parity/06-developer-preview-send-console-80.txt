@@ -12,7 +12,7 @@
   ┌─ Attachment and context ────────────────────────────────────────────────┐
   │ Include context: On                                                     │
   │ 1337 / 4096 UTF-8 attachment bytes                                      │
-  │ Packet SHA-256 11d53c0c                                                 │
+  │ Packet SHA-256 4d2a5cfd                                                 │
   │                                                                         │
   │ Included in this packet                                                 │
   │ Payments.xlsx                                                           │
@@ -31,6 +31,6 @@
   │ History: Fresh                                                          │
   │ Skill: Packet preview                                                   │
 ───────────────────────────────────────────────────────────────────────────────
-  ▌ > /preview
+  ▌ > Type a prompt or / for commands
 
    F3  Exact packet   F6  Confirm Send   F1  Actions   PgUp/PgDn

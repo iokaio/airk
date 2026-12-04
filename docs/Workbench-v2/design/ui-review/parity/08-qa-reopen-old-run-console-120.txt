@@ -7,7 +7,7 @@
   Indexed worksheet · Selected output only
 
   ┌─ Output worksheet ───────────────────────────────────────────────────┐  ┌─ Citations and details ───────────────┐
-  │ Expected present · BLUE HARBOR                                       │  │ out/manuscript-old.docx @ 33ae7649    │
+  │ Expected present · BLUE HARBOR                                       │  │ out/manuscript-old.docx @ 14d03b9f    │
   │ Found · Passed                                                       │  │ Only the selected output passages     │
   │                                                                      │  │ were inspected.                       │
   │ Expected absent · AMBER LANTERN                                      │  │                                       │

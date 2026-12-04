@@ -7,9 +7,9 @@
   Local review draft
 
   ┌─ Wording review ───────────────────────────────────────────┐  ┌─ Indexed sources and turn ──────────────────────┐
-  │ Compatibility guide · section 2                            │  │ export-contract.docx @ 7abf5906                 │
-  │                                                            │  │ docs/compatibility.md @ 86ab36be                │
-  │ Earlier wording                                            │  │ runs/qa-18.md @ c33bd61b                        │
+  │ Compatibility guide · section 2                            │  │ export-contract.docx @ cfd78286                 │
+  │                                                            │  │ docs/compatibility.md @ 203128b1                │
+  │ Earlier wording                                            │  │ runs/qa-18.md @ 676e7fbc                        │
   │ All exports omit scenes marked Cut.                        │  │ Sent with this turn · 2 items ·                 │
   │                                                            │  │ export-contract.docx, compatibility.md (from    │
   │ Proposed wording                                           │  │ the packet receipt)                             │
