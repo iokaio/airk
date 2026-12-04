@@ -3,10 +3,11 @@
 use airk_core::{
     identity::{Incarnation, Sha256Digest, framed_digest},
     service::WindowLease,
-    workbench_records::{Client, WorkbenchId},
+    workbench_records::{CaseObservation, CaseRefusal, CaseRunDeclaration, Client, WorkbenchId},
 };
 use serde::{Deserialize, Serialize};
 
+pub mod case_files;
 mod channel;
 pub use channel::{Channel, Opening, Witness};
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -70,6 +71,20 @@ impl ReplyFrame {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+    BeginCaseWitness {
+        expected_instance: Incarnation,
+        owner_generation: Incarnation,
+        window_id: Incarnation,
+        lease: WindowLease,
+        declaration: Box<CaseRunDeclaration>,
+    },
+    FinishCaseWitness {
+        run_id: WorkbenchId,
+        observed: CaseObservation,
+    },
+    CancelCaseWitness {
+        run_id: WorkbenchId,
+    },
     Open {
         expected_instance: Incarnation,
         owner_generation: Incarnation,
@@ -186,6 +201,19 @@ pub const MAX_HOST_STATEMENT_BYTES: usize = 8 * 1024;
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
+    CaseWitnessReserved {
+        run_id: WorkbenchId,
+        session_id: WorkbenchId,
+        build: std::path::PathBuf,
+        fixture: std::path::PathBuf,
+    },
+    CaseWitnessRecorded {
+        run_id: WorkbenchId,
+    },
+    CaseWitnessCancelled {},
+    CaseWitnessRefused {
+        reason: CaseRefusal,
+    },
     Opened {},
     PreparedStaged {},
     Authorized {},

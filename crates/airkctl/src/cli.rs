@@ -136,6 +136,11 @@ enum Command {
     Rotate,
     /// Review and submit a public bug report, feature request or feedback.
     Feedback,
+    /// Run and inspect bounded native QA cases.
+    Case {
+        #[command(subcommand)]
+        action: case::Command,
+    },
     /// Open the interactive Workbench or run a scoped Workbench operation.
     ///
     /// With no subcommand, opens the console. Use --web for the browser.
@@ -3662,6 +3667,7 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
             }
         }
         Command::Feedback => feedback::run(cx),
+        Command::Case { action } => case::run(cx, selection, action),
         Command::Workbench { launch, action, .. } => {
             workbench::enter(cx, selection, launch, action)
         }
@@ -3932,6 +3938,7 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
             crate::workbench::GeneralCommand::Project { .. }
         ),
         Command::Scoring { .. }
+        | Command::Case { .. }
         | Command::Agents {
             action: AgentsCommand::Skills(_),
         } => true,
@@ -3967,6 +3974,7 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
 }
 
 mod arbiter;
+mod case;
 pub(crate) mod feedback;
 mod library;
 mod online_admission;

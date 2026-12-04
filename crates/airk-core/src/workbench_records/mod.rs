@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native types for local Workbench payloads. The service admits callers and Store owns disk I/O.
 
+mod case;
 mod disposition;
 pub mod reads;
 mod recipe;
@@ -10,6 +11,7 @@ mod trail;
 pub mod trail_management;
 pub mod transfer;
 
+pub use case::*;
 pub use disposition::*;
 pub use recipe::*;
 pub use record::*;

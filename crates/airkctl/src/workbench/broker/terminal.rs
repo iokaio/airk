@@ -34,6 +34,15 @@ impl TerminalWorkbenchOwner {
                 "Workbench owner requires an interactive terminal.",
             ));
         }
+        Self::open_scoped(selection, "Workbench terminal")
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn open_case(selection: WindowScopeSelection) -> Result<Self, ErrorLine> {
+        Self::open_scoped(selection, "Workbench case witness")
+    }
+
+    fn open_scoped(selection: WindowScopeSelection, label: &str) -> Result<Self, ErrorLine> {
         let crate::install::Discovery::Verified(installation) = crate::install::discover() else {
             return Err(unavailable(
                 "Workbench owner requires a verified native service.",
@@ -49,7 +58,7 @@ impl TerminalWorkbenchOwner {
         let (id, lease) = match crate::service::request_fenced(
             &root,
             ControlMethod::WindowOpen {
-                label: "Workbench terminal".into(),
+                label: label.into(),
                 owner_pid: std::process::id(),
             },
             env!("CARGO_PKG_VERSION"),
@@ -99,6 +108,11 @@ impl TerminalWorkbenchOwner {
             }
             reply => Err(crate::service::refusal(&reply)),
         }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn case_credentials(&self) -> (Incarnation, Incarnation, WindowLease) {
+        (self.instance, self.id, self.lease.clone())
     }
 
     pub fn scope_identity(&self) -> Option<Sha256Digest> {

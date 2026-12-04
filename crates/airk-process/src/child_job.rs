@@ -284,7 +284,7 @@ impl ChildJob {
     }
 
     #[cfg(windows)]
-    fn unassigned_with_process_limit(process_limit: u32) -> Result<Self> {
+    pub fn unassigned_with_process_limit(process_limit: u32) -> Result<Self> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
         use windows_sys::Win32::System::JobObjects::{
             CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,

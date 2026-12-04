@@ -33,15 +33,18 @@ use windows_sys::Win32::{
             OpenJobObjectW, QueryInformationJobObject, SetInformationJobObject,
         },
         Threading::{
-            CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
+            CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
             DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
             GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
             LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-            PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_INFORMATION, STARTF_USESTDHANDLES,
-            STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+            PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_INFORMATION, QueryFullProcessImageNameW,
+            ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess,
+            UpdateProcThreadAttribute, WaitForSingleObject,
         },
     },
 };
+
+type ImageAdmission<'a> = &'a mut dyn FnMut(&AtomicJobChild) -> Result<()>;
 
 fn environment_name_order(left: &[u16], right: &[u16]) -> Ordering {
     // SAFETY: these validated entries are NUL-terminated UTF-16 keys.
@@ -287,6 +290,28 @@ impl ChildJob {
         self.spawn_guarded_command_with_parent(program, args, cwd, environment, None)
     }
 
+    /// Place the child atomically in this job and prove its retained image
+    /// while its primary thread is suspended. A refusal terminates and reaps
+    /// the suspended child without letting it execute.
+    pub fn spawn_admitted_command(
+        &self,
+        program: &Path,
+        args: &[String],
+        cwd: &Path,
+        environment: &BTreeMap<String, String>,
+        mut admit: impl FnMut(&AtomicJobChild) -> Result<()>,
+    ) -> Result<AtomicJobChild> {
+        let (directory, block) = command_context(cwd, environment)?;
+        self.spawn_guarded_pipe(
+            program,
+            args,
+            None,
+            Some((&directory, &block)),
+            None,
+            Some(&mut admit),
+        )
+    }
+
     pub(super) fn spawn_guarded_command_with_parent(
         &self,
         program: &Path,
@@ -295,18 +320,15 @@ impl ChildJob {
         environment: &BTreeMap<String, String>,
         parent: Option<&Self>,
     ) -> Result<AtomicJobChild> {
-        ensure!(
-            cwd.is_absolute(),
-            "contained command working directory must be absolute"
-        );
-        let directory: Vec<_> = cwd.as_os_str().encode_wide().collect();
-        ensure!(
-            !directory.contains(&0),
-            "invalid contained command directory"
-        );
-        let directory: Vec<_> = directory.into_iter().chain(Some(0)).collect();
-        let block = environment_block(environment)?;
-        self.spawn_guarded_pipe(program, args, None, Some(&directory), Some(&block), parent)
+        let (directory, block) = command_context(cwd, environment)?;
+        self.spawn_guarded_pipe(
+            program,
+            args,
+            None,
+            Some((&directory, &block)),
+            parent,
+            None,
+        )
     }
 
     fn spawn_guarded_pipe(
@@ -314,9 +336,9 @@ impl ChildJob {
         program: &Path,
         args: &[String],
         stderr: Option<&File>,
-        cwd: Option<&[u16]>,
-        environment: Option<&[u16]>,
+        context: Option<(&[u16], &[u16])>,
         parent: Option<&Self>,
+        admit: Option<ImageAdmission<'_>>,
     ) -> Result<AtomicJobChild> {
         ensure!(
             program.is_absolute(),
@@ -384,6 +406,15 @@ impl ChildJob {
         // SAFETY: native output is writable; program, mutable command, explicit
         // handle/job lists and startup structure all live through CreateProcess.
         let mut information: PROCESS_INFORMATION = unsafe { mem::zeroed() };
+        let (directory, environment) = context
+            .map_or((std::ptr::null(), std::ptr::null()), |(directory, env)| {
+                (directory.as_ptr(), env.as_ptr().cast())
+            });
+        let mut flags =
+            CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT;
+        if admit.is_some() {
+            flags |= CREATE_SUSPENDED;
+        }
         ensure!(
             unsafe {
                 CreateProcessW(
@@ -392,9 +423,9 @@ impl ChildJob {
                     std::ptr::null(),
                     std::ptr::null(),
                     1,
-                    CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
-                    environment.map_or(std::ptr::null(), |block| block.as_ptr().cast()),
-                    cwd.map_or(std::ptr::null(), |directory| directory.as_ptr()),
+                    flags,
+                    environment,
+                    directory,
                     &startup.StartupInfo,
                     &mut information,
                 )
@@ -404,16 +435,41 @@ impl ChildJob {
         // SAFETY: successful creation transfers these two real handles.
         let process = unsafe { OwnedHandle::from_raw_handle(information.hProcess) };
         let thread = unsafe { OwnedHandle::from_raw_handle(information.hThread) };
-        drop(thread);
         drop((input, output, error, input_read, output_write, error_write));
-        Ok(AtomicJobChild {
+        let child = AtomicJobChild {
             process,
             pid: information.dwProcessId,
             stdin: Some(File::from(OwnedHandle::from(input_write))),
             stdout: Some(File::from(OwnedHandle::from(output_read))),
             stderr: Some(File::from(OwnedHandle::from(error_read))),
-        })
+        };
+        if let Some(admit) = admit {
+            admit(&child)?;
+            // SAFETY: the retained primary thread was created suspended above.
+            ensure!(
+                unsafe { ResumeThread(thread.as_raw_handle()) } == 1,
+                "cannot resume admitted child"
+            );
+        }
+        Ok(child)
     }
+}
+
+fn command_context(
+    cwd: &Path,
+    environment: &BTreeMap<String, String>,
+) -> Result<(Vec<u16>, Vec<u16>)> {
+    ensure!(
+        cwd.is_absolute(),
+        "contained command working directory must be absolute"
+    );
+    let mut directory: Vec<_> = cwd.as_os_str().encode_wide().collect();
+    ensure!(
+        !directory.contains(&0),
+        "invalid contained command directory"
+    );
+    directory.push(0);
+    Ok((directory, environment_block(environment)?))
 }
 
 fn inheritable(handle: BorrowedHandle<'_>) -> io::Result<OwnedHandle> {
@@ -538,6 +594,41 @@ impl AtomicJobChild {
         }
         Ok(assigned != 0)
     }
+    /// Query the image through the retained process handle, including before
+    /// a suspended primary thread starts.
+    pub fn image_path(&self) -> io::Result<std::path::PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        let mut buffer = vec![0u16; 32_768];
+        let mut length = buffer.len() as u32;
+        // SAFETY: the process handle and output buffer are valid and retained.
+        if unsafe {
+            QueryFullProcessImageNameW(
+                self.process.as_raw_handle(),
+                0,
+                buffer.as_mut_ptr(),
+                &mut length,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(std::ffi::OsString::from_wide(&buffer[..length as usize]).into())
+    }
+
+    pub fn wait_until(&self, deadline: std::time::Instant) -> io::Result<ExitStatus> {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        let millis = remaining
+            .as_millis()
+            .saturating_add(1)
+            .min(u128::from(u32::MAX - 1)) as u32;
+        // SAFETY: the process handle is retained and the wait is bounded.
+        match unsafe { WaitForSingleObject(self.process.as_raw_handle(), millis) } {
+            WAIT_OBJECT_0 => self.status(),
+            WAIT_TIMEOUT => Err(io::ErrorKind::TimedOut.into()),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
+
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         // SAFETY: actual retained process handle, never a numerical PID signal.
         match unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) } {
