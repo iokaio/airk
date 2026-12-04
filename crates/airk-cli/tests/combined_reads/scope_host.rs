@@ -568,3 +568,166 @@ async fn read_registered_click(f: &Fixture) -> Result<()> {
     }
     Ok(())
 }
+
+// Both peers must execute the same installed fixture image. Keep all I2 framing,
+// binary admission and Window recording on their production paths.
+#[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
+#[test]
+#[ignore = "requires the matching disposable editor recording libtest image"]
+fn installed_editor_records_the_live_window_and_refuses_foreign_peers() -> Result<()> {
+    let source = PathBuf::from(
+        std::env::var_os("AIRK_TEST_WB_SCOPE_HOST_IMAGE").context("matched editor fixture")?,
+    );
+    super::project_disposition::with_project_image(
+        &source,
+        |_| Ok(()),
+        |f| {
+            let installed = f.candidate.with_file_name("airk.exe");
+            const SESSION: &str =
+                "cli::session::tests::editor_recording::pinned_editor_recording_session";
+            let command = |image: &Path, entry: &str, control: &Path| {
+                let mut command = Command::new(image);
+                command
+                    .args(["--exact", entry, "--ignored", "--nocapture"])
+                    .env_remove("AIRK_TEST_SCOPE_BROWSER_CONTROL")
+                    .env_remove("AIRK_TEST_UI_PARITY_ROLE_TURNS")
+                    .env_remove("AIRK_TEST_UI_PARITY_PERMISSIONS")
+                    .env("AIRK_TEST_UI_EDITOR_CONTROL", control)
+                    .env("AIRK_TEST_SCOPE_EDITOR_CONTROL", control)
+                    .env("AIRK_TEST_UI_EDITOR_RECORDING", "1")
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .creation_flags(0x08000000);
+                command
+            };
+            let bad_state = f.owner.path().join("i4/state");
+            std::fs::create_dir_all(&bad_state)?;
+            for (image, entry, control, reason) in [
+                (
+                    source.as_path(),
+                    SESSION,
+                    f.control.as_path(),
+                    "requires its pinned I4 helper and state",
+                ),
+                (
+                    installed.as_path(),
+                    SESSION,
+                    f.owner.path(),
+                    "requires a disposable state under test TEMP",
+                ),
+                (
+                    installed.as_path(),
+                    SESSION,
+                    bad_state.as_path(),
+                    "unverified editor recording fixture",
+                ),
+                (
+                    installed.as_path(),
+                    OWNER_TEST,
+                    f.control.as_path(),
+                    "launcher must be the pinned I4 helper",
+                ),
+            ] {
+                let reply = command(image, entry, control).output()?;
+                ensure!(
+                    !reply.status.success()
+                        && String::from_utf8_lossy(&reply.stderr).contains(reason),
+                    "fixture must refuse {reason}: {}",
+                    String::from_utf8_lossy(&reply.stderr)
+                );
+            }
+
+            let mut launch = command(&installed, SESSION, &f.control);
+            launch.stdout(Stdio::null());
+            let mut child = OwnedProcess::start_with_process_limit(launch, 6)?;
+            let mut input = child.child.stdin.take().context("editor input")?;
+            let mut output = child.child.stderr.take().context("editor frames")?;
+            let mut editor = AgentParitySession::spawn(
+                &f.control,
+                true,
+                move |mut reader, mut server, _| {
+                    let sender = std::thread::spawn(move || std::io::copy(&mut reader, &mut input));
+                    let delivered = std::io::copy(&mut output, &mut server);
+                    let closed = sender.join();
+                    let exit = child.child.wait();
+                    u8::from(
+                        !matches!((delivered, closed, exit), (Ok(_), Ok(Ok(_)), Ok(status)) if status.success()),
+                    )
+                },
+            )?;
+            let clock = super::super::common::block_on(pipe::clock(&f.control))?;
+            let project = f.projects[0];
+            let index = f.indexes[0];
+            let selection = WindowScopeSelection {
+                namespace: clock.namespace,
+                expected_catalog_revision: clock.revision,
+                project_ids: vec![project],
+                index_ids: vec![index],
+            };
+            let scope = editor_scope(&mut editor, &selection)?;
+            let hello = editor.call(json!({"hello":{"protocol":1,"owner_kind":"vscode_panel"}}))?;
+            assert_eq!(hello["status"], "hello", "{hello}");
+            let folder = Path::new(&f.registrations[0].root).join("api");
+            let conversation = id(42);
+            let click = id(43);
+            editor_start(&mut editor, &scope, &folder, conversation, click)?;
+            let address = json!({"conversation_id":conversation,"click_id":click});
+            let active = editor_live_turn(&mut editor, &address)?;
+            let recording = &active["turn"]["recording_address"];
+            assert_eq!(recording["index_id"], json!(index), "{active}");
+            let session = recording["session_id"]
+                .as_str()
+                .context("confirmed editor session")?;
+            let stopped = editor.call(json!({"stop":address}))?;
+            assert_ne!(stopped["status"], "refused", "{stopped}");
+            let query = json!({"recording_index":index,"session":session,"capture":"outline"});
+            let deadline = Instant::now() + Duration::from_secs(8);
+            loop {
+                let trail = workbench_session(&mut editor, "trail_query", &query)?;
+                let page = &trail["result"];
+                let rows = page["events"].as_array()
+                    .with_context(|| format!("recorded editor result missing its events: {trail}"))?;
+                let kinds: Vec<_> = rows
+                    .iter()
+                    .map(|row| {
+                        (
+                            row.pointer("/row/event/kind").and_then(Value::as_str),
+                            row.pointer("/row/witness/kind").and_then(Value::as_str),
+                        )
+                    })
+                    .collect();
+                if kinds.iter().any(|pair| pair.0 == Some("command_exit")) {
+                    assert_eq!(
+                        kinds,
+                        [
+                            (Some("command_launch"), Some("workbench_host")),
+                            (Some("agent_statement"), Some("client_stream")),
+                            (Some("command_exit"), Some("workbench_host"))
+                        ]
+                    );
+                    assert!(
+                        rows.iter()
+                            .all(|row| row.pointer("/row/turn_id") == Some(&json!(click))
+                                && row.pointer("/row/session_id") == Some(&json!(session)))
+                    );
+                    break;
+                }
+                ensure!(Instant::now() < deadline, "editor exit witness missing");
+            }
+            let narrow = WindowScopeSelection {
+                index_ids: vec![f.indexes[1]],
+                ..selection
+            };
+            let replacement = editor_scope(&mut editor, &narrow)?;
+            assert_ne!(
+                scope["selection"]["scope_identity"],
+                replacement["selection"]["scope_identity"]
+            );
+            let denied = editor.call(json!({"invoke":{"argv":["tools","call","trail_query","--args",query.to_string()],"deadline_ms":15000}}))?;
+            assert_eq!(denied["class"], "refused", "{denied}");
+            assert_eq!(denied["stdout"], "");
+            Ok(())
+        },
+    )
+}

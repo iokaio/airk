@@ -34,6 +34,8 @@ use std::os::{fd::OwnedFd, unix::net::UnixStream};
 
 pub(crate) use super::window::GrantedScope;
 
+#[cfg(all(test, windows, debug_assertions, feature = "test-support"))]
+pub(crate) mod recording_fixture;
 mod terminal;
 #[cfg(all(test, windows))]
 mod tests;
@@ -73,6 +75,8 @@ pub(crate) struct Broker {
     next_host: Option<Host>,
     #[cfg(all(windows, feature = "test-support"))]
     fixture_host: bool,
+    #[cfg(all(test, windows, debug_assertions, feature = "test-support"))]
+    recording_fixture: Option<recording_fixture::PinnedFixture>,
 }
 
 struct Preview {
@@ -129,6 +133,10 @@ impl Broker {
         if let Some(host) = self.next_host.take() {
             return Ok(host);
         }
+        #[cfg(all(test, windows, debug_assertions, feature = "test-support"))]
+        if self.recording_fixture.is_some() {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
         Host::launch(kind)
     }
 
@@ -151,6 +159,15 @@ impl Broker {
             fixture_host: true,
             ..Self::default()
         })
+    }
+
+    #[cfg(all(test, windows, debug_assertions, feature = "test-support"))]
+    pub(crate) fn with_pinned_editor_fixture(
+        fixture: recording_fixture::PinnedFixture,
+    ) -> anyhow::Result<Self> {
+        let mut broker = Self::with_scope_fixture(fixture.spawn_owner()?)?;
+        broker.recording_fixture = Some(fixture);
+        Ok(broker)
     }
 
     fn process(
@@ -335,6 +352,22 @@ impl Broker {
         }
         #[cfg(all(windows, feature = "test-support"))]
         if self.fixture_host {
+            #[cfg(all(test, windows, debug_assertions, feature = "test-support"))]
+            if let Some(fixture) = self.recording_fixture.clone() {
+                if authority.scope.is_none()
+                    || authority
+                        .root
+                        .and_then(|root| root.canonicalize().ok())
+                        .as_deref()
+                        != Some(fixture.control())
+                {
+                    return Err(wire::Code::RecordingPeerUnverified);
+                }
+                return crate::install::with_fixture_discovery(
+                    move || fixture.discover(),
+                    || authorize(authority, owner, coordinates, deadline),
+                );
+            }
             return Err(wire::Code::RecordingPeerUnverified);
         }
         authorize(authority, owner, coordinates, deadline)

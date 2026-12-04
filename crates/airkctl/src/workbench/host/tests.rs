@@ -1990,8 +1990,9 @@ fn scope_owner_subprocess() -> anyhow::Result<()> {
 
     let browser_root = std::env::var_os("AIRK_TEST_SCOPE_BROWSER_CONTROL").map(PathBuf::from);
     #[cfg(debug_assertions)]
-    let recording_fixture = if std::env::var_os("AIRK_TEST_UI_PARITY_ROLE_TURNS").is_some()
-        || std::env::var_os("AIRK_TEST_SCOPE_RECORD_ACTIVITY").is_some()
+    let recording_fixture = if browser_root.is_some()
+        && (std::env::var_os("AIRK_TEST_UI_PARITY_ROLE_TURNS").is_some()
+            || std::env::var_os("AIRK_TEST_SCOPE_RECORD_ACTIVITY").is_some())
     {
         use anyhow::Context;
         let control = browser_root.as_ref().context("private fixture state")?;
@@ -2095,6 +2096,37 @@ fn scope_owner_subprocess() -> anyhow::Result<()> {
         },
     };
     let Some(root) = browser_root else {
+        #[cfg(all(test, windows, debug_assertions, feature = "test-support"))]
+        if std::env::var_os("AIRK_TEST_UI_EDITOR_RECORDING").is_some() {
+            use crate::workbench::broker::recording_fixture::PinnedFixture;
+            use anyhow::{Context, ensure};
+            let root = graphical_root.as_deref().context("missing editor fixture state")?;
+            let fixture = PinnedFixture::admit(root)?;
+            let peer = matched_pipe_peer(
+                pipe_server(&std::io::stdin()),
+                pipe_server(&std::io::stderr()),
+            )
+            .context("editor recording needs one launcher for both pipes")?;
+            let owner = airk_process::client_owner::observe()?;
+            let handle = owner
+                .windows_launcher(peer)
+                .context("editor recording launcher is not the parent")?;
+            fixture.require_launcher(handle)?;
+            ensure!(!owner.exited(), "editor recording launcher is unavailable");
+            host.recording = Recorder::start_pinned_editor(host.owner_id, peer, fixture)
+                .map(Some)
+                .ok_or(RecordingRefusal::RecordingPeerUnverified);
+            ensure!(
+                serve(std::io::stdin(), std::io::stderr(), &mut host, || !owner.exited()) == 0,
+                "installed editor recording owner failed"
+            );
+            return Ok(());
+        }
+        anyhow::ensure!(
+            std::env::var_os("AIRK_TEST_UI_PARITY_ROLE_TURNS").is_none()
+                && std::env::var_os("AIRK_TEST_SCOPE_RECORD_ACTIVITY").is_none(),
+            "private recording state required"
+        );
         assert_eq!(
             serve(std::io::stdin(), std::io::stderr(), &mut host, || true),
             0

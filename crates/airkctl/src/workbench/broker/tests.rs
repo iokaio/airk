@@ -77,6 +77,32 @@ fn recording_scope_refusal_is_typed_and_does_not_cancel_or_replay_send() {
     );
 }
 
+#[cfg(all(debug_assertions, feature = "test-support"))]
+#[test]
+fn unverified_editor_fixture_refuses_recording_before_discovery() {
+    let (grant, _) = scope();
+    let lease = WindowLease::from_bytes([12; 32]);
+    let authority = WindowAuthority {
+        instance: id(8),
+        window_id: id(9),
+        lease: &lease,
+        epoch: 1,
+        generation: 2,
+        scope: Some(&grant),
+        root: None,
+    };
+    let coordinates =
+        prepared_authorization((id(1), id(2)), Packet::from(frozen(&grant).as_ref())).unwrap();
+    let mut broker = Broker {
+        fixture_host: true,
+        ..Broker::default()
+    };
+    assert_eq!(
+        broker.authorize(&authority, id(3), coordinates, Instant::now() + DEADLINE),
+        Err(wire::Code::RecordingPeerUnverified)
+    );
+}
+
 fn check_recording_attempt(owner: WorkbenchOwnerKind, expected_refusal: Option<wire::Code>) {
     let (grant, scope) = scope();
     let packet = frozen(&grant);

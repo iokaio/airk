@@ -163,17 +163,30 @@ pub(super) fn socket_peer_attestation() -> Result<(), Code> {
 impl Recorder {
     #[cfg(windows)]
     pub fn start(generation: Incarnation, launcher: u32) -> Option<Self> {
+        Self::spawn(generation, Self::window_open(launcher)?)
+    }
+
+    #[cfg(windows)]
+    fn window_open(launcher: u32) -> Option<Open> {
         let owner = airk_process::client_owner::observe().ok()?;
         let handle = owner.windows_launcher(launcher)?;
         let creation = FileTime(airk_ipc::endpoint::process_creation_filetime(handle).ok()?);
-        Self::spawn(
-            generation,
-            Open::Window {
-                launcher_pid: launcher,
-                launcher_creation_filetime: creation,
-                witness: Witness::default(),
-            },
-        )
+        Some(Open::Window {
+            launcher_pid: launcher,
+            launcher_creation_filetime: creation,
+            witness: Witness::default(),
+        })
+    }
+
+    #[cfg(all(test, windows, debug_assertions, feature = "test-support"))]
+    pub(super) fn start_pinned_editor(
+        generation: Incarnation,
+        launcher: u32,
+        fixture: super::broker::recording_fixture::PinnedFixture,
+    ) -> Option<Self> {
+        Self::spawn_with_discovery(generation, Self::window_open(launcher)?, move || {
+            fixture.discover()
+        })
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]

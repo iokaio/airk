@@ -7,6 +7,8 @@
 use super::*;
 mod admin;
 mod backpressure;
+#[cfg(all(test, windows, debug_assertions, feature = "test-support"))]
+mod editor_recording;
 use serde_json::json;
 use std::sync::mpsc::{Receiver, Sender, channel};
 

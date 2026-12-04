@@ -14,12 +14,29 @@ const { registerWorkbenchVscode } = require(path.join(runtime, 'out/workbench/in
 
 exports.activate = async context => {
   assert.equal(context.extensionMode, vscode.ExtensionMode.Development);
-  const image = fs.realpathSync(process.env.AIRK_TEST_UI_EDITOR_SESSION);
-  assert.equal(path.relative(fs.realpathSync(path.resolve(runtime, '../../../../target/debug/deps')), path.dirname(image)), '');
-  assert.match(path.basename(image), /^combined_reads-[a-f0-9]+\.exe$/i);
-  const imageHash = createHash('sha256');
-  for await (const bytes of fs.createReadStream(image)) imageHash.update(bytes);
-  const sha256 = imageHash.digest('hex');
+  const deps = fs.realpathSync(path.resolve(runtime, '../../../../target/debug/deps'));
+  const recording = process.env.AIRK_TEST_UI_EDITOR_RECORDING === '1';
+  const image = fs.realpathSync(recording ? process.env.AIRK_TEST_WB_SCOPE_HOST_IMAGE : process.env.AIRK_TEST_UI_EDITOR_SESSION);
+  const digest = async file => {
+    const hash = createHash('sha256');
+    for await (const bytes of fs.createReadStream(file)) hash.update(bytes);
+    return hash.digest('hex');
+  };
+  const sha256 = await digest(image);
+  if (recording) {
+    const control = fs.realpathSync(process.env.AIRK_TEST_UI_EDITOR_CONTROL);
+    const installed = fs.realpathSync(path.join(control, '../program/airk.exe'));
+    assert.equal(path.relative(installed, image), '');
+    const source = fs.realpathSync(process.env.AIRK_TEST_UI_EDITOR_OWNER_SOURCE);
+    assert.equal(path.relative(deps, path.dirname(source)), '');
+    assert.match(path.basename(source), /^airkctl-[a-f0-9]+\.exe$/i);
+    assert.equal(sha256, await digest(source), 'I4 recording must use the matched test helper');
+  } else {
+    assert.equal(path.relative(deps, path.dirname(image)), '');
+    assert.match(path.basename(image), /^combined_reads-[a-f0-9]+\.exe$/i);
+  }
+  const entry = recording ? 'cli::session::tests::editor_recording::pinned_editor_recording_session'
+    : 'combined_reads::ui_parity::editor_role_session';
   const project = process.env.AIRK_TEST_UI_EDITOR_PROJECT;
   assert.match(project, /^prj_[a-f0-9]{32}$/);
   if (!vscode.workspace.isTrusted) {
@@ -31,8 +48,9 @@ exports.activate = async context => {
     await granted;
   }
   const session = new AirkctlSession({clientVersion:version, label:'Workbench editor review', launch() {
-    const proc = spawn(image, ['--exact','combined_reads::ui_parity::editor_role_session','--ignored','--nocapture'], {
-      cwd:path.dirname(image), windowsHide:true, stdio:'pipe'
+    const proc = spawn(image, ['--exact',entry,'--ignored','--nocapture'], {
+      cwd:path.dirname(image), windowsHide:true, stdio:'pipe',
+      env:recording ? {...process.env,AIRK_TEST_UI_PARITY_ROLE_TURNS:'1',AIRK_TEST_UI_PARITY_PERMISSIONS:'1'} : process.env
     });
     // Rust libtest writes its test report to stdout. The frame writer owns stderr.
     return {stdin:proc.stdin, stdout:proc.stderr, stderr:proc.stdout,
