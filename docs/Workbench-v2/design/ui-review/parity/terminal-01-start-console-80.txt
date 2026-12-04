@@ -1,35 +1,36 @@
-AIRK WORKBENCH  /  Projects and scope
-Search   [Chat]   Sub-agents   Records   Help
-Manuscript exports · claude · Ask before editing · Recording idle · Requests 0
+  AIRK WORKBENCH   Manuscript exports                          No active turn
+   Search   Chat   Sub-agents   Records   Help
+───────────────────────────────────────────────────────────────────────────────
 
-┌─ Index coverage ────────────────────────────────────────────────────────────┐
-│ 3 selected indexes                                                          │
-│ combined0 @ a0775851                                                        │
-│ combined1 @ a5d991da                                                        │
-│ combined2 @ 7297edc7                                                        │
-│                                                                             │
-└─────────────────────────────────────────────────────────────────────────────┘
-┌─ Project and client ────────────────────────────────────────────────────────┐
-│ Project: Manuscript exports (prj_70707070707070707070707070707070)          │
-│ Intended write folder: fixture/source1                                      │
-│                                                                             │
-│ Client: claude                                                              │
-│ Edit mode: Ask before editing                                               │
-│ Allow sub-agents: Off                                                       │
-│ Requested Ask before editing (this draft). Effective Ask before editing.    │
-│ Settings revision absent.                                                   │
-│ Read index: idx_28282828282828282828282828282828                            │
-│ Read index: idx_29292929292929292929292929292929                            │
-│ Read index: idx_2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a                            │
-│                                                                             │
-│ Type /search <query> and press F2, or type a prompt and press Enter to      │
-│ preview it.                                                                 │
-│ F1 lists actions. Press F6 to review confirmation after a preview.          │
-└─────────────────────────────────────────────────────────────────────────────┘
+  ▌ Project and scope
+  claude   Ask before editing   Recording idle   Requests 0
+  Index coverage: 3 of 3 published
 
+  ┌─ Index coverage ────────────────────────────────────────────────────────┐
+  │  COMPLETE                                                               │
+  │ 3 ready · 3 selected indexes                                            │
+  │ Contracts @ ab2619c6                                                    │
+  │ Manuscript @ efda5c9b                                                   │
+  │ QA exports @ 2b3300e5                                                   │
+  └─────────────────────────────────────────────────────────────────────────┘
+  ┌─ Project and client ────────────────────────────────────────────────────┐
+  │ Project: Manuscript exports                                             │
+  │ Intended write folder: fixture/source1                                  │
+  │                                                                         │
+  │ Client: claude                                                          │
+  │ Edit mode: Ask before editing                                           │
+  │ Allow sub-agents: Off                                                   │
+  │ Requested Ask before editing (this draft). Effective Ask before         │
+  │ editing. Settings revision absent.                                      │
+  │                                                                         │
+  │ Enter previews a draft. F6 opens Send confirmation.                     │
+  └─────────────────────────────────────────────────────────────────────────┘
 
 
 
 
->
-F1 Actions  F2 Run  F5 Preview  F6 Send  F8 Stop  F10 Exit  PgUp/PgDn
+
+───────────────────────────────────────────────────────────────────────────────
+  ▌ > Type a prompt or / for commands
+
+   F1  Actions   F2  Run   F5  Preview   F6  Send   F8  Stop   F10  Exit

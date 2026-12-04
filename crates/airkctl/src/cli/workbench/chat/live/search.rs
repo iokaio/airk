@@ -13,6 +13,7 @@ use std::fmt::Write;
 pub(super) struct SearchBinding {
     pub scope: SelectedScopeObservation,
     publications: PublicationVector,
+    names: std::collections::BTreeMap<String, String>,
 }
 
 impl SearchBinding {
@@ -30,9 +31,21 @@ impl SearchBinding {
         {
             return None;
         }
+        let names = body["members"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|member| {
+                Some((
+                    member["index_id"].as_str()?.to_owned(),
+                    member["index_name"].as_str()?.to_owned(),
+                ))
+            })
+            .collect();
         Some(Self {
             scope,
             publications,
+            names,
         })
     }
 
@@ -66,10 +79,22 @@ impl SearchBinding {
     }
 
     pub fn coverage(&self) -> String {
-        let mut out = format!("{} selected indexes\n", self.publications.members.len());
+        let rich = super::terminal::color_mode();
+        let (ready, total) = self.published();
+        let mut out = if rich {
+            format!("{ready} ready · {total} selected indexes\n")
+        } else {
+            format!("{total} selected indexes\n")
+        };
         for member in &self.publications.members {
             if let Some(rev) = &member.publication {
-                let _ = writeln!(out, "{} @ {:.8}", rev.collection, rev.revision.to_string());
+                let name = self
+                    .names
+                    .get(&member.index_id.to_string())
+                    .filter(|_| rich)
+                    .map(String::as_str)
+                    .unwrap_or(&rev.collection);
+                let _ = writeln!(out, "{name} @ {:.8}", rev.revision.to_string());
             } else {
                 let _ = writeln!(out, "{} · Publication unavailable", member.index_id);
             }
@@ -164,6 +189,7 @@ impl SearchPage {
         if body["truncated"] == true {
             coverage.push_str("Results truncated\n");
         }
+        let rich = super::terminal::color_mode();
         for member in materialized["members"].as_array()? {
             let name = member["index_name"]
                 .as_str()
@@ -175,9 +201,20 @@ impl SearchPage {
             } else {
                 outcome
             };
+            let rev = binding
+                .publications
+                .members
+                .iter()
+                .find(|published| {
+                    member["index_id"].as_str() == Some(published.index_id.to_string().as_str())
+                })
+                .and_then(|published| published.publication.as_ref())
+                .filter(|_| rich)
+                .map(|publication| format!(" @ {:.8}", publication.revision.to_string()))
+                .unwrap_or_default();
             let _ = writeln!(
                 coverage,
-                "{name} · {state} {}",
+                "{name}{rev} · {state} {}",
                 error.as_str().unwrap_or_default()
             );
         }

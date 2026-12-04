@@ -1,35 +1,36 @@
-AIRK WORKBENCH  /  Draft evidence
-[Search]   Chat   Sub-agents   Records   Help
-Manuscript exports · codex · Ask before editing · Recording idle · Requests 0
-Rows 1–28 of 34 · PgUp/PgDn
-┌─ Draft and destination ─────────────────────────────────────────────────────┐
-│ codex · Ask before editing                                                  │
-│ OpenAI Codex configured account                                             │
-│ Skill: Qa                                                                   │
-│ Ready preview · 2429 / 4096 UTF-8 attachment bytes                          │
-│ 0 omitted locally                                                           │
-│ No active turn                                                              │
-│                                                                             │
-│ Prompt                                                                      │
-│ Run the two-scene export on the patched build and check both sentinels.     │
-└─────────────────────────────────────────────────────────────────────────────┘
-┌─ Evidence ──────────────────────────────────────────────────────────────────┐
-│ Include context: On · 3 items                                               │
-│ Showing 1–3 of 3 · Up/Down selects                                          │
-│   1  Selected · fixtures/two-scene.fixture.json                             │
-│ > 2  Selected · runs/qa-17.md                                               │
-│   3  Selected · export-contract.docx                                        │
-│                                                                             │
-└─────────────────────────────────────────────────────────────────────────────┘
-┌─ Evidence c5a5003d333e93d62e56df38a9c6a86c ─────────────────────────────────┐
-│ # QA-17                                                                     │
-│                                                                             │
-│ Earlier two-scene export on the old writer.                                 │
-│ Fixture: fixtures/two-scene.fixture.json.                                   │
-│ Output: out/manuscript-old.docx.                                            │
-│ Observed: BLUE HARBOR appears in the output.                                │
-│ Observed: AMBER LANTERN appears in the output.                              │
-│ The Cut scene was included.                                                 │
+  AIRK WORKBENCH   Manuscript exports                          No active turn
+   Search   Chat   Sub-agents   Records   Help
+───────────────────────────────────────────────────────────────────────────────
 
->
-Up/Down Select  Enter Stage pin/restore action  F2 Run  F3 Full result  F1 Acti
+  ▌ Draft evidence
+  codex   Ask before editing   Recording idle   Requests 0
+  Selected evidence 2 of 3 · Indexed revision 2b3300e5
+  Destination: OpenAI Codex configured account · 2429 / 4096 attachment bytes
+  · 0 omitted
+  Rows 1–22 of 32 · PgUp/PgDn
+  ┌─ Draft and destination ─────────────────────────────────────────────────┐
+  │ codex · Ask before editing                                              │
+  │ OpenAI Codex configured account                                         │
+  │ Skill: Qa                                                               │
+  │ Ready preview · 2429 / 4096 UTF-8 attachment bytes                      │
+  │ 0 omitted locally                                                       │
+  │ No active turn                                                          │
+  │                                                                         │
+  │ Prompt                                                                  │
+  │ Run the two-scene export on the patched build and check both sentinels. │
+  └─────────────────────────────────────────────────────────────────────────┘
+  ┌─ Evidence ──────────────────────────────────────────────────────────────┐
+  │ Include context: On · 3 items                                           │
+  │ Showing 1–3 of 3 · Up/Down selects                                      │
+  │   1  Selected · fixtures/two-scene.fixture.json                         │
+  │▌> 2  Selected · runs/qa-17.md                                           │
+  │   3  Selected · export-contract.docx                                    │
+  └─────────────────────────────────────────────────────────────────────────┘
+  ┌─ Evidence 5e8af23a ─────────────────────────────────────────────────────┐
+  │ # QA-17                                                                 │
+  │                                                                         │
+  │ Earlier two-scene export on the old writer.                             │
+───────────────────────────────────────────────────────────────────────────────
+  ▌ > Type a prompt or / for commands
+
+   ↑↓  Select   Enter  Stage action   F2  Run   F3  Full result   F1  Actions

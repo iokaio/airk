@@ -67,11 +67,19 @@ def public_scope(raw, source, catalog_root, width):
         screen.Close()
 
 
-def wait_for(child, width, marker):
+def wait_for(child, width, marker, *, heading=None):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         frame = cells(width, 36)
-        if marker in frame:
+        rows = frame.splitlines()
+        title_matches = heading is None or (
+            rows and (
+                rows[0].strip() == "AIRK WORKBENCH  /  " + heading
+                or (rows[0].lstrip().startswith("AIRK WORKBENCH ") and
+                    len(rows) > 4 and rows[4].strip() == "▌ " + heading)
+            )
+        )
+        if title_matches and marker in frame:
             return frame
         if child.poll() is not None:
             raise RuntimeError(f"Console exited with {child.returncode}: {frame}")
@@ -102,8 +110,8 @@ def capture(client, control, source, output, catalog_root, width, explicit):
     label = f"console-{'explicit' if explicit else 'default'}-{width}"
     child = subprocess.Popen(launch)
     try:
-        def save(name, marker):
-            text = wait_for(child, width, marker)
+        def save(name, marker, *, heading=None):
+            text = wait_for(child, width, marker, heading=heading)
             filename = f"{label}-{name}.txt"
             (output / "raw" / filename).write_text(text, encoding="utf-8")
             if name == "scope":
@@ -114,7 +122,7 @@ def capture(client, control, source, output, catalog_root, width, explicit):
         key(win32con.VK_F2)
         save("scope", "Intended write folder")
         key(win32con.VK_F1)
-        save("commands", "AIRK WORKBENCH  /  Commands")
+        save("commands", "Type to filter commands", heading="Commands")
         key(win32con.VK_ESCAPE)
         for ch in "/search settlement":
             key(ord(ch.upper()), ch)

@@ -1,24 +1,22 @@
-AIRK WORKBENCH  /  Search
-[Search]   Chat   Sub-agents   Records   Help
-Manuscript exports · claude · Ask before editing · Recording idle · Requests 0
+  AIRK WORKBENCH   Manuscript exports                                                                  No active turn
+   Search   Chat   Sub-agents   Records   Help
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-┌─ Indexed passages ───────────────────────────────────────────────────┐  ┌─ Search scope ────────────────────────────┐
-│ Query: Manuscript DOCX                                               │  │ Results truncated                         │
-│ 13 selectable passages                                               │  │ Contracts · complete                      │
-│ Showing 3–6 of 13 · Up/Down selects                                  │  │ Manuscript · complete                     │
-│   3  out/manuscript-old.docx:4–4  ·  7297edc7                        │  │ QA exports · complete                     │
-│ > 4  export-contract.docx:12–12  ·  a0775851                         │  │                                           │
-│   5  docs/compatibility.md:1–16  ·  a5d991da                         │  └───────────────────────────────────────────┘
-│   6  out/manuscript-old.docx:2–2  ·  7297edc7                        │
-│                                                                      │
-└──────────────────────────────────────────────────────────────────────┘
-┌─ Selected passage · Contracts ───────────────────────────────────────┐
-│ Manuscript DOCX omits scenes marked Cut.                             │
-└──────────────────────────────────────────────────────────────────────┘
+  ▌ Find evidence   Query: Manuscript DOCX
+  claude   Ask before editing   Recording idle   Requests 0
+  Coverage: complete · Showing 4–5 of 13 · Results truncated · Selected revision ab2619c6
 
-
-
-
+  ┌─ Indexed passages ───────────────────────────────────────────────────┐  ┌─ Search scope ────────────────────────┐
+  │▌> 4  Contracts  export-contract.docx:12–12                           │  │  COMPLETE   TRUNCATED                 │
+  │▌  Indexed revision ab2619c6 · Document                               │  │ Contracts @ ab2619c6 · complete       │
+  │▌  Manuscript DOCX omits scenes marked Cut.                           │  │ Manuscript @ efda5c9b · complete      │
+  ├──────────────────────────────────────────────────────────────────────┤  │ QA exports @ 2b3300e5 · complete      │
+  │   5  Manuscript  docs/compatibility.md:1–16                          │  └───────────────────────────────────────┘
+  │   Indexed revision efda5c9b · Document                               │
+  │   # Compatibility guide…                                             │
+  ├──────────────────────────────────────────────────────────────────────┤
+  │ Showing 2 of 13 results · More results available                     │
+  └──────────────────────────────────────────────────────────────────────┘
 
 
 
@@ -31,5 +29,8 @@ Manuscript exports · claude · Ask before editing · Recording idle · Requests
 
 
 
->
-Up/Down Select  Enter Open  F2 Run  F3 Full result  F1 Actions  PgUp/PgDn
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ▌ > Type a prompt or / for commands
+
+   ↑↓  Select   Enter  Open   F2  Run   F3  Full result   F1  Actions   PgUp/PgDn

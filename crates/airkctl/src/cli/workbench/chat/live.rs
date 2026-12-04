@@ -224,11 +224,11 @@ impl Chat {
     fn run(&mut self, cx: &mut Context, terminal: &mut Terminal) -> Result<(), ErrorLine> {
         let mut input = String::new();
         let mut view = "Projects and scope";
-        let mut detail = self.introduction();
+        let mut detail = self.introduction(false);
         let initial_binding = self.scope.search_binding()?;
         let mut panels = Panels {
             label: "Project and client",
-            body: detail.clone(),
+            body: self.introduction(terminal::color_mode()),
             side: Some(("Index coverage", initial_binding.coverage())),
             ..Panels::default()
         };
@@ -266,6 +266,23 @@ impl Chat {
                 display.screen(view, &header, body, selected)
             };
             screen.disclosures = self.disclosures(view, selected, observed_binding.as_ref());
+            screen.status = Some(terminal::Status {
+                project: &self.project.name,
+                client: &self.adapter,
+                permission: self.edit_mode_label(),
+                active: self.active.is_some(),
+                recorded: self.active.as_ref().is_some_and(|turn| turn.recorded),
+                requests: self.pending.len(),
+                confirming: self.confirmation.is_some(),
+            });
+            if view == "Projects and scope" && !raw && filter.is_none() {
+                screen.published = observed_binding
+                    .as_ref()
+                    .map(search::SearchBinding::published);
+            }
+            if view == "Search" && self.search.binding.is_some() && !raw && filter.is_none() {
+                screen.results = Some((&self.search, selected));
+            }
             let (page, offset) = terminal.paint(
                 &screen,
                 filter.as_deref().unwrap_or(&input),
@@ -565,17 +582,24 @@ impl Chat {
         Some(self.owner.owner_id)
     }
 
-    fn introduction(&self) -> String {
+    fn introduction(&self, compact: bool) -> String {
+        let project = if compact {
+            self.project.name.clone()
+        } else {
+            format!("{} ({})", self.project.name, self.project.id)
+        };
         let mut detail = format!(
-            "Project: {} ({})\nIntended write folder: {}\nClient: {}\nEdit mode: {}\nAllow sub-agents: Off\n",
-            self.project.name,
-            self.project.id,
+            "Project: {project}\nIntended write folder: {}\nClient: {}\nEdit mode: {}\nAllow sub-agents: Off\n",
             self.working_directory,
             self.adapter,
             self.edit_mode_label(),
         );
         if let Some(review) = &self.permission {
             detail.push_str(&permissions::label(review));
+        }
+        if compact {
+            detail.push_str("\nEnter previews a draft. F6 opens Send confirmation.");
+            return detail;
         }
         for id in &self.indexes {
             use std::fmt::Write;

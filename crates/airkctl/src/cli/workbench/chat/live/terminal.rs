@@ -2,7 +2,8 @@
 //! Shared terminal events and paged rendering.
 use super::{ErrorLine, TICK, output_error, owner_error, safe};
 mod layout;
-pub(super) use layout::{Region, Screen};
+mod rich;
+pub(super) use layout::{Region, Screen, Status};
 
 #[cfg(any(unix, test))]
 mod keys;
@@ -70,6 +71,10 @@ fn fit(text: &str, room: usize) -> String {
         .collect()
 }
 
+pub(super) fn color_mode() -> bool {
+    std::env::var_os("NO_COLOR").is_none() && std::env::var_os("AIRK_WORKBENCH_PLAIN").is_none()
+}
+
 fn frame(
     screen: &Screen<'_>,
     input: &str,
@@ -84,7 +89,7 @@ fn frame(
         columns,
         rows,
         std::env::var_os("AIRK_WORKBENCH_PLAIN").is_some(),
-        std::env::var_os("NO_COLOR").is_none(),
+        color_mode(),
     )
 }
 
@@ -152,6 +157,46 @@ mod tests {
                     "> command",
                 ] {
                     assert!(shown.contains(wanted), "{cols} columns: {wanted}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_color_search_retains_permission_recording_and_preview_while_paging() {
+        let page = super::super::search::SearchPage {
+            partial: true,
+            truncated: true,
+            ..Default::default()
+        };
+        let body = "source\n".repeat(80);
+        let mut screen = Screen::new("Search", "Example", "Indexed passages", &body);
+        screen.status = Some(Status {
+            project: "Example",
+            client: "codex",
+            permission: "Full access",
+            active: true,
+            recorded: false,
+            requests: 2,
+            confirming: true,
+        });
+        screen.results = Some((&page, 0));
+        screen.disclosures = "Permission: Full access\nCoverage: partial\nDestination: codex · 312 / 4096 attachment bytes · 2 omitted".into();
+        for cols in [80, 120] {
+            for offset in [0, usize::MAX] {
+                let (frame, _, _) = layout::frame(&screen, "draft", offset, cols, 36, false, true);
+                for disclosure in [
+                    "Full access",
+                    "Recording unavailable",
+                    "Requests 2",
+                    "Confirm Send",
+                    "Coverage: partial",
+                    "Results truncated",
+                    "Destination: codex",
+                    "312 / 4096",
+                    "2 omitted",
+                ] {
+                    assert!(frame.contains(disclosure), "{cols} columns: {disclosure}");
                 }
             }
         }

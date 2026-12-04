@@ -765,3 +765,9 @@ The Windows console regression selected 27 tests, including a live publication a
 Terminal input and paging now retain the distinction between untrusted text and operator actions. On Unix bracketed paste remains literal until the input queue drains. A fresh code unlocks keyboard actions without running the staged text. Directional controls are visibly escaped. Scope invalidation keeps the search query, drops bound selections and requires a fresh read. Paged views keep permission, recording, applicable coverage and outgoing attachment disclosures visible. The offline I4 vendor binding pins profile folders under its own verified install and excludes inherited provider credentials.
 
 The isolated Windows console checked normal return, error, panic, Ctrl+C, Ctrl+Break and the close callback. Linux PTYs checked the same return paths and actual SIGINT, SIGTERM and SIGHUP. The captured fixture switches and terminal restoration driver are documented with the [review tooling](../../scripts/ui-review/README.md). The security changes are isolated from the visual styling.
+
+### Foreground console · terminal colors
+
+The foreground console now uses the accepted dark terminal palette for the project header, current tab, list selection, coverage and keyboard hints. Indexed results show the root, underlined locator, short publication revision, file kind and an excerpt. The full result remains available with F3. Coverage, truncation, permission, pending requests, recording and the native attachment byte count remain visible while paging. [Terminal comparison frames](design/ui-review/parity/README.md#foreground-console)
+
+The isolated I4 capture observes the Windows console glyphs and the ConPTY colors independently at both widths. Only the capture tool projects the verified fixture folder for publication. [Reproduce the console frames](../../scripts/ui-review/README.md#foreground-console-role-boards)

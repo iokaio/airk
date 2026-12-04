@@ -9,7 +9,20 @@ pub(in super::super) struct Region<'a> {
     pub text: &'a str,
 }
 
+pub(in super::super) struct Status<'a> {
+    pub project: &'a str,
+    pub client: &'a str,
+    pub permission: &'a str,
+    pub active: bool,
+    pub recorded: bool,
+    pub requests: usize,
+    pub confirming: bool,
+}
+
 pub(in super::super) struct Screen<'a> {
+    pub status: Option<Status<'a>>,
+    pub published: Option<(usize, usize)>,
+    pub results: Option<(&'a super::super::search::SearchPage, usize)>,
     pub title: &'a str,
     pub scope: &'a str,
     pub disclosures: String,
@@ -22,6 +35,9 @@ pub(in super::super) struct Screen<'a> {
 impl<'a> Screen<'a> {
     pub fn new(title: &'a str, scope: &'a str, label: &'a str, text: &'a str) -> Self {
         Self {
+            status: None,
+            published: None,
+            results: None,
             title,
             scope,
             disclosures: String::new(),
@@ -33,7 +49,7 @@ impl<'a> Screen<'a> {
     }
 }
 
-fn wrapped(text: &str, room: usize) -> Vec<String> {
+pub(super) fn wrapped(text: &str, room: usize) -> Vec<String> {
     let text = safe(text, true).replace('\t', "    ");
     let mut lines = Vec::new();
     for line in text.split('\n') {
@@ -117,6 +133,9 @@ pub(super) fn frame(
     plain: bool,
     color: bool,
 ) -> (String, usize, usize) {
+    if color && !plain && rows >= 12 && columns >= 40 {
+        return super::rich::frame(screen, input, offset, columns, rows);
+    }
     let room = columns.saturating_sub(1).max(1);
     let mut buf = String::from("\x1b[H\x1b[2J");
     let accent = if color && !plain {
@@ -174,7 +193,7 @@ pub(super) fn frame(
     let start = offset.min(total.saturating_sub(page));
     let end = (start + page).min(total);
     let nav = match screen.title {
-        "Search" | "Evidence" | "Draft evidence" => "[Search]   Chat   Sub-agents   Records   Help",
+        "Search" | "Evidence" => "[Search]   Chat   Sub-agents   Records   Help",
         "Sub-agents" => "Search   Chat   [Sub-agents]   Records   Help",
         "Records" | "Trail" => "Search   Chat   Sub-agents   [Records]   Help",
         "Commands" | "Help" => "Search   Chat   Sub-agents   Records   [Help]",
