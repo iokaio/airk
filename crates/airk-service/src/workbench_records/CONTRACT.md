@@ -112,11 +112,9 @@ uses the same manifest and duplicate validators as owner transfer and binds
 the token to the local installation, Project and index. Browser callers have
 no file-path control. A mixed bundle can be reviewed for its selected
 recipe classes. Browser recipes have a 60 KiB bundle limit within the
-Admin request bounds. A write that encounters a verified v1 import archive
-returns `import_archive_reset` after recreating its empty v2 layout. The
-service retires outstanding import reviews so the original bundle can be
-previewed again.
-
+Admin request bounds. The native owner requires the current /2 import archive
+layout. It refuses older or unknown archive versions and preserves the file's
+bytes.
 
 A native scope names `index_id` and lists enabled root IDs in `roots`.
 An empty list selects the index's enabled roots. An export source names

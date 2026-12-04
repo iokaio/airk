@@ -17,19 +17,15 @@ Offline results disclose that npm advisories and fresh/yanked Rust coverage were
 
 Main normally promotes the merged PR's tested Linux, Windows and Apple Silicon candidates for an identical source tree and builds macOS Intel; see [CI and builds](docs/ci-and-builds.md#checks-selected-by-the-change). The narrowly pinned [1.4.4 release-tool repair](docs/release-workflow.md#pinned-144-release-tool-repair) is the only other exception to rebuilding native candidates on main. Complete diff, version, ancestry and runtime-identity checks must prove that only the permitted release tooling/tests/docs changed. Its PR/main gates still run quick checks and all four host contract suites; source or extension changes restore normal CI. It applied only to the pinned 1.4.4 source and cannot apply to 1.5.0 or later sources; removing its tooling is a separate change.
 
-**Current installation policy:** installations through 1.9.0 inclusive fully
-uninstall the owned predecessor and start with an empty catalog. Installing the
-same build also requires a full uninstall first. Ordinary editor reopening
-reconnects; it is not another installation. No saved index, job or watch policy
-starts indexing after install, and Reconnect does not create an index. Original
-sources stay untouched. Qualify shutdown, durable interrupted recovery,
-owned-artifact removal and the empty successor before claiming installed
-acceptance. The `airk-state/1` persisted baseline remains 1.8.16; the installer
-policy does not change that schema. Keep native, extension and lockfile versions
-synchronized for each new candidate. See the
-[contract](docs/upgrade-rebuild-fallback.md),
-[manual-test correction ledger](docs/simplify/one-process-ledger.md#manual-test-installer-correction-10-november-2026) and
-[release-readiness ledger](docs/simplify/release-readiness.md).
+**Current installation policy.** Complete the owned predecessor's uninstall
+before installing, including when reinstalling the same build. The new install
+has its own identity and starts with empty data, state and catalogs. Reopen the
+editor to use the current service. Add sources and index them explicitly after
+installing. Original source files remain in place. Qualify exact shutdown,
+resumable removal, owned-artifact cleanup and the empty successor before
+claiming installed acceptance. Keep native and extension versions and lockfiles
+synchronized for each candidate. Compatibility work begins after 1.9, using 1.9
+as its first baseline. [Installation and recovery](docs/service-installation.md#workbench-clean-reinstall)
 
 **Candidate source prerequisites:** build a matched `airk` service and lightweight `airk` pair. The service uses `local-inference` with one authenticated FP16 MiniLM ONNX asset, its pinned tokenizer and license, and statically linked CPU ORT 1.30.0. CUDA candidates use the matching verified provider closure. The no-feature main/library target remains a lightweight component-check configuration, not the modern distributable. The `embedding-worker` feature and `airk-embed` target have been removed from this tree; schema-1 pair fixtures remain explicit pre-baseline reset/component coverage; no helper, launcher image or dynamic ORT library belongs in a current schema-3 matched-pair payload. Workbench's separate fixed intent scorer still has no ONNX dependency.
 

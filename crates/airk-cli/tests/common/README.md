@@ -23,6 +23,11 @@ test needs offline access, the owner stops the exact instance and verifies its
 job and lease before the callback. Restart uses the same private installation.
 The outer reviewed fixture retains the roots until cleanup can prove shutdown.
 
+Route every new real-HTTP or in-process CLI fixture through `FixtureDiscovery`.
+Use its private discovery selection for the CLI and I2 entry points. Fixtures
+that need no installation use `Discovery::NotFound`. Windows foreground
+services also require the explicit I4 fixture root before launch.
+
 ```powershell
 cargo nextest run --profile ci -p airk-cli --locked --timings --test i4_fixture --features test-i4-fixture
 cargo nextest run --profile ci -p airk-cli --locked --timings --test i4_fixture --no-default-features

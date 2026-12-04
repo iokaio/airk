@@ -1,29 +1,17 @@
 # Operations
 
-## Current 1.8.14 connection setup
+## Local service and agent setup
 
-Use [reviewed index setup](service-project-setup.md) and an actual native grant,
-then [Connect Coding Agent](agent-integration.md). The supported working adapters
-are Codex, Claude Code and VS Code/Copilot Chat. They connect directly to the
-authenticated HTTPS service; no launcher or stdio command belongs in a new
-agent declaration. Native `airk ... setup --client codex` requires an exact
-reviewed catalog/combined session and prints configuration and protected-file
-references; it does not infer authority from `--root` or save client files.
+Install the verified service and create an index using
+[reviewed index setup](service-project-setup.md). Choose the index in
+**Search scope**, then [connect the agent](agent-integration.md).
+Current clients connect to the service's loopback HTTP endpoint. Consult
+the [template boundaries](../examples/mcp/README.md) when a client runs
+outside the service's host.
 
-An owned predecessor migration preserves its complete original scope and client
-policies. The VSIX installer must finish known configuration migration and
-verified native launcher retirement, then retirement of all approved superseded
-runtime executables before reporting clean success. This also applies to later
-modern-to-modern upgrades, preserving the selected runtime, sources, indexes and
-settings. Unknown or
-unsupported declarations and blocked cleanup remain explicitly incomplete.
-Use the actual saved endpoint and provision trust/credentials in the client
-process; writing a URL does not reconnect an existing client.
-
-The Docker stdio example below is historical. A host client cannot reuse a
-container's private loopback URL, and a current externally reachable container
-endpoint needs its own qualified transport/trust/scope contract. See the
-[current template boundaries](../examples/mcp/README.md).
+Replacement completes the owned predecessor's removal and starts with an
+empty catalog. Add and index the intended sources before connecting agents.
+[Installation and recovery](service-installation.md#workbench-clean-reinstall)
 
 ## Historical 1.2 operations
 

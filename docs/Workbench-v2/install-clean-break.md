@@ -4,7 +4,7 @@ Phase 4 must close the predecessor-to-successor journey before Phase 5 freezes i
 
 ## Implementation boundary
 
-The I4 installer now requires an existing installation's original owned removal to settle before new placement. A keep-data removal requires independently empty successor locations. The reset review checks saved source roots and the native ownership of index storage before effects, then rechecks after drain. Incomplete legacy trust retirement preserves its evidence and blocks purge. The original recovery request still owns each interrupted wrapper finalization.
+The I4 installer now requires an existing installation's original owned removal to settle before new placement. Replacement requires an acknowledged purge of the predecessor's proven owned install data and fresh successor state. The reset review checks saved source roots and the native ownership of index storage before effects, then rechecks after drain. Incomplete legacy trust retirement preserves its evidence and blocks purge. The original recovery request still owns each interrupted wrapper finalization.
 
 The editor child, history, session refresh and provider opt-in follow the verified install ID. Stored index selections also check the catalog namespace. Reopening the compatible harness follows the same install ID. A successor starts an empty catalog and requires the user to add their sources and index them. [Native setup contract](../../crates/airk-service/src/setup_role/CONTRACT.md) · [Wrapper contract](../../installers/CONTRACT.md) · [Editor bootstrap contract](../../packages/vscode/src/airkctl/bootstrap/CONTRACT.md)
 

@@ -220,65 +220,16 @@ bearer fields. Reconnect the external client afterwards; see
 
 ### Reconnecting after a replacement
 
-Through 1.9.0 inclusive, installation fully uninstalls the owned predecessor and
-starts empty, including when installing the same build. Ordinary editor
-reopening reconnects; see [installation](service-installation.md#replacing-an-installation-through-190).
-Since 1.8.22, it no longer leaves agent entries pointing at removed launchers
-unreported. This reverses the 1.8.19 rule that configurations outside VS Code
-are not edited.
+Complete the [clean reinstall](service-installation.md#workbench-clean-reinstall).
+In **Indexes → Index library**, add the sources you want to use. Wait for the
+index to be ready and choose it in **Search scope**. Review any stale AIRK
+entries under **Management → Agents**, remove the owned entries you no longer
+use and connect the agent to the current endpoint. Reload the agent's MCP
+connection if the client requires it.
 
-1. **Capture.** Before `--apply`, the extension records the affected AIRK
-   entries in a reconnect ledger (`airk.reconnect.ledger.1`). This covers
-   project files and user-level files, using the replacement's typed
-   `client_references`. Nothing is written before that capture.
-2. **Warn.** Explorer checks project files (`.mcp.json`, `.codex/config.toml`,
-   `.vscode/mcp.json`), user-level files (`~/.claude.json`,
-   `~/.codex/config.toml`, VS Code User `mcp.json`) and the ledger. User-level
-   entries count only when AIRK provably wrote them. Explorer warns once per
-   set of findings when the window starts and after an installation. Findings
-   appear in an Explorer banner, the status bar and Management → Agents.
-   Classes are `stdio_retired`, `stdio_missing_command`,
-   `https_unknown_connection`, `https_endpoint_mismatch`,
-   `https_helper_missing` and `ok` (the `https_` prefix is historical). Since U110 an
-   entry still carrying credential fields is reported as needing repair, and
-   repair rewrites it to the URL-only form.
-3. **Reconnect.** **Reconnect** (or **AIRK: Reconnect Coding Agents…**) shows
-   the existing index and configuration entries it will use, and asks once.
-   Reconnect never creates an index. If none exists for a recorded folder,
-   it leaves that folder's entries unchanged and directs you to create one
-   explicitly in **Indexing → Index library**. If several indexes match,
-   select the intended index in **Indexing → Search scope** first.
-   For each folder with an existing index it then:
-   - grants this window access. **This makes the index the window's search
-     scope;**
-   - rewrites each entry in place with the endpoint URL and mode header only,
-     keeping other servers, comments, disabled states and policies.
-4. **Report.** Each entry reports one of these statuses:
-   - `complete`;
-   - `awaiting_host_reconnect`, with the host's action, such as Claude Code
-     `/mcp` → Reconnect or restarting Codex;
-   - `awaiting_index`: an index or reviewed scope is needed, or scope
-     preparation failed. Its code is shown and the agent entry stays unchanged.
-     Completed search-scope changes retain their native outcomes; an unchanged
-     agent entry does not mean that earlier scope steps were undone;
-   - `blocked_unknown_owner`;
-   - `blocked_client_compatibility`;
-   - `recovery_required`.
-
-AIRK never claims that a running agent reconnected. Confirm with the agent's
-own MCP controls and a scoped `index_status` call. The installed-editor journeys for
-this flow are pending; see the [1.8.22 record](releases/release-1.8.22.md).
-
-Both single-index and combined native selections are supported. Reconnect
-matches the recorded folder against the reviewed index metadata and enrolls
-only that matching index. A combined selection's first display folder does
-not determine access to its other members.
-
-These are implemented serializers/provisioning paths, not blanket client/version
-or cross-platform qualification. Other formats remain
-`http_client_compatibility_unverified`; existing configurations are preserved.
-The [dated predecessor matrix](reviews/agent-integration-before-http-2026-11-07.md)
-is historical evidence, not a supported current stdio setup path.
+Ordinary editor reopening reconnects to the same verified installation.
+The [1.8.22 record](releases/release-1.8.22.md) documents earlier reconnect
+behavior and its validation.
 
 ### Client classification for 1.8.14 (8 November 2026)
 

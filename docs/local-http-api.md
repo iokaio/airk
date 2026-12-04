@@ -59,28 +59,15 @@ browser.
 
 ## Upgrading from an HTTPS build
 
-An installation from a build that served loopback over HTTPS migrates
-automatically:
+Replacing an owned HTTPS installation uses the
+[clean reinstall](service-installation.md#workbench-clean-reinstall). Setup
+retires the predecessor's proven AIRK CA and TLS files in the user's session
+under their original ownership receipt. It reports interrupted or unproved
+trust material for cleanup. The successor publishes its current HTTP endpoint.
 
-- **Endpoint record.** The service reads the old `https://` endpoint record as
-  a legacy predecessor, keeps its port and publishes the next generation over
-  `http://`.
-- **OS trust.** Setup's upgrade step (in the user's session, never the headless
-  service, because macOS may ask) removes the AIRK CA the old setup installed,
-  and only that one: the certificate named by the old ownership receipt
-  `http-1/user-trust-1.json` in phase `installed`, matched by DER SHA-256, from
-  CurrentUser\Root on Windows or the login keychain on macOS. Linux never had
-  OS trust. A receipt in an interrupted phase (`prepared`, `remove_prepared`)
-  is reported as residue and not acted on. Afterwards the old TLS files are
-  deleted by exact name: `ca.pem`, `tls-identity.json`,
-  `retired-private-key.json`, `user-trust-1.json`, `user-trust-1.lock`,
-  `issuer-rotation.json`, `issuer-rotation.lock` and
-  `rotation-user-trust-preimage.json`.
-- **Agent configs.** An entry that still names `https://127.0.0.1:<port>/mcp`
-  is recognised as AIRK's and listed as `https_endpoint_mismatch`; `airk
-  agents repair` (or Reconnect in VS Code) rewrites it to the current
-  `http://` URL and strips old `headersHelper` and bearer fields. Reconnect
-  the external client afterwards.
+For agent entries still pointing to the old endpoint, review the reported
+ownership in **Management → Agents**. Remove the proved AIRK entry and connect
+the agent after indexing in the successor.
 
 ## Routes
 

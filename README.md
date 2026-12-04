@@ -127,17 +127,15 @@ status bar and Management → Agents). **Reconnect** fixes the entry after one
 confirmation, using an existing index. Reconnect does not create indexes; use
 Indexing → Index library explicitly before reconnecting. See [agent setup](docs/agent-integration.md#reconnecting-after-a-replacement).
 
-**Empty installation through 1.9.0 inclusive:** fully uninstall the owned
-predecessor before installing, including the same build. Do not recreate saved
-indexes or resume their jobs or watching. Original source files remain untouched.
-Ordinary editor reopening reconnects instead of reinstalling. Unproven shutdown
-or incomplete owned cleanup blocks installation. The persisted state contract
-remains `airk-state/1`, with baseline version 1.8.16; this installer correction
-does not change it. Later version upgrades require both versions greater than
-1.9.0 and the supported state contract.
-The development line will be qualified before a public **1.9.0** release; 1.9.0
-is a future release target, not the current package version.
-See the [1.8.23 working record](docs/releases/release-1.8.23.md). Installed qualification of this revised policy remain pending.
+**Fresh installation.** Setup completes the owned predecessor's uninstall
+before placing the new install, including when reinstalling the same build.
+The successor starts with a fresh installation identity, catalog and state.
+Choose sources and index them in **Index library**. Setup leaves original
+source files alone and blocks if it cannot prove shutdown or complete owned
+cleanup. Reopening the editor reconnects to the current service.
+
+1.9 is the first compatibility baseline. Compatibility work starts after
+that release. See [installation and recovery](docs/service-installation.md#workbench-clean-reinstall).
 Management → Service → Runtime → **Complete runtime diagnostics** opens, copies
 or exports the full cached native JSON with its capture time. It makes no new
 native read; summary copies disclose their subset. Cached data is not live proof.
@@ -148,10 +146,8 @@ They do not define the current clean-break path. The authentic two-index
 1.8.11 to 1.8.16 native reset passed within its recorded scope; installed-editor
 and broader release qualification remain separate.
 
-The [clean-break contract](docs/upgrade-rebuild-fallback.md) replaces the
-previous optional rebuild and pre-1.8.16 migration paths. It requires a fresh
-namespace, explicit client reconnection, durable interrupted-reset recovery and
-ownership-checked cleanup. Older candidate evidence remains historical.
+The [1.8.16 rebuild record](docs/upgrade-rebuild-fallback.md) documents the
+earlier reset experiments and their qualification.
 
 [Standalone CLI onboarding](docs/agent-integration.md#standalone-onboarding-without-vs-code)
 is implemented on this branch for setup without VS Code: native service
@@ -188,18 +184,10 @@ and cannot be treated as proven cleanup; this is not a universal purge of every
 historical installation. Explicit new index setup establishes new authority.
 Installed/platform qualification is recorded separately.
 
-Loopback is plain HTTP on `127.0.0.1` only; there is no installation CA,
-certificate or OS trust step. An upgrade from an HTTPS build keeps the port,
-removes the CA the old setup installed and lists agent entries that still name
-`https://` for `rk agents repair`. Native discovery reports the actual bound port, including an alternate when the preferred
-port is occupied. Owned connection configuration can be refreshed, while external
-clients may still require reconnection. See the [local HTTP API](docs/local-http-api.md)
-for endpoint discovery, the remaining guards, the HTTPS upgrade and local-tool examples.
-
-Credential lifecycle corrections reclaim bounded active-ledger capacity after
-revocation and proven Explorer attachment retirement, while retaining immutable
-connection ownership and ID-reuse fences. Active manual credentials are preserved.
-Validation and remaining client/platform gates are recorded in the working record.
+The service publishes its current loopback endpoint on `127.0.0.1` over
+plain HTTP. Setup can retire the verified trust material of an owned HTTPS
+predecessor. See the [local HTTP API](docs/local-http-api.md) for endpoint
+discovery and request admission.
 
 **Explorer notices and updates:** dismiss update, connection and action-outcome notices with **×**. Dismissals are saved for the workspace and stay hidden across screens, Explorer reopen and window reload. Once the new loader is running, later detected AIRK extension replacements reload AIRK automatically and reopen its single Explorer panel when it was open. For the first transition from an older loaded extension, use **Restart Extensions** in VS Code’s Extensions pane to activate the new version. Installed-editor acceptance is recorded separately.
 

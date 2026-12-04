@@ -1,5 +1,21 @@
 # Offline service installation and lifecycle
 
+Complete the owned predecessor's uninstall before installing AIRK, even for a
+reinstall of the same build. The replacement starts with a fresh installation
+identity, empty catalog and fresh data, state and cache. Setup proves ownership
+and process exit before cleanup. Confirm the removal scope and resume an
+interruption with the original operation receipt. Original source files and
+unrelated folders stay in place. Add the sources to a new index before connecting
+agents. [Workbench clean reinstall](#workbench-clean-reinstall)
+
+AIRK's first compatibility baseline is 1.9. Compatibility work starts after
+that release.
+
+## Historical installer implementation
+
+The dated notes in this section record development and validation of earlier
+installer and recovery designs.
+
 > **Split Phase 4 (non-shippable interim).** The installer and the extension's
 > management of the service are being reworked under the
 > [split plan](split/split-plan.md) (Phases 6–7); this page still describes the
@@ -15,7 +31,7 @@
 > `uninstall`, `host` and `service legacy …` commands on this page are
 > reachable only as `airksvc __airk_role setup-interim <arguments>` until Phase 7.
 
-**Current installer policy (10 November 2026):** installations through 1.9.0
+**Installer decision on 10 November 2026.** Installations through 1.9.0
 inclusive must fully uninstall the owned predecessor and start with an empty
 catalog. Installing the same build also requires full uninstall first. Source
 files remain untouched; indexes, indexing jobs and watching are not restored.
@@ -82,14 +98,14 @@ pre-split installer flow described in the rest of this page
   printable ASCII.
 - **Skip the optional CLI alias check on Windows.** Run the signed setup EXE
   with `/SKIPPATHALIASCHECK` to skip the search for a short CLI command. An
-  in-place upgrade keeps any existing CLI shortcut. For a silent upgrade, run:
+  Use this option when you do not want setup to search for a short command. For silent replacement with a proved predecessor, run:
 
   ```powershell
-  .\airk-service-installer.exe /VERYSILENT /SUPPRESSMSGBOXES /SKIPPATHALIASCHECK
+  .\airk-service-installer.exe /VERYSILENT /SUPPRESSMSGBOXES /ACKNOWLEDGE-RESET /SKIPPATHALIASCHECK
   ```
 
-  Use the downloaded installer's filename. The usual upgrade and keep-data
-  checks apply. After setup, `airk service setup-receipt --output json`
+  Use the downloaded installer's filename. Setup requires the predecessor's
+  owned removal to settle. After setup, `airk service setup-receipt --output json`
   reports `cli_alias_path_check_skipped`. Use the switch by itself among
   alias options. Recovery with `/AIRKOPERATION` uses the original choice.
 - **Recovering from a failed install (from 1.8.204).** A later installer no
@@ -761,12 +777,10 @@ After installation, add and index the desired source folders, then connect the a
 
 ## Replacing an installation through 1.9.0
 
-Through 1.9.0 inclusive, installation fully uninstalls the owned predecessor
-and starts with an empty catalog. Installing the same build also requires full
-uninstall first. Original sources are preserved. Reconnect cannot create an
-index. Ordinary editor reopening reconnects without reinstalling. The
-[manual-test correction ledger](simplify/one-process-ledger.md#manual-test-installer-correction-10-november-2026)
-retains the failures and validation; 1.8.22 did not satisfy this policy.
+The 10 November 2026 replacement design and its evidence follow. For the
+current workflow, see [Workbench clean reinstall](#workbench-clean-reinstall).
+The [manual-test ledger](simplify/one-process-ledger.md#manual-test-installer-correction-10-november-2026)
+retains the original receipts and the 1.8.22 failure.
 
 1. **Ownership first.** Every location must be provably AIRK's own before
    anything changes. A layout folder outside the default locations needs an
