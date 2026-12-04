@@ -530,6 +530,113 @@ document changes.
   refusal) and `index_unavailable` (no current publication). "Not indexed" and
   "nothing found" are outcomes of a successful reply, not errors.
 
+## Workbench decision 64 · The `read_document` reply, `airk.agent.document/1`
+
+The Core agent-assist contract owns the request, reply and refusal shapes.
+The kernel serves one document from an authorized current publication
+using the native outline, document facts and indexed range reads. No
+calls to an extractor, passage ranker or model are needed at read time.
+The public name is `read_document`, the native name is
+`airk_read_document`, and the CLI entry is `airk read-document`. The
+operation needs no rename-table row. [Workbench decision 64](../../../../docs/Workbench-v2/decisions.md)
+
+### Request
+
+| Field | Meaning |
+| --- | --- |
+| `path` | Required exact canonical indexed path, 1 to 4,096 UTF-8 bytes. Relative to the index namespace, including a registered root alias when the index uses one. |
+| `section` | Optional indexed heading, 1 to 512 UTF-8 bytes. An exact heading or its full indexed heading path selects its section, ending at the next heading of equal or higher level. Multiple identical matches require a more specific heading path. |
+| `page` | Optional positive native document page number. |
+| `sheet` | Optional exact indexed worksheet name, 1 to 256 UTF-8 bytes. |
+| `range` | Optional A1 cell address or inclusive A1 rectangle within the named sheet, for example `B2:D5`. |
+| `phrase` | Optional literal phrase, 1 to 512 UTF-8 bytes, compared case-insensitively in the selected document span. A match returns its enclosing indexed section, page, paragraph or cell. Multiple matching locations are in document order. Matching uses indexed addressable text, with no cross-document lookup or ranking. |
+| `detail` | Optional boolean, false by default. |
+| `continuation` | Optional opaque token from the previous reply. Repeat the path and selection fields. |
+
+`section`, `page` and `sheet` are mutually exclusive. A `range` requires a
+`sheet`. The optional phrase narrows the selected span. A request without
+selectors reads from the beginning. Unknown fields, NUL, blank selectors,
+invalid ranges and selectors incompatible with the document format are
+`invalid_input`.
+
+### Reply
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | `airk.agent.document/1` |
+| `path`, `revision` | The one resolved indexed path and its verified publication token (`airk-r1:…`). |
+| `outcome` | `found` when a selected location is established, `nothing_found` after a completed selection yields no locations within the reported coverage, or `incomplete` if a deadline stops the selection before its first match. |
+| `locations` | Ordered rows with `text`, one-based inclusive indexed `start_line` and `end_line`, and the exact native `location`. A row carries `heading_path` when known and `cell` when the text comes from a specific indexed worksheet cell. |
+| `truncated`, `limit_reached`, `continuation` | `truncated` is always present. A cut due to a response budget sets it to true, sets `limit_reached` to `size` or `time`, and supplies a token at the next unread location or UTF-8 boundary. |
+| `indexed_detail_limited` | Boolean indicating whether retained index detail limits coverage, independently of reply pagination. |
+
+Native locations preserve PDF pages, DOCX blocks (original paragraph
+ordinals) and table rows, PPTX slides, worksheet rows and native line
+coordinates for structured text documents. A DOCX section carries the
+indexed heading path and keeps the locator for each constituent row.
+A worksheet-only or whole-workbook read can return indexed worksheet
+row text. A cell-range read or spreadsheet phrase match uses retained
+cell facts with exact A1 addresses. Native facts may contain a bounded
+cell excerpt. Report limited detail when the selected cell text or
+phrase coverage is limited by the retained facts. A range must never
+substitute full row text, which could disclose adjacent cells. An omitted
+value has no continuation beyond the text the index retained.
+
+### Authority and bounds
+
+Use the same live window scope admission as `find_code` and keep it
+through delivery. Resolve the path exactly in the authorized selection
+before loading document text. In a multi-index scope admit the unique
+matching indexed document. An ambiguous match requires an index
+selection through the surface's existing scope control. Enforce the
+virtual path and original source root restrictions and make no
+out-of-scope existence checks. Pin the current publication across native
+reads. Confirm the live source digest using the native guarded
+verification, without relocation, and recheck publication, authority
+and source freshness before delivering text. An edited or missing live
+file cannot yield old text. The operation is read-only.
+
+The tokenless same-user loopback returns the bounded indexed document
+text under the same admission as the other MCP agent tools. Workbench
+decisions 8 and 21 govern saved records. Decision 25's loopback peer,
+Host and Origin checks still govern document requests. The seven
+retrieval tools removed by A13 remain unknown on MCP, including
+`search_passages` and `read_indexed_range`.
+
+The complete serialized reply body is capped at 12 KiB, or 32 KiB with
+`detail`. The five-second deadline includes scope admission, guarded
+source verification, lookup and reply construction. An incomplete scan
+cannot yield `nothing_found`. If a deadline expires before authority or
+freshness can be confirmed, return the typed refusal and no text. A
+continuation is bound to the selected publication, scope, exact path
+and selectors. It grants no authority, requires current admission and
+freshness on every call and cannot change the selected document.
+
+Refusals use the A11 `{"error":{"code","message"}}` tool-error form, with
+stable messages that disclose no other source roots or file content.
+
+| Code | Condition |
+| --- | --- |
+| `invalid_input` | Invalid request, incompatible or ambiguous selector, or malformed continuation. |
+| `scope_refused` | The path or read falls outside the admitted live scope, or that authority changes. |
+| `originating_index_required` | The same path matches multiple selected indexes. |
+| `index_unavailable` | The current publication is unavailable or its native read cannot be verified. |
+| `not_indexed` | An admissible document path has no indexed document in the eligible publication. |
+| `stale` | The live source is missing or differs from indexed bytes, or the continuation's publication, scope or selectors no longer match. |
+| `unsupported_format` | The known format has no supported document extraction. |
+| `use_file_tools` | The indexed content is code or plain text. The message directs the caller to its own file tools. |
+| `source_unverified` | A guarded source check cannot establish freshness within its budget or deadline. |
+
+Retain independent request and reply cases in
+`fixtures/split/agent_document/contract.json` for a DOCX section, an XLSX
+cell range, a PDF page, one-document phrase lookup, a paginated reply,
+and typed refusals. The expected text and coordinates come from the
+document fixtures. Normalize only test-assigned publication and
+continuation identities when comparing snapshots. Require exact field
+and value equality across MCP, CLI and native when they use the same
+publication and scope. The reply and cursor are transient and add no
+persisted state format.
+
 ## Decision A12: optional reranking with the local model
 
 Workbench v2 decision 12 supersedes this behavior. Find and Related use
