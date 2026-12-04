@@ -771,3 +771,8 @@ The isolated Windows console checked normal return, error, panic, Ctrl+C, Ctrl+B
 The foreground console now uses the accepted dark terminal palette for the project header, current tab, list selection, coverage and keyboard hints. Indexed results show the root, underlined locator, short publication revision, file kind and an excerpt. The full result remains available with F3. Coverage, truncation, permission, pending requests, recording and the native attachment byte count remain visible while paging. [Terminal comparison frames](design/ui-review/parity/README.md#foreground-console)
 
 The isolated I4 capture observes the Windows console glyphs and the ConPTY colors independently at both widths. Only the capture tool projects the verified fixture folder for publication. [Reproduce the console frames](../../scripts/ui-review/README.md#foreground-console-role-boards)
+
+
+### Foreground console · short terminal displays
+
+The rich renderer reserves space for every permission, recording, coverage, destination, byte and omission disclosure before drawing the composer. At 80×12 the ordinary Draft evidence view switches to the compact presentation. When the physical terminal cannot fit the disclosure rows alone, Page Up and Page Down move through those rows. Resizing restores the full view as soon as it fits. Regression cases cover both widths, scrolling and the transition heights.

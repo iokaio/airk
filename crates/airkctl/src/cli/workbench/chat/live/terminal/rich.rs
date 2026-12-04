@@ -470,6 +470,12 @@ pub(super) fn frame(
     height: usize,
 ) -> (String, usize, usize) {
     let cols = columns - 1;
+    let pinned = fixed_rows(screen, cols);
+    // Five shell rows, then disclosures, a page indicator, one body row and four input rows.
+    let required = 11 + pinned.len();
+    if height < required {
+        return compact(screen, pinned, cols, height, required, offset);
+    }
     let mut grid: Vec<Row> = (0..height)
         .map(|_| Row::new(cols, Ink(TEXT, CANVAS, 0)))
         .collect();
@@ -514,14 +520,9 @@ pub(super) fn frame(
     {
         left.extend(region(inspect, left_width, None));
     }
-    let pinned = fixed_rows(screen, cols);
     let first_body = 6 + pinned.len();
-    let page = height.saturating_sub(first_body + 4).max(1);
-    for (idx, row) in pinned
-        .into_iter()
-        .enumerate()
-        .take(height.saturating_sub(5))
-    {
+    let page = height - first_body - 4;
+    for (idx, row) in pinned.into_iter().enumerate() {
         grid[5 + idx] = row;
     }
     let total = left.len().max(right.len());
@@ -548,6 +549,67 @@ pub(super) fn frame(
         }
     }
     composer(&mut grid, screen, input, cols);
+    (emit(&grid), page, start)
+}
+
+fn compact(
+    screen: &Screen<'_>,
+    pinned: Vec<Row>,
+    cols: usize,
+    height: usize,
+    required: usize,
+    offset: usize,
+) -> (String, usize, usize) {
+    let mut notice = Row::new(cols, Ink(AMBER, CANVAS, 0));
+    let warning = format!("Terminal too small: {required} rows needed");
+    notice.text(0, &warning, Ink(AMBER, CANVAS, 1));
+    let mut disclosures = pinned;
+    if disclosures.len() == height {
+        return (emit(&disclosures), height, 0);
+    }
+    if disclosures.len() < height {
+        let mut visible = vec![notice];
+        if height > disclosures.len() + 1
+            && let Some(status) = &screen.status
+        {
+            let turn = if status.active {
+                "Active turn"
+            } else {
+                "No active turn"
+            };
+            let mut header = Row::new(cols, Ink(TEXT, CANVAS, 0));
+            header.text(
+                0,
+                &format!("{} · {turn} · {}", screen.title, status.project),
+                Ink(TEXT, CANVAS, 0),
+            );
+            visible.push(header);
+        }
+        visible.extend(disclosures);
+        return (emit(&visible), height, 0);
+    }
+
+    // If even disclosures alone exceed the physical viewport, page only those rows.
+    if height == 1 {
+        disclosures.insert(0, notice);
+        let start = offset.min(disclosures.len() - 1);
+        return (emit(&disclosures[start..=start]), 1, start);
+    }
+    let page = height - 1;
+    let start = offset.min(disclosures.len() - page);
+    let end = start + page;
+    let hint = format!(
+        " · Rows {}–{end}/{} · PgUp/PgDn",
+        start + 1,
+        disclosures.len()
+    );
+    notice.text(warning.len(), &hint, Ink(MUTED, CANVAS, 0));
+    let mut visible = vec![notice];
+    visible.extend(disclosures.drain(start..end));
+    (emit(&visible), page, start)
+}
+
+fn emit(grid: &[Row]) -> String {
     let mut out = String::new();
     Ink(TEXT, CANVAS, 0).emit(&mut out);
     out.push_str("\x1b[H\x1b[2J");
@@ -557,5 +619,5 @@ pub(super) fn frame(
         line.emit(&mut out, &mut last);
     }
     out.push_str("\x1b[0m");
-    (out, page, start)
+    out
 }

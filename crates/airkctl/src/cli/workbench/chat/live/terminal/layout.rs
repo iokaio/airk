@@ -133,7 +133,7 @@ pub(super) fn frame(
     plain: bool,
     color: bool,
 ) -> (String, usize, usize) {
-    if color && !plain && rows >= 12 && columns >= 40 {
+    if color && !plain && rows > 0 && columns >= 40 {
         return super::rich::frame(screen, input, offset, columns, rows);
     }
     let room = columns.saturating_sub(1).max(1);

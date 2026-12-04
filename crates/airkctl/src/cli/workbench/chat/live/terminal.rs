@@ -203,6 +203,133 @@ mod tests {
     }
 
     #[test]
+    fn terminal_short_color_frames_reserve_every_disclosure_before_the_composer() {
+        let search = super::super::search::SearchPage {
+            partial: true,
+            truncated: true,
+            cursor: Some("next".into()),
+            ..Default::default()
+        };
+        let body = "deliberately long panel\n".repeat(40);
+        let destination = "Destination: Claude Code configured account · 3050 / 4096 attachment bytes · 0 omitted";
+        for (title, detail, expected) in [
+            (
+                "Projects and scope",
+                "Index coverage: 2 of 3 published",
+                "2 of 3 published",
+            ),
+            ("Search", "Coverage: partial", "More available"),
+            (
+                "Draft evidence",
+                "Selected evidence 1 of 3 · Indexed revision 12345678",
+                "12345678",
+            ),
+            ("Outgoing preview", "", "3050 / 4096"),
+            ("Permissions", "", "Requests 2"),
+            ("Sub-agents", "", "Requests 2"),
+            ("Records", "", "Requests 2"),
+            ("Trail", "", "Requests 2"),
+            ("Activity", "", "Requests 2"),
+            ("Commands", "", "Requests 2"),
+            ("Help", "", "Requests 2"),
+            ("Local scoring", "", "Requests 2"),
+        ] {
+            let mut screen = Screen::new(title, "scope", "Panel", &body);
+            screen.status = Some(Status {
+                project: "Manuscript exports",
+                client: "claude",
+                permission: "Ask before editing",
+                active: false,
+                recorded: false,
+                requests: 2,
+                confirming: true,
+            });
+            screen.results = (title == "Search").then_some((&search, 0));
+            screen.disclosures = format!("Permission: Ask before editing\n{detail}\n{destination}");
+            for cols in [80, 120] {
+                for height in 9..=18 {
+                    for offset in [0, 99] {
+                        let (out, _, _) = layout::frame(
+                            &screen,
+                            "composer marker",
+                            offset,
+                            cols,
+                            height,
+                            false,
+                            true,
+                        );
+                        for witness in [
+                            expected,
+                            "Ask before editing",
+                            "Recording idle",
+                            "Requests 2",
+                            "Confirm Send",
+                            "Claude Code configured account",
+                            "3050 / 4096",
+                            "0 omitted",
+                        ] {
+                            assert!(out.contains(witness), "{cols}x{height} {title}: {witness}");
+                        }
+                        if title == "Search" {
+                            assert!(
+                                out.contains("Results truncated")
+                                    && out.contains("Coverage: partial")
+                            );
+                        }
+                        assert_ne!(
+                            out.contains("Terminal too small:"),
+                            out.contains("composer marker")
+                        );
+                        if title == "Draft evidence" {
+                            let required = if cols == 80 { 15 } else { 14 };
+                            assert_eq!(out.contains("Terminal too small:"), height < required);
+                        }
+                        if height == 18 {
+                            assert!(out.contains("composer marker"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_can_page_all_disclosures_when_the_viewport_cannot_hold_their_text() {
+        let mut screen = Screen::new("Draft evidence", "scope", "Panel", "ordinary panel");
+        screen.disclosures = (0..9)
+            .map(|n| format!("disclosure-{n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for cols in [80, 120] {
+            for height in [1, 3] {
+                let mut offset = 0;
+                let mut pages = String::new();
+                loop {
+                    let (out, page, start) = layout::frame(
+                        &screen,
+                        "composer marker",
+                        offset,
+                        cols,
+                        height,
+                        false,
+                        true,
+                    );
+                    assert!(!out.contains("composer marker") && !out.contains("ordinary panel"));
+                    pages.push_str(&out);
+                    if start < offset {
+                        break;
+                    }
+                    offset += page;
+                }
+                assert!(pages.contains("Terminal too small:"));
+                for n in 0..9 {
+                    assert!(pages.contains(&format!("disclosure-{n}")));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn terminal_safely_displays_directional_controls_in_labels_paths_and_output() {
         let data = "map\u{202e}.txt\u{2069}";
         let screen = Screen::new(data, data, data, "agent\u{202d} says\u{2067}שלום");
