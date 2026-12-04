@@ -117,3 +117,19 @@ test('unavailable revisions appear once and known publications remain on their o
   assert.equal(mixed.rows[0].revision,'revision-123456');
   assert.deepEqual(mixed.notices,['Some revisions are unavailable']);
 });
+
+test('turn activity refuses a private case witness attributed to its click', () => {
+  const recording_address = { index_id: 'index-a', session_id: 'session-a' };
+  const turn = { recording_address, receipt: { click_id: 'click-a' } };
+  const row = {
+    ...recording_address, id: 'case-a', turn_id: 'click-a', gaps: [],
+    witness: { kind: 'workbench_host' }, event: { kind: 'case_witness' },
+  };
+  const page = {
+    ...recording_address, disclosed_capture: 'outline', status: 'found', recording: 'on', gaps: [],
+    events: [{ row, disclosed_capture: 'outline' }],
+  };
+  assert.throws(() => turnActivityPage(turn, page), {
+    message: 'The trail returned an unrecognized activity.',
+  });
+});

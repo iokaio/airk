@@ -56,6 +56,7 @@ function describe(row:TrailEvent):string {
     case 'output_assertion':return 'Output check '+event.outcome+' · '+event.output.source_relative_path;
     case 'test_receipt':return event.runner+' · '+(event.counts?event.counts.passed+' passed, '+event.counts.failed+' failed, '+event.counts.ignored+' ignored':event.completion);
     case 'gap':return 'Some activity could not be recorded';
+    case 'case_witness':throw Error('The trail returned an unrecognized activity.');
   }
 }
 
