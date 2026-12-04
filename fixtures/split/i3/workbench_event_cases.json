@@ -997,5 +997,13 @@
     "/admin/api/v1/workbench/bootstrap",
     "/admin/api/v1/workbench/renew"
   ],
-  "schema": "airk.workbench.event-delivery.cases/1"
+  "schema": "airk.workbench.event-delivery.cases/1",
+  "turn_read_recording_address": {
+    "expired_scope": {},
+    "live": {
+      "index_id": "idx_07070707070707070707070707070707",
+      "session_id": "02020202020202020202020202020202"
+    },
+    "recording_off": {}
+  }
 }

@@ -391,3 +391,5 @@ A browser permission update must supply the helper's single-use `action_token` f
 ### Project dispositions
 
 Under decisions 57 and 58, `workbench.record.disposition` is a project-only retained-peer call. It uses the project write route's session and CSRF checks. Its closed Rust request carries the catalog selection, owning index, stable note ID, and exactly one of save, reopen or read detail. The browser cannot provide a window lease. Saved receipts carry the repository's qualified references. Reopen returns availability per citation. Only an explicit detail request returns one record's saved text (decision 21).
+
+A scoped turn read may include decision 62's recording_address. The index_id and session_id name only the registration associated with the returned click. The browser uses the ordinary project-scoped trail_query at outline disclosure and verifies its scope, index, session and turn before presenting a witness. No recorded details are added to the turn snapshot.

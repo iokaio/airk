@@ -234,6 +234,11 @@ fn document() -> Value {
                     "old_owner_lines":closed("cursor_unavailable"),
                     "old_turn_events":[],"effects":no_effects()}}
         ],
+        "turn_read_recording_address": {
+            "live": {"index_id":INDEX,"session_id":CONVERSATION},
+            "recording_off": {},
+            "expired_scope": {}
+        },
         "removed_routes":[
             "/admin/launch",
             "/admin/api/v1/session",
@@ -324,6 +329,15 @@ fn emit_workbench_event_semantic_cases() {
         }
     }
     roundtrip::<WorkbenchTrailReadRequest>(&json!({"index_id":INDEX,"session_id":CONVERSATION}));
+    let mut completed = turn("terminal", Some("completed"), "stopped");
+    for name in ["recording_off", "expired_scope"] {
+        assert_eq!(retained["turn_read_recording_address"][name], json!({}));
+        roundtrip::<WorkbenchTurnSnapshot>(&completed);
+    }
+    completed["recording_address"] = retained["turn_read_recording_address"]["live"].clone();
+    roundtrip::<WorkbenchTurnSnapshot>(&completed);
+    completed["recording_address"]["session_id"] = json!("invalid");
+    assert!(serde_json::from_value::<WorkbenchTurnSnapshot>(completed).is_err());
     for path in retained["removed_routes"].as_array().unwrap() {
         assert!(super::super::local::route(path.as_str().unwrap()).is_none());
     }

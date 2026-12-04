@@ -84,6 +84,12 @@ enum Command {
         wire::Admitted,
         sync::SyncSender<Result<RegisteredTurn, Code>>,
     ),
+    Address(
+        Request,
+        sync::SyncSender<
+            Option<airk_core::service_events::workbench_lifecycle::WorkbenchRecordingAddress>,
+        >,
+    ),
     Job(RecordingTarget, Weak<ChildJob>),
     Vendor(RecordingTarget, Client, String, Option<String>),
     Close(RecordingTarget),
@@ -183,6 +189,20 @@ impl Recorder {
             })
             .ok()?;
         Some(Self(send))
+    }
+
+    pub fn address(
+        &self,
+        receipt: &Receipt,
+    ) -> Option<airk_core::service_events::workbench_lifecycle::WorkbenchRecordingAddress> {
+        let (tx, rx) = sync::sync_channel(1);
+        let request = Request::ReadTurn {
+            conversation_id: receipt.conversation_id.try_into().ok()?,
+            click_id: receipt.click_id.try_into().ok()?,
+            process_owner_id: receipt.process_owner_id,
+        };
+        self.0.try_send(Command::Address(request, tx)).ok()?;
+        rx.recv_timeout(LIMIT).ok().flatten()
     }
 
     pub fn stage(&self, claim: Claim) -> Result<(), Code> {
@@ -533,6 +553,7 @@ impl State {
             Reply::TurnRegistered {
                 session_id,
                 child_policy,
+                ..
             } => {
                 if required && child_limit(Ok(child_policy.as_ref())).is_err() {
                     self.close_registration(channel, session_id).await?;
@@ -622,6 +643,22 @@ impl State {
                     _ => Err(Code::RecordingBindingMismatch),
                 };
                 let _ = reply.send(result);
+            }
+            Command::Address(request, reply) => {
+                let address = match self.exchange(channel, request).await? {
+                    Reply::TurnRegistered {
+                        session_id,
+                        recording_index: Some(index_id),
+                        ..
+                    } => Some(
+                        airk_core::service_events::workbench_lifecycle::WorkbenchRecordingAddress {
+                            index_id,
+                            session_id,
+                        },
+                    ),
+                    _ => None,
+                };
+                let _ = reply.send(address);
             }
             Command::Register(claim, process_owner_id, admitted, reply) => {
                 let registered = self
@@ -922,6 +959,7 @@ mod tests {
                         frame.id,
                         Reply::TurnRegistered {
                             session_id: session,
+                            recording_index: None,
                             child_policy: None,
                         },
                     ))
@@ -978,7 +1016,7 @@ mod tests {
                     };
                     assert!(matches!(register.request, Request::RegisterTurn { .. }));
                     let reply = if caution { Code::RecordingChildLimitCautionRequired.into() }
-                        else { Reply::TurnRegistered { session_id: session, child_policy: None } };
+                        else { Reply::TurnRegistered { session_id: session, child_policy: None, recording_index:None } };
                     server.write(&ReplyFrame::new(register.id, reply)).await?;
                     if !caution {
                         let Some(Frame::Request(close)) = server.next().await? else {

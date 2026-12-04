@@ -96,6 +96,7 @@ struct LiveTurn {
     parent: Option<String>,
     children: BTreeMap<WorkbenchId, HookParticipant>,
     closed_children: BTreeSet<WorkbenchId>,
+    recording_on_at_admission: bool,
     closed: bool,
 }
 
@@ -171,6 +172,10 @@ impl Registry {
             parent: None,
             children: BTreeMap::new(),
             closed_children: BTreeSet::new(),
+            recording_on_at_admission: self
+                .repo
+                .read_snapshot(|snapshot| Ok(snapshot.activity_policy()?.enabled))
+                .unwrap_or(false),
             closed: false,
         };
         let admitted = handle(&turn);
@@ -276,6 +281,32 @@ impl Registry {
             turn.closed = true;
         }
         Ok(())
+    }
+
+    /// A completed process can still be inspected while its original owner and grant remain live.
+    pub(crate) fn recording_address(
+        &self,
+        handle: TurnHandle,
+    ) -> Result<Option<airk_core::service_events::workbench_lifecycle::WorkbenchRecordingAddress>>
+    {
+        use airk_core::service_events::workbench_lifecycle::WorkbenchRecordingAddress;
+        let turns = self.turns()?;
+        let Some(turn) = turns.get(&(handle.owner, handle.conversation, handle.click)) else {
+            return Ok(None);
+        };
+        if turn.session != handle.session || !turn.recording_on_at_admission || !(turn.live)() {
+            return Ok(None);
+        }
+        self.repo.read_snapshot(|snapshot| {
+            Ok(
+                (snapshot.activity_policy()?.enabled && (turn.live)()).then_some(
+                    WorkbenchRecordingAddress {
+                        index_id: turn.binding.index,
+                        session_id: turn.session,
+                    },
+                ),
+            )
+        })
     }
 
     /// Release tombstones only after the native issuer proves this owner

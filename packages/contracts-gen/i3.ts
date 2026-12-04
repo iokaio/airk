@@ -1306,6 +1306,11 @@ export type WorkbenchPermissionOption = {
 
 export type WorkbenchPermissionResolution = "answered" | "expired" | "unresolved";
 
+export type WorkbenchRecordingAddress = {
+    index_id: IndexId;
+    session_id: WorkbenchId;
+};
+
 export type WorkbenchReplayStart = "retained" | "current";
 
 export type WorkbenchScoringAvailability = "unavailable" | "unverified" | "qualified" | "qualified_with_noted_gap";
@@ -1444,6 +1449,7 @@ export type WorkbenchTurnReceipt = {
 export type WorkbenchTurnSnapshot = {
     phase: WorkbenchTurnPhase;
     receipt: WorkbenchTurnReceipt;
+    recording_address?: WorkbenchRecordingAddress | null;
     stop_status: WorkbenchStopStatus;
     terminal_kind: WorkbenchTerminalKind | null;
     uncertain_reason: WorkbenchUncertainReason | null;

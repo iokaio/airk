@@ -127,7 +127,7 @@ async function editorialBoard(flow,stage,code) {
   await input('[data-help-action=message]',prompt);
   await click('[data-help-action=prepare-turn]');
   await click('[data-help-action=send-turn]');
-  await until(selector('[aria-label="Current turn"]')+'?.textContent.includes("terminal")');
+  await until(selector('[aria-label="Current turn"]')+'?.textContent.includes("Completed")');
   assert.ok(await read(selector('[aria-label="Agent reply"]')+'?.textContent.includes('+q(architect?'restoring omission':'Section 4')+')'),'Missing observed fixture reply');
   if(architect){
     await indexed('Manuscript','export_scenes','src/docx_writer.rs','code');

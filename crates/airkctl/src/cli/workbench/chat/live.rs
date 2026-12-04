@@ -1557,7 +1557,15 @@ fn render_turn_status(cx: &mut Context, turn: &WorkbenchTurnSnapshot) -> Result<
         WorkbenchStopStatus::Stopped => "process stopped",
         WorkbenchStopStatus::StopUnconfirmed => "process cleanup unconfirmed",
     };
-    console_write(writeln!(cx.io.stderr, "\n{phase} · {settlement}."))
+    console_write(writeln!(cx.io.stderr, "\n{phase} · {settlement}."))?;
+    if let Some(address) = &turn.recording_address {
+        console_write(writeln!(
+            cx.io.stderr,
+            "Recorded activity · index {} · session {}",
+            address.index_id, address.session_id
+        ))?;
+    }
+    Ok(())
 }
 
 fn render_event(cx: &mut Context, event: &WorkbenchOwnerEvent) -> Result<(), ErrorLine> {

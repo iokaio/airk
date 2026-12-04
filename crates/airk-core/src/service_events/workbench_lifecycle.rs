@@ -104,6 +104,8 @@ pub enum WorkbenchPermissionResolution {
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkbenchTurnSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording_address: Option<WorkbenchRecordingAddress>,
     pub receipt: WorkbenchTurnReceipt,
     pub phase: WorkbenchTurnPhase,
     #[serde(deserialize_with = "nullable")]
@@ -119,6 +121,13 @@ pub struct WorkbenchTurnSnapshot {
     #[schemars(required, schema_with = "nullable_schema::<WorkbenchUncertainReason>")]
     pub uncertain_reason: Option<WorkbenchUncertainReason>,
     pub stop_status: WorkbenchStopStatus,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchRecordingAddress {
+    pub index_id: crate::index_catalog::IndexId,
+    pub session_id: crate::workbench_records::WorkbenchId,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]

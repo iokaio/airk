@@ -320,3 +320,57 @@ fn workbench_child_receipt_keeps_gaps_under_its_own_turn_and_closes_independentl
     assert!(registry.is_live(turn));
     Ok(())
 }
+
+#[test]
+fn recording_address_rechecks_the_registered_click_scope_and_activity_policy_after_close()
+-> Result<()> {
+    use crate::workbench_records::ClassPolicy;
+    use airk_core::workbench_records::RecordClass;
+    let root = tempfile::tempdir()?;
+    let binding = binding(root.path().canonicalize()?);
+    let registry = Registry::new(binding.service_instance, root.path())?;
+    let live = Arc::new(AtomicBool::new(true));
+    let grant = live.clone();
+    let turn = registry.register(binding.clone(), move || grant.load(Ordering::SeqCst))?;
+    let address = registry
+        .recording_address(turn)?
+        .context("live recording address")?;
+    assert_eq!(address.index_id, binding.index);
+    assert_eq!(address.session_id, turn.session());
+    assert!(
+        registry
+            .recording_address(TurnHandle {
+                session: id(200),
+                ..turn
+            })?
+            .is_none()
+    );
+    registry.close(turn)?;
+    assert!(registry.recording_address(turn)?.is_some());
+    let policy = ClassPolicy::default_for(RecordClass::Activity);
+    registry.repo.set_policy(
+        RecordClass::Activity,
+        ClassPolicy {
+            enabled: false,
+            ..policy
+        },
+    )?;
+    assert!(registry.recording_address(turn)?.is_none());
+    let off = registry.register(
+        TurnBinding {
+            click: id(19),
+            process_owner: Incarnation::from_bytes([20; 16]),
+            ..binding
+        },
+        || true,
+    )?;
+    registry.repo.set_policy(
+        RecordClass::Activity,
+        ClassPolicy::default_for(RecordClass::Activity),
+    )?;
+    assert!(registry.recording_address(off)?.is_none());
+    assert!(registry.recording_address(turn)?.is_some());
+    live.store(false, Ordering::SeqCst);
+    assert!(registry.recording_address(turn)?.is_none());
+    Ok(())
+}

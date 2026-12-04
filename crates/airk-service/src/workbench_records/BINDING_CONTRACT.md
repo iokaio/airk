@@ -443,3 +443,5 @@ connection. The host checks that witness against the exact retained turn
 or child group. Linux uses `"1"` in the existing wire creation fields.
 Windows FILETIME and macOS process start microseconds remain opaque within
 the same-host connection.
+
+Decision 62 allows the authenticated host to ask its original recording connection for the index and session of a registered click through ReadTurn. The lookup binds the connection, conversation, click and process owner. The registry retains its original live grant and the admission-time recording state, and checks the current activity policy again. A completed click is inspectable only while the original owner and grant remain live. Trail access still requires its own admitted index, project scope and disclosure. A session ID grants no access.

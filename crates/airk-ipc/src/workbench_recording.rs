@@ -154,6 +154,8 @@ pub enum Reply {
     TurnRegistered {
         session_id: WorkbenchId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        recording_index: Option<airk_core::index_catalog::IndexId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         child_policy: Option<airk_core::agent_assist::settings::WorkbenchChildPolicy>,
     },
     ParticipantBound {},

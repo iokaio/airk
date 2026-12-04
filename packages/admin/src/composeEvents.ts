@@ -17,6 +17,10 @@ export function snapshotOf(value: unknown, address: BrowserTurnAddress, expected
   const row = fields(value), receipt = fields(row.receipt);
   if (!incarnation(receipt.owner_id) || !identifies(receipt, address, expectedOwner ?? String(receipt.owner_id))
       || !statuses.some(status => status === row.phase) || !stopStatuses.some(status => status === row.stop_status)) return undefined;
+  if(row.recording_address != null) {
+    const recording=fields(row.recording_address);
+    if(typeof recording.index_id!=='string' || !/^idx_[0-9a-f]{32}$/.test(recording.index_id) || !incarnation(recording.session_id))return undefined;
+  }
   return value as WorkbenchTurnSnapshot;
 }
 

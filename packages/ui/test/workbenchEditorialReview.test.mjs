@@ -35,3 +35,24 @@ test('the reply log contains exactly the native output and labels the speaker se
   assert.equal(log.props.role,'log');
   assert.deepEqual(log.children,['Two\nlines of observed output']);
 });
+
+const activityBuild=await build({entryPoints:[fileURLToPath(new URL('../src/workbench/turnActivity.ts',import.meta.url))],
+  bundle:true,platform:'node',format:'esm',write:false});
+const {turnState,turnActivityPage}=await import('data:text/javascript;base64,'+Buffer.from(activityBuild.outputFiles[0].contents).toString('base64'));
+test('turn activity shows only its bound click and keeps the witness separate from the result',()=>{
+  const turn={recording_address:{index_id:'index-a',session_id:'session-a'},receipt:{click_id:'click-a'}};
+  const row={id:'event-a',index_id:'index-a',session_id:'session-a',turn_id:'click-a',gaps:[],witness:{kind:'typed_receipt'},
+    event:{kind:'test_receipt',runner:'cargo',counts:{passed:6,failed:0,ignored:0}}};
+  const wrap=row=>({disclosed_capture:'outline',row});
+  const page={...turn.recording_address,disclosed_capture:'outline',status:'found',recording:'on',gaps:[],
+    events:[wrap(row),wrap({...row,id:'foreign-event',turn_id:'another-click'})]};
+  assert.deepEqual(turnActivityPage(turn,page).rows,[{id:'event-a',witness:'Typed receipt',summary:'cargo · 6 passed, 0 failed, 0 ignored',gaps:[]}]);
+  assert.deepEqual(turnActivityPage(turn,{...page,recording:'off'}),{rows:[],notices:['Activity recording is off.']});
+  assert.throws(()=>turnActivityPage({...turn,recording_address:undefined},page),/unavailable/);
+  assert.throws(()=>turnActivityPage(turn,{...page,session_id:'forged'}),/unavailable/);
+  assert.throws(()=>turnActivityPage(turn,{...page,events:[wrap({...row,index_id:'foreign-index'})]}),/unavailable/);
+  assert.throws(()=>turnActivityPage(turn,{...page,events:[wrap({...row,turn_id:'another-click'})]}),/unavailable/);
+  for(const [kind,label] of [['completed','Completed'],['cancelled','Stopped'],['failed','Failed'],['refused','Refused']]){
+    assert.equal(turnState({phase:'terminal',terminal_kind:kind}),label);
+  }
+});

@@ -4916,6 +4916,22 @@
       ],
       "type": "string"
     },
+    "WorkbenchRecordingAddress": {
+      "additionalProperties": false,
+      "properties": {
+        "index_id": {
+          "$ref": "#/$defs/IndexId"
+        },
+        "session_id": {
+          "$ref": "#/$defs/WorkbenchId"
+        }
+      },
+      "required": [
+        "index_id",
+        "session_id"
+      ],
+      "type": "object"
+    },
     "WorkbenchReplayStart": {
       "enum": [
         "retained",
@@ -5505,6 +5521,16 @@
         },
         "receipt": {
           "$ref": "#/$defs/WorkbenchTurnReceipt"
+        },
+        "recording_address": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkbenchRecordingAddress"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "stop_status": {
           "$ref": "#/$defs/WorkbenchStopStatus"

@@ -1348,6 +1348,11 @@ export type WorkbenchPrepareTurn = {
     working_directory: string;
 };
 
+export type WorkbenchRecordingAddress = {
+    index_id: IndexId;
+    session_id: WorkbenchId;
+};
+
 export type WorkbenchScoringBackend = "cpu" | "cuda" | "d3d12" | "vulkan" | "metal";
 
 export type WorkbenchScoringConfirmation = {
@@ -1468,6 +1473,7 @@ export type WorkbenchTurnReceipt = {
 export type WorkbenchTurnSnapshot = {
     phase: WorkbenchTurnPhase;
     receipt: WorkbenchTurnReceipt;
+    recording_address?: WorkbenchRecordingAddress | null;
     stop_status: WorkbenchStopStatus;
     terminal_kind: WorkbenchTerminalKind | null;
     uncertain_reason: WorkbenchUncertainReason | null;

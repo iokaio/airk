@@ -813,3 +813,5 @@ trim and remove commands apply to both forms.
 ### Browser scoring confirmation
 
 The user-started browser helper retains the current scoring offer when the Workbench opens its download review. Only the project-scoped Download call can consume that review. The helper requires affirmative confirmation and repeats the native status read against the same service instance before sending the owner operation for the exact reviewed profile, byte size, digest and settings revision. Browser status reports progress through the existing read-only operation.
+
+Under decision 62, an explicit read of a turn may return recording_address in the top-level snapshot. It contains the recording index and recording session for that click. The owner requests it from its authenticated recording connection at read time. A missing registration, disabled activity policy, expired scope, or unavailable recorder omits the field. Stored events, vendor messages and the frozen packet carry no recording address. The CLI, I2 and project browser use the same turn read.

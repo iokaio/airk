@@ -236,3 +236,9 @@
 .wk-shell .wk-decision {display:flex;flex-direction:column;min-height:550px}
 .wk-decision .wk-review-controls {margin-top:auto;padding-top:20px}
 @media(min-width:1101px){.wk-columns:has(.wk-review-work:not([hidden]) .wk-decision){grid-template-columns:minmax(0,1.47fr) minmax(0,1fr)}}
+
+.wk-inline-activity {background:#f3f5f8;border:1px solid var(--wk-edge);border-radius:6px;padding:10px 12px;margin:10px 0}
+.wk-inline-activity p {font-size:14px;margin:5px 0}
+.wk-inline-activity strong {margin-right:8px;font-weight:650}
+.wk-inline-activity small {display:block}
+.wk-shell .wk-turn-secondary button {border:0;padding:2px 8px 2px 0;background:transparent;font-size:12px;color:var(--wk-muted)}

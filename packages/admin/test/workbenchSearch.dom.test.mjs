@@ -888,7 +888,7 @@ test('browser composer starts on Send, answers a permission on click and stops i
   let advertisedGeneration = generation;
   const searchPath = projectBase + '/workbench/search', composePath = projectBase + '/workbench/compose';
   const cursor = sequence => ({ owner_id: owner, click_id: clickId, conversation_id: prepared.conversation_id, sequence });
-  const turn = () => ({ phase: stopped ? 'terminal' : 'streaming', stop_status: stopped ? 'stopped' : 'running',
+  const turn = () => ({ phase: stopped ? 'terminal' : 'streaming', terminal_kind:stopped?'cancelled':null, stop_status: stopped ? 'stopped' : 'running',
     receipt: { owner_id: owner, click_id: clickId, conversation_id: prepared.conversation_id } });
   const sentText = 'Fake client reply <img src=x onerror="window.composeInjection=true">';
   const server = createServer(async (req, res) => {
@@ -1141,7 +1141,7 @@ test('browser composer starts on Send, answers a permission on click and stops i
     await browser.observed(button('Choose or refresh clients') + '.disabled');
     assert.equal(await browser.evaluate(button('Stop') + '.disabled'), false);
     await press('Stop');
-    await browser.observed('document.querySelector(\'[aria-label="Current turn"]\').textContent.includes("terminal")');
+    await browser.observed('document.querySelector(\'[aria-label="Current turn"]\').textContent.includes("Stopped")');
   } finally { permissionReply.resolve(); }
   await browser.observed('document.querySelector(".wb-compose [role=alert]")?.textContent.includes("workbench_permission_stale")');
   const original = { owner_generation: generation, conversation_id: prepared.conversation_id, click_id: clickId };

@@ -344,6 +344,7 @@ impl Recording {
             return Ok(());
         }
         let guard = LiveConnection {
+            registered: Mutex::new(BTreeMap::new()),
             owner: self.clone(),
             generation,
             connection,
@@ -823,6 +824,7 @@ impl HostWitness {
 }
 
 struct LiveConnection {
+    registered: Mutex<BTreeMap<(WorkbenchId, WorkbenchId, Incarnation), TurnHandle>>,
     owner: Arc<Recording>,
     generation: Incarnation,
     connection: Incarnation,
@@ -967,8 +969,16 @@ impl LiveConnection {
                             children: BTreeMap::new(),
                         },
                     );
+                self.registered
+                    .lock()
+                    .map_err(|_| Code::RecordingCapacity)?
+                    .insert(
+                        (claim.conversation_id, claim.click_id, process_owner_id),
+                        handle,
+                    );
                 Ok(Reply::TurnRegistered {
                     session_id: handle.session(),
+                    recording_index: None,
                     child_policy,
                 })
             }
@@ -976,23 +986,37 @@ impl LiveConnection {
                 conversation_id,
                 click_id,
                 process_owner_id,
-            } => self
-                .owner
-                .turns
-                .lock()
-                .map_err(|_| Code::RecordingCapacity)?
-                .values()
-                .find(|turn| {
-                    turn.connection == self.connection
-                        && turn.conversation == conversation_id
-                        && turn.click == click_id
-                        && turn.process_owner == process_owner_id
+            } => {
+                let handle = self
+                    .registered
+                    .lock()
+                    .map_err(|_| Code::RecordingCapacity)?
+                    .get(&(conversation_id, click_id, process_owner_id))
+                    .copied()
+                    .ok_or(Code::RecordingChallengeStale)?;
+                let address = self
+                    .owner
+                    .registry
+                    .recording_address(handle)
+                    .map_err(|_| mismatch)?;
+                let turns = self
+                    .owner
+                    .turns
+                    .lock()
+                    .map_err(|_| Code::RecordingCapacity)?;
+                let active = turns.get(&handle.session());
+                if active.is_none() && address.is_none() {
+                    return Err(Code::RecordingScopeStale);
+                }
+                // The authenticated host can still recover its original active
+                // registration when capture is off. Only an eligible address
+                // supplies an index for publication on the public turn read.
+                Ok(Reply::TurnRegistered {
+                    session_id: handle.session(),
+                    recording_index: address.map(|bound| bound.index_id),
+                    child_policy: active.and_then(|turn| turn.child_policy.clone()),
                 })
-                .map(|turn| Reply::TurnRegistered {
-                    session_id: turn.handle.session(),
-                    child_policy: turn.child_policy.clone(),
-                })
-                .ok_or(Code::RecordingChallengeStale),
+            }
             Request::BindParticipant {
                 session_id,
                 child_id: None,

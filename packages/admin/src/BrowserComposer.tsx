@@ -8,6 +8,8 @@ import { activityInstructions, baseInstruction, visibleInstruction } from '../..
 import { callProject } from './api';
 import { ComposerContext } from './ComposerContext';
 import { workbench } from './graphicalWorkbench';
+import { TurnActivity } from './TurnActivity';
+import { turnState } from '../../ui/src/workbench/turnActivity';
 import { nativeRoot, rootKey, rootWriteAccess, type WriteAccess } from '../../ui/src/workbench/search';
 import type { WorkbenchTab } from '../../ui/src/workbench/shell';
 import { composerApi, type ComposerClient } from './composerApi';
@@ -140,6 +142,7 @@ export function BrowserComposer(props: {
   const [preview, setPreview] = useState<BrowserPreview>();
   const [address, setAddress] = useState<BrowserTurnAddress>();
   const [transcript, setTranscript] = useState(emptyTranscript);
+  const [recordedClick,setRecordedClick] = useState<string>();
   const [checkingClients, setCheckingClients] = useState(false);
   const [observe, setObserve] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -179,6 +182,7 @@ export function BrowserComposer(props: {
     setHistory([]);
     setCurating(false);
     historyScope.current = undefined;
+    setRecordedClick(undefined);
     sentPrompt.current = '';
     setTranscript(emptyTranscript);
     setHelper(undefined);
@@ -253,6 +257,7 @@ export function BrowserComposer(props: {
     void (async () => {
       const result = await api.read(address);
       if (stop.signal.aborted) return;
+      setRecordedClick(result.turn.recording_address ? address.click_id : undefined);
       setTranscript(previous => {
         const next = result.events.reduce(appendEvent, previous);
         return { ...next, turn: result.turn, gap: next.gap || result.gap,
@@ -327,6 +332,7 @@ export function BrowserComposer(props: {
       historyScope.current = selectedScope;
       sentPrompt.current = prompt;
       sentAgent.current = displayAgent(client.id);
+      setRecordedClick(undefined);
       setTranscript(emptyTranscript);
       submittedPermissions.current.clear();
       currentTurn.current = exact;
@@ -441,10 +447,13 @@ export function BrowserComposer(props: {
     {tab === 'Tool activity' && !address && <p>No agent has run for this view.</p>}
     {address ? <section aria-label="Current turn">
       <h2 class={tab==='Conversation'?'wk-sr':''}>Current turn</h2>
-      <p role="status">{phase ? phase.replaceAll('_', ' ') : historyScope.current !== selectedScope ? 'Turn started in a previous scope. Stop is available.' : 'Checking turn status…'}</p>
+      <p role="status">{transcript.turn ? turnState(transcript.turn) : historyScope.current !== selectedScope ? 'Turn started in a previous scope. Stop is available.' : 'Checking turn status…'}</p>
       {hint ? <p role="status">{hint}</p> : null}
       {transcript.gap ? <p role="status">Some earlier reply output is unavailable.</p> : null}
       {historyScope.current === selectedScope && workbench.ConversationMessage('assistant',transcript.text,sentAgent.current)}
+      {historyScope.current===selectedScope && transcript.turn && (tab==='Conversation' || tab==='Tool activity') &&
+        (recordedClick===address.click_id ? <TurnActivity project={project} address={address} refresh={String(observe)+'/'+phase}/>
+          : <div class="wk-inline-activity" aria-label="Recorded tool activity"><span class="wk-eyebrow">Tool activity</span><p>Recording is off or unavailable in the current scope.</p></div>)}
       {transcript.permissions.length ? <section aria-label="Permission request">
         <h3>Permission requested</h3>
         {transcript.permissions.map(permission => <div key={permission.permission_id}>
@@ -457,7 +466,7 @@ export function BrowserComposer(props: {
               data-help-action="answer-permission" onClick={() => answer(permission.permission_id, option.choice_id)}>{option.label}</button>)}</div>
         </div>)}
       </section> : null}
-      <div class="wb-actions">
+      <div class="wb-actions wk-turn-secondary">
         <button type="button" class="secondary" disabled={busy} data-help-action="check-turn" onClick={() => { setHint(''); setObserve(value => value + 1); }}>Check turn status</button>
         <button type="button" disabled={!inFlight} data-help-action="stop-turn" onClick={stop}>Stop</button>
       </div>
@@ -522,6 +531,6 @@ export function BrowserComposer(props: {
   return <div class="wb-compose" id="project-chat">{workbench.Agent({
     picker: clientPicker, boundaries: boundaryInfo, active: tab, select: next=>{setTab(next);setInspectPreview(false);}, body: agentBody,
     curate:<button type="button" class="wk-curate" aria-expanded={curating} onClick={()=>setCurating(!curating)}>Curate messages</button>,
-    composer: draft, status: 'Native CLI permissions · '+(address ? 'Browser turn recording · '+(phase?.replaceAll('_',' ') || 'Checking capture') : 'Recording starts with Send · No turn recorded'),
+    composer: draft, status: 'Native CLI permissions · '+(address ? (recordedClick===address.click_id?'Recorded activity':'Recording unavailable')+' · '+(transcript.turn ? turnState(transcript.turn) : 'Checking turn') : 'Recording starts with Send · No turn recorded'),
   })}</div>;
 }

@@ -797,7 +797,17 @@ impl<'a> Host<'a> {
                 .turns
                 .get(&(conversation_id, click_id))
                 .ok_or("workbench_turn_not_found")
-                .and_then(|turn| turn.read(cursor)),
+                .and_then(|turn| {
+                    let mut result = turn.read(cursor)?;
+                    if turn.registered_recording
+                        && let Some(address) = self
+                            .recorder()
+                            .and_then(|recorder| recorder.address(&turn.snapshot.receipt))
+                    {
+                        result["turn"]["recording_address"] = json!(address);
+                    }
+                    Ok(result)
+                }),
             Request::DecidePermission {
                 conversation_id,
                 click_id,
@@ -1277,6 +1287,7 @@ impl<'a> Host<'a> {
             },
             Err(refusal) => Err(*refusal),
         };
+        turn.registered_recording = matches!(turn.recorded, Ok(Some(_)));
         if turn.snapshot.receipt.allow_subagents {
             let policy = turn
                 .recorded
@@ -1407,6 +1418,7 @@ struct Turn {
     prepared: Option<Launch>,
     help: Option<help_chat::Session>,
     recorded: Result<Option<RecordedTurn>, RecordingRefusal>,
+    registered_recording: bool,
     link: Option<Link>,
     children: Option<Box<children::Supervisor>>,
     child_job: Option<(
@@ -1488,6 +1500,7 @@ impl Turn {
             prepared: Some(prepared.launch),
             help: None,
             recorded: Ok(None),
+            registered_recording: false,
             link: None,
             children: None,
             child_job: None,

@@ -172,6 +172,46 @@ async fn recording_retains_failed_console_witness_across_real_transports() -> Re
     );
     assert_eq!(workbench_mcp(&mut mcp, 2, "trail_query", &query)?, retained);
 
+    // A plausible recording address is never a grant to the observed row.
+    let forged = json!({"session": id(211), "capture":"outline"});
+    let refused = browser_read(
+        &fixture,
+        &endpoint,
+        project,
+        &selection,
+        "trail_query",
+        &forged,
+    )
+    .await?;
+    assert!(
+        refused["result"]["events"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+    );
+    assert_ne!(refused["result"]["status"], "found");
+    assert!(!refused.to_string().contains("cases::fails"));
+    assert_eq!(
+        workbench_session(&mut editor, "trail_query", &forged)?,
+        refused
+    );
+    let (code, stdout, stderr) = airkctl_full(
+        &fixture,
+        &[
+            "tools",
+            "call",
+            "trail_query",
+            "--index",
+            &index.to_string(),
+            "--output",
+            "json",
+            "--args",
+            &forged.to_string(),
+        ],
+    )
+    .await?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(body(&serde_json::from_str(&stdout)?)?, refused);
+
     bind(&fixture.control)?.set_policy(
         RecordClass::Activity,
         ClassPolicy {
