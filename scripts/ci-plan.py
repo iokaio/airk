@@ -74,26 +74,6 @@ def try_promotion(commit, destination):
     return True
 
 
-def repair_scope():
-    specification = importlib.util.spec_from_file_location("release_repair_scope", Path(__file__).with_name("release-1.4.4-repair.py"))
-    repair = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(repair)
-    return repair.scope()
-
-
-def pinned_repair_plan(event):
-    # Only this 1.4.4 tooling repair may reuse its already-qualified binaries.
-    # The complete cumulative diff, version and exact runtime inputs must match;
-    # a later code/version change restores the ordinary full producer plan.
-    if event not in ("pull_request", "push"):
-        return None
-    try:
-        repair_scope()
-    except (ValueError, FileNotFoundError, subprocess.CalledProcessError):
-        return None
-    return dict(native=False, container=False, extension=False, contracts=True)
-
-
 def classify(paths, event):
     plan = dict(native=False, container=False, extension=False, contracts=False)
     if event != "pull_request" or not paths:
@@ -190,7 +170,7 @@ def main():
     # Main and manual builds never narrow their checks by changed paths.
     paths = paths if event == "pull_request" else []
     qualification = os.environ.get("AIRK_QUALIFICATION") == "true"
-    plan = pinned_repair_plan(event) or (promoted_plan() if promoted else classify(paths, event))
+    plan = promoted_plan() if promoted else classify(paths, event)
     value = json.dumps(plan, separators=(",", ":"))
     matrix = json.dumps(native_matrix(native_targets(event, promoted, qualification)), separators=(",", ":"))
     print(value)

@@ -1,13 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Stage, package and verify the universal, UI-only AIRK VSIX (split plan §8.5, §10.5.1, U29).
-
-The VSIX carries the compiled extension host, its webview bundles, the pinned
-jsonc-parser closure, media and legal files. It contains no native runtime and
-no executable content of any kind; the service is installed separately and the
-extension reaches it only through airk. Pre-split platform VSIXs remain
-verifiable through the explicit `platform=` path of verify_vsix (release tooling
-for versions before split_receipts.SPLIT_VERSION).
-"""
+"""Package the universal VS Code extension from its reviewed UI and host files."""
 import argparse
 from html.parser import HTMLParser
 import hashlib
@@ -29,10 +21,6 @@ EXTENSION = ROOT / "packages" / "vscode"
 _SPEC = importlib.util.spec_from_file_location("airk_split_receipts", ROOT / "scripts" / "split_receipts.py")
 receipts = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(receipts)
-# Rust triple -> VS Code platform of the pre-split platform VSIXs. Only historical
-# verification and the esbuild host roster read it; split packaging is universal.
-TARGETS = {"x86_64-pc-windows-msvc": "win32-x64", "x86_64-unknown-linux-gnu": "linux-x64",
-           "aarch64-apple-darwin": "darwin-arm64", "x86_64-apple-darwin": "darwin-x64"}
 UNIVERSAL = "universal"
 LOCK = "packages/vscode/package-lock.json"
 # The reviewed runtime closure of the extension host (paths below out/), from its
@@ -153,13 +141,9 @@ def stage_model_notices(destination):
         raise ValueError("Unexpected model notice inventory")
 
 
-def update_inventory_paths(native=False):
-    """The complete graph consumed by the isolated extension loader.
-
-    The universal VSIX seals no native entry. `native=True` is the pre-split
-    platform VSIX graph, which also sealed its native wrapper manifest.
-    """
-    paths = ["package.json", "images/airk.svg"] + (["native/manifest.json"] if native else [])
+def update_inventory_paths():
+    """The complete graph consumed by the isolated extension loader."""
+    paths = ["package.json", "images/airk.svg"]
     paths += ["out/" + name for name in MODULES + BUNDLES]
     paths += ["node_modules/jsonc-parser/" + name for name in JSONC_FILES
               if name.endswith((".js", ".json"))]
@@ -187,22 +171,12 @@ def write_update_inventory(stage, version):
     (stage / "airk-update.json").write_bytes(encode_update_inventory(files, version, package_manifest))
 
 
-def read_update_inventory(zipped, version=None, platform=None):
-    """Verify the loader's complete graph before accepting or promoting a VSIX.
-
-    Historical VSIXs predate the loader. Current versions, or archives containing
-    its entry module, must have an inventory. Archive bytes are checked exactly;
-    VS Code's installed __metadata rewrite is separately allowed by the loader.
-    `platform=None` is the universal VSIX: no native entry may be sealed. A
-    platform is the pre-split VSIX, whose native wrapper identity is checked.
-    """
+def read_update_inventory(zipped, version=None):
+    """Verify the sealed loader graph and original package manifest."""
     names = set(zipped.namelist())
     inventory_name = "extension/airk-update.json"
     if inventory_name not in names:
-        modern = isinstance(version, str) and re.fullmatch(r"\d+\.\d+\.\d+", version) and tuple(map(int, version.split("."))) >= (1, 8, 12)
-        if modern or "extension/out/extensionUpdateLoader.js" in names:
-            raise ValueError("VSIX is missing its extension update inventory")
-        return None
+        raise ValueError("VSIX is missing its extension update inventory")
     if zipped.getinfo(inventory_name).file_size > 262_144:
         raise ValueError("Extension update inventory exceeds its reader budget")
     inventory = json.loads(zipped.read(inventory_name).decode("utf-8"))
@@ -210,7 +184,7 @@ def read_update_inventory(zipped, version=None, platform=None):
             or inventory.get("schema") != "airk-extension-update/1"
             or not isinstance(inventory.get("version"), str)
             or not isinstance(inventory.get("files"), dict)
-            or set(inventory["files"]) != set(update_inventory_paths(native=platform is not None))
+            or set(inventory["files"]) != set(update_inventory_paths())
             or not isinstance(inventory.get("package_manifest"), str)):
         raise ValueError("Invalid or incomplete extension update inventory")
     snapshot = inventory["package_manifest"].encode("utf-8")
@@ -226,7 +200,7 @@ def read_update_inventory(zipped, version=None, platform=None):
     for name, expected in inventory["files"].items():
         if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
             raise ValueError("Invalid extension update inventory digest")
-        if platform is None and not LOADER_NAME.fullmatch(name):
+        if not LOADER_NAME.fullmatch(name):
             raise ValueError("Extension update inventory name is outside the loader's rule: " + name)
         entry = "extension/" + name
         if entry not in names or zipped.getinfo(entry).file_size > 8_388_608:
@@ -234,11 +208,6 @@ def read_update_inventory(zipped, version=None, platform=None):
         total += zipped.getinfo(entry).file_size
         if total > 33_554_432 or digest(zipped.read(entry)) != expected:
             raise ValueError("Extension update inventory differs from archive asset: " + name)
-    if platform is None:
-        return inventory
-    native = json.loads(zipped.read("extension/native/manifest.json"))
-    if not isinstance(native, dict) or native.get("version") != inventory["version"] or native.get("vsix_target") != platform:
-        raise ValueError("Extension update inventory native identity differs")
     return inventory
 
 
@@ -481,15 +450,8 @@ def check_stage_content(stage):
             raise ValueError(f"Universal VSIX stage contains forbidden content ({reason}): {name}")
 
 
-def verify_vsix(archive, expected, *, version=None, pre_release=None, display_name=None, platform=None):
-    """Verify a packaged VSIX against its allowlisted stage digests.
-
-    Without `platform` this is the universal, UI-only VSIX: TargetPlatform must be
-    absent and no native or executable entry may exist. `platform` verifies a
-    historical (pre-split) platform VSIX only.
-    """
-    if platform is not None and version is not None and receipts.split_version(version):
-        raise ValueError("Split versions ship one universal VSIX; a platform VSIX is not accepted")
+def verify_vsix(archive, expected, *, version=None, pre_release=None, display_name=None):
+    """Verify the universal UI-only VSIX against its allowlisted stage digests."""
     with zipfile.ZipFile(archive) as zipped:
         files = [item for item in zipped.infolist() if not item.is_dir()]
         if len(files) > 15_000 or sum(item.file_size for item in files) > 1_073_741_824:
@@ -501,23 +463,18 @@ def verify_vsix(archive, expected, *, version=None, pre_release=None, display_na
             safe_name(item.filename)
             if stat.S_ISLNK(item.external_attr >> 16):
                 raise ValueError("VSIX links are forbidden")
-        if platform is None:
-            for item in files:
-                with zipped.open(item) as stream:
-                    head = stream.read(8)
-                reason = native_content(item.filename.removeprefix("extension/"), head, item.external_attr >> 16)
-                if reason:
-                    raise ValueError(f"Universal VSIX contains forbidden content ({reason}): {item.filename}")
+        for item in files:
+            with zipped.open(item) as stream:
+                head = stream.read(8)
+            reason = native_content(item.filename.removeprefix("extension/"), head, item.external_attr >> 16)
+            if reason:
+                raise ValueError(f"Universal VSIX contains forbidden content ({reason}): {item.filename}")
         generated = {"[Content_Types].xml", "extension.vsixmanifest"}
         payload = {name.removeprefix("extension/"): digest(zipped.read(name)) for name in names if name.startswith("extension/")}
         normalized = {("readme.md" if name == "README.md" else "LICENSE.txt" if name == "LICENSE" else name): value for name, value in expected.items()}
         if payload != normalized or set(names) != {"extension/" + name for name in normalized} | generated:
             raise ValueError("VSIX payload differs from the allowlisted stage")
-        read_update_inventory(zipped, version, platform)
-        if platform is not None:
-            for name in expected:
-                if name in ("native/airk", "native/runtime/airk", "native/runtime/airk-embed", "native/runtime/AIRK.app/Contents/MacOS/airk", "native/runtime/AIRK.app/Contents/MacOS/airk-embed", "native/runtime/AIRK.app/Contents/MacOS/airk-launcher-image") and not (zipped.getinfo("extension/" + name).external_attr >> 16) & stat.S_IXUSR:
-                    raise ValueError("VSIX lost native executable permission: " + name)
+        read_update_inventory(zipped, version)
         if "extension/readme.md" in names:
             verify_listing_images(zipped.read("extension/readme.md").decode("utf-8"))
         metadata = ET.fromstring(zipped.read("extension.vsixmanifest"))
@@ -525,8 +482,8 @@ def verify_vsix(archive, expected, *, version=None, pre_release=None, display_na
                          if element.tag.rsplit("}", 1)[-1] == "Identity"), None)
         if identity is None or identity.get("Id") != "airk" or identity.get("Publisher") != "iokaio":
             raise ValueError("VSIX extension identity differs")
-        if identity.get("TargetPlatform") != platform:
-            raise ValueError("VSIX platform differs" if platform else "Universal VSIX must not declare a TargetPlatform")
+        if "TargetPlatform" in identity.attrib:
+            raise ValueError("Universal VSIX must not declare a TargetPlatform")
         if version is not None and identity.get("Version") != version:
             raise ValueError("VSIX version differs")
         if pre_release is not None:

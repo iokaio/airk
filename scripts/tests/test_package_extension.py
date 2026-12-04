@@ -235,13 +235,9 @@ class VsixContracts(unittest.TestCase):
                       '![Workbench](https://example.com/workbench.png)'):
             with self.subTest(image=image), tempfile.TemporaryDirectory() as temporary:
                 archive = Path(temporary) / "fixture.vsix"
-                files = {"readme.md": image.encode()}
+                files = {**universal_values(), "README.md": image.encode()}
                 expected = {name: package.digest(data) for name, data in files.items()}
-                with zipfile.ZipFile(archive, "w") as zipped:
-                    for name, data in files.items():
-                        zipped.writestr("extension/" + name, data)
-                    zipped.writestr("[Content_Types].xml", "<Types/>")
-                    zipped.writestr("extension.vsixmanifest", '<PackageManifest><Identity Id="airk" Publisher="iokaio"/></PackageManifest>')
+                write_vsix(archive, files, vsix_manifest(SPLIT))
                 if image.startswith('![Workbench](https:'):
                     package.verify_vsix(archive, expected)
                 else:
@@ -274,9 +270,9 @@ class VsixContracts(unittest.TestCase):
             if shutil.which("node"):
                 subprocess.run(["node", "-e", 'const p=require(process.argv[1]); if(p.parse("{/*comment*/ \\\"value\\\": 2}").value!==2)process.exit(1);', str(stage)], check=True)
                 manifest = json.loads((package.EXTENSION / "package.json").read_text(encoding="utf-8"))
-                (root / "package.json").write_text(json.dumps({"name": "airk", "publisher": "iokaio", "version": "1.1.2",
+                (root / "package.json").write_text(json.dumps({"name": "airk", "publisher": "iokaio", "version": SPLIT,
                     "engines": {"vscode": "^1.99.0"}, "repository": {"type": "git", "url": "https://github.com/iokaio/airk"},
-                    "license": "Apache-2.0", "files": [name for name in package.runtime_package(manifest)["files"] if name != "airk-update.json"],
+                    "license": "Apache-2.0", "files": package.runtime_package(manifest)["files"],
                     "dependencies": package.runtime_package(manifest)["dependencies"]}), encoding="utf-8")
                 (root / "README.md").write_text("AIRK packaging fixture", encoding="utf-8")
                 (root / "LICENSE").write_text("Fixture legal file", encoding="utf-8")
@@ -287,12 +283,18 @@ class VsixContracts(unittest.TestCase):
                     file = root / name
                     file.parent.mkdir(parents=True, exist_ok=True)
                     file.write_bytes(b"public packaging fixture")
+                for name in package.update_inventory_paths():
+                    file = root / name
+                    if not file.exists():
+                        file.parent.mkdir(parents=True, exist_ok=True)
+                        file.write_bytes(b"fictional host module")
+                package.write_update_inventory(root, SPLIT)
                 package.stage_model_notices(root)
                 expected = {file.relative_to(root).as_posix(): package.digest(file.read_bytes()) for file in root.rglob("*") if file.is_file()}
                 archive = root / "fixture.vsix"
                 subprocess.run(["node", str(package.EXTENSION / "scripts" / "package.cjs"), str(root), str(archive)], check=True, capture_output=True)
                 # Universal: VSCE wrote no TargetPlatform and the archive holds only the stage.
-                package.verify_vsix(archive, expected, version="1.1.2", pre_release=False)
+                package.verify_vsix(archive, expected, version=SPLIT, pre_release=False)
 
                 refused = subprocess.run(["node", str(package.EXTENSION / "scripts" / "package.cjs"), str(root),
                                           "win32-x64", str(root / "platform.vsix")], capture_output=True)
@@ -321,7 +323,7 @@ class VsixContracts(unittest.TestCase):
             expected_paths.update("node_modules/jsonc-parser/" + name for name in package.JSONC_FILES
                                   if name.endswith((".js", ".json")))
             self.assertNotIn("native/manifest.json", package.update_inventory_paths())
-            self.assertEqual(set(package.update_inventory_paths(native=True)) - expected_paths, {"native/manifest.json"})
+            self.assertEqual(set(package.update_inventory_paths()), expected_paths)
             for name in expected_paths:
                 file = stage / name
                 file.parent.mkdir(parents=True, exist_ok=True)
@@ -447,8 +449,6 @@ class VsixContracts(unittest.TestCase):
                 package.verify_vsix(archive, expected, version="1.8.25")
             with self.assertRaisesRegex(ValueError, "payload differs"):
                 package.verify_vsix(archive, dict(expected, **{"out/extension.js": "0" * 64}))
-            with self.assertRaisesRegex(ValueError, "platform VSIX is not accepted"):
-                package.verify_vsix(archive, expected, version=SPLIT, platform="win32-x64")
             write_vsix(archive, values, vsix_manifest(SPLIT, platform="win32-x64"))
             with self.assertRaisesRegex(ValueError, "must not declare a TargetPlatform"):
                 package.verify_vsix(archive, expected, version=SPLIT)
@@ -827,22 +827,6 @@ class VsixContracts(unittest.TestCase):
             self.assertIsNotNone(entry, "lockfile lacks the esbuild binary for " + platform)
             self.assertEqual(entry["version"], version)
             self.assertTrue(entry.get("optional"))
-
-    def test_historical_platform_identity_and_permission_checks(self):
-        # Pre-split platform VSIXs stay verifiable through the explicit platform path.
-        with tempfile.TemporaryDirectory() as directory:
-            archive = Path(directory) / "fixture.vsix"
-            files = {"package.json": b"{}", "README.md": b"fixture readme", "LICENSE": b"fixture license", "native/airk": b"fixture executable"}
-            expected = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
-            write_vsix(archive, files, vsix_manifest("0.1.0", "linux-x64", preview=True), {"native/airk": 0o100755})
-            package.verify_vsix(archive, expected, platform="linux-x64", version="0.1.0", pre_release=True, display_name="AIRK")
-            with self.assertRaisesRegex(ValueError, "platform differs"):
-                package.verify_vsix(archive, expected, platform="darwin-arm64", version="0.1.0")
-            with self.assertRaisesRegex(ValueError, "native subtree"):
-                package.verify_vsix(archive, expected, version="0.1.0")
-            write_vsix(archive, files, vsix_manifest("0.1.0", "linux-x64"), {"native/airk": 0o100644})
-            with self.assertRaisesRegex(ValueError, "native executable permission"):
-                package.verify_vsix(archive, expected, platform="linux-x64")
 
     def test_path_escape_refused(self):
         for name in ("../private", "/private", "native/../../private", "C:/private", "native\\private",

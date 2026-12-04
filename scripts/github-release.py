@@ -66,8 +66,8 @@ def context():
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Expected full source commit")
     version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
-    if campaign and not receipts.split_version(version):
-        raise ValueError("Campaign release requires the split product catalog")
+    if not receipts.split_version(version):
+        raise ValueError("Release requires the current native and universal VSIX catalog")
     if json.loads((ROOT / "packages/vscode/package.json").read_text(encoding="utf-8"))["version"] != version:
         raise ValueError("Native and extension source versions differ")
     tag = identity(version)
@@ -84,10 +84,12 @@ def require_campaign_producer(producer):
             raise ValueError("Campaign requires its explicit full campaign producer")
 
 
-def candidate(directory):
+def candidate(directory, *, schema=None):
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError("Missing or linked candidate directory")
     receipt = extension.read_receipt(directory / "manifest.json")
+    if schema is not None and receipt.get("schema") != schema:
+        raise ValueError(f"Candidate receipt requires {schema}")
     name = receipt["archive"]
     extension.package.safe_name(name)
     if "/" in name:
@@ -133,14 +135,10 @@ def host_cuda_witness(cuda):
 
 
 def verify_native(directory, target, commit, version, signed, *, tree=None, cuda_witness=None):
-    receipt, archive = candidate(directory)
-    # Split versions package the airk + airk pair with the admin identity (C7, no vsix_target).
-    split = receipts.split_version(version)
-    paired = split or tuple(int(part) for part in version.split(".")[:2]) >= (1, 4)
-    schema = ("airk-native-candidate/3" if split else "airk-native-candidate/2" if paired
-              else "airk-native-candidate/1")
-    if (receipt.get("schema") != schema or receipt.get("target") != target
-            or ("vsix_target" in receipt if split else receipt.get("vsix_target") != native.TARGETS[target])
+    if not receipts.split_version(version):
+        raise ValueError("Native candidate requires the current service and CLI pair")
+    receipt, archive = candidate(directory, schema=receipts.NATIVE_CANDIDATE)
+    if (receipt.get("target") != target or "vsix_target" in receipt
             or not extension.package.same_source(receipt, commit, tree) or receipt.get("version") != version
             or receipt.get("dirty_checkout") is not False
             or receipt.get("cargo_lock_sha256") != digest(ROOT / "Cargo.lock")
@@ -148,20 +146,18 @@ def verify_native(directory, target, commit, version, signed, *, tree=None, cuda
             or receipt.get("signed_distribution") is not signed
             or archive.name != f"airk-{version}-{target}.zip"):
         raise ValueError("Native candidate provenance or signing state differs")
-    if split:
-        try:
-            receipts.validate_native_candidate(receipt)
-        except ValueError as error:
-            raise ValueError(f"Native candidate differs from the split receipt contract: {error}") from error
+    try:
+        receipts.validate_native_candidate(receipt)
+    except ValueError as error:
+        raise ValueError(f"Native candidate differs from the split receipt contract: {error}") from error
     os_name = "windows" if "windows" in target else "macos" if "apple" in target else "linux"
     builder = native.runtime_builder()
-    executables = builder.runtime_executables(os_name, version) if paired else ("airk.exe" if "windows" in target else "airk",)
-    executable = executables[0]
-    required = {*executables, "airk-runtime.json", "airk-build.json", "airk-install.json", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"} if paired else {executable, "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"}
-    bundle_files = builder.macos_bundle_files(version) if paired and os_name == "macos" else {}
+    executables = builder.runtime_executables(os_name, version)
+    launcher = builder.launcher_name(os_name, version)
+    required = {*executables, launcher, "airk-runtime.json", "airk-build.json",
+                "airk-install.json", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"}
+    bundle_files = builder.macos_bundle_files(version) if os_name == "macos" else {}
     required.update(bundle_files)
-    if paired:
-        required.add(builder.launcher_name(os_name, version))
     inference_assets = builder.inference_assets(os_name, "aarch64" if target.startswith("aarch64-") else "x86_64", version) if builder.int8_version(version) else {}
     required.update(inference_assets)
     if builder.int8_version(version):
@@ -173,8 +169,6 @@ def verify_native(directory, target, commit, version, signed, *, tree=None, cuda
     if "airk-cuda-runtime.json" in payload and cuda_witness is None:
         raise ValueError("The CUDA package requires its tested source witness")
     if cuda_witness is not None:
-        if not split:
-            raise ValueError("CUDA projection requires split native candidate")
         cuda_files = verified_cuda_files(target, *cuda_witness)
         layout = module("standalone_cuda_layout", "package-standalone-linux.py")
         layout.layout_names(payload, os_name, cuda_files=cuda_files)
@@ -204,64 +198,47 @@ def verify_native(directory, target, commit, version, signed, *, tree=None, cuda
                     raise ValueError("Signed inference library content differs")
             elif payload.get(name) != row["sha256"]:
                 raise ValueError("Inference library/notice digest differs")
-        if paired:
-            install = json.loads(zipped.read("airk-install.json"))
-            native.validate_install_manifest(install)
-            pair = json.loads(zipped.read("airk-runtime.json"))
-            build = json.loads(zipped.read("airk-build.json"))
-            architecture = "aarch64" if target.startswith("aarch64-") else "x86_64"
-            if (install.get("schema") != (builder.split_receipts().INSTALL_MANIFEST if split else 1) or install.get("version") != version or install.get("os") != os_name or install.get("arch") != architecture
-                    or not builder.runtime_metadata_matches(pair, version, os_name, architecture, payload)):
-                raise ValueError("Native pair installer platform/version differs")
-            if (install.get("files") != {name: value for name, value in payload.items() if name != "airk-install.json"}
-                    or receipt.get("install_manifest_sha256") != payload["airk-install.json"]
-                    or build.get("schema") != (2 if split else 1) or build.get("runtime") != pair
-                    or build.get("source") != receipt.get("source")):
-                raise ValueError("Native pair build/installer identities differ")
-            if cuda_witness is not None and build.get("static_ort") != cuda_witness[0]:
-                raise ValueError("Archived build differs from the tested CUDA commitment")
-            if split:
-                try:
-                    receipts.validate_build_receipt(build)
-                except ValueError as error:
-                    raise ValueError(f"Native pair build receipt differs from the split contract: {error}") from error
-                # The embedded admin shell and interface versions are one identity across receipts.
-                admin = build["admin_assets"]
-                if (receipt["admin_assets"] != {"inventory_sha256": admin["inventory_sha256"],
-                                                "bundle_sha256": admin["bundle_sha256"]}
-                        or pair["admin_inventory_sha256"] != admin["inventory_sha256"]
-                        or (receipt["i1_protocol"], receipt["i2_contract"]) != (pair["i1_protocol"], pair["i2_contract"])
-                        or (receipt["airk_sha256"], receipt["airkctl_sha256"]) != (pair["airk_sha256"], pair["airkctl_sha256"])):
-                    raise ValueError("Native pair admin, interface or image identities differ")
-    executable_names = tuple(dict.fromkeys((*executables, builder.launcher_name(os_name, version)))) if paired else executable
+        install = json.loads(zipped.read("airk-install.json"))
+        native.validate_install_manifest(install)
+        pair = json.loads(zipped.read("airk-runtime.json"))
+        build = json.loads(zipped.read("airk-build.json"))
+        architecture = "aarch64" if target.startswith("aarch64-") else "x86_64"
+        if (install.get("schema") != receipts.INSTALL_MANIFEST or install.get("version") != version or install.get("os") != os_name or install.get("arch") != architecture
+                or not builder.runtime_metadata_matches(pair, version, os_name, architecture, payload)):
+            raise ValueError("Native pair installer platform/version differs")
+        if (install.get("files") != {name: value for name, value in payload.items() if name != "airk-install.json"}
+                or receipt.get("install_manifest_sha256") != payload["airk-install.json"]
+                or build.get("schema") != receipts.BUILD_RECEIPT or build.get("runtime") != pair
+                or build.get("source") != receipt.get("source")):
+            raise ValueError("Native pair build/installer identities differ")
+        if cuda_witness is not None and build.get("static_ort") != cuda_witness[0]:
+            raise ValueError("Archived build differs from the tested CUDA commitment")
+        try:
+            receipts.validate_build_receipt(build)
+        except ValueError as error:
+            raise ValueError(f"Native pair build receipt differs from the split contract: {error}") from error
+        # The embedded admin shell and interface versions are one identity across receipts.
+        admin = build["admin_assets"]
+        if (receipt["admin_assets"] != {"inventory_sha256": admin["inventory_sha256"],
+                                        "bundle_sha256": admin["bundle_sha256"]}
+                or pair["admin_inventory_sha256"] != admin["inventory_sha256"]
+                or (receipt["i1_protocol"], receipt["i2_contract"]) != (pair["i1_protocol"], pair["i2_contract"])
+                or (receipt["airk_sha256"], receipt["airkctl_sha256"]) != (pair["airk_sha256"], pair["airkctl_sha256"])):
+            raise ValueError("Native pair admin, interface or image identities differ")
+    executable_names = tuple(dict.fromkeys((*executables, launcher)))
     native.verify_archive(archive, payload, executable_names)
     signing = receipt.get("signing")
     if signed:
-        if paired:
-            if (not isinstance(signing, dict) or signing.get("schema") != "airk-service-pair-signing/1"
-                    or signing.get("target") != target or signing.get("commit") != commit
-                    or signing.get("cargo_lock_sha256") != receipt["cargo_lock_sha256"]
-                    or signing.get("install_manifest_sha256") != payload["airk-install.json"]
-                    or not re.fullmatch(r"[0-9a-f]{64}", signing.get("source_install_sha256", ""))
-                    or set(signing.get("components", {})) != set(builder.signing_names(os_name, version))):
-                raise ValueError("Pair signing receipt does not bind this build")
-            components = signing["components"]
-            if bundle_files and not signer.stapled_app_ticket(components):
-                raise ValueError("Mac service pair lacks matching stapled app notarization")
-            if os_name == "macos" and builder.standalone_launcher_version(version):
-                launcher = builder.launcher_name(os_name, version)
-                expected_copy = {"schema": 1, "binary_sha256": payload[launcher], "version": version,
-                                 "strict_signature": True, "standalone_version_probe": True}
-                copied = signing.get("copied_launcher")
-                # This is the signer's exact post-seal observation, not a new OS
-                # signature assertion on the Linux assembly/Marketplace host.
-                if (not isinstance(copied, dict) or copied != expected_copy
-                        or type(copied.get("schema")) is not int
-                        or copied.get("strict_signature") is not True
-                        or copied.get("standalone_version_probe") is not True):
-                    raise ValueError("Mac service pair lacks matching standalone copied-launcher evidence")
-        else:
-            components = {executable: signing}
+        if (not isinstance(signing, dict) or signing.get("schema") != "airk-service-pair-signing/1"
+                or signing.get("target") != target or signing.get("commit") != commit
+                or signing.get("cargo_lock_sha256") != receipt["cargo_lock_sha256"]
+                or signing.get("install_manifest_sha256") != payload["airk-install.json"]
+                or not re.fullmatch(r"[0-9a-f]{64}", signing.get("source_install_sha256", ""))
+                or set(signing.get("components", {})) != set(builder.signing_names(os_name, version))):
+            raise ValueError("Pair signing receipt does not bind this build")
+        components = signing["components"]
+        if bundle_files and not signer.stapled_app_ticket(components):
+            raise ValueError("Mac service pair lacks matching stapled app notarization")
         for component, signing in components.items():
             if (not isinstance(signing, dict) or signing.get("schema") != "airk-native-signing/1"
                     or signing.get("target") != target or signing.get("commit") != commit
@@ -290,22 +267,19 @@ def verify_native(directory, target, commit, version, signed, *, tree=None, cuda
     return receipt, archive
 
 
-def stage_signing(directory, target, commit, version, output_root=None, *, tree=None, cuda=None):
-    """Restore only the tested executable, never arbitrary artifact paths."""
+def stage_signing(directory, target, commit, version, *, tree=None, cuda=None):
+    """Restore only the inventory of the verified native candidate."""
     if target not in SIGNED_TARGETS:
         raise ValueError("Unsupported signing target")
     receipt, archive = verify_native(directory, target, commit, version, False, tree=tree, cuda_witness=host_cuda_witness(cuda))
-    paired = receipt["schema"] in ("airk-native-candidate/2", "airk-native-candidate/3")
-    executable = "airk.exe" if "windows" in target else "airk"
-    executables = native.runtime_builder().runtime_executables("windows" if "windows" in target else "macos", version) if paired else (executable,)
-    if paired:
-        builder = native.runtime_builder()
-        executables = tuple(dict.fromkeys((*executables, builder.launcher_name("windows" if "windows" in target else "macos", version))))
-    root = ROOT if output_root is None else output_root
-    output = root / "artifacts" / "runtime" / target if paired else root / "target" / target / "release"
+    builder = native.runtime_builder()
+    os_name = "windows" if "windows" in target else "macos"
+    executables = tuple(dict.fromkeys((*builder.runtime_executables(os_name, version),
+                                       builder.launcher_name(os_name, version))))
+    output = ROOT / "artifacts" / "runtime" / target
     output.mkdir(parents=True, exist_ok=False)
     with zipfile.ZipFile(archive) as zipped:
-        for name in receipt["payload"] if paired else (executable,):
+        for name in receipt["payload"]:
             destination = output / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(zipped.read(name))
@@ -346,8 +320,6 @@ def write_source_record(output, directory, producer, target, commit, *, verified
 def write_split_source_record(directory, output, producer, target, commit, version, *, tree=None, cuda=None):
     """Split versions: the source record binds the tested native pair alone (no VSIX is per target)."""
     require_campaign_producer(producer)
-    if not receipts.split_version(version):
-        raise ValueError("Pre-split source records also bind the platform VSIX (promote-vsix.py source)")
     witness = host_cuda_witness(cuda)
     receipt, archive = verify_native(directory, target, commit, version, False, tree=tree, cuda_witness=witness)
     if witness is not None:
@@ -403,15 +375,13 @@ def source_receipt(directory, producer, target, commit, version, tree=None):
             or not isinstance(raw, str) or hashlib.sha256(raw.encode()).hexdigest() != record.get("manifest_sha256")):
         raise ValueError("Source receipt differs from this release's pinned producer")
     original = json.loads(raw)
-    split = receipts.split_version(version)
-    if split:
-        try:
-            receipts.validate_native_candidate(original)
-        except ValueError as error:
-            raise ValueError(f"Original native receipt differs from the split contract: {error}") from error
-    if (original.get("schema") != ("airk-native-candidate/3" if split else "airk-native-candidate/2")
-            or original.get("target") != target
-            or ("vsix_target" in original if split else original.get("vsix_target") != native.TARGETS[target])
+    if not receipts.split_version(version):
+        raise ValueError("Original native receipt requires the current service and CLI pair")
+    try:
+        receipts.validate_native_candidate(original)
+    except ValueError as error:
+        raise ValueError(f"Original native receipt differs from the split contract: {error}") from error
+    if (original.get("target") != target
             or original.get("version") != version
             or not extension.package.same_source(original, commit, tree) or original.get("dirty_checkout") is not False
             or original.get("signed_distribution") is not False or original.get("signing") is not None
@@ -577,113 +547,14 @@ def verify_linux_inventory(archive, directory_name, version, runtime, service, l
         raise ValueError("Linux service payload inventory differs from the tested pair")
 
 
-def assemble(directory, output, commit, version, tag, channel, run_id, attempt, producer=None, repair=None, *, tree=None, pinned=False, source_records=False):
+def assemble(directory, output, commit, version, tag, channel, run_id, attempt, producer=None, *, tree=None,
+             pinned=False, source_records=False):
     if tag != identity(version) or channel not in ("preview", "stable"):
         raise ValueError("Invalid release identity/channel")
-    if source_records and producer is None:
-        raise ValueError("Source receipts require a pinned producer")
-    if receipts.split_version(version):
-        if repair is not None:
-            raise ValueError("Release-tooling repairs are pinned to their historical catalog")
-        return assemble_split(directory, output, commit, version, tag, channel, run_id, attempt, producer,
-                              tree=tree, pinned=pinned, source_records=source_records)
-    # Only split candidates have an authenticated CUDA source-record commitment.
-    witness = None
-    suffix = f"{commit}-{run_id}-{attempt}" if producer is None else f"{commit}-{run_id}"
-    if producer is not None:
-        (producers.validate_record if pinned else producers.verify_record)(producer, commit)
-
-    def original_dir(target):
-        if producer is None:
-            return directory / f"airk-native-{target}-{suffix}"
-        if producer.get("schema") == "airk-ci-producer/2":
-            # Promoted PR artifacts keep their producer's merge-ref name.
-            return directory / producers.native_artifact(producer, target)
-        return directory / f"airk-native-{target}-{commit}-{producer['run_id']}-{producer['attempt']}"
-    def original_receipt(target):
-        if source_records:
-            return source_receipt(directory / f"airk-source-{target}-{commit}-{run_id}",
-                                  producer, target, commit, version, tree)
-        return verify_native(original_dir(target), target, commit, version, False, tree=tree)[0]
-
-    selected = []
-    extensions = []
-    for target in native.TARGETS:
-        prefix = "airk-signed" if target in SIGNED_TARGETS else "airk"
-        native_dir = directory / f"{prefix}-native-{target}-{suffix}"
-        vsix_dir = directory / f"{prefix}-vsix-{target}-{suffix}"
-        receipt, archive = verify_native(native_dir, target, commit, version, target in SIGNED_TARGETS, tree=tree)
-        vsix_receipt, vsix = candidate(vsix_dir)
-        if (vsix_receipt["native_manifest_sha256"] != digest(native_dir / "manifest.json")
-                or vsix_receipt["native_archive_sha256"] != receipt["archive_sha256"]):
-            raise ValueError("VSIX and native download are not the same build")
-        if target in SIGNED_TARGETS:
-            original = original_receipt(target)
-            executable = "airk.exe" if "windows" in target else "airk"
-            if receipt["schema"] == "airk-native-candidate/2":
-                if receipt["signing"]["source_install_sha256"] != original["payload"]["airk-install.json"]:
-                    raise ValueError("Signed pair did not originate in the tested candidate")
-                for name, component in receipt["signing"]["components"].items():
-                    if component["source_sha256"] != original["payload"][name]:
-                        raise ValueError("Signed component did not originate in the tested candidate")
-            elif receipt["signing"]["source_sha256"] != original["payload"][executable]:
-                raise ValueError("Signed binary did not originate in the tested candidate")
-        elif producer is not None:
-            original = original_receipt(target)
-            if receipt != original:
-                raise ValueError("Linux native package differs from the tested producer")
-        extensions.append(vsix_dir / "manifest.json")
-        selected.extend(((archive, archive.name), (vsix, vsix.name),
-                         (native_dir / "manifest.json", f"airk-{version}-{target}.native-manifest.json"),
-                         (vsix_dir / "manifest.json", f"airk-{version}-{native.TARGETS[target]}.vsix-manifest.json")))
-        if standalone.required(version, channel):
-            installer_dir = directory / f"airk-installer-{target}-{commit}-{run_id}"
-            _, installer = verify_installer(installer_dir, target, commit, version, receipt, cuda_witness=witness)
-            selected.extend(((installer, installer.name),
-                             (installer_dir / "installer.json", standalone.manifest(version, target))))
-    extension.verify(directory, commit, version, channel, receipts=extensions, tree=tree)
-    output.mkdir(parents=True, exist_ok=False)
-    for source, name in selected:
-        shutil.copyfile(source, output / name)
-    record = {"schema": "airk-github-release/1", "tag": tag, "package_version": version,
-              "commit": commit, "tree": tree, "channel": channel, "run_id": str(run_id), "attempt": str(attempt),
-              "assets": {name: digest(output / name) for _, name in selected}}
-    if producer is not None:
-        record["producer"] = producer
-    if repair is not None:
-        record["release_tooling_repair"] = repair
-    (output / "release.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    build_run = producer["run_id"] if producer else run_id
-    build_attempt = producer["attempt"] if producer else attempt
-    # The pinned 1.4.4 repair references its immutable original source layout.
-    notes_path = f"docs/{'' if repair else 'releases/'}release-{version}.md"
-    notes = (f"AIRK {tag} ({channel})\n\n"
-             "**Give Claude Code, Codex, Gemini CLI/Antigravity, GitHub Copilot and other MCP-capable agents "
-             "a shared, local index of your workspace.** AIRK returns small, cited passages and facts, each "
-             "with its file path, content hash and original location, instead of whole files. Your agent "
-             "does the reasoning; you can check exactly what it used.\n\n"
-             f"Package version: {version}. Source commit: {commit}.\n"
-             f"Changes and upgrade guidance: https://github.com/{REPOSITORY}/blob/{commit}/{notes_path}\n"
-             f"Build and checks: https://github.com/{REPOSITORY}/actions/runs/{build_run}/attempts/{build_attempt}\n"
-             f"Signing and assembly: https://github.com/{REPOSITORY}/actions/runs/{run_id}/attempts/{attempt}\n\n"
-             + ("Standalone CLI/MCP installers are included without a VSIX: signed Windows EXE, signed/notarized macOS DMG and unsigned Linux tar.gz. "
-              if standalone.required(version, channel) else "") +
-             "Downloads include native ZIPs and matching platform VSIX files. Windows uses Ioka LLC "
-             "Azure Artifact Signing. macOS runtime executables use Developer ID signing and accepted Apple "
-             + ("notarization and a stapled app ticket. Linux is unsigned.\n\n" if tuple(map(int, version.split(".")[:2])) >= (1, 4)
-                else "notarization; the standalone CLI has no stapled offline ticket. Linux is unsigned.\n\n") +
-             "Use the ZIP matching your OS/architecture, or install the matching VSIX from VS Code's "
-             "Install from VSIX command. SHA256SUMS covers packages and build records. "
-             "The release tag matches the installed app and extension version.\n\n"
-             "Installed-editor and oldest-OS qualification remain separate. Review the release checklist "
-             "and dependency notices. This release does not publish to Visual Studio Marketplace.\n")
-    notes += interface_previews(version, commit)
-    if repair is not None:
-        notes += f"\nRelease-tooling repair commit: {repair['tooling_commit']}. Native binaries retain the source commit and tested producer recorded above.\n"
-    (output / "release-notes.md").write_text(notes, encoding="utf-8")
-    checksums = "".join(f"{digest(path)}  {path.name}\n" for path in sorted(output.iterdir()))
-    (output / "SHA256SUMS").write_text(checksums, encoding="utf-8")
-    return record
+    if not receipts.split_version(version):
+        raise ValueError("Assembly requires the current native and universal VSIX catalog")
+    return assemble_split(directory, output, commit, version, tag, channel, run_id, attempt, producer,
+                          tree=tree, pinned=pinned, source_records=source_records)
 
 
 def universal_vsix(directory, producer, commit, version, channel, run_id, *, tree=None):
@@ -694,12 +565,12 @@ def universal_vsix(directory, producer, commit, version, channel, run_id, *, tre
     participates: a universal VSIX is never native platform evidence.
     """
     tested_dir = directory / producers.universal_artifact(producer)
-    tested, _ = candidate(tested_dir)
+    tested, _ = candidate(tested_dir, schema=receipts.VSIX)
     receipts.validate_vsix(tested)
     if not extension.package.same_source(tested, commit, tree) or tested["version"] != version:
         raise ValueError("Producer universal VSIX has different provenance")
     released_dir = directory / f"{producers.UNIVERSAL}{commit}-{run_id}"
-    released, archive = candidate(released_dir)
+    released, archive = candidate(released_dir, schema=receipts.VSIX)
     extension.verify(released_dir, commit, version, channel, receipts=[released_dir / "manifest.json"], tree=tree)
     keys = ("version", "tree", "extension_id", "display_name", "target", "i2_contracts", "required_capabilities",
             "ui_inventory_sha256", "locks", "node", "vsce", "archive", "payload")
@@ -847,20 +718,12 @@ def verify_bundle(directory, commit, version, tag, run_id, attempt):
         optional.validate_release(record, optional_owner)
     elif expected_schema == publication.RELEASE:
         publication.validate_release(record)
-    if receipts.split_version(version):
-        # Pair packages (and installers) per target and one universal VSIX (C7 release catalog).
-        if not isinstance(record.get("producer"), dict) or record.get("release_tooling_repair") is not None:
-            raise ValueError("Split release bundle lacks its authenticated producer")
-        expected = set(publication.catalog_names(version, record["channel"], commit, record["producer"],
-                                              dict(run_id=str(run_id)))[2])
-    else:
-        expected = set()
-        for target, platform in native.TARGETS.items():
-            expected.update((f"airk-{version}-{target}.zip", f"airk-{version}-{platform}.vsix",
-                             f"airk-{version}-{target}.native-manifest.json",
-                             f"airk-{version}-{platform}.vsix-manifest.json"))
-            if standalone.required(version, record["channel"]):
-                expected.update((standalone.artifact(version, target), standalone.manifest(version, target)))
+    if not receipts.split_version(version):
+        raise ValueError("Release bundle requires the current native and universal VSIX catalog")
+    if not isinstance(record.get("producer"), dict) or "release_tooling_repair" in record:
+        raise ValueError("Release bundle lacks its authenticated producer")
+    expected = set(publication.catalog_names(version, record["channel"], commit, record["producer"],
+                                            dict(run_id=str(run_id)))[2])
     if optional_owner is not None:
         expected.update(optional_owner["assets"])
     if set(record["assets"]) != expected:
@@ -885,15 +748,20 @@ def verify_bundle(directory, commit, version, tag, run_id, attempt):
         sums.update({name: asset["sha256"] for name, asset in optional_owner["assets"].items()})
     if (directory / "SHA256SUMS").read_text(encoding="utf-8") != "".join(f"{value}  {name}\n" for name, value in sorted(sums.items())):
         raise ValueError("Release bundle checksums differ")
-    if standalone.required(version, record["channel"]):
-        for target in native.TARGETS:
-            runtime = extension.read_receipt(directory / f"airk-{version}-{target}.native-manifest.json")
+    vsix = extension.read_receipt(directory / f"airk-{version}.vsix-manifest.json")
+    receipts.validate_vsix(vsix)
+    for target in native.TARGETS:
+        manifest_path = directory / f"airk-{version}-{target}.native-manifest.json"
+        runtime = extension.read_receipt(manifest_path)
+        receipts.validate_native_candidate(runtime)
+        if (runtime["target"] != target or runtime["version"] != version
+                or runtime["signed_distribution"] is not (target in SIGNED_TARGETS)
+                or runtime["signed_distribution"] and runtime["signing"].get("schema") != receipts.HOSTED_PAIR_SIGNING):
+            raise ValueError("Native manifest provenance or signing state differs")
+        if standalone.required(version, record["channel"]):
             verify_installer(directory, target, commit, version, runtime, published=True)
-    if publication.current(version, record["channel"]):
-        portable_owner = module("portable_package", "package-portable.py")
-        for target in native.TARGETS:
-            manifest_path = directory / f"airk-{version}-{target}.native-manifest.json"
-            runtime = extension.read_receipt(manifest_path)
+        if publication.current(version, record["channel"]):
+            portable_owner = module("portable_package", "package-portable.py")
             portable_owner.verify(directory, runtime, digest(manifest_path), published=True, channel=record["channel"])
     return record
 
@@ -906,12 +774,11 @@ def stage_marketplace_bundle(directory, output, commit, version, channel, run_id
     GitHub and Marketplace therefore share native and compiled extension identities.
     """
     record = verify_bundle(directory, commit, version, identity(version), run_id, attempt)
-    if record["channel"] != channel or record.get("release_tooling_repair") is not None:
-        raise ValueError("Signed bundle has a different channel or historical tooling repair")
+    if record["channel"] != channel:
+        raise ValueError("Signed bundle has a different channel")
     producer = record.get("producer")
     if producer is None:
         raise ValueError("Signed release has no authenticated CI producer")
-    split = receipts.split_version(version)
     producers.verify_record(producer, commit, **producers.catalog_args(version))
     if published_only:
         published = github(f"releases/tags/{identity(version)}", missing=True)
@@ -935,39 +802,7 @@ def stage_marketplace_bundle(directory, output, commit, version, channel, run_id
             raise ValueError("Published GitHub assets differ from the selected signed producer")
     if output.exists():
         raise ValueError("Marketplace staging destination must be fresh")
-    if split:
-        return stage_universal(directory, output, record, commit, version, channel, run_id, attempt, tree=tree)
-    with tempfile.TemporaryDirectory(prefix="airk-marketplace-verify-") as temporary:
-        staging = Path(temporary)
-        for target, platform in native.TARGETS.items():
-            native_dir = staging / "native" / target
-            vsix_dir = staging / "vsix" / target
-            for destination, archive_name, manifest_name in (
-                (native_dir, f"airk-{version}-{target}.zip", f"airk-{version}-{target}.native-manifest.json"),
-                (vsix_dir, f"airk-{version}-{platform}.vsix", f"airk-{version}-{platform}.vsix-manifest.json"),
-            ):
-                destination.mkdir(parents=True)
-                shutil.copyfile(directory / archive_name, destination / archive_name)
-                shutil.copyfile(directory / manifest_name, destination / "manifest.json")
-                (destination / "SHA256SUMS").write_text(
-                    f"{digest(destination / archive_name)}  {archive_name}\n"
-                    f"{digest(destination / 'manifest.json')}  manifest.json\n", encoding="utf-8")
-            receipt, _ = verify_native(native_dir, target, commit, version, target in SIGNED_TARGETS, tree=tree)
-            vsix_receipt, _ = candidate(vsix_dir)
-            if (vsix_receipt.get("native_manifest_sha256") != digest(native_dir / "manifest.json")
-                    or vsix_receipt.get("native_archive_sha256") != receipt["archive_sha256"]):
-                raise ValueError("Marketplace VSIX differs from the canonical signed native download")
-        extension.verify(staging / "vsix", commit, version, channel, tree=tree)
-        # Recheck complete source bytes after validation, before emitting anything.
-        verify_bundle(directory, commit, version, identity(version), run_id, attempt)
-        shutil.copytree(staging / "vsix", output)
-        for target, platform in native.TARGETS.items():
-            archive_name = f"airk-{version}-{platform}.vsix"
-            manifest_name = f"airk-{version}-{platform}.vsix-manifest.json"
-            if (digest(output / target / archive_name) != record["assets"][archive_name]
-                    or digest(output / target / "manifest.json") != record["assets"][manifest_name]):
-                raise ValueError("Marketplace staging changed the signed producer's package bytes")
-    return record
+    return stage_universal(directory, output, record, commit, version, channel, run_id, attempt, tree=tree)
 
 
 def stage_universal(directory, output, record, commit, version, channel, run_id, attempt, *, tree=None):
@@ -1039,15 +874,12 @@ def publish_qualified(signed_producer, expected_producer, channel, resume=False)
         return _publish_assets(snapshot, record, tag, commit, resume)
 
 
-def publish(directory, resume=False, source_commit=None, signed_producer=None, expected_producer=None, qualified_channel=None):
+def publish(directory, resume=False, signed_producer=None, expected_producer=None, qualified_channel=None):
     if signed_producer is not None:
-        if directory is not None or source_commit is not None:
+        if directory is not None:
             raise ValueError("Qualified publication takes its bytes only from the authenticated signed artifact")
         return publish_qualified(signed_producer, expected_producer, qualified_channel, resume)
     commit, version, tag = context()
-    # Only the hard-pinned repair adapter supplies a distinct source identity.
-    if source_commit is not None:
-        commit = source_commit
     if os.environ.get("GITHUB_REF") == "refs/heads/" + authority.CAMPAIGN_BRANCH:
         raise ValueError("Campaign publication requires its previously qualified signed assembly")
     attempt = os.environ["GITHUB_RUN_ATTEMPT"]
@@ -1057,8 +889,7 @@ def publish(directory, resume=False, source_commit=None, signed_producer=None, e
             raise ValueError("Release bundle comes from a future attempt")
     record = verify_bundle(directory, commit, version, tag, os.environ["GITHUB_RUN_ID"], attempt)
     require_campaign_producer(record.get("producer"))
-    if source_commit is None and record.get("producer") is not None:
-        producers.verify_record(record["producer"], commit, **producers.catalog_args(version))
+    producers.verify_record(record["producer"], commit, **producers.catalog_args(version))
     return _publish_assets(directory, record, tag, commit, resume)
 
 
@@ -1145,20 +976,19 @@ def main():
             selected.write_text(json.dumps(signed, indent=2) + "\n", encoding="utf-8")
         else:
             require_unused_tag(tag)
-        split = str(receipts.split_version(version)).lower()
         owner = optional.projection(tag) if optional.current(version) else None
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write("optional_parts=" + json.dumps(sorted(owner["assets"]) if owner is not None else [], separators=(",", ":")) + "\n")
-            output.write(f"version={version}\ntag={tag}\nsplit={split}\nportable={str(publication.current(version, 'stable')).lower()}\n")
+            output.write(f"version={version}\ntag={tag}\nportable={str(publication.current(version, 'stable')).lower()}\n")
             if args.signed_run_id:
                 output.write("action=publish-qualified\n")
-        print(f"Release {tag}, package version {version}, source {commit}, split catalog {split}")
+        print(f"Release {tag}, package version {version}, source {commit}")
     elif args.command == "stage-signing":
         stage_signing(args.directory, args.target, commit, version, tree=extension.package.source_tree(commit),
                       cuda=native.cuda_from_args(args, native.runtime_builder()))
     elif args.command == "source-record":
-        if not receipts.split_version(version) or not (args.directory and args.target and args.producer and args.output):
-            parser.error("source-record is the split-version path and requires --directory, --target, --producer and --output")
+        if not (args.directory and args.target and args.producer and args.output):
+            parser.error("source-record requires --directory, --target, --producer and --output")
         write_split_source_record(args.directory, args.output, json.loads(args.producer.read_text(encoding="utf-8")),
                                   args.target, commit, version, tree=extension.package.source_tree(commit),
                                   cuda=native.cuda_from_args(args, native.runtime_builder()))

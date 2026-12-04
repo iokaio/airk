@@ -17,9 +17,8 @@ spec = importlib.util.spec_from_file_location("github_release", Path(__file__).p
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 COMMIT = "a" * 40
-VERSION = "0.1.0"
-TAG = "v0.1.0"
-SUFFIX = COMMIT + "-123-1"
+VERSION = "1.8.24"
+TAG = "v1.8.24"
 
 
 def write_receipt(directory, receipt):
@@ -30,80 +29,7 @@ def write_receipt(directory, receipt):
         f'{release.digest(path)}  manifest.json\n', encoding="utf-8")
 
 
-def native_fixture(directory, target, signed=False):
-    directory.mkdir(parents=True)
-    executable = "airk.exe" if "windows" in target else "airk"
-    files = {executable: b"signed fixture" if signed else b"original fixture",
-             "LICENSE": b"fixture license", "NOTICE": b"fixture notice", "THIRD_PARTY_NOTICES.md": b"fixture"}
-    payload = {name: release.hashlib.sha256(data).hexdigest() for name, data in files.items()}
-    archive = directory / f"airk-{VERSION}-{target}.zip"
-    with zipfile.ZipFile(archive, "w") as zipped:
-        for name, data in files.items():
-            info = zipfile.ZipInfo(name)
-            info.external_attr = (0o100755 if name == executable else 0o100644) << 16
-            zipped.writestr(info, data)
-    signing = None
-    if signed:
-        signing = {"schema": "airk-native-signing/1", "target": target, "commit": COMMIT,
-                   "cargo_lock_sha256": release.digest(release.ROOT / "Cargo.lock"),
-                   "source_sha256": release.hashlib.sha256(b"original fixture").hexdigest(),
-                   "binary_sha256": payload[executable], "identity": "c" * 40}
-        if "windows" in target:
-            signing.update(platform="Windows", azure=release.signer.AZURE_SIGNING,
-                           verification={"trust": "authenticode_valid", "timestamp_present": True, "signer_thumbprint": "c" * 40})
-        else:
-            signing.update(platform="Darwin", team_id="5PX7D99PXA",
-                           verification={"trust": "apple_developer_id", "team_id": "5PX7D99PXA",
-                                         "timestamp_present": True, "hardened_runtime": True},
-                           notarization={"status": "Accepted", "id": "fixture-notary-id"})
-    receipt = {"schema": "airk-native-candidate/1", "target": target, "vsix_target": release.native.TARGETS[target],
-               "version": VERSION, "commit": COMMIT, "dirty_checkout": False,
-               "cargo_lock_sha256": release.digest(release.ROOT / "Cargo.lock"),
-               "toolchain_file_sha256": release.digest(release.ROOT / "rust-toolchain.toml"),
-               "signed_distribution": signed, "signing": signing, "archive": archive.name,
-               "archive_sha256": release.digest(archive), "payload": payload}
-    write_receipt(directory, receipt)
-    return files, receipt
-
-
-def fixtures(directory, channel="preview"):
-    for target, platform in release.native.TARGETS.items():
-        signed = target in release.SIGNED_TARGETS
-        prefix = "airk-signed" if signed else "airk"
-        native_dir = directory / f"{prefix}-native-{target}-{SUFFIX}"
-        files, receipt = native_fixture(native_dir, target, signed)
-        if signed:
-            native_fixture(directory / f"airk-native-{target}-{SUFFIX}", target)
-        vsix_dir = directory / f"{prefix}-vsix-{target}-{SUFFIX}"
-        vsix_dir.mkdir()
-        executable = "airk.exe" if "windows" in target else "airk"
-        payload = {"package.json": b"{}", "README.md": b"fixture", "LICENSE": b"fixture",
-                   "native/manifest.json": (native_dir / "manifest.json").read_bytes(),
-                   **{"native/" + name: data for name, data in files.items()}}
-        archive = vsix_dir / f"airk-{VERSION}-{platform}.vsix"
-        with zipfile.ZipFile(archive, "w") as zipped:
-            for name, data in payload.items():
-                normalized = "readme.md" if name == "README.md" else "LICENSE.txt" if name == "LICENSE" else name
-                info = zipfile.ZipInfo("extension/" + normalized)
-                info.external_attr = (0o100755 if name == "native/" + executable else 0o100644) << 16
-                zipped.writestr(info, data)
-            zipped.writestr("[Content_Types].xml", "<Types/>")
-            flag = '<Property Id="Microsoft.VisualStudio.Code.PreRelease" Value="true"/>' if channel == "preview" else ""
-            zipped.writestr("extension.vsixmanifest", f'<PackageManifest><Identity Id="airk" Publisher="iokaio" Version="{VERSION}" TargetPlatform="{platform}"/><DisplayName>AIRK</DisplayName>{flag}</PackageManifest>')
-        vsix = {"schema": "airk-extension-candidate/1", "commit": COMMIT, "version": VERSION, "platform": platform,
-                "extension_id": "iokaio.airk", "display_name": "AIRK", "pre_release": channel == "preview",
-                "archive": archive.name, "archive_sha256": release.digest(archive),
-                "native_manifest_sha256": release.digest(native_dir / "manifest.json"),
-                "native_archive_sha256": receipt["archive_sha256"],
-                "npm_lock_sha256": release.digest(release.ROOT / "packages/vscode/package-lock.json"),
-                "payload": {name: release.hashlib.sha256(data).hexdigest() for name, data in payload.items()}}
-        write_receipt(vsix_dir, vsix)
-
-
-PAIR_VERSION = "1.4.4"
-
-
-def pair_files(target, signed=False, version=PAIR_VERSION):
+def pair_files(target, signed, version):
     """Fictional bytes in the real service layout; no native trust is asserted."""
     operating_system = "windows" if "windows" in target else "macos" if "apple" in target else "linux"
     builder = release.native.runtime_builder()
@@ -132,22 +58,13 @@ def pair_files(target, signed=False, version=PAIR_VERSION):
         files["AIRK.app/Contents/_CodeSignature/CodeResources"] = b"signed seal" if signed else b"ad-hoc seal"
         if signed:
             files["AIRK.app/Contents/CodeResources"] = b"fictional stapled ticket"
-    pair = {"schema": 2 if builder.single_image_version(version) else 1, "version": version, "os": operating_system,
-            "arch": "aarch64" if target.startswith("aarch64-") else "x86_64",
-            "airk_sha256": release.hashlib.sha256(files[executables[0]]).hexdigest()}
-    if not builder.single_image_version(version):
-        pair["embed_sha256"] = release.hashlib.sha256(files[executables[1]]).hexdigest()
-    files["airk-runtime.json"] = json.dumps(pair).encode()
-    files["airk-build.json"] = json.dumps({"schema": 1, "runtime": pair,
-        "source": {"sha256": "d" * 64, "files": 4}}).encode()
-    seal_pair_files(files)
     return files, executables
 
 
 def seal_pair_files(files):
     pair = json.loads(files["airk-runtime.json"])
     install = {key: pair[key] for key in ("schema", "version", "os", "arch")}
-    install["schema"] = 2 if pair["schema"] == 4 else 1
+    install["schema"] = 2
     install["files"] = {name: release.hashlib.sha256(data).hexdigest()
                         for name, data in files.items() if name != "airk-install.json"}
     files["airk-install.json"] = json.dumps(install).encode()
@@ -167,88 +84,6 @@ def save_pair_candidate(directory, files, receipt, executables):
     write_receipt(directory, receipt)
 
 
-def pair_fixture(directory, target, signed=False, version=PAIR_VERSION):
-    files, executables = pair_files(target, signed, version)
-    original, _ = pair_files(target, version=version)
-    signing = None
-    if signed:
-        components = {}
-        builder = release.native.runtime_builder()
-        for name in builder.signing_names("windows" if "windows" in target else "macos", version):
-            component = {"schema": "airk-native-signing/1", "target": target, "commit": COMMIT,
-                         "cargo_lock_sha256": release.digest(release.ROOT / "Cargo.lock"),
-                         "source_sha256": release.hashlib.sha256(original[name]).hexdigest(),
-                         "binary_sha256": release.hashlib.sha256(files[name]).hexdigest(), "identity": "c" * 40}
-            if "windows" in target:
-                component.update(platform="Windows", azure=release.signer.AZURE_SIGNING,
-                    verification={"trust": "authenticode_valid", "timestamp_present": True, "signer_thumbprint": "c" * 40})
-            else:
-                component.update(platform="Darwin", team_id="5PX7D99PXA",
-                    verification={"trust": "apple_developer_id", "team_id": "5PX7D99PXA",
-                                  "timestamp_present": True, "hardened_runtime": True},
-                    notarization={"status": "Accepted", "id": "fictional-app-job", "stapled": True, "scope": "AIRK.app"})
-            components[name] = component
-        signing = {"schema": "airk-service-pair-signing/1", "target": target, "commit": COMMIT,
-                   "cargo_lock_sha256": release.digest(release.ROOT / "Cargo.lock"),
-                   "source_install_sha256": release.hashlib.sha256(original["airk-install.json"]).hexdigest(),
-                   "install_manifest_sha256": release.hashlib.sha256(files["airk-install.json"]).hexdigest(),
-                   "components": components}
-        if "apple" in target and builder.standalone_launcher_version(version):
-            image = builder.launcher_name("macos", version)
-            signing["copied_launcher"] = {"schema": 1, "binary_sha256": release.hashlib.sha256(files[image]).hexdigest(),
-                                          "version": version, "strict_signature": True, "standalone_version_probe": True}
-    receipt = {"schema": "airk-native-candidate/2", "target": target, "vsix_target": release.native.TARGETS[target],
-               "version": version, "commit": COMMIT, "dirty_checkout": False,
-               "cargo_lock_sha256": release.digest(release.ROOT / "Cargo.lock"),
-               "toolchain_file_sha256": release.digest(release.ROOT / "rust-toolchain.toml"),
-               "source": {"sha256": "d" * 64, "files": 4}, "signed_distribution": signed, "signing": signing,
-               "archive": f"airk-{version}-{target}.zip"}
-    if release.native.runtime_builder().int8_version(version):
-        policy = release.native.runtime_builder().load_script("int8-policy")
-        receipt["embedded_models"] = {"schema": 1, "fp32_included": False, "profiles": policy.catalog()["profiles"]}
-    save_pair_candidate(directory, files, receipt, executables)
-    return files, receipt, executables
-
-
-def pair_vsix(directory, native_dir, files, native_receipt, executables):
-    version = native_receipt["version"]
-    directory.mkdir(parents=True)
-    platform = native_receipt["vsix_target"]
-    wrapper = {"schema": 2, "version": version, "vsix_target": platform, "runtime_dir": "runtime",
-               "install_manifest_sha256": native_receipt["install_manifest_sha256"],
-               "payload": {name: native_receipt["payload"][name] for name in executables}}
-    files = {"package.json": b"{}", "README.md": b"fixture", "LICENSE": b"fixture",
-             "native/manifest.json": json.dumps(wrapper).encode(),
-             "native/candidate.json": (native_dir / "manifest.json").read_bytes(),
-             **{"native/runtime/" + name: data for name, data in files.items()}}
-    if tuple(map(int, version.split("."))) >= (1, 8, 12):
-        files["package.json"] = json.dumps({"name": "airk", "publisher": "iokaio", "version": version}).encode()
-        for name in release.extension.package.update_inventory_paths(native=True):
-            files.setdefault(name, b"fictional extension update graph")
-        update_files = {name: release.hashlib.sha256(files[name]).hexdigest()
-                        for name in release.extension.package.update_inventory_paths(native=True)}
-        files["airk-update.json"] = release.extension.package.encode_update_inventory(
-            update_files, version, files["package.json"].decode())
-    archive = directory / f"airk-{version}-{platform}.vsix"
-    with zipfile.ZipFile(archive, "w") as zipped:
-        for name, data in files.items():
-            normalized = "readme.md" if name == "README.md" else "LICENSE.txt" if name == "LICENSE" else name
-            info = zipfile.ZipInfo("extension/" + normalized)
-            info.external_attr = (0o100755 if name in {"native/runtime/" + entry for entry in executables} else 0o100644) << 16
-            zipped.writestr(info, data)
-        zipped.writestr("[Content_Types].xml", "<Types/>")
-        zipped.writestr("extension.vsixmanifest", f'<PackageManifest><Identity Id="airk" Publisher="iokaio" Version="{version}" TargetPlatform="{platform}"/><DisplayName>AIRK</DisplayName></PackageManifest>')
-    receipt = {"schema": "airk-extension-candidate/1", "commit": COMMIT, "version": version, "platform": platform,
-               "extension_id": "iokaio.airk", "display_name": "AIRK", "pre_release": False,
-               "archive": archive.name, "archive_sha256": release.digest(archive),
-               "native_manifest_sha256": release.digest(native_dir / "manifest.json"),
-               "native_archive_sha256": native_receipt["archive_sha256"],
-               "npm_lock_sha256": release.digest(release.ROOT / "packages/vscode/package-lock.json"),
-               "payload": {name: release.hashlib.sha256(data).hexdigest() for name, data in files.items()}}
-    write_receipt(directory, receipt)
-
-
-# Reviewed split plan §9.5 program layout and I4 signing claims (checked-in; not derived from the packagers).
 SPLIT_LAYOUT_IMAGES = {"x86_64-pc-windows-msvc": {"airksvc.exe": "service/airksvc.exe", "airk.exe": "bin/airk.exe"},
                        "x86_64-unknown-linux-gnu": {"airksvc": "service/airksvc", "airk": "bin/airk"}}
 SPLIT_EXECUTABLES = {"windows": {"airkctl": "bin/airk.exe", "airk": "service/airksvc.exe"},
@@ -455,58 +290,17 @@ class ServicePairReleaseContracts(MainReleaseFixture):
                     release.verify_installer(Path(temporary), target, COMMIT, "1.8.14",
                                              {"schema": "airk-native-candidate/2"})
 
-    def test_modern_single_image_release_keeps_full_signed_bundle_without_launcher_copy(self):
-        for target in release.native.TARGETS:
-            signed = target in release.SIGNED_TARGETS
-            with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                files, receipt, executables = pair_fixture(root / "candidate", target, signed, "1.8.14")
-                self.assertEqual(len(executables), 1)
-                self.assertNotIn("copied_launcher", receipt.get("signing") or {})
-                self.assertFalse(any("airk-embed" in name or "airk-launcher" in name or "libonnxruntime" in name for name in files))
-                observed, _ = release.verify_native(root / "candidate", target, COMMIT, "1.8.14", signed)
-                self.assertEqual(observed, receipt)
-                files["airk-embed"] = b"forbidden resurrected helper"
-                seal_pair_files(files)
-                save_pair_candidate(root / "candidate", files, receipt, executables)
-                with self.assertRaisesRegex(ValueError, "Unexpected native payload"):
-                    release.verify_native(root / "candidate", target, COMMIT, "1.8.14", signed)
-
-    def test_all_platforms_verify_and_restore_the_real_service_layout(self):
-        for target in release.native.TARGETS:
-            with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                files, receipt, executables = pair_fixture(root / "candidate", target)
-                observed, archive = release.verify_native(root / "candidate", target, COMMIT, PAIR_VERSION, False)
-                self.assertEqual(observed, receipt)
-                with zipfile.ZipFile(archive) as zipped:
-                    for name in executables:
-                        self.assertEqual((zipped.getinfo(name).external_attr >> 16) & 0o777, 0o755)
-                if target not in release.SIGNED_TARGETS:
-                    continue
-                for name in ("Cargo.lock", "rust-toolchain.toml"):
-                    (root / name).write_bytes((release.ROOT / name).read_bytes())
-                with patch.object(release, "ROOT", root):
-                    release.stage_signing(root / "candidate", target, COMMIT, PAIR_VERSION)
-                    output = root / "artifacts/runtime" / target
-                    self.assertEqual(release.native.inventory(output), receipt["payload"])
-                    release.native.validate_runtime(output, PAIR_VERSION, target, receipt["source"])
-                    for name in executables:
-                        self.assertEqual((output / name).read_bytes(), files[name])
-                    with self.assertRaises(FileExistsError):
-                        release.stage_signing(root / "candidate", target, COMMIT, PAIR_VERSION)
-
-    def test_predecessor_packaging_refuses_a_resealed_scoring_offer(self):
+    def test_native_packaging_refuses_a_resealed_scoring_offer(self):
         target = "x86_64-pc-windows-msvc"
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            files, receipt, executables = pair_fixture(root / "candidate", target)
+            files, receipt, executables = split_fixture(root / "candidate", target)
             install = json.loads(files["airk-install.json"])
             install["scoring_offer"] = {"profile_count": 1}
             files["airk-install.json"] = json.dumps(install).encode()
             save_pair_candidate(root / "candidate", files, receipt, executables)
             with self.assertRaisesRegex(ValueError, "Runtime install manifest fields differ"):
-                release.verify_native(root / "candidate", target, COMMIT, PAIR_VERSION, False)
+                release.verify_native(root / "candidate", target, COMMIT, SPLIT, False)
 
             runtime = root / "runtime"
             for name, content in files.items():
@@ -514,79 +308,25 @@ class ServicePairReleaseContracts(MainReleaseFixture):
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(content)
             with self.assertRaisesRegex(ValueError, "Runtime install manifest fields differ"):
-                release.native.validate_runtime(runtime, PAIR_VERSION, target, receipt["source"])
+                release.native.validate_runtime(runtime, SPLIT, target, receipt["source"])
 
     def test_promoted_merge_ref_candidate_verifies_only_with_the_identical_tree(self):
         target = "x86_64-pc-windows-msvc"
         for case in ("same tree", "no tree expected", "other tree", "missing receipt tree"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
                 directory = Path(temporary) / "candidate"
-                files, receipt, executables = pair_fixture(directory, target)
+                files, receipt, executables = split_fixture(directory, target)
                 receipt = {**receipt, "commit": "d" * 40}
-                if case != "missing receipt tree":
-                    receipt["tree"] = "c" * 40
+                if case == "missing receipt tree":
+                    receipt.pop("tree")
                 save_pair_candidate(directory, files, receipt, executables)
                 expected = None if case == "no tree expected" else "b" * 40 if case == "other tree" else "c" * 40
                 if case == "same tree":
-                    observed, _ = release.verify_native(directory, target, COMMIT, PAIR_VERSION, False, tree=expected)
+                    observed, _ = release.verify_native(directory, target, COMMIT, SPLIT, False, tree=expected)
                     self.assertEqual(observed["commit"], "d" * 40)
                 else:
                     with self.assertRaisesRegex(ValueError, "provenance"):
-                        release.verify_native(directory, target, COMMIT, PAIR_VERSION, False, tree=expected)
-
-    def test_paired_release_assembles_all_platforms_with_original_producer_bindings(self):
-        for mutation in (None, "component_source", "source_install"):
-            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                for target in release.native.TARGETS:
-                    signed = target in release.SIGNED_TARGETS
-                    original = root / "in" / f"airk-native-{target}-{COMMIT}-123-1"
-                    pair_fixture(original, target)
-                    prefix = "airk-signed" if signed else "airk"
-                    directory = root / "in" / f"{prefix}-native-{target}-{COMMIT}-456"
-                    files, receipt, executables = pair_fixture(directory, target, signed)
-                    if target == "aarch64-apple-darwin" and mutation:
-                        if mutation == "component_source":
-                            receipt["signing"]["components"][executables[1]]["source_sha256"] = "0" * 64
-                        else:
-                            receipt["signing"]["source_install_sha256"] = "0" * 64
-                        write_receipt(directory, receipt)
-                    pair_vsix(root / "in" / f"{prefix}-vsix-{target}-{COMMIT}-456", directory, files, receipt, executables)
-                producer = dict(schema="airk-ci-producer/1", commit=COMMIT, run_id="123", attempt="1")
-                with patch.object(release.producers, "verify_record") as verified:
-                    if mutation:
-                        with self.assertRaisesRegex(ValueError, "did not originate"):
-                            release.assemble(root / "in", root / "out", COMMIT, PAIR_VERSION, "v" + PAIR_VERSION, "stable", "456", "1", producer)
-                        self.assertFalse((root / "out").exists())
-                    else:
-                        repair = {"tooling_commit": "b" * 40, "source_commit": COMMIT}
-                        record = release.assemble(root / "in", root / "out", COMMIT, PAIR_VERSION, "v" + PAIR_VERSION, "stable", "456", "1", producer, repair=repair)
-                        self.assertEqual(record["producer"], producer)
-                        self.assertEqual(record["release_tooling_repair"], repair)
-                        self.assertIn(f"/blob/{COMMIT}/docs/release-{PAIR_VERSION}.md", (root / "out" / "release-notes.md").read_text())
-                        self.assertEqual(record["commit"], COMMIT)
-                        self.assertEqual(len(record["assets"]), 16)
-                        self.assertEqual(release.verify_bundle(root / "out", COMMIT, PAIR_VERSION, "v" + PAIR_VERSION, "456", "1"), record)
-                    verified.assert_called_once_with(producer, COMMIT)
-                if mutation is None:
-                    assets = [{"id": index + 1, "name": path.name, "size": path.stat().st_size,
-                               "digest": "sha256:" + release.digest(path)}
-                              for index, path in enumerate((root / "out").iterdir())]
-                    remote = {"id": 7, "draft": False, "tag_name": "v" + PAIR_VERSION,
-                              "target_commitish": COMMIT, "prerelease": False, "assets": assets}
-                    def api(path, **_kwargs):
-                        return {"object": {"sha": COMMIT}} if path.startswith("git/ref/") else remote
-                    with patch.object(release.producers, "api", side_effect=api), \
-                            patch.object(release.producers.subprocess, "check_output", return_value=(root / "out/release.json").read_bytes()), \
-                            patch.object(release.producers, "verify_record") as verified:
-                        release.producers.verify_tag("v" + PAIR_VERSION, COMMIT)
-                        verified.assert_called_once_with(producer, COMMIT)
-                    with patch.object(release, "context", return_value=(repair["tooling_commit"], PAIR_VERSION, "v" + PAIR_VERSION)), \
-                            patch.dict(os.environ, {"GITHUB_RUN_ID": "456", "GITHUB_RUN_ATTEMPT": "2"}), \
-                            patch.object(release, "release_id_for_tag", return_value=7), \
-                            patch.object(release, "github", side_effect=api), patch.object(release.subprocess, "run") as run:
-                        release.publish(root / "out", resume=True, source_commit=COMMIT)
-                        run.assert_not_called()
+                        release.verify_native(directory, target, COMMIT, SPLIT, False, tree=expected)
 
     def test_mac_pair_rejects_resealed_layout_and_signing_tampering(self):
         for mutation in ("flat_names", "foreign_plist", "missing_helper", "unexpected_path", "missing_ticket",
@@ -594,7 +334,7 @@ class ServicePairReleaseContracts(MainReleaseFixture):
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as temporary:
                 directory = Path(temporary) / "candidate"
                 target = "aarch64-apple-darwin"
-                files, receipt, executables = pair_fixture(directory, target, True)
+                files, receipt, executables = split_fixture(directory, target, True)
                 if mutation == "flat_names":
                     for name in executables:
                         files[Path(name).name] = files.pop(name)
@@ -621,7 +361,7 @@ class ServicePairReleaseContracts(MainReleaseFixture):
                 seal_pair_files(files)
                 save_pair_candidate(directory, files, receipt, executables)
                 with self.assertRaises(ValueError):
-                    release.verify_native(directory, target, COMMIT, PAIR_VERSION, True)
+                    release.verify_native(directory, target, COMMIT, SPLIT, True)
 
 
 SPLIT = "1.8.24"
@@ -778,19 +518,18 @@ class SplitReleaseContracts(MainReleaseFixture):
                     observed, _ = release.verify_native(root / "candidate", target, COMMIT, SPLIT, signed)
                     self.assertEqual(observed, receipt)
                     # A split candidate never qualifies a pre-split version, and vice versa.
-                    with self.assertRaisesRegex(ValueError, "provenance or signing state"):
+                    with self.assertRaisesRegex(ValueError, "current service and CLI pair"):
                         release.verify_native(root / "candidate", target, COMMIT, "1.8.23", signed)
                     if signed:
                         continue
-                    pair_fixture(root / "pre-split", target, False, SPLIT)
-                    with self.assertRaisesRegex(ValueError, "provenance or signing state"):
-                        release.verify_native(root / "pre-split", target, COMMIT, SPLIT, False)
                     if target not in SPLIT_SIGNED:
                         continue
                     for name in ("Cargo.lock", "rust-toolchain.toml"):
                         (root / name).write_bytes((release.ROOT / name).read_bytes())
                     with patch.object(release, "ROOT", root):
                         release.stage_signing(root / "candidate", target, COMMIT, SPLIT)
+                        with self.assertRaises(FileExistsError):
+                            release.stage_signing(root / "candidate", target, COMMIT, SPLIT)
                     output = root / "artifacts/runtime" / target
                     self.assertEqual(release.native.inventory(output), receipt["payload"])
                     for name in executables:
@@ -881,7 +620,7 @@ class SplitReleaseContracts(MainReleaseFixture):
                                  ("producer_without_universal", "identity"),
                                  # The admin bundle is sealed in the pair's install manifest.
                                  ("signed_admin_drift", "did not originate in the tested candidate"),
-                                 ("pre_split_native", "provenance or signing state"),
+                                 ("pre_split_native", "requires airk-native-candidate/3"),
                                  ("linux_drift", "differs from the tested producer"),
                                  ("no_source_records", "authenticated producer and source receipts")):
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as temporary:
@@ -905,7 +644,8 @@ class SplitReleaseContracts(MainReleaseFixture):
                 elif mutation == "pre_split_native":
                     directory = inputs / f"airk-signed-native-{windows}-{COMMIT}-456"
                     shutil.rmtree(directory)
-                    pair_fixture(directory, windows, True, SPLIT)
+                    _, receipt, _ = split_fixture(directory, windows, True, SPLIT)
+                    write_receipt(directory, {**receipt, "schema": "airk-native-candidate/2"})
                 elif mutation == "linux_drift":
                     directory = inputs / f"airk-native-x86_64-unknown-linux-gnu-{COMMIT}-456"
                     receipt = json.loads((directory / "manifest.json").read_text())
@@ -1062,7 +802,7 @@ class SplitReleaseContracts(MainReleaseFixture):
                                               COMMIT, SPLIT)
             original = release.source_receipt(root / "source", producer, "x86_64-pc-windows-msvc", COMMIT, SPLIT)
             self.assertEqual(original["schema"], "airk-native-candidate/3")
-            with self.assertRaisesRegex(ValueError, "Pre-split source records"):
+            with self.assertRaisesRegex(ValueError, "current service and CLI pair"):
                 release.write_split_source_record(root / "native", root / "other", producer, "x86_64-pc-windows-msvc",
                                                   COMMIT, "1.8.23")
             # The pre-split eight-artifact producer catalog cannot authorize a split candidate.
@@ -1076,58 +816,6 @@ class SplitReleaseContracts(MainReleaseFixture):
 
 
 class GithubReleaseContracts(MainReleaseFixture):
-    def test_current_mac_candidate_requires_signed_executable_launcher_image(self):
-        target = "aarch64-apple-darwin"
-        builder = release.native.runtime_builder()
-        library = "AIRK.app/Contents/MacOS/libonnxruntime.dylib"
-        # Fixture inference bytes isolate this inventory/signing contract; the
-        # separate int8 distribution suite verifies the actual pinned library.
-        assets = {library: {"sha256": release.hashlib.sha256(b"signed " + library.encode()).hexdigest()}}
-        with patch.object(release.native, "runtime_builder", return_value=builder), \
-                patch.object(builder, "inference_assets", return_value=assets):
-            for version, count in (("1.8.7", 3), ("1.8.8", 4)):
-                with self.subTest(version=version), tempfile.TemporaryDirectory() as temporary:
-                    directory = Path(temporary) / "candidate"
-                    files, receipt, executables = pair_fixture(directory, target, True, version)
-                    self.assertEqual(len(receipt["signing"]["components"]), count)
-                    release.verify_native(directory, target, COMMIT, version, True)
-                    if count == 4:
-                        image = builder.launcher_name("macos", version)
-                        copied = receipt["signing"].pop("copied_launcher")
-                        write_receipt(directory, receipt)
-                        with self.assertRaisesRegex(ValueError, "copied-launcher evidence"):
-                            release.verify_native(directory, target, COMMIT, version, True)
-                        for field, bad in (("schema", 2), ("schema", True), ("binary_sha256", "0" * 64),
-                                           ("version", "1.8.7"), ("strict_signature", False),
-                                           ("standalone_version_probe", False), ("strict_signature", 1)):
-                            receipt["signing"]["copied_launcher"] = {**copied, field: bad}
-                            write_receipt(directory, receipt)
-                            with self.subTest(copied_field=field, bad=bad), self.assertRaisesRegex(ValueError, "copied-launcher evidence"):
-                                release.verify_native(directory, target, COMMIT, version, True)
-                        receipt["signing"]["copied_launcher"] = copied
-                        with zipfile.ZipFile(directory / receipt["archive"]) as zipped:
-                            self.assertTrue(zipped.getinfo(image).external_attr >> 16 & 0o111)
-                        component = receipt["signing"]["components"].pop(image)
-                        write_receipt(directory, receipt)
-                        with self.assertRaisesRegex(ValueError, "signing receipt"):
-                            release.verify_native(directory, target, COMMIT, version, True)
-                        receipt["signing"]["components"][image] = component
-                        archive = directory / receipt["archive"]
-                        with zipfile.ZipFile(archive, "w") as zipped:
-                            for name, data in files.items():
-                                info = zipfile.ZipInfo(name)
-                                info.external_attr = (0o100755 if name in executables else 0o100644) << 16
-                                zipped.writestr(info, data)
-                        receipt["archive_sha256"] = release.digest(archive)
-                        write_receipt(directory, receipt)
-                        with self.assertRaisesRegex(ValueError, "lost executable permission"):
-                            release.verify_native(directory, target, COMMIT, version, True)
-                        files.pop(image)
-                        seal_pair_files(files)
-                        save_pair_candidate(directory, files, receipt, executables)
-                        with self.assertRaisesRegex(ValueError, "executable missing"):
-                            release.verify_native(directory, target, COMMIT, version, True)
-
     def test_product_screenshot_links_are_bound_to_release_source_and_preserve_old_release_notes(self):
         notes = release.interface_previews("1.7.1", COMMIT)
         self.assertIn(f"/{COMMIT}/docs/workbench/images/workbench-1.7.1-results.png", notes)
@@ -1135,68 +823,62 @@ class GithubReleaseContracts(MainReleaseFixture):
         self.assertNotIn("/main/", notes)
         self.assertEqual(release.interface_previews("1.7.0", COMMIT), "")
 
-    def test_service_native_release_requires_paired_inventory_and_rejects_legacy_schema(self):
+    def test_native_candidate_refuses_old_and_unknown_receipts_before_archive_access(self):
+        target = "x86_64-unknown-linux-gnu"
         with tempfile.TemporaryDirectory() as temporary:
-            directory = Path(temporary) / "native"
-            target = "x86_64-unknown-linux-gnu"
-            _, receipt = native_fixture(directory, target)
-            (directory / receipt["archive"]).unlink()
-            version = "1.4.0"
-            files = {"airk": b"main fixture", "airk-embed": b"helper fixture", "LICENSE": b"license", "NOTICE": b"notice", "THIRD_PARTY_NOTICES.md": b"attribution",
-                     "notices/inventory.json": b"{}"}
-            sha = lambda data: release.hashlib.sha256(data).hexdigest()
-            pair = {"schema": 1, "version": version, "os": "linux", "arch": "x86_64",
-                    "airk_sha256": sha(files["airk"]), "embed_sha256": sha(files["airk-embed"])}
-            source = {"sha256": "d" * 64, "files": 4}
-            files["airk-runtime.json"] = json.dumps(pair).encode()
-            files["airk-build.json"] = json.dumps({"schema": 1, "runtime": pair, "source": source}).encode()
-            install = {key: pair[key] for key in ("schema", "version", "os", "arch")}
-            install["files"] = {name: sha(data) for name, data in files.items()}
-            files["airk-install.json"] = json.dumps(install).encode()
-            archive = directory / f"airk-{version}-{target}.zip"
-            with zipfile.ZipFile(archive, "w") as zipped:
-                for name, data in files.items():
-                    info = zipfile.ZipInfo(name)
-                    info.external_attr = (0o100755 if name in ("airk", "airk-embed") else 0o100644) << 16
-                    zipped.writestr(info, data)
-            receipt.update(schema="airk-native-candidate/2", version=version, source=source,
-                           archive=archive.name, archive_sha256=release.digest(archive),
-                           payload={name: sha(data) for name, data in files.items()},
-                           install_manifest_sha256=sha(files["airk-install.json"]))
-            write_receipt(directory, receipt)
-            observed, _ = release.verify_native(directory, target, COMMIT, version, False)
-            self.assertEqual(observed["source"], source)
-            receipt["schema"] = "airk-native-candidate/1"
-            write_receipt(directory, receipt)
-            with self.assertRaisesRegex(ValueError, "provenance"):
-                release.verify_native(directory, target, COMMIT, version, False)
+            directory = Path(temporary)
+            for schema in ("airk-native-candidate/1", "airk-native-candidate/2", "airk-native-candidate/4"):
+                with self.subTest(schema=schema):
+                    manifest = directory / "manifest.json"
+                    original = json.dumps({"schema": schema}).encode()
+                    manifest.write_bytes(original)
+                    with self.assertRaisesRegex(ValueError, "requires airk-native-candidate/3"):
+                        release.verify_native(directory, target, COMMIT, SPLIT, False)
+                    self.assertEqual(manifest.read_bytes(), original)
 
-    def assemble(self, directory, output, channel="preview"):
-        return release.assemble(directory, output, COMMIT, VERSION, TAG, channel, "123", "1")
+    def assemble_current(self, root, channel="preview"):
+        fixture = SplitReleaseContracts()
+        inputs, producer = fixture.split_inputs(root, channel)
+        return fixture.assemble(inputs, root / "out", channel, producer)
 
     def test_promotion_keeps_producer_and_signing_run_distinct(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            fixtures(root / "in")
-            for path in list((root / "in").iterdir()):
-                if path.name.startswith("airk-signed-") or "x86_64-unknown-linux-gnu" in path.name:
-                    shutil.copytree(path, path.with_name(path.name.replace(SUFFIX, COMMIT + "-456")))
-            producer = dict(schema="airk-ci-producer/1", commit=COMMIT, run_id="123", attempt="1")
-            with patch.object(release.producers, "verify_record") as verify:
-                record = release.assemble(root / "in", root / "out", COMMIT, VERSION, TAG, "preview", "456", "2", producer)
-                verify.assert_called_once_with(producer, COMMIT)
-            self.assertEqual(record["producer"], producer)
+            record = self.assemble_current(root)
+            self.assertEqual(record["producer"]["run_id"], "123")
             self.assertEqual(record["run_id"], "456")
-            self.assertEqual(record["attempt"], "2")
             self.assertIn(f"/blob/{COMMIT}/docs/releases/release-{VERSION}.md", (root / "out" / "release-notes.md").read_text())
-            release.verify_bundle(root / "out", COMMIT, VERSION, TAG, "456", "2")
+            release.verify_bundle(root / "out", COMMIT, VERSION, TAG, "456", "1")
+            with self.assertRaisesRegex(ValueError, "another run"):
+                release.verify_bundle(root / "out", COMMIT, VERSION, TAG, "456", "2")
+            (root / "out" / next(iter(record["assets"]))).write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                release.verify_bundle(root / "out", COMMIT, VERSION, TAG, "456", "1")
+
+    def test_verified_bundle_refuses_old_native_and_vsix_receipts_even_if_resealed(self):
+        native = f"airk-{VERSION}-x86_64-unknown-linux-gnu.native-manifest.json"
+        for name, schema in ((native, "airk-native-candidate/2"),
+                             (f"airk-{VERSION}.vsix-manifest.json", "airk-extension-candidate/1")):
+            with self.subTest(schema=schema), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                record = self.assemble_current(root)
+                bundle = root / "out"
+                manifest = bundle / name
+                receipt = json.loads(manifest.read_text(encoding="utf-8"))
+                manifest.write_text(json.dumps({**receipt, "schema": schema}), encoding="utf-8")
+                record["assets"][name] = release.digest(manifest)
+                (bundle / "release.json").write_text(json.dumps(record), encoding="utf-8")
+                files = sorted(path for path in bundle.iterdir() if path.name != "SHA256SUMS")
+                (bundle / "SHA256SUMS").write_text(
+                    "".join(f"{release.digest(path)}  {path.name}\n" for path in files), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "schema_mismatch"):
+                    release.verify_bundle(bundle, COMMIT, VERSION, TAG, "456", "1")
 
     def test_resume_uses_original_assembly_and_never_overwrites_conflicts(self):
         for state in ("draft", "missing", "published", "conflicting", "extra", "future"):
             with self.subTest(state=state), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
-                fixtures(root / "in")
-                self.assemble(root / "in", root / "out")
+                self.assemble_current(root)
                 assets = [{"name": p.name, "digest": "sha256:" + release.digest(p)} for p in (root / "out").iterdir()]
                 complete = dict(id=7, tag_name=TAG, draft=True, target_commitish=COMMIT, prerelease=True, assets=assets)
                 remote = {**complete, "assets": list(assets)}
@@ -1216,8 +898,9 @@ class GithubReleaseContracts(MainReleaseFixture):
                         return {"object": {"sha": COMMIT}} if state == "published" else None
                     self.fail(path)
                 with patch.object(release, "context", return_value=(COMMIT, VERSION, TAG)), \
-                        patch.dict(os.environ, {"GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "0" if state == "future" else "2"}), \
+                        patch.dict(os.environ, {"GITHUB_RUN_ID": "456", "GITHUB_RUN_ATTEMPT": "0" if state == "future" else "2"}), \
                         patch.object(release, "release_id_for_tag", return_value=7), \
+                        patch.object(release.producers, "verify_record"), \
                         patch.object(release, "github", side_effect=api), \
                         patch.object(release.subprocess, "run") as run:
                     if state in ("conflicting", "extra", "future"):
@@ -1231,21 +914,6 @@ class GithubReleaseContracts(MainReleaseFixture):
                             self.assertNotIn("--clobber", call.args[0])
                             self.assertNotIn("create", call.args[0])
 
-    def test_complete_platforms_form_verifiable_public_bundle(self):
-        for channel in ("preview", "stable"):
-            with self.subTest(channel=channel), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                fixtures(root / "in", channel)
-                record = self.assemble(root / "in", root / "out", channel)
-                self.assertEqual(len(record["assets"]), 16)
-                self.assertEqual(len(list((root / "out").iterdir())), 19)
-                self.assertEqual(release.verify_bundle(root / "out", COMMIT, VERSION, TAG, "123", "1"), record)
-                with self.assertRaisesRegex(ValueError, "another run"):
-                    release.verify_bundle(root / "out", COMMIT, VERSION, TAG, "123", "2")
-                (root / "out" / next(iter(record["assets"]))).write_bytes(b"tampered")
-                with self.assertRaisesRegex(ValueError, "digest mismatch"):
-                    release.verify_bundle(root / "out", COMMIT, VERSION, TAG, "123", "1")
-
     def test_native_identity_signing_notarization_and_path_fail_closed(self):
         cases = (
             ("dirty_checkout", True), ("commit", "b" * 40), ("signed_distribution", False),
@@ -1257,9 +925,12 @@ class GithubReleaseContracts(MainReleaseFixture):
             with self.subTest(field=field), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 target = "aarch64-apple-darwin"
-                _, receipt = native_fixture(root / "in", target, True)
+                _, receipt, executables = split_fixture(root / "in", target, True)
                 selected = receipt
                 keys = field.split(".")
+                if keys[0] == "signing":
+                    selected = selected["signing"]["components"][executables[0]]
+                    keys = keys[1:]
                 for key in keys[:-1]:
                     selected = selected[key]
                 selected[keys[-1]] = value
@@ -1269,38 +940,6 @@ class GithubReleaseContracts(MainReleaseFixture):
                     write_receipt(root / "in", receipt)
                 with self.assertRaises(ValueError):
                     release.verify_native(root / "in", target, COMMIT, VERSION, True)
-
-    def test_missing_platform_and_wrong_vsix_pair_never_stage_output(self):
-        for mutation in ("missing", "pair", "source", "unexpected"):
-            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                fixtures(root / "in")
-                target = "x86_64-pc-windows-msvc"
-                directory = root / "in" / f"airk-signed-vsix-{target}-{SUFFIX}"
-                if mutation == "missing":
-                    (directory / "manifest.json").unlink()
-                elif mutation == "unexpected":
-                    (directory / "private.env").write_text("fictional excluded data")
-                elif mutation == "pair":
-                    receipt = json.loads((directory / "manifest.json").read_text())
-                    receipt["native_manifest_sha256"] = "0" * 64
-                    write_receipt(directory, receipt)
-                else:
-                    directory = root / "in" / f"airk-native-{target}-{SUFFIX}"
-                    receipt = json.loads((directory / "manifest.json").read_text())
-                    archive = directory / receipt["archive"]
-                    with zipfile.ZipFile(archive) as zipped:
-                        entries = [(entry, zipped.read(entry)) for entry in zipped.infolist()]
-                    changed = b"different original fixture"
-                    with zipfile.ZipFile(archive, "w") as zipped:
-                        for entry, data in entries:
-                            zipped.writestr(entry, changed if entry.filename == "airk.exe" else data)
-                    receipt["payload"]["airk.exe"] = release.hashlib.sha256(changed).hexdigest()
-                    receipt["archive_sha256"] = release.digest(archive)
-                    write_receipt(directory, receipt)
-                with self.assertRaises((ValueError, FileNotFoundError)):
-                    self.assemble(root / "in", root / "out")
-                self.assertFalse((root / "out").exists())
 
     def test_version_identity_and_existing_tag(self):
         self.assertEqual(release.identity(VERSION), TAG)
@@ -1318,10 +957,10 @@ class GithubReleaseContracts(MainReleaseFixture):
                        "GITHUB_SHA": COMMIT, "GITHUB_RUN_NUMBER": "42", "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1"}
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "Cargo.toml").write_text('[workspace.package]\nversion = "0.1.0"\n', encoding="utf-8")
+            (root / "Cargo.toml").write_text('[workspace.package]\nversion = "1.8.24"\n', encoding="utf-8")
             manifest = root / "packages/vscode/package.json"
             manifest.parent.mkdir(parents=True)
-            manifest.write_text('{"version":"0.1.0"}', encoding="utf-8")
+            manifest.write_text('{"version":"1.8.24"}', encoding="utf-8")
             with patch.dict(os.environ, environment, clear=True), patch.object(release, "ROOT", root):
                 self.assertEqual(release.context(), (COMMIT, VERSION, TAG))
                 for key, value in (("GITHUB_REF", "refs/tags/v0.1.0"), ("GITHUB_EVENT_NAME", "pull_request"),
@@ -1338,8 +977,7 @@ class GithubReleaseContracts(MainReleaseFixture):
         for channel, corruption in cases:
             with self.subTest(channel=channel, corruption=corruption), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
-                fixtures(root / "in", channel)
-                self.assemble(root / "in", root / "out", channel)
+                self.assemble_current(root, channel)
                 assets = [{"name": p.name, "digest": "sha256:" + release.digest(p)} for p in (root / "out").iterdir()]
                 if corruption == "missing_asset":
                     assets.pop()
@@ -1365,7 +1003,8 @@ class GithubReleaseContracts(MainReleaseFixture):
                     self.fail("Unexpected API endpoint (drafts cannot be fetched by tag): " + path)
 
                 with patch.object(release, "context", return_value=(COMMIT, VERSION, TAG)), \
-                        patch.dict(os.environ, {"GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1"}), \
+                        patch.dict(os.environ, {"GITHUB_RUN_ID": "456", "GITHUB_RUN_ATTEMPT": "1"}), \
+                        patch.object(release.producers, "verify_record"), \
                         patch.object(release, "require_unused_tag"), \
                         patch.object(release, "github", side_effect=api), \
                         patch.object(release.subprocess, "run") as run:
@@ -1414,10 +1053,10 @@ class GithubReleaseContracts(MainReleaseFixture):
         for failure in (None, RuntimeError("network unavailable")):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
-                fixtures(root / "in")
-                self.assemble(root / "in", root / "out")
+                self.assemble_current(root)
                 with patch.object(release, "context", return_value=(COMMIT, VERSION, TAG)), \
-                        patch.dict(os.environ, {"GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1"}), \
+                        patch.dict(os.environ, {"GITHUB_RUN_ID": "456", "GITHUB_RUN_ATTEMPT": "1"}), \
+                        patch.object(release.producers, "verify_record"), \
                         patch.object(release, "require_unused_tag"), \
                         patch.object(release, "release_id_for_tag", return_value=None,
                                      side_effect=failure), \
@@ -1426,21 +1065,6 @@ class GithubReleaseContracts(MainReleaseFixture):
                         release.publish(root / "out")
                     self.assertEqual(run.call_count, 1)
                     self.assertIn("create", run.call_args.args[0])
-
-    def test_signing_stage_restores_only_tested_executable_and_refuses_reuse(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            target = "aarch64-apple-darwin"
-            native_fixture(root / "in", target)
-            for name in ("Cargo.lock", "rust-toolchain.toml"):
-                (root / name).write_bytes((release.ROOT / name).read_bytes())
-            with patch.object(release, "ROOT", root):
-                release.stage_signing(root / "in", target, COMMIT, VERSION)
-                output = root / "target" / target / "release"
-                self.assertEqual([p.name for p in output.iterdir()], ["airk"])
-                self.assertEqual((output / "airk").read_bytes(), b"original fixture")
-                with self.assertRaises(FileExistsError):
-                    release.stage_signing(root / "in", target, COMMIT, VERSION)
 
     def test_network_failure_is_not_mistaken_for_absent_release(self):
         failed = subprocess.CompletedProcess([], 1, "", "network unavailable")

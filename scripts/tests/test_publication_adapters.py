@@ -95,8 +95,8 @@ class PortableAssembly(unittest.TestCase):
                 packaged=root/'portable'/target;owner.package(native_dir,packaged,channel='preview')
                 import shutil
                 shutil.copytree(packaged/'publish',inputs/f'airk-portable-{target}-{fixtures.COMMIT}-456')
-            vsix=root/f'airk-{version}.vsix';vsix.write_bytes(b'fictional universal package; no package qualification claim')
-            manifest=root/'vsix-manifest.json';manifest.write_text('{}')
+            _, vsix = fixtures.universal.universal_candidate(root / "universal", version=version, preview=True)
+            manifest = vsix.with_name("manifest.json")
             output=root/'release'
             with patch.object(release,'universal_vsix',return_value=(manifest,vsix)):
                 record=release.assemble_split(inputs,output,fixtures.COMMIT,version,'v1.8.35-build.1','preview','456','1',producer,

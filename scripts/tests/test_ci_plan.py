@@ -58,20 +58,6 @@ class PlanTests(unittest.TestCase):
         self.assertIn("grep -Ex 'ort|ort-sys|tokenizers|tract-.*'", build)
         self.assertIn("cargo clippy -p airkctl --all-targets --locked --target ${{ matrix.target }} -- -D warnings", build)
 
-    def test_only_verified_pinned_repair_can_skip_rebuilding_on_main(self):
-        with patch.object(plan, "repair_scope", return_value={}) as verified:
-            for event in ("pull_request", "push"):
-                self.assertEqual(plan.pinned_repair_plan(event),
-                                 dict(native=False, container=False, extension=False, contracts=True))
-            self.assertEqual(verified.call_count, 2)
-            for event in ("workflow_dispatch", "workflow_call"):
-                self.assertIsNone(plan.pinned_repair_plan(event))
-            self.assertEqual(verified.call_count, 2)
-        for failure in (ValueError("changed inputs"), FileNotFoundError("removed repair"),
-                        plan.subprocess.CalledProcessError(1, ["git", "merge-base"])):
-            with self.subTest(failure=failure), patch.object(plan, "repair_scope", side_effect=failure):
-                self.assertIsNone(plan.pinned_repair_plan("push"))
-
     def test_docs_and_extension_content(self):
         self.assertFalse(any(plan.classify(["docs/a.md", "README.md"], "pull_request").values()))
         self.assertEqual(plan.classify(["packages/vscode/README.md"], "pull_request"),
@@ -273,7 +259,6 @@ class PlanTests(unittest.TestCase):
                 raise AssertionError(command)
             with patch.dict(plan.os.environ, environment), patch("sys.argv", ["ci-plan.py", "plan", "--promotion", str(root / "promotion")]), \
                     patch.object(plan.subprocess, "check_output", side_effect=check_output), \
-                    patch.object(plan, "pinned_repair_plan", return_value=None), \
                     patch.object(plan, "try_promotion", return_value=promote) as attempted:
                 plan.main()
             outputs = dict(line.split("=", 1) for line in (root / "output").read_text(encoding="utf-8").splitlines())

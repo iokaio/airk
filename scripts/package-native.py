@@ -16,14 +16,12 @@ import zipfile
 ROOT = Path(__file__).resolve().parent.parent
 MAX_PAYLOAD_BYTES = 4_294_967_296
 MAX_PAYLOAD_FILES = 2049
-# Rust triple -> pre-split VSIX platform. Split versions use only the triples (the VSIX is
-# universal, U29); historical readers keep the platform values.
-TARGETS = {
-    "x86_64-unknown-linux-gnu": "linux-x64",
-    "x86_64-pc-windows-msvc": "win32-x64",
-    "aarch64-apple-darwin": "darwin-arm64",
-    "x86_64-apple-darwin": "darwin-x64",
-}
+TARGETS = (
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+)
 
 
 def runtime_builder():

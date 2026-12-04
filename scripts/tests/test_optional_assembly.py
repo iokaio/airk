@@ -37,10 +37,8 @@ class OptionalAssembly(unittest.TestCase):
                 part = inputs / ('airk-arbiter-part-' + name + '-' + fixtures.COMMIT + '-456')
                 part.mkdir()
                 (part / name).write_bytes(data)
-            vsix = root / 'airk-1.9.0.vsix'
-            vsix.write_bytes(b'fictional package')
-            manifest = root / 'vsix-manifest.json'
-            manifest.write_text('{}')
+            _, vsix = fixtures.universal.universal_candidate(root / "universal", version=version, preview=True)
+            manifest = vsix.with_name("manifest.json")
             output = root / 'assembly'
             with patch.object(release, 'universal_vsix', return_value=(manifest, vsix)):
                 record = release.assemble_split(inputs, output, fixtures.COMMIT, version, tag, 'preview', '456', '1', producer,

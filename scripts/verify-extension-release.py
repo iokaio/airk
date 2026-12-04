@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Revalidate the release VSIX receipts before granting them to the publisher.
-
-Split versions (split_receipts.SPLIT_VERSION and later) release exactly one
-universal, UI-only VSIX (U29); earlier versions released four platform VSIXs.
-"""
+"""Verify the published candidate for the one universal VSIX."""
 import argparse
 import importlib.util
 import json
@@ -55,71 +51,9 @@ def verify(directory, commit, version, channel, *, receipts=None, tree=None):
         raise ValueError("Expected full commit SHA and numeric extension version")
     if channel not in ("preview", "stable"):
         raise ValueError("Unknown release channel")
-    if package.receipts.split_version(version):
-        return verify_universal(directory, commit, version, channel, receipts=receipts, tree=tree)
-    platforms = set(package.TARGETS.values())
-    archives = []
-    receipts = sorted(directory.glob("*/manifest.json")) if receipts is None else receipts
-    if len(receipts) != len(platforms):
-        raise ValueError("Expected exactly four platform receipts")
-    lock_digest = package.digest((ROOT / "packages/vscode/package-lock.json").read_bytes())
-    toolchain_digest = package.digest((ROOT / "rust-toolchain.toml").read_bytes())
-    targets = {platform: target for target, platform in package.TARGETS.items()}
-    for receipt_path in receipts:
-        receipt = read_receipt(receipt_path)
-        platform = receipt["platform"]
-        if platform not in platforms:
-            raise ValueError("Unexpected or duplicate release platform")
-        platforms.remove(platform)
-        if (receipt["schema"] != "airk-extension-candidate/1" or not package.same_source(receipt, commit, tree)
-                or receipt["version"] != version or receipt["extension_id"] != "iokaio.airk"
-                or receipt["pre_release"] is not (channel == "preview")
-                or receipt["npm_lock_sha256"] != lock_digest):
-            raise ValueError("Release identity/channel/lock differs")
-        name = receipt["archive"]
-        package.safe_name(name)
-        if "/" in name or name != f"airk-{version}-{platform}.vsix":
-            raise ValueError("Unexpected release archive name")
-        archive = receipt_path.parent / name
-        if archive.is_symlink() or package.digest(archive.read_bytes()) != receipt["archive_sha256"]:
-            raise ValueError("Release archive digest mismatch")
-        package.verify_vsix(archive, receipt["payload"], platform=platform, version=version,
-                            pre_release=channel == "preview", display_name=receipt["display_name"])
-        with zipfile.ZipFile(archive) as zipped:
-            paired = tuple(int(part) for part in version.split(".")[:2]) >= (1, 4)
-            native_bytes = zipped.read("extension/native/candidate.json" if paired else "extension/native/manifest.json")
-            native = json.loads(native_bytes)
-            if (package.digest(native_bytes) != receipt["native_manifest_sha256"]
-                    or native.get("schema") != ("airk-native-candidate/2" if paired else "airk-native-candidate/1")
-                    or native.get("target") != targets[platform]
-                    or native.get("toolchain_file_sha256") != toolchain_digest
-                    or not package.same_source(native, commit, tree) or native["version"] != version
-                    or native["vsix_target"] != platform or native["dirty_checkout"]
-                    or native["archive_sha256"] != receipt["native_archive_sha256"]
-                    or native["cargo_lock_sha256"] != package.digest((ROOT / "Cargo.lock").read_bytes())):
-                raise ValueError("Embedded native candidate provenance differs or checkout is dirty")
-            prefix = "extension/native/runtime/" if paired else "extension/native/"
-            for entry, expected in native["payload"].items():
-                package.safe_name(entry)
-                if package.digest(zipped.read(prefix + entry)) != expected:
-                    raise ValueError("Embedded native payload digest mismatch")
-            if paired:
-                builder_spec = importlib.util.spec_from_file_location("release_runtime_builder", ROOT / "scripts/build-service-runtime.py")
-                builder = importlib.util.module_from_spec(builder_spec)
-                builder_spec.loader.exec_module(builder)
-                os_name = "windows" if platform == "win32-x64" else "macos" if platform.startswith("darwin-") else "linux"
-                executables = builder.runtime_executables(os_name, version)
-                wrapper = json.loads(zipped.read("extension/native/manifest.json"))
-                expected = {"schema": 2, "version": version, "vsix_target": platform, "runtime_dir": "runtime",
-                            "install_manifest_sha256": native["payload"]["airk-install.json"],
-                            "payload": {name: native["payload"][name] for name in executables}}
-                if wrapper != expected or native.get("install_manifest_sha256") != expected["install_manifest_sha256"]:
-                    raise ValueError("Embedded service wrapper differs from native candidate")
-                install = json.loads(zipped.read(prefix + "airk-install.json"))
-                if install.get("files") != {name: value for name, value in native["payload"].items() if name != "airk-install.json"}:
-                    raise ValueError("Embedded installer inventory differs from complete native pair")
-        archives.append(str(archive.resolve()))
-    return archives
+    if not package.receipts.split_version(version):
+        raise ValueError("Release requires the current universal VSIX catalog")
+    return verify_universal(directory, commit, version, channel, receipts=receipts, tree=tree)
 
 
 def main():
