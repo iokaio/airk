@@ -11,6 +11,14 @@ mints the transport read-attempt context and bounds each response stream with
 its `OutputBody` (32 MiB output budget, 120 s or, for a call marked an Answer,
 Answer's ceiling).
 
+## Public stdio
+
+The public stdio transport uses the same `Bridge` as HTTP. It projects the
+same six names for discovery and rejects other names before dispatch. The
+internal `LocalTools` adapter uses the native catalog over its own in-process
+duplex connection. The `real_stdio_lists_and_dispatches_only_exact_public_names`
+test exercises process stdin and stdout.
+
 ## Session lease
 
 - Sessions are bounded globally (`HttpSessionBudget`) and per credential

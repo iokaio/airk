@@ -21,6 +21,8 @@ mod envelope_tests;
 mod parent_context_tests;
 #[cfg(test)]
 mod scoped_tests;
+#[cfg(test)]
+mod stdio_tests;
 
 /// Complete public tool envelopes include both text and structured forms.
 /// The native 64 KiB logical reply bound is not this encoded transport bound.
@@ -1166,8 +1168,8 @@ where
     .await
 }
 
-/// One framing and terminal-error boundary for both public stdio entrypoints.
-pub(crate) async fn serve_bounded_io<H, R, W>(
+/// Bound public stdio frames and close admission on a terminal input error.
+async fn serve_bounded_io<H, R, W>(
     handler: H,
     input: R,
     output: W,
@@ -2241,30 +2243,6 @@ mod tests {
                 "the entire overflow chunk is rejected"
             );
         }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn legacy_handler_uses_shared_bounded_stdio_runner() -> anyhow::Result<()> {
-        let root = tempfile::tempdir()?;
-        let data = tempfile::tempdir()?;
-        let kernel = airk_kernel::Kernel::open(root.path(), Some(data.path().into()))?;
-        let server = crate::AirkServer::new(kernel);
-        let admission = server.admission.clone();
-        let close = admission.clone();
-        let result = serve_bounded_io(
-            server,
-            std::io::Cursor::new(vec![b'x'; airk_core::service::MAX_FRAME_BYTES + 1]),
-            tokio::io::sink(),
-            Arc::new(move || close.close()),
-        )
-        .await;
-        assert!(result.unwrap_err().is::<FrameBoundExceeded>());
-        assert!(
-            admission.admit(false).await.is_err(),
-            "legacy admission closes at terminal input"
-        );
-        admission.shutdown().await;
         Ok(())
     }
 

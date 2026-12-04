@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Local inspection uses the same MCP server, schemas and request handlers as stdio.
+//! Internal native routing for local operator reads and inspection.
 use crate::AirkServer;
 use airk_core::usage::ClientFamily;
 use airk_kernel::Kernel;

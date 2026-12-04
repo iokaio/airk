@@ -877,7 +877,7 @@ fn default_hops() -> usize {
 }
 
 #[derive(Clone)]
-pub struct AirkServer {
+struct AirkServer {
     work: std::sync::Arc<std::sync::RwLock<Option<serde_json::Value>>>,
     runtime: std::sync::Arc<std::sync::RwLock<Option<serde_json::Value>>>,
     kernel: Kernel,
@@ -903,7 +903,7 @@ impl AirkServer {
         ROUTER.get_or_init(Self::tool_router).clone()
     }
 
-    pub fn new(kernel: Kernel) -> Self {
+    fn new(kernel: Kernel) -> Self {
         let admission = execution::Admission::for_kernel(&kernel);
         let responses = std::sync::Arc::new(response::Session::for_scope(
             kernel.scoped_read_fingerprint().ok().flatten(),
@@ -2071,22 +2071,6 @@ impl ServerHandler for AirkServer {
             ))
             .with_instructions(response::GUIDANCE)
     }
-}
-
-pub async fn serve(kernel: Kernel) -> anyhow::Result<()> {
-    let server = AirkServer::new(kernel);
-    let admission = server.admission.clone();
-    let close = admission.clone();
-    let result = remote::serve_bounded_io(
-        server,
-        tokio::io::stdin(),
-        tokio::io::stdout(),
-        std::sync::Arc::new(move || close.close()),
-    )
-    .await;
-    admission.shutdown().await;
-    result?;
-    Ok(())
 }
 
 #[cfg(test)]
