@@ -106,6 +106,24 @@ impl Chat {
     }
 }
 
+pub(super) fn management_screen<'a>(
+    status: super::terminal::Status<'a>,
+    target: &str,
+    query: &str,
+    body: &'a str,
+) -> Screen<'a> {
+    let mut screen = Screen::new(
+        "Index management",
+        status.project,
+        "Ordinary index management",
+        body,
+    );
+    screen.status = Some(status);
+    screen.disclosures = format!("Management target: {target}\nRetained query: {query}");
+    screen.footer = "F2 Confirm typed action  Esc Return to Search  PgUp/PgDn  F10 Exit";
+    screen
+}
+
 pub(super) fn open(
     chat: &mut Chat,
     terminal: &mut Terminal,
@@ -127,6 +145,7 @@ pub(super) fn open(
         .to_owned();
     let header = format!("Opens index management for {}", target.name);
     let mut input = String::new();
+    let mut scroll: usize = 0;
     let mut message = String::new();
     let mut job = None;
     let mut closed = false;
@@ -160,19 +179,14 @@ pub(super) fn open(
         let body = format!(
             "{header}\n\nResume indexing   airk index resume\nQueue reindex      airk index\n\nType resume or queue and press F2 to confirm that action.\nType back to return to Search.\n\n{message}"
         );
-        let mut screen = Screen::new(
-            "Index management",
-            &chat.project.name,
-            "Ordinary index management",
+        let screen = management_screen(
+            chat.terminal_status(),
+            &target.name,
+            &chat.search.query,
             &body,
         );
-        screen.status = Some(chat.terminal_status());
-        screen.disclosures = format!(
-            "Management target: {}\nRetained query: {}",
-            target.name, chat.search.query
-        );
-        screen.footer = "F2 Confirm typed action  Esc Return to Search  F10 Exit";
-        terminal.paint(&screen, &input, 0)?;
+        let (page, start) = terminal.paint(&screen, &input, scroll)?;
+        scroll = start;
         let Some(key) = terminal.read()? else {
             continue;
         };
@@ -181,6 +195,8 @@ pub(super) fn open(
             Input::Backspace => {
                 input.pop();
             }
+            Input::PageUp => scroll = scroll.saturating_sub(page),
+            Input::PageDown => scroll = scroll.saturating_add(page),
             Input::Clear => return Ok(true),
             Input::Quit => return Ok(false),
             Input::Enter if input == "back" => return Ok(true),

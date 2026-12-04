@@ -832,3 +832,8 @@ The existing Edge harness job-drain follow-up also covers the serialized Admin f
 ### Foreground index management return
 
 Back, Escape and a completed job share the same return path. The console reads the original window grant before looking up the project and again before opening its replacement. It binds that lookup and the replacement grant to the original catalog revision. The original grant must still be live before query replay. Index publication can advance during a successful job. A released or narrowed selection returns `workbench_scope_changed`. Resume and Queue each require F2. Text-bearing Enter stays in the management form. The Search panel shows “read failed” while the exact native reason remains in the full result.
+
+
+### Management disclosures in a compact console
+
+The management target and retained query are declared on the management screen. Both renderers keep every declared row. The permission, recording and pending-request summary comes from typed status and no longer consumes a positional disclosure row. The height guard measures the rendered rows. Management supports paging in a disclosure-only view. The 80×12 and 120×12 regressions use the production management screen; an additional two-row viewport exercises every page.

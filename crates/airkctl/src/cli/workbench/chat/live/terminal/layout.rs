@@ -19,6 +19,30 @@ pub(in super::super) struct Status<'a> {
     pub confirming: bool,
 }
 
+impl Status<'_> {
+    pub(super) fn recording_label(&self) -> &'static str {
+        match (self.active, self.recorded) {
+            (false, _) => "Recording idle",
+            (true, true) => "Recording active",
+            (true, false) => "Recording unavailable",
+        }
+    }
+
+    fn plain_summary(&self) -> String {
+        format!(
+            "Permission: {} · {} · Pending requests: {}{}",
+            self.permission,
+            self.recording_label(),
+            self.requests,
+            if self.confirming {
+                " · Confirm Send"
+            } else {
+                ""
+            }
+        )
+    }
+}
+
 pub(in super::super) struct Screen<'a> {
     pub status: Option<Status<'a>>,
     pub published: Option<(usize, usize)>,
@@ -153,11 +177,14 @@ pub(super) fn frame(
         let _ = write!(buf, "\r\n{}", fit("Enlarge terminal. F10 exits.", room));
         return (buf, 1, 0);
     }
-    let pinned = if screen.disclosures.is_empty() {
-        Vec::new()
-    } else {
-        wrapped(&screen.disclosures, room)
-    };
+    let mut pinned = screen
+        .status
+        .as_ref()
+        .map(|s| wrapped(&s.plain_summary(), room))
+        .unwrap_or_default();
+    if !screen.disclosures.is_empty() {
+        pinned.extend(wrapped(&screen.disclosures, room));
+    }
     if rows <= 8 + pinned.len() {
         buf.push_str("\r\nEnlarge terminal to see all disclosures.");
         for line in pinned {
@@ -193,7 +220,9 @@ pub(super) fn frame(
     let start = offset.min(total.saturating_sub(page));
     let end = (start + page).min(total);
     let nav = match screen.title {
-        "Search" | "Evidence" | "Index management" => "[Search]   Chat   Sub-agents   Records   Help",
+        "Search" | "Evidence" | "Index management" => {
+            "[Search]   Chat   Sub-agents   Records   Help"
+        }
         "Sub-agents" => "Search   Chat   [Sub-agents]   Records   Help",
         "Records" | "Trail" => "Search   Chat   Sub-agents   [Records]   Help",
         "Commands" | "Help" => "Search   Chat   Sub-agents   Records   [Help]",

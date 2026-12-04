@@ -245,7 +245,11 @@ mod tests {
                 confirming: true,
             });
             screen.results = (title == "Search").then_some((&search, 0));
-            screen.disclosures = format!("Permission: Ask before editing\n{detail}\n{destination}");
+            screen.disclosures = [detail, destination]
+                .into_iter()
+                .filter(|row| !row.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
             for cols in [80, 120] {
                 for height in 9..=18 {
                     for offset in [0, 99] {
@@ -288,6 +292,62 @@ mod tests {
                             assert!(out.contains("composer marker"));
                         }
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_management_compact_and_paged_views_keep_the_declared_target() {
+        let screen = super::super::index_setup::management_screen(
+            Status {
+                project: "Payout CSV",
+                client: "Claude Code",
+                permission: "Ask before editing",
+                active: false,
+                recorded: false,
+                requests: 0,
+                confirming: false,
+            },
+            "Payments spec",
+            "settlement date",
+            "ordinary management body",
+        );
+        for width in [80, 120] {
+            for height in [12, 2] {
+                let mut offset = 0;
+                let mut observed = String::new();
+                loop {
+                    let (frame, page, start) = layout::frame(
+                        &screen,
+                        "composer marker",
+                        offset,
+                        width,
+                        height,
+                        false,
+                        true,
+                    );
+                    assert!(
+                        !frame.contains("composer marker")
+                            && !frame.contains("ordinary management body")
+                    );
+                    observed.push_str(&frame);
+                    if height == 12 || start < offset {
+                        break;
+                    }
+                    offset += page;
+                }
+                for disclosure in [
+                    "Management target: Payments spec",
+                    "Retained query: settlement date",
+                    "Ask before editing",
+                    "Recording idle",
+                    "Requests 0",
+                ] {
+                    assert!(
+                        observed.contains(disclosure),
+                        "{width}x{height}: {disclosure}"
+                    );
                 }
             }
         }

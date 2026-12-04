@@ -323,11 +323,7 @@ fn fixed_rows(screen: &Screen<'_>, cols: usize) -> Vec<Row> {
         let mut row = blank();
         let mut x = row.put(2, s.client, Ink(MUTED, CANVAS, 0), cols.min(25)) + 2;
         let pending = format!("Requests {}", s.requests);
-        let recording = match (s.active, s.recorded) {
-            (false, _) => "Recording idle",
-            (true, true) => "Recording active",
-            (true, false) => "Recording unavailable",
-        };
+        let recording = s.recording_label();
         let mut chips = vec![
             (
                 s.permission,
@@ -367,12 +363,7 @@ fn fixed_rows(screen: &Screen<'_>, cols: usize) -> Vec<Row> {
         }
         rows.push(row);
     }
-    let mut details: Vec<String> = screen
-        .disclosures
-        .lines()
-        .skip(usize::from(screen.status.is_some()))
-        .map(str::to_owned)
-        .collect();
+    let mut details: Vec<String> = screen.disclosures.lines().map(str::to_owned).collect();
     if let Some((page, selected)) = screen.results {
         let n = page.passages.len();
         let count = 2.min(n);

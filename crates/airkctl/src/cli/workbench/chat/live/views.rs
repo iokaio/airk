@@ -352,19 +352,8 @@ impl Chat {
         selected: usize,
         current: Option<&super::search::SearchBinding>,
     ) -> String {
-        let recording = match &self.active {
-            None => "Recording idle",
-            Some(turn) if turn.recorded => "Recording active",
-            Some(_) => "Recording unavailable",
-        };
-        let mut out = format!(
-            "Permission: {} · {recording} · Pending requests: {}",
-            self.edit_mode_label(),
-            self.pending.len()
-        );
-        if self.confirmation.is_some() {
-            out.push_str(" · Confirm Send");
-        }
+        // The status header owns permission, recording, requests and Send confirmation.
+        let mut out = String::new();
         if view == "Projects and scope"
             && let Some(current) = current
         {
@@ -444,6 +433,6 @@ impl Chat {
                 out.push_str(" · No ready preview");
             }
         }
-        out
+        out.trim_start_matches('\n').to_owned()
     }
 }
