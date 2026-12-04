@@ -280,8 +280,12 @@ the native host to hold admission. It uses the canonical combined file
 listing with one result per index so the observation remains scoped to
 admitted paths. The grant nonce stays fixed across observations because it
 contributes to publication authority. The native host compares both
-bindings before the relay sends the original packet. A missing or changed
-publication refuses with `workbench_publication_changed`.
+bindings when it holds the claim. After recording authorization and queue
+admission, the helper relay observes the same grant again immediately before
+writing the frozen packet to the agent host. A missing or changed publication
+revokes the claim and refuses with `workbench_publication_changed`. Later
+publications belong to the next preview. Dropping a grant dispatches each
+worker revocation through the native catalog control owner.
 [Native Workbench admission](../../../airkctl/src/contract/CONTRACT.md#workbench-lifecycle)
 
 ## Corpus status and diagnostics (Workbench decision 38)

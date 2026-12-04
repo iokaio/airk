@@ -252,6 +252,10 @@ pub(super) async fn serve(
                         }
                         _ => host.request(frame, Instant::now()),
                     };
+                    #[cfg(all(test, windows))]
+                    if value.as_ref().is_some_and(|value| value["status"] == "workbench_admission_held") {
+                        super::tests::pause_browser_claim_reply().await?;
+                    }
                     if let Some(value) = value && send(&mut output, &reply(id, value)).await.is_err() {
                         disconnected = true;
                     }

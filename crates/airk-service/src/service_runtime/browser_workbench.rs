@@ -199,6 +199,7 @@ struct Pending {
 struct Command {
     request: WorkbenchOwnerRequest,
     fence: Option<Arc<Scope>>,
+    publication: Option<(WindowScopeSelection, WorkbenchPublicationBinding)>,
     reply: oneshot::Sender<WorkbenchOwnerOutcome>,
 }
 
@@ -464,14 +465,14 @@ pub(super) async fn register(
     )
     .await?;
     #[cfg(windows)]
-    let result = drive(stream, &helper, commands).await;
+    let result = drive(stream, Arc::downgrade(&state), &helper, commands).await;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let result = tokio::select! {
-        result = drive(stream, &helper, commands) => result,
+        result = drive(stream, Arc::downgrade(&state), &helper, commands) => result,
         _ = observe_helper_exit(&live_peer) => Ok(()),
     };
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-    let result = drive(stream, &helper, commands).await;
+    let result = drive(stream, Arc::downgrade(&state), &helper, commands).await;
     drop(registration);
     result
 }
@@ -580,6 +581,7 @@ fn project_at(
 
 async fn drive(
     stream: impl tokio::io::AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    state: Weak<State>,
     helper: &Helper,
     mut commands: mpsc::Receiver<Command>,
 ) -> Result<()> {
@@ -613,6 +615,23 @@ async fn drive(
                 }
                 command = commands.recv() => {
                     let Some(command) = command else { break };
+                    if let Some((selection, binding)) = &command.publication {
+                        let scope = command.fence.as_deref().context("missing Workbench Send scope")?;
+                        let fresh = match state.upgrade() {
+                            Some(state) => publication_binding(&state, scope, selection).await,
+                            None => Err(PUBLICATION_CHANGED),
+                        };
+                        if fresh.and_then(|fresh| binding.require_current(&fresh)).is_err() {
+                            let WorkbenchOwnerRequest::Send(send) = &command.request else {
+                                anyhow::bail!("publication fence applied to an operation other than Send");
+                            };
+                            relay(&mut output, &mut incoming, revoke_claim(helper.generation, send.conversation_id), None).await?;
+                            let _ = command.reply.send(WorkbenchOwnerOutcome::Refused {
+                                code: PUBLICATION_CHANGED.into(), retryable: false,
+                            });
+                            continue;
+                        }
+                    }
                     let outcome = relay(&mut output, &mut incoming, command.request, command.fence.as_deref()).await?;
                     let _ = command.reply.send(outcome);
                 }
@@ -711,6 +730,8 @@ fn fence_poll<T>(
 
 pub(super) struct Scope {
     gate: NativeCatalogAdmission,
+    selection_control: Option<airk_supervisor::project_supervisor::CatalogControlHandle>,
+    runtime: tokio::runtime::Handle,
     ticket: IssueTicket,
     pub(super) reference: SelectionScopeRef,
     pub(super) resolved: ResolvedSelection,
@@ -737,7 +758,16 @@ impl Scope {
 
 impl Drop for Scope {
     fn drop(&mut self) {
-        let _ = self.gate.revoke_selection(&[self.reference.grant_nonce]);
+        let pairs = self
+            .gate
+            .revoke_selection(&[self.reference.grant_nonce])
+            .unwrap_or_default();
+        if let (false, Some(control)) = (pairs.is_empty(), self.selection_control.clone()) {
+            drop(
+                self.runtime
+                    .spawn_blocking(move || control.revoke_selection_scopes(pairs)),
+            );
+        }
     }
 }
 
@@ -778,6 +808,8 @@ pub(super) async fn observe(
     gate.register_selection(&reference).map_err(|_| SHIFTED)?;
     Ok(Arc::new(Scope {
         gate,
+        selection_control: state.selection_control.clone(),
+        runtime: tokio::runtime::Handle::current(),
         ticket,
         reference,
         resolved,
@@ -791,6 +823,9 @@ async fn publication_binding(
 ) -> Result<WorkbenchPublicationBinding, Rejected> {
     use super::tools_call::{self, SelectionGrant};
 
+    if scope.selection_control.is_none() {
+        return Err(PUBLICATION_CHANGED);
+    }
     let observation = scope
         .resolved
         .observation()
@@ -877,17 +912,39 @@ async fn admitted_folder(
     .map_err(|_| SHIFTED)?
 }
 
+fn revoke_claim(
+    owner_generation: Incarnation,
+    conversation_id: Incarnation,
+) -> WorkbenchOwnerRequest {
+    WorkbenchOwnerRequest::WorkbenchAdmissionClaim(Box::new(
+        WorkbenchAdmissionControl::ScopeChanged {
+            owner_generation,
+            conversation_id,
+        },
+    ))
+}
+
 impl Helper {
     async fn request(
         &self,
         request: WorkbenchOwnerRequest,
         fence: Option<Arc<Scope>>,
     ) -> Result<WorkbenchOwnerOutcome, Rejected> {
+        self.request_fenced(request, fence, None).await
+    }
+
+    async fn request_fenced(
+        &self,
+        request: WorkbenchOwnerRequest,
+        fence: Option<Arc<Scope>>,
+        publication: Option<(WindowScopeSelection, WorkbenchPublicationBinding)>,
+    ) -> Result<WorkbenchOwnerOutcome, Rejected> {
         let (reply, response) = oneshot::channel();
         self.requests
             .try_send(Command {
                 request,
                 fence,
+                publication,
                 reply,
             })
             .map_err(|_| NO_HELPER)?;
@@ -1144,15 +1201,7 @@ impl Helper {
             Ok(observed) => observed,
             Err(code) => {
                 let _ = self
-                    .request(
-                        WorkbenchOwnerRequest::WorkbenchAdmissionClaim(Box::new(
-                            WorkbenchAdmissionControl::ScopeChanged {
-                                owner_generation: self.generation,
-                                conversation_id: input.conversation_id,
-                            },
-                        )),
-                        None,
-                    )
+                    .request(revoke_claim(self.generation, input.conversation_id), None)
                     .await;
                 return Err(code);
             }
@@ -1166,7 +1215,7 @@ impl Helper {
                         click_id: input.click_id,
                         packet_id: preview.packet.packet_id(),
                         current_scope: Box::new(current.scope.clone()),
-                        preview_binding: Some(Box::new(preview.publication)),
+                        preview_binding: Some(Box::new(preview.publication.clone())),
                         current_binding: Some(Box::new(current)),
                     },
                 )),
@@ -1189,7 +1238,7 @@ impl Helper {
                 .authorize_browser(
                     helper,
                     scope.clone(),
-                    preview.selection,
+                    preview.selection.clone(),
                     airk_ipc::workbench_recording::Authorization::Prepared {
                         conversation_id,
                         click_id,
@@ -1201,7 +1250,7 @@ impl Helper {
                 .await;
         }
         let response = self
-            .request(
+            .request_fenced(
                 WorkbenchOwnerRequest::Send(Box::new(WorkbenchSendTurn {
                     conversation_id: input.conversation_id,
                     click_id: input.click_id,
@@ -1214,8 +1263,13 @@ impl Helper {
                     allow_subagents: false,
                 })),
                 Some(scope),
+                Some((preview.selection, preview.publication)),
             )
             .await;
+        if matches!(&response, Ok(WorkbenchOwnerOutcome::Refused { code, .. }) if code == PUBLICATION_CHANGED)
+        {
+            return Err(PUBLICATION_CHANGED);
+        }
         Ok(response.map_or_else(
             |_| json!({"status":"unknown"}),
             |outcome| confirmation(&outcome),

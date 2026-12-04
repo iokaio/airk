@@ -1995,6 +1995,27 @@ fn role_case_producer() -> anyhow::Result<()> {
     Ok(())
 }
 
+pub(super) async fn pause_browser_claim_reply() -> anyhow::Result<()> {
+    let Some(directory) = std::env::var_os("AIRK_TEST_WB_CLAIM_BARRIER").map(PathBuf::from) else {
+        return Ok(());
+    };
+    let directory = directory.canonicalize()?;
+    anyhow::ensure!(directory.starts_with(std::env::temp_dir().canonicalize()?));
+    if !directory.join("armed").try_exists()? {
+        return Ok(());
+    }
+    std::fs::write(directory.join("held"), b"prepared")?;
+    tokio::time::timeout(airk_ipc::workbench::HELPER_FRAME_DEADLINE, async {
+        let mut probe = tokio::time::interval(Duration::from_millis(20));
+        while !directory.join("continue").try_exists()? {
+            probe.tick().await;
+        }
+        Ok::<(), anyhow::Error>(())
+    })
+    .await??;
+    Ok(())
+}
+
 #[test]
 #[ignore = "launched by the live Scope management fixture"]
 fn scope_owner_subprocess() -> anyhow::Result<()> {

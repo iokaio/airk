@@ -203,7 +203,7 @@ async fn retained_helper_connection_is_project_pinned_and_eof_revokes_it() -> Re
         Ok::<_, anyhow::Error>(())
     };
     let (relay, host, page) = tokio::time::timeout(HELPER_FRAME_DEADLINE, async {
-        tokio::join!(drive(service, &helper, jobs), fake, page)
+        tokio::join!(drive(service, Weak::new(), &helper, jobs), fake, page)
     })
     .await?;
     relay?;
@@ -297,6 +297,8 @@ fn browser_recording_retains_the_selection_and_observes_its_revocation() -> Resu
     };
     gate.register_selection(&reference)?;
     let relay = Arc::new(Scope {
+        selection_control: None,
+        runtime: tokio::runtime::Handle::current(),
         gate: gate.clone(),
         ticket,
         reference,

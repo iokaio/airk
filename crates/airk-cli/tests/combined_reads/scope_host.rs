@@ -250,10 +250,7 @@ fn editor_start(
     let packet = &preview["result"]["outcome"]["request"];
     let claim = session.call(editor_claim(&preview, scope, conversation, click))?;
     assert_eq!(claim["status"], "workbench_admission_held", "{claim}");
-    let sent = session.call(json!({"send":{
-        "conversation_id":conversation,"click_id":click,"packet":packet,"adapter_id":"claude",
-        "history":{"kind":"fresh"},"turn_kind":"work","edit_mode":"ask_before_editing","allow_subagents":false
-    }}))?;
+    let sent = session.call(editor_send(packet, conversation, click))?;
     assert_eq!(sent["status"], "turn", "{sent}");
     assert_eq!(sent["turn"]["receipt"]["packet_id"], packet["packet_id"]);
     assert_eq!(
@@ -261,6 +258,13 @@ fn editor_start(
         packet["packet_sha256"]
     );
     Ok(())
+}
+
+fn editor_send(packet: &Value, conversation: Incarnation, click: Incarnation) -> Value {
+    json!({"send":{
+        "conversation_id":conversation,"click_id":click,"packet":packet,"adapter_id":"claude",
+        "history":{"kind":"fresh"},"turn_kind":"work","edit_mode":"ask_before_editing","allow_subagents":false
+    }})
 }
 
 fn editor_live_turn(session: &mut AgentParitySession, address: &Value) -> Result<Value> {
@@ -321,8 +325,11 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
         token: airk_ipc::http_access::load(&f.control, &listener.endpoint)?,
         project,
     };
+    let claim_barrier = f.owner.path().join("browser-claim");
+    std::fs::create_dir(&claim_barrier)?;
     let mut command = fixture_command()?;
     command
+        .env("AIRK_TEST_WB_CLAIM_BARRIER", &claim_barrier)
         .env("AIRK_TEST_SCOPE_BROWSER_CONTROL", &f.control)
         .env("AIRK_TEST_SCOPE_BROWSER_PROJECT", project.to_string())
         .env("AIRK_TEST_SCOPE_BROWSER_FOLDER", &first_folder);
@@ -382,6 +389,12 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
     );
     browser.ok("workbench.turn.stop", first).await?;
     browser.ok("workbench.turn.stop", second).await?;
+    // Every replacement drops an installed selection on the same workers.
+    for _ in 0..85 {
+        browser
+            .preview_turn(&wide, &browser_scope, &first_folder, id(41))
+            .await?;
+    }
 
     let owner = fixture_command()?.spawn()?;
     let mut editor = AgentParitySession::spawn(&f.control, true, |reader, server, options| {
@@ -431,7 +444,11 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
     let browser_preview = browser
         .preview_turn(&wide, &browser_scope, &first_folder, id(38))
         .await?;
-    let editor_preview = editor_preview(&mut editor, &scope, &first_folder, id(39))?;
+    let before_claim = browser
+        .preview_turn(&wide, &browser_scope, &first_folder, id(42))
+        .await?;
+    let editor_late = editor_preview(&mut editor, &scope, &first_folder, id(39))?;
+    let editor_early = editor_preview(&mut editor, &scope, &first_folder, id(43))?;
 
     let path = second_folder.join("policy.md");
     let original = std::fs::read(&path)?;
@@ -450,16 +467,40 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
         matches!(response, airk_core::service::ControlResponse::Registered { project } if !project.paused),
         "fixture index was not resumed"
     );
-    std::fs::write(&path, changed)?;
-    let published = super::management_evidence::publish_job(
-        &f,
-        2,
-        airk_core::service::JobKind::Index,
-        [83; 16],
-    )
-    .await;
+    assert_eq!(
+        editor.call(editor_claim(&editor_late, &scope, id(39), id(40)))?["status"],
+        "workbench_admission_held"
+    );
+    std::fs::write(claim_barrier.join("armed"), b"wait for the held claim")?;
+    let wait_and_publish = async {
+        let settled = async {
+            let mut observe = tokio::time::interval(Duration::from_millis(20));
+            while !claim_barrier.join("held").try_exists()? {
+                observe.tick().await;
+            }
+            Ok::<(), anyhow::Error>(())
+        };
+        tokio::time::timeout(Duration::from_secs(3), settled).await??;
+        std::fs::write(&path, changed)?;
+        super::management_evidence::publish_job(&f, 2, airk_core::service::JobKind::Index, [83; 16])
+            .await
+    };
+    let (confirmed, published) = tokio::join!(
+        browser.call(
+            "workbench.admission.claim",
+            json!({"conversation_id":id(38),"click_id":browser_preview["click_id"]})
+        ),
+        async {
+            let published = wait_and_publish.await;
+            std::fs::write(claim_barrier.join("continue"), b"publication observed")?;
+            published
+        },
+    );
     std::fs::write(&path, original)?;
     published?;
+    let (status, refused) = confirmed?;
+    assert!(status >= 400, "{refused}");
+    assert_eq!(refused["error"]["code"], "workbench_publication_changed");
 
     let after = workbench_session(&mut editor, "airk_list_files", &arguments)?;
     assert_eq!(after["selection"], before["selection"]);
@@ -487,7 +528,7 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
     let (status, refused) = browser
         .call(
             "workbench.admission.claim",
-            json!({"conversation_id":id(38),"click_id":click}),
+            json!({"conversation_id":id(42),"click_id":before_claim["click_id"]}),
         )
         .await?;
     assert!(status >= 400, "{refused}");
@@ -497,8 +538,14 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
     })).await?;
     assert_eq!(missing["error"]["code"], "workbench_turn_not_found");
 
-    let refused = editor.call(editor_claim(&editor_preview, &scope, id(39), id(40)))?;
-    assert_eq!(refused["code"], "workbench_publication_changed");
+    let early = editor.call(editor_claim(&editor_early, &scope, id(43), id(44)))?;
+    assert_eq!(early["code"], "workbench_publication_changed");
+    let late = editor.call(editor_send(
+        &editor_late["result"]["outcome"]["request"],
+        id(39),
+        id(40),
+    ))?;
+    assert_eq!(late["code"], "workbench_publication_changed");
     let unknown = editor.call(json!({"read":{"conversation_id":id(39),"click_id":id(40)}}))?;
     assert_eq!(unknown["code"], "workbench_turn_not_found");
     editor.call(json!({"close_owner":{}}))?;

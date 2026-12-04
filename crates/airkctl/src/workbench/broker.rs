@@ -104,7 +104,7 @@ pub(crate) struct Broker {
     epoch: Option<u64>,
     generation: u64,
     prepared: BTreeMap<Incarnation, Preview>,
-    held: BTreeMap<Key, Packet>,
+    held: BTreeMap<Key, Preview>,
     spent: BTreeSet<Key>,
     recording_refusal: Option<wire::Code>,
     #[cfg(all(test, windows))]
@@ -274,10 +274,18 @@ impl Broker {
                     self.revoke(conversation, deadline)?;
                     return Err(MISMATCH);
                 }
-                let binding = authority.publications(&request.captured_scope)?;
-                if binding.scope != request.captured_scope {
+                let Ok(binding) =
+                    authority
+                        .publications(&request.captured_scope)
+                        .and_then(|binding| {
+                            (binding.scope == request.captured_scope)
+                                .then_some(binding)
+                                .ok_or(PUBLICATION_CHANGED)
+                        })
+                else {
+                    self.revoke(conversation, Instant::now() + DEADLINE)?;
                     return Err(PUBLICATION_CHANGED);
-                }
+                };
                 request.preview_binding = Some(Box::new(binding.clone()));
                 let outcome = self.relay(Request::PrepareTurn(request), deadline)?;
                 if let Outcome::TurnPrepared { result, .. } = &outcome
@@ -330,7 +338,10 @@ impl Broker {
                     let packet = preview.packet;
                     let binding = preview.binding.clone();
                     self.prepared.remove(&conversation_id);
-                    let observed = authority.publications(&current_scope)?;
+                    let Ok(observed) = authority.publications(&current_scope) else {
+                        self.revoke(conversation_id, Instant::now() + DEADLINE)?;
+                        return Err(PUBLICATION_CHANGED);
+                    };
                     self.spent.insert(key);
                     let held = self.relay(
                         Request::WorkbenchAdmissionClaim(Box::new(
@@ -339,7 +350,7 @@ impl Broker {
                                 click_id,
                                 packet_id,
                                 current_scope: Box::new(observed.scope.clone()),
-                                preview_binding: Some(Box::new(binding)),
+                                preview_binding: Some(Box::new(binding.clone())),
                                 current_binding: Some(Box::new(observed)),
                             },
                         )),
@@ -353,7 +364,7 @@ impl Broker {
                             self.close();
                             return Err(LOST);
                         }
-                        self.held.insert(key, packet);
+                        self.held.insert(key, Preview { packet, binding });
                     }
                     Ok(held)
                 }
@@ -371,16 +382,28 @@ impl Broker {
                 let expected = self.held.remove(&key).ok_or(MISMATCH)?;
                 let packet: TurnRequest =
                     serde_json::from_str(request.packet.get()).map_err(|_| MISMATCH)?;
-                if Packet::from(&packet) != expected
+                if Packet::from(&packet) != expected.packet
                     || !authority
                         .scope
-                        .is_some_and(|grant| grant.identity == expected.scope)
+                        .is_some_and(|grant| grant.identity == expected.packet.scope)
                     || !current()
                 {
                     self.revoke(key.0, deadline)?;
                     return Err(MISMATCH);
                 }
-                self.relay(Request::Send(request), deadline)
+                if authority
+                    .publications(&expected.binding.scope)
+                    .and_then(|fresh| expected.binding.require_current(&fresh))
+                    .is_err()
+                {
+                    self.revoke(key.0, Instant::now() + DEADLINE)?;
+                    return Err(PUBLICATION_CHANGED);
+                }
+                if !current() {
+                    self.close();
+                    return Err(LOST);
+                }
+                self.relay(Request::Send(request), Instant::now() + DEADLINE)
             }
             Request::FeedbackSubmit(_) => Err("feedback_dispatch_unavailable"),
             Request::CloseOwner {} => {
