@@ -24,7 +24,7 @@ const SHARED_MANAGEMENT_INPUTS = [
     ...['browserPilot.ts', 'helpMarkdown.ts', 'helpRoute.ts', 'helpSchema.ts', 'helpSearch.ts', 'helpToolPresentation.ts', 'nativeHelp.ts',
         'management.ts', 'nativeMetadataCodec.ts', 'answerPresentation.ts', 'answerBudget.ts', 'nativeSessionLifetime.ts', 'navigation.ts', 'pilotContract.ts', 'pilotPresentation.ts', 'pilotProjection.ts', 'usagePresentation.ts',
         'evidenceCore.ts', 'review.ts', 'strategies.ts']
-        .map(file => `../ui/src/${file}`), '../ui/generated/help-manifest.json',
+        .map(file => `../ui/src/${file}`), '../ui/generated/help-manifest.json', '../ui/src/workbench/disposition.ts',
     // Answer /3 defaults: the Rust-emitted semantic cases, inlined field by field.
     '../../fixtures/split/arbiter/answer_loop_cases.json',
     // Shared Search reuses the existing pure UI budget/validation owner, never a host/session controller.

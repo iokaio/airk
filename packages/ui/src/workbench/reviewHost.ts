@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { ProjectDispositionOutcome, ProjectDispositionRequest, WindowScopeSelection } from '../../../contracts-gen/i3';
+import { caseReviewComponents } from './caseReview';
+import { browserId } from './composeDraft';
+import { editorialComponents } from './editorialReview';
+import { runReviewComponents } from './runReview';
+import { workbenchComponents } from './shell';
+
+type Child<N> = N | string | number | boolean | null | undefined | Child<N>[];
+type FieldEvent<K extends keyof HTMLElementTagNameMap> = Event & { currentTarget: HTMLElementTagNameMap[K] };
+type Attributes<K extends keyof HTMLElementTagNameMap> = Record<string, unknown> & {
+  onInput?(event: FieldEvent<K>): void;
+  onChange?(event: FieldEvent<K>): void;
+  onSubmit?(event: FieldEvent<K>): void;
+};
+type Setter<T> = (value: T | ((previous: T) => T)) => void;
+
+interface Hooks {
+  useState<T>(initial: T | (() => T)): [T, Setter<T>];
+  useState<T>(): [T | undefined, Setter<T | undefined>];
+  useRef<T>(initial: T): {current: T};
+  useRef<T>(): {current: T | undefined};
+  useLayoutEffect(effect: () => void | (() => void), dependencies: readonly unknown[]): void;
+}
+
+export type ReviewOperation = (project: string, request: ProjectDispositionRequest) => Promise<ProjectDispositionOutcome>;
+export type SaveAttempt = {current?: {content: string; id: string}};
+type SaveRequest = Extract<ProjectDispositionRequest['request'], {action: 'save'}>;
+
+export interface ReviewHost<N, Project extends {id: string}> {
+  h<K extends keyof HTMLElementTagNameMap>(tag: K, attributes: Attributes<K> | null, ...children: Child<N>[]): N;
+  fragment(...children: Child<N>[]): N;
+  component<P extends object>(view: (props: P) => N, props: P): N;
+  hooks: Hooks;
+  workbench: Pick<ReturnType<typeof workbenchComponents<N>>, 'Source'> & ReturnType<typeof caseReviewComponents<N>>
+    & ReturnType<typeof editorialComponents<N>> & ReturnType<typeof runReviewComponents<N>>;
+  composerIndexes(project: Project): readonly {id: string; name: string}[];
+  projectSelection(project: Project, indexes: string[]): WindowScopeSelection;
+  projectDisposition: ReviewOperation;
+  onSessionChange(clear: () => void): () => void;
+}
+
+export function reviewPresentation<N>(element: (tag: string, attrs: Record<string, unknown> | null, ...children: (N | string | null)[]) => N) {
+  return {
+    Source: workbenchComponents<N>(element).Source,
+    ...caseReviewComponents<N>(element),
+    ...editorialComponents<N>(element),
+    ...runReviewComponents<N>(element),
+  };
+}
+
+/** Retain the request identity only while the owning selection and exact save contents match. */
+export function saveProjectReview<N, Project extends {id: string}>(
+  host: ReviewHost<N, Project>, project: Project, index: string, request: SaveRequest, attempt: SaveAttempt,
+) {
+  const selection = host.projectSelection(project, host.composerIndexes(project).map(member => member.id));
+  const content = JSON.stringify([index, selection, request]);
+  if (attempt.current?.content !== content) attempt.current = {content, id: browserId()};
+  return host.projectDisposition(project.id, {selection, id: attempt.current.id, index_id: index, request});
+}

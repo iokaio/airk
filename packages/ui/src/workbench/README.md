@@ -21,6 +21,8 @@ The graphical shell, recursive project tree, cards and agent panel share the ren
 
 **Project dispositions** saves a recommendation, patch offer, hold decision or wording approval with its selected source locations. Choose the owning index, enter the reviewer and note, and keep the record ID from the receipt. Reopen the ID within its project to check citation availability. Select the individual note or citation to read its details. The console and editor use the same scoped record operation. A note may cite several indexes in its project. Portable v2 transfer handles one index per bundle. [Known issue](../../../../docs/Workbench-v2/known-issues.md)
 
+`editorialScreen.ts`, `dispositionScreen.ts`, `runEvidenceScreen.ts` and `caseScreen.ts` render the four role views through the host’s `h()` and hooks. The browser adapter lives in `packages/admin/src/reviewHost.ts`. `confirmedDisposition` checks that each native outcome belongs to the requested operation and record.
+
 From **Conflicts**, select **Compare remedies** to prepare a recommendation. From a Writer search, select **Review guide wording** to draft and compare a replacement sentence. In **Edit review**, enter the two alternatives, who owns the decision or what the evidence covers, the reviewer, and the governing passage from the current context. Choose the owning index before saving. These screens use the same project disposition operation as Records. A recommendation leaves approval with the decision owner. Accepting wording records an editorial note. The review and its source selection are local to the current project scope.
 
 The `roleSurface.ts` renderers accept host-supplied search controls, indexed result titles, selected roots and native turn controls. They supply the compact search field, result rows, agent boundaries, screen summary and composer markup. `conversationRoots` uses the canonical source paths to name the intended folder and classify each read root.
@@ -28,7 +30,7 @@ The `roleSurface.ts` renderers accept host-supplied search controls, indexed res
 The project tree projects host-supplied nodes into the shared shell. Hosts bind opaque node actions and lazy pages to the current scope and publication. Root badges use the same write-access projection as the conversation panel.
 
 
-The graphical run-review components present indexed logs, candidate files, worksheet observations and review dispositions. Positive sentinel matches describe the selected output passage. The Client reported badge requires a completed reply in the same project and working root with an explicit `Run log: <source-relative path> · SHA-256 <file hash>` reference. Other files retain their Indexed source label. The browser host owns draft selection and dispatches saves to the same native project disposition operation as the CLI and editor.
+The graphical run-review components present indexed logs, candidate files, worksheet observations and review dispositions. Positive sentinel matches describe the selected output passage. The Client reported badge requires a completed reply in the same project and working root with an explicit `Run log: <source-relative path> · SHA-256 <file hash>` reference. Other files retain their Indexed source label. The shared review screens retain draft selections and stable save IDs. The host supplies the active project, index membership and native disposition transport.
 
 
 In the QA role, choose **Review a witnessed case**. Open a run returned by

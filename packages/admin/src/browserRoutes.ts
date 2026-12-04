@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Browser bookmarks use only catalog and durable record identities.
 import { projectId } from './operations';
+import { recordId } from '../../ui/src/workbench/disposition';
 
 export const MANAGE_VIEWS = [
   'overview', 'index-library', 'activity', 'agents', 'agent-settings',
@@ -15,8 +16,7 @@ export type BrowserRoute =
 export const LOCAL_SCORING_ANCHOR = '#local-scoring';
 export const PICKER = '/admin/spaces/service/manage/index-library';
 export { projectId };
-export const recordId = (value: unknown): value is string =>
-  typeof value === 'string' && /^[0-9a-f]{32}$/.test(value) && value !== '0'.repeat(32);
+export { recordId };
 
 export function parseBrowserPath(path: string): BrowserRoute | undefined {
   const match = /^\/admin\/spaces\/(service|prj_[0-9a-f]{32})\/(manage|workbench)\/([a-z-]+)(?:\/([0-9a-f]{32}))?$/.exec(path);
