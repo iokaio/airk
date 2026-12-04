@@ -72,7 +72,9 @@ pub(super) fn retained(
             }
         });
         let mut readers = tokio::task::spawn_blocking(move || -> Result<()> {
-            let mut editor = Editor::open(&control)?;
+            let discovery: common::ctl::FixtureDiscovery =
+                Arc::new(|| airkctl::install::Discovery::NotFound);
+            let mut editor = Editor::open(&control, discovery.clone())?;
             let (status, editor_view) = editor.call(op, &input)?;
             ensure!(
                 status == 200 && editor_view == envelope,
@@ -101,7 +103,7 @@ pub(super) fn retained(
                     &envelope["result"]["document"],
                 ),
             };
-            let (code, rows) = cli(&control, &args, &input)?;
+            let (code, rows) = cli(&control, discovery, &args, &input)?;
             ensure!(
                 code == 0 && rows == [projection.clone()],
                 "operator CLI changed the retained {op} response"

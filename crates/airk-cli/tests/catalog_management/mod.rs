@@ -24,7 +24,7 @@ struct Editor {
 }
 
 impl Editor {
-    fn open(control: &Path) -> Result<Self> {
+    fn open(control: &Path, discovery: common::ctl::FixtureDiscovery) -> Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let stream = TcpStream::connect(listener.local_addr()?)?;
         stream.set_read_timeout(Some(Duration::from_secs(30)))?;
@@ -35,8 +35,13 @@ impl Editor {
             airkctl::cli::session::Options::new(env!("CARGO_PKG_VERSION"), "0".repeat(64));
         options.control_root = Some(control.to_owned());
         options.capabilities = vec!["admin-management/1".into()];
+        let command_discovery = discovery.clone();
+        let options = options.with_fixture_discovery(move || command_discovery());
         let worker = std::thread::spawn(move || {
-            airkctl::cli::session::serve_streams(reader, writer, options)
+            airkctl::install::with_fixture_discovery(
+                move || discovery(),
+                || airkctl::cli::session::serve_streams(reader, writer, options),
+            )
         });
         let mut editor = Self {
             stream,
@@ -87,50 +92,50 @@ impl Drop for Editor {
     }
 }
 
-fn cli(control: &Path, argv: &[&str], input: &Value) -> Result<(u8, Vec<Value>)> {
-    let bytes = serde_json::to_vec(input)?;
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    let mut io = airkctl::cli::Io {
-        read_attempt: None,
-        stdin: &mut bytes.as_slice(),
-        stdout: &mut out,
-        stderr: &mut err,
-        full_responses: false,
-        window: None,
-    };
-    let args = [
-        "airk",
-        "--output",
-        "json",
-        "--service-runtime-dir",
-        control.to_str().context("control path")?,
-    ]
-    .into_iter()
-    .chain(argv.iter().copied())
-    .map(std::ffi::OsString::from)
-    .collect();
-    let code = airkctl::cli::run(args, &mut io);
-    let records = serde_json::Deserializer::from_slice(&out)
+fn cli(
+    control: &Path,
+    discovery: common::ctl::FixtureDiscovery,
+    argv: &[&str],
+    input: &Value,
+) -> Result<(u8, Vec<Value>)> {
+    let output = common::ctl::Ctl::new()
+        .with_fixture_discovery(discovery)
+        .args(["--output", "json", "--service-runtime-dir"])
+        .arg(control)
+        .args(argv)
+        .input(serde_json::to_vec(input)?)
+        .output()?;
+    let code = u8::try_from(output.status.code().context("CLI exit code")?)?;
+    let records = serde_json::Deserializer::from_slice(&output.stdout)
         .into_iter::<Value>()
         .collect::<Result<Vec<_>, _>>()?;
     if code == 0 {
         ensure!(
-            err.is_empty(),
+            output.stderr.is_empty(),
             "CLI stderr: {}",
-            String::from_utf8_lossy(&err)
+            String::from_utf8_lossy(&output.stderr)
         );
     }
     Ok((code, records))
 }
 
 struct Catalog<'a> {
-    control: &'a Path,
+    service: &'a common::Service,
     port: u16,
     bearer: String,
     editor: Editor,
 }
 
 impl Catalog<'_> {
+    fn cli(&self, argv: &[&str], input: &Value) -> Result<(u8, Vec<Value>)> {
+        cli(
+            &self.service.control,
+            self.service.fixture_discovery(),
+            argv,
+            input,
+        )
+    }
+
     fn browser(&self, operation: &str, body: &Value) -> Result<(u16, Value)> {
         let host = format!("127.0.0.1:{}", self.port);
         let reply = exchange(
@@ -199,11 +204,7 @@ impl Catalog<'_> {
             &json!({"catalog_detail":{
             "entity":{"kind":"project","id":id},"expected_catalog_revision":null}}),
         )?;
-        let (code, rows) = cli(
-            self.control,
-            &["library", "show", "--set", id],
-            &Value::Null,
-        )?;
+        let (code, rows) = self.cli(&["library", "show", "--set", id], &Value::Null)?;
         ensure!(
             status == 200 && code == 0 && rows == [detail["result"].clone()],
             "set detail: {detail} {rows:?}"
@@ -224,7 +225,7 @@ impl Catalog<'_> {
                 result["page"]["items"].as_array().map(Vec::len) == Some(1),
                 "expected one index: {result}"
             );
-            let (code, rpc) = cli(self.control, &["service", "rpc", "--stdin"], &input)?;
+            let (code, rpc) = self.cli(&["service", "rpc", "--stdin"], &input)?;
             ensure!(
                 code == 0 && rpc == [result.clone()],
                 "service rpc page differs: {rpc:?}"
@@ -234,7 +235,7 @@ impl Catalog<'_> {
             if cursor != "null" {
                 argv.extend(["--after", &cursor]);
             }
-            let (code, rows) = cli(self.control, &argv, &Value::Null)?;
+            let (code, rows) = self.cli(&argv, &Value::Null)?;
             ensure!(
                 code == 0 && rows == [result.clone()],
                 "named library page differs: {rows:?}"
@@ -248,11 +249,7 @@ impl Catalog<'_> {
             !pages[0]["page"]["continuation"].is_null()
                 && pages[1]["page"]["continuation"].is_null()
         );
-        let (code, all) = cli(
-            self.control,
-            &["library", "list", "--limit", "1", "--all"],
-            &Value::Null,
-        )?;
+        let (code, all) = self.cli(&["library", "list", "--limit", "1", "--all"], &Value::Null)?;
         ensure!(code == 0 && all == pages, "all pages differ");
         let revision = pages[0]["page"]["revision"]
             .as_u64()
@@ -263,8 +260,7 @@ impl Catalog<'_> {
             status >= 400 && refused["ok"] == false,
             "stale catalog accepted: {refused}"
         );
-        let (code, rows) = cli(
-            self.control,
+        let (code, rows) = self.cli(
             &[
                 "library",
                 "list",
@@ -315,10 +311,10 @@ fn catalog_pages_and_project_settings_match_http_framed_editor_and_cli() -> Resu
         let (code, url, err) = admin_url(&service.control);
         ensure!(code == 0 && err.is_empty(), "fixture Admin URL: {err}");
         let mut catalog = Catalog {
-            control: &service.control,
+            service: &service,
             port: bookmark_port(&url),
             bearer: admin_bearer(&service)?,
-            editor: Editor::open(&service.control)?,
+            editor: Editor::open(&service.control, service.fixture_discovery())?,
         };
         catalog.catalog_pages()?;
         catalog.create_set_and_recover()?;
@@ -373,8 +369,7 @@ fn catalog_pages_and_project_settings_match_http_framed_editor_and_cli() -> Resu
             }
             let (status, envelope) = catalog.both("usage.document", &input)?;
             ensure!(status == 200, "settings {view}: {envelope}");
-            let (code, named) = cli(
-                &service.control,
+            let (code, named) = catalog.cli(
                 &["--service-project", &binding, "settings", view],
                 &Value::Null,
             )?;
@@ -412,6 +407,7 @@ fn catalog_exports_after_reload_and_source_movement() -> Result<()> {
             let name = format!("Export {} {n:02}", if n % 5 == 0 { "keep" } else { "set" });
             let (code, rows) = self::cli(
                 &service.control,
+                service.fixture_discovery(),
                 &["library", "set-create", "--name", &name, "--yes"],
                 &Value::Null,
             )?;
@@ -423,10 +419,10 @@ fn catalog_exports_after_reload_and_source_movement() -> Result<()> {
         let (code, url, err) = admin_url(&service.control);
         ensure!(code == 0 && err.is_empty(), "fixture Admin URL: {err}");
         let mut catalog = Catalog {
-            control: &service.control,
+            service: &service,
             port: bookmark_port(&url),
             bearer: admin_bearer(&service)?,
-            editor: Editor::open(&service.control)?,
+            editor: Editor::open(&service.control, service.fixture_discovery())?,
         };
         service.settle_reviewed_index(
             source.path(),
@@ -494,10 +490,10 @@ fn split_review_and_original_recovery_receipt() -> Result<()> {
         let (code, url, err) = admin_url(&service.control);
         ensure!(code == 0 && err.is_empty(), "fixture Admin URL: {err}");
         let mut catalog = Catalog {
-            control: &service.control,
+            service: &service,
             port: bookmark_port(&url),
             bearer: admin_bearer(&service)?,
-            editor: Editor::open(&service.control)?,
+            editor: Editor::open(&service.control, service.fixture_discovery())?,
         };
         actions::wait_for_jobs(&service)?;
         catalog.split_and_recover(

@@ -29,8 +29,12 @@ pub(super) struct ReviewedService {
     /// reads it whole. Reads name them through window selections or open reads.
     pub scope: ReviewedScope,
     pub namespace: airk_core::identity::Incarnation,
+    #[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
     runtime_digest: airk_core::identity::Sha256Digest,
+    #[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
     stopped: Mutex<bool>,
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    i4: Mutex<super::i4_fixture::I4Service>,
 }
 
 /// The catalog identities a reviewed fixture created for one setup receipt.
@@ -703,12 +707,11 @@ fn installed_paths(
     Ok((control, selected))
 }
 
-pub(super) fn start(
+fn prepare_reviewed_roots(
     root: &Path,
     data: &Path,
-    label: &str,
     owner: &Path,
-) -> Result<ReviewedService> {
+) -> Result<(PathBuf, PathBuf, PathBuf)> {
     let root = root.canonicalize()?;
     let owner = owner.canonicalize()?;
     git_configuration(&owner)?;
@@ -729,6 +732,100 @@ pub(super) fn start(
             && !owner.starts_with(&data),
         "fixture data overlaps source or owner"
     );
+    Ok((root, data, owner))
+}
+
+fn setup_reviewed_project(
+    control: &Path,
+    owner: &Path,
+    root: &Path,
+    data: &Path,
+    label: &str,
+) -> Result<(
+    ProjectRegistration,
+    airk_core::identity::Incarnation,
+    ReviewedScope,
+)> {
+    let mut rpc = Rpc::new(control, owner)?;
+    let descriptor = rpc.call(json!({"catalog_host_context":{"key":format!("{}{}",nonce()?,nonce()?),"expected_catalog_revision":null}}))?;
+    let ControlResponse::CatalogHostContext { descriptor, .. } =
+        serde_json::from_value(descriptor)?
+    else {
+        bail!("reviewed fixture catalog is unavailable");
+    };
+    let key = rpc.key()?;
+    let draft = rpc.call(json!({"catalog_index_setup_draft":{"selection":{"key":key,"expected_catalog_revision":descriptor.catalog_revision,"name":"Owned native fixture Index","primary_root":root,"data_root":data,"collection":label,"additional_roots":[],"setup_watch":false}}}))?;
+    let setup = setup_once(&mut rpc, draft["draft"].clone())?;
+    let project = setup.request.registration.clone();
+    let expected = airk_kernel::service_projects::registration(root, data, label)?;
+    ensure!(project == expected, "native setup changed fixture roots");
+    fs::write(
+        owner.join("reviewed-setup.json"),
+        serde_json::to_vec(&setup)?,
+    )?;
+    let namespace = setup.request.key.namespace;
+    let scope = selection(&mut rpc, &project, Some(setup))?;
+    Ok((project, namespace, scope))
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub(super) fn start(
+    root: &Path,
+    data: &Path,
+    label: &str,
+    owner: &Path,
+) -> Result<ReviewedService> {
+    let (root, data, owner) = prepare_reviewed_roots(root, data, owner)?;
+    let client =
+        super::i4_fixture::isolated_client(std::env::var_os("AIRK_ISOLATED_FIXTURE_CLIENT"))?;
+    let mut fixture = super::i4_fixture::I4Fixture::prepare(&owner, &client)?;
+    fixture.set_reviewed_owner(&owner);
+    airkctl::install::with_fixture_discovery(fixture.discovery(), || {
+        ensure!(
+            airkctl::install::pointer_path().is_err()
+                && matches!(
+                    airkctl::install::discover(),
+                    airkctl::install::Discovery::Verified(_)
+                ),
+            "reviewed installation failed its private I4 pointer and record proof"
+        );
+        Ok(())
+    })?;
+    let install = fixture
+        .airk
+        .parent()
+        .context("missing fixture program root")?
+        .to_owned();
+    let control = fixture.control.clone();
+    let executable = fixture.airk.clone();
+    // The foreground I4 role does not run the installer's first-start Genesis.
+    // Seed only the empty catalog; the running owner creates the Index below.
+    drop(airk_host::catalog_test_fixture::authority_one(
+        &control,
+        airk_kernel::service_broker::new_instance_id()?,
+    )?);
+    let i4 = fixture.start()?;
+    let (project, namespace, scope) =
+        setup_reviewed_project(&control, &owner, &root, &data, label)?;
+    Ok(ReviewedService {
+        install,
+        control,
+        executable,
+        project,
+        scope,
+        namespace,
+        i4: Mutex::new(i4),
+    })
+}
+
+#[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
+pub(super) fn start(
+    root: &Path,
+    data: &Path,
+    label: &str,
+    owner: &Path,
+) -> Result<ReviewedService> {
+    let (root, data, owner) = prepare_reviewed_roots(root, data, owner)?;
     let (payload, digest) = payload(&owner)?;
     let executable = payload.join(airk_cli::install_files::main_name());
     let install = owner.join("install");
@@ -774,20 +871,8 @@ pub(super) fn start(
         let (control, executable) = installed_paths(&executable, &install, &state, &owner)?;
         #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
         assert_private_pointer(&owner, &control)?;
-        let mut rpc = Rpc::new(&control, &owner)?;
-        let descriptor = rpc.call(json!({"catalog_host_context":{"key":format!("{}{}",nonce()?,nonce()?),"expected_catalog_revision":null}}))?;
-        let key = rpc.key()?;
-        let draft = rpc.call(json!({"catalog_index_setup_draft":{"selection":{"key":key,"expected_catalog_revision":descriptor["descriptor"]["catalog_revision"],"name":"Owned native fixture Index","primary_root":root,"data_root":data,"collection":label,"additional_roots":[],"setup_watch":false}}}))?;
-        let setup = setup_once(&mut rpc, draft["draft"].clone())?;
-        let project = setup.request.registration.clone();
-        let expected = airk_kernel::service_projects::registration(&root, &data, label)?;
-        ensure!(project == expected, "native setup changed fixture roots");
-        fs::write(
-            owner.join("reviewed-setup.json"),
-            serde_json::to_vec(&setup)?,
-        )?;
-        let namespace = setup.request.key.namespace;
-        let scope = selection(&mut rpc, &project, Some(setup))?;
+        let (project, namespace, scope) =
+            setup_reviewed_project(&control, &owner, &root, &data, label)?;
         Ok(ReviewedService {
             install: install.clone(),
             control,
@@ -1457,6 +1542,22 @@ pub(super) fn reviewed_scope(
     selection(&mut Rpc::new(&control, owner)?, registration, Some(setup))
 }
 
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub(super) fn fixture_discovery(service: &ReviewedService) -> super::ctl::FixtureDiscovery {
+    let fixture = service.i4.lock().expect("reviewed I4 owner");
+    std::sync::Arc::new(fixture.installation().discovery())
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub(super) fn shutdown(service: &ReviewedService) -> Result<()> {
+    service
+        .i4
+        .lock()
+        .map_err(|_| anyhow::anyhow!("fixture lifecycle lock poisoned"))?
+        .stop_retaining_installation()
+}
+
+#[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
 pub(super) fn shutdown(service: &ReviewedService) -> Result<()> {
     let mut stopped = service
         .stopped
@@ -1562,6 +1663,7 @@ pub(super) fn shutdown_installed_fixture(install: &Path, owner: &Path) -> Result
     Ok(())
 }
 
+#[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
 fn verify_stopped(service: &ReviewedService) -> Result<()> {
     let owner = service.install.parent().context("missing fixture owner")?;
     let observed = cli(
@@ -1586,6 +1688,33 @@ fn verify_stopped(service: &ReviewedService) -> Result<()> {
     Ok(())
 }
 
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub(super) fn with_stopped_owner<T>(
+    service: &ReviewedService,
+    callback: impl FnOnce(&ProjectRegistration) -> Result<T>,
+) -> Result<T> {
+    let mut i4 = service
+        .i4
+        .lock()
+        .map_err(|_| anyhow::anyhow!("fixture lifecycle lock poisoned"))?;
+    i4.stop_retaining_installation()?;
+    let lease = airk_store::service::ServiceLease::acquire(&service.control)?;
+    let outcome = callback(&service.project);
+    drop(lease);
+    i4.restart_retained_installation()?;
+    let ControlResponse::Health { observation } = i4.request(ControlMethod::Health)? else {
+        bail!("fixture restart health missing");
+    };
+    ensure!(
+        observation
+            .catalog_clock
+            .is_some_and(|clock| clock.namespace == service.namespace),
+        "fixture restart changed its catalog namespace"
+    );
+    outcome
+}
+
+#[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
 pub(super) fn with_stopped_owner<T>(
     service: &ReviewedService,
     callback: impl FnOnce(&ProjectRegistration) -> Result<T>,

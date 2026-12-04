@@ -13,12 +13,15 @@ CLI fixture-discovery adapter for commands that require installation identity.
 foreground process and its job exited, checks the service lease, and removes
 the fixture. A failed spawn cleans up the unstarted fixture. An incomplete
 run after spawn drains the owned job and retains the fixture for diagnosis.
-The test records use synthetic signing facts and local executable hashes. The
-fixture launches only the foreground service. On Windows, shared foreground
-HTTP tests require an explicit `AIRK_ISOLATED_FIXTURE_CLIENT`. Reviewed
-standalone HTTP fixtures select the owner-private pointer folder under the
-test temporary directory and verify the child's selected path before serving
-requests.
+The Windows reviewed-service fixture uses the same I4 record and foreground
+owner. It requires an absolute `AIRK_ISOLATED_FIXTURE_CLIENT` and verifies the
+private pointer, record and control directory. It initializes an empty catalog
+before foreground start and creates the Index through the running owner. Its
+Admin CLI and I2 consumers install fixture discovery before dispatch, including
+catalog management and its isolated retained-sample pipe. When a
+test needs offline access, the owner stops the exact instance and verifies its
+job and lease before the callback. Restart uses the same private installation.
+The outer reviewed fixture retains the roots until cleanup can prove shutdown.
 
 ```powershell
 cargo nextest run --profile ci -p airk-cli --locked --timings --test i4_fixture --features test-i4-fixture

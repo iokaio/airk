@@ -47,6 +47,7 @@ pub(crate) struct I4Fixture {
     pub airk: PathBuf,
     pub airkctl: PathBuf,
     image_hash: Sha256Digest,
+    reviewed_owner: Option<PathBuf>,
 }
 
 impl I4Fixture {
@@ -203,7 +204,12 @@ impl I4Fixture {
             airk,
             airkctl: paired,
             image_hash,
+            reviewed_owner: None,
         })
+    }
+
+    pub(super) fn set_reviewed_owner(&mut self, owner: &Path) {
+        self.reviewed_owner = Some(owner.to_owned());
     }
 
     pub(super) fn retain_under_parent(mut self) -> (PathBuf, PathBuf, PathBuf) {
@@ -260,6 +266,28 @@ impl I4Fixture {
             .retain(|key, _| !key.eq_ignore_ascii_case("TMP") && !key.eq_ignore_ascii_case("TEMP"));
         environment.insert("TMP".into(), scratch.clone());
         environment.insert("TEMP".into(), scratch);
+        if let Some(owner) = &self.reviewed_owner {
+            let mut command = std::process::Command::new(&self.airk);
+            super::reviewed::git_environment(&mut command, owner);
+            command
+                .env_remove("AIRK_USAGE_MODE")
+                .env("AIRK_MCP_RESPONSE_MODE", "full");
+            for (key, value) in command.get_envs() {
+                let key = key
+                    .to_str()
+                    .context("reviewed fixture environment key is not UTF-8")?;
+                environment.retain(|name, _| !name.eq_ignore_ascii_case(key));
+                if let Some(value) = value {
+                    environment.insert(
+                        key.into(),
+                        value
+                            .to_str()
+                            .context("reviewed fixture environment value is not UTF-8")?
+                            .into(),
+                    );
+                }
+            }
+        }
         let arguments = [
             "__airk_role",
             "service-foreground",
@@ -294,6 +322,7 @@ impl I4Fixture {
             child,
             job,
             instance: None,
+            stopped: false,
         };
         service
             .wait_ready()
@@ -307,6 +336,7 @@ pub(crate) struct I4Service {
     child: AtomicJobChild,
     job: ChildJob,
     instance: Option<Incarnation>,
+    stopped: bool,
 }
 
 impl I4Service {
@@ -381,7 +411,13 @@ impl I4Service {
         })
     }
 
-    pub fn shutdown(mut self) -> Result<()> {
+    pub(super) fn stop_retaining_installation(&mut self) -> Result<()> {
+        if self.stopped {
+            drop(airk_store::service::ServiceLease::acquire(
+                &self.installation().control,
+            )?);
+            return Ok(());
+        }
         ensure!(
             matches!(
                 self.request(ControlMethod::Shutdown)?,
@@ -409,6 +445,25 @@ impl I4Service {
         drop(airk_store::service::ServiceLease::acquire(
             &self.installation().control,
         )?);
+        self.stopped = true;
+        self.instance = None;
+        Ok(())
+    }
+
+    pub(super) fn restart_retained_installation(&mut self) -> Result<()> {
+        ensure!(
+            self.stopped,
+            "fixture restart requires its exact stopped owner"
+        );
+        let (job, child) = self.installation().spawn()?;
+        self.job = job;
+        self.child = child;
+        self.stopped = false;
+        self.wait_ready()
+    }
+
+    pub fn shutdown(mut self) -> Result<()> {
+        self.stop_retaining_installation()?;
         let mut fixture = self
             .fixture
             .take()
@@ -436,6 +491,7 @@ fn isolated_i4_spawn_failure_cleans_up_unstarted_fixture() -> Result<()> {
         airk: root.join("missing-airk.exe"),
         airkctl: root.join("airk.exe"),
         image_hash: Sha256Digest::from_bytes([0; 32]),
+        reviewed_owner: None,
         root: root.clone(),
     };
     fs::write(&fixture.airkctl, b"disposable companion")?;
@@ -447,7 +503,9 @@ fn isolated_i4_spawn_failure_cleans_up_unstarted_fixture() -> Result<()> {
 
 impl Drop for I4Service {
     fn drop(&mut self) {
-        if let Some(fixture) = &self.fixture {
+        if !self.stopped
+            && let Some(fixture) = &self.fixture
+        {
             // Incomplete runs retain their fixture. Explicit shutdown owns removal
             // after verifying the instance, job exit and released service lease.
             let drain = self.job.terminate_and_wait(Duration::from_secs(10));

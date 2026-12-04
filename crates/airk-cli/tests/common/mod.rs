@@ -441,7 +441,7 @@ impl Service {
         }))
     }
 
-    /// Fresh canonical catalog fixture, approved only by its exact local digest.
+    /// Fresh catalog fixture backed by an owner-private installation.
     /// Existing indexed data must use an explicit retained-state test journey.
     pub fn reviewed(root: &Path, data: &Path, collection: &str) -> Arc<Self> {
         let mut owner = tempfile::tempdir().unwrap();
@@ -474,6 +474,14 @@ impl Service {
         fixtures.insert(service.scope(), Arc::downgrade(&service));
         service
     }
+    pub fn fixture_discovery(&self) -> ctl::FixtureDiscovery {
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        if let Some(managed) = &self.reviewed {
+            return reviewed::fixture_discovery(managed);
+        }
+        Arc::new(|| airkctl::install::Discovery::NotFound)
+    }
+
     pub fn shutdown_reviewed(&self) -> anyhow::Result<()> {
         if let Some(instance) = self.private_study_instance {
             let response = block_on(airk_cli::service_runtime::request_for_instance(
@@ -590,7 +598,7 @@ impl Service {
             .as_ref()
             .expect("installed command requires reviewed fixture");
         let mut command = Command::new(&managed.executable);
-        reviewed::git_environment(&mut command, managed.install.parent().unwrap());
+        reviewed::git_environment(&mut command, self.owner.path());
         #[cfg(windows)]
         {
             reviewed::configure_runtime_fixture(&mut command, self.owner.path())
@@ -600,10 +608,12 @@ impl Service {
         }
         // U93: the pre-split operations this builder still drives sit behind
         // the interim selector, which precedes their global arguments.
+        command.args(["__airk_role", "setup-interim"]);
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        command.arg("--service-runtime-dir").arg(&managed.control);
+        #[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
+        command.arg("--service-install-dir").arg(&managed.install);
         command
-            .args(["__airk_role", "setup-interim"])
-            .arg("--service-install-dir")
-            .arg(&managed.install)
             .arg("--root")
             .arg(root)
             .arg("--data-dir")
@@ -1505,6 +1515,7 @@ pub fn command(root: &Path, data: &Path, collection: &str) -> ctl::Ctl {
     let mut command = ctl::Ctl::new();
     if let Some(service) = &service {
         command
+            .with_fixture_discovery(service.fixture_discovery())
             .arg("--root")
             .arg(&service.project.root)
             .arg("--data-dir")

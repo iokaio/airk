@@ -267,25 +267,16 @@ fn admin_url(control: &Path) -> (u8, String, String) {
 }
 
 fn management_cli(control: &Path, arguments: &[&str]) -> (u8, String, String) {
-    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-    let mut io = airkctl::cli::Io {
-        read_attempt: None,
-        stdin: &mut std::io::empty(),
-        stdout: &mut stdout,
-        stderr: &mut stderr,
-        full_responses: false,
-        window: None,
-    };
-    let arguments = ["airk", "--service-runtime-dir", control.to_str().unwrap()]
-        .into_iter()
-        .chain(arguments.iter().copied())
-        .map(std::ffi::OsString::from)
-        .collect();
-    let code = airkctl::cli::run(arguments, &mut io);
+    let output = common::ctl::Ctl::new()
+        .arg("--service-runtime-dir")
+        .arg(control)
+        .args(arguments)
+        .output()
+        .expect("owned Admin CLI invocation");
     (
-        code,
-        String::from_utf8(stdout).unwrap(),
-        String::from_utf8(stderr).unwrap(),
+        u8::try_from(output.status.code().expect("CLI exit code")).unwrap(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
     )
 }
 
@@ -338,8 +329,15 @@ fn management_usage_preserves_reports_and_refusals_over_http_i2_and_cli() -> Res
         airkctl::cli::session::Options::new(env!("CARGO_PKG_VERSION"), "0".repeat(64));
     options.control_root = Some(service.control.clone());
     options.capabilities = vec!["admin-management/1".into()];
-    let session =
-        std::thread::spawn(move || airkctl::cli::session::serve_streams(reader, writer, options));
+    let discovery = service.fixture_discovery();
+    let command_discovery = discovery.clone();
+    let options = options.with_fixture_discovery(move || command_discovery());
+    let session = std::thread::spawn(move || {
+        airkctl::install::with_fixture_discovery(
+            move || discovery(),
+            || airkctl::cli::session::serve_streams(reader, writer, options),
+        )
+    });
 
     let result = (|| -> Result<()> {
         let mut next = 1;
@@ -473,10 +471,10 @@ fn admin_bearer_from(control: &Path, response: ControlResponse) -> Result<String
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 #[test]
 fn management_agent_settings_preserve_full_reads_and_owner_revision() -> Result<()> {
-    let airkctl = std::env::var_os("AIRK_TEST_I4_AIRKCTL")
-        .context("set AIRK_TEST_I4_AIRKCTL to the locally built companion")?;
+    let airkctl =
+        common::i4_fixture::isolated_client(std::env::var_os("AIRK_ISOLATED_FIXTURE_CLIENT"))?;
     let parent = std::env::temp_dir().canonicalize()?;
-    let fixture = common::i4_fixture::I4Fixture::prepare(&parent, Path::new(&airkctl))?;
+    let fixture = common::i4_fixture::I4Fixture::prepare(&parent, &airkctl)?;
     let trail = seed_management_trail(&fixture)?;
     let service = fixture.start()?;
     compare_agent_management_transports(&service.installation().control, &trail, |method| {

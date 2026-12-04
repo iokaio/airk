@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{Catalog, cli, common};
+use super::{Catalog, common};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -125,7 +125,7 @@ impl Catalog<'_> {
     fn compare_read(&mut self, op: &str, input: Value) -> Result<Value> {
         let (status, envelope) = self.both(op, &input)?;
         ensure!(status == 200, "{op} refused: {envelope}");
-        let (code, rpc) = cli(self.control, &["service", "rpc", "--stdin"], &input)?;
+        let (code, rpc) = self.cli(&["service", "rpc", "--stdin"], &input)?;
         ensure!(
             code == 0 && rpc.len() == 1,
             "expected one native CLI response for {op}"
@@ -161,7 +161,7 @@ impl Catalog<'_> {
                 args.extend(["--after", cursor]);
             }
             let (status, envelope) = self.both("files.browse", &input)?;
-            let (code, named) = cli(self.control, &args, &Value::Null)?;
+            let (code, named) = self.cli(&args, &Value::Null)?;
             ensure!(
                 status == 200 && code == 0 && named == [envelope["result"].clone()],
                 "folder CLI and Admin listings differ"
@@ -184,7 +184,7 @@ impl Catalog<'_> {
         let (status, envelope) = self.both("models.catalog", &json!({"model_catalog":{}}))?;
         ensure!(status == 200);
         let model = &envelope["result"];
-        let (code, named) = cli(self.control, &["model-catalog"], &Value::Null)?;
+        let (code, named) = self.cli(&["model-catalog"], &Value::Null)?;
         ensure!(
             code == 0 && named == [model["document"].clone()],
             "model catalog CLI differs"
@@ -218,11 +218,7 @@ impl Catalog<'_> {
             if current["stage"] == "ready" {
                 let id = current["index_id"].as_str().context("created index id")?;
                 let result = self.compare_read("catalog.detail",json!({"catalog_detail":{"entity":{"kind":"index","id":id},"expected_catalog_revision":null}}))?;
-                let (code, show) = cli(
-                    self.control,
-                    &["library", "show", "--index", id],
-                    &Value::Null,
-                )?;
+                let (code, show) = self.cli(&["library", "show", "--index", id], &Value::Null)?;
                 ensure!(
                     code == 0
                         && show == [result]
@@ -412,8 +408,7 @@ impl Catalog<'_> {
         // Prevent a scheduled folder watch from starting background indexing
         // between the source review and apply. The manual source jobs still run.
         let binding = service.project.binding.to_string();
-        let (code, watch) = cli(
-            self.control,
+        let (code, watch) = self.cli(
             &["--service-project", &binding, "watch", "off"],
             &Value::Null,
         )?;
