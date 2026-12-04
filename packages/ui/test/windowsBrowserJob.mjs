@@ -1,15 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 const launcher = fileURLToPath(new URL('./windowsBrowserJob.ps1', import.meta.url));
 
-export function launchWindowsBrowserJob(executable, args, observation) {
+const processPath = join(process.env.SystemRoot ?? '', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+const launchArgs = ['-NoProfile', '-NonInteractive', '-File', launcher];
+
+// Query the kernel by the recorded job name, even when its Node worker exited.
+export async function verifyEmptyWindowsJobs(ids, {waitForDrain = false} = {}) {
+  if (!ids.length) return;
+  const args = [...launchArgs, '-Inspect', ids.join(',')];
+  if (waitForDrain) args.push('-WaitForDrain');
+  await promisify(execFile)(processPath, args,
+    { windowsHide: true, timeout: 12000 });
+}
+
+export function launchWindowsBrowserJob(executable, args, observation, profile) {
   const payload = Buffer.from(JSON.stringify([resolve(executable), ...args])).toString('base64');
-  const processPath = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const browser = spawn(processPath, ['-NoProfile', '-NonInteractive', '-File', launcher, payload],
+  const profileArgs = profile ? ['-Id', profile.id, '-Marker', profile.marker] : [];
+  const browser = spawn(processPath, [...launchArgs, '-EncodedArguments', payload, ...profileArgs],
     { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   const messages = createInterface({ input: browser.stdout });
   let empty = false;

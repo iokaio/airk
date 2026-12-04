@@ -1,7 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-param([Parameter(Mandatory = $true)][string]$EncodedArguments)
+[CmdletBinding(DefaultParameterSetName='Launch')]
+param(
+    [Parameter(Mandatory,ParameterSetName='Launch')][string]$EncodedArguments,
+    [Parameter(ParameterSetName='Launch')][guid]$Id,
+    [Parameter(ParameterSetName='Launch')][string]$Marker,
+    [Parameter(Mandatory,ParameterSetName='Inspect')][string]$Inspect,
+    [Parameter(ParameterSetName='Inspect')][switch]$WaitForDrain
+)
 $ErrorActionPreference = 'Stop'
-$arguments = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($EncodedArguments)))
 Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
@@ -66,8 +72,12 @@ public static class BrowserProfileJob
         public uint ProcessId, ThreadId;
     }
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern IntPtr CreateJobObjectW(IntPtr attributes, string name);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern IntPtr OpenJobObjectW(uint access, bool inherit, string name);
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr CreateJobObjectW(IntPtr attributes, IntPtr name);
+    private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr CreateIoCompletionPort(IntPtr file, IntPtr port, IntPtr key, uint threads);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -169,13 +179,43 @@ public static class BrowserProfileJob
         }
     }
 
-    public static void Run(string[] arguments)
+    private static string JobName(Guid id)
     {
-        var job = CreateJobObjectW(IntPtr.Zero, IntPtr.Zero);
+        return @"Local\AIRK-DOM-test-" + id.ToString("D");
+    }
+
+    public static void VerifyEmpty(Guid id, bool wait)
+    {
+        const uint queryAndSynchronize = 0x0004 | 0x00100000;
+        var job = OpenJobObjectW(queryAndSynchronize, false, JobName(id));
+        if (job == IntPtr.Zero)
+        {
+            var error = Marshal.GetLastWin32Error();
+            if (error == 2) return; // Job object no longer exists.
+            throw new Win32Exception(error);
+        }
+        try
+        {
+            if (ActiveCount(job) != 0)
+            {
+                if (!wait) throw new InvalidOperationException("Browser job still active");
+                // A crashed owner's kill-on-close may still be completing.
+                Check(WaitForSingleObject(job, 10000) != 0xffffffff);
+                if (ActiveCount(job) != 0) throw new TimeoutException("Browser job still active");
+            }
+        }
+        finally { CloseHandle(job); }
+    }
+
+    public static void Run(string[] arguments, Guid id)
+    {
+        var job = CreateJobObjectW(IntPtr.Zero, id == Guid.Empty ? null : JobName(id));
+        var existing = Marshal.GetLastWin32Error() == 183;
         Check(job != IntPtr.Zero);
         var port = IntPtr.Zero;
         try
         {
+            if (existing) throw new InvalidOperationException("Browser job already exists");
             var limits = new JobLimits { Basic = new BasicLimits { Flags = KillOnJobClose } };
             Check(SetInformationJobObject(job, ExtendedLimits, ref limits, Marshal.SizeOf(typeof(JobLimits))));
             port = CreateIoCompletionPort(new IntPtr(-1), IntPtr.Zero, IntPtr.Zero, 1);
@@ -187,7 +227,11 @@ public static class BrowserProfileJob
             // its descendants outside the job. Breakaway is disabled.
             Console.WriteLine("started " + StartInJob(job, arguments));
             var request = Console.ReadLine();
-            if (request == "terminate") Check(TerminateJobObject(job, 1));
+            if (request == "terminate" || request == null)
+            {
+                Console.WriteLine("active " + ActiveCount(job));
+                Check(TerminateJobObject(job, 1));
+            }
             else if (request != "drain") throw new InvalidOperationException("No browser shutdown request");
             WaitUntilEmpty(job, port);
         }
@@ -199,4 +243,19 @@ public static class BrowserProfileJob
     }
 }
 '@
-[BrowserProfileJob]::Run([string[]]$arguments)
+if ($PSCmdlet.ParameterSetName -eq 'Inspect') {
+    foreach ($value in $Inspect.Split(',')) { [BrowserProfileJob]::VerifyEmpty([guid]::ParseExact($value, 'D'), $WaitForDrain.IsPresent) }
+    return
+}
+$arguments = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($EncodedArguments)))
+if (!$Marker) { [BrowserProfileJob]::Run([string[]]$arguments, [guid]::Empty); return }
+# A stale sweep first renames this marker. A late launcher cannot open it, and
+# a running launcher's handle excludes rename until its entire job has closed.
+$lease = [IO.File]::Open($Marker, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+try {
+    # Edge can leave component archives in TEMP when its helpers are stopped.
+    # Keep their scratch files under the same lease and removal boundary.
+    $env:TEMP = [IO.Path]::Combine([IO.Path]::GetDirectoryName($Marker), ('airk-shared-ui-dom-' + $Id.ToString('D')))
+    $env:TMP = $env:TEMP
+    [BrowserProfileJob]::Run([string[]]$arguments, $Id)
+} finally { $lease.Dispose() }

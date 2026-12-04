@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0
+// Windows qualification entry point; separate from *.test.mjs to avoid recursion.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, readdir, realpath, rmdir, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { browserAvailable, browserPath } from './browserHarness.mjs';
+import { verifyEmptyWindowsJobs } from './windowsBrowserJob.mjs';
+
+assert.equal(process.platform, 'win32', 'Windows Edge is required');
+assert.ok(browserAvailable && /(?:^|[\\/])msedge\.exe$/i.test(browserPath), 'Install or select Microsoft Edge');
+const repo = fileURLToPath(new URL('../../../', import.meta.url));
+const root = await mkdtemp(join(await realpath(tmpdir()), 'airk-dom-two-runs-'));
+const env = { ...process.env, TMP: root, TEMP: root, AIRK_DOM_JOB_AUDIT: '1' };
+const audit = join(root, 'airk-dom-jobs.jsonl');
+for (let pass = 1; pass <= 2; pass++) {
+  const suites = [
+    ['Admin', repo, ['packages/admin/test/*.test.mjs']],
+    ['shared UI', repo, ['packages/ui/test/*.test.mjs']],
+    ['editor', join(repo, 'packages/vscode'), ['out/test/*.test.js', 'src/test/*.test.mjs']],
+  ];
+  for (const [label, cwd, tests] of suites) {
+    console.log(`Pass ${pass} ${label}`);
+    const child = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...tests],
+      { cwd, env, stdio: 'inherit' });
+    if (child.error) throw child.error;
+    assert.equal(child.status, 0, `${label} worker failed (${child.signal ?? child.status})`);
+  }
+  const ids = (await readFile(audit, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+  assert.ok(ids.length > 0, 'No browser jobs observed');
+  assert.equal(new Set(ids).size, ids.length);
+  await verifyEmptyWindowsJobs(ids);
+  const profiles = (await readdir(root)).filter(name => name.startsWith('airk-shared-ui-dom-'));
+  assert.deepEqual(profiles, [], 'A browser profile or its ownership marker survived teardown');
+  console.log(`Pass ${pass}: ${ids.length} browser jobs checked, zero active members and zero profiles.`);
+  await unlink(audit);
+}
+// Some unrelated suites retain diagnostic fixtures in TMP. Never delete their outputs.
+if (!(await readdir(root)).length) await rmdir(root);

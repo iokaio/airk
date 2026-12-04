@@ -66,3 +66,35 @@ test('the Windows browser job drains a profile user that outlives its launcher',
       }
     }
   });
+test('terminating the Windows browser job closes an uncooperative descendant',
+  { skip: process.platform !== 'win32', timeout: 20000 }, async () => {
+    const server = createServer();
+    server.listen(0, '127.0.0.1');
+    const deadline = AbortSignal.timeout(15000);
+    let job, drain, holder;
+    try {
+      await once(server, 'listening', { signal: deadline });
+      const connected = once(server, 'connection', { signal: deadline });
+      // A detached helper owns its connection indefinitely, including after
+      // the launcher exits. No voluntary-release message is sent to it.
+      const helper = "require('node:net').connect(+process.argv[1], '127.0.0.1').resume()";
+      const launcher = "require('node:child_process').spawn(process.execPath, ['-e', ...process.argv.slice(1)], " +
+        "{detached:true, windowsHide:true, stdio:'ignore'}).unref()";
+      const observation = {};
+      job = launchWindowsBrowserJob(process.execPath, ['-e', launcher, helper, String(server.address().port)], observation);
+      [holder] = await connected;
+      const disconnected = new Promise((resolve, reject) => {
+        holder.once('error', error => { if (error.code !== 'ECONNRESET') reject(error); });
+        holder.once('close', resolve);
+      });
+      holder.resume();
+      drain = job.drain(true);
+      await Promise.all([drain, disconnected]);
+      assert.ok(observation.job_active_at_close >= 1);
+      assert.equal(observation.job_drained, true);
+    } finally {
+      holder?.destroy();
+      try { if (job) await (drain ?? job.drain(true)); }
+      finally { await new Promise(resolve => server.close(resolve)); }
+    }
+  });

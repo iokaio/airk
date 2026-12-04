@@ -4,20 +4,27 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { watch } from 'node:fs';
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, appendFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { launchWindowsBrowserJob } from './windowsBrowserJob.mjs';
+import { createWindowsProfile, sweepWindowsProfiles } from './browserProfiles.mjs';
 export const browserPath = process.env.AIRK_BROWSER ?? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 export const browserAvailable = await access(browserPath).then(() => true, () => false);
+let startupSweep;
 export async function browserHarness(onProtocolEvent) {
-  const directory = await mkdtemp(join(tmpdir(), 'airk-shared-ui-dom-'));
+  let profile;
+  if (process.platform === 'win32') {
+    await (startupSweep ??= sweepWindowsProfiles());
+    profile = await createWindowsProfile();
+  }
+  const directory = profile?.directory ?? await mkdtemp(join(tmpdir(), 'airk-shared-ui-dom-'));
   const args = ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${directory}`, 'about:blank'];
   const observation = { profile: directory, executable: browserPath,
     spawned_at_utc: new Date().toISOString(), browser_close_acknowledged: false,
     profile_removed: false };
-  const job = process.platform === 'win32' ? launchWindowsBrowserJob(browserPath, args, observation) : undefined;
+  const job = process.platform === 'win32' ? launchWindowsBrowserJob(browserPath, args, observation, profile) : undefined;
   const browser = job?.browser ?? spawn(browserPath, args, { stdio: 'ignore' });
   if (job) {
     observation.job_owner_pid = browser.pid;
@@ -29,7 +36,9 @@ export async function browserHarness(onProtocolEvent) {
       { exit_observed: true, exit_code: code, exit_signal: signal, exited_at_utc: new Date().toISOString() }));
   }
   let socket, browserSocket, browserCall;
-  const close = async () => {
+  let closing;
+  const close = () => closing ??= shutdown();
+  async function shutdown() {
     try {
       // Browser.close targets the browser process. A page socket can disappear
       // as its renderer shuts down, before the browser session has closed.
@@ -43,17 +52,20 @@ export async function browserHarness(onProtocolEvent) {
       // The Windows launcher can exit while the real browser still owns its
       // profile. The job owner exits successfully only after the full job drains.
       if (job) {
-        await job.drain(!browserCall);
+        await job.drain(true);
       } else if (browser.exitCode === null && browser.signalCode === null) {
         const exited=once(browser,'exit',{signal:AbortSignal.timeout(10000)});
         if(!browserCall)browser.kill();
         await exited;
       }
-      assert.ok(resolve(directory).startsWith(`${resolve(tmpdir())}${sep}`));
-      await rm(directory, { recursive: true, force: true });
+      if (profile) await profile.remove();
+      else {
+        assert.ok(resolve(directory).startsWith(`${resolve(tmpdir())}${sep}`));
+        await rm(directory, { recursive: true, force: true });
+      }
       observation.profile_removed = true;
     }
-  };
+  }
   try {
     const portFile = join(directory, 'DevToolsActivePort'), watcher = watch(directory);
     try {
@@ -73,6 +85,9 @@ export async function browserHarness(onProtocolEvent) {
     browserSocket = new WebSocket(`ws://127.0.0.1:${port}${browserEndpoint}`);
     await once(browserSocket, 'open');
     browserCall = cdpCall(browserSocket, observation);
+    if (profile && process.env.AIRK_DOM_JOB_AUDIT === '1') {
+      await appendFile(join(profile.root, 'airk-dom-jobs.jsonl'), JSON.stringify(profile.id) + '\n');
+    }
     const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
     socket = new WebSocket(targets.find(target => target.type === 'page').webSocketDebuggerUrl);
     await once(socket, 'open');
