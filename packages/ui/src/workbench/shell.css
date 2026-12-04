@@ -248,9 +248,9 @@
 .wk-inline-activity header {padding:0;border:0;background:transparent;display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap}
 .wk-inline-activity ul {list-style:none;margin:4px 0 0;padding:0}
 .wk-inline-activity li {display:flex;align-items:baseline;gap:8px;font-size:13px;line-height:1.25;padding:1px 0}
-.wk-witness {flex:none;color:#344e84;background:#e7edf8;border-radius:4px;padding:1px 5px;font-weight:650}
-.wk-witness[data-witness="Client reported"] {background:#e5f4eb;color:#275b3c}
-.wk-witness[data-witness="Agent statement"] {background:#eeebfd;color:#58458f}
+.wk-witness {flex:none;color:white;background:#425a95;border-radius:4px;padding:1px 6px;font-weight:650}
+.wk-witness[data-witness="Client reported"] {background:#286648;color:white}
+.wk-witness[data-witness="Agent statement"] {background:#655093;color:white}
 .wk-activity-summary {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wk-event-revision {font-size:12px}
 .wk-shell .wk-inline-activity header .wk-turn-secondary {margin:0;gap:5px}
@@ -261,3 +261,22 @@
 .wk-agent-body [aria-label="Current turn"]>p[role=status] {font-size:12px;color:var(--wk-muted)}
 .wk-inline-activity small {display:block}
 .wk-shell .wk-turn-secondary button {border:0;padding:2px 8px 2px 0;background:transparent;font-size:12px;color:var(--wk-muted)}
+
+
+.wk-selection-query {background:#f7f7fb;border:1px solid #dedee8;border-radius:7px;padding:16px;margin:28px 0 6px}
+.wk-selection-query code,.wk-selection-query small {display:block;color:#535769}
+.wk-selection-query > div {display:flex;align-items:center;flex-wrap:wrap;gap:24px;margin:20px 0 15px}
+.wk-selection-query mark {background:#e3dfff;color:#25243b;font:600 1em monospace;padding:5px 12px;border-radius:4px}
+.wk-selection-members {padding:0;margin:0 0 25px;list-style:none}
+.wk-selection-members li {display:grid;grid-template-columns:minmax(6em,1fr) minmax(8em,2.4fr) auto;gap:12px;align-items:center;border-bottom:1px solid #e4e5ed;padding:15px 6px}
+.wk-selection-members li span {overflow-wrap:anywhere}
+.wk-selection-members .wk-pending {background:#fff1ce;color:#694500}
+.wk-selection-state {display:flex;gap:8px 14px;align-items:baseline;flex-wrap:wrap;font-size:.87em}
+.wk-selection-state .wb-coverage p {margin:2px 0}
+.wk-selection-note h3 {margin:24px 0 6px}.wk-selection-note h3:first-child {color:#5744aa;margin-top:5px}
+.wk-selection-note p {margin:0 0 14px}
+
+
+.wk-selection {border-top:4px solid var(--wk-purple)}
+.wk-selection .wk-badge.wk-write {background:#e0f3e9;color:#19624a}
+.wk-shell .wk-selection .wk-source-actions>button.wk-primary {color:white;background:var(--wk-purple);padding:7px 14px}

@@ -160,7 +160,9 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   if (route.area === 'workbench' && project) {
     return <BrowserWorkbench key={project.id} scopeKey={lastScope.current!} notice={scopeNotice || undefined} route={route} project={project} projectTools={projectCoverage ?? undefined} items={context} onContext={keepExcerpt}
       updateItem={item=>setContext(previous=>previous.map(row=>row.key===item.key?item:row))}
-      changeRoute={next=>{setSetup(undefined);setRoute(next);}} showIndexes={chooseIndex} setup={setupView}/>;
+      changeRoute={next=>{setSetup(undefined);setRoute(next);}} showIndexes={chooseIndex} showExistingIndex={id=>{
+        if (project.members.some(member=>member.id===id)) setSetup({params:new URLSearchParams({index:id}),seq:++sequence.current});
+      }} setup={setupView}/>;
   }
   return <div class="wb-project-shell">
     <header>

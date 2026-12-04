@@ -18,7 +18,7 @@ import { evidenceExportPages, WorkbenchEvidenceScreen } from './WorkbenchEvidenc
 import { BrowserImpact } from './impact/BrowserImpact';
 import type { Destination } from '../../ui/src/workbench/shell';
 import { workbench } from './graphicalWorkbench';
-import { indexedSourceLabel } from '../../ui/src/workbench/roleReview';
+import { indexedSourceLabel, selectionCoverage, type SelectionCoverage } from '../../ui/src/workbench/roleReview';
 
 type Activity = 'Search' | 'Evidence' | 'Context' | 'Brief' | 'Run activity' | 'Records';
 type Curation = 'Context' | 'Brief';
@@ -42,6 +42,8 @@ export function WorkbenchSearchScreen(props: {
   onRole?(role: string):void;
   onIndexFolder(path: string): void;
   onIndexLibrary(): void;
+  onExistingIndex?(id: string): void;
+  reportSelection?(selection?: SelectionCoverage): void;
   onChatContext?(item: ContextItem): boolean;
 }): JSX.Element {
   const options = useRef<HTMLDetailsElement>(null);
@@ -55,7 +57,7 @@ export function WorkbenchSearchScreen(props: {
   const [picker, setPicker] = useState(false);
   const [activity, setActivity] = useState<Activity>('Search');
   const [impact, setImpact] = useState(false);
-  const impactScope = JSON.stringify([props.project.id, props.project.namespace, props.project.revision, props.project.members]);
+  const impactScope = JSON.stringify([props.project.id, props.project.namespace, props.project.revision, props.project.state, props.project.members, props.project.truncated]);
   useLayoutEffect(() => { setImpact(false); }, [impactScope]);
   const [busy, setBusy] = useState(false);
   const [ordinaryOrder, setOrdinaryOrder] = useState(false);
@@ -69,6 +71,10 @@ export function WorkbenchSearchScreen(props: {
   const [problem, setProblem] = useState('');
   const [kept, setKept] = useState<Record<Curation, SearchCitation[]>>({ Context: [], Brief: [] });
   const [viewer, setViewer] = useState<Viewer>();
+  const [headerSearch, setHeaderSearch] = useState(false);
+  const observation = useMemo(() => headerSearch && result && (result.partial || props.role === 'Developer') && activity === 'Search'
+    ? selectionCoverage(result.query, result.coverage, result.citations, viewer?.citation) : undefined, [headerSearch, result, activity, props.role, viewer?.citation]);
+  useLayoutEffect(() => { props.reportSelection?.(observation); }, [observation]);
   const exportPages = useMemo(() => evidenceExportPages(result?.native ?? []), [result]);
   const sourceExportPages = useMemo(() => evidenceExportPages(viewer?.native ? [viewer.native] : []), [viewer]);
   const [chatNote, setChatNote] = useState('');
@@ -87,6 +93,7 @@ export function WorkbenchSearchScreen(props: {
       serial.current++;
       session.current = currentSession();
       setInspectSource(false);
+      setHeaderSearch(false);
       setViewer(undefined);
       setBusy(false);
       setResult(undefined);
@@ -116,6 +123,7 @@ export function WorkbenchSearchScreen(props: {
   useLayoutEffect(() => {
     if (!visible) {
       setInspectSource(false);
+      setHeaderSearch(false);
       serial.current++;
       setBusy(false);
       setViewer(undefined);
@@ -208,7 +216,7 @@ export function WorkbenchSearchScreen(props: {
     const command = props.command;
     if (!command) return;
     navigate(command.activity);
-    if (command.query) { setQuery(command.query); void search(command.query); }
+    if (command.query) { setQuery(command.query); void search(command.query, props.graphical); }
   }, [props.command]);
   useLayoutEffect(() => {
     if (props.command?.destination === 'Workflow guide' && activity === 'Search') {
@@ -217,7 +225,7 @@ export function WorkbenchSearchScreen(props: {
     }
   }, [props.command,activity]);
 
-  async function search(supplied?: string) {
+  async function search(supplied?: string, fromHeader = false) {
     if (busy || !active.current) return;
     const requested = searchQuery(supplied ?? query);
     if (!requested) {
@@ -229,7 +237,9 @@ export function WorkbenchSearchScreen(props: {
     const check = () => { if (!current(ticket)) throw Error('Search was superseded.'); };
     setBusy(true);
     setProblem('');
+    setHeaderSearch(fromHeader);
     setViewer(undefined);
+    setInspectSource(false);
     setResult(undefined);
     try {
       setOrdinaryOrder(false);
@@ -496,8 +506,7 @@ export function WorkbenchSearchScreen(props: {
       <p class="wb-status" role="status">{busy ? 'Searching available indexes…' : result
         ? (result.partial ? 'Partial coverage' : 'Complete coverage')+' · '+result.citations.length+' results from the index, across '+new Set(result.citations.map(hit=>hit.rootId)).size+' roots for “'+result.query+'”'
         : ''}</p>
-      {coverage}
-      {resultOptions}
+      {!observation && <>{coverage}{resultOptions}</>}
     </> : null}
     {props.graphical && activity !== 'Search' && <details class="wk-search-options" open><summary>Workbench activities</summary>{activityNav}</details>}
     {activity === 'Evidence' && visible ? <>
@@ -525,7 +534,15 @@ export function WorkbenchSearchScreen(props: {
     </section> : null}
   </section>;
   return props.graphical ? <>
-    {workbench.Card(activity === 'Search' ? ({QA:'QA · find what the retest must show', Developer:'Developer · find the code to change', Writer:'Writer · find what the guide may claim', Architect:'Architect · find the governing requirement'}[props.role ?? ''] ?? 'Search the indexed project') : activity, searchContent)}
+    {observation && activity === 'Search' ? <>
+      {workbench.Selection({observation, project:props.project.name, busy, search:()=>void search(observation.query,true), open:key=>{
+        const hit=result?.citations.find(citation=>citation.key===key);
+        if (hit) void open(hit, undefined);
+      }, setup:id=>{
+        if (active.current && session.current === currentSession() && props.project.members.some(member=>member.id===id)) props.onExistingIndex?.(id);
+      }})}
+      <div class="wk-selection-state" role="status"><strong>{result?.partial ? 'Partial coverage' : 'Complete coverage'}</strong>{coverage}{resultOptions}</div>
+    </> : workbench.Card(activity === 'Search' ? ({QA:'QA · find what the retest must show', Developer:'Developer · find the code to change', Writer:'Writer · find what the guide may claim', Architect:'Architect · find the governing requirement'}[props.role ?? ''] ?? 'Search the indexed project') : activity, searchContent)}
     {workbench.Source(viewer?.citation.title ?? lastItem?.title ?? 'Select an indexed source',
       <><p>{viewer ? viewer.citation.indexName+' · '+viewer.citation.relative+' · '+viewer.citation.label :
         lastItem ? indexedSourceLabel(lastItem) : 'Open a search result to inspect its indexed revision.'}</p>{(viewer?.citation.excerpt || (!viewer && lastItem?.excerpt)) && <p class="wk-current-excerpt">{viewer?.citation.excerpt ?? lastItem?.excerpt}</p>}</>,
@@ -535,5 +552,6 @@ export function WorkbenchSearchScreen(props: {
         {chatNote && <small role="status">{chatNote}</small>}</div>
         {inspectSource && (sourceView ?? (lastItem && <pre>{evidenceText(lastItem.evidence)}</pre>))}</>,
       viewer?.citation.indexName ?? (lastItem ? 'Indexed source' : undefined))}
+    {observation && activity === 'Search' && <details class="wk-search-options wk-card"><summary>Search results and tools</summary>{searchContent}</details>}
   </> : searchContent;
 }

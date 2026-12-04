@@ -224,7 +224,54 @@ async function editorialBoard(flow,stage,code) {
     assert.ok(await read(selector(form)+'.innerText.includes('+q(draft.revisions.split('\n')[0])+')'),'The record must retain its cited fixture revision');
   }
 }
+async function searchSelection() {
+  await projectPage(payout);
+  await configureClient('claude',3,'Developer');
+  await useRole('Developer');
+  await input('#wb-search-kind','passages','change');
+  const header='input[aria-label="Global project search"]';
+  await input(header,'settlement date');
+  await read(selector(header)+'.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');
+  await until('document.querySelector(".wk-selection") || document.querySelector(".wb-search .error")');
+  // Inspect the writer that implements the field, then keep that qualified symbol while rerunning the header query.
+  await click('details.wk-card.wk-search-options>summary');
+  await addSource('write_payout_row','src/csv.rs','code');
+  await input('#wb-search-kind','passages','change');
+  await read(selector(header)+'.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');
+  await until('document.querySelector(".wk-selection") && document.querySelector(".wk-source")?.innerText.includes("write_payout_row")');
+  const coverage=await read('document.querySelector(".wk-selection")?.innerText');
+  assert.match(coverage ?? '',/2 of 3 indexes searched/);
+  assert.match(coverage,/Index setup · Payments spec/);
+  await capture('04-developer-search-selection-web');
+  await read('[...document.querySelectorAll(".wk-selection button")].find(x=>x.textContent==="Index setup · Payments spec").click()');
+  const panel='[...document.querySelectorAll("h2,h3")].find(x=>x.textContent==="Index Payments spec")?.closest(".panel")';
+  await until(panel);
+  await read('[...'+panel+'.querySelectorAll("button")].find(x=>x.textContent==="Settings").click()');
+  const receipt='[...'+panel+'.querySelectorAll("details")].find(x=>x.querySelector(":scope>summary")?.textContent==="Original request and response")';
+  const resume='[...'+panel+'.querySelectorAll("button")].find(x=>x.textContent==="Resume indexing" && x.offsetWidth && !x.disabled)';
+  await until(resume);
+  await read(resume+'.click()');
+  await until(receipt+'?.querySelector("pre")?.textContent.includes("indexes.pause")');
+  const resumed=JSON.parse(await read(receipt+'.querySelector("pre").textContent'));
+  assert.equal(resumed.output.kind,'ok');
+  assert.equal(resumed.input.pause.paused,false);
+  const enqueue='[...'+panel+'.querySelectorAll("button")].find(x=>x.textContent==="Queue reindex" && x.offsetWidth && !x.disabled)';
+  await until(enqueue);
+  await read(enqueue+'.click()');
+  await until(receipt+'?.querySelector("pre")?.textContent.includes("jobs.enqueue")');
+  const response=JSON.parse(await read(receipt+'.querySelector("pre").textContent'));
+  assert.equal(response.output.kind,'ok',JSON.stringify(response.output));
+  assert.equal(response.input.enqueue.kind,'index');
+  await read('[...'+panel+'.querySelectorAll("button")].find(x=>x.textContent==="Progress").click()');
+  await until(panel+'?.querySelector(".progress-panel .summary dd")?.textContent.includes("Idle")');
+  await click('[data-help-action=return-to-project]');
+  await until('document.querySelector("#wb-query")?.value==="settlement date"');
+  await read(selector(header)+'.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');
+  await until('document.querySelector(".wk-selection")?.innerText.includes("3 of 3 indexes searched")');
+  assert.ok(await read('document.querySelector(".wk-result .wb-locator") && [...document.querySelectorAll(".wb-locator")].some(x=>x.textContent.includes("Payments.xlsx"))'));
+}
 const scenarios = [
+  ['04',searchSelection],
   ['02',()=>editorialBoard('architecture','draft','02-architect-compare-remedies')],
   ['03',()=>editorialBoard('architecture','decision','03-architect-record-recommendation')],
   ['13',()=>editorialBoard('wording','draft','13-writer-redline-guide')],
@@ -315,7 +362,7 @@ try {
   await browser.call('Page.navigate',{url:entry.href});
   await until('location.pathname.startsWith("/admin/spaces/")');
   for (const [id,run] of scenarios) {
-    if (!requested.size || requested.has(id)) await run();
+    if ((id==='04') === (process.env.AIRK_UI_REVIEW_UNPUBLISHED==='1') && (!requested.size || requested.has(id))) await run();
   }
 } catch (error) {
   const performanceRows=await read('performance.getEntriesByType("resource").filter(entry=>entry.name.includes("/call/")).slice(-30).map(entry=>({operation:new URL(entry.name).pathname.split("/call/").at(-1),status:entry.responseStatus,bytes:entry.transferSize,start:Math.round(entry.startTime),duration:Math.round(entry.duration)}))');

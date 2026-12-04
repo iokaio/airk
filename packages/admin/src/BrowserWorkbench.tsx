@@ -4,7 +4,7 @@ import type { BrowserPreview } from '../../contracts-gen/i3';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Destination, TreeEntry } from '../../ui/src/workbench/shell';
 import { evidenceText, type ContextItem } from '../../ui/src/workbench/composeDraft';
-import { CLAIM_ROLES, indexedSourceLabel, type ClaimRole, type ClaimSelection } from '../../ui/src/workbench/roleReview';
+import { CLAIM_ROLES, indexedSourceLabel, type ClaimRole, type ClaimSelection, type SelectionCoverage } from '../../ui/src/workbench/roleReview';
 import { combinedRows, originArgs, originatingResult, type QualifiedOrigin } from '../../vscode/src/explorerSearch';
 import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evidenceReads';
 import { array, fields, relativePath, rootWriteAccess, type WriteAccess } from '../../ui/src/workbench/search';
@@ -61,7 +61,7 @@ type FilePage = { status: string; files: IndexedFile[]; cursor?: string; publica
 
 export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element; project: KnownSpace; route: Extract<BrowserRoute,{area:'workbench'}>;
   items: ContextItem[]; onContext(item: ContextItem): boolean; updateItem(item: ContextItem): void;
-  showIndexes(root?: string): void; setup?: JSX.Element; projectTools?: JSX.Element; changeRoute(route: BrowserRoute): void }): JSX.Element {
+  showIndexes(root?: string): void; showExistingIndex?(id: string): void; setup?: JSX.Element; projectTools?: JSX.Element; changeRoute(route: BrowserRoute): void }): JSX.Element {
   const { project, route } = props;
   const initial = route.view === 'records' ? 'Local records' : route.view === 'compose' ? 'Conversation' : 'Search';
   const [selected, select] = useState<Location>(initial);
@@ -69,6 +69,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
   const packet=packetView?.value;
   const [editSelection,setEditSelection] = useState(0);
   const [command, issue] = useState<SearchCommand>();
+  const [selection, setSelection] = useState<SelectionCoverage>();
   const [role, setRole] = useState('');
   const [review,setReview] = useState<{flow:ReviewFlow;step:ReviewStep}>();
   const [reviewVisible,showReview] = useState(false);
@@ -106,6 +107,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       serial.current++;
       sequence.current++;
       loads.current.clear();
+      setSelection(undefined);
       setPages({});
       setSource(undefined);
       setPacket(undefined);
@@ -223,7 +225,8 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
   const activeReview = !packet && reviewVisible && review && route.view==='search' && !props.setup ? reviewLabels(review.flow,review.step) : undefined;
   const destination = activeReview && review ? (review.flow==='wording' && review.step==='decision' ? 'Change reports' : 'Conflicts') : effective;
   const ownerName = reviewOwner.split(' · ')[0].trim();
-  const title = activeReview ? activeReview.page + (review?.flow==='architecture' && review.step==='decision' && ownerName ? ' for '+ownerName : '') : !packet && effective==='Search' && role ? 'Search the index and add results to the context' : pageTitle;
+  const visibleSelection = !activeReview && !packet && effective === 'Search' && !props.setup ? selection : undefined;
+  const title = visibleSelection ? 'Find the definition behind the code' : activeReview ? activeReview.page + (review?.flow==='architecture' && review.step==='decision' && ownerName ? ' for '+ownerName : '') : !packet && effective==='Search' && role ? 'Search the index and add results to the context' : pageTitle;
   const valid = project.revision !== null && project.state !== 'unindexed';
   const content = <>
     {props.setup}
@@ -245,7 +248,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       <div hidden={!!activeReview || !!packet || route.view === 'records' || selected === 'Conflicts' || !!props.setup}><PageVisible.Provider value={!activeReview && !packet && route.view !== 'records' && selected !== 'Conflicts' && !props.setup}>
         <WorkbenchSearchScreen project={project} graphical role={role} command={command} chatItems={props.items} onRole={setRole}
           removeFromChat={item=>props.updateItem({...item,evidence:{...item.evidence,removed:true}})} onIndexFolder={props.showIndexes}
-          onIndexLibrary={props.showIndexes} onChatContext={props.onContext}/>
+          onIndexLibrary={props.showIndexes} onExistingIndex={props.showExistingIndex} reportSelection={setSelection} onChatContext={props.onContext}/>
         {role==='Writer' && <button type="button" class="wk-review-launch" onClick={()=>openReview('wording',review?.flow==='wording'?review.step:'draft')}>Review guide wording →</button>}
       </PageVisible.Provider></div>
       {!activeReview && !packet && selected === 'Conflicts' && !props.setup && <>{workbench.Card(project.name + ' / unresolved claims',
@@ -276,13 +279,13 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       <button onClick={()=>setSource(undefined)}>Close source</button>)}
   </>;
   return <>{workbench.Shell({
-    notice:props.notice,project:project.name,destination,tree,title,subtitle:activeReview?.subtitle ?? subtitle,projectTools:props.projectTools,link:item=>destinationPath(project.id,item),onNavigate:go,
+    notice:props.notice,project:project.name,destination,tree,title,subtitle:visibleSelection ? 'The header search runs locally. See which project indexes were searched.' : activeReview?.subtitle ?? subtitle,projectTools:props.projectTools,link:item=>destinationPath(project.id,item),onNavigate:go,
     switchProject:<a href={PICKER}>Switch workspace</a>,
     search:<input type="search" aria-label="Global project search" placeholder="Search code and documents in every root…"
       ref={globalInput} value={globalQuery} onInput={event=>setGlobalQuery(event.currentTarget.value)}
       onKeyDown={event=>{if(event.key==='Enter' && globalQuery.trim())go('Search',globalQuery.trim());}}/>,
     content,conversation:<div hidden={!valid || !!props.setup}><BrowserComposer key={route.view==='compose' ? route.record ?? 'current' : 'current'}
-      reviewSummary={activeReview && reviewOwner ? (review?.flow==='architecture'?'Decision owner · ':'Evidence note · ')+reviewOwner : undefined}
+      localSelection={visibleSelection} reviewSummary={activeReview && reviewOwner ? (review?.flow==='architecture'?'Decision owner · ':'Evidence note · ')+reviewOwner : undefined}
       editSelection={editSelection} scopeKey={props.scopeKey} project={project} reportAccess={setAccess} inspectPacket={(value,prompt)=>setPacket(value?{value,prompt:prompt??''}:undefined)} packetOpen={!!packet} attachSource={()=>go('Search')} conversationId={route.view==='compose'?route.record:undefined} visible={valid && !props.setup} items={props.items} onContext={props.updateItem}/></div>,
   })}</>;
 }

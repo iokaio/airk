@@ -98,6 +98,7 @@ function Preview(props: { history: HistoryDraft[]; value: BrowserPreview; client
 
 export function BrowserComposer(props: {
   scopeKey?: string; project: KnownSpace; conversationId?: string; visible: boolean; items: ContextItem[]; onContext(item: ContextItem): void;
+  localSelection?: import('../../ui/src/workbench/roleReview').SelectionCoverage;
   reportAccess?(value:WriteAccess):void; attachSource?():void; reviewSummary?:string;
   inspectPacket?(value: BrowserPreview | undefined, prompt?: string):void; packetOpen?:boolean; editSelection?:number;
 }): JSX.Element {
@@ -433,7 +434,8 @@ export function BrowserComposer(props: {
       checked={row.choice==='keep'} disabled={busy || inFlight} onChange={e=>{const kept=e.currentTarget.checked;
         setHistory(items=>items.map((item,i)=>i===index?{...item,choice:kept?'keep':'exclude'}:item));invalidate();}}/>
       {row.entry.role} · {row.entry.text}</label>) : <p>No completed messages in this draft.</p>}</section>}
-    {tab === 'Conversation' && (!address || historyScope.current !== selectedScope) && summary}
+    {tab === 'Conversation' && (!address || historyScope.current !== selectedScope) && (props.localSelection
+      ? workbench.LocalSearch(props.localSelection) : summary)}
     {tab === 'Conversation' && address && historyScope.current === selectedScope &&
       workbench.ConversationMessage('user',sentPrompt.current,sentAgent.current)}
     {tab==='Context' && props.packetOpen && preview && <div class="wk-context-summary">

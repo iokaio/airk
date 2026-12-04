@@ -530,3 +530,12 @@ The retrieval owner can evaluate whether the governing symbol should rank for th
 [author-cli]: cli-map.md
 
 The [paired captures](design/ui-review/parity/README.md) show the live project, selected client, source and review material. A separate seat owns editor visual qualification.
+
+
+### Developer header search before publication
+
+| Mock | Admin | Workbench web | Workbench VS Code | Workbench console |
+| --- | --- | --- | --- | --- |
+| 04 · Search while one index has no publication | [Implemented](../../packages/admin/src/CatalogProjectSettings.tsx). The existing index settings support Resume indexing and Queue reindex. | [Implemented](../../packages/admin/src/WorkbenchSearchScreen.tsx). A header query shows the searched members, returned citations, partial coverage, truncation and indexing entry. Returning from setup preserves the query. | [Partial][author-editor]. The editor selection and its comparison pair have separate qualification. | [Not applicable][author-cli]. The console has no graphical header or paired source card. |
+
+The web fixture submits the header query before Payments spec has a publication, requests indexing for that existing member and repeats the query after publication. The native passage read reports an unavailable member as a failed read. The page preserves that reason and the truncated-result notice. [Board 04 comparison](design/ui-review/parity/04-developer-search-selection-web.png)

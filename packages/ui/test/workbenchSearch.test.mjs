@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { exporterLine, importerLine, indexes, packet, project, query, settlement, workspace } from './fixtures/workbenchSearch.mjs';
 
 const { build } = createRequire(new URL('../../admin/package.json', import.meta.url))('esbuild');
-const output = await build({ entryPoints: [fileURLToPath(new URL('../src/workbench/search.ts', import.meta.url))],
+const directory = fileURLToPath(new URL('../src/workbench/', import.meta.url));
+const output = await build({ stdin: {contents:"export * from './search'; export {selectionCoverage} from './roleReview';",resolveDir:directory},
   bundle: true, platform: 'node', format: 'esm', write: false });
 const owner = await import('data:text/javascript;base64,' + Buffer.from(output.outputFiles[0].contents).toString('base64'));
 const roots = indexes.map(index => ({ ...index,
@@ -143,4 +144,22 @@ test('missing indexes can only select validated children of the confirmed worksp
   assert.equal(owner.rootContains('C:\\work', 'C:\\workspace'), false);
   assert.equal(owner.searchQuery('é'.repeat(2049)), undefined);
   assert.equal(owner.searchQuery('  ' + query + '  '), query);
+});
+
+
+test('the header search counts available indexes and links only hits from the displayed result', () => {
+  const first = {indexId:'exporter',key:'first',kind:'Passage',relative:'guide.md',label:'Line 1'};
+  const selected = {indexId:'exporter',key:'second',kind:'Symbol',relative:'writer.rs',label:'Lines 81–97'};
+  const coverage = [
+    {indexId:'payments',name:'Payments',state:'unavailable',reasons:['read_failed']},
+    {indexId:'exporter',name:'Exporter',state:'partial',reasons:[]},
+    {indexId:'importer',name:'Importer',state:'complete',reasons:[]},
+  ];
+  const view = owner.selectionCoverage('date',coverage,[first,selected],selected);
+  assert.equal(view.searched,2);
+  assert.deepEqual(view.members.map(row=>[row.name,row.detail,row.hit]),[
+    ['Exporter','Symbol · writer.rs · Lines 81–97','second'],
+    ['Importer','No matching passage',undefined],['Payments','read failed',undefined],
+  ]);
+  assert.equal(owner.selectionCoverage('date',coverage,[first],selected).members[0].hit,'first');
 });

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ContextItem } from './composeDraft';
-import { fields, string } from './search';
+import { fields, string, type SearchCitation, type SearchCoverage } from './search';
 import { evidenceText } from './composeDraft';
 
 export const CLAIM_ROLES = [
@@ -25,6 +25,19 @@ export function indexedSourceLabel(item: ContextItem): string {
   const span = lines ? ':' + lines.first + (lines.last !== lines.first ? '–' + lines.last : '') : '';
   return origin.source_relative_path + span;
 }
+
+export function selectionCoverage(query: string, coverage: readonly SearchCoverage[], hits: readonly SearchCitation[], current?: SearchCitation) {
+  const members = coverage.map(row => {
+    const hit = current?.indexId === row.indexId && hits.includes(current) ? current : hits.find(item => item.indexId === row.indexId);
+    const searched = row.state === 'complete' || row.state === 'partial';
+    const detail = hit ? hit.kind + ' · ' + hit.relative + ' · ' + hit.label
+      : row.reasons.map(reason => reason.replaceAll('_',' ')).join(', ') || (searched ? 'No matching passage' : 'Index was not searched');
+    return {id:row.indexId, name:row.name, detail, hit:hit?.key, searched, state:row.state};
+  });
+  members.sort((a,b)=>Number(b.searched)-Number(a.searched));
+  return {query, members, searched:members.filter(row=>row.searched).length};
+}
+export type SelectionCoverage = ReturnType<typeof selectionCoverage>;
 
 type Child<N> = N | string | null;
 type View<N> = (tag: string, props: Record<string, unknown> | null, ...children: Child<N>[]) => N;
@@ -85,5 +98,26 @@ export function roleReviewComponents<N>(h: View<N>) {
       h('p',{class:'wk-packet-digest'},'SHA-256 · ',h('code',null,digest)),h('div',{class:'wk-source-actions'},
         h('button',{type:'button',class:'wk-primary',onClick:edit},'Edit selection'),h('span',{class:'wk-badge'},included+' items kept')));
   }
-  return {Claims,ContextItems,Packet};
+  function Selection(options: { observation:SelectionCoverage; project:string; search():void; open(key:string):void; setup(id:string):void; busy:boolean }) {
+    const {observation: view} = options;
+    const count = view.searched+' of '+view.members.length+' indexes searched';
+    return h('section',{class:'wk-card wk-task wk-selection','aria-label':'Local project search'},
+      h('span',{class:'wk-eyebrow'},'Local search'),h('h2',null,'Where does “'+view.query+'” come from?'),
+      h('div',{class:'wk-selection-query'},h('code',null,options.project+' / Header search'),
+        h('div',null,h('mark',null,view.query),h('button',{type:'button',class:'wk-primary',disabled:options.busy,onClick:options.search},'Search again')),
+        h('small',null,'The query stays available during index setup.')),
+      h('ul',{class:'wk-selection-members'},...view.members.map(row=>
+        h('li',{key:row.id},h('strong',null,row.name),row.hit ? h('button',{type:'button',class:'wk-link',disabled:options.busy,onClick:()=>options.open(row.hit!)},row.detail) : h('span',null,row.detail),
+          h('span',{class:'wk-badge '+(row.searched?'wk-write':'wk-pending')},row.searched?'Indexed':row.state==='unqueried'?'Not searched':'Unavailable')))),
+      h('div',{class:'wk-source-actions'},...view.members.filter(row=>!row.searched).map(row=>
+        h('button',{key:row.id,type:'button',class:'wk-primary',onClick:()=>options.setup(row.id)},'Index setup · '+row.name)),
+        h('span',{class:'wk-badge'},count)));
+  }
+  function LocalSearch(observation: SelectionCoverage): N {
+    return h('section',{class:'wk-selection-note','aria-label':'Local search'},
+      h('h3',null,'Workbench · local search'),h('p',null,'Opened from the project search box. No agent has run for this search.'),
+      h('h3',null,'Search coverage'),h('p',null,observation.members.map(row=>row.name+' · '+(row.searched?'searched':row.detail)).join('. ')),
+      h('h3',null,'After indexing'),h('p',null,'Run “'+observation.query+'” again to check newly published sources.'));
+  }
+  return {Claims,ContextItems,Packet,Selection,LocalSearch};
 }

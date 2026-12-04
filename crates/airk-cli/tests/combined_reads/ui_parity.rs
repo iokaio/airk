@@ -39,6 +39,23 @@ const SOURCES: &[(&str, &str, &[&str])] = &[
 #[test]
 #[ignore = "captures the accepted role boards with the private Windows I4 fixture"]
 fn capture_graphical_role_boards() -> Result<()> {
+    let requested = std::env::var("AIRK_UI_REVIEW_BOARDS").unwrap_or_default();
+    if requested.is_empty() || requested.split(',').any(|id| id == "04") {
+        capture_role_fixture(true)?;
+    }
+    if requested.is_empty() || requested.split(',').any(|id| id != "04") {
+        capture_role_fixture(false)?;
+    }
+    Ok(())
+}
+
+fn capture_role_fixture(unpublished_payments: bool) -> Result<()> {
+    // The combined-reads fixture leaves slot 1 unpublished when requested.
+    let slot = |source| match (unpublished_payments, source) {
+        (true, 1) => 5,
+        (true, 5) => 1,
+        _ => source,
+    };
     let node = std::env::var_os("AIRK_TEST_UI_NODE").context("select review Node")?;
     let client = std::env::var_os("AIRK_TEST_WB_SCOPE_HOST_IMAGE")
         .context("select the matched worktree helper test image")?;
@@ -46,7 +63,7 @@ fn capture_graphical_role_boards() -> Result<()> {
     let install = I4Fixture::prepare(&std::env::temp_dir().canonicalize()?, Path::new(&client))?;
     let fixture = Fixture::prepare_topology(
         RuntimeTopology {
-            dedicated_is_indexed: true,
+            dedicated_is_indexed: !unpublished_payments,
             count: SOURCES.len(),
             helper: false,
             removed_last_parent: None,
@@ -70,21 +87,23 @@ fn capture_graphical_role_boards() -> Result<()> {
         )?;
     }
     for (n, (directory, name, files)) in SOURCES.iter().enumerate() {
-        let registration = &fixture.registrations[n];
+        let registration = &fixture.registrations[slot(n)];
         let root = Path::new(&registration.root);
         for file in *files {
             let destination = root.join(file);
             fs::create_dir_all(destination.parent().context("fixture relative parent")?)?;
             fs::copy(input.join(directory).join(file), destination)?;
         }
-        let kernel = airk_kernel::Kernel::open_service_collection(
-            root,
-            Some(PathBuf::from(&registration.data_root)),
-            &registration.collection,
-        )?;
-        kernel.configure_vectors(false)?;
-        kernel.index()?;
-        let index = fixture.indexes[n].to_string();
+        if !unpublished_payments || *directory != "payments" {
+            let kernel = airk_kernel::Kernel::open_service_collection(
+                root,
+                Some(PathBuf::from(&registration.data_root)),
+                &registration.collection,
+            )?;
+            kernel.configure_vectors(false)?;
+            kernel.index()?;
+        }
+        let index = fixture.indexes[slot(n)].to_string();
         let project = projects[usize::from(n >= 3)].0;
         tx.execute(
             "UPDATE index_definitions SET name=?2 WHERE id=?1",
@@ -112,7 +131,7 @@ fn capture_graphical_role_boards() -> Result<()> {
                 .env("AIRK_TEST_SCOPE_BROWSER_PROJECT", id)
                 .env(
                     "AIRK_TEST_SCOPE_BROWSER_FOLDER",
-                    &fixture.registrations[if n == 0 { 1 } else { 3 }].root,
+                    &fixture.registrations[slot(if n == 0 { 1 } else { 3 })].root,
                 );
             let mut helper = OwnedProcess::start_with_process_limit(command, 5)?;
             let mut line = String::new();
@@ -152,6 +171,10 @@ fn capture_graphical_role_boards() -> Result<()> {
             .arg(projects[1].0)
             .arg(fixture.owner.path())
             .arg(installed.control.parent().context("fixture install")?)
+            .env(
+                "AIRK_UI_REVIEW_UNPUBLISHED",
+                if unpublished_payments { "1" } else { "0" },
+            )
             .env("AIRK_UI_REVIEW_ENTRY", entry)
             .status()?;
         ensure!(status.success(), "Role capture failed with {status}");
