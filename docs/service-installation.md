@@ -63,8 +63,9 @@ pre-split installer flow described in the rest of this page
   [`setup_role/CONTRACT.md`](../crates/airk-service/src/setup_role/CONTRACT.md).
 - **Login startup** runs `airksvc __airk_role service-login --install-id <id>`,
   admitted only for the pointer's installation and the record's exact image.
-- **`airk service uninstall --yes [--purge-indexes]`** writes an
-  uninstall operation, starts the setup role and exits (U20).
+- **`airk service uninstall --yes --purge-indexes`** confirms deletion of owned
+  index data, service state, cache and logs. It writes an uninstall operation,
+  starts the setup role and exits. The operation's receipt reports completion.
 - **Windows installer** `installers/windows/airk-service.iss`: per user, no
   elevation, default `%LOCALAPPDATA%\AIRK Service\program` (`bin\airk.exe`,
   `service\airksvc.exe`, `notices\`), a data-location page (index data and state;
@@ -753,11 +754,10 @@ still needs the installed process-topology check.
 ## Workbench clean reinstall
 
 Run the original owned uninstall to completion before installing the Workbench
-service again. Review its data removal prompt when clearing the previous
-installation's state. If you keep that data, select empty locations in the new
-installer. Resume an interrupted removal with its original request. After
-installation, explicitly add and index the desired source folders, then connect
-the agent. [Workbench installer inventory](Workbench-v2/install-clean-break.md)
+service again. Confirm deletion of the previous installation's owned index data,
+state, cache and logs. On Windows, a silent uninstall started directly uses
+`/ACKNOWLEDGE-RESET=1`. Resume an interrupted removal with its original request.
+After installation, add and index the desired source folders, then connect the agent. [Workbench installer inventory](Workbench-v2/install-clean-break.md)
 
 ## Replacing an installation through 1.9.0
 

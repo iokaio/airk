@@ -104,9 +104,7 @@ pub(crate) fn removes(kind: OperationKind) -> bool {
     matches!(kind, OperationKind::Uninstall | OperationKind::Purge)
 }
 
-/// Index data is deleted only by the `purge` kind or an explicit
-/// `delete_indexes: purge` (U32). `ask` reaches setup unresolved only from an
-/// unattended caller and keeps the data.
+/// Read the recorded deletion scope, including when resuming an original removal.
 pub(crate) fn purges(kind: OperationKind, options: &SetupOptions) -> bool {
     kind == OperationKind::Purge || options.delete_indexes == IndexDeletion::Purge
 }
@@ -160,107 +158,22 @@ pub(crate) fn actions(
     Ok(list)
 }
 
-/// Exact state contracts and release precedence are checked before drain.
-/// Unknown version spellings conservatively require the same explicit reset
-/// as a downgrade; they never gain preservation authority by string ordering.
-pub(crate) fn preserve_state(
-    existing_version: &str,
-    candidate_version: &str,
-    existing_state: &str,
-    candidate_state: &str,
-    acknowledged_reset: bool,
-    purge: bool,
+/// A new removal requires explicit acknowledgement of the purge. A resumed
+/// removal stays bound to the original operation, including its deletion scope.
+pub(super) fn reset_admission(
+    kind: OperationKind,
+    options: &SetupOptions,
+    acknowledged: bool,
+    resuming: bool,
 ) -> Result<(), &'static str> {
-    if existing_state == candidate_state
-        && release_order(candidate_version, existing_version).is_some_and(|order| !order.is_lt())
-    {
-        return Ok(());
+    let purge = purges(kind, options);
+    if removes(kind) && !resuming && !purge {
+        return Err("uninstall requires an acknowledged purge of owned local data");
     }
-    if acknowledged_reset && purge {
-        Ok(())
-    } else {
-        Err("state_reset_required")
+    if purge && !acknowledged {
+        return Err("purge requires explicit reset acknowledgement");
     }
-}
-
-fn release(version: &str) -> Option<([u64; 3], Option<&str>)> {
-    let (version, build) = version
-        .split_once('+')
-        .map_or((version, None), |(v, b)| (v, Some(b)));
-    let valid = |text: &str| {
-        !text.is_empty() && text.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
-    };
-    if build.is_some_and(|build| !build.split('.').all(valid)) {
-        return None;
-    }
-    let (core, pre) = version
-        .split_once('-')
-        .map_or((version, None), |(v, p)| (v, Some(p)));
-    let number = |text: &str| {
-        if text.is_empty()
-            || (text.len() > 1 && text.starts_with('0'))
-            || !text.bytes().all(|c| c.is_ascii_digit())
-        {
-            None
-        } else {
-            text.parse::<u64>().ok()
-        }
-    };
-    let mut parts = core.split('.');
-    let core = [
-        number(parts.next()?)?,
-        number(parts.next()?)?,
-        number(parts.next()?)?,
-    ];
-    if parts.next().is_some()
-        || pre.is_some_and(|pre| {
-            !pre.split('.').all(|part| {
-                valid(part)
-                    && !(part.len() > 1
-                        && part.starts_with('0')
-                        && part.bytes().all(|c| c.is_ascii_digit()))
-            })
-        })
-    {
-        return None;
-    }
-    Some((core, pre))
-}
-
-fn release_order(left: &str, right: &str) -> Option<std::cmp::Ordering> {
-    use std::cmp::Ordering;
-    let (lc, lp) = release(left)?;
-    let (rc, rp) = release(right)?;
-    if lc != rc {
-        return Some(lc.cmp(&rc));
-    }
-    match (lp, rp) {
-        (None, None) => Some(Ordering::Equal),
-        (None, Some(_)) => Some(Ordering::Greater),
-        (Some(_), None) => Some(Ordering::Less),
-        (Some(left), Some(right)) => {
-            let mut left = left.split('.');
-            let mut right = right.split('.');
-            loop {
-                let (a, b) = match (left.next(), right.next()) {
-                    (None, None) => return Some(Ordering::Equal),
-                    (None, Some(_)) => return Some(Ordering::Less),
-                    (Some(_), None) => return Some(Ordering::Greater),
-                    (Some(a), Some(b)) => (a, b),
-                };
-                let numeric = |text: &str| text.bytes().all(|c| c.is_ascii_digit());
-                let order = match (numeric(a), numeric(b)) {
-                    (true, true) => a.len().cmp(&b.len()).then_with(|| a.cmp(b)),
-                    (true, false) => Ordering::Less,
-                    (false, true) => Ordering::Greater,
-                    (false, false) => a.cmp(b),
-                };
-                if !order.is_eq() {
-                    return Some(order);
-                }
-            }
-        }
-    }
+    Ok(())
 }
 
 /// Whether the recorded phases already satisfy `action`. The lock is taken

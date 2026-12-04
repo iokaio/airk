@@ -200,7 +200,7 @@ class SplitServiceMacInstaller(unittest.TestCase):
                 self.assertIn("SMAppService agent", readme)
                 self.assertIn("login_consent_required", readme)
                 self.assertIn("Headless installation skips login startup", readme)
-                self.assertIn("airk service uninstall --yes", readme)
+                self.assertIn("airk service uninstall --yes --purge-indexes", readme)
         target = next(iter(package.TARGETS))
         for arguments in ((SPLIT_VERSION, "unknown", *pins, 12), ("1.8.14", target, *pins, 12),
                           (SPLIT_VERSION, target, "a;whoami", pins[1], pins[2], 12),

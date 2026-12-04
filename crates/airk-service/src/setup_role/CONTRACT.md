@@ -117,13 +117,12 @@ is never adopted. The candidate record/pointer, including timestamps, are
 fixed in the active owner before publication. Every resumed candidate must
 still match the exact operation and approved payload inventory.
 
-Keep-data removal saves the original I4 pair, exact uninstall and four native
-root observations in the separate Core retained receipt before removing the
-pointer. Reinstall additionally requires the matching successful main receipt,
-the original four locations and exact live root IDs. Foreign nonempty roots,
-incomplete/failed removals, changed roots and ambiguous retained evidence
-refuse. Purge uses the held root object on Unix and a name-pinned exact-ID
-adapter on Windows, never follows descendant symlinks, and retains root IDs.
+New removal requires explicit acknowledgement of the purge. The active
+removal owner binds the original operation, original I4 pair and four native
+root observations. A resumed removal stays within that original operation's
+deletion scope. Purge uses the held root object on Unix and a name-pinned
+exact-ID adapter on Windows. It preserves root IDs and treats descendant
+symlinks as leaves.
 
 A failed active operation retains its original request, payload inventory and
 setup image custody. An exact owned retry archives the complete original
@@ -140,9 +139,10 @@ that original completed placing operation when this evidence exists. An
 installation predating these private records has no invented history proof;
 the surviving legacy ownership boundary must be qualified separately.
 
-Candidate build/state preflight runs before drain or placement. Fresh Workbench
-setup refuses any current I4 predecessor and matching retained keep-data
-roots. Plan output discloses the installed version and exact locations.
+Candidate build preflight runs before drain or placement. Fresh Workbench
+setup requires settled removal of any installed I4 predecessor. The plan
+discloses the installed version and exact locations. Each new placing
+operation derives a new installation ID from the operation ID.
 A new installation starts after the original owned removal settles and its
 selected roots are empty. A private state root with only setup receipts is
 admissible. Install leaves unproved nonempty folders in place.
@@ -349,10 +349,9 @@ at the same path is never adopted as the original root.
   foreign file is left and listed as a leftover (`plan::program_removal`,
   `plan::owned_link`, `plan::link_action`). An interruption after the running
   image is deleted cannot resume; its receipt stays open. Windows leaves the
-  files to the Inno uninstaller. Index data,
-  state, cache and logs are deleted only by `purge` or `delete_indexes:
-  purge` (U32; `ask` keeps); the state folder keeps `setup/`; a location
-  containing the program or pointer folder is refused. A purge requires
+  files to the Inno uninstaller. New removals purge owned index data, state,
+  cache and logs. The state folder keeps setup receipts, and locations
+  containing the program or pointer folder are refused. A purge requires
   explicit reset consent, registered source separation and native ownership
   of the selected index storage. External or unproved index storage and
   incomplete legacy trust retirement block the purge and preserve its state.

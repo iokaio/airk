@@ -1149,22 +1149,28 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Operation, DeleteIndexes, Image, CompletionRequired, Projection: String;
+  Operation, Image, CompletionRequired, Projection: String;
   Handoff: Boolean;
 begin
   if CurUninstallStep = usUninstall then begin
+    Operation := ExpandConstant('{param:AIRKOPERATION|}');
+    Handoff := Operation <> '';
+    if not Handoff then begin
+      if UninstallSilent then begin
+        if ExpandConstant('{param:ACKNOWLEDGE-RESET|0}') <> '1' then
+          RaiseException('Pass /ACKNOWLEDGE-RESET=1 to confirm deletion of AIRK index data, service state, cache and logs.');
+      end else if MsgBox('Remove AIRK and delete its index data, service state, cache and logs?' + #13#10#13#10 +
+        'Source files are preserved.',
+        mbConfirmation, MB_OKCANCEL or MB_DEFBUTTON2) <> IDOK then
+        Abort;
+    end;
     try
-      Operation := ExpandConstant('{param:AIRKOPERATION|}');
-      Handoff := Operation <> '';
-      DeleteIndexes := 'keep';
-      if (Operation = '') and (not UninstallSilent) and (MsgBox('Also delete the AIRK index data, service state, cache and logs?' + #13#10#13#10 +
-        'Choose No to preserve the data. A fresh installation uses empty locations. Source files are preserved.',
-        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then
-        DeleteIndexes := 'purge';
-      if Operation = '' then Operation := WriteOperation('uninstall',
-        LocationsJson(RemoveBackslashUnlessRoot(ExpandConstant('{app}')),
-          PreviousRoot('DataRoot'), PreviousRoot('CacheRoot')),
-        '{#AirkInventorySHA}', DeleteIndexes, DeleteIndexes = 'purge', False, False);
+      if not Handoff then begin
+        Operation := WriteOperation('uninstall',
+          LocationsJson(RemoveBackslashUnlessRoot(ExpandConstant('{app}')),
+            PreviousRoot('DataRoot'), PreviousRoot('CacheRoot')),
+          '{#AirkInventorySHA}', 'purge', True, False, False);
+      end;
       if not FileExists(Operation) then RaiseException('The original uninstall operation is missing.');
       UninstallOperationSHA := GetSHA256OfFile(Operation);
       Image := RetainedInstalledImage(Operation);

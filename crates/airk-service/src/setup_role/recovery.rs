@@ -186,7 +186,6 @@ pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
         readiness: None,
         owner,
         takeover: None,
-        retained: None,
         receipt,
     })
 }

@@ -391,7 +391,7 @@ class LinuxServiceInstaller(unittest.TestCase):
         self.assertLess(shell.index("--prepare"), shell.index("place ||"))
         for absent in ("sudo", "curl ", ".bashrc", ".profile", "@VERSION@", "runtime-source"):
             self.assertNotIn(absent, shell)
-        self.assertIn("airk service uninstall --yes", readme)
+        self.assertIn("airk service uninstall --yes --purge-indexes", readme)
         self.assertIn("unsigned", readme)
         self.assertIn("gh attestation verify " + receipt["artifact"], readme)
 

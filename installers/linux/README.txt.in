@@ -56,8 +56,7 @@ After installation:
 Running install.sh again repairs or upgrades the installation in place and
 keeps the indexes. To uninstall, run:
 
-  airk service uninstall --yes                  # keeps index data
-  airk service uninstall --yes --purge-indexes  # also deletes it
+  airk service uninstall --yes --purge-indexes
 
 Uninstall removes the login unit, the install record and pointer, the packaged
 files and the owned airk link. Removing the extracted download alone does

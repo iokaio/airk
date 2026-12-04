@@ -433,15 +433,12 @@ Installer bootstrapping pairs `--runtime-source <bundled-payload>` with
 `--approved-sha256 <distributor-pinned-manifest-digest>`. The signed or attested
 distribution supplies that pin; hashing arbitrary downloaded bytes does not
 create approval. `--install-only --yes` installs without client enrollment.
-Every installation before 1.8.16 must use the native clean break and rebuild;
-there is no preserved-index migration choice at that boundary. Preserve only
-reviewed source selections and supported preferences, then reconnect clients
-with fresh authority. Supported 1.8.16+ upgrades require the persisted state
-contract as well as the approved version. See the
-[current reset contract](upgrade-rebuild-fallback.md); its historical optional
-rebuild section is no longer current setup guidance. `airk service uninstall [--yes]` uses the native owner to stop/remove owned
-runtime files while preserving source files and index data; removing a downloaded
-installer or ejecting its image is not uninstalling the service.
+Replacing a prior installation starts a fresh catalog. Use
+`airk service uninstall --yes --purge-indexes` to stop the service and remove the
+owned installation, indexes and local state. Source files stay in place. Wait
+for the original removal receipt, then install, add and index the intended
+sources, and reconnect clients with fresh authority.
+[Workbench clean reinstall](service-installation.md#workbench-clean-reinstall)
 
 The native credential owner creates the bearer secret in an owner-protected
 file. Setup returns complete native receipts and references without printing

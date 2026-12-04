@@ -60,8 +60,8 @@ fences pending opens and stale deliveries; unknown close keeps the cache closed
 until a verified new context. Recovery handles remain limited to the current
 native cookie: process death/expiry cannot pretend to resume that authority.
 
-`service uninstall --output json` returns a pending launch observation, never
-proof of removal: `started`, original `operation_id`/`kind`/`delete_indexes`,
+`service uninstall --yes --purge-indexes --output json` confirms the owned
+local-data purge and returns a pending launch observation with `started`, original `operation_id`/`kind`/`delete_indexes`,
 `process_id`, native `receipt`, plus `operation` (the exact retained private
 request) and `recovery_program` (the verified runtime retained outside tracked
 program files). The caller preserves those paths after failure and resumes

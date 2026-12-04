@@ -2,7 +2,10 @@
 use super::*;
 use airk_core::{
     identity::framed_digest,
-    install_record::{InstallRecord, Installer, SETUP_RECEIPT_SCHEMA, SetupPhase, SetupStep},
+    install_record::{
+        IndexDeletion, InstallRecord, Installer, OperationKind, SETUP_RECEIPT_SCHEMA, SetupPhase,
+        SetupStep,
+    },
 };
 use serde_json::{Value, json};
 
@@ -266,8 +269,8 @@ fn upgrade_admits_after_completed_https_predecessor() -> Result<()> {
 }
 
 #[test]
-fn headless_portable_upgrade_records_alias_opt_out_with_the_original_roots() -> Result<()> {
-    headless_upgrade_alias_opt_out(
+fn fresh_headless_portable_setup_records_alias_opt_out() -> Result<()> {
+    fresh_setup_alias_opt_out(
         Installer::Portable,
         "airkctl-portable",
         "--skip-path-alias-check",
@@ -275,11 +278,11 @@ fn headless_portable_upgrade_records_alias_opt_out_with_the_original_roots() -> 
 }
 
 #[test]
-fn silent_inno_upgrade_records_alias_opt_out_and_preserves_an_existing_shortcut() -> Result<()> {
-    headless_upgrade_alias_opt_out(Installer::Inno, "inno", "/SKIPPATHALIASCHECK")
+fn fresh_silent_inno_setup_records_alias_opt_out() -> Result<()> {
+    fresh_setup_alias_opt_out(Installer::Inno, "inno", "/SKIPPATHALIASCHECK")
 }
 
-fn headless_upgrade_alias_opt_out(
+fn fresh_setup_alias_opt_out(
     installer: Installer,
     requested_by: &str,
     switch: &str,
@@ -287,45 +290,27 @@ fn headless_upgrade_alias_opt_out(
     use crate::setup_role::{CliAliasSelection, Host, Setup, SetupMode, SetupRequest, VERSION};
     use airk_core::install_record::{Leftover, payload_inventory::PayloadInventory};
 
-    let mut f = fixture(false)?;
-    f.original.record.version = "1.8.211".into();
-    f.original.record.installed_by.installer = installer;
-    if installer == Installer::Portable {
-        for executable in [
-            &mut f.original.record.executables.airk,
-            &mut f.original.record.executables.airkctl,
-        ] {
-            executable.path = executable.path.rsplit_once('/').unwrap().1.to_owned();
-        }
+    let mut f = fixture(true)?;
+    for path in [
+        &f.operation.locations.program,
+        &f.operation.locations.data,
+        &f.operation.locations.state,
+        &f.operation.locations.cache,
+        &f.operation.locations.logs,
+    ] {
+        airk_ipc::endpoint::prepare_root(Path::new(path))?;
     }
-    f.original.pointer.version = f.original.record.version.clone();
-    let predecessor = canonical(&f.original.record);
-    f.original.pointer.record_sha256 = files::digest_bytes(&predecessor);
-    let program_record = Path::new(&f.original.record.locations.program).join(RECORD_FILE);
-    write(&program_record, &predecessor)?;
-    write(&f.pointer, &canonical(&f.original.pointer))?;
     let state = PathBuf::from(&f.operation.locations.state);
-    let index = Path::new(&f.operation.locations.data).join("existing.index");
-    let settings = state.join("agent-settings.json");
-    write(&index, b"index fixture")?;
-    write(&settings, b"settings fixture")?;
-
-    let shortcut = if installer == Installer::Inno {
-        let bin = Path::new(&f.operation.locations.program).join("bin");
-        airk_ipc::endpoint::prepare_root(&bin)?;
-        let shortcut = bin.join("rk.cmd");
-        write(&shortcut, b"existing shortcut")?;
-        Some(shortcut)
-    } else {
-        None
-    };
-
-    // Both front doors use Install. Native setup checks the installed predecessor.
     f.operation.requested_by = requested_by.into();
     f.operation.options.login_startup = installer == Installer::Inno;
     f.operation.options.start = installer == Installer::Inno;
     f.operation.options.skip_path_alias_check = true;
-    let record = &f.original.record;
+    let mut record = f.candidate.record.clone();
+    if installer == Installer::Portable {
+        for executable in [&mut record.executables.airk, &mut record.executables.airkctl] {
+            executable.path = executable.path.rsplit_once('/').unwrap().1.to_owned();
+        }
+    }
     let service = &record.executables.airk;
     let client = &record.executables.airkctl;
     let bytes = serde_json::to_vec(&json!({
@@ -356,9 +341,6 @@ fn headless_upgrade_alias_opt_out(
     let operation =
         SetupOperation::decode(&original, f.operation.created_unix_ms).map_err(refusal)?;
     let digest = files::digest_bytes(&original);
-    let existing = airk_ipc::install_reader::read_metadata(&f.pointer)
-        .map_err(|(code, message)| anyhow::anyhow!("{code}: {message}"))?
-        .context("predecessor metadata must be present")?;
     let mut setup = Setup {
         receipt: SetupReceipt {
             schema: SETUP_RECEIPT_SCHEMA.into(),
@@ -377,20 +359,21 @@ fn headless_upgrade_alias_opt_out(
         mode: plan::Mode::Complete,
         inventory,
         existing: Some(Installed {
-            pointer: existing.pointer,
-            record: existing.record,
+            pointer: f.original.pointer.clone(),
+            record: f.original.record.clone(),
         }),
         clock: || 1_800_000_000_001,
         host: Host::current(),
         readiness: None,
         owner: None,
         takeover: None,
-        retained: None,
     };
     let blocker = setup
         .clean_break_blocker()
         .context("a live predecessor must block fresh setup")?;
     assert!(blocker.starts_with("clean_break_uninstall_required:"));
+    setup.existing = None;
+    assert!(setup.clean_break_blocker().is_none());
     setup.bind_alias_intent(&request)?;
     request.cli_alias = Some(CliAliasSelection::Auto);
     request.cli_alias_search_path = Some(String::new());
@@ -398,16 +381,9 @@ fn headless_upgrade_alias_opt_out(
     assert!(refusal.to_string().contains("original PATH check opt-out"));
     let candidate = setup.candidate_image()?;
     assert_eq!(candidate.record.locations, f.original.record.locations);
-    assert_eq!(candidate.record.install_id, f.original.record.install_id);
+    assert_ne!(candidate.record.install_id, f.original.record.install_id);
     assert_eq!(candidate.record.installed_by.installer, installer);
-    let prior_state = std::mem::replace(
-        &mut setup.existing.as_mut().unwrap().record.contracts.state,
-        "airk-state/2".into(),
-    );
-    let refusal = setup.compatibility_preflight().unwrap_err();
-    assert!(refusal.to_string().starts_with("state_reset_required:"));
-    setup.existing.as_mut().unwrap().record.contracts.state = prior_state;
-    setup.compatibility_preflight()?;
+    setup.operation_preflight()?;
     setup.owner = Some(Owner::admit(
         &f.pointer,
         &setup.operation,
@@ -431,13 +407,8 @@ fn headless_upgrade_alias_opt_out(
             restarts_old_service: false,
         }]
     );
-    assert_eq!(std::fs::read(index)?, b"index fixture");
-    assert_eq!(std::fs::read(settings)?, b"settings fixture");
-    assert_eq!(std::fs::read(program_record)?, predecessor);
     assert_eq!(std::fs::read(&request.operation)?, original);
-    if let Some(shortcut) = shortcut {
-        assert_eq!(std::fs::read(shortcut)?, b"existing shortcut");
-    }
+    assert!(!Path::new(&f.operation.locations.program).join(RECORD_FILE).exists());
     Ok(())
 }
 
@@ -558,90 +529,6 @@ fn replacing_a_retained_root_at_the_same_path_refuses_recovery() -> Result<()> {
     std::fs::rename(data, data.with_file_name("displaced-data"))?;
     airk_ipc::endpoint::prepare_root(data)?;
     assert!(Owner::load(&f.pointer, &f.operation).is_err());
-    Ok(())
-}
-
-#[test]
-fn keep_data_receipt_and_real_root_continuity_admit_reinstall_after_metadata_removal() -> Result<()>
-{
-    let mut f = fixture(false)?;
-    f.operation.kind = OperationKind::Uninstall;
-    f.operation.options.delete_indexes = IndexDeletion::Keep;
-    f.operation.options.start = false;
-    let installed = Installed {
-        pointer: f.original.pointer.clone(),
-        record: f.original.record.clone(),
-    };
-    for path in [
-        &f.operation.locations.data,
-        &f.operation.locations.state,
-        &f.operation.locations.cache,
-        &f.operation.locations.logs,
-    ] {
-        std::fs::write(
-            Path::new(path).join("preserved"),
-            b"retained private contents",
-        )?;
-    }
-    let mut owner = Owner::admit(
-        &f.pointer,
-        &f.operation,
-        f.operation.created_unix_ms,
-        Some(&installed),
-        None,
-        None,
-    )?;
-    owner.advance(Stage::Prepared)?;
-    owner.retain_before_removal()?;
-    std::fs::remove_file(&f.pointer)?;
-    std::fs::remove_file(Path::new(&f.operation.locations.program).join(RECORD_FILE))?;
-    owner.advance(Stage::RemovalApplied)?;
-    let receipt = SetupReceipt {
-        schema: SETUP_RECEIPT_SCHEMA.into(),
-        operation_id: f.operation.operation_id,
-        operation_sha256: files::digest_bytes(&canonical(&f.operation)),
-        kind: OperationKind::Uninstall,
-        expires_unix_ms: f.operation.expires_unix_ms,
-        steps: vec![
-            SetupStep {
-                phase: SetupPhase::PointerRemoved,
-                at_unix_ms: f.operation.created_unix_ms,
-                outcome: "removed".into(),
-                detail: String::new(),
-            },
-            SetupStep {
-                phase: SetupPhase::RecordRemoved,
-                at_unix_ms: f.operation.created_unix_ms + 1,
-                outcome: "removed".into(),
-                detail: String::new(),
-            },
-            SetupStep {
-                phase: SetupPhase::Complete,
-                at_unix_ms: f.operation.created_unix_ms + 2,
-                outcome: "closed".into(),
-                detail: String::new(),
-            },
-        ],
-        retired: vec![],
-        leftovers: vec![],
-        failure: None,
-        closed: true,
-    };
-    files::write_receipt(
-        &OpenedDirectory::open(Path::new(&f.operation.locations.state))?,
-        &receipt,
-    )?;
-    owner.settle(&receipt)?;
-    drop(owner);
-    assert!(retained_for(&f.pointer, &f.operation.locations)?.is_some());
-    let cache = Path::new(&f.operation.locations.cache);
-    std::fs::rename(cache, cache.with_file_name("displaced-cache"))?;
-    airk_ipc::endpoint::prepare_root(cache)?;
-    assert!(retained_for(&f.pointer, &f.operation.locations).is_err());
-    assert_eq!(
-        std::fs::read(cache.with_file_name("displaced-cache").join("preserved"))?,
-        b"retained private contents"
-    );
     Ok(())
 }
 
@@ -1107,7 +994,6 @@ fn clean_break_same_build_purge_allows_fresh_install_custody() -> Result<()> {
         None,
     )?;
     removal.advance(Stage::Prepared)?;
-    removal.retain_before_removal()?;
     std::fs::remove_file(&f.pointer)?;
     std::fs::remove_file(Path::new(&removing.locations.program).join(RECORD_FILE))?;
     assert_eq!(pending_removal(&f.pointer)?, Some(removing.operation_id));
@@ -1158,7 +1044,6 @@ fn clean_break_same_build_purge_allows_fresh_install_custody() -> Result<()> {
         &removing.locations.state
     ))?);
     assert_eq!(std::fs::read(unrelated)?, b"preserve");
-    assert!(retained_for(&f.pointer, &f.operation.locations)?.is_none());
 
     let fresh = fixture(true)?;
     f.candidate.record.install_id = fresh.candidate.record.install_id;

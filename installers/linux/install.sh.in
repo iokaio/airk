@@ -10,7 +10,7 @@
 # one airk-setup-operation/1 file: predecessor removal, login startup, the
 # install record and pointer, and the service start. When ~/.local/bin exists
 # it adds one receipt-owned airk link there. It never edits shell startup
-# files. Uninstall with "airk service uninstall --yes".
+# files. Uninstall with "airk service uninstall --yes --purge-indexes".
 set -eu
 umask 077
 # Native images are verified; standard tools resolve only from OS-owned locations.

@@ -450,7 +450,7 @@ class CurrentMacInstallTests(unittest.TestCase):
             receipt_path=out/'state/setup'/(operation+'.json');receipt_path.parent.mkdir(parents=True)
             receipt={'closed':True,'operation_id':operation,'failure':None,'retired':[],'leftovers':[]}
             receipt_path.write_text(json.dumps(receipt))
-            accepted={'started':True,'kind':'uninstall','delete_indexes':'keep','operation_id':operation,
+            accepted={'started':True,'kind':'uninstall','delete_indexes':'purge','operation_id':operation,
                       'receipt':str(receipt_path),'operation':str(folder/'operation.json'),
                       'recovery_program':str(recovery),'process_id':124}
             journey.health=Mock(return_value={'instance':'b'*32,'process_id':123});journey.cli=Mock(return_value=accepted)
@@ -462,7 +462,7 @@ class CurrentMacInstallTests(unittest.TestCase):
             commands.run.return_value=SimpleNamespace(stdout='false')
             journey.remove(value)
             self.assertTrue(commands.report['removal']['observed_removal_child_absent'])
-            self.assertEqual(journey.cli.call_args_list,[call('service','uninstall','--yes',timeout=240)]*2)
+            self.assertEqual(journey.cli.call_args_list,[call('service','uninstall','--yes','--purge-indexes',timeout=240)]*2)
             self.assertEqual(commands.run.call_args.args[0][-2:],['--recovery-field','completion-required'])
 
     def test_partial_previous_inputs_never_claim_an_upgrade(self):

@@ -279,7 +279,6 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         readiness: None,
         owner,
         takeover,
-        retained: None,
     };
     if let Some(found) = setup.takeover.as_ref().filter(|_| !read_only) {
         setup.receipt.leftovers.push(Leftover {
@@ -331,22 +330,18 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         println!("{scalar}");
         return Ok(());
     }
+    setup.operation_preflight()?;
     if read_only {
-        if setup.existing.is_none() {
-            setup.retained = transaction::retained_for(&pointer_path, &setup.operation.locations)?;
-        }
         if setup.operation.requested_by == "airkctl-portable" {
             setup.verify_payload()?;
         }
         return setup.plan_report();
     }
-    if setup.owner.is_none() && !plan::removes(setup.operation.kind) {
-        if setup.existing.is_none() {
-            setup.retained = transaction::retained_for(&pointer_path, &setup.operation.locations)?;
-        }
-        if let Some(problem) = setup.clean_break_blocker() {
-            bail!("{problem}");
-        }
+    if setup.owner.is_none()
+        && !plan::removes(setup.operation.kind)
+        && let Some(problem) = setup.clean_break_blocker()
+    {
+        bail!("{problem}");
     }
     setup.bind_alias_intent(&request)?;
     if request.mode == SetupMode::AdmitRemoval {
@@ -416,7 +411,6 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
             }
         }
         let admission_roots = transaction::admission_roots(&setup.operation.locations)?;
-        setup.compatibility_preflight()?;
         let problems = setup.location_problems()?;
         ensure!(
             problems.is_empty(),
@@ -668,7 +662,6 @@ struct Setup {
     /// An abandoned owner of another operation this setup takes over (Plan:
     /// what would be taken over).
     takeover: Option<transaction::Abandoned>,
-    retained: Option<airk_core::install_record::setup_recovery::RetainedInstallation>,
 }
 
 fn bounded(text: String) -> String {
@@ -825,10 +818,6 @@ impl Setup {
         }
         let mut problems =
             plan::location_conflicts(locations, &effects::reserved_roots()?, cfg!(windows));
-        let ours = self
-            .existing
-            .as_ref()
-            .map(|installed| &installed.record.locations);
         let listed: std::collections::BTreeSet<String> =
             self.inventory.files.keys().cloned().collect();
         for (role, path) in plan::roles(locations) {
@@ -854,19 +843,7 @@ impl Setup {
             if owner != path {
                 continue;
             }
-            let adopted = self.owner.is_some()
-                || ours.is_some_and(|ours| {
-                    plan::roles(ours)
-                        .into_iter()
-                        .any(|(other, previous)| other == role && previous == path)
-                })
-                || (role != "program"
-                    && self.retained.as_ref().is_some_and(|retained| {
-                        plan::roles(&retained.installation.record.locations)
-                            .into_iter()
-                            .any(|(other, previous)| other == role && previous == path)
-                    }));
-            if adopted {
+            if self.owner.is_some() {
                 continue;
             }
             let acceptable = match role {
@@ -926,7 +903,6 @@ impl Setup {
     }
 
     fn lock(&mut self) -> Result<()> {
-        self.compatibility_preflight()?;
         if plan::removes(self.operation.kind)
             && plan::purges(self.operation.kind, &self.operation.options)
             && !self.receipt.reached(SetupPhase::PointerRemoved)
@@ -967,53 +943,32 @@ impl Setup {
     }
 
     fn clean_break_blocker(&self) -> Option<String> {
-        if let Some(installed) = &self.existing {
-            return Some(format!(
-                "clean_break_uninstall_required: complete the installed AIRK Service's owned uninstall before installing again. Review its index and local state removal. For AIRK Service {} in {} the state is {}, the default index storage is {}, the cache is {}, and the logs are {}. A new catalog starts empty and needs explicit indexing.",
-                installed.record.version,
-                installed.record.locations.program,
-                installed.record.locations.state,
-                installed.record.locations.data,
-                installed.record.locations.cache,
-                installed.record.locations.logs,
-            ));
-        }
-        self.retained.as_ref().map(|retained| format!(
-            "clean_break_empty_locations_required: the previous uninstall kept AIRK state at {}. Choose empty state and storage locations for the new installation. The retained state stays available for review and cannot supply the new catalog.",
-            retained.installation.record.locations.state,
+        self.existing.as_ref().map(|installed| format!(
+            "clean_break_uninstall_required: complete the installed AIRK Service's owned uninstall before installing again. Review its index and local state removal. For AIRK Service {} in {} the state is {}, the default index storage is {}, the cache is {}, and the logs are {}. A new catalog starts empty and needs explicit indexing.",
+            installed.record.version,
+            installed.record.locations.program,
+            installed.record.locations.state,
+            installed.record.locations.data,
+            installed.record.locations.cache,
+            installed.record.locations.logs,
         ))
     }
 
-    fn compatibility_preflight(&self) -> Result<()> {
-        if plan::removes(self.operation.kind) {
-            return Ok(());
-        }
-        ensure!(
-            self.inventory.version == VERSION,
-            "candidate_build_mismatch: inventory {} differs from setup {VERSION}",
-            self.inventory.version
-        );
-        let original = self
-            .existing
-            .as_ref()
-            .map(|installed| &installed.record)
-            .or_else(|| {
-                self.retained
-                    .as_ref()
-                    .map(|retained| &retained.installation.record)
-            });
-        if let Some(original) = original {
-            plan::preserve_state(&original.version, &self.inventory.version, &original.contracts.state, STATE_CONTRACT,
-                self.operation.acknowledgements.index_reset, plan::purges(self.operation.kind, &self.operation.options))
-                .map_err(|code| anyhow::anyhow!("{code}: downgrade or incompatible state requires explicit index reset and purge"))?;
-        }
-        if plan::purges(self.operation.kind, &self.operation.options) {
+    fn operation_preflight(&self) -> Result<()> {
+        if !plan::removes(self.operation.kind) {
             ensure!(
-                self.operation.acknowledgements.index_reset,
-                "state_reset_required: purge requires explicit reset acknowledgement"
+                self.inventory.version == VERSION,
+                "candidate_build_mismatch: inventory {} differs from setup {VERSION}",
+                self.inventory.version
             );
         }
-        Ok(())
+        plan::reset_admission(
+            self.operation.kind,
+            &self.operation.options,
+            self.operation.acknowledgements.index_reset,
+            self.owner.is_some(),
+        )
+        .map_err(|reason| anyhow::anyhow!("state_reset_required: {reason}"))
     }
 
     fn retire(&mut self) -> Result<()> {
@@ -1224,15 +1179,8 @@ impl Setup {
         )
     }
 
-    /// The installation identity: kept for the same program folder (repair,
-    /// upgrade), otherwise derived from the operation so a resume rewrites
-    /// the same record.
+    /// Derive the new installation identity from the original operation.
     fn install_id(&self) -> Incarnation {
-        if let Some(installed) = &self.existing
-            && installed.record.locations.program == self.operation.locations.program
-        {
-            return installed.record.install_id;
-        }
         let digest = airk_core::identity::framed_digest(
             b"airk/install-id/1",
             &[self.operation.operation_id.as_bytes()],
@@ -1352,8 +1300,7 @@ impl Setup {
         }
         // The service keeps index storage under `locations.data` and its cache
         // under `locations.cache`; an index setup review needs the data folder
-        // to exist. A fresh install, and a reinstall after "delete data", have
-        // neither. They are created owner-only, as the state folder is.
+        // to exist. Setup creates these private folders when needed.
         files::prepare_locations(&self.operation.locations)?;
         let program = self
             .owner
@@ -1585,10 +1532,6 @@ impl Setup {
         if plan::purges(self.operation.kind, &self.operation.options) {
             self.validate_removal_purge_scope()?;
         }
-        self.owner
-            .as_mut()
-            .context("setup owner missing")?
-            .retain_before_removal()?;
         let outcome = match &self.existing {
             Some(installed) if installed.record.locations == self.operation.locations => {
                 if files::remove_pointer(
@@ -2208,10 +2151,7 @@ impl Setup {
             .collect();
         if let Some(installed) = &self.existing {
             let action = match self.operation.kind {
-                airk_core::install_record::OperationKind::Purge => {
-                    "removes it and deletes its indexes"
-                }
-                kind if plan::removes(kind) => "removes it and keeps its indexes",
+                kind if plan::removes(kind) => "removes it and deletes its owned local data",
                 _ => "requires its owned uninstall before a fresh installation",
             };
             text.push_str(&format!(

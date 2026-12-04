@@ -130,11 +130,11 @@ An interrupted or failed setup keeps recovery evidence. Do not delete installati
 
 ## uninstall-airk
 title: How do I uninstall AIRK?
-words: uninstall, remove airk, delete airk, purge, remove service, clean removal, keep indexes, purge indexes
+words: uninstall, remove airk, delete airk, purge, remove service, clean removal, purge indexes
 
-Run airk service uninstall --yes (without --yes it asks first). It stops the service, removes login startup, any certificate trust an older HTTPS build added, and the install pointer and record, then hands the work to setup. airk service status and the printed receipt report the outcome. On Windows, Settings > Apps > AIRK Service also removes the program files.
+Run airk service uninstall --yes --purge-indexes. It stops the service, removes login startup, any certificate trust an older HTTPS build added, and the install pointer and record, then hands the work to setup. airk service status and the printed receipt report the outcome. On Windows, Settings > Apps > AIRK Service also removes the program files.
 
-Index data, service state, cache and logs are kept unless you add --purge-indexes. Your source files are never touched. Before removing, airk service uninstall and the Windows installer take AIRK's own hook entries out of Claude Code's settings. Agent entries in files such as .mcp.json stay until you run airk agents remove.
+Uninstall deletes owned index data, service state, cache and logs. It leaves your source files intact. Before removing, airk service uninstall and the Windows installer take AIRK's own hook entries out of Claude Code's settings. Agent entries in files such as .mcp.json stay until you run airk agents remove.
 
 ## portable-setup
 title: How do I run AIRK without the installer?
@@ -837,7 +837,7 @@ words: files written, what does airk write, state folder, control folder, data f
 - agent-settings.json, agent-sessions.json (fact ids, no prompt text), agent-silent-folders.json and, if you turn it on, agent-trace.jsonl, in the service's control folder.
 - AIRK's entry in your agent's configuration file, and Claude Code's hooks in your user-level settings.
 
-Nothing is written into your repositories by connect or the hooks, and source files are only read. airk service uninstall keeps data unless --purge-indexes is given.
+Nothing is written into your repositories by connect or the hooks, and source files are only read. Confirm removal of the installation and its owned index data, service state, cache and logs with airk service uninstall --yes --purge-indexes.
 
 ## privacy-sources
 title: Does AIRK change my source files?

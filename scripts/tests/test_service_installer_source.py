@@ -103,12 +103,17 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("MaintainHookEntries('remove');", text)
         self.assertNotIn("MaintainHookEntries('repair');", text)
 
-    def test_interactive_removal_passes_purge_consent_to_native_setup(self):
+    def test_new_removal_requires_purge_consent_before_native_setup(self):
         text = SCRIPT.read_text(encoding="utf-8")
         uninstall = text[text.index("procedure CurUninstallStepChanged"):]
-        self.assertIn("DeleteIndexes := 'keep';", uninstall)
-        self.assertRegex(uninstall, r"= IDYES\) then\s+DeleteIndexes := 'purge';")
-        self.assertIn("DeleteIndexes, DeleteIndexes = 'purge', False, False);", uninstall)
+        acknowledgement = uninstall.index("'{param:ACKNOWLEDGE-RESET|0}'")
+        cancellation = uninstall.index("mbConfirmation, MB_OKCANCEL or MB_DEFBUTTON2) <> IDOK")
+        create = uninstall.index("Operation := WriteOperation('uninstall'")
+        self.assertLess(acknowledgement, create)
+        self.assertLess(cancellation, uninstall.index("Abort;", cancellation))
+        self.assertLess(uninstall.index("Abort;", cancellation), create)
+        self.assertIn("'{#AirkInventorySHA}', 'purge', True, False, False);", uninstall)
+        self.assertNotIn("'keep'", uninstall)
 
     def test_fresh_setup_waits_for_windows_registration_cleanup(self):
         text = SCRIPT.read_text(encoding="utf-8")

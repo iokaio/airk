@@ -5,11 +5,11 @@ use super::{Installed, files, plan};
 use airk_core::{
     identity::Incarnation,
     install_record::{
-        IndexDeletion, Locations, MAX_POINTER_BYTES, MAX_RECORD_BYTES, OperationKind, RECORD_FILE,
+        Locations, MAX_POINTER_BYTES, MAX_RECORD_BYTES, RECORD_FILE,
         SetupOperation, SetupReceipt, canonical,
         setup_recovery::{
             InstallationImage, MAX_RECOVERY_BYTES, PublicationPosition, PublicationReceipt,
-            RetainedInstallation, RetainedRoots, RootIdentity, RootObservation,
+            RetainedRoots, RootIdentity, RootObservation,
             active::{
                 ACTIVE_SCHEMA, ActiveSetup, CreatedRoot, RootBinding, RootBindings, RootSnapshot,
                 Stage, Target,
@@ -888,39 +888,6 @@ impl Owner {
         self.update(next)
     }
 
-    pub fn retain_before_removal(&mut self) -> Result<()> {
-        if self.active.operation.kind != OperationKind::Uninstall
-            || self.active.operation.options.delete_indexes == IndexDeletion::Purge
-        {
-            return Ok(());
-        }
-        self.revalidate()?;
-        let Target::Remove { installation } = &self.active.target else {
-            bail!("setup_owner_refused: retention requires original removal image")
-        };
-        let roots = snapshot(&self.active.operation.locations, &mut Vec::new())?.retained;
-        let retained = RetainedInstallation {
-            schema: airk_core::install_record::setup_recovery::RETAINED_SCHEMA.into(),
-            operation_sha256: self.active.operation_sha256,
-            operation: self.active.operation.clone(),
-            installation: installation.as_ref().clone(),
-            roots,
-        };
-        RetainedInstallation::decode(&canonical(&retained)).map_err(refusal)?;
-        let directory = private_child(&self.authority, "retained")?;
-        airk_ipc::endpoint::require_private_directory_handle(directory.as_file())?;
-        airk_ipc::private_record::write_private_at(
-            &directory,
-            &format!("{}.json", installation.record.install_id),
-            &canonical(&retained),
-            MAX_RECOVERY_BYTES,
-            true,
-        )?;
-        directory.sync_all()?;
-        self.authority.sync_all()?;
-        Ok(())
-    }
-
     pub fn reopen_failed(&mut self, receipt: &mut SetupReceipt) -> Result<()> {
         ensure!(
             receipt.closed
@@ -1073,58 +1040,6 @@ impl Owner {
         }
         self.revalidate()
     }
-}
-
-pub(super) fn retained_for(
-    pointer: &Path,
-    locations: &Locations,
-) -> Result<Option<RetainedInstallation>> {
-    let folder = pointer.parent().context("pointer parent")?.join("retained");
-    if !folder.try_exists()? {
-        return Ok(None);
-    }
-    let held = OpenedDirectory::open(&folder)?;
-    airk_ipc::endpoint::require_private_directory_handle(held.as_file())?;
-    let mut found = None;
-    let mut budget = 128;
-    for entry in std::fs::read_dir(&folder)? {
-        ensure!(
-            budget > 0,
-            "retained_ownership_unproven: too many retained records"
-        );
-        budget -= 1;
-        let entry = entry?;
-        let bytes = files::read_bounded(&entry.path(), MAX_RECOVERY_BYTES, true)?;
-        let retained = RetainedInstallation::decode(&bytes).map_err(refusal)?;
-        ensure!(
-            entry.file_name()
-                == OsStr::new(&format!("{}.json", retained.installation.record.install_id)),
-            "retained_ownership_unproven: wrong retained file name"
-        );
-        let old = &retained.installation.record.locations;
-        if old.data != locations.data
-            || old.state != locations.state
-            || old.cache != locations.cache
-            || old.logs != locations.logs
-        {
-            continue;
-        }
-        let mut roots = Vec::new();
-        let observed = snapshot(locations, &mut roots)?.retained;
-        ensure!(
-            observed == retained.roots,
-            "retained_ownership_unproven: retained roots changed"
-        );
-        let receipt = files::read_receipt(Path::new(&old.state), &retained.operation.operation_id)?
-            .context("retained_ownership_unproven: completion receipt missing")?;
-        retained.validate_completion(&receipt).map_err(refusal)?;
-        ensure!(
-            found.is_none(),
-            "retained_ownership_unproven: ambiguous retained installations"
-        );
-        found = Some(retained);
-    }
-    Ok(found)
 }
 
 fn staging(operation: Incarnation, role: &str, nonce: Incarnation) -> String {

@@ -515,9 +515,9 @@ class Journey:
         deadline = self.clock() + 240
         paths = [self.locations["state"] / "setup", self.pointer.parent, self.locations["program"].parent]
         with self.events(paths=paths, pid=health["process_id"]) as observer:
-            accepted = self.cli("service", "uninstall", "--yes", timeout=deadline - self.clock())
+            accepted = self.cli("service", "uninstall", "--yes", "--purge-indexes", timeout=deadline - self.clock())
             require(accepted.get("started") is True and accepted.get("kind") == "uninstall"
-                    and accepted.get("delete_indexes") == "keep" and INCARNATION.fullmatch(accepted.get("operation_id", "")),
+                    and accepted.get("delete_indexes") == "purge" and INCARNATION.fullmatch(accepted.get("operation_id", "")),
                     "native original removal admission unverified")
             receipt_path = self.locations["state"] / "setup" / (accepted["operation_id"] + ".json")
             require(accepted.get("receipt") == str(receipt_path), "removal receipt path crossed")

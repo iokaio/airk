@@ -116,80 +116,16 @@ fn portable_alias_opt_out_keeps_the_upgrade_actions_and_recovery_fence() {
 }
 
 #[test]
-fn compatibility_preflight_preserves_only_same_or_newer_compatible_state() {
-    for (existing, candidate, old_state, new_state, expected) in [
-        ("1.8.37", "1.8.37", "airk-state/1", "airk-state/1", true),
-        ("1.8.37", "1.8.38", "airk-state/1", "airk-state/1", true),
-        ("1.8.38", "1.8.37", "airk-state/1", "airk-state/1", false),
-        ("1.8.37", "1.8.38", "airk-state/2", "airk-state/1", false),
-        (
-            "1.8.37-beta.2",
-            "1.8.37-beta.10",
-            "airk-state/1",
-            "airk-state/1",
-            true,
-        ),
-        (
-            "1.8.37",
-            "1.8.37-beta.10",
-            "airk-state/1",
-            "airk-state/1",
-            false,
-        ),
-        (
-            "1.8.37+previous",
-            "1.8.37+candidate",
-            "airk-state/1",
-            "airk-state/1",
-            true,
-        ),
-        (
-            "unrecognized",
-            "1.8.38",
-            "airk-state/1",
-            "airk-state/1",
-            false,
-        ),
-    ] {
-        assert_eq!(
-            plan::preserve_state(existing, candidate, old_state, new_state, false, false).is_ok(),
-            expected,
-            "{existing} -> {candidate}"
-        );
+fn new_removal_requires_purge_and_explicit_reset_acknowledgement() {
+    let mut options = operation(OperationKind::Uninstall).options;
+    for deletion in [IndexDeletion::Keep, IndexDeletion::Ask] {
+        options.delete_indexes = deletion;
+        assert!(plan::reset_admission(OperationKind::Uninstall, &options, true, false).is_err());
+        assert!(plan::reset_admission(OperationKind::Uninstall, &options, false, true).is_ok());
     }
-    assert_eq!(
-        plan::preserve_state(
-            "1.8.38",
-            "1.8.37",
-            "airk-state/1",
-            "airk-state/1",
-            true,
-            false
-        ),
-        Err("state_reset_required")
-    );
-    assert_eq!(
-        plan::preserve_state(
-            "1.8.38",
-            "1.8.37",
-            "airk-state/1",
-            "airk-state/1",
-            false,
-            true
-        ),
-        Err("state_reset_required")
-    );
-    assert_eq!(
-        plan::preserve_state(
-            "1.8.38",
-            "1.8.37",
-            "airk-state/2",
-            "airk-state/1",
-            true,
-            true
-        ),
-        Ok(())
-    );
+    options.delete_indexes = IndexDeletion::Purge;
+    assert!(plan::reset_admission(OperationKind::Uninstall, &options, false, false).is_err());
+    assert!(plan::reset_admission(OperationKind::Uninstall, &options, true, false).is_ok());
 }
 
 #[test]
@@ -495,13 +431,13 @@ fn program_removal_deletes_the_running_airk_last_and_folders_deepest_first() {
     let listed: BTreeSet<String> = [
         "AIRK.app/Contents/Info.plist",
         "AIRK.app/Contents/MacOS/airk",
-        "AIRK.app/Contents/MacOS/airk",
+        "AIRK.app/Contents/MacOS/airksvc",
         "notices/LICENSE",
     ]
     .into_iter()
     .map(str::to_owned)
     .collect();
-    let order = plan::program_removal(&listed, "AIRK.app/Contents/MacOS/airk");
+    let order = plan::program_removal(&listed, "AIRK.app/Contents/MacOS/airksvc");
     assert_eq!(
         order,
         vec![
@@ -509,7 +445,7 @@ fn program_removal_deletes_the_running_airk_last_and_folders_deepest_first() {
             "AIRK.app/Contents/MacOS/airk".to_owned(),
             "notices/LICENSE".to_owned(),
             "payload-inventory.json".to_owned(),
-            "AIRK.app/Contents/MacOS/airk".to_owned(),
+            "AIRK.app/Contents/MacOS/airksvc".to_owned(),
         ]
     );
     assert_eq!(
@@ -582,7 +518,7 @@ fn only_a_pre_split_extensions_native_airk_blocks_setup() {
     for path in [
         r"C:\Users\fixture\AppData\Local\AIRK Service\program\service\airk.exe",
         r"C:\Users\fixture\AppData\Local\AIRK\runtime\runtimes\ab\airk.exe",
-        r"C:\Users\fixture\.vscode\extensions\iokaio.airk-1.8.23\native\runtime\airk.exe",
+        r"C:\Users\fixture\.vscode\extensions\iokaio.airk-1.8.24\native\runtime\airksvc.exe",
         r"C:\Users\fixture\.vscode\extensions\other.airk-1.0.0\airk.exe",
         r"C:\Users\fixture\extensions-old\iokaio.airk-1.8.23\airk.exe",
     ] {

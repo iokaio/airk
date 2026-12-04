@@ -25,24 +25,16 @@ fn the_handed_over_operation_is_a_valid_uninstall_of_the_installation() {
     let now = 1_800_000_000_000;
     let id = Incarnation::from_bytes([0x0e; 16]);
     let inventory = Sha256Digest::from_bytes([5; 32]);
-    for purge in [false, true] {
-        let built = operation(&verified, id, inventory, purge, now);
-        let decoded = SetupOperation::decode(&canonical(&built), now + 1).unwrap();
-        assert_eq!(decoded, built);
-        assert_eq!(decoded.kind, OperationKind::Uninstall);
-        assert_eq!(decoded.locations, verified.record.locations);
-        assert_eq!(decoded.payload_inventory_sha256, inventory);
-        assert_eq!(
-            decoded.options.delete_indexes,
-            if purge {
-                IndexDeletion::Purge
-            } else {
-                IndexDeletion::Keep
-            }
-        );
-        assert!(!decoded.options.start && !decoded.options.login_startup);
-        assert_eq!(decoded.expires_unix_ms - decoded.created_unix_ms, 600_000);
-    }
+    let built = operation(&verified, id, inventory, now);
+    let decoded = SetupOperation::decode(&canonical(&built), now + 1).unwrap();
+    assert_eq!(decoded, built);
+    assert_eq!(decoded.kind, OperationKind::Uninstall);
+    assert_eq!(decoded.locations, verified.record.locations);
+    assert_eq!(decoded.payload_inventory_sha256, inventory);
+    assert!(decoded.acknowledgements.index_reset);
+    assert_eq!(decoded.options.delete_indexes, IndexDeletion::Purge);
+    assert!(!decoded.options.start && !decoded.options.login_startup);
+    assert_eq!(decoded.expires_unix_ms - decoded.created_unix_ms, 600_000);
 }
 
 #[test]
@@ -56,7 +48,6 @@ fn portable_removal_never_uses_inno_and_pending_output_keeps_original_recovery_p
         &verified(),
         Incarnation::from_bytes([0x0e; 16]),
         Sha256Digest::from_bytes([5; 32]),
-        false,
         1_800_000_000_000,
     );
     assert_eq!(
@@ -68,7 +59,7 @@ fn portable_removal_never_uses_inno_and_pending_output_keeps_original_recovery_p
             Path::new("/private/state/setup/receipt.json")
         ),
         json!({
-            "started":true,"operation_id":"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e","kind":"uninstall","delete_indexes":"keep",
+            "started":true,"operation_id":"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e","kind":"uninstall","delete_indexes":"purge",
             "process_id":4242,"receipt":"/private/state/setup/receipt.json","operation":"/private/é-日本語-🙂/operation.json",
             "recovery_program":"/private/recovery-program"
         })

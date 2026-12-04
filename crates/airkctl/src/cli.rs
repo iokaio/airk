@@ -681,14 +681,13 @@ enum ServiceCommand {
     /// Remove this AIRK Service installation through its signed setup step: stop the service,
     /// remove login startup, the certificate trust an older HTTPS build added, and the install pointer and record.
     ///
-    /// Index data, service state, cache and logs are kept unless --purge-indexes. airk hands
-    /// the work to setup and exits; `airk service status` and the printed receipt report the
-    /// outcome. On Windows, Settings > Apps > AIRK Service also removes the program files.
+    /// Uninstall deletes owned index data, service state, cache and logs. Confirm the reset with
+    /// --purge-indexes. Setup runs after airk exits and reports the outcome in its receipt. On Windows, Settings > Apps > AIRK Service also removes the program files.
     Uninstall {
         /// Confirm the uninstall without an interactive prompt.
         #[arg(long)]
         yes: bool,
-        /// Also delete index data, service state, cache and logs.
+        /// Confirm deletion of owned index data, service state, cache and logs.
         #[arg(long)]
         purge_indexes: bool,
     },
@@ -3523,10 +3522,10 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
             return start_service(cx, selection, runtime_dir);
         }
         ServiceCommand::Uninstall { yes, purge_indexes } => {
-            if !yes {
+            if !yes || !purge_indexes {
                 return usage(
                     cx,
-                    "service uninstall removes this installation; pass --yes to confirm",
+                    "service uninstall removes the installation and its owned local data; pass --yes --purge-indexes to confirm",
                 );
             }
             let verified = match installed(cx) {
@@ -3550,7 +3549,7 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
                     None,
                 )
             });
-            return match crate::uninstall::launch(&verified, purge_indexes) {
+            return match crate::uninstall::launch(&verified) {
                 Ok(mut value) => {
                     value["hooks"] =
                         hooks.unwrap_or_else(|line| serde_json::json!({"skipped": line.message}));

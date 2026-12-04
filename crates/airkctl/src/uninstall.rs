@@ -59,7 +59,6 @@ pub fn operation(
     verified: &Verified,
     operation_id: Incarnation,
     payload_inventory_sha256: Sha256Digest,
-    purge: bool,
     now: u64,
 ) -> SetupOperation {
     SetupOperation {
@@ -71,7 +70,7 @@ pub fn operation(
         requested_by: "airkctl".into(),
         acknowledgements: Acknowledgements {
             predecessor_removal: false,
-            index_reset: purge,
+            index_reset: true,
         },
         locations: verified.record.locations.clone(),
         payload_inventory_sha256,
@@ -79,11 +78,7 @@ pub fn operation(
             login_startup: false,
             trust: None,
             start: false,
-            delete_indexes: if purge {
-                IndexDeletion::Purge
-            } else {
-                IndexDeletion::Keep
-            },
+            delete_indexes: IndexDeletion::Purge,
             skip_path_alias_check: false,
         },
     }
@@ -125,7 +120,7 @@ fn spawn_setup(airk: &Path, operation: &Path) -> Result<u32, ErrorLine> {
 
 /// Hand the uninstall of the verified installation to setup and return what
 /// was started.
-pub fn launch(verified: &Verified, purge: bool) -> Result<Value, ErrorLine> {
+pub fn launch(verified: &Verified) -> Result<Value, ErrorLine> {
     let program = PathBuf::from(&verified.pointer.program);
     let program_pin = airk_process::directory::OpenedDirectory::open(&program)
         .map_err(|error| failed(format!("program directory: {error}")))?;
@@ -148,13 +143,7 @@ pub fn launch(verified: &Verified, purge: bool) -> Result<Value, ErrorLine> {
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce).map_err(|error| failed(format!("operation id: {error}")))?;
     let operation_id = Incarnation::from_bytes(nonce);
-    let operation = operation(
-        verified,
-        operation_id,
-        inventory_digest,
-        purge,
-        now_unix_ms(),
-    );
+    let operation = operation(verified, operation_id, inventory_digest, now_unix_ms());
     let temporary = std::env::temp_dir()
         .canonicalize()
         .map_err(|error| failed(format!("recovery parent: {error}")))?;
