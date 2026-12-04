@@ -88,6 +88,7 @@ Every public `airk` command and subcommand, exactly as `airk <command> --help` p
 - [`airk project`](#airk-project)
 - [`airk projects`](#airk-projects)
 - [`airk read`](#airk-read)
+- [`airk read-document`](#airk-read-document)
 - [`airk records`](#airk-records)
 - [`airk records list`](#airk-records-list)
 - [`airk records read`](#airk-records-read)
@@ -232,6 +233,7 @@ Commands:
   relationships  Follow indexed relationships of a symbol in --direction, optionally of one --kind, up to --hops levels
   tests          The tests that cover an indexed file, or one symbol it defines, and the command that runs only those (`airk_covering_tests`). Static reading; runs nothing
   find           Where a name or phrase is in the indexed code: definitions, then uses, then text (`find_code`), each with the range of its enclosing definition and the file's role
+  read-document  Read one indexed document with its original location and current revision
   related        What belongs with a target or a described change (`related_code`): definition, callers, callees, configuration and documents, each with a role and a reason, then covering tests
   map            Request the indexed repository map (`airk_session_map`). Enable tools.map.enabled in Agent settings
   search         Search indexed evidence; results carry file, line and revision citations
@@ -4494,6 +4496,87 @@ Options:
 
       --max-bytes <MAX_BYTES>
           [default: 8192]
+
+  -h, --help
+          Print help
+```
+
+## airk read-document
+
+```text
+Read one indexed document with its original location and current revision
+
+Usage: airk read-document [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]
+          Exact indexed document path
+
+Options:
+      --args <ARGS>
+          Native JSON argument object, up to 64 KiB
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --args-file <ARGS_FILE>
+          Read the native JSON argument object from a regular file
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --document-index <DOCUMENT_INDEX>
+          Narrow the admitted scope to one index by ID or unambiguous name
+
+      --collection <COLLECTION>
+          [default: default]
+
+      --section <SECTION>
+
+
+      --page <PAGE>
+
+
+      --sheet <SHEET>
+
+
+      --range <RANGE>
+          A1 cell or inclusive range within --sheet
+
+      --phrase <PHRASE>
+
+
+      --detail
+
+
+      --continuation <CONTINUATION>
+
 
   -h, --help
           Print help
