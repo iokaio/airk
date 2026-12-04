@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 const CONNECTING: &str = "Lost connection to the Workbench service · reconnecting…";
 const FAILED: &str = "Couldn't reconnect. Your draft is kept; press R to retry or Ctrl+C to quit";
+const INVALID: &str = "Workbench protocol error. The owner reply could not be verified. Your draft is kept. Press R to reopen or Ctrl+C to quit.";
 const BACKOFF: [Duration; 2] = [Duration::from_millis(200), Duration::from_millis(600)];
 
 pub(super) fn drop_class(error: &ErrorLine) -> Option<Class> {
@@ -22,7 +23,19 @@ pub(super) fn drop_class(error: &ErrorLine) -> Option<Class> {
     }
 }
 
+pub(super) fn protocol_error(error: &ErrorLine) -> bool {
+    matches!(
+        error.code.as_str(),
+        "workbench_terminal_owner_unverified" | crate::workbench::broker::PROTOCOL
+    )
+}
+
+pub(super) fn interrupted(error: &ErrorLine) -> bool {
+    drop_class(error).is_some() || protocol_error(error)
+}
+
 fn recover<T>(
+    mut manual_notice: Option<&'static str>,
     now: impl Fn() -> Instant,
     mut poll: impl FnMut(&str) -> Result<Option<Input>, ErrorLine>,
     mut attempt: impl FnMut() -> Result<T, ErrorLine>,
@@ -30,33 +43,39 @@ fn recover<T>(
     let mut tries = 0;
     let mut due = now();
     loop {
-        let manual = tries > BACKOFF.len();
-        match poll(if manual { FAILED } else { CONNECTING })? {
+        match poll(manual_notice.unwrap_or(CONNECTING))? {
             Some(Input::Quit | Input::Stop) => return Ok(None),
-            Some(Input::Character('r' | 'R')) if manual => {
+            Some(Input::Character('r' | 'R')) if manual_notice.is_some() => {
+                manual_notice = None;
                 tries = 0;
                 due = now();
             }
             _ => {}
         }
-        if tries <= BACKOFF.len() && now() >= due {
-            if let Ok(value) = attempt() {
-                return Ok(Some(value));
+        if manual_notice.is_none() && now() >= due {
+            match attempt() {
+                Ok(value) => return Ok(Some(value)),
+                Err(error) if protocol_error(&error) => manual_notice = Some(INVALID),
+                Err(_) => match BACKOFF.get(tries) {
+                    Some(delay) => {
+                        due = now() + *delay;
+                        tries += 1;
+                    }
+                    None => manual_notice = Some(FAILED),
+                },
             }
-            if let Some(delay) = BACKOFF.get(tries) {
-                due = now() + *delay;
-            }
-            tries += 1;
         }
     }
 }
 
 pub(super) fn reconnect<T>(
     terminal: &mut Terminal,
+    cause: &ErrorLine,
     unknown: bool,
     attempt: impl FnMut() -> Result<T, ErrorLine>,
 ) -> Result<Option<T>, ErrorLine> {
     recover(
+        protocol_error(cause).then_some(INVALID),
         Instant::now,
         |notice| {
             let mut screen = Screen::new("Connection", "Workbench", "Connection", notice);
@@ -87,31 +106,39 @@ impl Chat {
                 Ok(()) => return Ok(()),
                 Err(error) => error,
             };
-            let Some(class) = drop_class(&error) else {
+            if !interrupted(&error) {
                 return Err(error);
-            };
+            }
+            if protocol_error(&error) && cx.output == super::Output::Json {
+                super::check_output(super::json_line(cx, &error))?;
+            }
             let unknown = self.active.is_some() || error.code == "workbench_send_outcome_unknown";
             self.review = None;
             self.confirmation = None;
             self.scoring_confirmation = None;
             // A disconnected service can receive its advisory on the newly admitted window.
             // If an owner-only drop can reach the old window, report there once.
-            let report_on_reopen = class == Class::ServiceChannelDisconnected
-                || self
-                    .scope
-                    .report_connection(Some(class))
-                    .is_err_and(|error| {
-                        matches!(
-                            error.code.as_str(),
-                            "window_unknown" | "service_instance_changed" | "service_unavailable"
-                        )
-                    });
-            let replacement = reconnect(terminal, unknown, || self.reopen(selection, mode))?;
+            let report_on_reopen = drop_class(&error).filter(|&class| {
+                class == Class::ServiceChannelDisconnected
+                    || self
+                        .scope
+                        .report_connection(Some(class))
+                        .is_err_and(|error| {
+                            matches!(
+                                error.code.as_str(),
+                                "window_unknown"
+                                    | "service_instance_changed"
+                                    | "service_unavailable"
+                            )
+                        })
+            });
+            let replacement =
+                reconnect(terminal, &error, unknown, || self.reopen(selection, mode))?;
             let Some(mut fresh) = replacement else {
                 return Ok(());
             };
             // Report once on the admitted window; a lost acknowledgement is never replayed.
-            if report_on_reopen {
+            if let Some(class) = report_on_reopen {
                 let _ = fresh.scope.report_connection(Some(class));
             }
             self.restore_local(&mut fresh)?;
@@ -172,6 +199,46 @@ mod tests {
     use std::cell::Cell;
 
     #[test]
+    fn owner_protocol_errors_keep_the_draft_for_manual_reopen_without_a_drop_report() {
+        let error = super::super::owner_error(crate::workbench::broker::PROTOCOL, "invalid reply");
+        assert!(interrupted(&error));
+        assert!(drop_class(&error).is_none());
+        let draft = String::from("local draft");
+        let mut keys = [Input::Send, Input::Command, Input::Character('R')].into_iter();
+        let attempts = Cell::new(0);
+        let recovered = recover(
+            protocol_error(&error).then_some(INVALID),
+            Instant::now,
+            |notice| {
+                assert_eq!(notice, INVALID);
+                assert_eq!(attempts.get(), 0);
+                Ok(Some(keys.next().unwrap()))
+            },
+            || {
+                attempts.set(attempts.get() + 1);
+                Ok(draft.as_str())
+            },
+        )
+        .unwrap();
+        assert_eq!(attempts.get(), 1);
+        assert_eq!(recovered, Some("local draft"));
+
+        let mut notices = Vec::new();
+        let result = recover(
+            None,
+            Instant::now,
+            |notice| {
+                notices.push(notice.to_owned());
+                Ok((notice == INVALID).then_some(Input::Quit))
+            },
+            || -> Result<(), ErrorLine> { Err(error.clone()) },
+        )
+        .unwrap();
+        assert_eq!(notices, [CONNECTING, INVALID]);
+        assert!(result.is_none());
+    }
+
+    #[test]
     fn failed_reconnect_keeps_the_draft_until_retry_or_quit_and_never_replays_input() {
         let clock = Instant::now();
         let tick = Cell::new(0);
@@ -179,6 +246,7 @@ mod tests {
         let mut manual_polls = 0;
         let draft = String::from("unsent review");
         let result = recover(
+            None,
             || clock + Duration::from_secs(tick.get()),
             |notice| {
                 tick.set(tick.get() + 1);
@@ -208,6 +276,7 @@ mod tests {
         for key in [Input::Quit, Input::Stop] {
             let mut key = Some(key);
             let quit = recover(
+                None,
                 Instant::now,
                 |_| Ok(key.take()),
                 || -> Result<(), ErrorLine> { panic!("quit must not reconnect") },

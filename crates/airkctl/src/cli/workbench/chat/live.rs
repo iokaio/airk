@@ -176,15 +176,20 @@ pub(super) fn run(cx: &mut Context, selection: Selection, options: ConsoleOption
         let mut chat = match Chat::open(control.clone(), &selection, project, options.clone(), None)
         {
             Ok(chat) => chat,
-            Err(error) if reconnect::drop_class(&error).is_some() => {
-                let Some(mut fresh) = reconnect::reconnect(&mut terminal, false, || {
+            Err(error) if reconnect::interrupted(&error) => {
+                if reconnect::protocol_error(&error) && cx.output == Output::Json {
+                    check_output(json_line(cx, &error))?;
+                }
+                let Some(mut fresh) = reconnect::reconnect(&mut terminal, &error, false, || {
                     let project = project::selected(&control, project_id, None)?;
                     Chat::open(control.clone(), &selection, project, options.clone(), None)
                 })?
                 else {
                     return Ok(());
                 };
-                let _ = fresh.scope.report_connection(reconnect::drop_class(&error));
+                if let Some(class) = reconnect::drop_class(&error) {
+                    let _ = fresh.scope.report_connection(Some(class));
+                }
                 fresh
             }
             Err(error) => return Err(error),
@@ -236,7 +241,10 @@ impl Chat {
         let folder_name = scope.folder_name(&working_directory);
         let mut owner = Owner::open(&scope)?;
         let (read_only, requested) = permissions::startup(options.edit_mode);
-        let permission = permissions::query(&mut owner, &scope, &adapter, requested).ok();
+        let permission = match permissions::query(&mut owner, &scope, &adapter, requested) {
+            Err(error) if reconnect::interrupted(&error) => return Err(error),
+            result => result.ok(),
+        };
         Ok(Self {
             owner,
             scope,
@@ -689,7 +697,7 @@ impl Chat {
                                 }
                                 Ok(false) => return Ok(()),
                                 Err(error) => {
-                                    if reconnect::drop_class(&error).is_some() {
+                                    if reconnect::interrupted(&error) {
                                         return Err(error);
                                     }
                                     if cx.output == Output::Json {
@@ -760,11 +768,8 @@ impl Chat {
                         }
                     });
                     if let Err(error) = result {
-                        if reconnect::drop_class(&error).is_some()
-                            || matches!(
-                                error.code.as_str(),
-                                "workbench_terminal_owner_unverified" | "workbench_terminal_output"
-                            )
+                        if reconnect::interrupted(&error)
+                            || error.code == "workbench_terminal_output"
                         {
                             return Err(error);
                         }

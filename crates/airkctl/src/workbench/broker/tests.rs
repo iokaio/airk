@@ -380,11 +380,13 @@ fn delayed_prepare_is_busy_and_a_disconnected_owner_is_lost() {
         },
     }));
     let (input, requests) = mpsc::sync_channel(2);
-    let output = Arc::new(Mutex::new(Replies::default()));
+    let output = Arc::new(Mutex::new(Replies {
+        input: Some(input),
+        ..Default::default()
+    }));
     let mut broker = Broker {
         host: Some(Host {
             child: None,
-            input: Some(input),
             output: output.clone(),
         }),
         owner: Some(id(7)),
@@ -416,11 +418,11 @@ fn delayed_prepare_is_busy_and_a_disconnected_owner_is_lost() {
             .pending
             .remove(&frame.id)
             .unwrap()
-            .send(Outcome::OwnerRenewed { lease_ms: 30_000 })
+            .send(Ok(Outcome::OwnerRenewed { lease_ms: 30_000 }))
             .unwrap();
         assert!(matches!(
             receiver.try_recv(),
-            Ok(Outcome::OwnerRenewed { .. })
+            Ok(Ok(Outcome::OwnerRenewed { .. }))
         ));
     }
     let route = output
@@ -429,7 +431,7 @@ fn delayed_prepare_is_busy_and_a_disconnected_owner_is_lost() {
         .pending
         .remove(&late.id)
         .expect("late reply retains its own route");
-    assert!(route.send(refused("fixture_late_reply")).is_err());
+    assert!(route.send(Ok(refused("fixture_late_reply"))).is_err());
     let peer = std::thread::spawn(move || {
         let renew = requests.recv().unwrap();
         output
@@ -438,7 +440,7 @@ fn delayed_prepare_is_busy_and_a_disconnected_owner_is_lost() {
             .pending
             .remove(&renew.id)
             .unwrap()
-            .send(Outcome::OwnerRenewed { lease_ms: 30_000 })
+            .send(Ok(Outcome::OwnerRenewed { lease_ms: 30_000 }))
             .unwrap();
     });
     assert!(matches!(
@@ -451,4 +453,94 @@ fn delayed_prepare_is_busy_and_a_disconnected_owner_is_lost() {
         Err(LOST)
     ));
     assert!(broker.host.is_none() && broker.owner.is_none());
+}
+
+#[test]
+fn broken_owner_input_wakes_the_first_exchange_while_output_is_open() {
+    let (input, writer) = io::pipe().unwrap();
+    drop(input);
+    let (reader, _open_output) = io::pipe().unwrap();
+    let mut host = Host::attach(None, writer, reader).unwrap();
+    let (finished, first) = mpsc::channel();
+    let task = std::thread::spawn(move || {
+        let outcome = host.exchange(
+            Request::RenewOwner {},
+            Instant::now() + Duration::from_secs(30),
+        );
+        finished.send(matches!(outcome, Err(LOST))).unwrap();
+        assert!(matches!(
+            host.write(Request::RenewOwner {}, None),
+            Err(LOST)
+        ));
+    });
+    assert!(
+        first
+            .recv_timeout(DEADLINE)
+            .expect("writer must wake the pending exchange")
+    );
+    task.join().unwrap();
+}
+
+#[test]
+fn invalid_owner_frames_and_unknown_reply_ids_are_sticky_protocol_refusals() {
+    use std::io::Write;
+    for invalid_bytes in [
+        Some(vec![0, 0, 0, 1, b'?']),
+        Some(
+            ((MAX_RESPONSE_FRAME_BYTES + 1) as u32)
+                .to_be_bytes()
+                .to_vec(),
+        ),
+        None,
+    ] {
+        let (mut requests, writer) = io::pipe().unwrap();
+        let (reader, mut replies) = io::pipe().unwrap();
+        let mut host = Host::attach(None, writer, reader).unwrap();
+        let peer = std::thread::spawn(move || {
+            let req: WorkbenchOwnerRequestFrame =
+                read_frame_limited(&mut requests, MAX_REQUEST_FRAME_BYTES)
+                    .unwrap()
+                    .unwrap();
+            if let Some(bytes) = invalid_bytes {
+                replies.write_all(&bytes).unwrap();
+            } else {
+                let mut different = *req.id.as_bytes();
+                different[0] ^= 1;
+                write_frame_limited(
+                    &mut replies,
+                    &airk_core::workbench_owner::WorkbenchOwnerReply {
+                        id: Incarnation::from_bytes(different),
+                        outcome: Outcome::OwnerRenewed { lease_ms: 30_000 },
+                    },
+                    MAX_RESPONSE_FRAME_BYTES,
+                )
+                .unwrap();
+            }
+            // The invalid stream closes the writer without accepting another request.
+            assert!(
+                read_frame_limited::<_, WorkbenchOwnerRequestFrame>(
+                    &mut requests,
+                    MAX_REQUEST_FRAME_BYTES
+                )
+                .unwrap()
+                .is_none()
+            );
+        });
+        assert!(matches!(
+            host.exchange(Request::RenewOwner {}, Instant::now() + DEADLINE),
+            Err(PROTOCOL)
+        ));
+        assert!(matches!(
+            host.write(Request::RenewOwner {}, None),
+            Err(PROTOCOL)
+        ));
+        assert!(matches!(
+            refused(PROTOCOL),
+            Outcome::Refused {
+                retryable: false,
+                ..
+            }
+        ));
+        peer.join().unwrap();
+    }
 }

@@ -57,6 +57,7 @@ pub(crate) fn owner_refusal_message(code: &str) -> &str {
         airk_core::workbench_admission::PUBLICATION_UNVERIFIED => {
             "Could not confirm the selected indexes are current. Try again."
         }
+        broker::PROTOCOL => "The Workbench owner sent an invalid or uncorrelated reply.",
         broker::BUSY => "The Workbench service is busy. Try again.",
         broker::CAPACITY => "The Workbench owner reached its admission limit.",
         codex::IMPORT_TIMEOUT => codex::IMPORT_MESSAGE,

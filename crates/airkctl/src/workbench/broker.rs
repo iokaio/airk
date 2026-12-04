@@ -52,6 +52,7 @@ const MAX_PENDING_REPLIES: usize = 64;
 pub(crate) const CAPACITY: &str = "workbench_admission_capacity";
 const MISMATCH: &str = "workbench_packet_binding_mismatch";
 const LOST: &str = "workbench_owner_closed";
+pub(crate) const PROTOCOL: &str = "workbench_protocol_mismatch";
 pub(crate) const BUSY: &str = "workbench_owner_busy";
 type Key = (Incarnation, Incarnation);
 type WindowRequest<'a> =
@@ -202,7 +203,7 @@ impl Broker {
         let output = child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
         let input = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
         Ok(Self {
-            next_host: Some(Host::attach(child, input, output)?),
+            next_host: Some(Host::attach(Some(child), input, output)?),
             ..Self::default()
         })
     }
@@ -212,7 +213,7 @@ impl Broker {
         let output = child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
         let input = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
         Ok(Self {
-            next_host: Some(Host::attach(child, input, output)?),
+            next_host: Some(Host::attach(Some(child), input, output)?),
             fixture_host: true,
             ..Self::default()
         })
@@ -624,37 +625,61 @@ pub(crate) fn refused(code: &str) -> Outcome {
     }
 }
 
+type RoutedReply = Result<Outcome, &'static str>;
+
 #[derive(Default)]
 struct Replies {
-    pending: BTreeMap<Incarnation, mpsc::SyncSender<Outcome>>,
+    pending: BTreeMap<Incarnation, mpsc::SyncSender<RoutedReply>>,
     feedback: Option<(Incarnation, Instant)>,
-    closed: bool,
+    failure: Option<&'static str>,
+    input: Option<mpsc::SyncSender<WorkbenchOwnerRequestFrame>>,
+}
+
+impl Replies {
+    fn fail(&mut self, code: &'static str) {
+        let code = *self.failure.get_or_insert(code);
+        self.input.take();
+        for (_, sender) in std::mem::take(&mut self.pending) {
+            let _ = sender.try_send(Err(code));
+        }
+    }
+}
+
+fn frame_failure(error: &io::Error) -> &'static str {
+    match error.kind() {
+        io::ErrorKind::BrokenPipe
+        | io::ErrorKind::UnexpectedEof
+        | io::ErrorKind::ConnectionReset
+        | io::ErrorKind::ConnectionAborted
+        | io::ErrorKind::NotConnected => LOST,
+        _ => PROTOCOL,
+    }
 }
 
 struct Host {
     child: Option<Child>,
-    input: Option<mpsc::SyncSender<WorkbenchOwnerRequestFrame>>,
     output: Arc<Mutex<Replies>>,
 }
 
 pub(crate) struct FeedbackReply {
-    answer: mpsc::Receiver<Outcome>,
+    answer: mpsc::Receiver<RoutedReply>,
     until: Instant,
 }
 
 impl FeedbackReply {
     pub(crate) fn wait(self) -> Outcome {
-        self.answer
-            .recv_timeout(self.until.saturating_duration_since(Instant::now()))
-            .unwrap_or_else(|_| {
-                Outcome::FeedbackSubmitted {
-                    result: Box::new(airk_core::workbench_owner::WorkbenchFeedbackResult {
-                        status: "feedback_outcome_unknown".into(),
-                        message: "The outcome is unknown. Check the tracker for the issue before trying again.".into(),
-                        issue_url: None,
-                    }),
-                }
-            })
+        let remaining = self.until.saturating_duration_since(Instant::now());
+        match self.answer.recv_timeout(remaining) {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(PROTOCOL)) => refused(PROTOCOL),
+            _ => Outcome::FeedbackSubmitted {
+                result: Box::new(airk_core::workbench_owner::WorkbenchFeedbackResult {
+                    status: "feedback_outcome_unknown".into(),
+                    message: "The outcome is unknown. Check the tracker for the issue before trying again.".into(),
+                    issue_url: None,
+                }),
+            },
+        }
     }
 }
 
@@ -691,33 +716,47 @@ impl Host {
             .stdout(Stdio::from(output))
             .stderr(Stdio::null())
             .spawn()?;
-        Self::attach(child, OwnerInput(parent.try_clone()?), parent)
+        Self::attach(Some(child), OwnerInput(parent.try_clone()?), parent)
     }
 
     #[cfg(windows)]
     fn from_child(mut child: Child) -> io::Result<Self> {
         let stdout = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
         let stdin = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
-        Self::attach(child, stdin, stdout)
+        Self::attach(Some(child), stdin, stdout)
     }
 
     fn attach(
-        child: Child,
+        child: Option<Child>,
         mut stdin: impl io::Write + Send + 'static,
         mut stdout: impl io::Read + Send + 'static,
     ) -> io::Result<Self> {
         let (input, requests) = mpsc::sync_channel(2);
-        let output = Arc::new(Mutex::new(Replies::default()));
-        let host = Self {
-            child: Some(child),
+        let output = Arc::new(Mutex::new(Replies {
             input: Some(input),
+            ..Replies::default()
+        }));
+        let host = Self {
+            child,
             output: output.clone(),
         };
+        let writer_routes = output.clone();
         std::thread::Builder::new()
             .name("workbench-broker-input".into())
             .spawn(move || {
                 for request in requests {
-                    if write_frame_limited(&mut stdin, &request, MAX_REQUEST_FRAME_BYTES).is_err() {
+                    if !writer_routes
+                        .lock()
+                        .is_ok_and(|routes| routes.failure.is_none())
+                    {
+                        break;
+                    }
+                    if let Err(error) =
+                        write_frame_limited(&mut stdin, &request, MAX_REQUEST_FRAME_BYTES)
+                    {
+                        if let Ok(mut routes) = writer_routes.lock() {
+                            routes.fail(frame_failure(&error));
+                        }
                         break;
                     }
                 }
@@ -725,17 +764,26 @@ impl Host {
         std::thread::Builder::new()
             .name("workbench-broker-output".into())
             .spawn(move || {
-                while let Ok(Some(frame)) =
-                    read_frame_limited(&mut stdout, MAX_RESPONSE_FRAME_BYTES)
-                {
-                    let WorkbenchOwnerOutputFrame::Reply(reply) = frame else {
-                        continue;
-                    };
+                loop {
+                    let frame = read_frame_limited(&mut stdout, MAX_RESPONSE_FRAME_BYTES);
                     let Ok(mut routes) = output.lock() else {
                         return;
                     };
+                    let reply = match frame {
+                        Ok(Some(WorkbenchOwnerOutputFrame::Reply(reply))) => reply,
+                        Ok(Some(WorkbenchOwnerOutputFrame::Event(_))) => continue,
+                        Ok(None) => {
+                            routes.fail(LOST);
+                            return;
+                        }
+                        Err(error) => {
+                            routes.fail(frame_failure(&error));
+                            return;
+                        }
+                    };
                     let Some(sender) = routes.pending.remove(&reply.id) else {
-                        break;
+                        routes.fail(PROTOCOL);
+                        return;
                     };
                     if routes.feedback.is_some_and(|(id, _)| id == reply.id)
                         && matches!(
@@ -745,11 +793,7 @@ impl Host {
                     {
                         routes.feedback = None;
                     }
-                    let _ = sender.try_send(reply.outcome);
-                }
-                if let Ok(mut routes) = output.lock() {
-                    routes.closed = true;
-                    routes.pending.clear();
+                    let _ = sender.try_send(Ok(reply.outcome));
                 }
             })?;
         Ok(host)
@@ -767,15 +811,15 @@ impl Host {
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .map_err(|error| match error {
                 mpsc::RecvTimeoutError::Timeout => BUSY,
-                mpsc::RecvTimeoutError::Disconnected => LOST,
-            })
+                mpsc::RecvTimeoutError::Disconnected => "workbench_owner_unverified",
+            })?
     }
 
     fn write(
         &self,
         request: Request,
         feedback: Option<Instant>,
-    ) -> Result<mpsc::Receiver<Outcome>, &'static str> {
+    ) -> Result<mpsc::Receiver<RoutedReply>, &'static str> {
         let id = super::protocol::new_id().map_err(|_| "workbench_owner_unverified")?;
         let request =
             serde_json::value::to_raw_value(&request).map_err(|_| "workbench_protocol_mismatch")?;
@@ -783,8 +827,8 @@ impl Host {
             .output
             .lock()
             .map_err(|_| "workbench_owner_unverified")?;
-        if routes.closed {
-            return Err(LOST);
+        if let Some(code) = routes.failure {
+            return Err(code);
         }
         if routes.pending.contains_key(&id) {
             return Err("workbench_owner_unverified");
@@ -797,7 +841,8 @@ impl Host {
             return Err(CAPACITY);
         }
         let (sender, pending) = mpsc::sync_channel(1);
-        self.input
+        routes
+            .input
             .as_ref()
             .ok_or(LOST)?
             .try_send(WorkbenchOwnerRequestFrame { id, request })
@@ -817,11 +862,13 @@ impl Drop for Host {
     fn drop(&mut self) {
         // EOF instructs the host to end its turn jobs. The host still owns
         // any admitted feedback delivery and its durable settlement.
-        self.input.take();
+        let feedback = self.output.lock().ok().and_then(|mut routes| {
+            routes.input.take();
+            routes.feedback
+        });
         let Some(child) = self.child.take() else {
             return;
         };
-        let feedback = self.output.lock().ok().and_then(|routes| routes.feedback);
         if let Some((_, until)) = feedback {
             // The session must not wait for delivery to settle before resolving Close.
             // If the reaper cannot start, EOF still reaches the independent host.
