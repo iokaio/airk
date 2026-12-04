@@ -118,7 +118,7 @@ async fn cli_catalog(f: &Fixture) -> Result<Value> {
         .window(f.session_window().await?)
         .arg("--service-runtime-dir")
         .arg(&f.control)
-        .args(["tools", "list", "--json"]);
+        .args(["tools", "list", "--output", "json"]);
     let output = tokio::task::spawn_blocking(move || read_retry::output(&mut command)).await??;
     cli_json("native CLI catalog", output)
 }
