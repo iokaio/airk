@@ -27,50 +27,6 @@ ci = load("standalone_macos_ci", "scripts/ci-macos-sign.py")
 
 
 class StandaloneMacInstaller(unittest.TestCase):
-    def test_bootstrap_uses_distributor_pin_and_native_guided_setup_for_both_architectures(self):
-        pin = "ab" * 32
-        for target, architecture in package.TARGETS.items():
-            with self.subTest(target=target):
-                executable_pin = "cd" * 32
-                files = package.installer_files("1.8.14", target, pin, executable_pin)
-                script = files["Install AIRK.command"].decode()
-                self.assertNotIn("@@", script)
-                self.assertIn('exec "$airk" setup --runtime-source "$runtime_dir" --approved-sha256', script)
-                self.assertIn("'" + pin + "'", script)
-                self.assertIn('"$actual_manifest" != "' + pin + '"', script)
-                self.assertIn('"$actual_executable" != "' + executable_pin + '"', script)
-                self.assertIn('! -f "$airk" || -L "$airk"', script)
-                self.assertLess(script.index('"$actual_executable" !='), script.index('exec "$airk"'))
-                self.assertLess(script.index('/usr/bin/codesign --verify --strict'), script.index('exec "$airk"'))
-                self.assertIn('"$(/usr/bin/uname -m)" != "' + architecture + '"', script)
-                self.assertNotIn("python", script)
-                self.assertNotIn("sudo", script)
-                self.assertNotIn(".vsix", script)
-                self.assertIn('installed executable with "uninstall"', files["README.txt"].decode())
-        for version, target, digest, executable in [("1.8.14;whoami", next(iter(package.TARGETS)), pin, pin),
-                ("1.8.14", "unknown", pin, pin), ("1.8.14", next(iter(package.TARGETS)), "a;whoami", pin),
-                ("1.8.14", next(iter(package.TARGETS)), pin, "wrong-executable-pin")]:
-            with self.assertRaises(ValueError):
-                package.installer_files(version, target, digest, executable)
-
-    def test_staging_copies_only_verified_native_bytes_and_rejects_changes_and_escape(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            base = Path(temporary)
-            runtime = base / "runtime"
-            runtime.mkdir()
-            native = b"fictional signed native payload; never executed"
-            (runtime / "airk").write_bytes(native)
-            files = {"airk": hashlib.sha256(native).hexdigest()}
-            package.stage(runtime.resolve(), base / "contents", files, ("airk",), {"README.txt": b"native only"})
-            self.assertEqual((base / "contents/runtime/airk").read_bytes(), native)
-            self.assertEqual((runtime / "airk").read_bytes(), native)
-            (runtime / "airk").write_bytes(b"changed")
-            with self.assertRaisesRegex(ValueError, "changed"):
-                package.stage(runtime.resolve(), base / "changed", files, ("airk",), {})
-            (base / "foreign").write_bytes(native)
-            with self.assertRaisesRegex(ValueError, "escaped"):
-                package.stage(runtime.resolve(), base / "escape", {"../foreign": files["airk"]}, (), {})
-
     def test_image_verification_requires_timestamp_team_and_exact_public_certificate(self):
         public = b"fictional public certificate"
         identity = hashlib.sha1(public).hexdigest()
@@ -104,6 +60,22 @@ class StandaloneMacInstaller(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Mac runner"):
                 package.package_installer(SimpleNamespace(target="aarch64-apple-darwin"))
             tools.assert_not_called()
+
+    def test_pre_split_runtime_is_refused_before_signing_or_staging(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime, signed, output = root / "runtime", root / "signed", root / "output"
+            runtime.mkdir()
+            signed.mkdir()
+            (runtime / "airk-runtime.json").write_text('{"schema":2,"version":"1.8.23"}')
+            args = SimpleNamespace(target="aarch64-apple-darwin", identity="a" * 40, team_id=package.TEAM,
+                                   keychain=root / "fixture.keychain", notary_profile="fixture",
+                                   runtime_dir=runtime, signed_dir=signed, output=output)
+            with patch.object(package.sys, "platform", "darwin"), patch.object(package, "run") as tools:
+                with self.assertRaisesRegex(ValueError, "current AIRK Service pair"):
+                    package.package_installer(args)
+                tools.assert_not_called()
+            self.assertFalse(output.exists())
 
     def test_ci_installer_hook_reuses_existing_keychain_and_contains_no_credentials_or_editor_actions(self):
         self.assertEqual(package.CERTIFICATE_SHA256, ci.CERTIFICATE_SHA256)
@@ -254,8 +226,14 @@ class SplitServiceMacInstaller(unittest.TestCase):
                 for name in ("airk", "airksvc"):
                     executable = contents / "payload/AIRK.app/Contents/MacOS" / name
                     self.assertEqual(executable.stat().st_mode & 0o777, 0o755, name)
-            with self.assertRaisesRegex(ValueError, "outside the service layout"):
-                package.service_layout(runtime.resolve(), {"airk-embed": "0" * 64}, base / "refused")
+            for name in ("airk-embed", "../foreign"):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "outside the service layout"):
+                    package.service_layout(runtime.resolve(), {name: "0" * 64}, base / "refused")
+            service = Path("AIRK.app/Contents/MacOS/airksvc")
+            self.assertEqual((runtime / service).read_bytes(), (contents / "payload" / service).read_bytes())
+            (runtime / service).write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "changed during standalone staging"):
+                package.service_layout(runtime.resolve(), files, base / "changed")
 
 
 if __name__ == "__main__":

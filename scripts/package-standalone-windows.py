@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Package the signed native runtime as a per-user Inno Setup installer.
 
-Split versions (split_receipts.split_version) package the AIRK Service pair: the signed
-runtime is placed in the split plan section 9.5 layout (bin/airk.exe, service/airksvc.exe,
-notices/) with payload-inventory.json (`airk-service-payload/1`, setup_role CONTRACT.md),
-as build-local-service-installer.py stages it, and compiled with
-installers/windows/airk-service.iss. Earlier versions keep installers/windows/airk.iss.
+The signed AIRK Service pair is staged under bin/airk.exe, service/airksvc.exe and
+notices/. The installer uses payload-inventory.json (`airk-service-payload/1`,
+setup_role CONTRACT.md) and installers/windows/airk-service.iss.
 
 prepare emits an explicitly unsigned uninstaller for the existing Azure action;
 build embeds its verified signed bytes; record publishes metadata only after the
@@ -23,7 +21,6 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = "x86_64-pc-windows-msvc"
-SCRIPT = ROOT / "installers/windows/airk.iss"
 SERVICE_SCRIPT = ROOT / "installers/windows/airk-service.iss"
 SERVICE_EXECUTABLES = {"airkctl": "bin/airk.exe", "airk": "service/airksvc.exe"}
 INNO_NOTICE = "notices/inno-setup/LICENSE.txt"
@@ -39,15 +36,6 @@ inno = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inno)
 INNO_VERSION = inno.VERSION
 compiler_identity = inno.compiler_identity
-
-
-def split(version):
-    return layouts.split_receipts().split_version(version)
-
-
-def script(version):
-    """The reviewed Inno script for this version (split AIRK Service or pre-split CLI installer)."""
-    return SERVICE_SCRIPT if split(version) else SCRIPT
 
 
 def windows_signing():
@@ -77,19 +65,19 @@ def native_inputs(runtime_dir, signed_dir, *, cuda=None):
     runtime, signing = signer.read_verified_pair(signed_dir, runtime_dir, TARGET, commit, lock, **options)
     install = package.bounded_json(runtime / "airk-install.json")
     build = package.bounded_json(runtime / "airk-build.json", 65_536)
-    if not package.runtime_builder().single_image_version(install["version"]):
-        raise ValueError("Standalone installer requires the modern single-executable runtime")
-    if cuda is not None and (not split(install["version"]) or cuda["static_ort"]["target"] != TARGET):
-        raise ValueError("Windows CUDA requires the pinned split Windows runtime")
+    receipts = layouts.split_receipts()
+    if (not receipts.split_version(install["version"]) or build.get("schema") != receipts.BUILD_RECEIPT):
+        raise ValueError("Standalone installer requires a current AIRK Service pair")
+    if cuda is not None and cuda["static_ort"]["target"] != TARGET:
+        raise ValueError("Windows CUDA requires the pinned AIRK Service pair")
     payload, _executables = package.validate_runtime(runtime, install["version"], TARGET, build["source"], **options)
     if any(name.lower().endswith(".vsix") or "vscode" in name.lower() for name in payload):
         raise ValueError("Standalone installer must contain native CLI/MCP payload only")
     native = {"version": install["version"], "target": TARGET, "commit": commit,
               "cargo_lock_sha256": lock, "runtime_install_sha256": signer.digest(runtime / "airk-install.json"),
               "runtime_source": build["source"], "payload": payload,
-              "native_signing_sha256": signer.digest(signed_dir / "signing.json")}
-    if split(install["version"]):
-        native["admin_assets"] = {key: build["admin_assets"][key] for key in ("inventory_sha256", "bundle_sha256")}
+              "native_signing_sha256": signer.digest(signed_dir / "signing.json"),
+              "admin_assets": {key: build["admin_assets"][key] for key in ("inventory_sha256", "bundle_sha256")}}
     return runtime, native
 
 
@@ -117,20 +105,14 @@ def compile_installer(context, work, *, first):
     version = context["native"]["version"]
     common = {"AirkVersion": version, "AirkOutput": str(work / "compiled"),
               "AirkArtifact": context["artifact"][:-4], "AirkUninstallers": str(work / "uninstallers")}
-    if split(version):
-        files = context["layout_files"]
-        definitions = {**common, "AirkPayload": context["layout"],
-                       "AirkInventorySHA": files["payload-inventory.json"],
-                       "AirkBinarySHA": files["service/airksvc.exe"], "AirkCtlBinarySHA": files["bin/airk.exe"]}
-    else:
-        definitions = {**common, "AirkRuntime": context["runtime"],
-                       "AirkInstallSHA": context["native"]["runtime_install_sha256"],
-                       "AirkBinarySHA": context["native"]["payload"]["airk.exe"],
-                       "AirkInnoLicense": context["inno_license"]}
+    files = context["layout_files"]
+    definitions = {**common, "AirkPayload": context["layout"],
+                   "AirkInventorySHA": files["payload-inventory.json"],
+                   "AirkBinarySHA": files["service/airksvc.exe"], "AirkCtlBinarySHA": files["bin/airk.exe"]}
     if any(any(char in str(value) for char in ('\r', '\n', '"')) for value in definitions.values()):
         raise ValueError("Unsafe Inno Setup definition")
     command = [context["iscc"], "/Qp", "/NI", *[f"/D{name}={value}" for name, value in definitions.items()],
-               str(script(version))]
+               str(SERVICE_SCRIPT)]
     result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                             encoding="utf-8", errors="replace", timeout=600)
     (work / ("prepare.log" if first else "build.log")).write_text(result.stdout + result.stderr, encoding="utf-8")
@@ -152,10 +134,9 @@ def prepare(runtime_dir, signed_dir, output, iscc, *, cuda=None):
     context = {"schema": 1, "runtime": str(runtime.resolve()), "original": str(runtime_dir.resolve()),
                "signed": str(signed_dir.resolve()), "iscc": str(iscc.resolve()), "compiler": compiler,
                "inno_license": str(license_file.resolve()), "inno_license_sha256": signer.digest(license_file),
-               "installer_source_sha256": signer.digest(script(native["version"])), "native": native, "artifact": artifact}
-    if split(native["version"]):
-        layout = output / "layout"
-        context.update(layout=str(layout.resolve()), layout_files=stage_service(runtime, native, license_file, layout, **options))
+               "installer_source_sha256": signer.digest(SERVICE_SCRIPT), "native": native, "artifact": artifact}
+    layout = output / "layout"
+    context.update(layout=str(layout.resolve()), layout_files=stage_service(runtime, native, license_file, layout, **options))
     save(output / "inputs.json", context)
     result = compile_installer(context, work, first=True)
     # ISCC's documented manual-signing first pass stops after writing the exact
@@ -178,12 +159,14 @@ def load_context(output, *, cuda=None):
     context = package.bounded_json(output / "inputs.json", 512 << 10)
     prepared = package.bounded_json(output / "prepared.json", 4096)
     if (context.get("schema") != 1 or prepared.get("schema") != 1
+            or not isinstance(context.get("layout"), str)
+            or not isinstance(context.get("layout_files"), dict)
             or prepared.get("phase") != "unsigned_uninstaller"
             or prepared.get("inputs_sha256") != signer.digest(output / "inputs.json")
             or Path(prepared.get("cache_name", "")).name != prepared.get("cache_name")
             or not prepared["cache_name"].endswith((".e32", ".e64"))):
         raise ValueError("Installer preparation ownership differs")
-    if (context["installer_source_sha256"] != signer.digest(script(context["native"]["version"]))
+    if (context["installer_source_sha256"] != signer.digest(SERVICE_SCRIPT)
             or context["compiler"] != compiler_identity(Path(context["iscc"]))):
         raise ValueError("Installer source/compiler changed after preparation")
     if context["inno_license_sha256"] != signer.digest(plain(Path(context["inno_license"]), 65_536)):
@@ -192,7 +175,7 @@ def load_context(output, *, cuda=None):
     runtime, native = native_inputs(Path(context["original"]), Path(context["signed"]), **options)
     if native != context["native"] or str(runtime.resolve()) != context["runtime"]:
         raise ValueError("Signed runtime changed after installer preparation")
-    if "layout" in context and package.inventory(Path(context["layout"])) != context["layout_files"]:
+    if package.inventory(Path(context["layout"])) != context["layout_files"]:
         raise ValueError("Staged service layout changed after installer preparation")
     return context, prepared
 
@@ -253,12 +236,9 @@ def record(output, *, cuda=None):
         "artifact": artifact.name, "artifact_sha256": signer.digest(artifact), "installer_kind": "windows_inno",
         "signing": signing, "uninstaller": built["uninstaller"], "compiler": context["compiler"],
         "installer_source_sha256": context["installer_source_sha256"],
-        "payload": {**{"runtime/" + name: value for name, value in native["payload"].items()},
-                    "notices/inno-setup/LICENSE.txt": context["inno_license_sha256"]}}
-    if "layout" in context:
-        receipt.update(payload={"payload/" + name: value for name, value in context["layout_files"].items()},
-                       payload_schema=layouts.INVENTORY_SCHEMA,
-                       payload_inventory_sha256=context["layout_files"]["payload-inventory.json"])
+        "payload": {"payload/" + name: value for name, value in context["layout_files"].items()},
+        "payload_schema": layouts.INVENTORY_SCHEMA,
+        "payload_inventory_sha256": context["layout_files"]["payload-inventory.json"]}
     save(publish / "installer.json", receipt)
     (publish / "SHA256SUMS").write_text(
         f'{signer.digest(publish / artifact.name)}  {artifact.name}\n'

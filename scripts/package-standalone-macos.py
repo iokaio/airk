@@ -4,14 +4,12 @@
 Uses the existing Developer ID Application identity; no Installer certificate,
 VSIX, installed service, source directory or OS trust store is touched.
 
-Split versions (split_receipts.split_version) package the AIRK Service pair in the
-split plan section 9.5 layout: payload/AIRK.app (airksvc and airk in Contents/MacOS),
+The AIRK Service pair is staged as payload/AIRK.app (airksvc and airk in Contents/MacOS),
 payload/notices/ and payload/payload-inventory.json (`airk-service-payload/1`), beside
 installers/macos/Install AIRK.command.in, which verifies the payload and hands every other
 step to airk's private setup role. The notices sit beside the bundle, not inside it: the
 signed runtime seals AIRK.app before packaging. Staging runs on any host; the DMG,
-its signature and notarization only on the Mac runner. Earlier versions keep the
-pre-split installer (installers/macos/presplit/).
+its signature and notarization only on the Mac runner.
 """
 import argparse
 import hashlib
@@ -53,26 +51,13 @@ def run(arguments, timeout=180):
     return result.stdout
 
 
-def template(filename, presplit=True, **values):
-    folder = ROOT / "installers/macos" / ("presplit" if presplit else "")
-    text = (folder / filename).read_text(encoding="utf-8")
+def template(filename, **values):
+    text = (ROOT / "installers/macos" / filename).read_text(encoding="utf-8")
     for key, value in values.items():
         text = text.replace("@@" + key + "@@", value)
     if "@@" in text:
         raise ValueError("Unresolved Mac installer template value")
     return text.encode("utf-8")
-
-
-def installer_files(version, target, manifest_sha256, executable_sha256):
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) or target not in TARGETS:
-        raise ValueError("Unsupported standalone installer version or target")
-    if any(not re.fullmatch(r"[0-9a-f]{64}", value) for value in (manifest_sha256, executable_sha256)):
-        raise ValueError("Installer requires the distributor's exact manifest and executable digests")
-    return {
-        "Install AIRK.command": template("Install AIRK.command.in", ARCH=TARGETS[target],
-                                         MANIFEST_SHA256=manifest_sha256, EXECUTABLE_SHA256=executable_sha256),
-        "README.txt": template("README.txt.in", VERSION=version, ARCH=TARGETS[target]),
-    }
 
 
 SERVICE_IMAGES = {"airk": "AIRK.app/Contents/MacOS/airksvc", "airkctl": "AIRK.app/Contents/MacOS/airk"}
@@ -94,8 +79,8 @@ def split_installer_files(version, target, inventory_sha256, roster_sha256, airk
     values = {"VERSION": version, "ARCH": TARGETS[target], "INVENTORY_SHA256": inventory_sha256,
               "PAYLOAD_SUMS_SHA256": roster_sha256, "AIRK_SHA256": airk_sha256,
               "PAYLOAD_FILE_COUNT": str(file_count), "TEAM_ID": TEAM}
-    return {"Install AIRK.command": template("Install AIRK.command.in", presplit=False, **values),
-            "README.txt": template("README.txt.in", presplit=False, VERSION=version, ARCH=TARGETS[target])}
+    return {"Install AIRK.command": template("Install AIRK.command.in", **values),
+            "README.txt": template("README.txt.in", VERSION=version, ARCH=TARGETS[target])}
 
 
 def service_layout(runtime, files, layout):
@@ -141,25 +126,6 @@ def stage_service(runtime, contents, files, version, target, admin_assets):
     return inventory, wrappers
 
 
-def stage(runtime, destination, files, executables, wrappers):
-    destination.mkdir()
-    staged_runtime = destination / "runtime"
-    staged_runtime.mkdir()
-    for name, expected in files.items():
-        source = runtime / name
-        if source.is_symlink() or not source.resolve(strict=True).is_relative_to(runtime):
-            raise ValueError("Linked or escaped standalone runtime input")
-        target = staged_runtime / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
-        target.chmod(0o755 if name in executables else 0o644)
-        if digest(target) != expected:
-            raise ValueError("Native payload changed during standalone staging")
-    for name, encoded in wrappers.items():
-        (destination / name).write_bytes(encoded)
-        (destination / name).chmod(0o755 if name.endswith(".command") else 0o644)
-
-
 def verify_image_signature(image, identity, team, keychain):
     requirement = (f'=anchor apple generic and certificate leaf[subject.OU] = "{team}" '
                    'and certificate leaf[field.1.2.840.113635.100.6.1.13] exists '
@@ -185,13 +151,13 @@ def verify_image_signature(image, identity, team, keychain):
             "timestamp_present": True}
 
 
-def verify_mounted_payload(image, mount, files, wrappers, package, payload="runtime"):
+def verify_mounted_payload(image, mount, files, wrappers, package):
     mount.mkdir()
     attached = False
     try:
         run(["/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, image])
         attached = True
-        if package.inventory(mount / payload) != files:
+        if package.inventory(mount / "payload") != files:
             raise ValueError("Disk image native payload differs from the verified runtime")
         for name, expected in wrappers.items():
             path = mount / name
@@ -216,20 +182,18 @@ def package_installer(args):
     source = args.runtime_dir.resolve(strict=True)
     signed = args.signed_dir.resolve(strict=True)
     descriptor = package.bounded_json(source / "airk-runtime.json", 4096)
-    split = split_version(descriptor.get("version", "0.0.0"))
-    if (descriptor.get("schema") != (package.runtime_builder().split_receipts().PAIR_METADATA if split else 2)
-            or not package.runtime_builder().single_image_version(descriptor.get("version", ""))):
-        raise ValueError("Standalone installer requires the native single-executable setup runtime")
+    receipts = package.runtime_builder().split_receipts()
+    if (descriptor.get("schema") != receipts.PAIR_METADATA
+            or not receipts.split_version(descriptor.get("version", ""))):
+        raise ValueError("Standalone installer requires a current AIRK Service pair")
     commit = run(["git", "rev-parse", "HEAD"]).strip()
     lock_digest = digest(ROOT / "Cargo.lock")
     runtime, signing = signer.read_verified_pair(signed, source, args.target, commit, lock_digest)
     metadata = package.bounded_json(runtime / "airk-install.json")
     build = package.bounded_json(runtime / "airk-build.json")
     version = metadata["version"]
-    files, executables = package.validate_runtime(runtime, version, args.target, build["source"])
+    files, _ = package.validate_runtime(runtime, version, args.target, build["source"])
     manifest_sha256 = digest(runtime / "airk-install.json")
-    if not split:
-        wrappers = installer_files(version, args.target, manifest_sha256, files["AIRK.app/Contents/MacOS/airk"])
     output = (args.output or ROOT / "artifacts/standalone" / args.target).resolve()
     artifacts = (ROOT / "artifacts").resolve()
     if not output.is_relative_to(artifacts) or output == artifacts:
@@ -238,13 +202,9 @@ def package_installer(args):
     publish = output / "publish"
     publish.mkdir()
     contents = output / "contents"
-    if split:
-        inventory, wrappers = stage_service(runtime, contents, files, version, args.target, build["admin_assets"])
-        placed, payload = package.inventory(contents / "payload"), "payload"
-    else:
-        stage(runtime, contents, files, executables, wrappers)
-        placed, payload = files, "runtime"
-    if package.inventory(runtime) != files or package.inventory(contents / payload) != placed:
+    _, wrappers = stage_service(runtime, contents, files, version, args.target, build["admin_assets"])
+    placed = package.inventory(contents / "payload")
+    if package.inventory(runtime) != files or package.inventory(contents / "payload") != placed:
         raise ValueError("Signed native input changed during installer staging")
     image = publish / f"airk-{version}-{args.target}-installer.dmg"
     run(["/usr/bin/hdiutil", "create", "-quiet", "-format", "UDZO", "-fs", "HFS+",
@@ -261,7 +221,7 @@ def package_installer(args):
     run(["/usr/bin/xcrun", "stapler", "validate", image])
     verify_image_signature(image, args.identity, args.team_id, args.keychain)
     run(["/usr/sbin/spctl", "--assess", "--type", "open", "--context", "context:primary-signature", image])
-    verify_mounted_payload(image, output / "verify-mount", placed, wrappers, package, payload)
+    verify_mounted_payload(image, output / "verify-mount", placed, wrappers, package)
     if package.inventory(runtime) != files:
         raise ValueError("Installer packaging changed its signed native input")
     verification["notarization"] = {"id": notarization["id"], "status": "Accepted", "stapled": True,
@@ -272,8 +232,8 @@ def package_installer(args):
         "artifact": image.name, "artifact_sha256": digest(image), "installer_kind": "macos_dmg",
         "signing": verification, "runtime_signing": signing,
         "payload": package.inventory(contents),
-        **({"payload_schema": "airk-service-payload/1",
-            "payload_inventory_sha256": digest(contents / "payload/payload-inventory.json")} if split else {}),
+        "payload_schema": "airk-service-payload/1",
+        "payload_inventory_sha256": digest(contents / "payload/payload-inventory.json"),
         "qualification": "signed and notarized installer payload; installed guided setup is a separate acceptance"}
     manifest = publish / "installer.json"
     manifest.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")

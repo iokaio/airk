@@ -229,7 +229,7 @@ class PreSplitDecoderTests(unittest.TestCase):
         self.write(directory, "installer.json", installer)
         self.write(directory, "SHA256SUMS", b"")
         with self.assertRaisesRegex(ValueError, "Standalone installer source, runtime or artifact identity differs"):
-            release.verify_installer(directory, installer["target"], installer["commit"], installer["version"], {})
+            release.verify_installer(directory, installer["target"], installer["commit"], installer["version"], candidate)
 
 
 if __name__ == "__main__":

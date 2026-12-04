@@ -311,35 +311,19 @@ class MainReleaseFixture(unittest.TestCase):
 
 
 class ServicePairReleaseContracts(MainReleaseFixture):
-    def standalone_fixture(self, directory, target, version="1.8.14", make_pair=None, split_options=None):
-        files, runtime, _ = (make_pair or pair_fixture)(directory / "native", target, target in release.SIGNED_TARGETS, version)
+    def standalone_fixture(self, directory, target, version=None, make_pair=None, split_options=None):
+        version = version or SPLIT
+        files, runtime, _ = (make_pair or split_fixture)(directory / "native", target, target in release.SIGNED_TARGETS, version)
         output = directory / "installer"
         output.mkdir()
         artifact = release.standalone.artifact(version, target)
-        payload = {"runtime/" + name: data for name, data in files.items()}
-        split = release.receipts.split_version(version)
-        if split:
-            payload = split_installer_payload(files, target, version, artifact, **(split_options or {}))
-        elif "apple" in target:
-            mac = release.module("test_installer_mac", "package-standalone-macos.py")
-            payload.update(mac.installer_files(version, target, runtime["install_manifest_sha256"],
-                                               runtime["payload"]["AIRK.app/Contents/MacOS/airk"]))
-        elif "linux" in target:
-            linux = release.module("test_installer_linux", "package-standalone-linux.py")
-            sums = "".join(f"{value}  runtime/{path}\n" for path, value in sorted(runtime["payload"].items())).encode()
-            values = {"VERSION": version, "ARCHIVE_NAME": artifact, "DIRECTORY_NAME": artifact.removesuffix(".tar.gz"),
-                "PAYLOAD_FILE_COUNT": len(runtime["payload"]), "INSTALL_MANIFEST_SHA256": runtime["install_manifest_sha256"],
-                "PAYLOAD_SUMS_SHA256": release.hashlib.sha256(sums).hexdigest()}
-            payload.update({"payload.sha256": sums, **{name: linux.render_template(name + ".in", values).encode()
-                           for name in ("install.sh", "README.txt")}})
-        else:
-            payload["notices/inno-setup/LICENSE.txt"] = b"Fictional compiler license"
+        payload = split_installer_payload(files, target, version, artifact, **(split_options or {}))
         if "linux" in target:
             with tarfile.open(output / artifact, "w:gz", format=tarfile.GNU_FORMAT) as archive:
                 for name, encoded in payload.items():
                     info = tarfile.TarInfo(artifact.removesuffix(".tar.gz") + "/" + name)
                     info.size = len(encoded)
-                    info.mode = 0o755 if name in ("install.sh", "runtime/airk", "payload/service/airksvc", "payload/bin/airk") else 0o644
+                    info.mode = 0o755 if name in ("install.sh", "payload/service/airksvc", "payload/bin/airk") else 0o644
                     archive.addfile(info, io.BytesIO(encoded))
         else:
             (output / artifact).write_bytes(b"Fictional OS installer; these tests assert no actual platform trust")
@@ -356,7 +340,7 @@ class ServicePairReleaseContracts(MainReleaseFixture):
                 uninstaller={"identity": "c" * 40, "azure": release.signer.AZURE_SIGNING,
                     "unsigned_sha256": "1" * 64, "binary_sha256": "2" * 64, "verification": dict(verification)},
                 compiler={"version": "6.7.1.0", "sha256": "3" * 64},
-                installer_source_sha256=release.digest(release.ROOT / "installers/windows" / ("airk-service.iss" if split else "airk.iss")))
+                installer_source_sha256=release.digest(release.ROOT / "installers/windows/airk-service.iss"))
         elif "apple" in target:
             receipt.update(runtime_signing=runtime["signing"], runtime_signing_sha256="1" * 64,
                 signing={"platform": "Darwin", "identity": "c" * 40, "team_id": "5PX7D99PXA",
@@ -366,9 +350,8 @@ class ServicePairReleaseContracts(MainReleaseFixture):
         else:
             receipt["signing"] = {"platform": "Linux", "trust": "unsigned"}
             receipt["native_archive_sha256"] = runtime["archive_sha256"]
-        if split:
-            receipt.update(payload_schema="airk-service-payload/1",
-                           payload_inventory_sha256=receipt["payload"]["payload/payload-inventory.json"])
+        receipt.update(payload_schema="airk-service-payload/1",
+                       payload_inventory_sha256=receipt["payload"]["payload/payload-inventory.json"])
         self.write_installer(output, receipt)
         return output, runtime, receipt
 
@@ -382,7 +365,7 @@ class ServicePairReleaseContracts(MainReleaseFixture):
         for target in release.native.TARGETS:
             with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary:
                 output, native, receipt = self.standalone_fixture(Path(temporary), target)
-                self.assertEqual(release.verify_installer(output, target, COMMIT, "1.8.14", native)[0], receipt)
+                self.assertEqual(release.verify_installer(output, target, COMMIT, SPLIT, native)[0], receipt)
                 for field, changed in (("commit", "b" * 40), ("runtime_install_sha256", "0" * 64),
                                        ("runtime_source", {"sha256": "0" * 64, "files": 4}),
                                        ("artifact_sha256", "0" * 64), ("target", "other")):
@@ -390,20 +373,20 @@ class ServicePairReleaseContracts(MainReleaseFixture):
                     wrong[field] = changed
                     self.write_installer(output, wrong)
                     with self.subTest(field=field), self.assertRaisesRegex(ValueError, "identity differs"):
-                        release.verify_installer(output, target, COMMIT, "1.8.14", native)
+                        release.verify_installer(output, target, COMMIT, SPLIT, native)
                 wrong = copy.deepcopy(receipt)
                 wrong["payload"]["runtime/airk-install.json"] = "0" * 64
                 self.write_installer(output, wrong)
-                with self.assertRaisesRegex(ValueError, "different native runtime"):
-                    release.verify_installer(output, target, COMMIT, "1.8.14", native)
-                # An untouched manifest cannot authorize a different executable.
+                with self.assertRaisesRegex(ValueError, "payload|provenance"):
+                    release.verify_installer(output, target, COMMIT, SPLIT, native)
                 wrong = copy.deepcopy(receipt)
-                executable = "AIRK.app/Contents/MacOS/airk" if "apple" in target else "airk.exe" if "windows" in target else "airk"
-                wrong["payload"]["runtime/" + executable] = "0" * 64
-                self.assertEqual(wrong["payload"]["runtime/airk-install.json"], receipt["payload"]["runtime/airk-install.json"])
+                executable = ("AIRK.app/Contents/MacOS/airksvc" if "apple" in target else
+                              "service/airksvc.exe" if "windows" in target else "service/airksvc")
+                wrong["payload"]["payload/" + executable] = "0" * 64
+                self.assertEqual(wrong["payload_inventory_sha256"], receipt["payload_inventory_sha256"])
                 self.write_installer(output, wrong)
                 with self.assertRaisesRegex(ValueError, "different native runtime"):
-                    release.verify_installer(output, target, COMMIT, "1.8.14", native)
+                    release.verify_installer(output, target, COMMIT, SPLIT, native)
 
     def test_current_windows_installer_assembly_requires_pinned_compiler_receipt(self):
         target = "x86_64-pc-windows-msvc"
@@ -443,7 +426,7 @@ class ServicePairReleaseContracts(MainReleaseFixture):
                     wrong["signing"]["trust"] = "os_signed"
                 self.write_installer(output, wrong)
                 with self.assertRaisesRegex(ValueError, "Authenticode|notarization|unsigned"):
-                    release.verify_installer(output, target, COMMIT, "1.8.14", native)
+                    release.verify_installer(output, target, COMMIT, SPLIT, native)
 
     def test_installer_publication_boundary_preserves_historical_and_preview_contracts(self):
         self.assertFalse(release.standalone.required("1.4.4", "stable"))
@@ -463,46 +446,14 @@ class ServicePairReleaseContracts(MainReleaseFixture):
                     receipt["payload"]["install.sh"] = "0" * 64
                 self.write_installer(output, receipt)
                 with self.assertRaisesRegex(ValueError, "provenance differs|bootstrap differs"):
-                    release.verify_installer(output, target, COMMIT, "1.8.14", native)
+                    release.verify_installer(output, target, COMMIT, SPLIT, native)
 
-    def test_modern_stable_assembly_and_bundle_recheck_require_all_installer_pairs(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            inputs = root / "inputs"
-            inputs.mkdir()
-            version = "1.8.14"
-            for target in release.native.TARGETS:
-                signed = target in release.SIGNED_TARGETS
-                prefix = "airk-signed" if signed else "airk"
-                native_dir = inputs / f"{prefix}-native-{target}-{SUFFIX}"
-                files, receipt, executables = pair_fixture(native_dir, target, signed, version)
-                if signed:
-                    pair_fixture(inputs / f"airk-native-{target}-{SUFFIX}", target, False, version)
-                pair_vsix(inputs / f"{prefix}-vsix-{target}-{SUFFIX}", native_dir, files, receipt, executables)
-                fixture = root / target
-                fixture.mkdir()
-                installer, _, _ = self.standalone_fixture(fixture, target)
-                shutil.copytree(installer, inputs / f"airk-installer-{target}-{COMMIT}-123")
-            record = release.assemble(inputs, root / "output", COMMIT, version, "v" + version, "stable", "123", "1")
-            self.assertEqual(len(record["assets"]), 24)
-            self.assertEqual(release.verify_bundle(root / "output", COMMIT, version, "v" + version, "123", "1"), record)
-            # Missing input refuses before a publication directory is created.
-            shutil.rmtree(inputs / f"airk-installer-x86_64-unknown-linux-gnu-{COMMIT}-123")
-            with self.assertRaisesRegex(ValueError, "standalone installer files"):
-                release.assemble(inputs, root / "missing-output", COMMIT, version, "v" + version, "stable", "123", "1")
-            self.assertFalse((root / "missing-output").exists())
-            # A metadata mismatch remains invalid even if generic bundle hashes
-            # are recomputed; the native/installer relationship is revalidated.
-            manifest = release.standalone.manifest(version, "x86_64-pc-windows-msvc")
-            changed = json.loads((root / "output" / manifest).read_text())
-            changed["runtime_source"]["sha256"] = "0" * 64
-            (root / "output" / manifest).write_text(json.dumps(changed))
-            record["assets"][manifest] = release.digest(root / "output" / manifest)
-            (root / "output/release.json").write_text(json.dumps(record))
-            (root / "output/SHA256SUMS").write_text("".join(
-                f"{release.digest(path)}  {path.name}\n" for path in sorted((root / "output").iterdir()) if path.name != "SHA256SUMS"))
-            with self.assertRaisesRegex(ValueError, "identity differs"):
-                release.verify_bundle(root / "output", COMMIT, version, "v" + version, "123", "1")
+    def test_pre_split_standalone_installer_is_refused_before_reading_any_payload(self):
+        for target in release.native.TARGETS:
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary:
+                with self.assertRaisesRegex(ValueError, "current AIRK Service candidate"):
+                    release.verify_installer(Path(temporary), target, COMMIT, "1.8.14",
+                                             {"schema": "airk-native-candidate/2"})
 
     def test_modern_single_image_release_keeps_full_signed_bundle_without_launcher_copy(self):
         for target in release.native.TARGETS:
@@ -897,6 +848,24 @@ class SplitReleaseContracts(MainReleaseFixture):
                 self.assertEqual((root / "market/universal/airk-1.8.24.vsix").read_bytes(),
                                  (root / "out/airk-1.8.24.vsix").read_bytes())
                 self.assertEqual(len(release.extension.verify(root / "market", COMMIT, SPLIT, channel)), 1)
+                if channel == "stable":
+                    shutil.rmtree(inputs / f"airk-installer-x86_64-unknown-linux-gnu-{COMMIT}-456")
+                    with self.assertRaisesRegex(ValueError, "standalone installer files"):
+                        self.assemble(inputs, root / "missing", channel, producer)
+                    self.assertFalse((root / "missing").exists())
+
+                    bundle = root / "out"
+                    manifest = release.standalone.manifest(SPLIT, "x86_64-pc-windows-msvc")
+                    changed = json.loads((bundle / manifest).read_text())
+                    changed["runtime_source"]["sha256"] = "0" * 64
+                    (bundle / manifest).write_text(json.dumps(changed))
+                    record["assets"][manifest] = release.digest(bundle / manifest)
+                    (bundle / "release.json").write_text(json.dumps(record))
+                    (bundle / "SHA256SUMS").write_text("".join(
+                        f"{release.digest(path)}  {path.name}\n"
+                        for path in sorted(bundle.iterdir()) if path.name != "SHA256SUMS"))
+                    with self.assertRaisesRegex(ValueError, "identity differs"):
+                        release.verify_bundle(bundle, COMMIT, SPLIT, "v" + SPLIT, "456", "1")
                 # The bundle check rejects a pre-split platform VSIX added to the split asset set.
                 extra = root / "out" / f"airk-{SPLIT}-win32-x64.vsix"
                 extra.write_bytes(b"fictional platform package")

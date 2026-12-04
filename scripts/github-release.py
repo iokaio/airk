@@ -427,6 +427,8 @@ def verify_installer(directory, target, commit, version, runtime, *, published=F
     Windows/Mac OS signature checks happen on their native signing runners. The
     assembly host validates their exact retained receipts and final artifact hash.
     """
+    if not receipts.split_version(version) or runtime.get("schema") != receipts.NATIVE_CANDIDATE:
+        raise ValueError("Standalone installer requires a current AIRK Service candidate")
     name = standalone.artifact(version, target)
     manifest_name = standalone.manifest(version, target) if published else "installer.json"
     if (directory.is_symlink() or not directory.is_dir()
@@ -458,23 +460,16 @@ def verify_installer(directory, target, commit, version, runtime, *, published=F
         extension.package.safe_name(path)
         if not re.fullmatch(r"[0-9a-f]{64}", value):
             raise ValueError("Invalid standalone installer payload digest")
-    split = receipts.split_version(version)
-    if split:
-        service = split_service_payload(receipt, target, runtime, payload, cuda_witness=cuda_witness)
-        wrappers = set(payload) - set(service)
-    else:
-        if {path.removeprefix("runtime/"): value for path, value in payload.items()
-                if path.startswith("runtime/")} != runtime["payload"]:
-            raise ValueError("Standalone installer contains a different native runtime")
-        wrappers = set(payload) - {"runtime/" + path for path in runtime["payload"]}
-    if split and "windows" not in target:
+    service = split_service_payload(receipt, target, runtime, payload, cuda_witness=cuda_witness)
+    wrappers = set(payload) - set(service)
+    if "windows" not in target:
         # The pinned roster of every payload/ file; install.sh / Install AIRK.command check it first.
         sums = "".join(f"{payload[path]}  {path}\n" for path in sorted(service)).encode()
         if payload.get("payload.sha256") != hashlib.sha256(sums).hexdigest():
             raise ValueError("Standalone installer payload roster differs from its payload")
     if "windows" in target:
-        # Split: the Inno license sits inside the placed notices/ (split_service_payload).
-        if wrappers != (set() if split else {"notices/inno-setup/LICENSE.txt"}):
+        # The Inno license is already checked in the service payload roster.
+        if wrappers:
             raise ValueError("Unexpected Windows installer payload files")
         signing, uninstaller = receipt.get("signing"), receipt.get("uninstaller")
         if not isinstance(signing, dict) or not isinstance(uninstaller, dict):
@@ -491,13 +486,13 @@ def verify_installer(directory, target, commit, version, runtime, *, published=F
         if (signing.get("platform") != "Windows" or signing.get("binary_sha256") != digest(archive)
                 or not re.fullmatch(r"[0-9a-f]{64}", uninstaller.get("unsigned_sha256", ""))
                 or not re.fullmatch(r"[0-9a-f]{64}", uninstaller.get("binary_sha256", ""))
-                or receipt.get("installer_source_sha256") != digest(windows_installer_source(version))):
+                or receipt.get("installer_source_sha256") != digest(ROOT / "installers/windows/airk-service.iss")):
             raise ValueError("Standalone Windows installer/uninstaller provenance differs")
         inno.verify_receipt(receipt.get("compiler"), version)
     elif "apple" in target:
         signing = receipt.get("signing", {})
         notarization = signing.get("notarization", {})
-        mac_wrappers = {"Install AIRK.command", "README.txt", *(("payload.sha256",) if split else ())}
+        mac_wrappers = {"Install AIRK.command", "README.txt", "payload.sha256"}
         if (wrappers != mac_wrappers
                 or receipt.get("runtime_signing") != runtime.get("signing")
                 or not re.fullmatch(r"[0-9a-f]{64}", receipt.get("runtime_signing_sha256", ""))
@@ -510,13 +505,9 @@ def verify_installer(directory, target, commit, version, runtime, *, published=F
                 or notarization.get("stapled") is not True or notarization.get("scope") != name):
             raise ValueError("Standalone Mac signature, payload or notarization evidence differs")
         mac = module("standalone_macos_package", "package-standalone-macos.py")
-        if split:
-            bootstrap = mac.split_installer_files(version, target, receipt["payload_inventory_sha256"],
-                                                  payload["payload.sha256"],
-                                                  payload["payload/AIRK.app/Contents/MacOS/airksvc"], len(service))
-        else:
-            bootstrap = mac.installer_files(version, target, receipt["runtime_install_sha256"],
-                                            runtime["payload"]["AIRK.app/Contents/MacOS/airk"])
+        bootstrap = mac.split_installer_files(version, target, receipt["payload_inventory_sha256"],
+                                              payload["payload.sha256"],
+                                              payload["payload/AIRK.app/Contents/MacOS/airksvc"], len(service))
         for path, encoded in bootstrap.items():
             if payload[path] != hashlib.sha256(encoded).hexdigest():
                 raise ValueError("Standalone Mac installer bootstrap differs from reviewed source")
@@ -525,33 +516,19 @@ def verify_installer(directory, target, commit, version, runtime, *, published=F
                 or receipt.get("signing") != {"platform": "Linux", "trust": "unsigned"}):
             raise ValueError("Standalone Linux installer must retain explicit unsigned provenance")
         linux = module("standalone_linux_package", "package-standalone-linux.py")
-        values = {"VERSION": version, "ARCHIVE_NAME": name, "DIRECTORY_NAME": name.removesuffix(".tar.gz")}
-        if split:
-            values.update(PAYLOAD_FILE_COUNT=len(service), PAYLOAD_SUMS_SHA256=payload["payload.sha256"],
-                          INVENTORY_SHA256=receipt["payload_inventory_sha256"],
-                          AIRK_SHA256=payload["payload/service/airksvc"])
-            expected_wrappers = {}
-        else:
-            sums = "".join(f"{value}  runtime/{path}\n" for path, value in sorted(runtime["payload"].items()))
-            values.update(PAYLOAD_FILE_COUNT=len(runtime["payload"]),
-                          INSTALL_MANIFEST_SHA256=receipt["runtime_install_sha256"],
-                          PAYLOAD_SUMS_SHA256=hashlib.sha256(sums.encode()).hexdigest())
-            expected_wrappers = {"payload.sha256": sums.encode()}
-        expected_wrappers.update({path: linux.render_template(path + ".in", values).encode()
-                                  for path in ("install.sh", "README.txt")})
+        values = {"VERSION": version, "ARCHIVE_NAME": name, "DIRECTORY_NAME": name.removesuffix(".tar.gz"),
+                  "PAYLOAD_FILE_COUNT": len(service), "PAYLOAD_SUMS_SHA256": payload["payload.sha256"],
+                  "INVENTORY_SHA256": receipt["payload_inventory_sha256"],
+                  "AIRK_SHA256": payload["payload/service/airksvc"]}
+        expected_wrappers = {path: linux.render_template(path + ".in", values).encode()
+                             for path in ("install.sh", "README.txt")}
         if any(payload[path] != hashlib.sha256(encoded).hexdigest() for path, encoded in expected_wrappers.items()):
             raise ValueError("Standalone Linux installer bootstrap differs from reviewed source")
         if receipt.get("native_archive_sha256") != runtime["archive_sha256"]:
             raise ValueError("Standalone Linux native archive identity differs")
         linux.verify_installer(archive, payload, name.removesuffix(".tar.gz"))
-        if split:
-            verify_linux_inventory(archive, name.removesuffix(".tar.gz"), version, runtime, service, linux)
+        verify_linux_inventory(archive, name.removesuffix(".tar.gz"), version, runtime, service, linux)
     return receipt, archive
-
-
-def windows_installer_source(version):
-    """The reviewed Inno script per version: the split AIRK Service installer or the pre-split one."""
-    return ROOT / "installers/windows" / ("airk-service.iss" if receipts.split_version(version) else "airk.iss")
 
 
 SERVICE_PAYLOAD = "airk-service-payload/1"

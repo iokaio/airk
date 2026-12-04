@@ -1,12 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Wrap a verified Linux native candidate in an unsigned, offline installer.
 
-Split versions (split_receipts.split_version) package the AIRK Service pair: the
-`airk-native-candidate/3` runtime is placed in the split plan section 9.5 layout
+The `airk-native-candidate/3` runtime is placed in the AIRK Service layout
 (bin/airk, service/airksvc, notices/) with `payload-inventory.json`
-(`airk-service-payload/1`, setup_role CONTRACT.md) and installers/linux/install.sh.in,
-which verifies the payload and hands everything else to airk's private setup role.
-Earlier versions keep the pre-split CLI installer (installers/linux/presplit/).
+(`airk-service-payload/1`, setup_role CONTRACT.md). The installer verifies
+this payload before invoking the native setup role.
 """
 import argparse
 import gzip
@@ -24,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGET = "x86_64-unknown-linux-gnu"
 MAX_INSTALLER_FILES = 2052
 MAX_INSTALLER_BYTES = 4_294_967_296 + (1 << 20)
-EXECUTABLE_ENTRIES = frozenset({"install.sh", "runtime/airk", "payload/service/airksvc", "payload/bin/airk"})
+EXECUTABLE_ENTRIES = frozenset({"install.sh", "payload/service/airksvc", "payload/bin/airk"})
 INVENTORY_SCHEMA = "airk-service-payload/1"
 SERVICE_IMAGES = {"airk": "service/airksvc", "airkctl": "bin/airk"}
 PAIR_METADATA = frozenset({"airk-install.json", "airk-runtime.json", "airk-build.json"})
@@ -75,18 +73,16 @@ def candidate(directory):
     directory = Path(directory).resolve(strict=True)
     receipt = native.bounded_json(directory / "manifest.json", 4 << 20)
     version = workspace_version()
-    split = split_receipts().split_version(version)
+    receipts = split_receipts()
     archive_name = f"airk-{version}-{TARGET}.zip"
-    schema = "airk-native-candidate/3" if split else "airk-native-candidate/2"
-    if (receipt.get("schema") != schema or receipt.get("version") != version
+    if (not receipts.split_version(version) or receipt.get("schema") != receipts.NATIVE_CANDIDATE or receipt.get("version") != version
             or receipt.get("target") != TARGET or receipt.get("signed_distribution") is not False
             or receipt.get("signing") is not None or receipt.get("archive") != archive_name
             or receipt.get("cargo_lock_sha256") != native.sha256(ROOT / "Cargo.lock")
             or receipt.get("toolchain_file_sha256") != native.sha256(ROOT / "rust-toolchain.toml")
             or type(receipt.get("dirty_checkout")) is not bool):
         raise ValueError("Linux standalone input is not the matching unsigned native candidate")
-    if split:
-        split_receipts().validate_native_candidate(receipt)  # ReceiptError is a ValueError.
+    receipts.validate_native_candidate(receipt)
     if set(path.name for path in directory.iterdir()) != {archive_name, "manifest.json", "SHA256SUMS"}:
         raise ValueError("Unexpected native candidate files")
     native.inventory(directory)  # Refuse linked, aliased, special or unbounded inputs.
@@ -113,7 +109,7 @@ def candidate(directory):
     if (receipt["commit"] != native.capture("git", "rev-parse", "HEAD")
             and receipt["tree"] != native.capture("git", "rev-parse", "HEAD^{tree}")):
         raise ValueError("Native candidate source revision differs")
-    native.verify_archive(archive, receipt["payload"], ("airksvc", "airk") if split else "airk")
+    native.verify_archive(archive, receipt["payload"], ("airksvc", "airk"))
     return receipt, archive
 
 
@@ -132,20 +128,14 @@ def stage_runtime(archive, receipt, destination, *, cuda=None):
             path.chmod(0o755 if name in ("airksvc", "airk") else 0o644)
     options = {"cuda": cuda} if cuda is not None else {}
     files, executables = native.validate_runtime(destination, receipt["version"], TARGET, receipt["source"], **options)
-    expected = ("airksvc", "airk") if split_receipts().split_version(receipt["version"]) else ("airk",)
-    if files != receipt["payload"] or executables != expected or files.get("airk-install.json") != receipt.get("install_manifest_sha256"):
+    if (files != receipt["payload"] or executables != ("airksvc", "airk")
+            or files.get("airk-install.json") != receipt.get("install_manifest_sha256")):
         raise ValueError("Staged Linux runtime differs from native candidate")
     return files
 
 
-def template_path(name, version):
-    """The split template for split versions; the pre-split one (kept for older releases) otherwise."""
-    folder = ROOT / "installers/linux"
-    return folder / name if split_receipts().split_version(version) else folder / "presplit" / name
-
-
 def render_template(name, values):
-    template = template_path(name, str(values.get("VERSION", ""))).read_text(encoding="utf-8")
+    template = (ROOT / "installers/linux" / name).read_text(encoding="utf-8")
     for key, value in values.items():
         template = template.replace("@" + key + "@", str(value))
     if re.search(r"@[A-Z0-9_]+@", template):
@@ -314,12 +304,11 @@ def verified_runtime_layout(runtime, files, receipt, stage, *, cuda_files=None):
 
 
 def package_candidate(native_directory, output, *, cuda=None, verified_runtime=None):
-    split = split_receipts().split_version(workspace_version())
-    if cuda is not None and (not split or cuda["static_ort"]["target"] != TARGET):
+    if cuda is not None and cuda["static_ort"]["target"] != TARGET:
         raise ValueError("Linux CUDA requires a current split runtime for this target")
-    if verified_runtime is not None and (not split or cuda is None):
+    if verified_runtime is not None and cuda is None:
         raise ValueError("A verified runtime directory requires explicit Linux CUDA package evidence")
-    templates = ROOT / "installers/linux" if split else ROOT / "installers/linux/presplit"
+    templates = ROOT / "installers/linux"
     source_paths = (Path(__file__).resolve(), templates / "install.sh.in", templates / "README.txt.in")
     installer_sources = {path.relative_to(ROOT).as_posix(): native.sha256(path) for path in source_paths}
     receipt, archive = candidate(native_directory)
@@ -329,46 +318,12 @@ def package_candidate(native_directory, output, *, cuda=None, verified_runtime=N
     output.mkdir(parents=True, exist_ok=False)
     stage, publish = output / "stage", output / "publish"
     stage.mkdir(); publish.mkdir()
-    if split:
-        return package_service(receipt, archive, native_directory, output, stage, publish, installer_sources,
-                               source_paths, cuda=cuda, verified_runtime=verified_runtime)
-    runtime_files = stage_runtime(archive, receipt, stage / "runtime")
-    sums = "".join(f"{digest}  runtime/{name}\n" for name, digest in sorted(runtime_files.items()))
-    (stage / "payload.sha256").write_text(sums, encoding="utf-8", newline="\n")
-    directory_name = f"airk-{receipt['version']}-{TARGET}-installer"
-    archive_name = directory_name + ".tar.gz"
-    values = {"VERSION": receipt["version"], "ARCHIVE_NAME": archive_name,
-              "DIRECTORY_NAME": directory_name, "PAYLOAD_FILE_COUNT": len(runtime_files),
-              "INSTALL_MANIFEST_SHA256": runtime_files["airk-install.json"],
-              "PAYLOAD_SUMS_SHA256": native.sha256(stage / "payload.sha256")}
-    (stage / "install.sh").write_text(render_template("install.sh.in", values), encoding="utf-8", newline="\n")
-    (stage / "README.txt").write_text(render_template("README.txt.in", values), encoding="utf-8", newline="\n")
-    (stage / "install.sh").chmod(0o755)
-    payload = native.inventory(stage)
-    artifact = publish / archive_name
-    write_installer(stage, artifact, payload, directory_name)
-    installer = {"schema": "airk-standalone-installer/1", "version": receipt["version"], "target": TARGET,
-                 "commit": receipt["commit"], "tree": receipt["tree"], "dirty_checkout": receipt["dirty_checkout"],
-                 "cargo_lock_sha256": receipt["cargo_lock_sha256"],
-                 "runtime_install_sha256": runtime_files["airk-install.json"], "runtime_source": receipt["source"],
-                 "native_manifest_sha256": native.sha256(Path(native_directory) / "manifest.json"),
-                 "native_archive_sha256": receipt["archive_sha256"], "channel": "stable",
-                 "artifact": artifact.name, "artifact_sha256": native.sha256(artifact),
-                 "installer_kind": "linux_tar", "code_signing": "unsigned",
-                 "signing": {"platform": "Linux", "trust": "unsigned"},
-                 "installer_sources": installer_sources,
-                 "payload": payload, "editor_extension_included": False,
-                 "qualification": "Packaged unsigned CLI/native server; installed Linux acceptance remains separate"}
-    if installer_sources != {path.relative_to(ROOT).as_posix(): native.sha256(path) for path in source_paths}:
-        raise ValueError("Linux installer sources changed during packaging")
-    (publish / "installer.json").write_text(json.dumps(installer, indent=2) + "\n", encoding="utf-8", newline="\n")
-    (publish / "SHA256SUMS").write_text(f"{native.sha256(artifact)}  {artifact.name}\n"
-        f"{native.sha256(publish / 'installer.json')}  installer.json\n", encoding="utf-8", newline="\n")
-    return installer
+    return package_service(receipt, archive, native_directory, output, stage, publish, installer_sources,
+                           source_paths, cuda=cuda, verified_runtime=verified_runtime)
 
 
 def package_service(receipt, archive, native_directory, output, stage, publish, installer_sources, source_paths, *, cuda=None, verified_runtime=None):
-    """Split mode: the AIRK Service tar.gz (plan section 9.4/9.5)."""
+    """Stage the native service, payload inventory and installer scripts."""
     options = {"cuda": cuda} if cuda is not None else {}
     runtime_sources = {}
     if verified_runtime is None:

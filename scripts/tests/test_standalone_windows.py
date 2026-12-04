@@ -12,21 +12,31 @@ windows = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(windows)
 
 
+SERVICE_ADMIN = {"inventory_sha256": "3" * 64, "bundle_sha256": "4" * 64}
+
+
+def service_fixture(root):
+    runtime = root / "runtime"
+    files = {"airksvc.exe": b"MZ fictional signed service", "airk.exe": b"MZ fictional signed CLI",
+             "LICENSE": b"license", "NOTICE": b"notice", "THIRD_PARTY_NOTICES.md": b"third party",
+             "notices/inventory.json": b"[]", "notices/dep-1.0/LICENSE": b"dependency license",
+             "airk-install.json": b"{}", "airk-runtime.json": b"{}", "airk-build.json": b"{}"}
+    for name, data in files.items():
+        (runtime / name).parent.mkdir(parents=True, exist_ok=True)
+        (runtime / name).write_bytes(data)
+    iscc = root / "ISCC.exe"
+    iscc.write_bytes(b"MZ fictional compiler")
+    (root / "license.txt").write_text("Fictional compiler license")
+    payload = windows.package.inventory(runtime)
+    native = {"version": "1.8.24", "target": windows.TARGET, "commit": "a" * 40, "cargo_lock_sha256": "b" * 64,
+              "runtime_install_sha256": payload["airk-install.json"], "runtime_source": "c" * 64,
+              "payload": payload, "native_signing_sha256": "d" * 64, "admin_assets": dict(SERVICE_ADMIN)}
+    compiler = {"version": windows.INNO_VERSION, "sha256": windows.signer.digest(iscc)}
+    return runtime, native, iscc, compiler
+
+
 class WindowsInstallerContracts(unittest.TestCase):
-    def fixture(self, root):
-        runtime = root / "runtime"
-        runtime.mkdir()
-        (runtime / "airk.exe").write_bytes(b"MZ fictional signed native executable")
-        (runtime / "airk-install.json").write_text("{}")
-        iscc = root / "ISCC.exe"
-        iscc.write_bytes(b"MZ fictional compiler")
-        (root / "license.txt").write_text("Fictional compiler license")
-        native = {"version": "1.8.14", "target": windows.TARGET, "commit": "a" * 40,
-            "cargo_lock_sha256": "b" * 64, "runtime_install_sha256": windows.signer.digest(runtime / "airk-install.json"),
-            "runtime_source": "c" * 64, "payload": {name: windows.signer.digest(runtime / name)
-                for name in ("airk.exe", "airk-install.json")}, "native_signing_sha256": "d" * 64}
-        compiler = {"version": windows.INNO_VERSION, "sha256": windows.signer.digest(iscc)}
-        return runtime, native, iscc, compiler
+    fixture = staticmethod(service_fixture)
 
     def prepared(self, root):
         runtime, native, iscc, compiler = self.fixture(root)
@@ -69,74 +79,66 @@ class WindowsInstallerContracts(unittest.TestCase):
         return output, runtime, native, compiler
 
     def test_inno_uses_native_per_user_lifecycle_and_failure_preserving_uninstall(self):
-        script = windows.SCRIPT.read_text()
+        script = windows.SERVICE_SCRIPT.read_text()
         for required in ("PrivilegesRequired=lowest", "SignedUninstaller=yes", "GetSHA256OfFile",
-                         "setup --runtime-source", "--approved-sha256", "uninstall --yes",
-                         "function InitializeUninstall", "Result := False", "if ExitCode <> 0",
-                         "AirkInnoLicense"):
+                         "__airk_role setup --operation", "AirkInventorySHA", "function InitializeUninstall"):
             self.assertIn(required, script)
-        self.assertNotIn("[UninstallDelete]", script)
-        self.assertNotIn(".vsix", script.lower())
-        self.assertNotIn("code --install", script.lower())
-        initialize = script[script.index("function InitializeUninstall"):script.index("procedure CurUninstallStepChanged")]
-        self.assertIn("VerifiedBinary := NativeBinary;", initialize)
-        self.assertNotIn("Exec(", initialize)
-        self.assertNotIn("RemoveOwnedUserPath;", initialize)
+        for forbidden in ("[UninstallDelete]", ".vsix", "code --install"):
+            self.assertNotIn(forbidden.lower(), script.lower())
+        initialize = script[script.index("function InitializeUninstall"):script.index("function PreviousRoot")]
+        self.assertIn("Verified := UninstallSourceImage;", initialize)
+        self.assertIn("Result := False;", initialize)
+        for command in ("RunSetup(", "RemoveOwnedUserPath;", "WriteOperation("):
+            self.assertNotIn(command, initialize)
 
     def test_user_path_is_published_only_after_native_setup_and_removed_only_after_native_uninstall(self):
-        script = windows.SCRIPT.read_text()
+        script = windows.SERVICE_SCRIPT.read_text()
         self.assertIn("ChangesEnvironment=yes", script)
         setup = script[script.index("procedure CurStepChanged"):script.index("function InitializeUninstall")]
-        self.assertLess(setup.index("if ExitCode <> 0"), setup.index("AddOwnedUserPath;"))
+        self.assertLess(setup.index("SetupFailure(SetupOperation));"), setup.index("AddOwnedUserPath;"))
         uninstall = script[script.index("procedure CurUninstallStepChanged"):]
-        self.assertLess(uninstall.index("if ExitCode <> 0"), uninstall.index("RemoveOwnedUserPath;"))
+        self.assertLess(uninstall.index("SetupFailure(Operation));"), uninstall.index("RemoveOwnedUserPath;"))
         self.assertIn("Abort;", uninstall[uninstall.index("except"):])
 
-    def test_user_path_preserves_registry_kind_and_requires_durable_exact_entry_ownership(self):
-        script = windows.SCRIPT.read_text()
-        self.assertIn("RegQueryStringValue(HKCU, 'Environment', 'Path'", script)
-        self.assertIn("RegWriteStringValue(HKCU, 'Environment', 'Path'", script)
+    def test_user_path_uses_the_user_registry_value_and_exact_ownership(self):
+        script = windows.SERVICE_SCRIPT.read_text()
+        for required in ("RegQueryStringValue(HKCU, 'Environment', 'Path'", "RegWriteStringValue(HKCU, 'Environment', 'Path'",
+                         "'airk-user-path/1'", "SaveStringsToUTF8File", "LoadStringsFromFile",
+                         "Lines[1] := 'pending'", "Lines[1] := 'owned'", "Lines[1] <> 'owned'",
+                         "ExactCount <> 1", "Parts[I] = Entry"):
+            self.assertIn(required, script)
         self.assertNotIn("HKLM", script)
-        self.assertNotIn("GetEnv('PATH')", script)
-        self.assertIn("'airk-user-path/1'", script)
-        self.assertIn("SaveStringsToUTF8File", script)
-        self.assertIn("LoadStringsFromFile", script)
-        self.assertIn("Lines[1] := 'pending'", script)
-        self.assertIn("Lines[1] := 'owned'", script)
-        self.assertIn("Lines[1] <> 'owned'", script)
-        self.assertIn("ExactCount <> 1", script)
-        self.assertIn("Parts[I] = Entry", script)
+        owned_path = script[script.index("function PathOwnerFile"):script.index("procedure RemoveOwnedUserPath;")]
+        self.assertNotIn("GetEnv('PATH')", owned_path)
 
     def test_user_path_receipt_cannot_claim_a_manual_entry_or_erase_later_empty_entries(self):
-        script = windows.SCRIPT.read_text()
+        script = windows.SERVICE_SCRIPT.read_text()
         add = script[script.index("procedure AddOwnedUserPath;"):script.index("procedure RemoveOwnedUserPath;")]
-        self.assertLess(add.index("else if HasPathEntry(Before, Entry)"), add.index("Lines[1] := 'pending'"))
         manual = add[add.index("else if HasPathEntry(Before, Entry)"):add.index("SetArrayLength(Lines, 6)")]
         self.assertIn("Exit;", manual)
         self.assertLess(add.index("Lines[1] := 'pending'"), add.index("WriteUserPath("))
         self.assertLess(add.index("WriteUserPath("), add.index("Lines[1] := 'owned'"))
-        remove = script[script.index("procedure RemoveOwnedUserPath;"):script.index("function NativeBinary:")]
+        start = script.index("procedure RemoveOwnedUserPath;")
+        remove = script[start:script.index("function InstalledBinary", start)]
         self.assertIn("(Lines[3] = '0') and (Kept = 0)", remove)
         self.assertLess(remove.index("Lines[1] <> 'owned'"), remove.index("WriteUserPath("))
         self.assertLess(remove.index("ExactCount <> 1"), remove.index("WriteUserPath("))
         self.assertIn("manually edited entries were preserved", remove)
 
     def test_uninstall_confirmation_precedes_every_native_or_path_side_effect(self):
-        script = windows.SCRIPT.read_text()
+        script = windows.SERVICE_SCRIPT.read_text()
         hook = "procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);"
-        self.assertIn(hook, script)
-        initialize = script[script.index("function InitializeUninstall"):script.index(hook)]
-        self.assertNotIn("Exec(", initialize)
-        self.assertNotIn("RemoveOwnedUserPath;", initialize)
         confirmed = script[script.index(hook):]
         self.assertIn("if CurUninstallStep = usUninstall then begin", confirmed)
-        self.assertLess(confirmed.index("if ExitCode <> 0"), confirmed.index("RemoveOwnedUserPath;"))
+        for guard in ("{param:ACKNOWLEDGE-RESET|0}", "mbConfirmation, MB_OKCANCEL"):
+            for action in ("WriteOperation('uninstall'", "AcquireWrapperLease(", "MaintainHookEntries('remove')",
+                           "RunSetup(Image, Operation", "RemoveOwnedUserPath;"):
+                self.assertLess(confirmed.index(guard), confirmed.index(action))
         failure = confirmed[confirmed.index("except"):]
-        self.assertIn("Abort;", failure)
         self.assertLess(failure.index("MsgBox("), failure.index("Abort;"))
 
     def test_path_dedup_does_not_expand_untyped_registry_values(self):
-        script = windows.SCRIPT.read_text()
+        script = windows.SERVICE_SCRIPT.read_text()
         compare = script[script.index("function ComparablePathEntry"):script.index("function HasPathEntry")]
         self.assertNotIn("GetEnv(", compare)
         self.assertNotIn("ExpandEnvironmentStrings", compare)
@@ -197,7 +199,7 @@ class WindowsInstallerContracts(unittest.TestCase):
             self.assertEqual(receipt["runtime_install_sha256"], native["runtime_install_sha256"])
             self.assertTrue(receipt["signing"]["verification"]["timestamp_present"])
             self.assertTrue(receipt["uninstaller"]["verification"]["timestamp_present"])
-            self.assertIn("notices/inno-setup/LICENSE.txt", receipt["payload"])
+            self.assertIn("payload/notices/inno-setup/LICENSE.txt", receipt["payload"])
             self.assertEqual(set(path.name for path in (output / "publish").iterdir()),
                              {context["artifact"], "installer.json", "SHA256SUMS"})
 
@@ -302,27 +304,9 @@ class SplitWindowsInstaller(unittest.TestCase):
               "notices/inno-setup/LICENSE.txt", "payload-inventory.json"}
     SIGNING = {"platform": "windows", "publisher": "CN=Ioka LLC, O=Ioka LLC, L=Mapleton, S=Utah, C=US",
                "identity_eku": "1.3.6.1.4.1.311.97.88309284.513035131.587831003.613935669"}
-    ADMIN = {"inventory_sha256": "3" * 64, "bundle_sha256": "4" * 64}
+    ADMIN = SERVICE_ADMIN
 
-    def fixture(self, root):
-        runtime = root / "runtime"
-        files = {"airksvc.exe": b"MZ fictional signed service", "airk.exe": b"MZ fictional signed CLI",
-                 "LICENSE": b"license", "NOTICE": b"notice", "THIRD_PARTY_NOTICES.md": b"third party",
-                 "notices/inventory.json": b"[]", "notices/dep-1.0/LICENSE": b"dependency license",
-                 "airk-install.json": b"{}", "airk-runtime.json": b"{}", "airk-build.json": b"{}"}
-        for name, data in files.items():
-            (runtime / name).parent.mkdir(parents=True, exist_ok=True)
-            (runtime / name).write_bytes(data)
-        iscc = root / "ISCC.exe"
-        iscc.write_bytes(b"MZ fictional compiler")
-        (root / "license.txt").write_text("Fictional compiler license")
-        payload = windows.package.inventory(runtime)
-        native = {"version": "1.8.24", "target": windows.TARGET, "commit": "a" * 40, "cargo_lock_sha256": "b" * 64,
-                  "runtime_install_sha256": payload["airk-install.json"], "runtime_source": "c" * 64,
-                  "payload": payload, "native_signing_sha256": "d" * 64, "admin_assets": dict(self.ADMIN)}
-        compiler = {"version": windows.INNO_VERSION, "sha256": windows.signer.digest(iscc)}
-        return runtime, native, iscc, compiler
-
+    fixture = staticmethod(service_fixture)
     prepared = WindowsInstallerContracts.prepared
     built = WindowsInstallerContracts.built
     signature = WindowsInstallerContracts.signature
@@ -341,7 +325,7 @@ class SplitWindowsInstaller(unittest.TestCase):
             cuda = {"projection": {"files": pins}}
             roster = windows.stage_service(runtime, native, root / "license.txt", root / "layout", cuda=cuda)
             self.assertEqual(set(roster), self.LAYOUT | {"service/" + name for name in names})
-            script = windows.script(native["version"]).read_text()
+            script = windows.SERVICE_SCRIPT.read_text()
             self.assertIn(r'Source: "{#AirkPayload}\service\*"; DestDir: "{app}\service"', script)
             for name, expected in pins.items():
                 self.assertEqual(roster["service/" + name], expected)
@@ -353,9 +337,35 @@ class SplitWindowsInstaller(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changed while staging"):
                 windows.stage_service(runtime, native, root / "license.txt", root / "changed", cuda=cuda)
 
-    def test_script_follows_the_version(self):
-        self.assertEqual(windows.script("1.8.23").name, "airk.iss")
-        self.assertEqual(windows.script("1.8.24").name, "airk-service.iss")
+    def test_pre_split_input_is_refused_before_staging(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            runtime, _, _, _ = self.fixture(root)
+            (runtime / "airk-install.json").write_text('{"version":"1.8.23"}')
+            (runtime / "airk-build.json").write_text('{"schema":1}')
+            with patch.object(windows.signer, "read_verified_pair", return_value=(runtime, {})), \
+                    patch.object(windows.package, "validate_runtime") as validate:
+                with self.assertRaisesRegex(ValueError, "current AIRK Service pair"):
+                    windows.native_inputs(runtime, root / "signed")
+                validate.assert_not_called()
+
+    def test_old_prepared_receipt_cannot_resume_compilation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output, _, _, _ = self.prepared(root)
+            inputs = output / "inputs.json"
+            context = json.loads(inputs.read_text())
+            del context["layout"], context["layout_files"]
+            inputs.write_text(json.dumps(context))
+            receipt = output / "prepared.json"
+            prepared = json.loads(receipt.read_text())
+            prepared["inputs_sha256"] = windows.signer.digest(inputs)
+            receipt.write_text(json.dumps(prepared))
+            with patch.object(windows, "native_inputs") as read_native:
+                with self.assertRaisesRegex(ValueError, "preparation ownership"):
+                    windows.load_context(output)
+                read_native.assert_not_called()
+
 
     def test_prepare_stages_the_service_layout_and_its_inventory_from_the_signed_pair(self):
         with tempfile.TemporaryDirectory() as temporary:
