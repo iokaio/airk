@@ -30,9 +30,9 @@ use std::collections::BTreeMap;
 const FORMAT: database::StoreFormat = database::StoreFormat {
     database: "imports.sqlite3",
     marker: "wb_import_format",
-    version: "airk.workbench.import-store/1",
+    version: "airk.workbench.import-store/2",
     marker_query: "SELECT version FROM wb_import_format WHERE singleton=1",
-    schema: include_str!("schema.sql"),
+    schema: include_str!("recipes-schema.sql"),
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -211,9 +211,9 @@ impl Policies {
 impl<A: RepositoryAdmission> RecordRepository<A> {
     fn connect_archive(
         &self,
-        access: database::Access,
+        create: bool,
     ) -> Result<Option<(Connection, crate::store_fs::SetupDirectory)>> {
-        database::open_archive(&self.control_path, &self.admission, access, FORMAT)
+        database::open_format(&self.control_path, &self.admission, create, FORMAT)
     }
 
     pub fn preview_import(
@@ -225,7 +225,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
         review.validate(bundle, destination)?;
         self.read_snapshot(|snapshot| {
             let policies = Policies::read(&snapshot)?;
-            let Some((mut archive, _pin)) = self.connect_archive(database::Access::Read)? else {
+            let Some((mut archive, _pin)) = self.connect_archive(false)? else {
                 return classify(None, bundle, review, policies, snapshot.now_ms);
             };
             let tx = archive.transaction()?;
@@ -252,7 +252,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
         review.validate(bundle, destination)?;
         self.read_snapshot(|snapshot| {
             let policies = Policies::read(&snapshot)?;
-            let existing = self.connect_archive(database::Access::WriteExisting)?;
+            let existing = self.connect_archive(false)?;
             let (mut archive, _pin) = match existing {
                 Some(existing) => existing,
                 None => {
@@ -264,7 +264,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                     {
                         return Ok(preview);
                     }
-                    self.connect_archive(database::Access::Create)?
+                    self.connect_archive(true)?
                         .context("Workbench archive was not opened")?
                 }
             };
@@ -298,7 +298,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
     pub fn reopen_import(&self, key: Key) -> Result<Lookup<ReopenedItem>> {
         self.read_snapshot(|snapshot| {
             let policies = Policies::read(&snapshot)?;
-            let Some((mut db, _pin)) = self.connect_archive(database::Access::Read)? else {
+            let Some((mut db, _pin)) = self.connect_archive(false)? else {
                 return Ok(Lookup::Missing);
             };
             let tx = db.transaction()?;
@@ -338,7 +338,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
     }
 
     pub fn remove_import(&self, key: Key) -> Result<bool> {
-        let Some((mut db, _pin)) = self.connect_archive(database::Access::WriteExisting)? else {
+        let Some((mut db, _pin)) = self.connect_archive(false)? else {
             return Ok(false);
         };
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;

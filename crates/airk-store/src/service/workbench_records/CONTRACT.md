@@ -23,10 +23,8 @@ caller-supplied filename. A native reader bound to the same admitted
 installation uses the same repository path and rules.
 
 The current version is **airk.workbench.store/2** in the singleton wb_format
-row. An exact version 1 layout remains readable. The first writer upgrades
-that layout in one immediate transaction. It widens the two class checks
-and adds the recipe removal table while copying existing payload and digest
-bytes exactly. A previously absent store can be initialized by a writer. Bootstrap a
+row. The reader and writer require that version. A writer can initialize an
+absent store. Bootstrap a
 complete database under an owner-private staging name, close and flush it,
 then publish through the pinned parent's native no-replace operation. If
 another writer wins publication, open and validate that winner. A crash in
@@ -39,9 +37,8 @@ create a store. SQLite may perform recovery of its own rollback journal in
 an already admitted existing store.
 
 The [retained version 2 fixture](../../../tests/fixtures/workbench_records/store-v2.sql)
-and [version 1 fixture](../../../tests/fixtures/workbench_records/store-v1.sql)
-define the table fields, key order and constraints. The v2 fixture is checked
-against the current bootstrap layout. The
+defines the table fields, key order and constraints. Tests check it against the
+current bootstrap layout. The
 authoritative data consists of the version marker, per-class policy rows,
 sequence heads, record rows and trail rows. The relational keys and sequence
 hold scope, identity and order. A record class and trail session/sequence

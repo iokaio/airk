@@ -34,7 +34,6 @@ pub enum Refusal {
     ManifestMismatch,
     DuplicateIdentity,
     PreviewChanged,
-    ImportArchiveReset,
     MultiIndexExportUnavailable,
 }
 
@@ -49,7 +48,6 @@ impl Refusal {
             Self::ManifestMismatch => "manifest_mismatch",
             Self::DuplicateIdentity => "duplicate_identity",
             Self::PreviewChanged => "preview_changed",
-            Self::ImportArchiveReset => "import_archive_reset",
             Self::MultiIndexExportUnavailable => "multi_index_export_unavailable",
         }
     }

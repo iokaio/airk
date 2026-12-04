@@ -30,7 +30,7 @@ fn case(cases: &Value, name: &str) -> Value {
 fn transfer_store_layout_matches_retained_contract() {
     assert_eq!(
         FORMAT.schema,
-        include_str!("../../../../tests/fixtures/workbench_records/import-store-v1.sql")
+        include_str!("../../../../tests/fixtures/workbench_records/import-store-v2.sql")
     );
 }
 
@@ -82,7 +82,7 @@ fn recipe_archive_fences_capture_conflicts_and_duplicates() -> Result<()> {
         serde_json::to_value(refused.items[0].outcome)?,
         outcomes["capture_refused"]["expected"]
     );
-    assert!(repo.connect_archive(database::Access::Read)?.is_none());
+    assert!(repo.connect_archive(false)?.is_none());
 
     repo.set_policy(
         RecordClass::SavedQuery,
@@ -121,76 +121,56 @@ fn recipe_archive_fences_capture_conflicts_and_duplicates() -> Result<()> {
 }
 
 #[test]
-fn recipe_archive_v1_write_resets_then_requires_review_again() -> Result<()> {
-    let legacy = Bundle::decode(TRANSFER.as_bytes())?;
-    let (legacy_item, facts) = legacy.items().next().unwrap();
-    let origin = legacy
+fn archive_refuses_retired_and_unknown_versions_without_changing_bytes() -> Result<()> {
+    use super::super::UnsupportedStoreVersion;
+
+    let retained = Bundle::decode(TRANSFER.as_bytes())?;
+    let (item, facts) = retained.items().next().unwrap();
+    let origin = retained
         .manifest()
         .origins
         .iter()
-        .find(|origin| origin.origin_scope == legacy_item.key().origin_scope)
+        .find(|origin| origin.origin_scope == item.key().origin_scope)
         .unwrap();
-    let cases: Value = serde_json::from_str(RECIPE_CASES)?;
-    let reset = &cases["archive"]["first_v1_write"];
     let bundle = recipe_bundle(None)?;
     let binding = ReviewBinding::new(&bundle, vec![RecordClass::SavedQuery], destination())?;
-    for removing in [false, true] {
-        let (_owner, control) = installation();
-        let mut repo = bind_fixture(&control);
-        repo.clock = || Ok(RECIPE_AT);
-        let dir = control.join(database::STORE_DIR);
-        std::fs::create_dir(&dir)?;
-        let mut db = Connection::open(dir.join(FORMAT.database))?;
-        db.execute_batch(include_str!(
-            "../../../../tests/fixtures/workbench_records/import-store-v1.sql"
-        ))?;
-        let tx = db.transaction()?;
-        rows::insert(&tx, origin, legacy_item, facts)?;
-        tx.commit()?;
-        assert_eq!(
-            db.query_row(FORMAT.marker_query, [], |row| row.get::<_, String>(0))?,
-            FORMAT.version
-        );
-        drop(db);
+    let (_owner, control) = installation();
+    let mut repo = bind_fixture(&control);
+    repo.clock = || Ok(RECIPE_AT);
+    let dir = control.join(database::STORE_DIR);
+    std::fs::create_dir(&dir)?;
+    let path = dir.join(FORMAT.database);
+    let mut db = Connection::open(&path)?;
+    db.execute_batch(include_str!(
+        "../../../../tests/fixtures/workbench_records/import-store-v1.sql"
+    ))?;
+    let tx = db.transaction()?;
+    rows::insert(&tx, origin, item, facts)?;
+    tx.commit()?;
+    drop(db);
 
-        let refusal = if removing {
-            repo.remove_import(legacy_item.key()).unwrap_err()
-        } else {
-            let preview = repo.preview_import(&bundle, &binding, destination())?;
-            assert_eq!(preview.items[0].outcome, Outcome::Imported);
+    for version in [
+        "airk.workbench.import-store/1",
+        "airk.workbench.import-store/999",
+    ] {
+        let db = Connection::open(&path)?;
+        db.execute("UPDATE wb_import_format SET version=?1", [version])?;
+        drop(db);
+        let before = std::fs::read(&path)?;
+        for refusal in [
+            repo.preview_import(&bundle, &binding, destination())
+                .unwrap_err(),
+            repo.reopen_import(item.key()).unwrap_err(),
             repo.apply_import(&bundle, &binding, destination())
-                .unwrap_err()
-        };
-        assert_eq!(
-            refusal.downcast_ref::<Refusal>().unwrap().code(),
-            reset["expected"]
-        );
-        let (db, _pin) = repo.connect_archive(database::Access::Read)?.unwrap();
-        assert_eq!(
-            db.query_row(FORMAT.marker_query, [], |row| row.get::<_, String>(0))?,
-            reset["next_version"]
-        );
-        for table in [
-            "wb_import_item",
-            "wb_import_root",
-            "wb_import_origin",
-            "wb_import_removed",
+                .unwrap_err(),
+            repo.remove_import(item.key()).unwrap_err(),
         ] {
-            let count: i64 = db.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
-                row.get(0)
-            })?;
-            assert_eq!(count, 0, "{table}");
+            assert!(
+                refusal.is::<UnsupportedStoreVersion>(),
+                "{version}: {refusal}"
+            );
         }
-        drop(db);
-
-        let preview = repo.preview_import(&bundle, &binding, destination())?;
-        assert_eq!(preview.items[0].outcome, Outcome::Imported);
-        let applied = repo.apply_import(&bundle, &binding, destination())?;
-        assert_eq!(applied.items[0].outcome, Outcome::Imported);
-        assert!(matches!(
-            repo.reopen_import(applied.items[0].key)?,
-            Lookup::Found(_)
-        ));
+        assert_eq!(std::fs::read(&path)?, before, "{version}");
     }
     Ok(())
 }
@@ -311,7 +291,7 @@ fn transfer_partial_failure_rolls_back_and_retry_deduplicates_scoped_ids() -> Re
             .to_string()
             .contains("interrupted after first tentative insert")
     );
-    let (db, _pin) = receiver.connect_archive(database::Access::Read)?.unwrap();
+    let (db, _pin) = receiver.connect_archive(false)?.unwrap();
     for table in ["wb_import_item", "wb_import_root", "wb_import_origin"] {
         let count: i64 =
             db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;

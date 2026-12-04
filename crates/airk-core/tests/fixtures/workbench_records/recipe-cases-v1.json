@@ -110,10 +110,6 @@
     "identity_conflict": {
       "changed_title": "Same identity, changed query title",
       "expected": "identity_conflict"
-    },
-    "first_v1_write": {
-      "expected": "import_archive_reset",
-      "next_version": "airk.workbench.import-store/2"
     }
   }
 }

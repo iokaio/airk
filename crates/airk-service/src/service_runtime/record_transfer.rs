@@ -80,16 +80,6 @@ impl Reviews {
         Ok(id)
     }
 
-    fn retire_imports_after_reset<T>(&self, result: Result<T>) -> Result<T> {
-        if result.as_ref().is_err_and(|error| {
-            error.downcast_ref::<Refusal>() == Some(&Refusal::ImportArchiveReset)
-        }) && let Ok(mut saved) = self.0.lock()
-        {
-            saved.retain(|review| !matches!(review.binding, ReviewTarget::Import(_)));
-        }
-        result
-    }
-
     fn get(&self, id: Incarnation) -> Result<ReviewTarget> {
         let saved = self
             .0
@@ -269,9 +259,7 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
             Lookup::Missing => json!({"status":"missing"}),
         },
         Request::RemoveImport { key } => {
-            let removed = state
-                .record_transfer_reviews
-                .retire_imports_after_reset(repo.remove_import(key))?;
+            let removed = repo.remove_import(key)?;
             json!({"status":if removed {"removed"} else {"missing"}})
         }
         Request::Recipe { scope, request } => {
@@ -447,9 +435,7 @@ fn apply_bundle(
     let ReviewTarget::Import(binding) = state.record_transfer_reviews.get(review)? else {
         return Err(Refusal::PreviewChanged.into());
     };
-    let applied = state
-        .record_transfer_reviews
-        .retire_imports_after_reset(repo.apply_import(bundle, &binding, destination))?;
+    let applied = repo.apply_import(bundle, &binding, destination)?;
     Ok(json!({"status":"applied","manifest_sha256":bundle.digest(),"result":applied}))
 }
 

@@ -17,7 +17,8 @@ const RECORD: &str =
     include_str!("../../../../airk-core/tests/fixtures/workbench_records/record-v1.jsonl");
 const CONVERSATION: &str =
     include_str!("../../../../airk-core/tests/fixtures/workbench_records/conversation-v1.jsonl");
-const STORE: &str = include_str!("../../../tests/fixtures/workbench_records/store-v1.sql");
+const STORE: &str = include_str!("../../../tests/fixtures/workbench_records/store-v2.sql");
+const RETIRED_STORE: &str = include_str!("../../../tests/fixtures/workbench_records/store-v1.sql");
 
 fn id(value: u8) -> WorkbenchId {
     Incarnation::from_bytes([value; 16]).try_into().unwrap()
@@ -528,7 +529,7 @@ fn keeping_disposition_retains_locator_when_evidence_expires() {
     assert_eq!(kept.evidence[0].result, Lookup::Missing);
 }
 
-fn retained_store_v1(control: &Path) -> Connection {
+fn fixture_store(control: &Path, schema: &str) -> Connection {
     let folder = SetupDirectory::open_canonical(&control.canonicalize().unwrap())
         .unwrap()
         .create_dir(OsStr::new(database::STORE_DIR))
@@ -539,62 +540,41 @@ fn retained_store_v1(control: &Path) -> Connection {
             .unwrap(),
     );
     let db = raw(control);
-    db.execute_batch(STORE).unwrap();
+    db.execute_batch(schema).unwrap();
     db
 }
 
 #[test]
-fn recipe_policy_upgrades_retained_v1_without_changing_record_bytes() {
+fn native_store_refuses_version_one_without_changing_record_bytes() {
     let (_temp, control) = installation();
     let repo = bind_fixture(&control);
     let scope = scope();
     let payload = RECORD.lines().next().unwrap().as_bytes();
     let original = WorkRecord::decode(payload).unwrap();
     let digest = payload_digest(RECORD_SCHEMA, payload);
-    let db = retained_store_v1(&control);
+    let db = fixture_store(&control, RETIRED_STORE);
     db.execute(
         "INSERT INTO wb_record (index_id, id, class, payload_json, payload_sha256) VALUES (?1, ?2, 'review_note', ?3, ?4)",
         params![scope.index.to_string(), original.id.to_string(), payload, digest.as_bytes().as_slice()],
     ).unwrap();
-    db.execute(
-        "INSERT INTO wb_class_policy VALUES ('review_note', 0, 'until_removed', NULL)",
-        [],
-    )
-    .unwrap();
-    let version = || {
-        db.query_row("SELECT version FROM wb_format", [], |row| {
-            row.get::<_, String>(0)
-        })
-        .unwrap()
-    };
+    drop(db);
 
-    assert_eq!(
-        found(repo.read_record(&scope, original.id).unwrap()),
-        original
+    let path = control.join(database::STORE_DIR).join(database::DB_NAME);
+    let before = std::fs::read(&path).unwrap();
+    assert!(
+        repo.read_record(&scope, original.id)
+            .unwrap_err()
+            .is::<UnsupportedStoreVersion>()
     );
-    assert_eq!(version(), "airk.workbench.store/1");
-    repo.set_policy(
-        RecordClass::SavedQuery,
-        ClassPolicy::default_for(RecordClass::SavedQuery),
-    )
-    .unwrap();
-    assert_eq!(version(), "airk.workbench.store/2");
-    assert_eq!(
-        found(repo.read_record(&scope, original.id).unwrap()),
-        original
-    );
-    let retained: (Vec<u8>, Vec<u8>) = db
-        .query_row(
-            "SELECT payload_json, payload_sha256 FROM wb_record",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+    assert!(
+        repo.set_policy(
+            RecordClass::SavedQuery,
+            ClassPolicy::default_for(RecordClass::SavedQuery),
         )
-        .unwrap();
-    assert_eq!(retained, (payload.to_vec(), digest.as_bytes().to_vec()));
-    let policy = repo
-        .read_snapshot(|snapshot| snapshot.class_policy(RecordClass::ReviewNote))
-        .unwrap();
-    assert!(!policy.enabled);
+        .unwrap_err()
+        .is::<UnsupportedStoreVersion>()
+    );
+    assert_eq!(std::fs::read(path).unwrap(), before);
 }
 
 #[test]
@@ -650,7 +630,7 @@ fn refuses_unknown_store_and_row_versions() {
     let repo = bind_fixture(&control);
     let scope = scope();
     let (note, _) = drafts();
-    let db = retained_store_v1(&control);
+    let db = fixture_store(&control, STORE);
     db.execute(
         "UPDATE wb_format SET version='airk.workbench.store/999'",
         [],
@@ -669,7 +649,7 @@ fn refuses_unknown_store_and_row_versions() {
             .is::<UnsupportedStoreVersion>()
     );
     assert_eq!(std::fs::read(path).unwrap(), before);
-    db.execute("UPDATE wb_format SET version='airk.workbench.store/1'", [])
+    db.execute("UPDATE wb_format SET version='airk.workbench.store/2'", [])
         .unwrap();
     let payload = RECORD
         .lines()
