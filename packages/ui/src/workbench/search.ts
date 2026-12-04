@@ -115,6 +115,7 @@ export type SearchCitation = {
   hash?: string;
   excerpt?: string;
   excerptLine?: number;
+  outlineName?: string;
 };
 export type SearchCoverage = {
   indexId: string;
@@ -271,9 +272,15 @@ export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]):
         continue;
       }
       const sheet = string(fields(fields(native.location).WorksheetRow).sheet);
-      const title = sheet && !control.test(sheet) ? sheet : string(fact.name) || string(array(fields(fact.document).heading_path).at(-1));
+      const sheetName = sheet && !control.test(sheet) ? sheet : undefined;
+      const heading = string(array(fields(fact.document).heading_path ?? fact.heading_path).at(-1));
+      // A document parser can label every paragraph "section". Only structural metadata supplies a heading.
+      const namedFact = fact.kind === 'heading' || fact.kind === 'definition'
+        || !!(fields(fact.code).symbol_id || fact.symbol_id);
+      const outlineName = sheetName || (namedFact && string(fact.name)) || heading || undefined;
+      const title = sheetName || string(fact.name) || heading;
       citations.push(citationKey({ ...path, indexId: index.id, indexName: index.name, revision, range: lines,
-        title: title || path.relative.split('/').at(-1)!, label: sourceLabel(fact, lines), kind: string(fact.kind) || 'Document',
+        outlineName, title: title || path.relative.split('/').at(-1)!, label: sourceLabel(fact, lines), kind: string(fact.kind) || 'Document',
         sourceState: 'document', hash, text: array(fields(fields(fact.document).table).cells).map(cell=>string(fields(cell).value)).filter(Boolean).join(' · ') || string(fact.name) }));
     }
     const error = string(fields(nativeBody.error).code), cutoff = string(member.cutoff);
@@ -326,7 +333,7 @@ export function projectPassages(body: Fields, indexes: readonly SearchIndex[], q
     const literal = textLines.findIndex(line=>terms.length > 0 && terms.every(term=>line.toLowerCase().includes(term)));
     const sheet = string(fields(fields(citation.location).WorksheetRow).sheet);
     const card = citationKey({ ...path, indexId: index.id, indexName: index.name, revision, range: lines,
-      title: sheet || path.relative.split('/').at(-1)!, label: sourceLabel(hit, lines), kind: 'Passage', sourceState: 'document', text: hit.text, hash,
+      outlineName: sheet || undefined, title: sheet || path.relative.split('/').at(-1)!, label: sourceLabel(hit, lines), kind: 'Passage', sourceState: 'document', text: hit.text, hash,
       excerpt: literal >= 0 ? textLines[literal] : undefined,
       excerptLine: literal >= 0 && textLines.length === lines.end-lines.start+1 ? lines.start+literal : undefined, });
     return { ...card, key: card.key + ':' + String(order + 1) };
@@ -340,10 +347,11 @@ export function passageTitle(hit: SearchCitation, facts: readonly SearchCitation
   const line = hit.excerptLine ?? hit.range.start;
   const matching = facts.filter(fact=>fact.indexId===hit.indexId && fact.rootId===hit.rootId && fact.relative===hit.relative
     && fact.revision===hit.revision && fact.hash===hit.hash && fact.range.start<=line);
-  const enclosing = matching.filter(fact=>fact.range.end>=line)
+  const enclosing = matching.filter(fact=>fact.outlineName && fact.range.end>=line)
     .sort((a,b)=>(a.range.end-a.range.start)-(b.range.end-b.range.start));
-  const heading = matching.filter(fact=>(fact.kind==='heading' || fact.kind==='section')).sort((a,b)=>b.range.start-a.range.start)[0];
-  return enclosing[0]?.title || heading?.title || hit.title;
+  const heading = matching.filter(fact=>fact.outlineName && (fact.kind==='heading' || fact.kind==='section')).sort((a,b)=>b.range.start-a.range.start)[0];
+  const block = /^(?:Block|Page|Slide) [1-9][0-9]*$/.test(hit.label) ? hit.label : undefined;
+  return enclosing[0]?.outlineName || heading?.outlineName || hit.outlineName || block || hit.relative.split('/').at(-1)!;
 }
 
 /** Only text for the exact indexed publication, path and lines reaches the viewer. */

@@ -100,12 +100,33 @@ test('write badges follow the canonical root and the effective turn mode', () =>
 });
 test('a passage title belongs to its actual file, revision and matching line', () => {
   const hit = {indexId:'i',rootId:'r',relative:'src/csv.rs',revision:'a',hash:'h',range:{start:70,end:100},excerptLine:86,title:'csv.rs'};
-  const fact = {...hit,range:{start:81,end:97},title:'write_payout_row'};
+  const fact = {...hit,range:{start:81,end:97},title:'write_payout_row',outlineName:'write_payout_row'};
   assert.equal(owner.passageTitle(hit,[fact]),'write_payout_row');
   for (const mismatch of [{revision:'b'},{hash:'b'},{rootId:'other'},{indexId:'other'},{relative:'other.rs'},{range:{start:31,end:69}}]) {
     assert.equal(owner.passageTitle(hit,[{...fact,...mismatch}]),'csv.rs');
   }
 });
+test('document passage names use headings and native locators before file names', () => {
+  const hit = {indexId:'i',rootId:'r',relative:'policies/export.docx',revision:'r1',hash:'h',
+    range:{start:14,end:14},label:'Block 14',title:'This sentence belongs only in the excerpt.'};
+  const docPacket = JSON.parse(JSON.stringify(packet('document_facts',indexes)).replaceAll('Payments.xlsx','Export contract.docx'));
+  const fact = docPacket.members[2].result.structuredContent.facts[0];
+  fact.name = hit.title;
+  fact.kind = 'section';
+  fact.syntax_kind = 'docx-paragraphs-and-tables';
+  fact.citation.location = {Block:{number:14}};
+  delete fact.document;
+  const [paragraph] = owner.projectDocuments(docPacket,roots).citations;
+  assert.equal(paragraph.outlineName,undefined);
+  assert.equal(owner.passageTitle({...paragraph,title:hit.title},[paragraph]),'Block 14');
+  const requirement = {...hit,kind:'requirement'};
+  const heading = {...hit,kind:'heading',range:{start:8,end:8},outlineName:'Export contract §4'};
+  assert.equal(owner.passageTitle(hit,[requirement,heading]),'Export contract §4');
+  assert.equal(owner.passageTitle(hit,[requirement]),'Block 14');
+  assert.equal(owner.passageTitle({...hit,label:'Lines 14–14'},[requirement]),'export.docx');
+  assert.equal(owner.passageTitle({...hit,outlineName:'Payments'},[]),'Payments');
+});
+
 test('missing indexes can only select validated children of the confirmed workspace', () => {
   assert.equal(owner.absoluteRoot('\\\\?\\C:\\workbench-fixture'), workspace);
   for (const path of ['../payments', 'C:\\fixture\\..\\payments', '\\\\?\\GLOBALROOT\\Device', '/tmp/../fixture', 'C:\\fixture\\nul.txt']) {
