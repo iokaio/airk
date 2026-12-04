@@ -74,6 +74,12 @@ STARTS = {
         "one-shot: the temporary Workbench reaper runs the same CLI image and retains the private owner socket",
     ("crates/airk-process/src/child_job/posix.rs", "serve_reaper"):
         "primitive: the reaper starts the admitted vendor in its private group and confirms drain after owner EOF",
+    ("crates/airkctl/src/cli/case/windows.rs", "witness"):
+        "external: decision 60 foreground witness runs one pinned native exporter "
+        "in its single-process Job after proving the suspended image",
+    ("crates/airk-process/src/child_job_named.rs", "spawn_admitted_command"):
+        "primitive: assign the suspended image to the owned Job and require the "
+        "caller's admission before allowing the child to execute",
     ("crates/airk-process/src/child_job_named.rs", "spawn_guarded_command_with_parent"):
         "primitive: verified native argv, cwd and environment; assigns the job chain at creation",
     ("crates/airk-process/src/child_job_named.rs", "spawn_guarded_pipe"):
@@ -214,7 +220,8 @@ SELF = re.compile(r"\bcurrent_exe\s*\(")
 START = re.compile(
     r"\bCommand::new\s*\(|\.spawn\s*\(\s*\)|\bspawn_provider\s*\(|\bProviderCommand\s*\{"
     r"|\bnative_process::spawn\s*\(|\brun_limited\s*\(|\bspawn_detached\s*\("
-    r"|\bspawn_guarded(?:_with_stderr|_io|_command|_pipe)?\s*\(|\bCreateProcess(?:AsUser)?W\s*\("
+    r"|\bspawn_guarded(?:_with_stderr|_io|_command|_pipe)?\s*\(|\bspawn_admitted_command\s*\("
+    r"|\bCreateProcess(?:AsUser)?W\s*\("
     r"|\bShellExecute(?:Ex)?W\s*\(|\bposix_spawnp?\s*\(|\bfork\s*\(\s*\)"
     r"|\bexecv[pe]*\s*\(|\bInvocation::new\s*\("
 )
