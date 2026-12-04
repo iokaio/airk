@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Presentation of the graphical Workbench. Hosts retain the controls, native receipts and event routing.
-import { nativeRoot, rootKey, rootWriteAccess, type WriteAccess } from './search';
+import type { TurnRequest } from '../../../contracts-gen/workbench_packet';
+import type { ContextItem } from './composeDraft';
+import { indexedSourceLabel } from './roleReview';
+import { fields, nativeRoot, rootKey, rootWriteAccess, type WriteAccess } from './search';
 
 export type RoleRoot = { id: string; name: string; path: string };
 export function agentDisplayName(id: string): string {
@@ -56,5 +59,28 @@ export function roleSurfaceComponents<N>(h: View<N>) {
       h('button',{type:'button',class:'wk-result-add','aria-pressed':row.collected,disabled:row.disabled,onClick:row.context},
         row.collected?'✓ In context':'+ Add to context'),h('span',{class:'wk-result-excerpt',title:row.excerpt},row.excerpt));
   }
-  return { Boundaries, Summary, Composer, SearchForm, SearchResult };
+  function PacketSummary(request: TurnRequest, agent: string, billing?: string) {
+    return h('section',{class:'wk-context-summary wk-packet-summary','aria-label':'Outgoing turn'},
+      h('h3',null,'You · message draft'),h('p',null,request.prompt),
+      h('h3',null,'Agent destination'),h('p',null,[agent,request.destination,billing?'Billing · '+billing:'Billing unknown'].filter(Boolean).join(' · ')+'. Send sends the reviewed message and evidence to this destination.'),
+      h('h3',null,'Workbench session'),h('p',null,request.history.length ? 'Curated history · '+request.history.length+' messages' : 'Fresh session. No prior messages selected.'),
+      ...request.history.map((entry,index)=>h('div',{key:index},h('strong',null,entry.role),h('pre',{class:'wb-compose-text'},entry.text))),
+      h('p',null,'Visible skill · ',h('strong',null,request.skill?.name ?? 'None')),
+      request.skill?h('details',null,h('summary',null,'Outgoing instructions'),h('pre',{class:'wb-compose-text'},request.skill.text)):null);
+  }
+  function OmissionRecord(omissions: unknown, items: readonly ContextItem[], rootLabel: (item: ContextItem)=>string,
+      restore: (item: ContextItem)=>void) {
+    const entries = Array.isArray(omissions) ? omissions.map(fields) : undefined;
+    return h('section',{class:'wk-card wk-source','aria-label':'Local omission record'},
+      h('div',{class:'wk-eyebrow'},'Local omission record'),
+      ...(!entries ? [h('p',null,'Omission record unavailable.')] : !entries.length ? [h('p',null,'No evidence was omitted.')] :
+        entries.map((entry,i)=>{
+          const item = items.find(row=>row.evidence.id===entry.item_id);
+          const reason = entry.reason==='user_removed' ? 'Removed from this turn' : entry.reason==='budget' ? 'Outside the attachment budget' :
+            entry.reason==='secret_redaction' ? 'Sensitive content redacted · '+(typeof entry.secret_rule==='string'?entry.secret_rule.replaceAll('_',' '):'redacted') : 'Omission reason unavailable';
+          return h('div',{key:i},h('strong',null,item?rootLabel(item)+' · '+indexedSourceLabel(item):'Context item'),h('p',null,reason),
+            item?.evidence.removed && entry.reason==='user_removed' ? h('button',{type:'button',onClick:()=>restore(item)},'Restore removed item') : null);
+        })));
+  }
+  return { Boundaries, Summary, Composer, SearchForm, SearchResult, OmissionRecord, PacketSummary };
 }
