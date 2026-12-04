@@ -78,18 +78,15 @@ pub(super) fn run(
                     if record_id == stored.evidence_id =>
                 {
                     match stored.evidence {
-                        Some((run, witness)) => detail(context, run, witness),
-                        None => unavailable(CaseRefusal::NoWitnessedRun),
+                        Ok((run, witness)) => detail(context, run, witness),
+                        Err(reason) => unavailable(reason),
                     }
                 }
                 DispositionAction::ReadCaseDetail { .. } => unavailable(CaseRefusal::OutOfScope),
                 _ => {
-                    let availability = stored.evidence.map_or(
-                        Err(CaseRefusal::NoWitnessedRun),
-                        |(run, witness)| {
-                            context.check(run, &witness, &witness.selection()).map(drop)
-                        },
-                    );
+                    let availability = stored.evidence.and_then(|(run, witness)| {
+                        context.check(run, &witness, &witness.selection()).map(drop)
+                    });
                     Outcome::CaseFound {
                         id: stored.decision.id,
                         recorded_by: decided_by,

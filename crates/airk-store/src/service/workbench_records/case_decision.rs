@@ -2,13 +2,14 @@
 //! Atomic linking and snapshot reopen for cases using the existing record format.
 use super::*;
 use airk_core::workbench_records::{
-    Authority, CaseWitness, ExcerptState, Observation, WitnessReference, case_evidence_id,
+    Authority, CaseRefusal, CaseWitness, ExcerptState, Observation, WitnessReference,
+    case_evidence_id,
 };
 
 pub struct CaseDecision {
     pub decision: WorkRecord,
     pub evidence_id: WorkbenchId,
-    pub evidence: Option<(WorkbenchId, CaseWitness)>,
+    pub evidence: Result<(WorkbenchId, CaseWitness), CaseRefusal>,
 }
 
 impl<A: RepositoryAdmission> RecordRepository<A> {
@@ -102,42 +103,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
             if !claimed.starts_with("case:") || link.class != RecordClass::SelectedEvidence {
                 return Ok(Lookup::Missing);
             }
-            let evidence = (|| -> Result<_> {
-                let Lookup::Found(row) =
-                    lookup(rows::record(db, scope.index, link.id)?, snapshot.now_ms)
-                else {
-                    return Ok(None);
-                };
-                let RecordBody::SelectedEvidence {
-                    source,
-                    excerpt: None,
-                    excerpt_state: ExcerptState::LocationOnly,
-                    witnesses,
-                } = row.body
-                else {
-                    return Ok(None);
-                };
-                let [WitnessReference { event_id }] = witnesses.as_slice() else {
-                    return Ok(None);
-                };
-                if link.locator.as_ref() != Some(&source)
-                    || case_evidence_id(scope.index, id, *event_id)? != link.id
-                {
-                    return Ok(None);
-                }
-                let Lookup::Found(event) =
-                    lookup(rows::event(db, scope.index, *event_id)?, snapshot.now_ms)
-                else {
-                    return Ok(None);
-                };
-                let Observation::CaseWitness(witness) = event.event else {
-                    return Ok(None);
-                };
-                if witness.fixture != source || *claimed != format!("case:{}", witness.case_id) {
-                    return Ok(None);
-                }
-                Ok(Some((*event_id, *witness)))
-            })()?;
+            let evidence = case_evidence(db, scope.index, id, claimed, link, snapshot.now_ms);
             Ok(Lookup::Found(CaseDecision {
                 evidence_id: link.id,
                 decision,
@@ -145,4 +111,48 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
             }))
         })
     }
+}
+
+fn case_evidence(
+    db: &Connection,
+    index: IndexId,
+    decision_id: WorkbenchId,
+    claimed: &str,
+    link: &RecordReference,
+    now_ms: u64,
+) -> Result<(WorkbenchId, CaseWitness), CaseRefusal> {
+    let inconsistent = CaseRefusal::OutputNotFromRun;
+    let locator = link.locator.as_ref().ok_or(inconsistent)?;
+    let row = rows::record(db, index, link.id).map_err(|_| inconsistent)?;
+    let Lookup::Found(row) = lookup(row, now_ms) else {
+        return Err(CaseRefusal::NoWitnessedRun);
+    };
+    let RecordBody::SelectedEvidence {
+        source,
+        excerpt: None,
+        excerpt_state: ExcerptState::LocationOnly,
+        witnesses,
+    } = row.body
+    else {
+        return Err(inconsistent);
+    };
+    let [WitnessReference { event_id }] = witnesses.as_slice() else {
+        return Err(inconsistent);
+    };
+    if locator != &source
+        || case_evidence_id(index, decision_id, *event_id).map_err(|_| inconsistent)? != link.id
+    {
+        return Err(inconsistent);
+    }
+    let event = rows::event(db, index, *event_id).map_err(|_| inconsistent)?;
+    let Lookup::Found(event) = lookup(event, now_ms) else {
+        return Err(CaseRefusal::NoWitnessedRun);
+    };
+    let Observation::CaseWitness(witness) = event.event else {
+        return Err(inconsistent);
+    };
+    if witness.fixture != source || claimed != format!("case:{}", witness.case_id) {
+        return Err(inconsistent);
+    }
+    Ok((*event_id, *witness))
 }

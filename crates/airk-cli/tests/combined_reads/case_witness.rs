@@ -233,8 +233,9 @@ async fn journey(f: &Fixture, client: &Path, pointer: &Path, build: &Path) -> Re
     );
     let failed_case: airk_core::workbench_records::CaseRunDeclaration =
         serde_json::from_value(failed_case)?;
+    let failed_run = failed["run_id"].clone();
     let failed = qualify(
-        failed["run_id"].clone(),
+        failed_run.clone(),
         serde_json::to_value(failed_case.reviewed_case()?)?,
     );
     assert_case_refusal(browser(failed).await?, "assertion_failed");
@@ -258,13 +259,9 @@ async fn journey(f: &Fixture, client: &Path, pointer: &Path, build: &Path) -> Re
         note,
         json!({"status":"note_detail","id":id,"text":"Accept this checked fixture."})
     );
-    assert_eq!(
-        browser(request(
-            json!({"action":"read_case_detail","record_id":original["evidence_id"]})
-        ))
-        .await?,
-        detailed,
-    );
+    let evidence_id = &original["evidence_id"];
+    let linked_detail = request(json!({"action":"read_case_detail","record_id":evidence_id}));
+    assert_eq!(browser(linked_detail.clone()).await?, detailed);
     let mut stale = qualify(
         run_id.clone(),
         serde_json::to_value(reviewed.reviewed_case()?)?,
@@ -293,8 +290,15 @@ async fn journey(f: &Fixture, client: &Path, pointer: &Path, build: &Path) -> Re
         browser(reopen.clone()).await?["availability"]["reason"],
         "output_not_from_run"
     );
-    fs::write(&output, original_output)?;
     fs::write(&fixture_path, b"fixture changed after case acceptance")?;
+    let original_build = fs::read(build)?;
+    fs::write(build, b"build changed after case acceptance")?;
+    let changed = browser(reopen.clone()).await?;
+    assert_eq!(
+        changed["availability"]["reason"], "build_mismatch",
+        "{changed}"
+    );
+    fs::write(build, original_build)?;
     let changed = browser(reopen.clone()).await?;
     assert_eq!(
         changed["availability"]["reason"], "fixture_changed",
@@ -302,7 +306,76 @@ async fn journey(f: &Fixture, client: &Path, pointer: &Path, build: &Path) -> Re
     );
     assert_eq!(changed["recorded_by"], "Local QA");
     fs::write(fixture_path, fixture_bytes)?;
+    fs::write(&output, original_output)?;
+
+    let database_path = f.control.join("workbench-records/records.sqlite3");
+    airk_ipc::endpoint::require_owner_private(&database_path)?;
+    let database = Connection::open_with_flags(
+        database_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    let evidence_id = evidence_id.as_str().context("case evidence id")?;
+    let run_id = run_id.as_str().context("case run id")?;
+    let (original_evidence, original_digest): (Vec<u8>, Vec<u8>) = database.query_row(
+        "SELECT payload_json, payload_sha256 FROM wb_record WHERE index_id=?1 AND id=?2",
+        params![index.to_string(), evidence_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let substituted_evidence = substitute_case_link(&original_evidence, run_id, failed_run)?;
+    let substituted_digest = airk_core::workbench_records::payload_digest(
+        airk_core::workbench_records::RECORD_SCHEMA,
+        &substituted_evidence,
+    );
+    let update_link = |database: &Connection, payload: &[u8], digest: &[u8]| -> Result<()> {
+        assert_eq!(
+            database.execute(
+                "UPDATE wb_record SET payload_json=?1, payload_sha256=?2 WHERE index_id=?3 AND id=?4",
+                params![payload, digest, index.to_string(), evidence_id],
+            )?,
+            1,
+        );
+        Ok(())
+    };
+    update_link(
+        &database,
+        &substituted_evidence,
+        substituted_digest.as_bytes(),
+    )?;
+    let mut expected = original.clone();
+    expected["availability"] = json!({"status":"unavailable","reason":"output_not_from_run"});
+    assert_eq!(browser(reopen.clone()).await?, expected);
+    assert_case_refusal(browser(linked_detail.clone()).await?, "output_not_from_run");
+    assert_eq!(
+        browser(request(json!({"action":"read_case_detail","record_id":id}))).await?,
+        note,
+    );
+
+    update_link(&database, &original_evidence, &original_digest)?;
+    assert_eq!(browser(reopen.clone()).await?, original);
+    assert_eq!(
+        database.execute(
+            "DELETE FROM wb_trail_event WHERE index_id=?1 AND id=?2",
+            params![index.to_string(), run_id],
+        )?,
+        1,
+    );
+    expected["availability"]["reason"] = json!("no_witnessed_run");
+    assert_eq!(browser(reopen).await?, expected);
+    assert_case_refusal(browser(linked_detail).await?, "no_witnessed_run");
     Ok(())
+}
+
+fn substitute_case_link(bytes: &[u8], run_id: &str, replacement_run: Value) -> Result<Vec<u8>> {
+    use airk_core::workbench_records::{RecordBody, WorkRecord};
+
+    let mut evidence = WorkRecord::decode(bytes)?;
+    let RecordBody::SelectedEvidence { witnesses, .. } = &mut evidence.body else {
+        anyhow::bail!("saved case must link a SelectedEvidence row");
+    };
+    assert_eq!(witnesses.len(), 1);
+    assert_eq!(witnesses[0].event_id.to_string(), run_id);
+    witnesses[0].event_id = serde_json::from_value(replacement_run)?;
+    Ok(serde_json::to_vec(&evidence)?)
 }
 
 fn inspect_output_stage(control: &Path) -> Result<Vec<(String, u64)>> {
