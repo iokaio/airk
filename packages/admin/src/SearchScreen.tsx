@@ -21,11 +21,7 @@ import { concurrencyNote } from './scopeConcurrency';
 import manifest from '../../ui/generated/help-manifest.json';
 import { helpToolPresentation, renderHelpNode } from '../../ui/src/helpToolPresentation';
 import { h } from 'preact';
-import { ANSWER_DEFAULT_BUDGET } from '../../ui/src/answerBudget';
-import { answerRequest } from '../../vscode/src/workbenchAnswerClient';
-import { answerNodeMarkdown, answerPresentation, type AnswerNode } from '../../ui/src/answerPresentation';
 import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCodec';
-import { createAnswerNavigation, isAnswerEnvelope } from '../../vscode/src/workbenchAnswerNavigation';
 import { combinedRows, locationLabel, orderSearchHits, scoredSearch, scoringMessage, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
 
 type Rec = Record<string, unknown>;
@@ -188,11 +184,7 @@ export function createSearchWorkspace(deps: { run(operation: Operation, request:
     dispose() { disposed = true; epoch++; applied = null; },
   };
 }
-export function guidedArguments(kind: 'search' | 'answer', text: string, retrieval: string, path: string, limit: number, advanced: Rec): Rec {
-  if (kind === 'answer') {
-    const request = answerRequest(text, ANSWER_DEFAULT_BUDGET);
-    return { ...request, ...advanced, schema: request.schema, question: text };
-  }
+export function guidedArguments(text: string, retrieval: string, path: string, limit: number, advanced: Rec): Rec {
   return { ...advanced, query: text, mode: retrieval, limit, ...(path ? { path_prefix: path } : {}) };
 }
 export {completeEvidenceMarkdown as completeSearchMarkdown} from './evidenceExports';
@@ -216,51 +208,12 @@ function downloadText(name: string, text: string, type: string) {
 }
 let browserMetadata: ReturnType<typeof createBrowserNativeMetadataCodec> | undefined;
 function metadataOwner() { return browserMetadata ??= createBrowserNativeMetadataCodec(); }
-let answerSequence = 0;
-const answerIdentities = new WeakMap<object, string>();
-function answerIdentity(state: object): string {
-  let identity = answerIdentities.get(state);
-  if (!identity) { identity = `management-answer-${++answerSequence}`; answerIdentities.set(state, identity); }
-  return identity;
-}
-/** DOM adapter only: all Answer fields/roles/history/citations come from the shared owner. */
-function SharedAnswer({ raw, identity }: { raw: Rec; identity: string }): JSX.Element {
-  const navigation = createAnswerNavigation(metadataOwner().codec);
-  let partitions: ReturnType<typeof navigation.answerPartitions> = [], sources: ReturnType<typeof navigation.answerEvidenceRows> = [];
-  try { partitions = navigation.answerPartitions(raw); sources = navigation.answerEvidenceRows(raw); }
-  catch { return <p role="alert">The native Answer could not be restored. Its complete original response remains available below.</p>; }
-  // Located spans are shown, not opened: this management view has no editor source authority.
-  const show = (value: AnswerNode | string): JSX.Element | string => typeof value === 'string' ? <Text value={value} /> : value.sourceLocator ? <span>{value.children.map(show)}</span> : h(value.tag, {
-    ...(value.id ? { id: value.id, tabIndex: -1 } : {}),
-    ...(value.citationTarget ? { type: 'button', onClick: () => { const target = document.getElementById(value.citationTarget!); target?.closest('details')?.setAttribute('open', ''); target?.focus(); target?.scrollIntoView({ block: 'start' }); } } : {}),
-  }, ...value.children.map(show));
-  return <section aria-label="Native Answer partitions">
-    {raw.schema === 'airk.combined-read/1' && <><h3>Combined Answer</h3><p>Every native member remains separate. Failed, exhausted and unqueried members do not establish coverage.</p></>}
-    {partitions.map(partition => <section key={partition.member ?? 'local'} aria-label={`Answer partition ${partition.member ?? 'local'}`}>
-      {partition.member !== undefined && <h4>Index <Text value={partition.indexId ?? 'unavailable'} /> · member {partition.member} · <Text value={partition.outcome} /></h4>}
-      {partition.packet ? <>{show(answerPresentation(partition.packet, partition.member === undefined ? identity : `${identity}-member-${partition.member}`))}
-        <p>{sources.some(source => source.answer_member === partition.member) ? 'Native source locators are bound to this original member and record. Evidence buttons focus the complete original record; this management view does not open an editor.' : 'No unambiguous native source locator was returned for this member. Evidence buttons focus the complete original record; no editor source authority is inferred.'}</p></>
-        : <p>No valid locally bound current Answer packet was returned for this member. No local assessment or source authority is inferred.</p>}
-      {partition.member !== undefined && <details><summary>Complete original member</summary><pre><Text value={JSON.stringify(Array.isArray(raw.members) ? raw.members[partition.member] : partition.raw, null, 2)} /></pre></details>}
-    </section>)}
-    {!partitions.length && <p>No supported current Answer packet could be projected. The complete original response remains below.</p>}
-  </section>;
-}
-/** The readable Answer, member by member, then the complete original request and response. */
-function answerMarkdown(root: Rec, original: unknown, request: unknown): string {
-  let partitions: ReturnType<ReturnType<typeof createAnswerNavigation>['answerPartitions']> = [];
-  try { partitions = createAnswerNavigation().answerPartitions(root); } catch { /* The complete response below is retained. */ }
-  const readable = partitions.map(partition => `${partition.member === undefined ? '' : `## Index ${partition.indexId ?? 'unavailable'} · member ${partition.member} · ${partition.outcome}\n\n`}${partition.packet
-    ? answerNodeMarkdown(answerPresentation(partition.packet, partition.member === undefined ? 'export' : `export-member-${partition.member}`))
-    : 'No valid locally bound current Answer packet was returned for this member; the complete response below retains it.'}`).join('\n\n');
-  return `${readable}\n\n${completeSearchMarkdown(original, request)}`;
-}
 function Results({ state, request, binding, verifiedScope, logicalBody, metadataError, more }: { state: CallState; request: { tool: string; arguments: Rec; scope: string; scopeIdentity: string } | null; binding: ReturnedScopeBinding | null; verifiedScope: boolean; logicalBody: Rec | null; metadataError: string | null; more?(cursor: string): void }): JSX.Element | null {
   const [notice, setNotice] = useState('');
   const [ordinaryView, setOrdinaryView] = useState<{ result: unknown; show: boolean }>();
   if (state.phase !== 'done') return <Outcome state={state} />;
   if (state.result.kind !== 'ok') return <><Outcome state={state} /><details><summary>Complete actual read outcome</summary><JsonBlock value={state.result} name="airk-search-outcome.json" /></details></>;
-  const original = state.result.envelope.result, raw = searchBody(original), root = logicalBody ?? raw, answer = isAnswerEnvelope(root), cursor = request ? returnedSearchCursor(original, request.tool) : null;
+  const original = state.result.envelope.result, raw = searchBody(original), root = logicalBody ?? raw, cursor = request ? returnedSearchCursor(original, request.tool) : null;
   const members = root.schema === 'airk.combined-read/1' && Array.isArray(root.members) ? root.members.map(rec) : [{ outcome: 'local', result: root }];
   const envelope = rec(original), native = envelope.status === 'tool_result' ? rec(envelope.result) : envelope;
   const scoringRaw = rec(native._meta)[SEARCH_SCORING_META];
@@ -287,12 +240,12 @@ function Results({ state, request, binding, verifiedScope, logicalBody, metadata
       scoringError = error instanceof Error ? error.message : 'The local scoring observation could not be verified.';
     }
   }
-  const markdown = answer ? answerMarkdown(root, original, request) : completeSearchMarkdown(original, request);
+  const markdown = completeSearchMarkdown(original, request);
   const copy = async (text: string) => { try { if (!navigator.clipboard) throw new Error('Clipboard unavailable; use Download.'); await navigator.clipboard.writeText(text); setNotice('Copied complete response.'); } catch (error) { setNotice(String(error)); } };
   return <section aria-label="Search results"><div class="row"><h3>{verifiedScope ? 'Indexed evidence' : 'Actual native response — scope not verified'}</h3><button onClick={() => void copy(JSON.stringify(original, null, 2))}>Copy complete JSON</button><button onClick={() => void copy(markdown)}>Copy complete Markdown</button><button onClick={() => downloadText('airk-search.json', JSON.stringify(original, null, 2), 'application/json')}>Download JSON</button><button onClick={() => downloadText('airk-search.md', markdown, 'text/markdown')}>Download Markdown</button></div>
     {notice && <p role="status"><Text value={notice} /></p>}
     {!verifiedScope && <p role="alert">The response did not establish the requested source scope. The previous selection is no longer applied here. Reapply the intended sources before another read. No automatic retry occurred; the complete actual response is retained below.</p>}
-    {request && <><p>{verifiedScope ? 'Results for ' : 'Original request for '} <Text value={label(request.arguments.query) || label(request.arguments.question) || request.tool} /> · scope: <Text value={request.scope} /></p><details><summary>Complete original request</summary><pre><Text value={JSON.stringify(request, null, 2)} /></pre></details></>}
+    {request && <><p>{verifiedScope ? 'Results for ' : 'Original request for '} <Text value={label(request.arguments.query) || request.tool} /> · scope: <Text value={request.scope} /></p><details><summary>Complete original request</summary><pre><Text value={JSON.stringify(request, null, 2)} /></pre></details></>}
     <p>Saved-source verification, freshness and retrieval coverage are separate observations.</p>
     {['warnings', 'completeness', 'partial', 'truncated', 'error', 'context'].filter(key => root[key] !== undefined).map(key => key === 'context' ? <details><summary>Whole-selection context accounting</summary><pre><Text value={JSON.stringify(root[key], null, 2)} /></pre></details> : <p class={key === 'error' ? 'error' : 'muted'}><strong>{key}: </strong><Text value={JSON.stringify(root[key])} /></p>)}
     {verifiedScope && cursor && more && <button type="button" onClick={() => more(cursor)}>Load next native page in the original scope</button>}
@@ -318,8 +271,7 @@ function Results({ state, request, binding, verifiedScope, logicalBody, metadata
         </li>;
       })}</ol>
     </section>}
-    {verifiedScope && logicalBody && answer && <SharedAnswer raw={raw} identity={answerIdentity(state)} />}
-    {verifiedScope && logicalBody && !answer && members.map((member, memberNumber) => { const packet = searchBody(member.result);
+    {verifiedScope && logicalBody && members.map((member, memberNumber) => { const packet = searchBody(member.result);
       const reads = [packet];
       return <section key={memberNumber} aria-label="Selected member evidence"><h4>{memberLabel(member)} · {label(member.outcome)}</h4>
         {typeof member.index_id === 'string' && memberLabel(member) !== member.index_id && <p><Text value={member.index_id} /></p>}
@@ -358,13 +310,13 @@ export function Search(props:{guidedRoute?:BrowserEvidenceRoute;onGuidedRoute?:(
     const stop = onSessionChange(() => refresh(value => value + 1));
     return () => { stop(); owner.dispose(); };
   }, [owner]);
-  const [kind, setKind] = useState<'search' | 'answer'>('search'), [query, setQuery] = useState(''), [retrieval, setRetrieval] = useState('lexical'), [path, setPath] = useState(''), [limit, setLimit] = useState(10);
+  const [query, setQuery] = useState(''), [retrieval, setRetrieval] = useState('lexical'), [path, setPath] = useState(''), [limit, setLimit] = useState(10);
   const [extra, setExtra] = useState(''), [tool, setTool] = useState('search'), [custom, setCustom] = useState(false), [response, setResponse] = useState<'terse' | 'full'>('full'), [filter, setFilter] = useState('');
   let advanced: Rec | null = {}; try { const value = extra.trim() ? JSON.parse(extra) : {}; advanced = value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null; } catch { advanced = null; }
   const projects = view.items.filter(item => item.kind === 'project'), indexes = view.items.filter(item => item.kind === 'index');
   const allowed = view.items.filter(item => item.kind === 'membership' && view.projects.includes(label(item.value.project_id)) && Array.isArray(item.value.scope) && item.value.scope.length > 0).map(item => label(item.value.index_id));
   const scopeNote = concurrencyNote({ indexes: view.indexes.length || new Set(allowed).size, concurrency, subject: 'scope' });
-  const selectedTool = custom ? tool : kind === 'search' ? 'airk_search' : kind, definition = nativeDefinition(selectedTool);
+  const selectedTool = custom ? tool : 'airk_search', definition = nativeDefinition(selectedTool);
   return <>
     <Panel title="Search your indexed sources"><p><strong>Management search scope.</strong> Sources selected here apply to this management session; editor-window and agent searches use their own scopes.</p>
       <p role="status">{view.applied ? <>Applied scope: <Text value={view.applied.title} /></> : 'Choose named sources and apply the scope before reading.'}</p>
@@ -377,11 +329,11 @@ export function Search(props:{guidedRoute?:BrowserEvidenceRoute;onGuidedRoute?:(
         <ConcurrencyNote text={scopeNote} /><button type="button" disabled={!view.canApply} onClick={() => void owner.apply()}>Use selected sources</button>
         <details><summary>Native catalog clock and selection details</summary><pre><Text value={JSON.stringify({ clock: view.header, project_ids: view.projects, index_ids: view.indexes }, null, 2)} /></pre><Outcome state={view.catalog} /><Outcome state={view.scope} /></details>
       </details>
-      <section hidden={!!props.guidedRoute}>      <form onSubmit={event => { event.preventDefault(); if (!advanced || !view.applied) return; void owner.execute(selectedTool, custom ? advanced : guidedArguments(kind, query, retrieval, path, limit, advanced), response); }}>
-        <div class="row"><label class="field">Read<select value={kind} onChange={event => { setKind(event.currentTarget.value === 'answer' ? 'answer' : 'search'); setCustom(false); }}><option value="search">Search indexed evidence</option><option value="answer">Gather cited context for a question</option></select></label><Field label={kind === 'answer' ? 'Question' : 'Query'} wide value={query} placeholder="Where is request cancellation handled?" onInput={setQuery} /></div>
-        {!custom && kind === 'search' && <div class="row"><label class="field">Retrieval mode<select value={retrieval} onChange={event => setRetrieval(event.currentTarget.value)}><option value="lexical">Text</option><option value="hybrid">Hybrid</option><option value="vector">Semantic</option></select></label><Field label="Path prefix (optional)" value={path} onInput={setPath} /><NumberField label="Result limit" value={limit} min={1} max={100} onInput={setLimit} /></div>}
-        <button type="submit" disabled={!view.applied || view.loading || view.applying || view.result.phase === 'pending' || advanced === null || (!custom && !query.trim())}>{custom ? 'Run selected read' : kind === 'answer' ? 'Gather cited context' : 'Search'}</button>
-        <details><summary>Advanced tools, arguments and full native schema</summary><label><input type="checkbox" checked={custom} onChange={event => setCustom(event.currentTarget.checked)} />Use an advanced native tool with exactly the JSON arguments below</label><label class="field">Native tool<select value={tool} onChange={event => setTool(event.currentTarget.value)}>{manifest.tools.map(item => <option value={item.name}>{item.name}</option>)}</select></label><Field label="Other native tool name (optional)" value={tool} onInput={setTool} /><label class="field">Native arguments JSON<textarea rows={5} value={extra} class={advanced === null ? 'invalid' : ''} onInput={event => setExtra(event.currentTarget.value)} /></label><p>Advanced tool mode sends this object unchanged. Guided search keeps every extra field; the visible query, retrieval mode and limit take precedence. Question mode sends Answer /3 and retains a supplied budget; otherwise it uses the Core default Answer budget (up to 300 s; the service refuses more than 600 s).</p><label class="field">Response detail<select value={response} onChange={event => setResponse(event.currentTarget.value === 'terse' ? 'terse' : 'full')}><option value="full">Full</option><option value="terse">Terse</option></select></label>{definition && renderHelpNode((tag, children) => h(tag, {}, ...children), helpToolPresentation(definition))}</details>
+      <section hidden={!!props.guidedRoute}>      <form onSubmit={event => { event.preventDefault(); if (!advanced || !view.applied) return; void owner.execute(selectedTool, custom ? advanced : guidedArguments(query, retrieval, path, limit, advanced), response); }}>
+        <Field label="Query" wide value={query} placeholder="Where is request cancellation handled?" onInput={setQuery} />
+        {!custom && <div class="row"><label class="field">Retrieval mode<select value={retrieval} onChange={event => setRetrieval(event.currentTarget.value)}><option value="lexical">Text</option><option value="hybrid">Hybrid</option><option value="vector">Semantic</option></select></label><Field label="Path prefix (optional)" value={path} onInput={setPath} /><NumberField label="Result limit" value={limit} min={1} max={100} onInput={setLimit} /></div>}
+        <button type="submit" disabled={!view.applied || view.loading || view.applying || view.result.phase === 'pending' || advanced === null || (!custom && !query.trim())}>{custom ? 'Run selected read' : 'Search'}</button>
+        <details><summary>Advanced tools, arguments and full native schema</summary><label><input type="checkbox" checked={custom} onChange={event => setCustom(event.currentTarget.checked)} />Use an advanced native tool with exactly the JSON arguments below</label><label class="field">Native tool<select value={tool} onChange={event => setTool(event.currentTarget.value)}>{manifest.tools.map(item => <option value={item.name}>{item.name}</option>)}</select></label><Field label="Other native tool name (optional)" value={tool} onInput={setTool} /><label class="field">Native arguments JSON<textarea rows={5} value={extra} class={advanced === null ? 'invalid' : ''} onInput={event => setExtra(event.currentTarget.value)} /></label><p>Advanced tool mode sends this object unchanged. Guided search keeps every extra field; the visible query, retrieval mode and limit take precedence.</p><label class="field">Response detail<select value={response} onChange={event => setResponse(event.currentTarget.value === 'terse' ? 'terse' : 'full')}><option value="full">Full</option><option value="terse">Terse</option></select></label>{definition && renderHelpNode((tag, children) => h(tag, {}, ...children), helpToolPresentation(definition))}</details>
       </form></section>
       {GUIDED_EVIDENCE_ROUTES.map(route=><section hidden={props.guidedRoute!==route}><EvidenceToolsScreen route={route} scopeIdentity={view.applied?.scopeIdentity} disabled={!view.applied||view.loading||view.applying||view.result.phase==='pending'} capture={()=>captureFor(route)} active={visible&&props.guidedRoute===route}/></section>)}
       <section hidden={!isBrowserReviewRoute(props.guidedRoute)}><BrowserReviewScreen route={isBrowserReviewRoute(props.guidedRoute)?props.guidedRoute:'review/changes'} scopeIdentity={view.applied?.scopeIdentity} disabled={!view.applied||view.loading||view.applying||view.result.phase==='pending'} capture={()=>captureFor(isBrowserReviewRoute(props.guidedRoute)?props.guidedRoute:'review/changes')} active={visible&&isBrowserReviewRoute(props.guidedRoute)}/></section>

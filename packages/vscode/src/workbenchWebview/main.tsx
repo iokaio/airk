@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import { ANSWER_SCHEMA, answerPartitions, isAnswerEnvelope } from '../workbenchAnswerNavigation';
 import { publicationRelationLabel } from '../publications';
-import { h, render, type ComponentChildren } from 'preact';
-import { answerPresentation, answerStatusLine, type AnswerNode } from '../answerPresentation';
-import { ANSWER_DEFAULT_BUDGET } from '../../../ui/src/answerBudget';
-import { ANSWER_REQUEST_SCHEMA, answerTransportTimeout } from '../workbenchAnswerClient';
-import type { ContextResponseV3 } from '../generated/arbiter';
+import { render } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { applyWorkbenchUpdate, defaultWorkbenchFormDraft, normalizeWorkbenchFormDraft, object, openSelectionLines, parseWorkbenchMessage, toolFormArguments, validateOpenSelection, Value, EvidenceCard, WorkbenchFormDraft, WorkbenchMessage, WorkbenchState, WorkbenchTurn, workbenchToolFields } from '../workbenchContracts';
+import { applyWorkbenchUpdate, defaultWorkbenchFormDraft, normalizeWorkbenchFormDraft, object, openSelectionLines, parseWorkbenchMessage, toolFormArguments, validateOpenSelection, Value, WorkbenchFormDraft, WorkbenchMessage, WorkbenchState, WorkbenchTurn, workbenchToolFields } from '../workbenchContracts';
 import {verificationLabel} from '../sourceVerification';
 import { canonical, combinedReadDetails, discoveryDetails, markdown, materializeCapabilityMember, openSelectionArgv, searchExecutionLabel, workbenchStepReportOmissions } from '../workbenchRender';
 import { agentFactViewOfTurn, MAP_FOCI, RELATED_PURPOSES, type AgentFactRead, type MapFocus, type RelatedPurpose } from '../agentFacts';
@@ -17,24 +12,6 @@ declare function acquireVsCodeApi(): { postMessage(message:WorkbenchMessage):voi
 const vscode=acquireVsCodeApi(),send=(message:WorkbenchMessage)=>vscode.postMessage(message);
 const COMMANDS=['/search','/symbols','/code-facts','/refs','/read','/outline','/files','/info','/imports','/facts','/status','/diagnostics','/capabilities','/context','/relationships','/help'];
 const RECIPES=[['definition','Explore a definition'],['documents','Collect document evidence'],['impact','Find possible impact'],['tests','Find test mentions'],['component','Explore a component'],['readiness','Check retrieval readiness']];
-function AnswerView(props: { answer: ContextResponseV3; identity: string; cards: EvidenceCard[]; disabled: boolean; member?:number }) {
-    // Every located span the tree offers opens through the host's retained card for it; the renderer never names a source.
-    const cardFor=(record:string,span:number)=>props.cards.find(card=>card.step===record&&card.resultPointer===`/spans/${span}`);
-    const open=(record:string,span:number)=>send({type:'openAnswerCitation',turn:props.identity,record,span,...(props.member===undefined?{}:{member:props.member})});
-    const show = (value: AnswerNode | string): ComponentChildren => {
-        if(typeof value === 'string')return value;
-        const locator=value.sourceLocator,card=locator&&cardFor(locator.record,locator.span);
-        return h(value.tag, {
-            ...(value.id ? { id: value.id, tabIndex: -1 } : {}),
-            ...(value.citationTarget ? { type: 'button', onClick: () => { const record = document.getElementById(value.citationTarget!);
-                record?.closest('details')?.setAttribute('open', ''); record?.focus(); record?.scrollIntoView({ block: 'start' }); } } : {}),
-            ...(locator ? { type: 'button', class: 'source', disabled: props.disabled||!card, title: card?'Open the cited lines':'No verified source binding was returned for this span',
-                onClick: () => open(locator.record,locator.span) } : {}),
-        }, ...value.children.map(show));
-    };
-    return <>{show(answerPresentation(props.answer, props.member===undefined?props.identity:`${props.identity}-member-${props.member}`))}
-        {!props.cards.length&&<p class="note">No cited span carried a verified source binding, so none can be opened here. Every returned record remains above and in copies and exports.</p>}</>;
-}
 interface ToolFormProps {
     state:WorkbenchState;issue:string;currentDraft:()=>WorkbenchFormDraft|undefined;
     onSelect:(tool:string)=>void;onField:(tool:string,name:string,value:string)=>void;onReset:(tool:string)=>void;onIssue:(issue:string)=>void;
@@ -154,20 +131,10 @@ function Turn({turn,state}:{turn:WorkbenchTurn;state:WorkbenchState}){
             {Array.isArray(plan.steps)&&plan.steps.length>0&&['prepared','needs_input'].includes(String(envelope.status))&&<button disabled={state.busy} onClick={()=>{setEdit(true);setDraft(planText);}}>Review proposed plan</button>}
             {edit&&<div class="editor"><label>Plan JSON<textarea value={draft} onInput={e=>setDraft(e.currentTarget.value)} spellcheck={false}/></label><button onClick={()=>runPlan(true)}>Prepare edited plan</button><button disabled={state.busy} onClick={()=>runPlan(false)}>Run plan</button>{issue&&<p role="alert">{issue}</p>}</div>}
             {Array.isArray(envelope.requires_input)&&envelope.requires_input.length>0&&<div class="warning"><p>{envelope.requires_input.map(r=>String(object(r).reason??r)).join(' · ')}</p>{envelope.requires_input.flatMap(raw=>{const requirement=object(raw);return Array.isArray(requirement.choices)&&['name','path'].includes(String(requirement.field))?requirement.choices.map(choice=><button disabled={state.busy} onClick={()=>{const revised=JSON.parse(planText);revised.digest='';const target=revised.steps.find((s:any)=>s.id===requirement.step);if(target){if(requirement.field==='path'){const source=revised.steps.find((s:any)=>s.id===target.bind?.[0]?.from);if(source){source.args.path=choice;}}else{target.args.name=choice;}send({type:'run',input:turn.input,prepare:false,plan:revised});}}}>Use {String(choice)}</button>):[];})}<button disabled={state.busy} onClick={()=>send({type:'run',input:`/search ${JSON.stringify(turn.input)}`,prepare:true})}>Prepare text search</button><button disabled={state.busy} onClick={()=>send({type:'run',input:'/status',prepare:false})}>Index status</button><button disabled={state.busy} onClick={()=>send({type:'run',input:'/diagnostics',prepare:false})}>Diagnostics</button></div>}
-            <section class="result"><header><span>{envelope.schema===ANSWER_SCHEMA?answerStatusLine(envelope as unknown as ContextResponseV3):String(envelope.status ?? envelope.stop ?? object(envelope.context).termination ?? 'native result')} · {envelope.schema==='airk.combined-read/1'&&isAnswerEnvelope(envelope)?`${answerPartitions(envelope).length} native members`: `${envelope.schema === ANSWER_SCHEMA && Array.isArray(envelope.records) ? envelope.records.length : cards.length} retained records`}</span><div role="group" aria-label="Output format">{(['structured','json','markdown'] as const).map(f=><button aria-pressed={format===f} onClick={()=>setFormat(f)}>{f}</button>)}</div></header>
+            <section class="result"><header><span>{String(envelope.status ?? envelope.stop ?? object(envelope.context).termination ?? 'native result')} · {`${cards.length} retained records`}</span><div role="group" aria-label="Output format">{(['structured','json','markdown'] as const).map(f=><button aria-pressed={format===f} onClick={()=>setFormat(f)}>{f}</button>)}</div></header>
                 {Array.isArray(envelope.warnings)&&envelope.warnings.map(w=><p class="note">{String(w)}</p>)}
                 {Array.isArray(envelope.completeness)&&envelope.completeness.length>0&&<p class="warning">Incomplete: {envelope.completeness.map(String).join('; ')}</p>}
                 {format==='structured'?<>
-                    {isAnswerEnvelope(envelope)&&<section aria-label="Native Answer partitions">
-                        {envelope.schema==='airk.combined-read/1'&&<><h3>Combined Answer</h3><p>Every native member remains separate. Failed, exhausted and unqueried members do not establish coverage. The complete outer result, publication vector and whole-selection accounting remain in Complete response and every full export.</p><details><summary>Whole-selection context accounting</summary><pre>{canonical(envelope.context)}</pre></details></>}
-                        {answerPartitions(envelope).map(partition=><section key={partition.member??'local'} aria-label={`Answer partition ${partition.member??'local'}`}>
-                            {partition.member!==undefined&&<><h4>Index {partition.indexId??'unavailable'} · member {partition.member} · {partition.outcome}</h4></>}
-                            {partition.packet?<AnswerView answer={partition.packet} identity={turn.id} member={partition.member}
-                                cards={cards.filter(card=>card.answerMember===partition.member)} disabled={state.busy||partition.member!==undefined&&partition.outcome!=='complete'}/>
-                                :<p>No valid locally bound current Answer packet was returned for this member. No local assessment or source authority is inferred.</p>}
-                            {partition.member!==undefined&&<details><summary>Complete original member</summary><pre>{canonical(partition.raw)}</pre></details>}
-                        </section>)}
-                    </section>}
                     <DiscoveryDetails turn={turn} state={state}/>
                     {cards.length>0&&<details class="result-tools"><summary>Filter and group evidence{filter?` · ${rows.length} matches`:''}</summary><label class="filter">Filter retained evidence<input value={filter} onInput={e=>setFilter(e.currentTarget.value)}/></label><button aria-pressed={group} onClick={()=>setGroup(!group)}>Group by file</button><p class="counts">Showing {Math.min(show,rows.length)} of {rows.length} matching retained records.</p></details>}
                     {envelope.truncated===true&&<p class="warning">Upstream or output omissions reported.</p>}
@@ -188,9 +155,7 @@ function Turn({turn,state}:{turn:WorkbenchTurn;state:WorkbenchState}){
                 </footer>
             </section>
         </>}
-        {!turn.envelope&&(state.busy&&state.session?.turns.at(-1)?.id===turn.id?<p role="status">{object(turn.request).schema===ANSWER_REQUEST_SCHEMA
-            ?`Answer running since ${new Date(turn.at).toLocaleTimeString()}; it waits up to ${Math.round(answerTransportTimeout(object(object(turn.request).budget) as {deadline_ms:number})/1000)} s for the reply. This connection reports no loop stage yet; the reply shows every stage that ran.`
-            :'Collecting evidence…'}</p>:<button disabled={state.busy} onClick={()=>send({type:'rerun',turn:turn.id})}>Re-run with current evidence</button>)}
+        {!turn.envelope&&(state.busy&&state.session?.turns.at(-1)?.id===turn.id?<p role="status">Collecting evidence…</p>:<button disabled={state.busy} onClick={()=>send({type:'rerun',turn:turn.id})}>Re-run with current evidence</button>)}
     </article>;
 }
 /** Step 5.2: the facts AIRK gives agents, as turns of this session (the same reads the Explorer shows). */
@@ -222,7 +187,7 @@ function AgentFactsForm({state,onDone}:{state:WorkbenchState;onDone:()=>void}){
         {issue&&<p role="alert">{issue}</p>}
     </form>;
 }
-type Menu = 'history' | 'settings' | 'add' | 'selection' | 'context' | 'options' | 'forms' | 'agent';
+type Menu = 'history' | 'settings' | 'add' | 'selection' | 'options' | 'forms' | 'agent';
 /** (U105) Choose explicitly named indexes and index sets (read whole, as a union) instead of the window's search scope. */
 function SelectionPicker({state,onDone}:{state:WorkbenchState;onDone:()=>void}){
     const choices=state.scopeChoices,current=state.openSelection;
@@ -254,7 +219,6 @@ function Icon({name}:{name:'plus'|'history'|'settings'|'new'|'send'|'stop'|'rese
 }
 function App(){
     const [state,setState]=useState<WorkbenchState>({projects:[],recent:[],cards:{},busy:false,save:'',persistence:true}),[input,setInput]=useState(''),[menu,setMenu]=useState<Menu>(),[history,setHistory]=useState(-1),[title,setTitle]=useState(''),[formIssue,setFormIssue]=useState('');
-    const [contextQuestion,setContextQuestion]=useState(''),[contextBudget,setContextBudget]=useState(()=>JSON.stringify(ANSWER_DEFAULT_BUDGET,null,2)),[contextIssue,setContextIssue]=useState('');
     const liveState=useRef(state);liveState.current=state;
     const formDraft=normalizeWorkbenchFormDraft(state.session?.formDraft)??defaultWorkbenchFormDraft(),scope=formDraft.scope,recipe=formDraft.recipe;
     const currentDraft=():WorkbenchFormDraft|undefined=>{
@@ -280,17 +244,8 @@ function App(){
     };
     const setScope=(scope:string)=>changeForm({scope}),setRecipe=(recipe:string)=>changeForm({recipe});
     const composer=useRef<HTMLTextAreaElement>(null),transcript=useRef<HTMLDivElement>(null),menuTrigger=useRef<string>(),openMenu=useRef<Menu>();
-    const plusOpen=menu==='add'||menu==='context'||menu==='options'||menu==='forms'||menu==='agent';
+    const plusOpen=menu==='add'||menu==='options'||menu==='forms'||menu==='agent';
     const closeMenu=(restore=false)=>{setMenu(undefined);if(restore)requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>(`button[aria-controls="${menuTrigger.current}"]`)?.focus());};
-    const showContext=()=>{setContextQuestion(question=>question||input.trim());setContextIssue('');setMenu('context');};
-    const gatherContext=(custom=false)=>{
-        if(!state.project||state.busy)return;
-        try{
-            const message=parseWorkbenchMessage({type:'answer',question:contextQuestion,budget:custom?JSON.parse(contextBudget):structuredClone(ANSWER_DEFAULT_BUDGET)});
-            if(!message)throw new Error('Provide a nonempty question within 16,384 UTF-8 bytes and every integer native budget field.');
-            send(message);setContextIssue('');setContextQuestion('');if(contextQuestion===input.trim())setInput('');closeMenu(true);
-        }catch(error){setContextIssue(error instanceof Error?error.message:String(error));}
-    };
     const menuKeys=(event:KeyboardEvent)=>{
         const items=[...document.querySelectorAll<HTMLButtonElement>('#evidence-options [role="menuitem"]')].filter(button=>!button.disabled),position=items.indexOf(document.activeElement as HTMLButtonElement);
         if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)&&items.length){event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?items.length-1:event.key==='ArrowDown'?(position+1)%items.length:(position-1+items.length)%items.length;items[next]?.focus();}
@@ -298,7 +253,7 @@ function App(){
     };
     useLayoutEffect(()=>{
         if(!plusOpen)return;
-        const panel=document.getElementById('evidence-options'),selector=menu==='add'?'[role="menuitem"]:not(:disabled)':menu==='context'?'[aria-label="Context question"]':menu==='options'?'input':menu==='agent'?'[aria-label="Agent fact"]':'[aria-label="Operation"]';
+        const panel=document.getElementById('evidence-options'),selector=menu==='add'?'[role="menuitem"]:not(:disabled)':menu==='options'?'input':menu==='agent'?'[aria-label="Agent fact"]':'[aria-label="Operation"]';
         (panel?.querySelector<HTMLElement>(selector)??panel?.querySelector<HTMLButtonElement>('button'))?.focus();
     },[menu]);
     const latest=state.session?.turns.at(-1);
@@ -344,11 +299,10 @@ function App(){
                 if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();run();}
                 if(e.key==='ArrowUp'&&!input&&state.session?.turns.length){e.preventDefault();const next=history<0?state.session.turns.length-1:Math.max(0,history-1);setHistory(next);setInput(state.session.turns[next].input);}
             }}/>
-            <div class="compose-actions"><div class="menu-anchor add-anchor"><button class="icon-button add-button" title="Evidence options" aria-label="Evidence options" aria-haspopup={menu==='context'||menu==='options'||menu==='forms'||menu==='agent'?'dialog':'menu'} aria-expanded={plusOpen} aria-controls="evidence-options" onClick={e=>plusOpen?closeMenu():toggle('add',e)}><Icon name="plus"/></button>
+            <div class="compose-actions"><div class="menu-anchor add-anchor"><button class="icon-button add-button" title="Evidence options" aria-label="Evidence options" aria-haspopup={menu==='options'||menu==='forms'||menu==='agent'?'dialog':'menu'} aria-expanded={plusOpen} aria-controls="evidence-options" onClick={e=>plusOpen?closeMenu():toggle('add',e)}><Icon name="plus"/></button>
                 {menu==='add'&&<section class="popover above evidence-menu" id="evidence-options" role="menu" aria-label="Evidence options" onKeyDown={menuKeys}>
                     <h2 role="presentation">Evidence options</h2>
                     <div role="group" aria-label="Collect"><h3 role="presentation">Collect</h3>
-                        <button type="button" role="menuitem" disabled={!state.project||state.busy} onClick={showContext}>Gather cited context…</button>
                         <button type="button" role="menuitem" disabled={!state.project||state.busy} onClick={()=>{setMenu('forms');send({type:'forms'});}}>Tool forms…</button>
                         <button type="button" role="menuitem" disabled={!state.project||state.busy} onClick={()=>setMenu('agent')}>Agent facts…</button></div>
                     <div role="group" aria-label="Request options"><h3 role="presentation">Request options</h3>
@@ -356,17 +310,9 @@ function App(){
                         <button type="button" role="menuitem" disabled={!state.project||state.busy||!input.trim()&&!recipe} onClick={()=>run(true)}>Prepare plan before running</button></div>
                     <div role="group" aria-label="Help"><button type="button" role="menuitem" onClick={()=>action({type:'help'})}>Commands and help</button></div>
                 </section>}
-                {plusOpen&&menu!=='add'&&<section class="popover above evidence-panel" id="evidence-options" role="dialog" aria-label={menu==='context'?'Gather cited context':menu==='options'?'Scope and recipe':menu==='agent'?'Agent facts':'Tool forms'}>
-                    <div class="popover-heading"><button type="button" class="icon-button" aria-label="Back to evidence options" title="Back to evidence options" onClick={()=>setMenu('add')}>←</button><h2>{menu==='context'?'Gather cited context':menu==='options'?'Scope and recipe':menu==='agent'?'Agent facts':'Tool forms'}</h2><button type="button" class="icon-button" aria-label="Close evidence options" title="Close" onClick={()=>closeMenu(true)}>×</button></div>
-                    {menu==='context'?<>
-                        <label>Question<textarea aria-label="Context question" maxLength={16384} value={contextQuestion} onInput={e=>setContextQuestion(e.currentTarget.value)}/></label>
-                        <p class="note">Collects cited evidence with bounded canonical reads and reports gaps. Optional Arbiter models require explicit Service enrollment.</p>
-                        <button type="button" class="context-submit" disabled={!state.project||state.busy||!contextQuestion.trim()} onClick={()=>gatherContext()}>{state.busy?'Collecting evidence…':'Gather cited context'}</button>
-                        <details><summary>Adjust native budget</summary><label>Native context budget (JSON)<textarea aria-label="Native context budget" maxLength={2048} value={contextBudget} onInput={e=>setContextBudget(e.currentTarget.value)}/></label>
-                            <p class="note">The native service validates budget limits. A smaller budget can return gaps or omissions.</p>
-                            <button type="button" disabled={!state.project||state.busy||!contextQuestion.trim()} onClick={()=>gatherContext(true)}>Gather with this budget</button></details>
-                        {contextIssue&&<p role="alert">{contextIssue}</p>}
-                    </>:menu==='options'?<>
+                {plusOpen&&menu!=='add'&&<section class="popover above evidence-panel" id="evidence-options" role="dialog" aria-label={menu==='options'?'Scope and recipe':menu==='agent'?'Agent facts':'Tool forms'}>
+                    <div class="popover-heading"><button type="button" class="icon-button" aria-label="Back to evidence options" title="Back to evidence options" onClick={()=>setMenu('add')}>←</button><h2>{menu==='options'?'Scope and recipe':menu==='agent'?'Agent facts':'Tool forms'}</h2><button type="button" class="icon-button" aria-label="Close evidence options" title="Close" onClick={()=>closeMenu(true)}>×</button></div>
+                    {menu==='options'?<>
                         <label>Scope<input aria-label="Literal collection-relative path prefix" placeholder="Project root, or src/component/" maxLength={1024} value={scope} onInput={e=>setScope(e.currentTarget.value)}/></label>
                         <label>Recipe<select aria-label="Recipe" value={recipe} onChange={e=>setRecipe(e.currentTarget.value)}><option value="">Command or supported request</option>{RECIPES.map(([id,label])=><option value={id}>{label}</option>)}</select></label>
                     </>:menu==='agent'?<AgentFactsForm state={state} onDone={()=>setMenu(undefined)}/>:state.operations?<ToolForm state={state} issue={formIssue} currentDraft={currentDraft} onSelect={tool=>changeForm({tool})} onField={(tool,name,value)=>changeForm({tool,field:{name,value}})} onReset={tool=>changeForm({tool},true)} onIssue={setFormIssue}/>:<><p role="status">Loading tool forms…</p><button type="button" disabled={!state.project||state.busy} onClick={()=>send({type:'forms'})}>Retry tool forms</button></>}

@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 import { strict as assert } from 'node:assert';
-import {answerSourceFixture,emittedReply,loopCases,answerRecord,answerIndex,answerProject,answerHash,answerPublication} from './workbenchAnswerFixture';
-/** The webview sends the Core default when no custom budget is given. */
-const DEFAULT_BUDGET=loopCases.default_budget;
 import Module from 'node:module';
 import { test } from 'node:test';
 import type { LaunchSpec } from '../model';
@@ -13,7 +10,6 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { renderExport } from '../workbenchRender';
 import { EvidenceClient, EvidenceFailure } from '../explorerEvidence';
-import { openSelectionSpec } from '../airkctl/features/windowScope';
 import { explorerError } from '../explorerErrors';
 import { sharedCapabilityDigest } from '../sharedCapabilityFields';
 
@@ -29,78 +25,6 @@ const A='aa'.repeat(32),B='bb'.repeat(32);
 const INSTALLATION_ID='19'.repeat(16);
 const historyRoot=(storageRoot:string)=>path.join(storageRoot,'workbench','installations',INSTALLATION_ID);
 
-test('A7 Workbench custom request matches the actual Rust public Answer case and complete bundled input schema',async()=>{
-    const root=path.resolve(__dirname,'../../../..');
-    const native=JSON.parse(await fs.readFile(path.join(root,'fixtures/split/arbiter/public_answer_cases.json'),'utf8'));
-    assert.equal(native.schema,'airk.arbiter.public-answer-cases/1');
-    assert.equal(native.public_tool,'gather_context');assert.equal(native.native_tool,'airk_answer');
-    assert.equal(native.maximum_question_utf8_bytes,16384);
-    const manifest=JSON.parse(await fs.readFile(path.join(root,'packages/ui/generated/help-manifest.json'),'utf8'));
-    assert.deepEqual(manifest.tools.find((tool:{name:string})=>tool.name==='gather_context').inputSchema,native.input_schema,'the complete native public schema is retained without projection');
-    const example=native.examples.find((row:{name:string})=>row.name==='complete_native_request');
-    assert.equal(example.accepted,true);
-    const f=fixture();
-    try{
-        await f.state.select(A);await tick();f.respond(async()=>({payload:emittedReply()}));
-        await f.state.message({type:'answer',question:example.arguments.question,budget:example.arguments.budget});
-        assert.deepEqual(f.created[0].requests.find(entry=>entry.tool==='airk_answer')?.args,{...example.arguments,response_mode:'full'},'all native custom budget fields and the mandatory native schema travel unchanged, and the Workbench asks for the full reply it reads');
-    }finally{f.provider.dispose();}
-});
-
-// Host controls over the Rust-emitted reply; the transport is injected, not native parity evidence.
-test('A7 Workbench Answer sends /3 with the Core default budget, waits past 125 s and keeps the complete reply in copy/export', async () => {
-    const f = fixture(), native = emittedReply();
-    native.future_native_field = { all: ['retained'] };
-    try {
-        await f.state.select(A); await tick();
-        f.respond(async tool => ({ payload: tool === 'airk_answer' ? native : { tag: tool } }));
-        await f.state.message({ type: 'answer', question: 'Find the ownership fence', budget: DEFAULT_BUDGET }); await f.state.saveQueue;
-        const request = f.created[0].requests.find(entry => entry.tool === 'airk_answer');
-        assert.deepEqual(request?.args, { schema: loopCases.request_schema, question: 'Find the ownership fence', budget: DEFAULT_BUDGET, response_mode: 'full' });
-        assert.equal(request?.options?.timeout, DEFAULT_BUDGET.deadline_ms + 5000, 'Answer waits its deadline plus delivery, not the 125 s read cap');
-        const turn = f.state.session!.turns.at(-1)!; assert.deepEqual(turn.envelope, native);
-        const exported = JSON.parse(renderExport(f.state.session!, 'json', turn.id));
-        assert.deepEqual(exported.turns[0].envelope, native);
-        const text = renderExport(f.state.session!, 'markdown', turn.id);
-        assert.match(text, /future_native_field/); assert.match(text, /#### Part 1: Where is the restart guard defined\?/);
-        await f.state.message({ type: 'rerun', turn: turn.id });
-        assert.equal(f.created[0].calls.filter(tool => tool === 'airk_answer').length, 2);
-        assert.deepEqual(f.created[0].requests.filter(entry => entry.tool === 'airk_answer').at(-1)?.args, request?.args, 'rerun sends the original /3 request');
-        assert.equal(f.created[0].calls.filter(tool => tool === 'airk_parse').length, 0, 'answer rerun never changes into a neighboring parser/context read');
-        await f.state.message({ type: 'answer', question: 'Ceiling', budget: { ...DEFAULT_BUDGET, deadline_ms: 600000 } });
-        assert.equal(f.created[0].requests.filter(entry => entry.tool === 'airk_answer').at(-1)?.options?.timeout, 605000);
-        await f.state.message({ type: 'refresh' });
-        const other = f.created[0].requests.find(entry => entry.tool === 'airk_status');
-        assert.ok(other === undefined || Number(other.options?.timeout) <= 125000, 'other tools keep their own bounds');
-    } finally { f.provider.dispose(); }
-});
-test('A7 late answer cannot cross the existing window authority fence', async () => {
-    const f = fixture(), held = deferred<{ payload: Value }>();
-    try {
-        await f.state.select(A); await tick();
-        f.respond(tool => tool === 'airk_answer' ? held.promise : Promise.resolve({ payload: { tag: tool } }));
-        const reading = f.state.message({ type: 'answer', question: 'Original window question', budget: DEFAULT_BUDGET }); await tick();
-        f.scope('replacement-window-grant');
-        held.resolve({ payload: { ...emittedReply(), complete: 'late-private-original' } });
-        await reading;
-        assert.ok(!f.state.session!.turns.some(turn => turn.envelope?.complete === 'late-private-original'));
-    } finally { held.resolve({ payload: {} }); f.provider.dispose(); }
-});
-
-test('A7 full question and custom budget survive request transport rerun and complete exports',async()=>{
-    const f=fixture(),question='é'.repeat(8192),budget={...DEFAULT_BUDGET,calls:2,rounds:1,fanout:2,input_tokens:512,round_input_tokens:512,candidates:4,max_bytes:20480,deadline_ms:1200};
-    try{
-        await f.state.select(A);await tick();f.respond(async()=>({payload:{...emittedReply(),question}}));
-        await f.state.message({type:'answer',question,budget});await f.state.saveQueue;
-        const turn=f.state.session!.turns.at(-1)!;
-        assert.equal(turn.input.length,4096);assert.equal(turn.request?.question,question);
-        assert.deepEqual(f.created[0].requests.find(entry=>entry.tool==='airk_answer')?.args,{schema:'airk.arbiter.context.request/3',question,budget,response_mode:'full'});
-        assert.equal(JSON.parse(renderExport(f.state.session!,'json',turn.id)).turns[0].request.question,question);
-        assert.ok(renderExport(f.state.session!,'markdown',turn.id).includes(question));
-        await f.state.message({type:'rerun',turn:turn.id});
-        assert.deepEqual(f.created[0].requests.filter(entry=>entry.tool==='airk_answer').at(-1)?.args,{schema:'airk.arbiter.context.request/3',question,budget,response_mode:'full'});
-    }finally{f.provider.dispose();}
-});
 const spec=(project:string):LaunchSpec=>({command:'/fixture/airk',root:`/fixture/${project}`,dataDir:`/fixture/data-${project}`,collection:'fixture',name:project===A?'A':'B',service:{installDir:'/fixture/runtime',project}});
 function fixture(attach=false,storageRoot?:string) {
     let specs=[spec(A),spec(B)],trusted=true,native=true,scopeIdentity:string|undefined,scopeGeneration=0;
@@ -773,142 +697,4 @@ test('default Workbench project invalidates implicit window authority without ch
         f.scope(undefined);
         assert.equal(f.created[1].disposed,1,'scope clear restores fallback only through a new client');
     }finally{held.resolve({payload:{}});f.provider.dispose();}
-});
-
-// Synthetic host controls exercise source-navigation fences, not native parity.
-test('A7 answer source jump resolves native record and hit then rechecks file_info without trusting renderer paths',async()=>{
-    const f=fixture(),{answer,info}=answerSourceFixture();
-    try{
-        await f.state.select(A);await tick();
-        f.respond(async tool=>({payload:tool==='airk_answer'?answer:info}));
-        await f.state.message({type:'answer',question:'Original answer question',budget:DEFAULT_BUDGET});
-        const turn=f.state.session!.turns.at(-1)!;
-        const before=structuredClone(turn.envelope);
-        await f.state.message({type:'openAnswerCitation',turn:turn.id,record:answerRecord,span:0});
-        assert.equal(f.opened.length,1);
-        assert.equal(f.opened[0].root,'/native/verified-original');assert.equal(f.opened[0].relative,'api/source.rs');
-        assert.equal(f.opened[0].contentHash,answerHash);assert.equal(f.opened[0].startLine,7);
-        assert.deepEqual(f.created[0].requests.find(value=>value.tool==='airk_file_info')?.args,{path:'api/source.rs',project_ids:[answerProject],index_ids:[answerIndex],revision:answerPublication.token,known_hash:answerHash,response_mode:'full'});
-        assert.deepEqual(turn.envelope,before);
-        for(const bad of [{record:'99'.repeat(32),span:0},{record:answerRecord,span:1}])await assert.rejects(f.state.message({type:'openAnswerCitation',turn:turn.id,...bad}),/no unambiguous native source/);
-        (info.source_verification as Value).sources=[{...((info.source_verification as Value).sources as Value[])[0],source_root_id:'src_'+'99'.repeat(16)}];
-        await assert.rejects(f.state.message({type:'openAnswerCitation',turn:turn.id,record:answerRecord,span:0}),/source identity changed/);
-        assert.equal(f.opened.length,1);
-    }finally{f.provider.dispose();}
-});
-
-test('A7 answer source jump rejects restored turns and scope or native consent changes during file_info',async()=>{
-    for(const boundary of ['restored','scope','disabled','new-session','replaced-turn','client','untrusted']){
-        const f=fixture(),{answer,info}=answerSourceFixture(),held=deferred<{payload:Value}>(),entered=deferred<void>();
-        try{
-            await f.state.select(A);await tick();
-            f.respond(async tool=>({payload:tool==='airk_answer'?answer:info}));
-            await f.state.message({type:'answer',question:'Original answer question',budget:DEFAULT_BUDGET});
-            let turn=f.state.session!.turns.at(-1)!;
-            if(boundary==='restored'){
-                turn=structuredClone(turn);f.state.session!.turns=[turn];
-                const calls=f.created[0].requests.length;
-                await assert.rejects(f.state.message({type:'openAnswerCitation',turn:turn.id,record:answerRecord,span:0}),/no longer authorized/);
-                assert.equal(f.created[0].requests.length,calls);continue;
-            }
-            f.respond(async tool=>{assert.equal(tool,'airk_file_info');entered.resolve();return held.promise;});
-            const pending=f.state.message({type:'openAnswerCitation',turn:turn.id,record:answerRecord,span:0});
-            await entered.promise;
-            if(boundary==='scope')f.scope('replaced-native-window');
-            if(boundary==='replaced-turn')f.state.session!.turns=[structuredClone(turn)];
-            if(boundary==='client')f.replace([{...spec(A),command:'/replacement/client'},spec(B)]);
-            if(boundary==='untrusted')f.trust(false);
-            if(boundary==='disabled')f.native(false);
-            if(boundary==='new-session')await f.provider.newSession();
-            held.resolve({payload:info});
-            await assert.rejects(pending,/no longer authorized|trusted workspace/);
-            assert.equal(f.opened.length,0,boundary);
-        }finally{held.resolve({payload:info});f.provider.dispose();}
-    }
-});
-
-test('A7 answer source Open refuses changed publication hash and ambiguous native metadata',async()=>{
-    for(const failure of ['publication','hash','ambiguous','outside-index']){
-        const f=fixture(),{answer,info}=answerSourceFixture();
-        try{
-            await f.state.select(A);await tick();
-            f.respond(async tool=>({payload:tool==='airk_answer'?answer:info}));
-            await f.state.message({type:'answer',question:'Original answer question',budget:DEFAULT_BUDGET});
-            const turn=f.state.session!.turns.at(-1)!;
-            if(failure==='publication')info.publication={collection:'fixture',token:`airk-r1:${'36'.repeat(16)}:5:${'37'.repeat(32)}`};
-            if(failure==='hash')((info.source_verification as Value).sources as Value[])[0].expected_hash='99'.repeat(32);
-            if(failure==='ambiguous')((info.source_verification as Value).sources as Value[]).push(structuredClone(((info.source_verification as Value).sources as Value[])[0]));
-            if(failure==='outside-index')((info.source_verification as Value).origins as Value[])[0].index_id='idx_'+'99'.repeat(16);
-            await assert.rejects(f.state.message({type:'openAnswerCitation',turn:turn.id,record:answerRecord,span:0}),/source identity changed/);
-            assert.equal(f.opened.length,0,failure);
-        }finally{f.provider.dispose();}
-    }
-});
-
-test('A7 explicit Open source navigation uses native empty Project attribution without inventing a set',async()=>{
-    const f=fixture(),{answer,info}=answerSourceFixture();
-    ((answer.source_verification as Value).origins as Value[])[0].project_ids=[];
-    ((info.source_verification as Value).origins as Value[])[0].project_ids=[];
-    try{
-        (f.provider as any).host.openSelectionSpec=(selection:{indexes:string[];sets:string[]},label:string)=>openSelectionSpec({command:'/fixture/airk',root:'/fixture/source',installDir:'/fixture/runtime'},selection,label);
-        await f.state.message({type:'openSelection',indexes:[answerIndex],sets:[]});await tick();
-        f.respond(async tool=>({payload:tool==='airk_answer'?answer:info}));
-        await f.state.message({type:'answer',question:'Explicit named-index answer',budget:DEFAULT_BUDGET});
-        const turn=f.state.session!.turns.at(-1)!;
-        await f.state.message({type:'openAnswerCitation',turn:turn.id,record:answerRecord,span:0});
-        assert.equal(f.opened.length,1);
-        assert.deepEqual(f.created[0].requests.find(value=>value.tool==='airk_file_info')?.args,{path:'api/source.rs',project_ids:[],index_ids:[answerIndex],revision:answerPublication.token,known_hash:answerHash,response_mode:'full'});
-    }finally{f.provider.dispose();}
-});
-
-test('Workbench does not reinterpret an earlier saved answer version as a parse request or resend it',async()=>{
-    for(const schema of ['airk.arbiter.context.request/1','airk.arbiter.context.request/2']){
-    const f=fixture();
-    try{
-        await f.state.select(A);await tick();
-        const turn={id:'unsupported-answer',at:1,input:'Saved question',format:'structured' as const,
-            request:{schema,question:'Saved question',budget:{calls:1}}};
-        f.state.session!.turns.push(turn);
-        const before=structuredClone(turn),calls=f.created[0].requests.length;
-        await assert.rejects(f.state.message({type:'rerun',turn:turn.id}),/earlier contract the service no longer accepts/);
-        assert.equal(f.created[0].requests.length,calls);assert.deepEqual(turn,before);
-    }finally{f.provider.dispose();}
-    }
-});
-
-
-test('A7 combined Answer source actions resolve the exact member and reject cross-member locators before native effects',async()=>{
-    const f=fixture(),{answer,info}=answerSourceFixture(),other='idx_'+'77'.repeat(16);
-    const second=JSON.parse(JSON.stringify(answer).replaceAll(answerIndex,other));
-    const combined={schema:'airk.combined-read/1',context:{schema:'airk.combined-context/2'},
-        publication_vector:{members:[{index_id:answerIndex,publication:answerPublication},{index_id:other,publication:answerPublication}]},
-        members:[{index_id:answerIndex,outcome:'complete',result:{content:[],structuredContent:answer}},
-            {index_id:other,outcome:'complete',result:{content:[],structuredContent:second}}]};
-    try{
-        await f.state.select(A);await tick();f.respond(async tool=>({payload:tool==='airk_answer'?combined:info}));
-        await f.state.message({type:'answer',question:'Member-bound answer',budget:DEFAULT_BUDGET});
-        const turn=f.state.session!.turns.at(-1)!,before=structuredClone(turn.envelope);
-        for(const member of [undefined,2])await assert.rejects(f.state.message({type:'openAnswerCitation',turn:turn.id,record:answerRecord,span:0,...(member===undefined?{}:{member})}),/no unambiguous native source/);
-        assert.equal(f.created[0].requests.filter(value=>value.tool==='airk_file_info').length,0);
-        await f.state.message({type:'openAnswerCitation',turn:turn.id,record:answerRecord,span:0,member:0});assert.equal(f.opened.length,1);
-        await assert.rejects(f.state.message({type:'openAnswerCitation',turn:turn.id,record:answerRecord,span:0,member:1}),/source identity changed|complete source location/);
-        assert.equal(f.opened.length,1,'foreign member metadata never opens the first member source');
-        assert.deepEqual(f.created[0].requests.filter(value=>value.tool==='airk_file_info').map(value=>(value.args as Value).index_ids),[[answerIndex],[other]]);
-        assert.deepEqual(turn.envelope,before,'complete outer/member evidence remains unchanged');
-    }finally{f.provider.dispose();}
-});
-
-
-test('A7 a receipt naming another index or publication refuses before file_info',async()=>{
-    for(const combined of [false,true])for(const change of ['index','publication']){
-        const f=fixture(),{answer,info}=answerSourceFixture(),origin=((answer.source_verification as Value).origins as Value[])[0];
-        if(change==='index')origin.index_id='idx_'+'99'.repeat(16);else origin.publication=`airk-r1:${'03'.repeat(16)}:9:${'04'.repeat(32)}`;
-        const response=combined?{schema:'airk.combined-read/1',context:{schema:'airk.combined-context/2'},publication_vector:{members:[{index_id:answerIndex,publication:answerPublication}]},members:[{index_id:answerIndex,outcome:'complete',result:answer}]}:answer;
-        try{
-            await f.state.select(A);await tick();f.respond(async tool=>({payload:tool==='airk_answer'?response:info}));
-            await f.state.message({type:'answer',question:'Scope binding',budget:DEFAULT_BUDGET});const turn=f.state.session!.turns.at(-1)!;
-            await assert.rejects(f.state.message({type:'openAnswerCitation',turn:turn.id,record:answerRecord,span:0,...(combined?{member:0}:{})}),/no unambiguous native source/);
-            assert.equal(f.created[0].requests.filter(value=>value.tool==='airk_file_info').length,0);assert.equal(f.opened.length,0);
-        }finally{f.provider.dispose();}
-    }
 });

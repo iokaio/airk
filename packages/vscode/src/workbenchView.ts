@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { READ_TRANSPORT_DEADLINE_MS } from './generated/arbiterBudget';
 import { AGENT_REQUEST_SCHEMA, agentFactRequest, recordedAgentFactRequest, SESSIONS_ARGV, type AgentFactRead, type AgentFactRequest } from './agentFacts';
-import { answerRequest, ANSWER_REQUEST_SCHEMA, runAnswer } from './workbenchAnswerClient';
-import { answerSourceBinding, isAnswerEnvelope } from './workbenchAnswerNavigation';
 import {NativeMetadataProjectionCache} from './nativeMetadata';
 import * as vscode from 'vscode';
-import type { BudgetV3 } from './generated/arbiter';
 import * as path from 'node:path';
 import { comparePublication, comparePublicationVector, type PublicationObservation, type PublicationRelation } from './publications';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -302,36 +299,6 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
         }
         this.send();
     }
-    private async answer(question: string, budget: BudgetV3): Promise<void> {
-        this.authorized();
-        if (!this.session) throw new Error('Choose a project or explicit index selection first.');
-        this.stop();
-        const session = this.session, client = this.evidence(), generation = this.generation, identity = this.clientIdentity;
-        const named = this.selectedSpec()?.openSelection;
-        const request = answerRequest(question, budget);
-        // The existing persisted title field stays bounded; the full question and
-        // every budget field remain in the original request and native result.
-        const turn: WorkbenchTurn = { id: randomUUID(), at: Date.now(), input: question.slice(0, 4096), format: 'structured', request: structuredClone(request),
-            ...(named ? { selection: { indexes: [...named.indexes], sets: [...named.sets] } } : {}) };
-        session.turns.push(turn); this.busy = true; this.notice = undefined; this.send();
-        try {
-            // Answer waits for its own deadline plus delivery (up to 605 s); every other tool keeps 125 s.
-            // The Workbench reads the full reply shape; the terse default is the agent's small brief.
-            const result = await runAnswer({ call: (body, timeout) => client.call('airk_answer', { ...body, response_mode: 'full' }, { supersede: 'workbench', timeout }) }, request);
-            if (generation !== this.generation || session !== this.session || client !== this.client
-                || identity !== this.clientIdentity || identity !== this.evidenceIdentity() || !this.permitted()) return;
-            turn.envelope = result.rawPayload ?? result.payload;
-            if (result.rawPayload) this.metadata.remember(result.rawPayload, result.payload);
-            this.turnAuthorities.set(turn, identity!);
-        } catch (error) {
-            if (generation === this.generation && session === this.session) {
-                turn.error = error instanceof Error ? error.message : String(error);
-                if (error instanceof EvidenceFailure && error.nativeResponse) turn.nativeFailure = structuredClone(error.nativeResponse);
-            }
-        } finally {
-            if (generation === this.generation && session === this.session) { this.busy = false; session.updatedAt = Date.now(); this.save(session); this.send(); }
-        }
-    }
     /** Step 5.2: one agent fact as a turn: the tests, related code, session map or tracked sessions of this window's reviewed selection. */
     private async agentFact(read:AgentFactRead,request:AgentFactRequest|undefined,input:string):Promise<void>{
         this.authorized();if(!this.session){throw new Error('Choose a project or explicit index selection first.');}
@@ -393,50 +360,11 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
         }catch(error){if(generation===this.generation){turn.error=error instanceof Error?error.message:String(error);if(error instanceof EvidenceFailure&&error.nativeResponse){turn.error=explorerError(error.error.code).message;turn.nativeFailure=structuredClone(error.nativeResponse);}}}
         finally{if(generation===this.generation){this.busy=false;session.updatedAt=Date.now();this.save(session);this.send();}}
     }
-    private async openAnswerSource(turn: WorkbenchTurn, card: ReturnType<typeof evidenceCards>[number]): Promise<void> {
-        const session=this.session, generation=this.generation, envelope=turn.envelope, identity=this.evidenceIdentity();
-        const valid=()=>{this.authorized();if(!this.permitted()||!session||session!==this.session||generation!==this.generation
-            ||!session.turns.includes(turn)||turn.envelope!==envelope||!identity||identity!==this.evidenceIdentity()
-            ||this.turnAuthorities.get(turn)!==identity)throw new Error('Answer citation is no longer authorized in this window.');};
-        valid();
-        if(!card.indexId||!card.projectIds||!card.publication||!card.sourceRootId||!card.sourceRelativePath)throw new Error('The native answer has no unambiguous source binding for this citation.');
-        if(!card.projectIds.length&&!this.selectedSpec()?.openSelection)throw new Error('A projectless answer citation requires its original explicit open selection.');
-        const client=this.evidence();
-        const native=await client.call('airk_file_info',{path:card.path,project_ids:card.projectIds,index_ids:[card.indexId],
-            revision:card.publication,known_hash:card.hash,response_mode:'full'});
-        valid();
-        if(client!==this.client)throw new Error('Answer source client changed.');
-        const payload=native.payload;
-        const members=Array.isArray(payload.members)?payload.members.map(object).filter(member=>member.index_id===card.indexId&&member.outcome==='complete'):[];
-        if(payload.schema==='airk.combined-read/1'&&members.length!==1)throw new Error('The originating index did not return a complete source location.');
-        const body=payload.schema==='airk.combined-read/1'?readResultBody(members[0].result):payload;
-        const info=Object.keys(object(body.content)).length?object(body.content):body, source=object(info.source);
-        const binding=answerSourceBinding(body,card.path,card.hash,card.indexId,card.publication);
-        if(!binding||binding.source_root_id!==card.sourceRootId||binding.source_relative_path!==card.sourceRelativePath
-            ||source.relative_path!==card.sourceRelativePath||typeof source.root!=='string')throw new Error('The originating answer source identity changed before opening this location.');
-        valid();
-        const result=await openSource({root:source.root,relative:card.sourceRelativePath,contentHash:card.hash,startLine:card.start,
-            lineBasis:typeof info.line_basis==='string'?info.line_basis:undefined,
-            savedState:nativeSavedSourceState(body,card.hash,card.publication),nativeResult:native.rawPayload??payload,
-            nativeMessage:verificationLabel(body.source_verification)},vscode.ViewColumn.Active,valid);
-        valid();
-        this.sourceOpen={id:randomUUID().replaceAll('-',''),generation,project:session!.project,observation:{path:card.path,expected_hash:card.hash,
-            answer_record:card.step,hit_locator:card.resultPointer,location:card.location,publication:card.publication,index_id:card.indexId,response:result}};
-        this.notice=result.message;this.send();
-    }
     private async message(message:WorkbenchMessage):Promise<void>{
         if(message.type==='ready'){await this.refresh();if(this.pendingInput){void this.view?.webview.postMessage({type:'prefill',input:this.pendingInput});this.pendingInput=undefined;}if(this.pendingForm){void this.view?.webview.postMessage({type:'prefillForm'});this.pendingForm=false;}return;}
         if(message.type==='help'){await vscode.commands.executeCommand('airk.explorer.open',WORKBENCH_HELP_ROUTE);return;}
         this.authorized();
         switch(message.type){
-            case 'answer': await this.answer(message.question, message.budget); break;
-            case 'openAnswerCitation': {
-                const turn=this.session?.turns.find(value=>value.id===message.turn);
-                if(!turn?.envelope||!isAnswerEnvelope(this.logical(turn)))throw new Error('Answer citation expired.');
-                const card=evidenceCards(this.logical(turn)).find(value=>value.step===message.record&&value.resultPointer===`/spans/${message.span}`&&value.answerMember===message.member);
-                if(!card)throw new Error('Answer citation has no unambiguous native source location.');
-                await this.openAnswerSource(turn,card);break;
-            }
             case 'project':await this.select(message.id);break;
             case 'refresh':{const session=this.session;await this.refresh();if(this.session&&this.session===session){const client=this.evidence(),generation=this.generation,identity=this.clientIdentity;const result=await client.call('airk_status',{}, {timeout:STATUS_RESPONSE_TIMEOUT_MS});if(generation===this.generation&&session===this.session&&client===this.client&&identity===this.clientIdentity&&identity===this.evidenceIdentity()&&this.permitted()){this.observeStatus(result.payload,identity!);this.sendStatus();}}break;}
             case 'new':await this.newSession();break;
@@ -503,9 +431,7 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
                 // inspect its retained plan before discarding any revision fence.
                 assertPortablePlanInputs(object(object(turn.envelope).plan));
                 const request=object(turn.request),plan=request.plan?planForWorkbenchRerun(object(request.plan)):undefined;
-                if(typeof request.schema==='string'&&request.schema.startsWith('airk.arbiter.context.request/')&&request.schema!==ANSWER_REQUEST_SCHEMA)throw new Error('This saved Answer used an earlier contract the service no longer accepts; ask the question again for a current Answer.');
-                if (request.schema === ANSWER_REQUEST_SCHEMA) await this.answer(String(request.question), request.budget as BudgetV3);
-                else await this.run(turn.input,false,typeof object(request.recipe).id==='string'?String(object(request.recipe).id):undefined,plan,typeof request.path_prefix==='string'?request.path_prefix:undefined);
+                await this.run(turn.input,false,typeof object(request.recipe).id==='string'?String(object(request.recipe).id):undefined,plan,typeof request.path_prefix==='string'?request.path_prefix:undefined);
             }break;}
             case 'saveStrategy':{
                 const turn=this.session?.turns.find(t=>t.id===message.turn);if(!turn?.envelope){throw new Error('Collect or prepare evidence first.');}
@@ -537,7 +463,6 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
             case 'open':case 'context':{
                 const turn=this.session?.turns.find(t=>t.id===message.turn),card=turn&&evidenceCards(this.logical(turn)).find(c=>c.id===message.card);
                 if(!card){throw new Error('Evidence handle expired.');}
-                if(message.type==='open'&&turn&&isAnswerEnvelope(this.logical(turn))){await this.openAnswerSource(turn,card);break;}
                 const selected=card.indexId&&card.projectIds?.length?{project_ids:card.projectIds,index_ids:[card.indexId]}:undefined;
                 if(message.type==='context'){
                     const plan={schema:'airk.parse.plan/1',...(selected?{query_scope:selected}:{publication:card.publication}),steps:[{id:'context',tool:'context',args:{path:card.path,line:card.start,known_hash:card.hash,...(selected?{revision:card.publication}:{})}}]};

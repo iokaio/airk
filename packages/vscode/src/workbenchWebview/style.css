@@ -53,7 +53,7 @@ main{height:100%;padding:8px 12px 12px;gap:6px;min-width:0}
 .evidence-menu [role=menuitem]{display:block;width:100%;border:0;background:transparent;text-align:left;padding:7px 8px;border-radius:4px}
 .evidence-menu [role=menuitem]:focus{background:var(--vscode-list-hoverBackground,var(--vscode-button-secondaryHoverBackground))}
 .evidence-panel{width:340px}.popover-heading{display:flex;align-items:center;gap:4px}.popover-heading h2{flex:1;margin:4px 0}
-.evidence-panel>.context-submit{width:calc(100% - 12px);margin:6px}.evidence-panel textarea{min-height:80px;max-height:24vh;border:1px solid var(--vscode-input-border,var(--vscode-panel-border));background:var(--vscode-input-background)}
+.evidence-panel textarea{min-height:80px;max-height:24vh;border:1px solid var(--vscode-input-border,var(--vscode-panel-border));background:var(--vscode-input-background)}
 .evidence-panel [role=alert],.evidence-panel [role=status]{margin:8px 6px}
 .agent-facts{padding:0 6px}.agent-facts h3,.agent-facts h4{margin:6px 0 3px}.agent-facts-list{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:2px 10px;margin:6px 0}.agent-facts-list>div{display:contents}.agent-facts-list dt{color:var(--vscode-descriptionForeground)}.agent-facts-list dd{margin:0;overflow-wrap:anywhere}
 .agent-facts .hits{list-style:none;margin:0;padding:0}.agent-facts .tag{margin:0 4px 0 0;padding:0 4px;border:1px solid var(--vscode-panel-border);border-radius:3px}.agent-facts .source-text,.agent-facts .agent-map-text{white-space:pre-wrap;overflow-wrap:anywhere}

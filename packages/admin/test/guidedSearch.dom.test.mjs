@@ -4,8 +4,6 @@ import assert from 'node:assert/strict';
 import {before,after,test} from 'node:test';
 import {build} from 'esbuild';
 import {fileURLToPath} from 'node:url';
-import {readFile} from 'node:fs/promises';
-import {webcrypto} from 'node:crypto';
 import {browserAvailable,browserHarness} from '../../ui/test/browserHarness.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));let browser;
 // Match the session owner's subscribe/unsubscribe semantics. Strategies share
@@ -28,6 +26,9 @@ test('browser guided Search chooses names without IDs, retains full advanced fie
  stage='catalog-observation';
  await browser.observed(`document.body.textContent.includes('Application sources')`);
  assert.equal(await browser.evaluate(`document.querySelector('input[placeholder="idx_…"]')!==null`),false);
+ const modes=await browser.evaluate("Array.from(document.querySelectorAll('form select option')).filter(option=>option.closest('label').textContent.startsWith('Retrieval mode')).map(option=>[option.value,option.textContent])");
+ assert.deepEqual(modes,[['lexical','Text'],['hybrid','Hybrid'],['vector','Semantic']]);
+ assert.equal(await browser.evaluate("document.querySelector('form').textContent.includes('Gather cited context')"),false);
  stage='named-selection';
  await browser.evaluate(`(()=>{const label=[...document.querySelectorAll('label')].find(node=>node.textContent==='Application sources');label.querySelector('input').click();})()`);
  await browser.observed(`!([...document.querySelectorAll('button')].find(node=>node.textContent==='Use selected sources').disabled)`);
@@ -46,89 +47,6 @@ test('browser guided Search chooses names without IDs, retains full advanced fie
  await browser.evaluate(`[...document.querySelectorAll('button')].find(node=>node.textContent==='Copy complete JSON').click()`);await browser.observed('window.copied!==undefined');assert.deepEqual(JSON.parse(await browser.evaluate('window.copied')),raw);
  await browser.evaluate(`[...document.querySelectorAll('button')].find(node=>node.textContent==='Copy complete Markdown').click()`);await browser.observed(`window.copied.startsWith('# AIRK indexed evidence')`);assert.ok((await browser.evaluate('window.copied')).includes(JSON.stringify(raw,null,2)));
  } catch(error) { t.diagnostic(JSON.stringify({stage,browser_ownership:browser?.observation}));throw error; }
-});
-
-// Rust context payloads enter the actual Search component with an explicitly
-// synthetic Admin transport scope. Original fixture files remain untouched.
-// Their original bearer grants are not browser grants; rewriting the transport
-// observations here establishes UI semantics, never actual I3 qualification.
-// Answer /3: the Rust-emitted reply alone, and a synthetic combined wrapper
-// of emitted replies (no Rust-emitted combined /3 case exists yet).
-const loopCases=JSON.parse(await readFile(new URL('../../../fixtures/split/arbiter/answer_loop_cases.json',import.meta.url),'utf8'));
-const emittedReply=structuredClone(loopCases.response_cases.find(row=>row.id==='two_parts_valid').response);
-const otherIndex='idx_'+'77'.repeat(16),otherReply=JSON.parse(JSON.stringify(emittedReply).replaceAll(emittedReply.scope.index_id,otherIndex));
-const combinedReply={schema:'airk.combined-read/1',context:{schema:'airk.combined-context/2',future:{kept:true}},
- selection:{project_ids:[],index_ids:[emittedReply.scope.index_id,otherIndex,'idx_'+'78'.repeat(16)]},
- publication_vector:{authority:'07'.repeat(32),members:[emittedReply.scope.index_id,otherIndex,'idx_'+'78'.repeat(16)].map(index_id=>({index_id,publication:emittedReply.scope.publication}))},
- members:[{index_id:emittedReply.scope.index_id,outcome:'complete',is_error:false,result:emittedReply},{index_id:otherIndex,outcome:'complete',is_error:false,result:otherReply},
-  {index_id:'idx_'+'78'.repeat(16),outcome:'failed',is_error:true,result:{isError:true,content:[{type:'text',text:'retry later'}]}}]};
-const nativeCases=[{name:'emitted_answer_v3_with_synthetic_i3_scope_observation',output:emittedReply},{name:'synthetic_combined_answer_v3',output:combinedReply}];
-function adminAnswerFixture(nativeCase){
- const original=nativeCase.output,output=structuredClone(original);
- const ids=output.members?output.members.map(member=>member.index_id):[output.scope.index_id];
- const authority='67'.repeat(32),ns='12'.repeat(16),project='prj_'+'34'.repeat(16);
- const source={owner:'admin',scope_identity:authority,catalog_revision:7};
- const observation=members=>({selection:structuredClone(source),members:members.map(index_id=>({index_id}))});
- if(output.schema==='airk.combined-read/1'){
-  output.selection={...output.selection,selection:structuredClone(source),project_ids:[project]};
-  for(const member of output.members)if(member.outcome==='complete'&&!member.is_error)member.result={...member.result,scope_observation:observation([member.index_id])};
- }else output.scope_observation=observation(ids);
- const pages={indexes:ids.map((id,i)=>({kind:'index',value:{id,name:`Native fixture index ${i+1}`,source_import:'complete',tombstone:false}})),projects:[{kind:'project',value:{id:project,name:'Native fixture sources'}}],memberships:ids.map((id,i)=>({kind:'membership',value:{project_id:project,index_id:id,scope:[{source_root_id:'src_'+String(i+1).padStart(32,'0')}]}}))};
- return {raw:{status:'tool_result',result:{structuredContent:output}},ids,authority,ns,project,pages};
-}
-test('all Answer fixtures bind explicit synthetic Admin transport through the real controller and asynchronous metadata codec',async()=>{
- const compiled=await build({absWorkingDir:root,stdin:{contents:"export {createSearchWorkspace,returnedSearchScopeMatches} from './src/SearchScreen';export {createBrowserNativeMetadataCodec} from '../ui/src/nativeMetadataCodec';",resolveDir:root},bundle:true,write:false,format:'esm',platform:'node',jsx:'automatic',jsxImportSource:'preact'});
- const {createSearchWorkspace,returnedSearchScopeMatches,createBrowserNativeMetadataCodec}=await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].contents).toString('base64')}`);
- for(const nativeCase of nativeCases){
-  const original=structuredClone(nativeCase.output),f=adminAnswerFixture(nativeCase),session={},codec=createBrowserNativeMetadataCodec(webcrypto.subtle);
-  const expected={scopeIdentity:f.authority,catalogRevision:7,indexIds:f.ids,projectIds:[f.project]};
-  assert.equal(returnedSearchScopeMatches(original,expected),false,'original bearer/unbound fixture must remain refused in Admin');
-  const owner=createSearchWorkspace({session:()=>session,changed(){},materialize:(raw,check)=>codec.materializeNativeMetadata(raw,check),async run(operation,request){let result;
-   if(operation==='catalog.page')result={page:{namespace:f.ns,revision:7,items:f.pages[request.catalog_page.request.kind],continuation:null}};
-   else if(operation==='search.select_scope')result={status:'admin_scope_granted',catalog_revision:7,scope_identity:f.authority};
-   else {assert.equal(operation,'search.call');result=f.raw;}
-   return {kind:'ok',status:200,envelope:{schema:'airk-admin/1',ok:true,result}};
-  }});
-  await owner.reload();owner.choose([f.project],[]);await owner.apply();
-  const result=await owner.execute('answer',{schema:'airk.arbiter.context.request/3',question:'Where is café defined?',budget:loopCases.default_budget},'full');
-  assert.ok(result,nativeCase.name);assert.equal(owner.view().verifiedScope,true);assert.deepEqual(result.raw,f.raw);
-  const output=result.logical;
-  if(original.members){assert.deepEqual(output.publication_vector,original.publication_vector);for(let i=0;i<original.members.length;i++){const member=output.members[i];if(original.members[i].outcome==='complete'&&!original.members[i].is_error){const {scope_observation,...context}=member.result;assert.deepEqual(context,original.members[i].result);}else assert.deepEqual(member,original.members[i]);}}
-  else {const {scope_observation,...context}=output;assert.deepEqual(context,original);}
-  assert.deepEqual(nativeCase.output,original);owner.dispose();
- }
-});
-for(const nativeCase of nativeCases)test(`guided Search shared Answer entrypoint: ${nativeCase.name}`,{skip:browserAvailable?false:'Chromium unavailable.'},async()=>{
- const {raw,authority,ns,pages}=adminAnswerFixture(nativeCase);
- await browser.evaluate(`document.body.innerHTML='<div id="root"></div>';window.calls=[];window.sessionListeners=new Set();window.session={owner:'fixture-${nativeCase.name}'};window.pages=${JSON.stringify(pages)};window.nativeResult=${JSON.stringify(raw)};window.testRun=async(operation,request)=>{window.calls.push({operation,request});let result;if(operation==='catalog.page')result={page:{namespace:'${ns}',revision:7,items:window.pages[request.catalog_page.request.kind],continuation:null}};else if(operation==='search.select_scope')result={status:'admin_scope_granted',catalog_revision:7,scope_identity:'${authority}'};else if(operation==='service.resources')result={status:'resources',configuration_error:false,observation:{configuration:{query_concurrency:2}}};else if(operation==='search.call')result=window.nativeResult;return {kind:'ok',status:200,envelope:{schema:'airk-admin/1',ok:true,result}};};Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copied=text;}}});window.copied=undefined;`);
- const bundle=await searchBundle();
- await browser.evaluate(bundle.outputFiles[0].text);
- await browser.observed(`document.body.textContent.includes('Native fixture sources')`);
- await browser.evaluate(`[...document.querySelectorAll('label')].find(node=>node.textContent==='Native fixture sources').querySelector('input').click()`);
- await browser.observed(`![...document.querySelectorAll('button')].find(node=>node.textContent==='Use selected sources').disabled`);
- await browser.evaluate(`[...document.querySelectorAll('button')].find(node=>node.textContent==='Use selected sources').click()`);
- await browser.observed(`document.body.textContent.includes('Applied scope: Native fixture sources')`);
- await browser.evaluate(`(()=>{const select=[...document.querySelectorAll('select')].find(node=>[...node.options].some(option=>option.value==='answer'));select.value='answer';select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
- await browser.observed(`[...document.querySelectorAll('label')].some(node=>node.textContent.startsWith('Question'))`);
- await browser.evaluate(`(()=>{const input=[...document.querySelectorAll('label')].find(node=>node.textContent.startsWith('Question')).querySelector('input');input.value='Where is café defined?';input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
- await browser.observed(`!document.querySelector('form button[type="submit"]').disabled`);
- await browser.evaluate(`document.querySelector('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))`);
- await browser.observed(`document.body.textContent.includes('Across parts')`);
- assert.equal(await browser.evaluate(`document.querySelector('[aria-label="Search results"] h3')?.textContent`),'Indexed evidence');
- const successful=nativeCase.output.members?nativeCase.output.members.filter(member=>member.outcome==='complete'):[nativeCase.output];
- const records=successful.length*emittedReply.records.length;
- assert.equal(await browser.evaluate(`document.querySelectorAll('[id^="answer-management-answer-"]').length`),records);
- assert.equal(await browser.evaluate(`new Set([...document.querySelectorAll('[id^="answer-management-answer-"]')].map(node=>node.id)).size`),records);
- const targets=await browser.evaluate(`(()=>{const buttons=[...document.querySelectorAll('button')].filter(node=>/^(search|symbols) [0-9a-f]{12} · /.test(node.textContent));return buttons.map(button=>{button.click();return document.activeElement.id;});})()`);
- assert.equal(new Set(targets).size,records,'same record SHA in distinct native members must retain distinct citation targets');
- assert.ok(await browser.evaluate(`['Part 1: Where is the restart guard defined?','Sub-need 2.1 (documentation): README section on search','Evidence records','Decisions','Model decided (top score)'].every(text=>document.body.textContent.includes(text))`));
- await browser.evaluate(`[...document.querySelectorAll('button')].find(node=>node.textContent==='Copy complete JSON').click()`);
- await browser.observed('window.copied!==undefined');assert.deepEqual(JSON.parse(await browser.evaluate('window.copied')),raw);
- await browser.evaluate(`[...document.querySelectorAll('button')].find(node=>node.textContent==='Copy complete Markdown').click()`);
- await browser.observed(`window.copied!==undefined&&window.copied.includes('# AIRK indexed evidence')`);const copied=await browser.evaluate('window.copied');
- assert.ok(copied.includes(JSON.stringify(raw,null,2)),'the complete response is in the Markdown copy');assert.ok(copied.includes('#### Part 1: Where is the restart guard defined?'),'the readable Answer precedes it');
- const request=await browser.evaluate(`window.calls.find(call=>call.operation==='search.call').request.tools_call.arguments`);
- assert.equal(request.schema,loopCases.request_schema);assert.equal(request.question,'Where is café defined?');assert.deepEqual(request.budget,loopCases.default_budget);
 });
 
 test('Admin Search keeps member provenance and refusals in both orders and on scoring fallback', { skip: !browserAvailable }, async () => {

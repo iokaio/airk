@@ -53,7 +53,7 @@ test('both backends retain original UTF8 structural and numeric refusal boundari
  await assert.rejects(actual.createBrowserNativeMetadataCodec(webcrypto.subtle).materializeNativeMetadata(raw),/budget|table/);
 });
 test('browser bundle resolves Node bridge imports to the one original browser-safe owner',async()=>{
- const result=await build({stdin:{contents:`export {WORKBENCH_MAX_STEP_REPORTS} from './packages/vscode/src/workbenchContracts';export {createAnswerNavigation} from './packages/vscode/src/workbenchAnswerNavigation';export {createBrowserNativeMetadataCodec} from './packages/ui/src/nativeMetadataCodec';`,resolveDir:fileURLToPath(new URL('../../../',import.meta.url))},bundle:true,write:false,platform:'browser',format:'esm',metafile:true});
+ const result=await build({stdin:{contents:`export {WORKBENCH_MAX_STEP_REPORTS} from './packages/vscode/src/workbenchContracts';export {createBrowserNativeMetadataCodec} from './packages/ui/src/nativeMetadataCodec';`,resolveDir:fileURLToPath(new URL('../../../',import.meta.url))},bundle:true,write:false,platform:'browser',format:'esm',metafile:true});
  const inputs=Object.keys(result.metafile.inputs).map(name=>name.replaceAll('\\','/'));
  assert.equal(inputs.filter(name=>name.endsWith('/ui/src/nativeMetadataCodec.ts')).length,1);
  assert.equal(inputs.some(name=>name.endsWith('/vscode/src/nativeMetadataCodec.js')||name.includes('nativeMetadataOwner')),false);

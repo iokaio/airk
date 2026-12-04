@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {DISPLAY_PROJECTION_TURNS} from './nativeMetadataCodec';
 export {SHARED_CAPABILITY_REFERENCE,shareableCapabilityField,materializeCapabilityMember,DISPLAY_PROJECTION_TURNS} from './nativeMetadataCodec';
-import { ANSWER_SCHEMA, answerEvidenceRows, answerPartitions, isAnswerEnvelope } from './workbenchAnswerNavigation';
 import { agentFactViewOfTurn } from './agentFacts';
-import { answerNodeMarkdown, answerPresentation, answerStatusLine } from './answerPresentation';
-import type { ContextResponseV3 } from './generated/arbiter';
 import {nativeVerification,readResultBody,selectedVerification,verificationLabel} from './sourceVerification';
 import { Continuation, EvidenceCard, object, Value, WorkbenchSession, WorkbenchTurn, WORKBENCH_MAX_STEP_REPORTS } from './workbenchContracts';
 
@@ -193,7 +190,6 @@ export function discoveryFollowupPlan(envelope:Value,step:string,target:string,p
 
 /** Rich native plan records retain their complete citation and original location. */
 export function evidenceRows(envelope:Value):Value[] {
-    if(isAnswerEnvelope(envelope))return answerEvidenceRows(envelope);
     if(envelope.schema!=='airk.combined-read/1' && Array.isArray(envelope.evidence))return envelope.evidence.map(object);
     const pointer=(root:Value,path:unknown):unknown=>{
         if(typeof path!=='string'||path.length>4096||!path.startsWith('/'))return;
@@ -240,8 +236,7 @@ export function evidenceCards(envelope: Value): EvidenceCard[] {
             step: String(row.step ?? ''), publication: typeof row.publication === 'string' ? row.publication : undefined,
             ...(typeof origin.index_id==='string'?{indexId:origin.index_id}:{}),...(Array.isArray(origin.project_ids)?{projectIds:origin.project_ids.map(String)}:{}),
             ...(typeof origin.source_root_id==='string'?{sourceRootId:origin.source_root_id}:{}),...(typeof origin.source_relative_path==='string'?{sourceRelativePath:origin.source_relative_path}:{}),
-            ...(typeof row.result_pointer==='string'?{resultPointer:row.result_pointer}:{}),
-            ...(Number.isSafeInteger(row.answer_member)?{answerMember:Number(row.answer_member)}:{}) }];
+            ...(typeof row.result_pointer==='string'?{resultPointer:row.result_pointer}:{}) }];
     });
 }
 /** A display-only cache owned by one view, bounded to its current transcript.
@@ -338,15 +333,11 @@ export function markdown(turn: WorkbenchTurn, selected?: Set<string>,projection=
         const label=searchExecutionLabel(details.execution);
         return Object.keys(details).length?[...(label?[escape(label)]:[]),`### ${escape(String(report.tool??report.id??'Step'))} discovery details\n\n${fenced(canonical(details))}`]:[];
     });
-    // An Answer reads for a person first: the tree Workbench shows, per partition, before the complete response.
-    const answer=!selected&&isAnswerEnvelope(e)?answerPartitions(e).map(partition=>`${partition.member===undefined?'':`### Index ${escape(partition.indexId??'unavailable')} · member ${partition.member} · ${escape(partition.outcome)}\n\n`}${partition.packet
-        ?answerNodeMarkdown(answerPresentation(partition.packet,`${turn.id}${partition.member===undefined?'':`-member-${partition.member}`}`))
-        :'No valid locally bound current Answer packet was returned for this member; the complete response below retains it.'}`):[];
     // The agent facts state every cut and refusal before the complete request and response that follow.
     const agent=!selected?agentFactViewOfTurn(turn.request,e):undefined;
     const agentLines=agent?[`### ${escape(agent.headline)}\n\n${[...(agent.error?[`Refusal: ${escape(agent.error.code??'error')}${agent.error.message?` - ${escape(agent.error.message)}`:''}`]:[]),...agent.cuts.map(cut=>`Cut: ${escape(cut)}`),...(agent.note?[`Note: ${escape(agent.note)}`]:[])].join('\n\n')||'No cut or refusal was reported.'}`]:[];
-    return [`## ${escape(turn.input.replaceAll('\n',' '))}`, `Status: ${escape(e.schema===ANSWER_SCHEMA?answerStatusLine(e as unknown as ContextResponseV3):String(e.status ?? e.stop ?? object(e.context).termination ?? turn.error ?? 'trimmed'))}`, `Publication: ${escape(String(e.publication ?? object(object(e.scope).publication).token ?? (isAnswerEnvelope(e)&&e.schema==='airk.combined-read/1'?'Independent member publication vector retained in complete response':'not available')))}`,
-        `Scope: ${escape(String(object(e.plan).path_prefix ?? ''))}`, ...(turn.selection ? [`Explicit selection: ${escape(openSelectionArgv(turn.selection).join(' '))}`] : []), ...(turn.trimmed ? ['Saved result was trimmed; re-run to collect current evidence.'] : []), ...answer, ...agentLines, ...content,
+    return [`## ${escape(turn.input.replaceAll('\n',' '))}`, `Status: ${escape(String(e.status ?? e.stop ?? object(e.context).termination ?? turn.error ?? 'trimmed'))}`, `Publication: ${escape(String(e.publication ?? object(object(e.scope).publication).token ?? (e.schema==='airk.combined-read/1'?'Independent member publication vector retained in complete response':'not available')))}`,
+        `Scope: ${escape(String(object(e.plan).path_prefix ?? ''))}`, ...(turn.selection ? [`Explicit selection: ${escape(openSelectionArgv(turn.selection).join(' '))}`] : []), ...(turn.trimmed ? ['Saved result was trimmed; re-run to collect current evidence.'] : []), ...agentLines, ...content,
         ...(e.scope_observation!==undefined?[`### Recorded scope observation\n\n${fenced(canonical(e.scope_observation))}`]:[]),
         ...(selected?[`### ${selectedChecks?.requested?'Selected evidence and dated source observations':'Selected evidence'}\n\n${fenced(canonical({evidence:selectedRows,...(selectedChecks?.requested?{source_verification_observations:selectedChecks.observations,selected_verification_accounting:selectedChecks.accounting}:{})}))}`]:[]),
         ...metadata,...(turn.request ? [`### Complete original request\n\n${fenced(canonical(turn.request))}`] : []),

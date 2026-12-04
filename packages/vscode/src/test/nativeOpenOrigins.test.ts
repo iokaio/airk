@@ -5,7 +5,6 @@ import {materializeNativeMetadata} from '../nativeMetadata';
 import {EvidenceClient} from '../explorerEvidence';
 import {combinedRows,originArgs,originatingResult} from '../explorerSearch';
 import {evidenceRows} from '../workbenchRender';
-import {answerSourceBinding} from '../workbenchAnswerNavigation';
 import type {LaunchSpec} from '../model';
 type Value=Record<string,any>;
 const index='idx_'+'12'.repeat(16),root='src_'+'23'.repeat(16),hash='34'.repeat(32);
@@ -29,8 +28,6 @@ test('Open file metadata restores all conditional publication references and pre
  assert.deepEqual(body.verification_owner_publication,publication);
  assert.deepEqual((logical.ranking as Value[])[0].origin,{index_id:index,source_root_id:root,source_relative_path:'fixture.py',project_ids:[],publication});
  assert.equal(logical.delivery_observation,undefined);assert.deepEqual(raw,before);
- const binding=answerSourceBinding(body,'fixture.py',hash,index,publication);
- assert.deepEqual(binding,{index_id:index,project_ids:[],source_root_id:root,source_relative_path:'fixture.py',publication});
 });
 test('Open combined display and source follow-ups preserve empty Project attribution for inline and factored publications',()=>{
  for(const factored of [false,true]){
