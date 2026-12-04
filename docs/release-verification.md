@@ -20,20 +20,20 @@ The check does **not** prove that rebuilding the source reproduces the same byte
 1. Choose the tag and the platform, and download into an empty directory, for example for Windows x64:
 
    ```text
-   gh release download v1.8.7 --repo iokaio/airk --dir DIR --pattern SHA256SUMS --pattern release.json \
-     --pattern "airk-1.8.7-win32-x64.vsix*" --pattern "airk-1.8.7-x86_64-pc-windows-msvc*"
+   gh release download v<version> --repo iokaio/airk --dir DIR --pattern SHA256SUMS --pattern release.json \
+     --pattern "airk-<version>.vsix*" --pattern "airk-<version>-x86_64-pc-windows-msvc*"
    ```
 
    The macOS and Linux targets are `darwin-arm64`/`aarch64-apple-darwin`, `darwin-x64`/`x86_64-apple-darwin` and `linux-x64`/`x86_64-unknown-linux-gnu`.
 
-   From 1.8.24 (the split service and extension) a release has one universal VSIX, so download `airk-<version>.vsix*` instead of the platform VSIX; the platform patterns then also fetch the stable channel's AIRK Service installer and its manifest. For a split release the verifier checks that the VSIX has no native code, that the pair ZIP's `airksvc` and `airk` match the native manifest, and that the installer manifest binds the installer bytes, this pair and its pinned service payload inventory; for Linux it also reads every installer archive member. It does not open Windows or macOS installers.
+   The verifier requires the current native pair and universal VSIX formats. It compares both native images and the VSIX inventory with their manifests and checks the installer and its service payload against the tested pair. For Linux it also reads each installer archive member.
 
-2. Resolve the expected source commit from a clone you trust: `git rev-parse "v1.8.7^{commit}"`.
+2. Resolve the expected source commit from a clone you trust: `git rev-parse "v<version>^{commit}"`.
 
 3. Run the read-only verifier from a checkout of this repository:
 
    ```text
-   python scripts/verify-published-release.py --directory DIR --version 1.8.7 --platform win32-x64 --commit <commit> --authenticode
+   python scripts/verify-published-release.py --directory DIR --version <version> --platform win32-x64 --commit <commit> --authenticode
    ```
 
    It exits 0 only when every check passes, and it lists what it could not verify. `--authenticode` reads Windows signatures. On macOS, run `codesign --verify --strict --verbose=2` and `spctl --assess --type execute` on the extracted `AIRK.app` instead.
