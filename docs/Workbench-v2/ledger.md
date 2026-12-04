@@ -689,3 +689,11 @@ in-memory registry is used. The coordinator directed rebase after decisions
 63 and 65 land and fresh Rust schema generation afterward. No paid calls
 or writes to the installed AIRK ran. Commands and receipts remain in the
 private `temp/wb-case-witness/REPORT.md`.
+
+### Case witness recorder integration and qualification · 3 December 2026
+
+The signed case witness series was rebased onto `1ce3af793`, with the landed decisions 63–65. The private recorder adds a dedicated case role and appends its frames after the existing host activity frames. Case appends, including identical finish retries, use the existing catalog-before-SQLite recording guard and Store transaction. The native decoder and portable omissions preserve both the case and multi-index rules. The existing recorder registry is unchanged. Independent security review covers the producer, qualification, linked Decision and rebase delta.
+
+The real Windows x64 I4 journey passed on the rebased code with identical CLI, browser and editor receipts and all case refusal controls. The 74 selected native, console and I4 checks passed across the provisioned batch and the corrected console fixture rerun. Admin passed 279 with 2 optional skips, shared UI passed 232 with 1 optional skip, and VS Code passed 1,135 with 2 optional skips. Scoped Clippy, rustfmt, generated contract and Help checks, the sealed Admin build and the repository checks passed. Receipt details and the full range-diff are retained under `temp/wb-case-witness`.
+
+Version 1 qualifies a direct Windows x64 native executable using fixture stdin and Manuscript DOCX stdout. The receipt records the execution without identifying who started it. Linux and macOS take the typed custody refusal path and have no positive qualification run. The integration head advanced to `6c1a558a8` during validation. That commit overlaps the shared turn-activity test file and the generated Admin bundle. The tested preparation remains pinned to `1ce3af793`.
